@@ -342,7 +342,7 @@ response = await self.plugin.invoke_llm(
 - 传 `provider_default`：不额外指定思考等级。
 - 传其他等级：仅作用于本次调用；不要再通过 `extra_args` 重复设置供应商的思考参数。
 
-Runner 应读取自己的配置，在每次模型调用时显式传入对应等级，包括备用模型和工具调用后的续答。LangBot 不会自动读取 Runner 配置中的思考等级。旧插件无需修改；显式使用新参数时，如果 Host 不支持，SDK 会在调用模型前提示升级。
+Runner 应读取自己的配置，在每次模型调用时显式传入对应等级，包括备用模型和工具调用后的续答。LangBot 不会把 Runner 配置中的思考等级自动应用到调用。保存聊天或 Agent 时，LangBot 会检查 `model` 字段中的 `reasoning`，并拒绝所选模型不支持的等级。旧插件无需修改；显式使用新参数时，如果 Host 不支持，SDK 会在调用模型前提示升级。
 
 ### 模型流式输出与用量
 
