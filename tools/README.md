@@ -23,6 +23,23 @@ uv run --no-sync python -m tools.entrypoints.regression_job validate --profile t
 uv run --no-sync python -m tools.entrypoints.regression_suite validate --profile tools/profiles/groups.json
 ```
 
+Compare two captured 186 golden-baseline directories without rerunning the workload:
+
+```sh
+uv run --no-sync python -m tools.entrypoints.baseline_compare BEFORE AFTER \
+  --output baseline-comparison.md
+```
+
+The command reads `gate/mixed.json`, `gate/gate.json`, `gate/run-manifest.json`,
+`gate/resources.jsonl`, `gc-baseline-*.json`, and
+`core-cold-startup-memory.json` when present. It prints and optionally writes a
+Markdown summary with `PASS`, `REGRESSION`, or `INCOMPLETE`. Missing artifacts
+remain `MISSING`; they are never interpreted as zero. The defaults allow 10%
+delivery-rate loss, P95 growth, throughput loss, RSS growth, and cold-start PSS
+growth, plus 15% GC scan growth. Override them with `--delivery-drop`,
+`--p95-increase`, `--throughput-drop`, `--rss-increase`, `--pss-increase`, or
+`--gc-scan-increase`. A non-`PASS` verdict returns a nonzero exit code.
+
 The directory boundaries are intentional:
 
 - `entrypoints/` contains executable orchestration and reporting commands.
