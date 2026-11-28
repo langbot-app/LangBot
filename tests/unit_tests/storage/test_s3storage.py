@@ -11,7 +11,10 @@ Uses moto library to mock AWS S3 service.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
+import pytest_asyncio
 from unittest.mock import Mock, patch
 from importlib import import_module
 from botocore.exceptions import ClientError
@@ -20,6 +23,26 @@ from botocore.exceptions import ClientError
 def get_s3storage_module():
     """Lazy import to avoid circular import issues."""
     return import_module('langbot.pkg.storage.providers.s3storage')
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def close_s3_provider_clients(s3_mock, monkeypatch):
+    """Close every provider client created by a test before Moto is torn down."""
+    s3storage = get_s3storage_module()
+    provider_class = s3storage.S3StorageProvider
+    providers = []
+
+    def create_provider(*args, **kwargs):
+        provider = provider_class(*args, **kwargs)
+        providers.append(provider)
+        return provider
+
+    monkeypatch.setattr(s3storage, 'S3StorageProvider', create_provider)
+    yield
+    results = await asyncio.gather(*(provider.shutdown() for provider in providers), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
 
 
 @pytest.fixture
@@ -52,7 +75,10 @@ def s3_mock():
 
         # Create bucket for tests that need pre-existing bucket
         s3 = boto3.client('s3', region_name='us-east-1')
-        yield s3
+        try:
+            yield s3
+        finally:
+            s3.close()
 
 
 class TestS3StorageProviderInit:
