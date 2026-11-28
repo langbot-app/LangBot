@@ -52,9 +52,7 @@ class BaselineCompareTests(unittest.TestCase):
             'achieved_rps': throughput,
             'ledger_closeout': {'matched': ledger},
             'status': {'ok': 100},
-            'cases': {
-                name: {'requests': 100, 'p95_seconds': value} for name, value in cases.items()
-            },
+            'cases': {name: {'requests': 100, 'p95_seconds': value} for name, value in cases.items()},
         }
         (phase / 'summary.json').write_text(json.dumps(phase_summary))
         (suite / 'summary.json').write_text(

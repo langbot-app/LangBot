@@ -359,8 +359,7 @@ def _record_metric(
         item['status'] = 'REGRESSION'
         direction = 'increased' if increase else 'decreased'
         result['regressions'].append(
-            f'{name} {direction} by {abs(item["change_ratio"]) * 100:.1f}% '
-            f'(limit {threshold * 100:.1f}%)'
+            f'{name} {direction} by {abs(item["change_ratio"]) * 100:.1f}% (limit {threshold * 100:.1f}%)'
         )
     result['metrics'][name] = item
     return item
@@ -545,8 +544,7 @@ def _compare_gc(result: dict[str, Any], before_path: Path, after_path: Path, lim
             elif metric_name == 'scan_median_ms' and ratio > limits['gc_scan_increase']:
                 metric['status'] = 'REGRESSION'
                 result['regressions'].append(
-                    f'{name} GC scan increased by {ratio * 100:.1f}% '
-                    f'(limit {limits["gc_scan_increase"] * 100:.1f}%)'
+                    f'{name} GC scan increased by {ratio * 100:.1f}% (limit {limits["gc_scan_increase"] * 100:.1f}%)'
                 )
         warnings = comparison.get('warnings', [])
         result.setdefault('warnings', []).extend(f'{name}: {warning}' for warning in warnings)
