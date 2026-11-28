@@ -431,3 +431,38 @@ async def test_platform_callback_carries_scope_without_holding_database_session(
 
     assert persistence_mgr.active_workspace is None
     logger.debug.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_load_bot_ignores_fields_derived_by_the_bot_service():
+    class ProbeAdapter:
+        def __init__(self, _config, _logger):
+            pass
+
+        def register_listener(self, *_args):
+            pass
+
+        async def kill(self):
+            return None
+
+    application = SimpleNamespace(logger=Mock(), workspace_service=_WorkspaceService())
+    platform_manager = PlatformManager(application)
+    platform_manager.adapter_dict = {'probe': ProbeAdapter}
+
+    runtime_bot = await platform_manager.load_bot(
+        _context(WORKSPACE_A, BOT_A),
+        {
+            'uuid': BOT_A,
+            'workspace_uuid': WORKSPACE_A,
+            'name': 'Probe',
+            'description': '',
+            'adapter': 'probe',
+            'adapter_config': {},
+            'enable': True,
+            'event_bindings': [],
+            # BotService.get_bot adds this for adapters with a native command menu.
+            'platform_command_registration': {'commands': []},
+        },
+    )
+
+    assert platform_manager.bots == [runtime_bot]
