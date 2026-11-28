@@ -514,9 +514,7 @@ class MixedScheduleTest(unittest.TestCase):
             bindir.mkdir()
             uv_stub = bindir / 'uv'
             uv_stub.write_text(
-                '#!/bin/sh\n'
-                'printf "%s\\n" "$*" >> "$TEST_CALLS"\n'
-                'case "$*" in *endurance*) exit 1 ;; esac\n'
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\ncase "$*" in *endurance*) exit 1 ;; esac\n'
             )
             uv_stub.chmod(0o700)
             result = subprocess.run(
@@ -596,7 +594,11 @@ class MixedScheduleTest(unittest.TestCase):
 
             (scenarios_suite / 'profile.json').unlink()
             missing_result = subprocess.run(
-                ['bash', '-e', '-c', command], cwd=root, capture_output=True, text=True, env=env
+                ['bash', '-e', '-c', command],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env=env,
             )
             self.assertEqual(missing_result.returncode, 1)
             self.assertIn('Missing suite coverage evidence for lane(s): scenarios', missing_result.stderr)
