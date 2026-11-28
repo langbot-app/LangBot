@@ -207,6 +207,11 @@ class HarnessRpc:
                 raise RpcError('invalid_request')
             return await HarnessKeyRotation(self.ap).ack(harness_id, device_id, kid, **params)
         service = HarnessOAuthService(self.ap)
+        if method == 'oauth.first_workspace':
+            target = params.get('workspace_uuid')
+            if set(params) != {'workspace_uuid'} or not isinstance(target, str) or not 0 < len(target) <= 36:
+                raise RpcError('invalid_request')
+            return await service.select_first_workspace(harness_id, device_id, target, kid=kid)
         if method == 'oauth.handoff.poll':
             if set(params) != {'handoff_ticket'}:
                 raise RpcError('invalid_request')

@@ -5,7 +5,9 @@ bundle. These cases exercise the same Core paths without a browser, so the
 handoff has runnable coverage where the private web build is unavailable.
 """
 
+import asyncio
 import base64
+import hmac
 import json
 import os
 import secrets
@@ -14,8 +16,11 @@ import uuid
 
 import pytest
 import sqlalchemy as sa
+from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
+from quart import Quart
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.api.http.controller.groups.harness import HarnessRouterGroup
 from langbot.pkg.api.http.service import totp
 from langbot.pkg.entity.persistence.harness_instance_key import HarnessInstanceKey, HarnessKeyAck
 from langbot.pkg.entity.persistence.harness_oauth import HarnessDevice, HarnessHandoff, HarnessOAuthGrant
@@ -24,8 +29,13 @@ from langbot.pkg.entity.persistence.totp import TotpCredential, TotpRecoveryCode
 from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState, WorkspaceMembership
 from langbot.pkg.harness.binding import HarnessBindings
+from langbot.pkg.harness import wiring
+from langbot.pkg.harness.auth import _oauth_context
+from langbot.pkg.harness.crypto.suite import INFO, derive, open_, seal
+from langbot.pkg.harness.crypto.transport import hs1_transcript
 from langbot.pkg.harness.handoff import HandoffRequired, HarnessHandoffs
 from langbot.pkg.harness.oauth import HarnessOAuthService
+from langbot.pkg.harness.rpc import HarnessRpc
 from langbot.pkg.utils import constants
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
@@ -117,6 +127,126 @@ def _link_token(link):
 
 def _code(key):
     return totp._hotp(key, totp._totp_counter(30), 6)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['success', 'expired', 'membership_removed', 'no_membership'])
+async def test_direct_password_enrollment(tmp_path, monkeypatch, outcome):
+    ap, engine, account, workspace, _, key, service, devices, _ = await _setup(tmp_path, monkeypatch)
+    try:
+        app = Quart(__name__)
+        await HarnessRouterGroup(ap, app).initialize()
+        client = app.test_client()
+        path = '/api/v1/harness/instance/password-enrollment'
+        static = x25519.X25519PrivateKey.generate()
+        signing = ed25519.Ed25519PrivateKey.generate()
+        payload = {
+            'instance_uuid': constants.instance_id, 'email': account.user, 'password': ap.test_password,
+            'device_kid': 'direct-device',
+            'x25519_pub': base64.b64encode(static.public_key().public_bytes_raw()).decode(),
+            'ed25519_pub': base64.b64encode(signing.public_key().public_bytes_raw()).decode(),
+        }
+        assert (await client.post(path, json=payload)).status_code == 404
+        wrong = await client.post(path, scheme='https', json={**payload, 'instance_uuid': 'other-instance'})
+        assert (wrong.status_code, (await wrong.get_json())['code']) == (409, 'invalid_instance')
+        missing = await client.post(path, scheme='https', json=payload)
+        assert (missing.status_code, (await missing.get_json())['code']) == (401, 'totp_required')
+        if outcome == 'no_membership':
+            async with engine.begin() as conn:
+                await conn.execute(sa.delete(WorkspaceMembership).where(WorkspaceMembership.account_uuid == account.uuid))
+        response = await client.post(path, scheme='https', json={**payload, 'totp_code': _code(key)})
+        assert response.status_code == 200
+        assert response.headers['Cache-Control'] == 'no-store'
+        data = (await response.get_json())['data']
+        if outcome == 'no_membership':
+            assert data == {'workspaces': []}
+            return
+        binding_id, kid = data['harness_id'], data['kid']
+        assert [item['uuid'] for item in data['workspaces']] == [workspace.uuid]
+        assert 'access_token' not in data and 'refresh_token' not in data
+        device = await service.lookup_device(binding_id, payload['device_kid'])
+        rpc = HarnessRpc(ap)
+
+        async def select(device_id=device['id'], target=workspace.uuid):
+            return await rpc._dispatch(binding_id, device_id, {
+                'method': 'oauth.first_workspace', 'params': {'workspace_uuid': target},
+            }, kid=kid)
+
+        for bad_device in (str(uuid.uuid4()), devices[0]['device_id']):
+            with pytest.raises(ValueError, match='^invalid_grant$'):
+                await select(bad_device)
+        with pytest.raises(ValueError, match='^workspace_forbidden$'):
+            await select(target=str(uuid.uuid4()))
+
+        async with engine.begin() as conn:
+            if outcome == 'expired':
+                await conn.execute(sa.update(HarnessRegistrationLink).where(
+                    HarnessRegistrationLink.id == binding_id,
+                ).values(expires_at=int(time.time())))
+            elif outcome == 'membership_removed':
+                await conn.execute(sa.delete(WorkspaceMembership).where(WorkspaceMembership.account_uuid == account.uuid))
+        if outcome == 'expired':
+            assert await service.lookup_device(binding_id, payload['device_kid']) is None
+            with pytest.raises(ValueError, match='^invalid_grant$'):
+                await select()
+        elif outcome == 'membership_removed':
+            with pytest.raises(ValueError, match='^workspace_forbidden$'):
+                await select()
+        else:
+            await wiring.install(ap)
+            first, second = await asyncio.gather(*(
+                _select_over_hts1(client, data, payload['device_kid'], static, signing, workspace.uuid)
+                for _ in range(2)
+            ))
+            accepted, denied = (first, second) if first['ok'] else (second, first)
+            assert accepted['ok'] and not denied['ok'] and denied['error']['code'] == 'invalid_grant'
+            tokens = accepted['result']
+            assert tokens['access_token'] and tokens['refresh_token']
+            assert tokens['workspace_uuid'] == workspace.uuid
+            ctx, _ = await _oauth_context(ap, tokens['access_token'], device_id=device['id'], binding_id=binding_id)
+            assert ctx.account_uuid == account.uuid
+            for wrong_token in (tokens['refresh_token'], await ap.user_service.generate_jwt_token(account)):
+                with pytest.raises(ValueError, match='^invalid_harness_access_token$'):
+                    await _oauth_context(ap, wrong_token)
+            with pytest.raises(ValueError, match='^invalid_harness_access_token$'):
+                await _oauth_context(ap, tokens['access_token'], device_id=devices[0]['device_id'])
+        async with engine.connect() as conn:
+            assert await conn.scalar(sa.select(sa.func.count()).select_from(HarnessOAuthGrant)) == (outcome == 'success')
+    finally:
+        await engine.dispose()
+
+
+async def _select_over_hts1(client, data, device_kid, static, signing, workspace_uuid):
+    def b64(value):
+        return base64.b64encode(value).decode()
+
+    selector = {'v': 1, 'harness_id': data['harness_id'], 'device_kid': device_kid, 'pinned_kid': data['kid']}
+    handshake = await client.post('/api/v1/harness/rpc/handshake', scheme='https', json=selector)
+    assert handshake.status_code == 200
+    hs1 = (await handshake.get_json())['hs1']
+    first = hs1_transcript(hs1['v'], hs1['kid'], hs1['ts'], hs1['nonce_s'], hs1['e_h'])
+    server_signing = ed25519.Ed25519PublicKey.from_public_bytes(base64.b64decode(data['pub_ed25519']))
+    server_signing.verify(base64.b64decode(hs1['sig_h']), first)
+    server_static = x25519.X25519PublicKey.from_public_bytes(base64.b64decode(data['pub_x25519']))
+    server_ephemeral = x25519.X25519PublicKey.from_public_bytes(base64.b64decode(hs1['e_h']))
+    ephemeral = x25519.X25519PrivateKey.generate()
+    ec = b64(ephemeral.public_key().public_bytes_raw())
+    transcript = first + b'\n' + ec.encode()
+    ikm = ephemeral.exchange(server_ephemeral) + ephemeral.exchange(server_static) + static.exchange(server_ephemeral)
+    c2h, h2c, confirm = derive(ikm, data['kid'], transcript)
+    request = {'v': 1, 'id': uuid.uuid4().hex, 'method': 'oauth.first_workspace',
+               'params': {'workspace_uuid': workspace_uuid}}
+    response = await client.post('/api/v1/harness/rpc', scheme='https', json={
+        **selector, 'nonce_s': hs1['nonce_s'],
+        'hs2': {'v': 1, 'e_c': ec, 'sig_c': b64(signing.sign(b'HTS1/HS2\n' + transcript)),
+                'confirm': b64(hmac.digest(confirm, INFO + transcript, 'sha256'))},
+        'frame': {'v': 1, 'kid': data['kid'], 'kind': 'rpc', 'seq': '0',
+                  'box': b64(seal(c2h, 0, json.dumps(request).encode()))},
+    })
+    assert response.status_code == 200
+    reply = json.loads(open_(h2c, 0, base64.b64decode((await response.get_json())['frame']['box'])))
+    assert reply['id'] == request['id']
+    return reply
 
 
 @pytest.mark.asyncio

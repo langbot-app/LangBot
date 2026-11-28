@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import json
 import os
+import re
 
 import quart
 
@@ -124,6 +125,41 @@ class HarnessRouterGroup(group.RouterGroup):
             if service is None:
                 return self._unavailable()
             response = self.success(data=service.instance_metadata())
+            response.headers['Cache-Control'] = 'no-store'
+            return response
+
+        @self.route('/instance/password-enrollment', methods=['POST'], auth_type=group.AuthType.NONE)
+        async def password_enrollment():
+            if self._enrollment_service() is None:
+                return self._unavailable()
+            limits = {'instance_uuid': 36, 'email': 320, 'password': 1024, 'device_kid': 128,
+                      'x25519_pub': 44, 'ed25519_pub': 44}
+            try:
+                payload = await read_rpc_payload()
+                if (not isinstance(payload, dict) or set(payload) - {'totp_code'} != set(limits)
+                        or any(not isinstance(payload[k], str) or not 0 < len(payload[k]) <= limit
+                               for k, limit in limits.items())
+                        or not re.fullmatch(r'[A-Za-z0-9_-]+', payload['device_kid'])
+                        or ('totp_code' in payload and (not isinstance(payload['totp_code'], str)
+                                                       or not 0 < len(payload['totp_code']) <= 32))):
+                    raise RpcError('invalid_request')
+                response = self.success(data=await HarnessOAuthService(self.ap).begin_password_enrollment(payload))
+            except RpcError as exc:
+                response = self.fail(str(exc), 'Invalid request parameters')
+                response.status_code = exc.status
+            except ValueError as exc:
+                code = str(exc)
+                if code == 'invalid device key':
+                    response = self.fail('invalid_device_key', 'Invalid request parameters')
+                    response.status_code = 400
+                elif code == 'invalid_instance':
+                    response = self.fail(code, 'Instance identity does not match')
+                    response.status_code = 409
+                elif code in {'totp_required', 'totp_invalid_code', 'invalid_grant'}:
+                    response = self.fail(code, 'Authentication did not complete')
+                    response.status_code = 401
+                else:
+                    raise
             response.headers['Cache-Control'] = 'no-store'
             return response
 

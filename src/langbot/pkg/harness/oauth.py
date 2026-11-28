@@ -11,18 +11,24 @@ import uuid
 
 import jwt
 import sqlalchemy as sa
+from argon2.exceptions import VerifyMismatchError
 
 from ..api.authz import permissions_for_role
-from ..api.http.service.totp import TotpRequiredError
+from ..api.http.service.totp import TotpInvalidCodeError, TotpRequiredError
 from ..entity.persistence.harness_oauth import HarnessDevice, HarnessOAuthGrant
 from ..entity.persistence.harness_registration import HarnessBinding, HarnessRegistrationLink
+from ..entity.persistence.user import User
+from ..entity.persistence.workspace import Workspace, WorkspaceMembership
 from ..utils import constants
-from .binding import _KEY, lock_keys
+from .binding import HarnessBindings, _KEY, lock_keys
 from .handoff import HandoffRequired, HarnessHandoffs
 from .rotation import SERVING_KEY_STATES, finish_if_ready
 
 ACCESS_TTL = 3600
 REFRESH_TTL = 180 * 24 * 3600
+FIRST_AUTH_TTL = 300
+_DIRECT = 'direct'
+_DEFAULT_SCOPES = ('workspace.view', 'agent.run', 'resource.view')
 SCOPES = frozenset({'workspace.view', 'resource.view', 'resource.manage', 'member.view', 'agent.run'})
 SCOPE_PERMISSIONS = {
     'workspace.view': 'workspace.view',
@@ -53,6 +59,92 @@ class HarnessOAuthService:
         self.engine = ap.persistence_mgr.get_db_engine()
         self.instance_uuid = constants.instance_id
 
+    async def begin_password_enrollment(self, payload: dict) -> dict:
+        bindings = HarnessBindings(self.ap)
+        if payload['instance_uuid'] != bindings.instance_uuid:
+            raise ValueError('invalid_instance')
+        for name in ('x25519_pub', 'ed25519_pub'):
+            _key_bytes(payload[name])
+        try:
+            token = await self.ap.user_service.authenticate(
+                payload['email'], payload['password'], payload.get('totp_code'),
+            )
+            account = await self.ap.user_service.get_authenticated_account(token)
+        except TotpRequiredError:
+            raise ValueError('totp_required') from None
+        except TotpInvalidCodeError:
+            raise ValueError('totp_invalid_code') from None
+        except (ValueError, VerifyMismatchError):
+            raise ValueError('invalid_grant') from None
+        workspaces = await self._workspaces(account.uuid)
+        if not workspaces:
+            return {'workspaces': []}
+
+        binding_id, device_id = str(uuid.uuid4()), str(uuid.uuid4())
+        async with self.engine.begin() as conn:
+            await lock_keys(conn)
+            key = await bindings._active_key(conn)
+            now = int(time.time())
+            expires_at = now + FIRST_AUTH_TTL
+            await conn.execute(HarnessRegistrationLink.__table__.insert().values(
+                id=binding_id, token_hash=_hash(f'consumed:{binding_id}'), instance_uuid=self.instance_uuid,
+                issuer_workspace_uuid=workspaces[0]['uuid'], created_by_account_uuid=account.uuid,
+                kid=key['kid'], preferred_auth=_DIRECT, expires_at=expires_at, consumed_at=now,
+            ))
+            await conn.execute(HarnessDevice.__table__.insert().values(
+                id=device_id, binding_id=binding_id, device_kid=payload['device_kid'],
+                x25519_pub=payload['x25519_pub'], ed25519_pub=payload['ed25519_pub'], platform='unknown', created_at=now,
+            ))
+        return {
+            'harness_id': binding_id, 'instance_uuid': bindings.instance_uuid, 'base_url': bindings.base_url,
+            'kid': key['kid'], 'pub_x25519': key['x25519_pub'], 'pub_ed25519': key['ed25519_pub'],
+            'expires_at': expires_at, 'workspaces': workspaces,
+        }
+
+    async def select_first_workspace(self, binding_id, device_id, workspace_uuid, *, kid):
+        """Complete a password enrollment after HTS1 proves possession of its keys."""
+        async with self.engine.begin() as conn:
+            await lock_keys(conn)
+            now = int(time.time())
+            link = (await conn.execute(sa.select(HarnessRegistrationLink.__table__).where(
+                HarnessRegistrationLink.id == binding_id, HarnessRegistrationLink.instance_uuid == self.instance_uuid,
+                HarnessRegistrationLink.preferred_auth == _DIRECT, HarnessRegistrationLink.revoked_at.is_(None),
+                HarnessRegistrationLink.consumed_at.is_not(None), HarnessRegistrationLink.expires_at > now,
+                HarnessRegistrationLink.kid == kid,
+            ))).mappings().one_or_none()
+            if link is None:
+                raise ValueError('invalid_grant')
+            device = (await conn.execute(sa.select(HarnessDevice.__table__).where(
+                HarnessDevice.id == device_id, HarnessDevice.binding_id == binding_id,
+                HarnessDevice.revoked_at.is_(None), HarnessDevice.account_uuid.is_(None),
+            ))).mappings().one_or_none()
+            if device is None:
+                raise ValueError('invalid_grant')
+            account_uuid = link['created_by_account_uuid']
+            role = await conn.scalar(sa.select(WorkspaceMembership.role).join(
+                User, User.uuid == WorkspaceMembership.account_uuid,
+            ).join(Workspace, Workspace.uuid == WorkspaceMembership.workspace_uuid).where(
+                User.uuid == account_uuid, User.status == 'active', Workspace.uuid == workspace_uuid,
+                Workspace.instance_uuid == self.instance_uuid, Workspace.status == 'active',
+                WorkspaceMembership.status == 'active',
+            ).with_for_update())
+            permissions = permissions_for_role(role) if role is not None else ()
+            scopes = [scope for scope in _DEFAULT_SCOPES if SCOPE_PERMISSIONS[scope] in permissions]
+            if 'workspace.view' not in scopes:
+                raise ValueError('workspace_forbidden')
+            # For direct enrollment the selected workspace owns management.
+            tokens = await self.finish_password_grant(
+                conn, {**link, 'issuer_workspace_uuid': workspace_uuid}, device, account_uuid, workspace_uuid, scopes, now,
+            )
+        return {**tokens, 'workspace_uuid': workspace_uuid}
+
+    async def _workspaces(self, account_uuid):
+        accesses = await self.ap.workspace_collaboration_service.list_account_workspaces(account_uuid)
+        return [
+            {'uuid': access.workspace.uuid, 'name': access.workspace.name, 'role': access.membership.role}
+            for access in accesses if 'workspace.view' in permissions_for_role(access.membership.role)
+        ]
+
     async def list_authorized_workspaces(
         self, binding_id: str, device_id: str, *, email: str, password: str, totp_code: str | None = None
     ) -> list[dict]:
@@ -75,21 +167,20 @@ class HarnessOAuthService:
                         HarnessRegistrationLink.instance_uuid == self.instance_uuid,
                         HarnessRegistrationLink.consumed_at.is_not(None),
                         HarnessRegistrationLink.revoked_at.is_(None),
+                        HarnessRegistrationLink.preferred_auth.is_distinct_from(_DIRECT),
                     )),
                 )
             )).one_or_none()
         if device is None:
             raise ValueError('invalid_device')
-        account = await self.ap.user_service.get_user_by_email(email)
         try:
-            await self.ap.user_service.authenticate(email, password, totp_code)
-        except Exception as exc:
+            token = await self.ap.user_service.authenticate(email, password, totp_code)
+            account = await self.ap.user_service.get_authenticated_account(token)
+        except (ValueError, VerifyMismatchError) as exc:
             raise ValueError('invalid_grant') from exc
         if account is None or (device[0] is not None and device[0] != account.uuid):
             raise ValueError('invalid_grant')
-        accesses = await self.ap.workspace_collaboration_service.list_account_workspaces(account.uuid)
-        return [{'uuid': access.workspace.uuid, 'name': access.workspace.name, 'role': access.membership.role}
-                for access in accesses]
+        return await self._workspaces(account.uuid)
 
     async def register_device(self, binding_id: str, enrollment_token: str, payload: dict) -> dict:
         required = ('device_kid', 'x25519_pub', 'ed25519_pub')
@@ -108,6 +199,8 @@ class HarnessOAuthService:
                     HarnessRegistrationLink.consumed_at.is_not(None),
                     HarnessRegistrationLink.revoked_at.is_(None),
                     HarnessRegistrationLink.instance_uuid == self.instance_uuid,
+                    HarnessRegistrationLink.preferred_auth.is_distinct_from(_DIRECT),
+                    HarnessRegistrationLink.expires_at > now,
                     sa.exists(sa.select(_KEY.c.kid).where(
                         _KEY.c.kid == HarnessRegistrationLink.kid, _KEY.c.status.in_(SERVING_KEY_STATES),
                     )),
@@ -158,6 +251,11 @@ class HarnessOAuthService:
                                 HarnessRegistrationLink.instance_uuid == self.instance_uuid,
                                 HarnessRegistrationLink.consumed_at.is_not(None),
                                 HarnessRegistrationLink.revoked_at.is_(None),
+                                sa.or_(
+                                    HarnessRegistrationLink.preferred_auth.is_distinct_from(_DIRECT),
+                                    HarnessRegistrationLink.expires_at > int(time.time()),
+                                    HarnessDevice.account_uuid.is_not(None),
+                                ),
                             )),
                         )
                     )
@@ -192,6 +290,7 @@ class HarnessOAuthService:
                                 HarnessRegistrationLink.instance_uuid == self.instance_uuid,
                                 HarnessRegistrationLink.consumed_at.is_not(None),
                                 HarnessRegistrationLink.revoked_at.is_(None),
+                                HarnessRegistrationLink.preferred_auth.is_distinct_from(_DIRECT),
                             )),
                         )
                     )

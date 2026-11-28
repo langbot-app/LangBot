@@ -84,6 +84,7 @@ class HarnessBindings:
             'enrollment_grant_ttl_seconds': _LINK_TTL,
             'capabilities': {
                 'password_authorization': True,
+                'direct_password_enrollment': True,
                 # Space-account authorization requires a trusted Space-to-
                 # instance credential exchange, which is not configured by
                 # this self-hosted enrollment protocol.

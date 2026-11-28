@@ -99,6 +99,7 @@ async def test_instance_metadata_requires_secure_enabled_oss_instance(monkeypatc
         'enrollment_grant_ttl_seconds': 1800,
         'capabilities': {
             'password_authorization': True,
+            'direct_password_enrollment': True,
             'space_authorization': False,
             'authorized_resource_listing': True,
         },
