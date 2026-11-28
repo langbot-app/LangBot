@@ -8,7 +8,7 @@ import {
   Ellipsis,
   FlaskConical,
   Info,
-  PanelLeftClose,
+  PanelRightClose,
   Trash2,
   Upload,
   Workflow as WorkflowIcon,
@@ -512,50 +512,6 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         }
         configContent={
           <div className="-m-4 flex h-[calc(100%+2rem)] min-w-0">
-            {canRun && testOpen && (
-              <aside
-                aria-label={t('workflows.test.title')}
-                className="flex w-80 shrink-0 flex-col border-r bg-background"
-              >
-                <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3 text-sm font-medium">
-                  <FlaskConical className="size-4" />
-                  <span className="truncate">{t('workflows.test.title')}</span>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-6 text-muted-foreground"
-                        aria-label={t('workflows.test.description')}
-                      >
-                        <Info className="size-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs whitespace-normal">
-                      {t('workflows.test.description')}
-                    </TooltipContent>
-                  </Tooltip>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="ml-auto size-7 text-muted-foreground"
-                    aria-label={t('workflows.test.collapse')}
-                    onClick={() => setTestOpen(false)}
-                  >
-                    <PanelLeftClose className="size-4" />
-                  </Button>
-                </div>
-                <div className="min-h-0 flex-1">
-                  <TestRunPanel
-                    workflowId={id}
-                    graph={graph!}
-                    onResult={applyRun}
-                  />
-                </div>
-              </aside>
-            )}
             <form
               id="workflow-form"
               className="relative h-full min-w-0 flex-1 overflow-hidden"
@@ -588,6 +544,50 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                 </div>
               )}
             </form>
+            {canRun && testOpen && (
+              <aside
+                aria-label={t('workflows.test.title')}
+                className="flex w-80 shrink-0 flex-col border-l bg-background"
+              >
+                <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3 text-sm font-medium">
+                  <FlaskConical className="size-4" />
+                  <span className="truncate">{t('workflows.test.title')}</span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-6 text-muted-foreground"
+                        aria-label={t('workflows.test.description')}
+                      >
+                        <Info className="size-3.5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-xs whitespace-normal">
+                      {t('workflows.test.description')}
+                    </TooltipContent>
+                  </Tooltip>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="ml-auto size-7 text-muted-foreground"
+                    aria-label={t('workflows.test.collapse')}
+                    onClick={() => setTestOpen(false)}
+                  >
+                    <PanelRightClose className="size-4" />
+                  </Button>
+                </div>
+                <div className="min-h-0 flex-1">
+                  <TestRunPanel
+                    workflowId={id}
+                    graph={graph!}
+                    onResult={applyRun}
+                  />
+                </div>
+              </aside>
+            )}
           </div>
         }
         monitoring={
