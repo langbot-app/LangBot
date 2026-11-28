@@ -30,12 +30,23 @@ uv run --no-sync python -m tools.entrypoints.baseline_compare BEFORE AFTER \
   --output baseline-comparison.md
 ```
 
-The command reads `gate/mixed.json`, `gate/gate.json`,
+The command accepts either the flat layout (`gate/`,
+`core-cold-startup-memory.json`, `gc-baseline-*.json`) or a standard 186
+golden-baseline root / `artifacts/` layout (falling back in deterministic order
+to `artifacts/mixload-pressure/gate`, `mixload-pressure/gate`,
+`artifacts/core-cold-start/core-cold-startup-memory.json`,
+`core-cold-start/core-cold-startup-memory.json`, and
+`artifacts/gc-baseline-*.json`). It reads `gate/mixed.json`, `gate/gate.json`,
 `gate/run-manifest.json`, `gate/suite/summary.json`, each phase's
 `gate/suite/<phase>/summary.json`, `gate/resources.jsonl`,
-`gc-baseline-*.json`, and `core-cold-startup-memory.json` when present. Phase
-delivery and throughput are aligned by phase name, latency by phase and case,
-and resource peaks by process name. It prints and optionally writes a Markdown
+`gc-baseline-*.json`, and `core-cold-startup-memory.json` (preferring
+`steady_state.core`, then `first_ready.core`, before falling back to legacy flat
+keys). By default, all three core sections (`mixload`, `cold`, `gc`) are
+required on both `BEFORE` and `AFTER` — missing any required section returns
+`INCOMPLETE` (exit code `1`). Pass `--sections` (for example `--sections gc` or
+`--sections mixload,gc`) to explicitly run a partial comparison. Phase delivery
+and throughput are aligned by phase name, latency by phase and case, and
+resource peaks by process name. It prints and optionally writes a Markdown
 summary with `PASS`, `REGRESSION`, or `INCOMPLETE`. Missing artifacts remain
 `MISSING`; they are never interpreted as zero. The defaults allow 10%
 delivery-rate loss, P95 growth, throughput loss, RSS growth, cold-start PSS
