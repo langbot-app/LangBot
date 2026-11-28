@@ -96,6 +96,37 @@ jobs:
         run: |
           python -m tools.entrypoints.regression_report core-smoke .qa/core-smoke \
             --sha "$GITHUB_SHA" --step-outcome "$RUN_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+      - name: Scan service logs
+        if: always()
+        run: |
+          out=.qa/core-smoke
+          logs=("$out/core.log" "$out/runtime.log" "$out/box.log")
+          present_logs=()
+          missing=0
+          for log in "${logs[@]}"; do
+            if [ -s "$log" ]; then
+              present_logs+=("$log")
+            else
+              echo "Expected non-empty service log missing: $log" >&2
+              missing=1
+            fi
+          done
+          if (( ${#present_logs[@]} == 0 )); then
+            exit 1
+          fi
+          set +e
+          uv run --no-sync python -m tools.entrypoints.log_scan \
+            --input "${present_logs[@]}" \
+            --allowlist tools/log_scan_allowlist.yaml --output "$out"
+          status=$?
+          set -e
+          if [ -f "$out/log-anomalies.md" ]; then
+            cat "$out/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if (( status != 0 )); then
+            exit "$status"
+          fi
+          exit "$missing"
       - name: Preserve verdicts and resource samples
         if: always()
         uses: actions/upload-artifact@v4
@@ -121,6 +152,7 @@ jobs:
             .qa/core-smoke/plugins/manifest.json
             .qa/core-smoke/plugins/*-build.log
             .qa/core-smoke/*.log
+            .qa/core-smoke/log-anomalies.*
           if-no-files-found: warn
           retention-days: 7
 
