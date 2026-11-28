@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { useTranslation } from 'react-i18next';
 import { Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
@@ -61,11 +62,12 @@ export default function StepPicker({
                 const meta = STEP_META[type];
                 const Icon = meta.icon;
                 return (
-                  <button
+                  <Button
                     key={type}
                     type="button"
+                    variant="ghost"
                     data-testid={`pick-${type}`}
-                    className="flex gap-2.5 rounded-lg p-2 text-left hover:bg-muted"
+                    className="h-auto items-start justify-start gap-2.5 rounded-lg p-2 text-left font-normal whitespace-normal"
                     onClick={() => onPick(type)}
                   >
                     <span
@@ -84,7 +86,7 @@ export default function StepPicker({
                         {t(`workflows.stepDesc.${type}`)}
                       </span>
                     </span>
-                  </button>
+                  </Button>
                 );
               })}
             </div>

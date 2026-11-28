@@ -101,13 +101,14 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
           {executions.map((execution) => {
             const active = selected?.uuid === execution.uuid;
             return (
-              <button
+              <Button
                 key={execution.uuid}
                 type="button"
+                variant="ghost"
                 aria-pressed={active}
                 data-testid="workflow-execution-row"
                 className={cn(
-                  'flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted/60',
+                  'h-auto w-full justify-start gap-3 rounded-lg px-2.5 py-2 text-left font-normal whitespace-normal',
                   active && 'bg-muted',
                 )}
                 onClick={() => void select(execution.uuid)}
@@ -126,7 +127,7 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
                 <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                   {formatDuration(execution.duration_ms)}
                 </span>
-              </button>
+              </Button>
             );
           })}
         </div>

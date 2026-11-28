@@ -5350,6 +5350,7 @@ const esES = {
       message: 'Mensaje',
       event: 'Evento',
       eventType: 'Evento a simular',
+      collapse: 'Ocultar prueba',
       sendEvent: 'Simular evento',
       mockHint:
         'Las acciones de plataforma se simulan, como al depurar un Agent.',

@@ -5244,6 +5244,7 @@ const viVN = {
       message: 'Tin nhắn',
       event: 'Sự kiện',
       eventType: 'Sự kiện mô phỏng',
+      collapse: 'Thu gọn chạy thử',
       sendEvent: 'Mô phỏng sự kiện',
       mockHint: 'Thao tác nền tảng được mô phỏng như khi gỡ lỗi Agent.',
     },

@@ -4985,6 +4985,7 @@ const zhHans = {
       message: '消息',
       event: '事件',
       eventType: '模拟的事件',
+      collapse: '收起试运行',
       sendEvent: '模拟触发',
       mockHint:
         '平台操作在这里是模拟执行的（和 Agent 调试一样），不会真的调用平台。',

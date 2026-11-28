@@ -43,6 +43,8 @@ interface ProcessorDetailWorkbenchProps {
   configTitle: string;
   configIcon?: ReactNode;
   configContent?: ReactNode;
+  /** Controls shown at the right end of the config card header. */
+  configActions?: ReactNode;
   configTabs?: {
     value: string;
     onValueChange: (value: string) => void;
@@ -82,6 +84,7 @@ export default function ProcessorDetailWorkbench({
   configTitle,
   configIcon,
   configContent,
+  configActions,
   configTabs,
   debugTitle,
   debugDescription,
@@ -131,6 +134,16 @@ export default function ProcessorDetailWorkbench({
             <span className="size-1.5 rounded-full bg-amber-500" />
             {unsavedLabel}
           </span>
+        )}
+        {configActions && (
+          <div
+            className={cn(
+              'flex shrink-0 items-center gap-2',
+              !isDirty && 'ml-auto',
+            )}
+          >
+            {configActions}
+          </div>
         )}
       </CardHeader>
       <CardContent className="min-h-0 min-w-0 flex-1 overflow-hidden p-4">

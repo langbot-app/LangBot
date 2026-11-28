@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { Badge } from '@/components/ui/badge';
 import { useTranslation } from 'react-i18next';
 import {
   CircleAlert,
@@ -59,12 +60,14 @@ function AddButton({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="icon"
           aria-label={t('workflows.canvas.addStep')}
           data-testid="add-step"
           className={cn(
-            'grid place-items-center rounded-full border bg-background text-muted-foreground shadow-sm transition hover:border-primary hover:text-primary',
+            'rounded-full text-muted-foreground shadow-sm hover:border-primary hover:text-primary',
             prominent
               ? 'size-7'
               : 'size-5 opacity-0 group-hover/link:opacity-100',
@@ -72,7 +75,7 @@ function AddButton({
           )}
         >
           <Plus className={prominent ? 'size-4' : 'size-3'} />
-        </button>
+        </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" side="right" align="start">
         <StepPicker
@@ -117,15 +120,16 @@ function StepCard({ step }: { step: WorkflowStep }) {
         }) + (run.branch ? ` · → ${branchLabel(step, run.branch, t)}` : '')
       : stepSummary(step, t, resources, label, triggers);
   return (
-    <button
+    <Button
       type="button"
+      variant="outline"
       data-testid={`step-${step.id}`}
       onClick={(event) => {
         event.stopPropagation();
         select(step.id);
       }}
       className={cn(
-        'relative flex w-60 items-center gap-2.5 rounded-xl border bg-card px-3 py-2.5 text-left shadow-sm transition hover:shadow-md',
+        'relative h-auto w-60 justify-start gap-2.5 rounded-xl bg-card px-3 py-2.5 text-left font-normal whitespace-normal shadow-sm hover:bg-card hover:shadow-md',
         selected === step.id && 'border-primary ring-2 ring-primary/20',
         stepIssues.length > 0 && 'border-destructive/60',
         run?.status === 'completed' && 'border-emerald-400',
@@ -174,7 +178,7 @@ function StepCard({ step }: { step: WorkflowStep }) {
           </TooltipContent>
         </Tooltip>
       )}
-    </button>
+    </Button>
   );
 }
 
@@ -249,9 +253,10 @@ function Subtree({ id }: { id: string }) {
                     </>
                   )}
                   <div className="h-3 w-px bg-border" />
-                  <span
+                  <Badge
+                    variant="outline"
                     className={cn(
-                      'max-w-40 truncate rounded-full border px-2 py-0.5 text-xs',
+                      'block max-w-40 truncate rounded-full font-normal',
                       branch.isElse
                         ? 'bg-muted text-muted-foreground'
                         : 'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300',
@@ -259,7 +264,7 @@ function Subtree({ id }: { id: string }) {
                     )}
                   >
                     {branch.label}
-                  </span>
+                  </Badge>
                   {tail({ from: id, branch: branch.id })}
                 </div>
               );

@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import {
   DropdownMenu,
@@ -222,7 +223,7 @@ function CommandFields({
                   })
                 }
               />
-              <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <Label className="font-normal flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
                 <Checkbox
                   checked={arg.required === true}
                   onCheckedChange={(checked) =>
@@ -236,7 +237,7 @@ function CommandFields({
                   }
                 />
                 {t('workflows.triggers.command.required')}
-              </label>
+              </Label>
               <Button
                 type="button"
                 variant="ghost"
@@ -273,7 +274,7 @@ function CommandFields({
       </Field>
       <Field label={t('workflows.triggers.command.bots')}>
         <div className="space-y-1.5 rounded-md border p-2">
-          <label className="flex items-center gap-2 text-sm">
+          <Label className="font-normal flex items-center gap-2 text-sm">
             <Checkbox
               checked={bots === 'all'}
               onCheckedChange={(checked) =>
@@ -281,12 +282,12 @@ function CommandFields({
               }
             />
             {t('workflows.triggers.command.allBots')}
-          </label>
+          </Label>
           {bots !== 'all' &&
             resources.bots.map((bot) => (
-              <label
+              <Label
                 key={bot.uuid}
-                className="flex items-center gap-2 pl-6 text-sm"
+                className="flex items-center gap-2 pl-6 text-sm font-normal"
               >
                 <Checkbox
                   checked={bots.includes(bot.uuid)}
@@ -300,7 +301,7 @@ function CommandFields({
                   }
                 />
                 {bot.name}
-              </label>
+              </Label>
             ))}
         </div>
       </Field>
@@ -547,7 +548,7 @@ function EventFields({
                     : eventGroupLabel(group.namespace, t)}
                 </span>
                 {group.namespace !== '_adapter' && group.events.length > 1 && (
-                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Label className="font-normal flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Checkbox
                       checked={whole}
                       onCheckedChange={(checked) =>
@@ -555,7 +556,7 @@ function EventFields({
                       }
                     />
                     {t('workflows.triggers.event.all')}
-                  </label>
+                  </Label>
                 )}
               </div>
               {group.events.map((event) => {
@@ -571,9 +572,9 @@ function EventFields({
                 if (unsupported) anyUnsupported = true;
                 const note = names?.join(' · ');
                 return (
-                  <label
+                  <Label
                     key={event}
-                    className="flex items-start gap-2 text-sm"
+                    className="flex items-start gap-2 text-sm leading-normal font-normal"
                     title={eventPatternDescription(event, t)}
                   >
                     <Checkbox
@@ -598,7 +599,7 @@ function EventFields({
                         </span>
                       )}
                     </span>
-                  </label>
+                  </Label>
                 );
               })}
             </div>

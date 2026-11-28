@@ -82,10 +82,12 @@ export function VariableMenu({
               <span className="truncate">{group.title}</span>
             </div>
             {group.options.map((option) => (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 key={option.path}
-                className="flex w-full items-center justify-between gap-3 rounded-md py-1.5 pr-2 pl-7 text-left hover:bg-muted"
+                className="h-auto w-full justify-between gap-3 rounded-md py-1.5 pr-2 pl-7 text-left font-normal"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onPick(option.path)}
               >
@@ -93,7 +95,7 @@ export function VariableMenu({
                 <span className="max-w-[45%] truncate text-xs text-muted-foreground">
                   {formatSample(option.sample)}
                 </span>
-              </button>
+              </Button>
             ))}
           </div>
         );

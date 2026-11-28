@@ -5280,6 +5280,7 @@ const enUS = {
       message: 'Message',
       event: 'Event',
       eventType: 'Event to simulate',
+      collapse: 'Collapse test run',
       sendEvent: 'Simulate event',
       mockHint:
         'Platform actions are simulated here, like in Agent debugging: nothing is sent to a real platform.',

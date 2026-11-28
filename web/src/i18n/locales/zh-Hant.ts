@@ -4985,6 +4985,7 @@ const zhHant = {
       message: '訊息',
       event: '事件',
       eventType: '模擬的事件',
+      collapse: '收起試執行',
       sendEvent: '模擬觸發',
       mockHint:
         '平台操作在這裡是模擬執行的（和 Agent 除錯一樣），不會真的呼叫平台。',

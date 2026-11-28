@@ -6,11 +6,20 @@ import {
   Copy,
   Download,
   Ellipsis,
+  FlaskConical,
+  Info,
+  PanelLeftClose,
   Trash2,
   Upload,
   Workflow as WorkflowIcon,
 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -83,6 +92,8 @@ function errorText(error: unknown) {
   );
 }
 
+const TEST_OPEN_KEY = 'langbot_workflow_test_open';
+
 export default function WorkflowDetailContent({ id }: { id: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -98,6 +109,14 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const [timezone, setTimezone] = useState('UTC');
   const [issues, setIssues] = useState<WorkflowIssue[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  // The test run is docked next to the canvas and stays collapsed until asked for.
+  const [testOpen, setTestOpenState] = useState(
+    () => localStorage.getItem(TEST_OPEN_KEY) === '1',
+  );
+  const setTestOpen = (open: boolean) => {
+    setTestOpenState(open);
+    localStorage.setItem(TEST_OPEN_KEY, open ? '1' : '0');
+  };
   const [lastRun, setLastRun] = useState<Record<string, WorkflowStepRun>>({});
   const [resources, setResources] = useState(EMPTY_RESOURCES);
   const [saving, setSaving] = useState(false);
@@ -392,9 +411,12 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         key={id}
         title={`${workflow.emoji || '🧭'} ${workflow.name}`}
         titleBadge={
-          <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+          <Badge
+            variant="outline"
+            className="rounded-full text-muted-foreground"
+          >
             {t('workflows.badge')}
-          </span>
+          </Badge>
         }
         titleAction={
           canManage ? (
@@ -471,37 +493,89 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         }
         configTitle={t('workflows.editor')}
         configIcon={<WorkflowIcon className="size-4" />}
-        configContent={
-          <form
-            id="workflow-form"
-            className="relative -m-4 h-[calc(100%+2rem)] overflow-hidden"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void save();
-            }}
-            onKeyDown={(event) => {
-              if (
-                event.key === 'Enter' &&
-                (event.target as HTMLElement).tagName === 'INPUT'
-              ) {
-                event.preventDefault();
-              }
-            }}
-          >
-            <StepCanvas />
-            {selected && (
-              <div className="absolute inset-y-0 right-0 z-20">
-                <StepPanel id={selected} />
-              </div>
-            )}
-          </form>
-        }
-        debugTitle={canRun ? t('workflows.test.title') : undefined}
-        debugDescription={t('workflows.test.description')}
-        debugContent={
-          canRun ? (
-            <TestRunPanel workflowId={id} graph={graph!} onResult={applyRun} />
+        configActions={
+          canRun && !testOpen ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setTestOpen(true)}
+            >
+              <FlaskConical className="size-4" />
+              {t('workflows.test.title')}
+            </Button>
           ) : undefined
+        }
+        configContent={
+          <div className="-m-4 flex h-[calc(100%+2rem)] min-w-0">
+            {canRun && testOpen && (
+              <aside
+                aria-label={t('workflows.test.title')}
+                className="flex w-80 shrink-0 flex-col border-r bg-background"
+              >
+                <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3 text-sm font-medium">
+                  <FlaskConical className="size-4" />
+                  <span className="truncate">{t('workflows.test.title')}</span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-6 text-muted-foreground"
+                        aria-label={t('workflows.test.description')}
+                      >
+                        <Info className="size-3.5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-xs whitespace-normal">
+                      {t('workflows.test.description')}
+                    </TooltipContent>
+                  </Tooltip>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="ml-auto size-7 text-muted-foreground"
+                    aria-label={t('workflows.test.collapse')}
+                    onClick={() => setTestOpen(false)}
+                  >
+                    <PanelLeftClose className="size-4" />
+                  </Button>
+                </div>
+                <div className="min-h-0 flex-1">
+                  <TestRunPanel
+                    workflowId={id}
+                    graph={graph!}
+                    onResult={applyRun}
+                  />
+                </div>
+              </aside>
+            )}
+            <form
+              id="workflow-form"
+              className="relative h-full min-w-0 flex-1 overflow-hidden"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void save();
+              }}
+              onKeyDown={(event) => {
+                if (
+                  event.key === 'Enter' &&
+                  (event.target as HTMLElement).tagName === 'INPUT'
+                ) {
+                  event.preventDefault();
+                }
+              }}
+            >
+              <StepCanvas />
+              {selected && (
+                <div className="absolute inset-y-0 right-0 z-20">
+                  <StepPanel id={selected} />
+                </div>
+              )}
+            </form>
+          </div>
         }
         monitoring={
           workspace?.permissions.includes('resource.view')

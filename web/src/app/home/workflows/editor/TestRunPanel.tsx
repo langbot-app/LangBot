@@ -147,7 +147,7 @@ export default function TestRunPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="test-run">
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {turns.length === 0 && (
           <p className="pt-10 text-center text-sm text-muted-foreground">
             {t('workflows.test.empty')}
@@ -232,8 +232,8 @@ export default function TestRunPanel({
         <div ref={bottom} />
       </div>
       <div className="space-y-2 border-t p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {testEvents.length > 0 && (
               <ToggleGroup
                 type="single"

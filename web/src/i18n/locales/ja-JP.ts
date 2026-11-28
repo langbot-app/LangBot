@@ -5291,6 +5291,7 @@ const jaJP = {
       message: 'メッセージ',
       event: 'イベント',
       eventType: '試すイベント',
+      collapse: 'テスト実行を閉じる',
       sendEvent: 'イベントを試す',
       mockHint:
         'プラットフォーム操作は Agent のデバッグと同じく模擬実行され、実際には呼び出されません。',
