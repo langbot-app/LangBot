@@ -26,7 +26,7 @@ def get_s3storage_module():
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def close_s3_provider_clients(monkeypatch):
+async def close_s3_provider_clients(s3_mock, monkeypatch):
     """Close every provider client created by a test before Moto is torn down."""
     s3storage = get_s3storage_module()
     provider_class = s3storage.S3StorageProvider
@@ -39,7 +39,10 @@ async def close_s3_provider_clients(monkeypatch):
 
     monkeypatch.setattr(s3storage, 'S3StorageProvider', create_provider)
     yield
-    await asyncio.gather(*(provider.shutdown() for provider in providers))
+    results = await asyncio.gather(*(provider.shutdown() for provider in providers), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
 
 
 @pytest.fixture

@@ -430,9 +430,8 @@ def test_real_mixed_media_sessions_and_published_output(
         cancelled_stage = cancelled_future.result(timeout=25)
         cancelled_run_id = cancelled_stage['run_id']
         survivor_run_id = next(row['run_id'] for row in staged_pair if row['run_id'] != cancelled_run_id)
-        assert _data(client.post(_url(cancel_shared, '/release'), headers=headers))['lifecycle'] == 'temporary'
-        observer.accelerate_expiry([cancel_shared])
         deadline = time.monotonic() + 20
+        row = None
         survivor_pins = []
         while time.monotonic() < deadline:
             row = observer.query('SELECT status FROM agent_run WHERE run_id=:run', {'run': cancelled_run_id})[0]
@@ -444,8 +443,11 @@ def test_real_mixed_media_sessions_and_published_output(
             if row['status'] in {'cancelled', 'failed', 'timeout'} and pins == {survivor_run_id}:
                 break
             time.sleep(0.05)
+        assert row is not None
         assert row['status'] in {'cancelled', 'failed', 'timeout'}, row
         assert {item['holder_id'] for item in survivor_pins} == {survivor_run_id}, survivor_pins
+        assert _data(client.post(_url(cancel_shared, '/release'), headers=headers))['lifecycle'] == 'temporary'
+        observer.accelerate_expiry([cancel_shared])
         observer.gc()
         survivor_pins = observer.query(
             "SELECT holder_id FROM artifact_references WHERE artifact_id=:ref AND holder_type='run_input'",
