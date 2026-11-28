@@ -4972,6 +4972,7 @@ const enUS = {
     title: 'Workflow',
     description:
       'Runs fixed steps for each message: classify, call models or APIs, then reply.',
+    createBasicInfo: 'Set a name and icon',
     bestFor: 'Keyword replies, routing by intent, answering from your own API',
     selectFromSidebar: 'Select a workflow from the sidebar',
     editor: 'Steps',

@@ -4985,6 +4985,7 @@ const jaJP = {
     title: 'ワークフロー',
     description:
       'メッセージごとに決まった手順を実行します：判定、モデルや API の呼び出し、返信。',
+    createBasicInfo: '名前とアイコンを設定',
     bestFor: 'キーワード返信、意図による振り分け、API の結果で返信',
     selectFromSidebar: 'サイドバーからワークフローを選択',
     editor: '手順',

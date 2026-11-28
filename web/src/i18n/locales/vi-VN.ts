@@ -4939,6 +4939,7 @@ const viVN = {
     title: 'Workflow',
     description:
       'Chạy các bước cố định cho mỗi tin nhắn: phân loại, gọi mô hình hoặc API rồi trả lời.',
+    createBasicInfo: 'Đặt tên và biểu tượng',
     bestFor:
       'Trả lời theo từ khóa, phân luồng theo ý định, trả lời từ API của bạn',
     selectFromSidebar: 'Chọn một workflow ở thanh bên',

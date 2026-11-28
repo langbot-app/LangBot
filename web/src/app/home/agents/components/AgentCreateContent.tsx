@@ -136,7 +136,9 @@ export default function AgentCreateContent({
           ? '⌨️'
           : kind === 'event_processor'
             ? '🧩'
-            : '🤖';
+            : kind === 'workflow'
+              ? '🧭'
+              : '🤖';
     const nextDefaultEmoji =
       nextKind === 'pipeline'
         ? '⚙️'
@@ -144,7 +146,9 @@ export default function AgentCreateContent({
           ? '⌨️'
           : nextKind === 'event_processor'
             ? '🧩'
-            : '🤖';
+            : nextKind === 'workflow'
+              ? '🧭'
+              : '🤖';
     if (kind !== nextKind) {
       setRunner('');
     }
@@ -457,7 +461,9 @@ export default function AgentCreateContent({
                 <CardHeader>
                   <CardTitle>{t('agents.basicInfo')}</CardTitle>
                   <CardDescription>
-                    {t('agents.createBasicInfoDescription')}
+                    {kind === 'workflow'
+                      ? t('workflows.createBasicInfo')
+                      : t('agents.createBasicInfoDescription')}
                   </CardDescription>
                 </CardHeader>
                 <CardContent>

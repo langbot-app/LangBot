@@ -4684,6 +4684,7 @@ const zhHans = {
     badge: '工作流',
     title: '工作流',
     description: '收到消息后按固定步骤处理：判断、调用模型或接口，然后回复。',
+    createBasicInfo: '设置名称和图标',
     bestFor: '关键词回复、按意图分流、查询接口后回复',
     selectFromSidebar: '从侧栏选择一个工作流',
     editor: '步骤编排',

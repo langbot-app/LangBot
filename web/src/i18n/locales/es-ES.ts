@@ -5043,6 +5043,7 @@ const esES = {
     title: 'Flujo de trabajo',
     description:
       'Ejecuta pasos fijos por mensaje: clasifica, llama a modelos o APIs y responde.',
+    createBasicInfo: 'Define un nombre y un icono',
     bestFor:
       'Respuestas por palabra clave, enrutar por intención, responder desde tu API',
     selectFromSidebar: 'Selecciona un flujo en la barra lateral',

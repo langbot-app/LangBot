@@ -576,7 +576,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
               {canManage &&
                 !templatesDismissed &&
                 graph?.nodes.length === 1 && (
-                  <div className="pointer-events-none absolute inset-x-0 top-36 z-10 flex justify-center">
+                  <div className="pointer-events-none absolute inset-x-0 top-52 z-10 flex justify-center">
                     <TemplateChooser
                       onDismiss={() => setTemplatesDismissed(true)}
                     />

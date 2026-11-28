@@ -4684,6 +4684,7 @@ const zhHant = {
     badge: '工作流',
     title: '工作流',
     description: '收到訊息後按固定步驟處理：判斷、呼叫模型或介面，然後回覆。',
+    createBasicInfo: '設定名稱和圖示',
     bestFor: '關鍵字回覆、依意圖分流、查詢介面後回覆',
     selectFromSidebar: '從側欄選擇一個工作流',
     editor: '步驟編排',
