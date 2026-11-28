@@ -3,7 +3,7 @@ import { instanceOrigin } from './instance-discovery.js';
 
 export type FirstAuthorizedWorkspace = { uuid: string; name: string; role: string };
 export type PasswordEnrollment = {
-  binding: { harness_id: string; instance_uuid: string; base_url: string; label: string; kind: 'self'; kid: string;
+  binding: { harness_id: string; instance_uuid: string; base_url: string; label: string; kind: 'self' | 'cloud'; kid: string;
     pub_x25519: string; pub_ed25519: string; preferred_auth: 'local' | 'space' };
   deviceId: string; deviceKid: string; deviceKeys: DeviceKeys; expiresAt: number;
   workspaces: readonly FirstAuthorizedWorkspace[];
@@ -38,7 +38,7 @@ export async function beginPasswordEnrollment(input: {
   return readEnrollment(body.data, { ...input, origin, deviceKid, deviceKeys }, 'local');
 }
 
-export function readEnrollment(data: any, input: { origin: string; instanceId: string; deviceKid: string; deviceKeys: DeviceKeys },
+export function readEnrollment(data: any, input: { origin: string; instanceId: string; deviceKid: string; deviceKeys: DeviceKeys; kind?: 'self' | 'cloud' },
   method: 'local' | 'space'): PasswordEnrollment {
   const { origin, deviceKid, deviceKeys } = input;
   if (Array.isArray(data?.workspaces) && data.workspaces.length === 0) throw new Error('no_workspaces');
@@ -51,19 +51,20 @@ export function readEnrollment(data: any, input: { origin: string; instanceId: s
     || !decodePublicKey(data.pub_x25519) || !decodePublicKey(data.pub_ed25519)
     || !Number.isSafeInteger(data.expires_at) || data.expires_at <= Date.now() / 1000
     || !Array.isArray(data.workspaces) || !data.workspaces.length
+    || (input.kind === 'cloud' && (method !== 'space' || data.workspaces.length !== 1))
     || !data.workspaces.every((item: any) => item && typeof item.uuid === 'string'
       && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.uuid)
       && typeof item.name === 'string' && typeof item.role === 'string')) throw new Error('invalid_enrollment_response');
   return {
     binding: { harness_id: data.harness_id, instance_uuid: data.instance_uuid, base_url: `${origin}/`,
-      label: origin, kind: 'self', kid: data.kid, pub_x25519: data.pub_x25519,
+      label: origin, kind: input.kind ?? 'self', kid: data.kid, pub_x25519: data.pub_x25519,
       pub_ed25519: data.pub_ed25519, preferred_auth: method },
     deviceId: data.device_id, deviceKid, deviceKeys, expiresAt: data.expires_at,
     workspaces: data.workspaces,
   };
 }
 
-export async function beginSpaceEnrollment(input: { origin: string; instanceId: string; signal: AbortSignal }) {
+export async function beginSpaceEnrollment(input: { origin: string; instanceId: string; kind?: 'self' | 'cloud'; signal: AbortSignal }) {
   const origin = instanceOrigin(input.origin);
   const deviceKeys = await generateDeviceKeys();
   const deviceKid = crypto.randomUUID();

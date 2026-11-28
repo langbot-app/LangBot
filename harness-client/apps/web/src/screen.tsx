@@ -14,6 +14,8 @@ import { InstanceKeyPanel } from './instance-key-panel';
 import { DirectBinding } from './direct-binding';
 import logo from './assets/langbot-logo.webp';
 
+const cloudOrigin = import.meta.env.VITE_HARNESS_CLOUD_ORIGIN || 'https://cloud.langbot.app';
+
 export function App({ accessClient }: {
   accessClient?: WorkspaceAccessClient;
 }) {
@@ -145,7 +147,7 @@ export function App({ accessClient }: {
             deviceKeys={deviceKeys} client={accessClient} workspacePanel={selected.deviceKid && selected.deviceId
               ? <WorkspaceDirectory instance={selected} deviceKeys={deviceKeys} session={sessions[selected.instance_uuid]}
                   onSession={session => setSessions(previous => ({ ...previous, [selected.instance_uuid]: session }))}
-                  onReconnect={() => { setKind('self'); setAdding(true); }} /> : undefined}
+                  onReconnect={() => { setKind(selected.kind); setAdding(true); }} /> : undefined}
             overview={<><InstanceDetails instance={selected} deviceKeys={deviceKeys} />
               <BindingSessionStatus key={selected.harness_id} session={sessions[selected.instance_uuid]} /></>} />
             : <InstanceDetails instance={selected} deviceKeys={deviceKeys} />}
@@ -162,9 +164,8 @@ export function App({ accessClient }: {
           </div>
         </div> : <>
         <div className="page-heading"><h1>{t(kind === 'cloud' ? 'cloudBind' : 'selfBind')}</h1><p>{t(kind === 'cloud' ? 'cloudHelp' : 'selfHelp')}</p></div>
-        {kind === 'self' ? <DirectBinding instances={instances} keys={registry ? deviceKeys : undefined} save={saveBinding} cancel={cancel} />
-          : <div className="card"><div className="card-content"><p role="status">{t('spaceUnavailable')}</p></div>
-            <div className="card-footer"><button type="button" className="button outline" onClick={cancel}>{t('cancelBinding')}</button></div></div>}
+        <DirectBinding key={kind} instances={instances} keys={registry ? deviceKeys : undefined} save={saveBinding}
+          cancel={cancel} cloudOrigin={kind === 'cloud' ? cloudOrigin : undefined} />
         </>}
       </section>
   </main>;

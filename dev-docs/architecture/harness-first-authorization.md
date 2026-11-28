@@ -73,8 +73,12 @@ start/authorize/callback/poll and `oauth.first_workspace` sequence above.
 The existing Space contract binds codes for this official callback to the
 Cloud instance and a Workspace. Without a Space launch grant this is the
 account's personal Workspace; authorization does not enumerate or authorize
-other Cloud workspaces. To connect in Cloud, open the browser URL directly
-instead of prompting for credentials or a registration link.
+other Cloud workspaces. The Cloud entry verifies `https://cloud.langbot.app` by
+default, requires `kind: cloud` and `space_authorization`, and opens the returned
+browser URL in the desktop system browser. For an approved Cloud test deployment
+only, set `VITE_HARNESS_CLOUD_ORIGIN` at build time to the exact trusted HTTPS
+origin configured with Space. The Cloud route has no instance-address, password,
+or registration-link prompt.
 
 Core requires a Cloud-bound result, resolves the authenticated Space Account
 against the verified Directory, and lists only the bound Workspace when the
@@ -82,6 +86,23 @@ Account and membership are active. First token issuance and refresh recheck
 the Directory, and the enrollment can be redeemed only for that Workspace.
 Cloud access tokens and refresh tokens cannot switch Workspaces. The Space
 bearer remains server-side. No Space repository change is required for the
-personal Workspace flow; adding team Workspace selection requires a distinct
-Space authorization context rather than treating an arbitrary client UUID as
-authority.
+personal Workspace flow.
+
+### Team Workspace authorization gap
+
+At Space revision `a135f289`, `GET /api/v1/cloud/v2/workspaces` lists
+memberships but does not authorize Harness. `POST /api/v1/cloud/v2/workspaces/:workspace_uuid/launch`
+returns a signed `workspace.launch` assertion for the Cloud WebUI callback;
+it does not issue a Harness-bound `redirect-v1` code. `POST /api/v1/accounts/oauth/authorize`
+can consume a `launch_grant`, but that revision has no route issuing
+one for a pending Harness attempt. Supplying no grant authorizes the personal
+Workspace only.
+
+What is missing is a Space-side team selection/consent step for the active
+Harness flow. It must check live membership and authorize exactly one selected
+Workspace for the signed-in Space account, intended Cloud instance, exact
+registered callback, and pending Harness authorization context. The exchange
+must return that Workspace under `cloud_workspace_uuid`, with one-time,
+short-lived authorization semantics. Core and the client already handle a
+single Space-authorized Workspace without distinguishing personal from team.
+Directory projection still verifies membership, but cannot expand the grant.

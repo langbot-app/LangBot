@@ -7,6 +7,10 @@ function isDesktopShell() {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+export async function openDesktopAuthorization(url: string) {
+  if (isDesktopShell()) await openUrl(url).catch(() => {});
+}
+
 export function BrowserHandoff({ url, cloud }: { url: string; cloud?: boolean }) {
   const { t } = useTranslation(undefined, { keyPrefix: 'registration' });
   async function openAuthorization(event: MouseEvent<HTMLAnchorElement>) {

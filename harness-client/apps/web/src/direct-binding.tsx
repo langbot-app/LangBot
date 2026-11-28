@@ -6,11 +6,11 @@ import { WorkspaceOAuthSession } from '@langbot-harness/core/oauth-session';
 import type { BrowserDeviceKeys } from '@langbot-harness/core/device-keys';
 import { createBindingRpc } from './binding-client';
 import { InstanceDiscovery } from './instance-discovery';
-import { BrowserHandoff } from './browser-handoff';
+import { BrowserHandoff, openDesktopAuthorization } from './browser-handoff';
 import type { BoundInstance } from './registry';
 
-export function DirectBinding({ instances, keys, save, cancel }: {
-  instances: BoundInstance[]; keys?: BrowserDeviceKeys; cancel: () => void;
+export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
+  instances: BoundInstance[]; keys?: BrowserDeviceKeys; cancel: () => void; cloudOrigin?: string;
   save: (instance: BoundInstance, session: WorkspaceOAuthSession, signal: AbortSignal) => Promise<void>;
 }) {
   const { t } = useTranslation(undefined, { keyPrefix: 'registration' });
@@ -24,23 +24,35 @@ export function DirectBinding({ instances, keys, save, cancel }: {
   const operation = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => operation.current?.abort(), []);
 
-  const conflict = verified && instances.some(item =>
-    (new URL(item.base_url).origin === verified.origin) !== (item.instance_uuid === verified.instanceId));
+  function hasConflict(instance: NonNullable<typeof verified>) {
+    return instances.some(item =>
+      (new URL(item.base_url).origin === instance.origin) !== (item.instance_uuid === instance.instanceId));
+  }
+  const conflict = verified && hasConflict(verified);
 
   async function submit(form?: HTMLFormElement) {
-    if (operation.current || !verified || !keys || conflict) return;
+    if (operation.current || (!verified && !cloudOrigin) || !keys || conflict) return;
     const op = new AbortController();
     operation.current = op; setBusy(true); setError(undefined);
     let session: WorkspaceOAuthSession | undefined;
     let savedKeys: PasswordEnrollment | undefined;
     try {
       if (!pending) {
+        let instance: NonNullable<typeof verified>;
+        try {
+          instance = verified ?? await discoverInstance(cloudOrigin!, AbortSignal.any([op.signal, AbortSignal.timeout(10_000)]));
+        } catch {
+          throw new Error('cloud_unavailable');
+        }
+        if (cloudOrigin && (instance.kind !== 'cloud' || !instance.space)) throw new Error('cloud_unavailable');
+        if (hasConflict(instance)) throw new Error('pin_changed');
         let result: PasswordEnrollment | undefined;
-        if (!form) {
-          if (!verified.space) return;
-          const attempt = await beginSpaceEnrollment({ ...verified, signal: op.signal });
+        if (!pending) {
+          if (!instance.space) return;
+          const attempt = await beginSpaceEnrollment({ ...instance, signal: op.signal });
           op.signal.throwIfAborted();
           setBrowserUrl(attempt.url);
+          if (cloudOrigin) void openDesktopAuthorization(attempt.url);
           const signal = AbortSignal.any([op.signal, AbortSignal.timeout(Math.max(0, attempt.expiresAt - Date.now()))]);
           while (!result) {
             await new Promise<void>((resolve, reject) => {
@@ -51,7 +63,7 @@ export function DirectBinding({ instances, keys, save, cancel }: {
             });
             result = await attempt.poll(signal);
           }
-        } else {
+        } else if (form && instance.password) {
         const data = new FormData(form);
         const password = String(data.get('password') ?? '');
         const totpCode = String(data.get('totp') ?? '').trim();
@@ -59,9 +71,10 @@ export function DirectBinding({ instances, keys, save, cancel }: {
           const field = form.elements.namedItem(name);
           if (field instanceof HTMLInputElement) field.value = '';
         }
-        result = await beginPasswordEnrollment({ ...verified, email: String(data.get('email') ?? ''),
+        result = await beginPasswordEnrollment({ ...instance, email: String(data.get('email') ?? ''),
           password, totpCode, signal: AbortSignal.any([op.signal, AbortSignal.timeout(15_000)]) });
         }
+        if (!result) return;
         op.signal.throwIfAborted();
         const known = instances.find(item => item.instance_uuid === result.binding.instance_uuid);
         if (known && (known.kid !== result.binding.kid || known.pub_ed25519 !== result.binding.pub_ed25519
@@ -88,7 +101,7 @@ export function DirectBinding({ instances, keys, save, cancel }: {
       if (!op.signal.aborted) {
         const code = cause instanceof Error ? cause.message : '';
         if (code === 'totp_required' || code === 'totp_invalid_code') setTotp(true);
-        setError(['totp_required', 'totp_invalid_code', 'no_workspaces', 'pin_changed', 'enrollment_expired', 'space_account_not_linked'].includes(code)
+        setError(['totp_required', 'totp_invalid_code', 'no_workspaces', 'pin_changed', 'enrollment_expired', 'space_account_not_linked', 'cloud_unavailable'].includes(code)
           ? code : pending ? 'selection_denied' : form ? 'enrollment_failed' : 'space_exchange_failed');
         if (pending) { setPending(undefined); setWorkspace(''); }
       }
@@ -101,8 +114,8 @@ export function DirectBinding({ instances, keys, save, cancel }: {
   }
 
   return <>
-    <InstanceDiscovery onVerified={setVerified} />
-    {verified && <form className="card page-enter" onSubmit={event => { event.preventDefault(); void submit(event.currentTarget); }}>
+    {!cloudOrigin && <InstanceDiscovery onVerified={setVerified} />}
+    {(cloudOrigin || verified) && <form className="card page-enter" onSubmit={event => { event.preventDefault(); void submit(event.currentTarget); }}>
       <div className="card-content">
         {conflict ? <p role="alert">{t('directErrors.pin_changed')}</p> : pending ? <>
           <label htmlFor="first-workspace">{t('bindingWorkspace')}</label>
@@ -110,19 +123,19 @@ export function DirectBinding({ instances, keys, save, cancel }: {
             <option value="" disabled>{t('chooseWorkspace')}</option>
             {pending.workspaces.map(item => <option key={item.uuid} value={item.uuid}>{item.name} ({item.role})</option>)}
           </select>
-        </> : verified.password && <>
+        </> : verified?.password && <>
           <label htmlFor="direct-email">{t('accountLabel')}</label><input id="direct-email" name="email" type="email" autoComplete="username" required disabled={busy} />
           <label htmlFor="direct-password">{t('passwordLabel')}</label><input id="direct-password" name="password" type="password" autoComplete="current-password" required disabled={busy} />
           {totp && <><label htmlFor="direct-totp">{t('totpLabel')}</label><input id="direct-totp" name="totp" inputMode="numeric" autoComplete="one-time-code" maxLength={32} required disabled={busy} /></>}
         </>}
-        {!pending && !verified.space && <p className="availability">{t('spaceUnavailable')}</p>}
+        {!cloudOrigin && !pending && !verified?.space && <p className="availability">{t('spaceUnavailable')}</p>}
         {browserUrl && <BrowserHandoff url={browserUrl} cloud />}
-        {!verified.password && <p className="availability">{t('passwordUnavailable')}</p>}
+        {!cloudOrigin && !verified?.password && <p className="availability">{t('passwordUnavailable')}</p>}
         {error && <p className="notice error" role="alert">{t(`directErrors.${error}`)}</p>}
       </div>
-      {!conflict && <div className="card-footer">{(verified.password || pending) && <button className="button" type="submit" disabled={busy || !keys || (!!pending && !workspace)} aria-busy={busy}>
+      {!conflict && <div className="card-footer">{(verified?.password || pending) && <button className="button" type="submit" disabled={busy || !keys || (!!pending && !workspace)} aria-busy={busy}>
         {busy && <span className="loading-indicator" aria-hidden="true" />}{t(busy ? 'connecting' : pending ? 'connectWorkspace' : 'verifyAccount')}
-      </button>}{!pending && verified.space && <button type="button" className="button outline" onClick={() => void submit()} disabled={busy || !keys}>{t('spaceAuthorize')}</button>}</div>}
+      </button>}{!pending && (cloudOrigin || verified?.space) && <button type="button" className="button outline" onClick={() => void submit()} disabled={busy || !keys}>{t(busy ? 'connecting' : 'spaceAuthorize')}</button>}</div>}
     </form>}
     <button className="button outline" type="button" onClick={() => { operation.current?.abort(); cancel(); }}>{t('cancelBinding')}</button>
   </>;

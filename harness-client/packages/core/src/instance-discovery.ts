@@ -17,8 +17,10 @@ export async function discoverInstance(input: string, signal: AbortSignal, reque
   const body = await response.json();
   const data = body?.data;
   if (body?.code !== 0 || data?.protocol !== 'HTS1' || typeof data.instance_uuid !== 'string'
-    || !data.instance_uuid.trim() || data.instance_uuid.length > 128 || typeof data.base_url !== 'string'
+    || !data.instance_uuid.trim() || data.instance_uuid.length > 128 || !['cloud', 'self'].includes(data.kind)
+    || typeof data.base_url !== 'string'
     || instanceOrigin(data.base_url) !== origin) throw new Error('instance_discovery_failed');
-  return { instanceId: data.instance_uuid, origin, password: data.capabilities?.direct_password_enrollment === true,
+  const kind = data.kind === 'cloud' ? 'cloud' as const : 'self' as const;
+  return { instanceId: data.instance_uuid, origin, kind, password: kind === 'self' && data.capabilities?.direct_password_enrollment === true,
     space: data.capabilities?.space_authorization === true };
 }

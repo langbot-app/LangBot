@@ -68,7 +68,10 @@ export function WorkspaceDirectory({ instance, deviceKeys, session, onSession, o
   }
 
   const current = items?.find(item => item.id === active);
-  if (instance.kind === 'cloud' && !session) return <p role="status">{t('bindingSessionAbsent')}</p>;
+  if (instance.kind === 'cloud' && !session) return <>
+    <p role="status">{t('bindingSessionAbsent')}</p>
+    <button type="button" className="button outline" onClick={onReconnect}>{t('spaceAuthorize')}</button>
+  </>;
   if (!session && !instance.initialWorkspaceId) return <button type="button" className="button outline" onClick={onReconnect}>{t('selfBind')}</button>;
   return <><form className="card" onSubmit={event => {
     event.preventDefault();

@@ -18,6 +18,7 @@ export function InstanceDiscovery({ onVerified }: { onVerified: (instance: Await
     setBusy(true); setFailed(false); setResult(undefined);
     try {
       const result = await discoverInstance(input, AbortSignal.any([pending.signal, AbortSignal.timeout(10_000)]));
+      if (result.kind !== 'self') throw new Error('instance_discovery_failed');
       if (!pending.signal.aborted) { setResult(result); onVerified(result); }
     } catch {
       if (!pending.signal.aborted) setFailed(true);

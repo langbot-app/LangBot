@@ -473,6 +473,10 @@ async def test_cloud_space_grant_requires_the_bound_projected_membership(tmp_pat
 
         rotated = await refresh(tokens['refresh_token'])
         assert rotated['refresh_token'] != tokens['refresh_token']
+        member.membership_status = 'removed'
+        with pytest.raises(ValueError, match='workspace_forbidden'):
+            await refresh(rotated['refresh_token'])
+        member.membership_status = 'active'
         member.account_status = 'disabled'
         with pytest.raises(ValueError, match='workspace_forbidden'):
             await refresh(rotated['refresh_token'])
