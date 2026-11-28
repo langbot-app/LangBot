@@ -73,10 +73,12 @@ class HarnessRouterGroup(group.RouterGroup):
         device_fields = {'instance_uuid': 36, 'device_kid': 128, 'x25519_pub': 44, 'ed25519_pub': 44}
 
         def valid_device_payload(payload, limits, optional=()):
-            return (isinstance(payload, dict) and set(payload) - set(optional) == set(limits)
-                    and all(isinstance(payload[k], str) and 0 < len(payload[k]) <= limit
-                            for k, limit in limits.items())
-                    and re.fullmatch(r'[A-Za-z0-9_-]+', payload['device_kid']) is not None)
+            return (
+                isinstance(payload, dict)
+                and set(payload) - set(optional) == set(limits)
+                and all(isinstance(payload[k], str) and 0 < len(payload[k]) <= limit for k, limit in limits.items())
+                and re.fullmatch(r'[A-Za-z0-9_-]+', payload['device_kid']) is not None
+            )
 
         def space_service(*, browser=False):
             bindings = self._service() if browser else self._enrollment_service()
@@ -86,6 +88,10 @@ class HarnessRouterGroup(group.RouterGroup):
                 return None
             return HarnessSpace(self.ap, bindings)
 
+        def local_enrollment_service():
+            service = self._enrollment_service()
+            return service if service is not None and not service.cloud else None
+
         async def space_response(handler):
             try:
                 response = await handler()
@@ -94,8 +100,14 @@ class HarnessRouterGroup(group.RouterGroup):
                 response.status_code = exc.status
             except ValueError as exc:
                 code = str(exc)
-                status = {'invalid_instance': 409, 'invalid device key': 400, 'invalid_space_attempt': 401,
-                          'space_account_not_linked': 403, 'space_exchange_failed': 502}.get(code)
+                status = {
+                    'invalid_instance': 409,
+                    'invalid device key': 400,
+                    'invalid_space_attempt': 401,
+                    'space_account_not_linked': 403,
+                    'workspace_forbidden': 403,
+                    'space_exchange_failed': 502,
+                }.get(code)
                 if status is None:
                     raise
                 response = self.fail(code, 'Space authorization did not complete')
@@ -142,8 +154,9 @@ class HarnessRouterGroup(group.RouterGroup):
                 payload = await read_rpc_payload()
                 if not isinstance(payload, dict) or set(payload) != {'state', 'code'}:
                     raise RpcError('invalid_request')
-                await service.complete(state=payload['state'], cookie=quart.request.cookies.get(COOKIE),
-                                       code=payload['code'])
+                await service.complete(
+                    state=payload['state'], cookie=quart.request.cookies.get(COOKIE), code=payload['code']
+                )
                 response = self.success()
                 response.delete_cookie(COOKIE, secure=True, httponly=True, samesite='Lax')
                 return response
@@ -158,8 +171,12 @@ class HarnessRouterGroup(group.RouterGroup):
 
             async def poll():
                 payload = await read_rpc_payload()
-                if (not isinstance(payload, dict) or set(payload) != {'attempt_id', 'poll_token'}
-                        or not isinstance(payload['attempt_id'], str) or len(payload['attempt_id']) != 36):
+                if (
+                    not isinstance(payload, dict)
+                    or set(payload) != {'attempt_id', 'poll_token'}
+                    or not isinstance(payload['attempt_id'], str)
+                    or len(payload['attempt_id']) != 36
+                ):
                     raise RpcError('invalid_request')
                 return self.success(await service.poll(payload['attempt_id'], payload['poll_token']))
 
@@ -179,15 +196,23 @@ class HarnessRouterGroup(group.RouterGroup):
             # Workspace roles, API keys, account cookies and Harness grants do not authorize rotation.
             secret = os.environ.get('LANGBOT_HARNESS_ROTATION_TOKEN', '')
             supplied = quart.request.headers.get('Authorization', '')
-            if (self._service() is None or len(secret) < 32 or quart.request.headers.get('Origin') is not None
-                    or not hmac.compare_digest(supplied.encode(), f'Bearer {secret}'.encode())):
+            if (
+                self._service() is None
+                or len(secret) < 32
+                or quart.request.headers.get('Origin') is not None
+                or not hmac.compare_digest(supplied.encode(), f'Bearer {secret}'.encode())
+            ):
                 return self._unavailable()
             service = HarnessKeyRotation(self.ap)
             try:
                 payload = await read_rpc_payload()
-                if (not isinstance(payload, dict) or set(payload) != {'mode', 'kid'}
-                        or payload['mode'] not in ('planned', 'emergency')
-                        or not isinstance(payload['kid'], str) or not 0 < len(payload['kid']) <= 128):
+                if (
+                    not isinstance(payload, dict)
+                    or set(payload) != {'mode', 'kid'}
+                    or payload['mode'] not in ('planned', 'emergency')
+                    or not isinstance(payload['kid'], str)
+                    or not 0 < len(payload['kid']) <= 128
+                ):
                     raise RpcError('invalid_request')
                 handler = service.plan if payload['mode'] == 'planned' else service.emergency
                 response = quart.jsonify(await handler(payload['kid']))
@@ -202,7 +227,7 @@ class HarnessRouterGroup(group.RouterGroup):
 
         @self.route('/register', methods=['POST'], auth_type=group.AuthType.NONE)
         async def register():
-            service = self._enrollment_service()
+            service = local_enrollment_service()
             if service is None:
                 return self._unavailable()
             payload = await quart.request.get_json(silent=True)
@@ -226,14 +251,15 @@ class HarnessRouterGroup(group.RouterGroup):
 
         @self.route('/instance/password-enrollment', methods=['POST'], auth_type=group.AuthType.NONE)
         async def password_enrollment():
-            if self._enrollment_service() is None:
+            if local_enrollment_service() is None:
                 return self._unavailable()
             limits = {**device_fields, 'email': 320, 'password': 1024}
             try:
                 payload = await read_rpc_payload()
-                if (not valid_device_payload(payload, limits, optional=('totp_code',))
-                        or ('totp_code' in payload and (not isinstance(payload['totp_code'], str)
-                                                       or not 0 < len(payload['totp_code']) <= 32))):
+                if not valid_device_payload(payload, limits, optional=('totp_code',)) or (
+                    'totp_code' in payload
+                    and (not isinstance(payload['totp_code'], str) or not 0 < len(payload['totp_code']) <= 32)
+                ):
                     raise RpcError('invalid_request')
                 response = self.success(data=await HarnessOAuthService(self.ap).begin_password_enrollment(payload))
             except RpcError as exc:
@@ -257,15 +283,18 @@ class HarnessRouterGroup(group.RouterGroup):
 
         @self.route('/bindings/<binding_id>/workspaces', methods=['POST'], auth_type=group.AuthType.NONE)
         async def authorized_workspaces(binding_id):
-            if self._enrollment_service() is None:
+            if local_enrollment_service() is None:
                 return self._unavailable()
             payload = await quart.request.get_json(silent=True)
             if not isinstance(payload, dict) or set(payload) - {'device_id', 'username', 'password', 'totp_code'}:
                 return self.http_status(400, 'invalid_authorization_payload', 'Invalid request parameters')
             try:
                 workspaces = await HarnessOAuthService(self.ap).list_authorized_workspaces(
-                    str(binding_id), payload.get('device_id'), email=payload.get('username'),
-                    password=payload.get('password'), totp_code=payload.get('totp_code'),
+                    str(binding_id),
+                    payload.get('device_id'),
+                    email=payload.get('username'),
+                    password=payload.get('password'),
+                    totp_code=payload.get('totp_code'),
                 )
             except ValueError as exc:
                 return self.http_status(401, str(exc), 'Invalid authentication credentials')
@@ -279,7 +308,7 @@ class HarnessRouterGroup(group.RouterGroup):
         @self.route('/registration-links', methods=['POST'], permission=Permission.HARNESS_MANAGE)
         async def issue(request_context: RequestContext):
             service = management_service(request_context)
-            if service is None:
+            if service is None or service.cloud:
                 return self._unavailable()
             payload = await quart.request.get_json(silent=True)
             label = payload.get('label') if isinstance(payload, dict) else None
@@ -293,13 +322,17 @@ class HarnessRouterGroup(group.RouterGroup):
 
         async def list_active(ctx, *, links):
             service = management_service(ctx)
-            if service is None:
+            if service is None or (links and service.cloud):
                 return self._unavailable()
             return self.success(await service.list_active(ctx, links=links))
 
         async def revoke(ctx, target_id, *, links):
             service = management_service(ctx)
-            if service is None or not await service.revoke(ctx, str(target_id), links=links):
+            if (
+                service is None
+                or (links and service.cloud)
+                or not await service.revoke(ctx, str(target_id), links=links)
+            ):
                 return self._unavailable()
             return self.success()
 
@@ -321,7 +354,7 @@ class HarnessRouterGroup(group.RouterGroup):
 
         @self.route('/bindings/<uuid:binding_id>/devices', methods=['POST'], auth_type=group.AuthType.NONE)
         async def register_device(binding_id):
-            if self._enrollment_service() is None:
+            if local_enrollment_service() is None:
                 return self._unavailable()
             payload = await quart.request.get_json(silent=True)
             if not isinstance(payload, dict):
@@ -352,9 +385,7 @@ class HarnessRouterGroup(group.RouterGroup):
                 context, _ = await _oauth_context(self.ap, token)
                 if context.harness_device_id != str(device_id):
                     return self.http_status(403, 'device_forbidden', 'Forbidden')
-                revoked = await HarnessOAuthService(self.ap).revoke_device(
-                    str(device_id), context.account_uuid
-                )
+                revoked = await HarnessOAuthService(self.ap).revoke_device(str(device_id), context.account_uuid)
             except ValueError as exc:
                 return self.http_status(401, str(exc), 'Invalid authentication credentials')
             if not revoked:

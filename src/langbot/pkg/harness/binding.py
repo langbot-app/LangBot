@@ -62,13 +62,21 @@ class HarnessBindings:
     def __init__(self, ap):
         config = ap.instance_config.data.get('harness', {})
         self.instance_uuid = constants.instance_id
-        if config.get('enabled') is not True or getattr(ap.deployment, 'mode', None) != 'oss' or not self.instance_uuid:
+        self.cloud = getattr(ap.deployment, 'mode', None) == 'cloud' and getattr(
+            ap.deployment, 'multi_workspace_enabled', False
+        )
+        if config.get('enabled') is not True or not self.instance_uuid:
+            raise ValueError('Harness registration unavailable')
+        if getattr(ap.deployment, 'mode', None) != 'oss' and not (
+            self.cloud
+            and getattr(getattr(ap, 'directory_projection_service', None), 'instance_uuid', None) == self.instance_uuid
+        ):
             raise ValueError('Harness registration unavailable')
         self.base_url = _https_origin(config.get('instance_origin'))
         self.client_origin = _https_origin(config.get('client_origin'))
         self.jwt_secret = ap.instance_config.data['system']['jwt']['secret']
         self.engine = ap.persistence_mgr.get_db_engine()
-        self.space_enabled = config.get('space_authorization') is True
+        self.space_enabled = self.cloud or config.get('space_authorization') is True
 
     def instance_metadata(self) -> dict:
         """Return the signed/enrollment identity advertised to a Harness client.
@@ -81,11 +89,12 @@ class HarnessBindings:
         return {
             'instance_uuid': self.instance_uuid,
             'base_url': self.base_url,
+            'kind': 'cloud' if self.cloud else 'self',
             'protocol': 'HTS1',
             'enrollment_grant_ttl_seconds': _LINK_TTL,
             'capabilities': {
-                'password_authorization': True,
-                'direct_password_enrollment': True,
+                'password_authorization': not self.cloud,
+                'direct_password_enrollment': not self.cloud,
                 'space_authorization': self.space_enabled,
                 'authorized_resource_listing': True,
             },
@@ -177,7 +186,9 @@ class HarnessBindings:
                     _LINK.c.revoked_at.is_(None),
                     _LINK.c.consumed_at.is_(None),
                     _LINK.c.expires_at > now,
-                    sa.exists(sa.select(_KEY.c.kid).where(_KEY.c.kid == _LINK.c.kid, _KEY.c.status.in_(('active', 'overlap')))),
+                    sa.exists(
+                        sa.select(_KEY.c.kid).where(_KEY.c.kid == _LINK.c.kid, _KEY.c.status.in_(('active', 'overlap')))
+                    ),
                 )
                 .values(consumed_at=now, token_hash=_digest(enrollment_token))
                 .returning(_LINK.c.id)

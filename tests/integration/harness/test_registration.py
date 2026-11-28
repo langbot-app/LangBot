@@ -54,9 +54,15 @@ async def test_cloud_mode_does_not_expose_partial_harness_enrollment(monkeypatch
     monkeypatch.setattr(constants, 'instance_id', 'isolated-cloud-instance')
     ap = SimpleNamespace(
         deployment=SimpleNamespace(mode='cloud'),
-        instance_config=SimpleNamespace(data={'harness': {
-            'enabled': True, 'instance_origin': 'https://cloud.example', 'client_origin': 'https://harness.example',
-        }}),
+        instance_config=SimpleNamespace(
+            data={
+                'harness': {
+                    'enabled': True,
+                    'instance_origin': 'https://cloud.example',
+                    'client_origin': 'https://harness.example',
+                }
+            }
+        ),
     )
     await wiring.install(ap)
     assert not hasattr(ap, 'harness_transport_factory')
@@ -75,13 +81,16 @@ async def test_instance_metadata_requires_secure_enabled_oss_instance(monkeypatc
     monkeypatch.setattr(constants, 'instance_id', 'metadata-instance')
     ap = SimpleNamespace(
         deployment=SimpleNamespace(mode='oss'),
-        instance_config=SimpleNamespace(data={
-            'harness': {
-                'enabled': True, 'instance_origin': 'https://instance.example',
-                'client_origin': 'https://harness.example',
-            },
-            'system': {'jwt': {'secret': 'metadata-test-secret'}},
-        }),
+        instance_config=SimpleNamespace(
+            data={
+                'harness': {
+                    'enabled': True,
+                    'instance_origin': 'https://instance.example',
+                    'client_origin': 'https://harness.example',
+                },
+                'system': {'jwt': {'secret': 'metadata-test-secret'}},
+            }
+        ),
         persistence_mgr=SimpleNamespace(get_db_engine=lambda: object()),
     )
     app = Quart(__name__)
@@ -95,6 +104,7 @@ async def test_instance_metadata_requires_secure_enabled_oss_instance(monkeypatc
     assert (await response.get_json())['data'] == {
         'instance_uuid': 'metadata-instance',
         'base_url': 'https://instance.example',
+        'kind': 'self',
         'protocol': 'HTS1',
         'enrollment_grant_ttl_seconds': 1800,
         'capabilities': {

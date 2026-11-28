@@ -173,7 +173,7 @@ class DirectoryProjectionService:
         async with self._sync_lock:
             await self._sync_once()
 
-    async def reconcile_workspaces(self, workspace_uuids: Iterable[str]) -> None:
+    async def reconcile_workspaces(self, workspace_uuids: Iterable[str]) -> tuple[DirectoryWorkspace, ...]:
         """Synchronously project an exact Workspace set without moving the event cursor."""
 
         requested = tuple(sorted({str(value).strip() for value in workspace_uuids if str(value).strip()}))
@@ -184,6 +184,7 @@ class DirectoryProjectionService:
         async with self._sync_lock:
             delta = await self.provider.fetch_workspaces(self.instance_uuid, requested)
             await self._apply_targeted_delta(delta, requested)
+            return delta.workspaces
 
     async def _apply_targeted_delta(
         self,

@@ -62,6 +62,26 @@ Core account; it does not link by email. Space's Billing OIDC is not involved.
 
 Enable with `harness.space_authorization: true` only on a self-hosted instance
 with a valid Space account binding. Instance metadata advertises the capability
-only when enabled. Cloud bindings and Cloud Space accounts aren't handled by
-this local-Core flow; do not advertise Cloud authorization through these OSS
-routes.
+only when enabled.
+
+## Verified Cloud
+
+Set `harness.enabled` and configure `instance_origin` to the exact origin of
+Space's `CLOUD_V2_CORE_PUBLIC_URL`. Verified Cloud advertises `kind: cloud`,
+Space authorization, and no password enrollment. Clients use the same
+start/authorize/callback/poll and `oauth.first_workspace` sequence above.
+The existing Space contract binds codes for this official callback to the
+Cloud instance and a Workspace. Without a Space launch grant this is the
+account's personal Workspace; authorization does not enumerate or authorize
+other Cloud workspaces. To connect in Cloud, open the browser URL directly
+instead of prompting for credentials or a registration link.
+
+Core requires a Cloud-bound result, resolves the authenticated Space Account
+against the verified Directory, and lists only the bound Workspace when the
+Account and membership are active. First token issuance and refresh recheck
+the Directory, and the enrollment can be redeemed only for that Workspace.
+Cloud access tokens and refresh tokens cannot switch Workspaces. The Space
+bearer remains server-side. No Space repository change is required for the
+personal Workspace flow; adding team Workspace selection requires a distinct
+Space authorization context rather than treating an arbitrary client UUID as
+authority.

@@ -213,6 +213,8 @@ class HarnessRpc:
                 raise RpcError('invalid_request')
             return await service.select_first_workspace(harness_id, device_id, target, kid=kid)
         if method == 'oauth.handoff.poll':
+            if service.cloud:
+                raise RpcError('unsupported_rpc_method')
             if set(params) != {'handoff_ticket'}:
                 raise RpcError('invalid_request')
             return await HarnessHandoffs(self.ap).poll(service, params['handoff_ticket'], harness_id, device_id, kid)
@@ -253,11 +255,24 @@ class HarnessRpc:
                             processors = await list_usable_processors(self.ap, context)
                     else:
                         processors = await list_usable_processors(self.ap, context)
-                return {'workspace_uuid': context.workspace_uuid, 'account_uuid': context.account_uuid,
-                        'processors': processors}
+                return {
+                    'workspace_uuid': context.workspace_uuid,
+                    'account_uuid': context.account_uuid,
+                    'processors': processors,
+                }
             if 'workspace.view' not in context.workspace.permissions:
                 raise RpcError('insufficient_scope')
             if method == 'workspace.list':
+                if service.cloud:
+                    access = await self.ap.workspace_collaboration_service.resolve_account_workspace(
+                        context.account_uuid, context.workspace_uuid
+                    )
+                    return {
+                        'workspace_uuid': context.workspace_uuid,
+                        'workspaces': [
+                            {'id': access.workspace.uuid, 'label': access.workspace.name},
+                        ],
+                    }
                 accesses = await self.ap.workspace_collaboration_service.list_account_workspaces(context.account_uuid)
                 return {
                     'workspace_uuid': context.workspace_uuid,

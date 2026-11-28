@@ -12,7 +12,8 @@ from ..api.authz import permissions_for_role
 from ..api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
 from ..entity.persistence.harness_oauth import HarnessDevice, HarnessOAuthGrant
 from ..entity.persistence.harness_registration import HarnessBinding
-from ..entity.persistence.user import AccountStatus
+from ..entity.persistence.user import AccountSource, AccountStatus
+from ..entity.persistence.workspace import MembershipSource, WorkspaceSource
 from ..utils import constants
 from .oauth import SCOPE_PERMISSIONS
 
@@ -49,7 +50,7 @@ async def _oauth_context(
         row = (
             (
                 await conn.execute(
-                    sa.select(HarnessOAuthGrant.__table__)
+                    sa.select(HarnessOAuthGrant.__table__, HarnessBinding.issuer_workspace_uuid)
                     .join(HarnessBinding, HarnessBinding.id == HarnessOAuthGrant.binding_id)
                     .join(HarnessDevice, HarnessDevice.id == HarnessOAuthGrant.device_id)
                     .where(
@@ -74,11 +75,23 @@ async def _oauth_context(
     account = await ap.user_service.get_user_by_uuid(claims['sub'])
     if account is None or account.status != AccountStatus.ACTIVE:
         raise ValueError('account_not_found')
+    is_cloud = getattr(getattr(ap, 'deployment', None), 'mode', None) == 'cloud'
+    if is_cloud and (
+        row['issuer_workspace_uuid'] != claims['ws']
+        or account.source != AccountSource.CLOUD_PROJECTION.value
+        or account.space_account_uuid != account.uuid
+    ):
+        raise ValueError('invalid_harness_grant')
     access = await ap.workspace_collaboration_service.resolve_account_workspace(account.uuid, claims['ws'])
+    if is_cloud and (
+        access.membership.source != MembershipSource.CLOUD_PROJECTION.value
+        or access.workspace.source != WorkspaceSource.CLOUD_PROJECTION.value
+    ):
+        raise ValueError('workspace_forbidden')
     role_permissions = set(permissions_for_role(access.membership.role))
     effective = frozenset(
         SCOPE_PERMISSIONS[scope]
-        for scope in scopes
+        for scope in set(scopes) & set(row['scope'].split())
         if scope in SCOPE_PERMISSIONS and SCOPE_PERMISSIONS[scope] in role_permissions
     )
     if not effective:
@@ -126,7 +139,10 @@ async def authenticate_session(ap, session):
         token = auth['token']
         if auth.get('kind') == 'oauth':
             context, revalidate = await _oauth_context(
-                ap, token, workspace_uuid, device_id=getattr(session, 'device_id', None),
+                ap,
+                token,
+                workspace_uuid,
+                device_id=getattr(session, 'device_id', None),
                 binding_id=getattr(session, 'binding_id', None),
             )
             await _send_authenticated(session, context)

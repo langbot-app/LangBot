@@ -13,6 +13,9 @@ import os
 import secrets
 import time
 import uuid
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import sqlalchemy as sa
@@ -37,6 +40,7 @@ from langbot.pkg.harness.crypto.transport import hs1_transcript
 from langbot.pkg.harness.handoff import HandoffRequired, HarnessHandoffs
 from langbot.pkg.harness.oauth import HarnessOAuthService
 from langbot.pkg.harness.rpc import HarnessRpc
+from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
 from langbot.pkg.utils import constants
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
@@ -143,7 +147,9 @@ async def test_direct_password_enrollment(tmp_path, monkeypatch, outcome):
         static = x25519.X25519PrivateKey.generate()
         signing = ed25519.Ed25519PrivateKey.generate()
         payload = {
-            'instance_uuid': constants.instance_id, 'email': account.user, 'password': ap.test_password,
+            'instance_uuid': constants.instance_id,
+            'email': account.user,
+            'password': ap.test_password,
             'device_kid': 'direct-device',
             'x25519_pub': base64.b64encode(static.public_key().public_bytes_raw()).decode(),
             'ed25519_pub': base64.b64encode(signing.public_key().public_bytes_raw()).decode(),
@@ -155,7 +161,9 @@ async def test_direct_password_enrollment(tmp_path, monkeypatch, outcome):
         assert (missing.status_code, (await missing.get_json())['code']) == (401, 'totp_required')
         if outcome == 'no_membership':
             async with engine.begin() as conn:
-                await conn.execute(sa.delete(WorkspaceMembership).where(WorkspaceMembership.account_uuid == account.uuid))
+                await conn.execute(
+                    sa.delete(WorkspaceMembership).where(WorkspaceMembership.account_uuid == account.uuid)
+                )
         response = await client.post(path, scheme='https', json={**payload, 'totp_code': _code(key)})
         assert response.status_code == 200
         assert response.headers['Cache-Control'] == 'no-store'
@@ -170,9 +178,15 @@ async def test_direct_password_enrollment(tmp_path, monkeypatch, outcome):
         rpc = HarnessRpc(ap)
 
         async def select(device_id=device['id'], target=workspace.uuid):
-            return await rpc._dispatch(binding_id, device_id, {
-                'method': 'oauth.first_workspace', 'params': {'workspace_uuid': target},
-            }, kid=kid)
+            return await rpc._dispatch(
+                binding_id,
+                device_id,
+                {
+                    'method': 'oauth.first_workspace',
+                    'params': {'workspace_uuid': target},
+                },
+                kid=kid,
+            )
 
         for bad_device in (str(uuid.uuid4()), devices[0]['device_id']):
             with pytest.raises(ValueError, match='^invalid_grant$'):
@@ -182,11 +196,17 @@ async def test_direct_password_enrollment(tmp_path, monkeypatch, outcome):
 
         async with engine.begin() as conn:
             if outcome == 'expired':
-                await conn.execute(sa.update(HarnessRegistrationLink).where(
-                    HarnessRegistrationLink.id == binding_id,
-                ).values(expires_at=int(time.time())))
+                await conn.execute(
+                    sa.update(HarnessRegistrationLink)
+                    .where(
+                        HarnessRegistrationLink.id == binding_id,
+                    )
+                    .values(expires_at=int(time.time()))
+                )
             elif outcome == 'membership_removed':
-                await conn.execute(sa.delete(WorkspaceMembership).where(WorkspaceMembership.account_uuid == account.uuid))
+                await conn.execute(
+                    sa.delete(WorkspaceMembership).where(WorkspaceMembership.account_uuid == account.uuid)
+                )
         if outcome == 'expired':
             assert await service.lookup_device(binding_id, payload['device_kid']) is None
             with pytest.raises(ValueError, match='^invalid_grant$'):
@@ -196,10 +216,12 @@ async def test_direct_password_enrollment(tmp_path, monkeypatch, outcome):
                 await select()
         else:
             await wiring.install(ap)
-            first, second = await asyncio.gather(*(
-                _select_over_hts1(client, data, payload['device_kid'], static, signing, workspace.uuid)
-                for _ in range(2)
-            ))
+            first, second = await asyncio.gather(
+                *(
+                    _select_over_hts1(client, data, payload['device_kid'], static, signing, workspace.uuid)
+                    for _ in range(2)
+                )
+            )
             accepted, denied = (first, second) if first['ok'] else (second, first)
             assert accepted['ok'] and not denied['ok'] and denied['error']['code'] == 'invalid_grant'
             tokens = accepted['result']
@@ -213,7 +235,9 @@ async def test_direct_password_enrollment(tmp_path, monkeypatch, outcome):
             with pytest.raises(ValueError, match='^invalid_harness_access_token$'):
                 await _oauth_context(ap, tokens['access_token'], device_id=devices[0]['device_id'])
         async with engine.connect() as conn:
-            assert await conn.scalar(sa.select(sa.func.count()).select_from(HarnessOAuthGrant)) == (outcome == 'success')
+            assert await conn.scalar(sa.select(sa.func.count()).select_from(HarnessOAuthGrant)) == (
+                outcome == 'success'
+            )
     finally:
         await engine.dispose()
 
@@ -236,15 +260,33 @@ async def _select_over_hts1(client, data, device_kid, static, signing, workspace
     transcript = first + b'\n' + ec.encode()
     ikm = ephemeral.exchange(server_ephemeral) + ephemeral.exchange(server_static) + static.exchange(server_ephemeral)
     c2h, h2c, confirm = derive(ikm, data['kid'], transcript)
-    request = {'v': 1, 'id': uuid.uuid4().hex, 'method': 'oauth.first_workspace',
-               'params': {'workspace_uuid': workspace_uuid}}
-    response = await client.post('/api/v1/harness/rpc', scheme='https', json={
-        **selector, 'nonce_s': hs1['nonce_s'],
-        'hs2': {'v': 1, 'e_c': ec, 'sig_c': b64(signing.sign(b'HTS1/HS2\n' + transcript)),
-                'confirm': b64(hmac.digest(confirm, INFO + transcript, 'sha256'))},
-        'frame': {'v': 1, 'kid': data['kid'], 'kind': 'rpc', 'seq': '0',
-                  'box': b64(seal(c2h, 0, json.dumps(request).encode()))},
-    })
+    request = {
+        'v': 1,
+        'id': uuid.uuid4().hex,
+        'method': 'oauth.first_workspace',
+        'params': {'workspace_uuid': workspace_uuid},
+    }
+    response = await client.post(
+        '/api/v1/harness/rpc',
+        scheme='https',
+        json={
+            **selector,
+            'nonce_s': hs1['nonce_s'],
+            'hs2': {
+                'v': 1,
+                'e_c': ec,
+                'sig_c': b64(signing.sign(b'HTS1/HS2\n' + transcript)),
+                'confirm': b64(hmac.digest(confirm, INFO + transcript, 'sha256')),
+            },
+            'frame': {
+                'v': 1,
+                'kid': data['kid'],
+                'kind': 'rpc',
+                'seq': '0',
+                'box': b64(seal(c2h, 0, json.dumps(request).encode())),
+            },
+        },
+    )
     assert response.status_code == 200
     reply = json.loads(open_(h2c, 0, base64.b64decode((await response.get_json())['frame']['box'])))
     assert reply['id'] == request['id']
@@ -259,14 +301,15 @@ async def test_space_harness_attempt_is_stateful_one_time_and_device_bound(tmp_p
     try:
         # A locally authenticated Space principal is required; email alone is not a link.
         async with engine.begin() as conn:
-            await conn.execute(sa.update(User).where(User.uuid == account.uuid)
-                               .values(space_account_uuid='space-subject-1'))
+            await conn.execute(
+                sa.update(User).where(User.uuid == account.uuid).values(space_account_uuid='space-subject-1')
+            )
         service = HarnessSpace(ap, HarnessBindings(ap))
         device = ed25519.Ed25519PrivateKey.generate()
         payload = {
-            'instance_uuid': constants.instance_id, 'device_kid': 'space-browser-device',
-            'x25519_pub': base64.b64encode(x25519.X25519PrivateKey.generate().public_key()
-                                            .public_bytes_raw()).decode(),
+            'instance_uuid': constants.instance_id,
+            'device_kid': 'space-browser-device',
+            'x25519_pub': base64.b64encode(x25519.X25519PrivateKey.generate().public_key().public_bytes_raw()).decode(),
             'ed25519_pub': base64.b64encode(device.public_key().public_bytes_raw()).decode(),
         }
         attempt = await service.start(payload)
@@ -277,12 +320,13 @@ async def test_space_harness_attempt_is_stateful_one_time_and_device_bound(tmp_p
         assert 'code_contract=redirect-v1' in browser_url and STATE_PREFIX in browser_url
         state = browser_url.split('state=', 1)[1].split('&', 1)[0]
         from urllib.parse import unquote
+
         state = unquote(state)
         calls = []
 
         async def exchange(code):
             calls.append(code)
-            return 'space-subject-1'
+            return 'space-subject-1', None
 
         service._exchange = exchange
         with pytest.raises(ValueError, match='^invalid_space_attempt$'):
@@ -298,12 +342,140 @@ async def test_space_harness_attempt_is_stateful_one_time_and_device_bound(tmp_p
         with pytest.raises(ValueError, match='^invalid_space_attempt$'):
             await service.poll(attempt['attempt_id'], 'A' * 43)
         async with engine.connect() as conn:
-            link = (await conn.execute(sa.select(HarnessRegistrationLink).where(
-                HarnessRegistrationLink.preferred_auth == 'direct_space',
-            ))).mappings().one()
-            assert link['token_hash'] == __import__('hashlib').sha256(
-                f"consumed:{link['id']}".encode()
-            ).hexdigest()
+            link = (
+                (
+                    await conn.execute(
+                        sa.select(HarnessRegistrationLink).where(
+                            HarnessRegistrationLink.preferred_auth == 'direct_space',
+                        )
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            assert link['token_hash'] == __import__('hashlib').sha256(f'consumed:{link["id"]}'.encode()).hexdigest()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_cloud_space_grant_requires_the_bound_projected_membership(tmp_path, monkeypatch):
+    from langbot.pkg.harness.space import HarnessSpace
+    from langbot.pkg.utils import httpclient
+
+    ap, engine, account, workspace, *_ = await _setup(tmp_path, monkeypatch)
+    try:
+        ap.deployment = SimpleNamespace(mode='cloud', multi_workspace_enabled=True)
+        ap.persistence_mgr.tenant_uow = lambda target: TenantUnitOfWork(engine, target)
+        member = SimpleNamespace(
+            account_uuid=account.uuid, account_status='active', membership_status='active', role='owner'
+        )
+        reconciled = []
+
+        async def reconcile(targets):
+            reconciled.append(targets)
+            assert targets == (workspace.uuid,)
+            return (SimpleNamespace(uuid=workspace.uuid, status='active', members=(member,)),)
+
+        ap.directory_projection_service = SimpleNamespace(
+            instance_uuid=constants.instance_id,
+            require_ready=lambda: None,
+            reconcile_workspaces=reconcile,
+        )
+        async with engine.begin() as conn:
+            await conn.execute(sa.update(User).values(source='cloud_projection', space_account_uuid=account.uuid))
+            await conn.execute(sa.update(Workspace).values(source='cloud_projection'))
+            await conn.execute(sa.update(WorkspaceMembership).values(source='cloud_projection'))
+            await conn.execute(sa.update(WorkspaceExecutionState).values(source='cloud'))
+
+        bindings = HarnessBindings(ap)
+        assert bindings.instance_metadata()['kind'] == 'cloud'
+        assert bindings.space_enabled and not bindings.instance_metadata()['capabilities']['password_authorization']
+        service = HarnessSpace(ap, bindings)
+        payload = {
+            'instance_uuid': constants.instance_id,
+            'device_kid': 'cloud-browser-device',
+            'x25519_pub': base64.b64encode(x25519.X25519PrivateKey.generate().public_key().public_bytes_raw()).decode(),
+            'ed25519_pub': base64.b64encode(
+                ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+            ).decode(),
+        }
+
+        @asynccontextmanager
+        async def exchange(url, *, json, allow_redirects, timeout):
+            assert url == 'https://space.langbot.app/api/v1/accounts/oauth/token'
+            assert not allow_redirects and timeout.total == 10
+            assert json == {
+                'code': 'v4_' + 'a' * 64,
+                'redirect_uri': f'{bindings.base_url}/auth/space/callback',
+                'instance_id': constants.instance_id,
+                'workspace_uuids': [],
+                'workspace_created_ats': {},
+            }
+            yield SimpleNamespace(
+                status=200,
+                data={
+                    'access_token': 'space-bearer',
+                    'cloud_workspace_uuid': workspace.uuid,
+                },
+            )
+
+        @asynccontextmanager
+        async def profile(url, *, headers, allow_redirects, timeout):
+            assert url == 'https://space.langbot.app/api/v1/accounts/me'
+            assert not allow_redirects and timeout.total == 10
+            assert headers == {'Authorization': 'Bearer space-bearer'}
+            yield SimpleNamespace(status=200, data={'account': {'uuid': account.uuid}})
+
+        async def read_response(response):
+            return {'code': 0, 'data': response.data}
+
+        monkeypatch.setattr(httpclient, 'get_session', lambda: SimpleNamespace(post=exchange, get=profile))
+        monkeypatch.setattr(httpclient, 'read_json_limited', read_response)
+
+        async def launch():
+            attempt = await service.start(payload)
+            url, cookie = await service.launch(parse_qs(urlsplit(attempt['browser_url']).query)['launch'][0])
+            return attempt, parse_qs(urlsplit(url).query)['state'][0], cookie
+
+        attempt, state, cookie = await launch()
+        code = 'v4_' + 'a' * 64
+        await service.complete(state=state, cookie=cookie, code=code)
+        _, replay_state, replay_cookie = await launch()
+        with pytest.raises(ValueError, match='^invalid_space_attempt$'):
+            await service.complete(state=replay_state, cookie=replay_cookie, code=code)
+        result = await service.poll(attempt['attempt_id'], attempt['poll_token'])
+        assert result['status'] == 'approved'
+        assert [item['uuid'] for item in result['workspaces']] == [workspace.uuid]
+        assert 'access_token' not in result and 'refresh_token' not in result
+
+        oauth = HarnessOAuthService(ap)
+        binding = result['harness_id']
+        device = await oauth.lookup_device(binding, payload['device_kid'])
+
+        async def select(target=workspace.uuid):
+            return await oauth.select_first_workspace(binding, device['id'], target, kid=result['kid'])
+
+        with pytest.raises(ValueError, match='workspace_forbidden'):
+            await select(str(uuid.uuid4()))
+        assert reconciled == [(workspace.uuid,)]
+        member.membership_status = 'removed'
+        with pytest.raises(ValueError, match='workspace_forbidden'):
+            await select()
+        member.membership_status = 'active'
+        tokens = await select()
+        with pytest.raises(ValueError):
+            await select()
+        assert (await _oauth_context(ap, tokens['access_token'], workspace.uuid))[0].account_uuid == account.uuid
+
+        async def refresh(token):
+            return await oauth.refresh_grant(token, binding_id=binding, device_id=device['id'])
+
+        rotated = await refresh(tokens['refresh_token'])
+        assert rotated['refresh_token'] != tokens['refresh_token']
+        member.account_status = 'disabled'
+        with pytest.raises(ValueError, match='workspace_forbidden'):
+            await refresh(rotated['refresh_token'])
     finally:
         await engine.dispose()
 

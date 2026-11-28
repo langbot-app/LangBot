@@ -75,6 +75,7 @@ function SpaceOAuthCallbackContent() {
   const [searchParams] = useSearchParams();
   const { t } = useTranslation();
   const isMountedRef = useRef(true);
+  const harnessCallbackRef = useRef<Promise<unknown> | null>(null);
   const directLaunchFragmentRef = useRef<{
     workspaceUuid: string | null;
     launchAssertion: string | null;
@@ -267,19 +268,30 @@ function SpaceOAuthCallbackContent() {
     const mode = searchParams.get('mode');
     const state = searchParams.get('state');
     if (state?.startsWith('harness_')) {
-      void httpClient.post('/api/v1/harness/space/callback', {
-        state,
-        code: searchParams.get('code'),
-      }).then(() => {
-        if (!isMountedRef.current) return;
-        setStatus('success');
-        window.opener?.postMessage({ type: 'langbot-harness-space-authorized' }, window.location.origin);
-      }).catch(() => {
-        if (!isMountedRef.current) return;
-        setStatus('error');
-        setErrorMessage(t('common.spaceLoginFailed'));
-      });
-      return () => { isMountedRef.current = false; };
+      harnessCallbackRef.current ??= httpClient.post(
+        '/api/v1/harness/space/callback',
+        {
+          state,
+          code: authCode,
+        },
+      );
+      void harnessCallbackRef.current
+        .then(() => {
+          if (!isMountedRef.current) return;
+          setStatus('success');
+          window.opener?.postMessage(
+            { type: 'langbot-harness-space-authorized' },
+            window.location.origin,
+          );
+        })
+        .catch(() => {
+          if (!isMountedRef.current) return;
+          setStatus('error');
+          setErrorMessage(t('common.spaceLoginFailed'));
+        });
+      return () => {
+        isMountedRef.current = false;
+      };
     }
     if (directLaunchFragmentRef.current === null) {
       const fragmentParams = new URLSearchParams(

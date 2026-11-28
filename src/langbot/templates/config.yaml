@@ -21,7 +21,8 @@ harness:
     enabled: false
     instance_origin: ''
     client_origin: ''
-    # Opt in to browser authorization for already-linked LangBot Space accounts.
+    # Self-hosted only: opt in to browser authorization for already-linked Space accounts.
+    # Verified Cloud uses Space automatically when Harness is enabled.
     space_authorization: false
 workspace:
     invitations:
