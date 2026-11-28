@@ -2147,7 +2147,7 @@ const enUS = {
           'Explicit operations users type, such as /help, /reset or /draw.',
       },
     },
-    fromPlugin: 'From a plugin',
+    fromPlugin: 'Plugin processor',
     fromPluginDescription:
       'Run logic written by a plugin, with no AI involved. The plugin handles messages and other events it declares.',
     eventProcessor: {
@@ -5314,9 +5314,10 @@ const enUS = {
       selectExecution: 'Select a run to see its steps',
     },
     presets: {
-      title: 'Start from',
+      title: 'Start from a template',
+      hint: 'Pick one to fill the canvas, then adjust the steps. Nothing is saved until you click Save.',
       blank: {
-        title: 'Blank',
+        title: 'Start blank',
         description: 'Just echoes the message; build from there',
       },
       intent: {

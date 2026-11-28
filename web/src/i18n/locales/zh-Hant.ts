@@ -2005,7 +2005,7 @@ const zhHant = {
         bestFor: '使用者主動輸入的明確操作，如 /help、/reset、/draw。',
       },
     },
-    fromPlugin: '來自外掛',
+    fromPlugin: '外掛處理器',
     fromPluginDescription:
       '由外掛撰寫的程式碼處理，不經過 AI。外掛依自己宣告的事件處理訊息和其他事件。',
     eventProcessor: {
@@ -5020,8 +5020,9 @@ const zhHant = {
     },
     presets: {
       title: '從範本開始',
+      hint: '選一個範本填好步驟，再按需修改；點儲存前不會生效。',
       blank: {
-        title: '空白',
+        title: '從空白開始',
         description: '只把訊息原樣回覆，從這裡開始搭',
       },
       intent: {

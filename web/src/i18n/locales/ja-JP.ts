@@ -2150,7 +2150,7 @@ const jaJP = {
         bestFor: '/help、/reset、/draw など、ユーザーが明示的に入力する操作。',
       },
     },
-    fromPlugin: 'プラグインから',
+    fromPlugin: 'プラグインプロセッサー',
     fromPluginDescription:
       'プラグインのコードで処理し、AI は使いません。プラグインが宣言したメッセージやその他のイベントを処理します。',
     eventProcessor: {
@@ -5325,9 +5325,10 @@ const jaJP = {
       selectExecution: '実行を選ぶと手順が表示されます',
     },
     presets: {
-      title: 'テンプレート',
+      title: 'テンプレートから始める',
+      hint: 'テンプレートで手順を用意してから調整します。保存するまで反映されません。',
       blank: {
-        title: '空白',
+        title: '空白から始める',
         description: 'メッセージをそのまま返すだけの最小構成',
       },
       intent: {

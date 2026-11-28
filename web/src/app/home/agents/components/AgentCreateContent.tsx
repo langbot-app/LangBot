@@ -1,11 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
-import {
-  presetGraph,
-  WORKFLOW_PRESETS,
-  type WorkflowPreset,
-} from '@/app/home/workflows/lib/presets';
+import { presetGraph } from '@/app/home/workflows/lib/presets';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useTranslation } from 'react-i18next';
@@ -65,7 +61,6 @@ export default function AgentCreateContent({
       : allowedKinds[0],
   );
   const [metadata, setMetadata] = useState<GetAgentMetadataResponseData>();
-  const [preset, setPreset] = useState<WorkflowPreset>('intent');
   const [runner, setRunner] = useState('');
   const [loading, setLoading] = useState(true);
   const loadMetadata = useCallback(async () => {
@@ -166,7 +161,8 @@ export default function AgentCreateContent({
         const result = await httpClient.createWorkflow({
           name: values.name,
           emoji: values.emoji,
-          graph: presetGraph(preset, t),
+          // Starts empty; the editor offers templates on first open.
+          graph: presetGraph('blank', t),
         });
         onCreated(result.workflow.uuid);
         navigate(`/home/workflows?id=${result.workflow.uuid}`);
@@ -326,7 +322,7 @@ export default function AgentCreateContent({
         <Button
           type="button"
           variant="ghost"
-          className="h-auto w-full items-start justify-start gap-3 whitespace-normal p-0 text-left font-normal hover:bg-transparent"
+          className="h-auto w-full items-start justify-start gap-3 whitespace-normal p-0 text-left font-normal hover:bg-transparent hover:text-foreground dark:hover:bg-transparent"
           data-processor-kind={
             pluginOptions.length === 1 ? pluginOptions[0].kind : undefined
           }
@@ -471,40 +467,6 @@ export default function AgentCreateContent({
                       onSubmit={form.handleSubmit(handleSubmit)}
                       className="space-y-4"
                     >
-                      {kind === 'workflow' && (
-                        <div className="space-y-2">
-                          <p className="text-sm font-medium">
-                            {t('workflows.presets.title')}
-                          </p>
-                          <ToggleGroup
-                            type="single"
-                            value={preset}
-                            onValueChange={(value) =>
-                              value && setPreset(value as WorkflowPreset)
-                            }
-                            variant="outline"
-                            className="grid w-full grid-cols-2 gap-2"
-                          >
-                            {WORKFLOW_PRESETS.map((item) => (
-                              <ToggleGroupItem
-                                key={item}
-                                value={item}
-                                data-testid={`workflow-preset-${item}`}
-                                className={optionClass}
-                              >
-                                <span className="min-w-0 space-y-1">
-                                  <span className="block text-sm font-medium text-foreground">
-                                    {t(`workflows.presets.${item}.title`)}
-                                  </span>
-                                  <span className="block text-xs font-normal leading-relaxed text-muted-foreground">
-                                    {t(`workflows.presets.${item}.description`)}
-                                  </span>
-                                </span>
-                              </ToggleGroupItem>
-                            ))}
-                          </ToggleGroup>
-                        </div>
-                      )}
                       <div
                         className={kind === 'workflow' ? 'hidden' : 'space-y-2'}
                       >

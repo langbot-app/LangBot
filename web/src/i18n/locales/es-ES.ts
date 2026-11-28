@@ -2164,7 +2164,7 @@ const esES = {
           'Operaciones explícitas que escribe el usuario, como /help, /reset o /draw.',
       },
     },
-    fromPlugin: 'Desde un plugin',
+    fromPlugin: 'Procesador de plugin',
     fromPluginDescription:
       'Ejecuta lógica escrita por un plugin, sin IA. El plugin gestiona los mensajes y demás eventos que declara.',
     eventProcessor: {
@@ -5384,9 +5384,10 @@ const esES = {
       selectExecution: 'Selecciona una ejecución para ver los pasos',
     },
     presets: {
-      title: 'Empezar con',
+      title: 'Empezar con una plantilla',
+      hint: 'Elige una para rellenar el lienzo y ajústala. No se guarda hasta pulsar Guardar.',
       blank: {
-        title: 'En blanco',
+        title: 'Empezar en blanco',
         description: 'Solo repite el mensaje; construye desde ahí',
       },
       intent: {

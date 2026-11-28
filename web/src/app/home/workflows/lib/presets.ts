@@ -149,17 +149,7 @@ export function presetGraph(preset: WorkflowPreset, t: T): WorkflowGraph {
         ],
       };
     default:
-      return {
-        nodes: [
-          start,
-          {
-            id: 'reply_1',
-            type: 'reply',
-            name: t('workflows.steps.reply'),
-            config: { text: '{{ start.text }}' },
-          },
-        ],
-        edges: [{ from: 'start', to: 'reply_1' }],
-      };
+      // Blank: only the trigger; steps are added from the canvas.
+      return { nodes: [start], edges: [] };
   }
 }

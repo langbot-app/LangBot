@@ -56,6 +56,7 @@ import { EditorContext, type EditorResources } from './editor/EditorContext';
 import StepCanvas from './editor/StepCanvas';
 import StepPanel from './editor/StepPanel';
 import TestRunPanel from './editor/TestRunPanel';
+import TemplateChooser from './editor/TemplateChooser';
 import RunHistory from './history/RunHistory';
 import { parseIssue } from './lib/issues';
 
@@ -109,6 +110,8 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const [timezone, setTimezone] = useState('UTC');
   const [issues, setIssues] = useState<WorkflowIssue[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  // Templates are offered on an empty workflow until the user picks one or starts blank.
+  const [templatesDismissed, setTemplatesDismissed] = useState(false);
   // The test run is docked next to the canvas and stays collapsed until asked for.
   const [testOpen, setTestOpenState] = useState(
     () => localStorage.getItem(TEST_OPEN_KEY) === '1',
@@ -140,6 +143,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
 
   useEffect(() => {
     setWorkflow(null);
+    setTemplatesDismissed(false);
     setGraphState(null);
     setSelected(null);
     setLastRun({});
@@ -569,6 +573,15 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
               }}
             >
               <StepCanvas />
+              {canManage &&
+                !templatesDismissed &&
+                graph?.nodes.length === 1 && (
+                  <div className="pointer-events-none absolute inset-x-0 top-36 z-10 flex justify-center">
+                    <TemplateChooser
+                      onDismiss={() => setTemplatesDismissed(true)}
+                    />
+                  </div>
+                )}
               {selected && (
                 <div className="absolute inset-y-0 right-0 z-20">
                   <StepPanel id={selected} />

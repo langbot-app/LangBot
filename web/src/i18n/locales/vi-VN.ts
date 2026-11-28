@@ -2122,7 +2122,7 @@ const viVN = {
         bestFor: 'Thao tác rõ ràng người dùng nhập, như /help, /reset, /draw.',
       },
     },
-    fromPlugin: 'Từ plugin',
+    fromPlugin: 'Bộ xử lý plugin',
     fromPluginDescription:
       'Chạy logic do plugin viết, không dùng AI. Plugin xử lý tin nhắn và các sự kiện khác mà nó khai báo.',
     eventProcessor: {
@@ -5277,9 +5277,10 @@ const viVN = {
       selectExecution: 'Chọn một lần chạy để xem các bước',
     },
     presets: {
-      title: 'Bắt đầu từ',
+      title: 'Bắt đầu từ mẫu',
+      hint: 'Chọn một mẫu để điền các bước rồi chỉnh. Chưa lưu cho tới khi bấm Lưu.',
       blank: {
-        title: 'Trống',
+        title: 'Bắt đầu trống',
         description: 'Chỉ lặp lại tin nhắn; xây tiếp từ đó',
       },
       intent: {

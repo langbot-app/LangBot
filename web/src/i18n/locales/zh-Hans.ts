@@ -2008,7 +2008,7 @@ const zhHans = {
         bestFor: '用户主动输入的明确操作，如 /help、/reset、/draw。',
       },
     },
-    fromPlugin: '来自插件',
+    fromPlugin: '插件处理器',
     fromPluginDescription:
       '由插件编写的代码处理，不经过 AI。插件按自己声明的事件处理消息和其他事件。',
     eventProcessor: {
@@ -5020,8 +5020,9 @@ const zhHans = {
     },
     presets: {
       title: '从模板开始',
+      hint: '选一个模板填好步骤，再按需修改；点保存前不会生效。',
       blank: {
-        title: '空白',
+        title: '从空白开始',
         description: '只把消息原样回复，从这里开始搭',
       },
       intent: {
