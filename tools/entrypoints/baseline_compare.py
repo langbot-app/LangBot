@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Compare two LangBot golden baseline directories.
-
-The command is deliberately a reader of existing regression artifacts.  It
-does not rerun a workload and it never treats an absent measurement as zero.
-"""
+"""Compare two LangBot golden baseline directories."""
 
 from __future__ import annotations
 
@@ -23,8 +19,25 @@ DEFAULT_THRESHOLDS = {
     'throughput_drop': 0.10,
     'rss_increase': 0.10,
     'pss_increase': 0.10,
+    'cpu_increase': 0.10,
     'gc_scan_increase': 0.15,
 }
+
+_MIXLOAD_FILES = ('mixed.json', 'gate.json', 'run-manifest.json')
+_ERROR_KEYS = {
+    'errors',
+    'error',
+    'failures',
+    'unhandled_errors',
+    'resource_errors',
+    'coverage_errors',
+    'infrastructure_error',
+    'group_failures',
+    'health_failures',
+    'observation_failures',
+    'sampling_errors',
+}
+_EXEMPTION_KEYS = {'ignored_errors', 'exempted_errors', 'allowlisted_errors', 'allowed_errors'}
 
 
 class BaselineError(ValueError):
@@ -35,8 +48,6 @@ def _read_json(path: Path) -> Any:
     try:
         with path.open(encoding='utf-8') as stream:
             return json.load(stream)
-    except FileNotFoundError:
-        raise
     except (OSError, json.JSONDecodeError) as exc:
         raise BaselineError(f'{path}: invalid JSON ({exc})') from exc
 
@@ -53,9 +64,9 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
         lines = path.read_text(encoding='utf-8').splitlines()
     except OSError as exc:
         raise BaselineError(f'{path}: cannot read ({exc})') from exc
-    if not lines:
-        raise BaselineError(f'{path}: no resource samples')
     for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
         try:
             value = json.loads(line)
         except json.JSONDecodeError as exc:
@@ -63,104 +74,111 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
         if not isinstance(value, dict):
             raise BaselineError(f'{path}:{number}: expected a JSON object')
         rows.append(value)
+    if not rows:
+        raise BaselineError(f'{path}: no resource samples')
     return rows
 
 
 def _walk(value: Any, path: tuple[str, ...] = ()):
     if isinstance(value, dict):
         for key, child in value.items():
-            yield from _walk(child, (*path, str(key)))
-            yield path + (str(key),), child
+            current = path + (str(key),)
+            yield current, child
+            yield from _walk(child, current)
     elif isinstance(value, list):
         for index, child in enumerate(value):
-            yield from _walk(child, (*path, str(index)))
-
-
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    value = float(value)
-    return value if math.isfinite(value) else None
+            yield from _walk(child, path + (str(index),))
 
 
 def _key_name(path: tuple[str, ...]) -> str:
     return path[-1].lower().replace('-', '_')
 
 
-def _numbers_for_keys(value: Any, keys: set[str]) -> list[tuple[tuple[str, ...], float]]:
-    result = []
-    for path, child in _walk(value):
-        if _key_name(path) not in keys:
-            continue
-        number = _number(child)
-        if number is not None:
-            result.append((path, number))
-    return result
+def _find_values(value: Any, keys: set[str]) -> list[Any]:
+    return [child for path, child in _walk(value) if _key_name(path) in keys]
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 def _normalize_metric(value: float, key: str) -> float:
     if key.endswith('_ms'):
         return value / 1000
-    if key.endswith('_kb'):
+    if key.endswith(('_kb', '_kib')):
         return value * 1024
     if key.endswith('_mb'):
         return value * 1024**2
+    if key.endswith('_mib'):
+        return value * 1024**2
+    if key.endswith('_gb'):
+        return value * 1024**3
+    if key.endswith('_gib'):
+        return value * 1024**3
     return value
 
 
-def _metric(value: Any, keys: set[str], *, maximum: bool = False) -> float | None:
-    found = _numbers_for_keys(value, keys)
+def _number_for_keys(value: Any, keys: set[str], *, maximum: bool = False) -> float | None:
+    found = []
+    for path, child in _walk(value):
+        key = _key_name(path)
+        if key in keys:
+            number = _number(child)
+            if number is not None:
+                found.append(_normalize_metric(number, key))
     if not found:
         return None
-    normalized = [(_normalize_metric(number, _key_name(path)), path) for path, number in found]
-    return max(item[0] for item in normalized) if maximum else normalized[0][0]
+    return max(found) if maximum else found[0]
 
 
-def _find_values(value: Any, keys: set[str]) -> list[Any]:
-    return [child for path, child in _walk(value) if _key_name(path) in keys]
-
-
-def _bool_value(value: Any, keys: set[str]) -> bool | None:
-    values = _find_values(value, keys)
-    booleans = [item for item in values if isinstance(item, bool)]
-    if not booleans:
-        return None
-    return all(booleans)
+def _error_text(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [str(value)] if value != 0 and math.isfinite(float(value)) else []
+    if isinstance(value, bool):
+        return ['true'] if value else []
+    if isinstance(value, list):
+        result: list[str] = []
+        for item in value:
+            result.extend(_error_text(item))
+        return result
+    if isinstance(value, dict):
+        return [json.dumps(value, ensure_ascii=False, sort_keys=True)] if value else []
+    return []
 
 
 def _strings(value: Any, keys: set[str]) -> list[str]:
-    result = []
-    for item in _find_values(value, keys):
-        if isinstance(item, str):
-            result.append(item)
-        elif isinstance(item, list):
-            result.extend(str(entry) for entry in item if isinstance(entry, (str, int, float)))
+    result: list[str] = []
+    for path, child in _walk(value):
+        if _key_name(path) in keys:
+            result.extend(_error_text(child))
     return result
 
 
-def _error_items(value: Any) -> list[str]:
-    return _strings(value, {'errors', 'error', 'failures', 'unhandled_errors', 'resource_errors'})
-
-
-def _exempted_errors(value: Any) -> set[str]:
-    return set(_strings(value, {'ignored_errors', 'exempted_errors', 'allowlisted_errors', 'allowed_errors'}))
-
-
 def _effective_errors(value: Any) -> list[str]:
-    exempted = _exempted_errors(value)
-    return [item for item in _error_items(value) if item not in exempted]
+    exempted = set(_strings(value, _EXEMPTION_KEYS))
+    return [item for item in _strings(value, _ERROR_KEYS) if item not in exempted]
 
 
-def _safe_ratio(before: float, after: float) -> float | None:
-    if before == 0:
-        return None if after == 0 else math.inf
-    return (after - before) / abs(before)
-
-
-def _comparison(before: float | None, after: float | None) -> dict[str, Any]:
+def _comparison(
+    before: float | None,
+    after: float | None,
+    *,
+    require_positive: bool = False,
+) -> dict[str, Any]:
     if before is None or after is None:
         return {'before': before, 'after': after, 'delta': None, 'change_ratio': None, 'status': 'MISSING'}
-    ratio = _safe_ratio(before, after)
+    if require_positive and (before <= 0 or after <= 0):
+        return {'before': before, 'after': after, 'delta': None, 'change_ratio': None, 'status': 'MISSING'}
+    if before == 0:
+        if after == 0:
+            return {'before': before, 'after': after, 'delta': 0.0, 'change_ratio': 0.0, 'status': 'OK'}
+        return {'before': before, 'after': after, 'delta': None, 'change_ratio': None, 'status': 'MISSING'}
+    ratio = (after - before) / abs(before)
     return {
         'before': before,
         'after': after,
@@ -177,70 +195,304 @@ def _threshold_failure(comparison: dict[str, Any], threshold: float, *, increase
     return ratio > threshold if increase else ratio < -threshold
 
 
-def _load_mixload(directory: Path) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+def _load_mixload(directory: Path) -> tuple[dict[str, Any], list[dict[str, Any]], list[str], bool]:
+    gate = directory / 'gate'
     artifacts: dict[str, Any] = {}
-    missing = []
-    for name in ('mixed.json', 'gate.json', 'run-manifest.json'):
-        path = directory / 'gate' / name
+    missing: list[str] = []
+    has_any = False
+    for name in _MIXLOAD_FILES:
+        path = gate / name
         if not path.is_file():
             missing.append(f'gate/{name}')
             continue
+        has_any = True
         artifacts[name] = _require_object(_read_json(path), path)
-    for path in sorted((directory / 'gate' / 'suite').glob('*/summary.json')):
+
+    root_summary_path = gate / 'suite' / 'summary.json'
+    if root_summary_path.is_file():
+        has_any = True
+        artifacts['suite/summary.json'] = _require_object(_read_json(root_summary_path), root_summary_path)
+    else:
+        missing.append('gate/suite/summary.json')
+
+    for path in sorted((gate / 'suite').glob('*/summary.json')):
+        has_any = True
         artifacts[f'suite/{path.parent.name}/summary.json'] = _require_object(_read_json(path), path)
-    resources_path = directory / 'gate' / 'resources.jsonl'
+
+    resources_path = gate / 'resources.jsonl'
     if resources_path.is_file():
+        has_any = True
         resources = _read_jsonl(resources_path)
     else:
         resources = []
         missing.append('gate/resources.jsonl')
-    return artifacts, resources, missing
+    return artifacts, resources, missing, has_any
 
 
-def _extract_mixload(artifacts: dict[str, Any], resources: list[dict[str, Any]]) -> dict[str, Any]:
-    combined = list(artifacts.values())
-    delivery_keys = {'delivery_ratio', 'delivery_rate', 'deliveryrate', 'successful_delivery_ratio'}
-    delivery = next(
-        (_metric(item, delivery_keys) for item in combined if _metric(item, delivery_keys) is not None),
-        None,
-    )
-    throughput_keys = {'achieved_rps', 'throughput', 'successful_rps', 'requests_per_second'}
-    throughput = next(
-        (_metric(item, throughput_keys) for item in combined if _metric(item, throughput_keys) is not None), None
-    )
-    p95_keys = {'p95', 'p95_seconds', 'p95_latency', 'p95_latency_seconds', 'p95_ms', 'p95_latency_ms'}
-    p95 = _metric(combined, p95_keys, maximum=True)
-    errors = [item for value in combined for item in _effective_errors(value)]
-    gate_passed = _bool_value(artifacts.get('gate.json', {}), {'passed'})
-    mixed_outcome = next(iter(_strings(artifacts.get('mixed.json', {}), {'outcome'})), None)
-    ledger_values = [
-        item
-        for value in combined
-        for item in _find_values(value, {'matched', 'ledger_consistency'})
-        if isinstance(item, bool)
-    ]
-    ledger = all(ledger_values) if ledger_values else None
-    error_rate = _metric(combined, {'error_rate', 'errorratio', 'failure_rate'})
-    if error_rate is None and delivery is not None:
-        error_rate = max(0.0, 1.0 - delivery)
-    rss_keys = {'rss_bytes', 'rss', 'peak_rss', 'peak_rss_bytes'}
-    rss = _metric(resources, rss_keys, maximum=True) or _metric(combined, rss_keys, maximum=True)
-    cpu_keys = {'cpu_seconds', 'cpu', 'cpu_usage_seconds', 'cpu_percent'}
-    cpu = _metric(resources, cpu_keys, maximum=True) or _metric(combined, cpu_keys, maximum=True)
-    completeness = artifacts.get('run-manifest.json', {}).get('completeness')
-    return {
-        'delivery_ratio': delivery,
-        'error_rate': error_rate,
-        'throughput': throughput,
-        'p95_seconds': p95,
-        'peak_rss_bytes': rss,
-        'peak_cpu': cpu,
-        'ledger_consistent': ledger,
-        'completeness': completeness,
-        'errors': errors,
-        'gate_passed': gate_passed,
-        'mixed_outcome': mixed_outcome,
+def _phase_map(artifacts: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    phases: dict[str, dict[str, Any]] = {}
+    problems: list[str] = []
+    root = artifacts.get('suite/summary.json')
+    if root is not None:
+        raw_phases = root.get('phases')
+        if isinstance(raw_phases, list):
+            for index, phase in enumerate(raw_phases):
+                if not isinstance(phase, dict) or not isinstance(phase.get('name'), str) or not phase['name']:
+                    problems.append(f'suite phase {index} has no name')
+                    continue
+                phases[phase['name']] = dict(phase)
+        elif raw_phases is not None:
+            problems.append('suite summary phases must be an array')
+
+    for key, phase in artifacts.items():
+        if not key.startswith('suite/') or key == 'suite/summary.json':
+            continue
+        name = key.removeprefix('suite/').removesuffix('/summary.json')
+        phases[name] = {**phases.get(name, {}), **phase}
+    if root is not None and not phases:
+        problems.append('suite summary contains no phases')
+    return phases, problems
+
+
+def _resource_peaks(rows: list[dict[str, Any]]) -> dict[str, dict[str, float | None]]:
+    targets: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        sources = row.get('targets')
+        if not isinstance(sources, dict):
+            sources = row.get('processes')
+        if not isinstance(sources, dict):
+            continue
+        for name, snapshot in sources.items():
+            if isinstance(snapshot, dict):
+                targets.setdefault(str(name), []).append(snapshot)
+
+    peaks: dict[str, dict[str, float | None]] = {}
+    for name, snapshots in targets.items():
+        peaks[name] = {
+            'rss_bytes': _number_for_keys(
+                snapshots,
+                {'rss_bytes', 'rss', 'peak_rss', 'peak_rss_bytes', 'rss_kb', 'rss_mb', 'rss_mib'},
+                maximum=True,
+            ),
+            'cpu_seconds': _number_for_keys(
+                snapshots,
+                {'cpu_seconds', 'cpu_time_seconds', 'cpu'},
+                maximum=True,
+            ),
+        }
+    return peaks
+
+
+def _phase_status_errors(phase: dict[str, Any], label: str) -> list[str]:
+    reasons: list[str] = []
+    status = phase.get('status')
+    if isinstance(status, str) and status.lower() not in {'ok', 'pass', 'passed', 'complete', 'success'}:
+        reasons.append(f'{label} status={status}')
+    elif isinstance(status, dict):
+        for name, count in status.items():
+            if name.lower() in {'ok', 'passed', 'success'}:
+                continue
+            number = _number(count)
+            if number is None or number > 0:
+                reasons.append(f'{label} status {name}={count}')
+    return reasons
+
+
+def _artifact_failures(artifacts: dict[str, Any], phases: dict[str, dict[str, Any]]) -> tuple[list[str], list[str]]:
+    regressions: list[str] = []
+    incomplete: list[str] = []
+    for name, artifact in artifacts.items():
+        if artifact.get('passed') is False:
+            regressions.append(f'{name} passed=false')
+        ledger = artifact.get('ledger_closeout')
+        if isinstance(ledger, dict) and ledger.get('matched') is False:
+            regressions.append(f'{name} ledger_closeout.matched=false')
+        outcome = artifact.get('outcome')
+        if isinstance(outcome, str) and outcome.upper() not in {'PASS', 'OK', 'SUCCESS', 'COMPLETE'}:
+            (incomplete if outcome.upper() in {'INCOMPLETE', 'UNKNOWN'} else regressions).append(
+                f'{name} outcome={outcome}'
+            )
+        for error in _effective_errors(artifact):
+            regressions.append(f'{name}: {error}')
+        requests = _number(artifact.get('requests'))
+        successful = _number(artifact.get('successful_requests'))
+        if requests is not None and successful is not None:
+            if requests < 0 or successful < 0 or successful > requests:
+                regressions.append(f'{name} request accounting is invalid')
+            elif requests != successful:
+                regressions.append(f'{name} requests != successful_requests ({requests:g} != {successful:g})')
+
+    for name, phase in phases.items():
+        regressions.extend(_phase_status_errors(phase, name))
+        ledger = phase.get('ledger_closeout')
+        if isinstance(ledger, dict) and ledger.get('matched') is False:
+            regressions.append(f'{name} ledger_closeout.matched=false')
+        elif not isinstance(ledger, dict):
+            incomplete.append(f'{name} ledger_closeout is missing')
+        requests = _number(phase.get('requests'))
+        successful = _number(phase.get('successful_requests'))
+        if requests is None or successful is None:
+            incomplete.append(f'{name} requests/successful_requests are missing')
+        elif requests < 0 or successful < 0 or successful > requests:
+            regressions.append(f'{name} request accounting is invalid')
+        elif requests != successful:
+            regressions.append(f'{name} requests != successful_requests ({requests:g} != {successful:g})')
+        for error in _effective_errors(phase):
+            regressions.append(f'{name}: {error}')
+    return regressions, incomplete
+
+
+def _record_metric(
+    result: dict[str, Any],
+    name: str,
+    before: float | None,
+    after: float | None,
+    *,
+    threshold: float | None = None,
+    increase: bool = True,
+    require_positive: bool = False,
+) -> dict[str, Any]:
+    item = _comparison(before, after, require_positive=require_positive)
+    if item['status'] == 'MISSING':
+        result['missing'].append(f'metric: {name}')
+    elif threshold is not None and _threshold_failure(item, threshold, increase=increase):
+        item['status'] = 'REGRESSION'
+        direction = 'increased' if increase else 'decreased'
+        result['regressions'].append(
+            f'{name} {direction} by {abs(item["change_ratio"]) * 100:.1f}% '
+            f'(limit {threshold * 100:.1f}%)'
+        )
+    result['metrics'][name] = item
+    return item
+
+
+def _compare_mixload(
+    result: dict[str, Any],
+    before: tuple[dict[str, Any], list[dict[str, Any]], list[str], bool],
+    after: tuple[dict[str, Any], list[dict[str, Any]], list[str], bool],
+    limits: dict[str, float],
+) -> None:
+    before_artifacts, before_resources, before_missing, before_has_any = before
+    after_artifacts, after_resources, after_missing, after_has_any = after
+    if not before_has_any and not after_has_any:
+        return
+    result['missing'].extend(f'before: {item}' for item in before_missing)
+    result['missing'].extend(f'after: {item}' for item in after_missing)
+    before_phases, before_phase_problems = _phase_map(before_artifacts)
+    after_phases, after_phase_problems = _phase_map(after_artifacts)
+    result['missing'].extend(f'before: {item}' for item in before_phase_problems)
+    result['missing'].extend(f'after: {item}' for item in after_phase_problems)
+    result['mixload'] = {
+        'before': {'phases': before_phases, 'processes': _resource_peaks(before_resources)},
+        'after': {'phases': after_phases, 'processes': _resource_peaks(after_resources)},
     }
+
+    before_failures, before_incomplete = _artifact_failures(before_artifacts, before_phases)
+    after_failures, after_incomplete = _artifact_failures(after_artifacts, after_phases)
+    result['regressions'].extend(before_failures + after_failures)
+    result['missing'].extend(f'before: {item}' for item in before_incomplete)
+    result['missing'].extend(f'after: {item}' for item in after_incomplete)
+
+    manifests = (before_artifacts.get('run-manifest.json'), after_artifacts.get('run-manifest.json'))
+    completeness = tuple(item.get('completeness') if item else None for item in manifests)
+    completeness_status = 'OK'
+    if any(value is None for value in completeness):
+        completeness_status = 'MISSING'
+        result['missing'].append('metric: completeness')
+    elif any(value != 'complete' for value in completeness):
+        completeness_status = 'REGRESSION'
+        result['regressions'].append('run-manifest completeness is not complete')
+    result['metrics']['completeness'] = {
+        'before': completeness[0],
+        'after': completeness[1],
+        'delta': None,
+        'change_ratio': None,
+        'status': completeness_status,
+    }
+
+    phase_names = set(before_phases) | set(after_phases)
+    if set(before_phases) != set(after_phases):
+        result['missing'].append('phase sets differ')
+    for phase_name in sorted(phase_names):
+        old, new = before_phases.get(phase_name), after_phases.get(phase_name)
+        if old is None or new is None:
+            continue
+        prefix = f'phase/{phase_name}'
+        _record_metric(
+            result,
+            f'{prefix}/delivery_ratio',
+            _number(old.get('delivery_ratio')),
+            _number(new.get('delivery_ratio')),
+            threshold=limits['delivery_drop'],
+            increase=False,
+        )
+        _record_metric(
+            result,
+            f'{prefix}/achieved_rps',
+            _number(old.get('achieved_rps')),
+            _number(new.get('achieved_rps')),
+            threshold=limits['throughput_drop'],
+            increase=False,
+            require_positive=True,
+        )
+        requests = (_number(old.get('requests')), _number(new.get('requests')))
+        successful = (_number(old.get('successful_requests')), _number(new.get('successful_requests')))
+        error_rates: list[float | None] = []
+        for request_count, successful_count in zip(requests, successful):
+            error_rates.append(
+                None
+                if request_count is None or successful_count is None or request_count <= 0
+                else (request_count - successful_count) / request_count
+            )
+        error_item = _record_metric(result, f'{prefix}/error_rate', error_rates[0], error_rates[1])
+        if any(rate is not None and rate > 0 for rate in error_rates):
+            error_item['status'] = 'REGRESSION'
+            result['regressions'].append(f'{prefix} error_rate > 0')
+
+        old_cases, new_cases = old.get('cases'), new.get('cases')
+        if not isinstance(old_cases, dict) or not isinstance(new_cases, dict):
+            result['missing'].append(f'{prefix} case map is missing')
+            continue
+        if set(old_cases) != set(new_cases):
+            result['missing'].append(f'{prefix} case sets differ')
+        for case_name in sorted(set(old_cases) & set(new_cases)):
+            old_case, new_case = old_cases[case_name], new_cases[case_name]
+            if not isinstance(old_case, dict) or not isinstance(new_case, dict):
+                result['missing'].append(f'{prefix}/case/{case_name} is malformed')
+                continue
+            _record_metric(
+                result,
+                f'{prefix}/case/{case_name}/p95_seconds',
+                _number(old_case.get('p95_seconds')),
+                _number(new_case.get('p95_seconds')),
+                threshold=limits['p95_increase'],
+                require_positive=True,
+            )
+
+    process_names = set(result['mixload']['before']['processes']) | set(result['mixload']['after']['processes'])
+    if set(result['mixload']['before']['processes']) != set(result['mixload']['after']['processes']):
+        result['missing'].append('resource process sets differ')
+    for process_name in sorted(process_names):
+        old = result['mixload']['before']['processes'].get(process_name, {})
+        new = result['mixload']['after']['processes'].get(process_name, {})
+        _record_metric(
+            result,
+            f'process/{process_name}/peak_rss_bytes',
+            old.get('rss_bytes'),
+            new.get('rss_bytes'),
+            threshold=limits['rss_increase'],
+            require_positive=True,
+        )
+        old_cpu, new_cpu = old.get('cpu_seconds'), new.get('cpu_seconds')
+        if old_cpu is not None or new_cpu is not None:
+            _record_metric(
+                result,
+                f'process/{process_name}/peak_cpu_seconds',
+                old_cpu,
+                new_cpu,
+                threshold=limits['cpu_increase'],
+                require_positive=True,
+            )
 
 
 def _load_cold_memory(directory: Path) -> tuple[dict[str, float | None], list[str]]:
@@ -248,14 +500,58 @@ def _load_cold_memory(directory: Path) -> tuple[dict[str, float | None], list[st
     if not path.is_file():
         return {'pss_bytes': None, 'rss_bytes': None}, [path.name]
     value = _require_object(_read_json(path), path)
-    return {
-        'pss_bytes': _metric(value, {'pss_bytes', 'pss', 'peak_pss', 'peak_pss_bytes'}, maximum=True),
-        'rss_bytes': _metric(value, {'rss_bytes', 'rss', 'peak_rss', 'peak_rss_bytes'}, maximum=True),
-    }, []
+    aliases = {
+        'pss_bytes': {'pss_bytes', 'pss', 'peak_pss', 'peak_pss_bytes', 'pss_kb', 'pss_mb', 'pss_mib'},
+        'rss_bytes': {'rss_bytes', 'rss', 'peak_rss', 'peak_rss_bytes', 'rss_kb', 'rss_mb', 'rss_mib'},
+    }
+    return {name: _number_for_keys(value, keys, maximum=True) for name, keys in aliases.items()}, []
 
 
 def _gc_files(directory: Path) -> dict[str, Path]:
     return {path.name: path for path in directory.glob('gc-baseline-*.json') if path.is_file()}
+
+
+def _compare_gc(result: dict[str, Any], before_path: Path, after_path: Path, limits: dict[str, float]) -> None:
+    before_files, after_files = _gc_files(before_path), _gc_files(after_path)
+    for name in sorted(set(before_files) | set(after_files)):
+        if name not in before_files or name not in after_files:
+            result['missing'].append(f'GC artifact pair: {name}')
+            continue
+        try:
+            comparison = compare_gc_reports(
+                _require_object(_read_json(before_files[name]), before_files[name]),
+                _require_object(_read_json(after_files[name]), after_files[name]),
+            )
+        except (BaselineError, KeyError, TypeError, ValueError) as exc:
+            raise BaselineError(f'{name}: invalid GC comparison ({exc})') from exc
+        result.setdefault('gc', {})[name] = comparison
+        for metric_name, raw in comparison['metrics'].items():
+            before = raw.get('before')
+            after = raw.get('after')
+            delta = raw.get('delta')
+            ratio = raw.get('delta_pct')
+            ratio = ratio / 100 if ratio is not None else None
+            status = 'OK' if before is not None and after is not None and ratio is not None else 'MISSING'
+            metric = {
+                'before': before,
+                'after': after,
+                'delta': delta,
+                'change_ratio': ratio,
+                'status': status,
+            }
+            result['metrics'][f'{name}:{metric_name}'] = metric
+            if status == 'MISSING':
+                result['missing'].append(f'GC metric: {name}/{metric_name}')
+            elif metric_name == 'scan_median_ms' and ratio > limits['gc_scan_increase']:
+                metric['status'] = 'REGRESSION'
+                result['regressions'].append(
+                    f'{name} GC scan increased by {ratio * 100:.1f}% '
+                    f'(limit {limits["gc_scan_increase"] * 100:.1f}%)'
+                )
+        warnings = comparison.get('warnings', [])
+        result.setdefault('warnings', []).extend(f'{name}: {warning}' for warning in warnings)
+        result['errors'].extend(f'{name}: {warning}' for warning in warnings)
+        result['missing'].extend(f'GC warning: {name}: {warning}' for warning in warnings)
 
 
 def compare_baselines(
@@ -281,106 +577,39 @@ def compare_baselines(
         'regressions': [],
         'missing': [],
         'errors': [],
+        'warnings': [],
     }
-    try:
-        before_mix, before_resources, before_missing = _load_mixload(before_path)
-        after_mix, after_resources, after_missing = _load_mixload(after_path)
-    except BaselineError:
-        raise
-    if before_mix or after_mix or before_resources or after_resources:
-        result['missing'].extend(f'before: {item}' for item in before_missing)
-        result['missing'].extend(f'after: {item}' for item in after_missing)
-        before_values = _extract_mixload(before_mix, before_resources)
-        after_values = _extract_mixload(after_mix, after_resources)
-        result['mixload'] = {'before': before_values, 'after': after_values}
-        metric_limits = {
-            'delivery_ratio': ('delivery_drop', False),
-            'p95_seconds': ('p95_increase', True),
-            'throughput': ('throughput_drop', False),
-            'peak_rss_bytes': ('rss_increase', True),
-        }
-        for metric, (limit_name, increase) in metric_limits.items():
-            comparison = _comparison(before_values[metric], after_values[metric])
-            result['metrics'][metric] = comparison
-            if comparison['status'] == 'MISSING':
-                result['missing'].append(f'mixload metric: {metric}')
-            elif _threshold_failure(comparison, limits[limit_name], increase=increase):
-                direction = 'increased' if increase else 'decreased'
-                result['regressions'].append(
-                    f'{metric} {direction} by {abs(comparison["change_ratio"]) * 100:.1f}% '
-                    f'(limit {limits[limit_name] * 100:.1f}%)'
-                )
-        error_comparison = _comparison(before_values['error_rate'], after_values['error_rate'])
-        result['metrics']['error_rate'] = error_comparison
-        if error_comparison['status'] == 'MISSING':
-            result['missing'].append('mixload metric: error_rate')
-        ledger_values = (before_values['ledger_consistent'], after_values['ledger_consistent'])
-        result['metrics']['ledger_consistent'] = {
-            'before': ledger_values[0],
-            'after': ledger_values[1],
-            'status': 'OK' if all(item is True for item in ledger_values) else 'MISSING',
-        }
-        completeness_values = (before_values['completeness'], after_values['completeness'])
-        result['metrics']['completeness'] = {
-            'before': completeness_values[0],
-            'after': completeness_values[1],
-            'status': 'OK' if all(item is not None for item in completeness_values) else 'MISSING',
-        }
-        if any(value is not None and value is not True for value in ledger_values):
-            result['regressions'].append('ledger consistency is false')
-        elif any(value is None for value in ledger_values):
-            result['missing'].append('mixload metric: ledger_consistent')
-        if any(value is not None and value != 'complete' for value in completeness_values):
-            result['regressions'].append('run-manifest completeness is not complete')
-        elif any(value is None for value in completeness_values):
-            result['missing'].append('mixload metric: completeness')
-        if before_values['errors'] or after_values['errors']:
-            result['regressions'].append('unexempted errors present')
-        if before_values['gate_passed'] is False or after_values['gate_passed'] is False:
-            result['regressions'].append('gate passed=false')
-        if before_values['mixed_outcome'] == 'INCOMPLETE' or after_values['mixed_outcome'] == 'INCOMPLETE':
-            result['missing'].append('mixed workload outcome is INCOMPLETE')
-        result['metrics']['peak_cpu'] = _comparison(before_values['peak_cpu'], after_values['peak_cpu'])
-        if result['metrics']['peak_cpu']['status'] == 'MISSING':
-            result['missing'].append('mixload metric: peak_cpu')
+    before_mix = _load_mixload(before_path)
+    after_mix = _load_mixload(after_path)
+    _compare_mixload(result, before_mix, after_mix, limits)
 
     cold_paths = (before_path / 'core-cold-startup-memory.json', after_path / 'core-cold-startup-memory.json')
     if any(path.is_file() for path in cold_paths):
-        before_cold, before_cold_missing = _load_cold_memory(before_path)
-        after_cold, after_cold_missing = _load_cold_memory(after_path)
-        if before_cold_missing or after_cold_missing:
-            result['missing'].extend(f'before: {item}' for item in before_cold_missing)
-            result['missing'].extend(f'after: {item}' for item in after_cold_missing)
+        before_cold, before_missing = _load_cold_memory(before_path)
+        after_cold, after_missing = _load_cold_memory(after_path)
+        result['missing'].extend(f'before: {item}' for item in before_missing)
+        result['missing'].extend(f'after: {item}' for item in after_missing)
         for metric, limit_name in (('pss_bytes', 'pss_increase'), ('rss_bytes', 'rss_increase')):
-            comparison = _comparison(before_cold[metric], after_cold[metric])
-            result['metrics'][f'cold_{metric}'] = comparison
-            if comparison['status'] == 'MISSING':
-                result['missing'].append(f'cold-start memory metric: {metric}')
-            elif _threshold_failure(comparison, limits[limit_name], increase=True):
-                result['regressions'].append(
-                    f'cold_{metric} increased by {comparison["change_ratio"] * 100:.1f}% '
-                    f'(limit {limits[limit_name] * 100:.1f}%)'
-                )
-
-    before_gc, after_gc = _gc_files(before_path), _gc_files(after_path)
-    for name in sorted(set(before_gc) | set(after_gc)):
-        if name not in before_gc or name not in after_gc:
-            result['missing'].append(f'GC artifact pair: {name}')
-            continue
-        before_report = _require_object(_read_json(before_gc[name]), before_gc[name])
-        after_report = _require_object(_read_json(after_gc[name]), after_gc[name])
-        comparison = compare_gc_reports(before_report, after_report)
-        result.setdefault('gc', {})[name] = comparison
-        scan = comparison['metrics']['scan_median_ms']
-        result['metrics'][f'{name}:scan_median_ms'] = scan
-        if scan['delta_pct'] is None:
-            result['missing'].append(f'GC metric: {name}/scan_median_ms')
-        elif scan['delta_pct'] / 100 > limits['gc_scan_increase']:
-            result['regressions'].append(
-                f'{name} GC scan increased by {scan["delta_pct"]:.1f}% (limit {limits["gc_scan_increase"] * 100:.1f}%)'
+            _record_metric(
+                result,
+                f'cold/{metric}',
+                before_cold[metric],
+                after_cold[metric],
+                threshold=limits[limit_name],
+                require_positive=True,
             )
-        result['errors'].extend(f'{name}: {warning}' for warning in comparison['warnings'])
 
+    _compare_gc(result, before_path, after_path, limits)
+    if not any(
+        (
+            before_mix[3],
+            after_mix[3],
+            *[path.is_file() for path in cold_paths],
+            bool(_gc_files(before_path)),
+            bool(_gc_files(after_path)),
+        )
+    ):
+        result['missing'].append('no comparable baseline artifacts found')
     if result['regressions']:
         result['status'] = result['outcome'] = 'REGRESSION'
         result['passed'] = False
@@ -393,6 +622,14 @@ def compare_baselines(
 compare = compare_baselines
 
 
+def _display(value: Any) -> str:
+    if value is None:
+        return 'MISSING'
+    if isinstance(value, float):
+        return f'{value:g}'
+    return str(value)
+
+
 def render_markdown(result: dict[str, Any]) -> str:
     lines = [
         f'# Baseline comparison: **{result["status"]}**',
@@ -400,22 +637,20 @@ def render_markdown(result: dict[str, Any]) -> str:
         f'BEFORE: `{result["before"]}`',
         f'AFTER: `{result["after"]}`',
         '',
+        '| Metric | BEFORE | AFTER | Change | Status |',
+        '| --- | ---: | ---: | ---: | --- |',
     ]
-    lines.append('| Metric | BEFORE | AFTER | Change | Status |')
-    lines.append('| --- | ---: | ---: | ---: | --- |')
     for name, item in result['metrics'].items():
-        before = item.get('before')
-        after = item.get('after')
         ratio = item.get('change_ratio')
         change = '—' if ratio is None else f'{ratio * 100:+.1f}%'
         lines.append(
-            f'| `{name}` | {before if before is not None else "MISSING"} | '
-            f'{after if after is not None else "MISSING"} | {change} | {item.get("status", "OK")} |'
+            f'| `{name}` | {_display(item.get("before"))} | {_display(item.get("after"))} | '
+            f'{change} | {item.get("status", "MISSING")} |'
         )
     for label, entries in (
         ('Regressions', result['regressions']),
         ('Missing', result['missing']),
-        ('Warnings', result['errors']),
+        ('Warnings', [f'WARNING: {entry}' for entry in result['warnings']]),
     ):
         if entries:
             lines.extend(['', f'## {label}', *[f'- {entry}' for entry in entries]])
@@ -446,7 +681,10 @@ def main(argv: list[str] | None = None) -> int:
     markdown = render_markdown(result)
     if args.output:
         args.output.write_text(markdown, encoding='utf-8')
-    print(json.dumps(result, indent=2) if args.json else markdown, end='' if args.json else '')
+    if args.json:
+        print(json.dumps(result, indent=2, allow_nan=False))
+    else:
+        print(markdown, end='')
     return 0 if result['status'] == 'PASS' else 1
 
 
