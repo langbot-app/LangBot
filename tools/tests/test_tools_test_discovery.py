@@ -34,10 +34,7 @@ def _module_violations(path):
         for node in module.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_')
     ]
-    violations.extend(
-        f'top-level test function at line {node.lineno}'
-        for node in top_level_tests
-    )
+    violations.extend(f'top-level test function at line {node.lineno}' for node in top_level_tests)
 
     test_case_classes = [
         node
@@ -86,8 +83,7 @@ class ToolsTestDiscoveryTests(unittest.TestCase):
         path = TOOLS_TESTS / '_discovery_fixture.py'
         try:
             path.write_text(
-                'import unittest\n\nclass FixtureTests(unittest.TestCase):\n'
-                '    def test_case(self):\n        pass\n',
+                'import unittest\n\nclass FixtureTests(unittest.TestCase):\n    def test_case(self):\n        pass\n',
                 encoding='utf-8',
             )
             self.assertEqual(_module_violations(path), [])
