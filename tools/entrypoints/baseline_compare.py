@@ -26,6 +26,7 @@ DEFAULT_THRESHOLDS = {
     'gc_scan_increase': 0.15,
 }
 
+
 class BaselineError(ValueError):
     """Raised when a baseline artifact cannot be read or validated."""
 
@@ -112,7 +113,7 @@ def _metric(value: Any, keys: set[str], *, maximum: bool = False) -> float | Non
     if not found:
         return None
     normalized = [(_normalize_metric(number, _key_name(path)), path) for path, number in found]
-    return (max(item[0] for item in normalized) if maximum else normalized[0][0])
+    return max(item[0] for item in normalized) if maximum else normalized[0][0]
 
 
 def _find_values(value: Any, keys: set[str]) -> list[Any]:
@@ -142,9 +143,7 @@ def _error_items(value: Any) -> list[str]:
 
 
 def _exempted_errors(value: Any) -> set[str]:
-    return set(
-        _strings(value, {'ignored_errors', 'exempted_errors', 'allowlisted_errors', 'allowed_errors'})
-    )
+    return set(_strings(value, {'ignored_errors', 'exempted_errors', 'allowlisted_errors', 'allowed_errors'}))
 
 
 def _effective_errors(value: Any) -> list[str]:
@@ -378,8 +377,7 @@ def compare_baselines(
             result['missing'].append(f'GC metric: {name}/scan_median_ms')
         elif scan['delta_pct'] / 100 > limits['gc_scan_increase']:
             result['regressions'].append(
-                f'{name} GC scan increased by {scan["delta_pct"]:.1f}% '
-                f'(limit {limits["gc_scan_increase"] * 100:.1f}%)'
+                f'{name} GC scan increased by {scan["delta_pct"]:.1f}% (limit {limits["gc_scan_increase"] * 100:.1f}%)'
             )
         result['errors'].extend(f'{name}: {warning}' for warning in comparison['warnings'])
 
