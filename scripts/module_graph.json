@@ -1,0 +1,411 @@
+{
+  "schema_version": 1,
+  "description": "Declarative runtime dependency graph and hidden-internal boundaries for all top-level packages under src/langbot/pkg/ (see #3206, #3208). `depends_on` permits only same-layer or downward dependencies; `legacy_upward_depends_on` tracks shrink-only historical upward debt.",
+  "layers": [
+    "foundation",
+    "infrastructure",
+    "domain",
+    "orchestration",
+    "interface",
+    "bootstrap"
+  ],
+  "modules": {
+    "config": {
+      "layer": "foundation",
+      "depends_on": []
+    },
+    "entity": {
+      "layer": "foundation",
+      "depends_on": [],
+      "legacy_upward_depends_on": [
+        "persistence"
+      ]
+    },
+    "i18n": {
+      "layer": "foundation",
+      "depends_on": [
+        "entity"
+      ],
+      "legacy_upward_depends_on": [
+        "persistence"
+      ]
+    },
+    "notification": {
+      "layer": "foundation",
+      "depends_on": [
+        "utils"
+      ]
+    },
+    "utils": {
+      "layer": "foundation",
+      "depends_on": [
+        "entity"
+      ],
+      "legacy_upward_depends_on": [
+        "core",
+        "persistence",
+        "workspace"
+      ]
+    },
+    "discover": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "core"
+      ]
+    },
+    "operation_trace": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "entity",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core"
+      ]
+    },
+    "persistence": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "entity",
+        "storage",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "cloud",
+        "core",
+        "platform"
+      ],
+      "private_submodules": [
+        "databases",
+        "migrations",
+        "alembic"
+      ],
+      "notes": "Upward runtime deps (api/cloud/core/platform) are shrink-only legacy debt tracked in #3208; private_submodules hide concrete DB drivers and migrations."
+    },
+    "storage": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "entity",
+        "i18n",
+        "persistence",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core"
+      ]
+    },
+    "telemetry": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "entity",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "command",
+        "core",
+        "message_policy"
+      ]
+    },
+    "vector": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "entity",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "workspace"
+      ]
+    },
+    "alerts": {
+      "layer": "domain",
+      "depends_on": [
+        "entity",
+        "i18n",
+        "notification",
+        "persistence",
+        "telemetry",
+        "utils",
+        "workspace"
+      ]
+    },
+    "box": {
+      "layer": "domain",
+      "depends_on": [
+        "cloud",
+        "entity",
+        "i18n",
+        "persistence",
+        "provider",
+        "storage",
+        "telemetry",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "agent",
+        "api"
+      ]
+    },
+    "cloud": {
+      "layer": "domain",
+      "depends_on": [
+        "alerts",
+        "entity",
+        "i18n",
+        "notification",
+        "persistence",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "platform"
+      ]
+    },
+    "message_policy": {
+      "layer": "domain",
+      "depends_on": [
+        "i18n",
+        "telemetry",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "pipeline",
+        "platform"
+      ]
+    },
+    "provider": {
+      "layer": "domain",
+      "depends_on": [
+        "box",
+        "discover",
+        "entity",
+        "i18n",
+        "persistence",
+        "storage",
+        "telemetry",
+        "utils",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "agent",
+        "api",
+        "core",
+        "pipeline",
+        "platform"
+      ]
+    },
+    "rag": {
+      "layer": "domain",
+      "depends_on": [
+        "entity",
+        "i18n",
+        "persistence",
+        "telemetry",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "plugin"
+      ]
+    },
+    "skill": {
+      "layer": "domain",
+      "depends_on": [
+        "entity",
+        "persistence",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core"
+      ]
+    },
+    "survey": {
+      "layer": "domain",
+      "depends_on": [
+        "entity",
+        "persistence",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "core"
+      ]
+    },
+    "workspace": {
+      "layer": "domain",
+      "depends_on": [
+        "entity",
+        "notification",
+        "persistence",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api"
+      ]
+    },
+    "agent": {
+      "layer": "orchestration",
+      "depends_on": [
+        "box",
+        "entity",
+        "i18n",
+        "persistence",
+        "pipeline",
+        "provider",
+        "storage",
+        "telemetry",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "platform"
+      ]
+    },
+    "command": {
+      "layer": "orchestration",
+      "depends_on": [
+        "agent",
+        "entity",
+        "i18n",
+        "persistence",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "platform"
+      ]
+    },
+    "pipeline": {
+      "layer": "orchestration",
+      "depends_on": [
+        "agent",
+        "cloud",
+        "entity",
+        "i18n",
+        "message_policy",
+        "persistence",
+        "plugin",
+        "provider",
+        "telemetry",
+        "utils",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "platform"
+      ]
+    },
+    "plugin": {
+      "layer": "orchestration",
+      "depends_on": [
+        "agent",
+        "box",
+        "entity",
+        "i18n",
+        "persistence",
+        "pipeline",
+        "provider",
+        "storage",
+        "telemetry",
+        "utils",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "platform"
+      ]
+    },
+    "api": {
+      "layer": "interface",
+      "depends_on": [
+        "agent",
+        "alerts",
+        "cloud",
+        "command",
+        "discover",
+        "entity",
+        "i18n",
+        "message_policy",
+        "operation_trace",
+        "persistence",
+        "pipeline",
+        "platform",
+        "plugin",
+        "provider",
+        "rag",
+        "skill",
+        "storage",
+        "telemetry",
+        "utils",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "core"
+      ]
+    },
+    "platform": {
+      "layer": "interface",
+      "depends_on": [
+        "agent",
+        "api",
+        "cloud",
+        "command",
+        "config",
+        "discover",
+        "entity",
+        "i18n",
+        "message_policy",
+        "persistence",
+        "pipeline",
+        "plugin",
+        "telemetry",
+        "utils",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "core"
+      ]
+    },
+    "core": {
+      "layer": "bootstrap",
+      "depends_on": [
+        "agent",
+        "alerts",
+        "api",
+        "box",
+        "cloud",
+        "command",
+        "config",
+        "discover",
+        "i18n",
+        "message_policy",
+        "notification",
+        "operation_trace",
+        "persistence",
+        "pipeline",
+        "platform",
+        "plugin",
+        "provider",
+        "rag",
+        "skill",
+        "storage",
+        "survey",
+        "telemetry",
+        "utils",
+        "vector",
+        "workspace"
+      ]
+    }
+  }
+}
