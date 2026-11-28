@@ -162,7 +162,9 @@ export function App({ accessClient }: {
           </div>
         </div> : <>
         <div className="page-heading"><h1>{t(kind === 'cloud' ? 'cloudBind' : 'selfBind')}</h1><p>{t(kind === 'cloud' ? 'cloudHelp' : 'selfHelp')}</p></div>
-        <DirectBinding kind={kind} instances={instances} keys={registry ? deviceKeys : undefined} save={saveBinding} cancel={cancel} />
+        {kind === 'self' ? <DirectBinding instances={instances} keys={registry ? deviceKeys : undefined} save={saveBinding} cancel={cancel} />
+          : <div className="card"><div className="card-content"><p role="status">{t('spaceUnavailable')}</p></div>
+            <div className="card-footer"><button type="button" className="button outline" onClick={cancel}>{t('cancelBinding')}</button></div></div>}
         </>}
       </section>
   </main>;

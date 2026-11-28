@@ -7,12 +7,10 @@ import type { BrowserDeviceKeys } from '@langbot-harness/core/device-keys';
 import { createBindingRpc } from './binding-client';
 import { InstanceDiscovery } from './instance-discovery';
 import { BrowserHandoff } from './browser-handoff';
-import { CloudSpaceEnrollment } from './cloud-binding';
 import type { BoundInstance } from './registry';
 
-export function DirectBinding({ instances, keys, save, cancel, kind = 'self' }: {
+export function DirectBinding({ instances, keys, save, cancel }: {
   instances: BoundInstance[]; keys?: BrowserDeviceKeys; cancel: () => void;
-  kind?: 'self' | 'cloud';
   save: (instance: BoundInstance, session: WorkspaceOAuthSession, signal: AbortSignal) => Promise<void>;
 }) {
   const { t } = useTranslation(undefined, { keyPrefix: 'registration' });
@@ -24,7 +22,6 @@ export function DirectBinding({ instances, keys, save, cancel, kind = 'self' }: 
   const [error, setError] = useState<string>();
   const [browserUrl, setBrowserUrl] = useState<string>();
   const operation = useRef<AbortController | undefined>(undefined);
-  const cloud = useRef(new CloudSpaceEnrollment());
   useEffect(() => () => operation.current?.abort(), []);
 
   const conflict = verified && instances.some(item =>
@@ -40,9 +37,8 @@ export function DirectBinding({ instances, keys, save, cancel, kind = 'self' }: 
       if (!pending) {
         let result: PasswordEnrollment | undefined;
         if (!form) {
-          if (kind === 'self' && !verified.space) return;
-          const attempt = await (kind === 'cloud' ? cloud.current.start({ ...verified, signal: op.signal })
-            : beginSpaceEnrollment({ ...verified, signal: op.signal }));
+          if (!verified.space) return;
+          const attempt = await beginSpaceEnrollment({ ...verified, signal: op.signal });
           op.signal.throwIfAborted();
           setBrowserUrl(attempt.url);
           const signal = AbortSignal.any([op.signal, AbortSignal.timeout(Math.max(0, attempt.expiresAt - Date.now()))]);
@@ -119,12 +115,12 @@ export function DirectBinding({ instances, keys, save, cancel, kind = 'self' }: 
           <label htmlFor="direct-password">{t('passwordLabel')}</label><input id="direct-password" name="password" type="password" autoComplete="current-password" required disabled={busy} />
           {totp && <><label htmlFor="direct-totp">{t('totpLabel')}</label><input id="direct-totp" name="totp" inputMode="numeric" autoComplete="one-time-code" maxLength={32} required disabled={busy} /></>}
         </>}
-        {!pending && kind === 'self' && !verified.space && <p className="availability">{t('spaceUnavailable')}</p>}
+        {!pending && !verified.space && <p className="availability">{t('spaceUnavailable')}</p>}
         {browserUrl && <BrowserHandoff url={browserUrl} cloud />}
-        {kind === 'self' && !verified.password && <p className="availability">{t('passwordUnavailable')}</p>}
+        {!verified.password && <p className="availability">{t('passwordUnavailable')}</p>}
         {error && <p className="notice error" role="alert">{t(`directErrors.${error}`)}</p>}
       </div>
-      {!conflict && <div className="card-footer">{((kind === 'self' && verified.password) || pending) && <button className="button" type="submit" disabled={busy || !keys || (!!pending && pending.binding.preferred_auth === 'local' && !workspace)} aria-busy={busy}>
+      {!conflict && <div className="card-footer">{(verified.password || pending) && <button className="button" type="submit" disabled={busy || !keys || (!!pending && !workspace)} aria-busy={busy}>
         {busy && <span className="loading-indicator" aria-hidden="true" />}{t(busy ? 'connecting' : pending ? 'connectWorkspace' : 'verifyAccount')}
       </button>}{!pending && verified.space && <button type="button" className="button outline" onClick={() => void submit()} disabled={busy || !keys}>{t('spaceAuthorize')}</button>}</div>}
     </form>}

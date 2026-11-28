@@ -19,18 +19,40 @@ try {
   assert.equal(await page.locator('textarea').count(), 0);
   await page.getByLabel('LangBot instance address').fill(origin);
   await page.getByRole('button', { name: 'Verify address' }).click();
-  await page.getByLabel('Email').fill(email);
-  await page.locator('#direct-password').fill(password);
-  await page.getByRole('button', { name: 'Sign in and list workspaces' }).click();
+  if (scenario === 'space-fixture') {
+    await page.getByRole('button', { name: 'Authorize with Space' }).click();
+    const popupEvent = page.waitForEvent('popup');
+    await page.getByRole('link', { name: 'Open browser authorization' }).click();
+    const popup = await popupEvent;
+    const login = new URL(popup.url());
+    assert.equal(login.origin, 'https://space.langbot.app');
+    assert.equal(login.searchParams.get('code_contract'), 'redirect-v1');
+    const callback = new URL(login.searchParams.get('redirect_uri'));
+    assert.equal(callback.href, `${origin}/auth/space/callback`);
+    callback.searchParams.set('state', login.searchParams.get('state'));
+    callback.searchParams.set('code', 'v4_' + 'a'.repeat(64));
+    await popup.goto(callback.href);
+    assert.equal(await popup.evaluate(async () => (await fetch('/api/v1/harness/space/callback', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: new URL(location.href).searchParams.get('state'), code: 'v4_' + 'a'.repeat(64) }),
+    })).status), 200);
+    await popup.close();
+  } else {
+    await page.getByLabel('Email').fill(email);
+    await page.locator('#direct-password').fill(password);
+    await page.getByRole('button', { name: 'Sign in and list workspaces' }).click();
+  }
   const select = page.locator('#first-workspace');
   await select.waitFor();
   assert.deepEqual(await select.locator('option').evaluateAll(options => options.map(option => option.value)), ['', workspace]);
   assert.equal(await page.getByRole('button', { name: 'Connect workspace' }).isDisabled(), true);
   await select.selectOption(workspace);
-  await screenshot('workspace-list');
+  await screenshot(`${scenario}-workspace-list`);
   if (scenario === 'revoked') {
-    const response = await page.request.post(`${origin}/_test/revoke`, { headers: { Authorization: `Bearer ${probe}` } });
-    assert.equal(response.status(), 200);
+    const status = await page.evaluate(async key => (await fetch('/_test/revoke', {
+      method: 'POST', headers: { Authorization: `Bearer ${key}` },
+    })).status, probe);
+    assert.equal(status, 200);
   }
   const rpc = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/harness/rpc');
   await page.getByRole('button', { name: 'Connect workspace' }).click();
@@ -40,7 +62,9 @@ try {
     await screenshot('workspace-revoked');
   } else {
     await page.getByText(`${origin} has been bound to your account.`, { exact: true }).waitFor();
-    await screenshot('bound');
+    await page.getByRole('button', { name: 'Refresh session' }).click();
+    await page.getByText('Encrypted session refreshed and ready.', { exact: true }).waitFor();
+    await screenshot(`${scenario}-bound`);
   }
   console.log(`direct-browser ${scenario}: verified HTTPS, listed authorized workspace, encrypted selection ${scenario === 'revoked' ? 'denied' : 'succeeded'}`);
 } finally { await browser.close(); }
