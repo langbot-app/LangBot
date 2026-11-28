@@ -88,6 +88,7 @@ _HOST_RESERVED_QUERY_VAR_PREFIXES = (
 _HOST_RESERVED_QUERY_VAR_KEYS = frozenset(
     {
         '_activated_skills',
+        '_bot_command_settings',
         '_fallback_model_uuids',
         '_routed_by_rule',
         '_message_route_id',
