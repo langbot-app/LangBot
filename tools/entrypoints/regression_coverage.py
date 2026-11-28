@@ -479,7 +479,7 @@ def main():
         action='append',
         choices=PRIORITIES,
         default=[],
-        help='Require 100% of blackbox contracts at this priority to be executed and passed (repeatable)',
+        help='Require 100%% of blackbox contracts at this priority to be executed and passed (repeatable)',
     )
     args = parser.parse_args()
     data = write_report(

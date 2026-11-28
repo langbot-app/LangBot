@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -338,6 +339,123 @@ class LogScanHardGateTests(unittest.TestCase):
         self.assertIn('exit "$status"', scan_step['run'])
         upload_step = next(step for step in steps if step.get('name') == 'Upload persistence and Runtime evidence')
         self.assertIn('skill-network-processes/**/langbot.*.log', upload_step['with']['path'])
+
+    def _make_uv_python_wrapper(self, bindir):
+        uv_stub = bindir / 'uv'
+        uv_stub.write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = "run" ] && [ "$2" = "--no-sync" ] && [ "$3" = "python" ]; then\n'
+            '  shift 3\n'
+            f'  exec "{sys.executable}" "$@"\n'
+            'fi\n'
+            'echo "Unexpected uv invocation: $*" >&2\n'
+            'exit 2\n',
+            encoding='utf-8',
+        )
+        uv_stub.chmod(0o700)
+
+    def test_core_smoke_workflow_enforces_hard_log_scan_gate_and_nonempty_logs(self):
+        workflow_path = ROOT / '.github/workflows/core-smoke.yml'
+        workflow = yaml.safe_load(workflow_path.read_text(encoding='utf-8'))
+        steps = workflow['jobs']['smoke']['steps']
+        names = [step.get('name') for step in steps]
+        scan_idx = names.index('Scan service logs')
+        self.assertGreater(scan_idx, names.index('Prepare real services and run smoke with plugin scenarios'))
+        self.assertLess(scan_idx, names.index('Preserve verdicts and resource samples'))
+        scan_step = steps[scan_idx]
+        self.assertFalse(scan_step.get('continue-on-error', False))
+        self.assertIn('tools.entrypoints.log_scan', scan_step['run'])
+        upload_step = next(step for step in steps if step.get('name') == 'Preserve verdicts and resource samples')
+        self.assertIn('.qa/core-smoke/log-anomalies.*', upload_step['with']['path'])
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            self._make_uv_python_wrapper(bindir)
+            (root / 'tools').symlink_to(ROOT / 'tools')
+            out = root / '.qa/core-smoke'
+            out.mkdir(parents=True)
+            summary = root / 'summary.md'
+            env = {
+                **os.environ,
+                'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                'PYTHONPATH': str(ROOT),
+                'GITHUB_STEP_SUMMARY': str(summary),
+            }
+
+            empty_proc = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertNotEqual(empty_proc.returncode, 0)
+            self.assertIn('Expected non-empty service log missing', empty_proc.stderr)
+
+            for name in ('core.log', 'runtime.log', 'box.log'):
+                (out / name).write_text(INFO_LINE + '\n', encoding='utf-8')
+            ok_proc = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
+            self.assertIn('Gate: **PASS**', summary.read_text(encoding='utf-8'))
+
+            summary.write_text('', encoding='utf-8')
+            (out / 'core.log').write_text(INFO_LINE + '\n' + ERROR_LINE + '\n', encoding='utf-8')
+            fail_proc = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(fail_proc.returncode, 1)
+            self.assertIn('Gate: **FAIL**', summary.read_text(encoding='utf-8'))
+
+    def test_daily_endurance_workflow_enforces_hard_log_scan_gate_for_both_lanes(self):
+        workflow_path = ROOT / '.github/workflows/daily-endurance.yml'
+        workflow = yaml.safe_load(workflow_path.read_text(encoding='utf-8'))
+        steps = workflow['jobs']['endurance']['steps']
+        scan_step = next(step for step in steps if step.get('name') == 'Scan service logs')
+        self.assertFalse(scan_step.get('continue-on-error', False))
+        self.assertIn('tools.entrypoints.log_scan', scan_step['run'])
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            self._make_uv_python_wrapper(bindir)
+            (root / 'tools').symlink_to(ROOT / 'tools')
+            for lane in ('mixed', 'scenarios'):
+                run_dir = root / '.qa/daily' / lane / 'run'
+                run_dir.mkdir(parents=True)
+                for name in ('core.log', 'runtime.log', 'box.log'):
+                    (run_dir / name).write_text(INFO_LINE + '\n', encoding='utf-8')
+            summary = root / 'summary.md'
+            env = {
+                **os.environ,
+                'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                'PYTHONPATH': str(ROOT),
+                'WORKLOAD': 'both',
+                'GITHUB_STEP_SUMMARY': str(summary),
+            }
+
+            ok_proc = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
+            summary_text = summary.read_text(encoding='utf-8')
+            self.assertIn('### Service logs (mixed)', summary_text)
+            self.assertIn('### Service logs (scenarios)', summary_text)
+            self.assertTrue((root / '.qa/daily/mixed/run/log-anomalies.json').is_file())
+            self.assertTrue((root / '.qa/daily/scenarios/run/log-anomalies.json').is_file())
+
+            summary.write_text('', encoding='utf-8')
+            (root / '.qa/daily/scenarios/run/core.log').write_text(
+                INFO_LINE + '\n' + ERROR_LINE + '\n', encoding='utf-8'
+            )
+            fail_proc = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(fail_proc.returncode, 1)
+            fail_summary = summary.read_text(encoding='utf-8')
+            self.assertIn('### Service logs (mixed)', fail_summary)
+            self.assertIn('### Service logs (scenarios)', fail_summary)
+            self.assertIn('Gate: **FAIL**', fail_summary)
 
 
 if __name__ == '__main__':

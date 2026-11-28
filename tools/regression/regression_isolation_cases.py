@@ -285,6 +285,16 @@ def cancel_neighbor(suite, row, bot):
             if future is not None:
                 try:
                     future.result(timeout=suite.timeout(70))
+                except Exception:
+                    if any(
+                        receipt.get('assertions', {}).get(key) == 'failed'
+                        for key in ('response_identity', 'exact_reply')
+                    ):
+                        try:
+                            checked(row, 'blackbox_neighbor_reply', lambda: verify_blackbox_replies([receipt], 1))
+                        except ValueError:
+                            pass
+                    raise
                 finally:
                     merge_receipts(row, [receipt])
         require(future is not None, 'Cancellation never reached its active execution checkpoint')
