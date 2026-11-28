@@ -105,6 +105,7 @@ class HarnessOAuthService:
         return {
             'harness_id': binding_id, 'instance_uuid': bindings.instance_uuid, 'base_url': bindings.base_url,
             'kid': key['kid'], 'pub_x25519': key['x25519_pub'], 'pub_ed25519': key['ed25519_pub'],
+            'device_id': device_id, 'device_kid': payload['device_kid'],
             'expires_at': expires_at, 'workspaces': workspaces,
         }
 

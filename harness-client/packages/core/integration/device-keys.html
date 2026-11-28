@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Harness device key storage smoke test</title>
+<pre id="result">running</pre>
+<script type="module">
+import { BrowserDeviceKeys, generateDeviceKeys } from '../dist/device-keys.js';
+
+const assert = (value, message) => { if (!value) throw new Error(message); };
+const binding = { instance_uuid: 'instance', harness_id: 'binding' };
+const database = `harness-test-${crypto.randomUUID()}`;
+let store;
+try {
+  const keys = await generateDeviceKeys();
+  store = await BrowserDeviceKeys.open(database);
+  await store.save(binding, 'device', 'record', keys);
+  store.close();
+  store = await BrowserDeviceKeys.open(database);
+  assert(!await store.load({ ...binding, instance_uuid: 'other' }, 'device'), 'cross-instance key read');
+  assert(!await store.load({ ...binding, harness_id: 'other' }, 'device'), 'cross-binding key read');
+  const restored = await store.load(binding, 'device');
+  assert(restored?.instanceUuid === 'instance' && restored.harnessId === 'binding' && restored.deviceKid === 'device' && restored.deviceId === 'record', 'missing device identity');
+  assert(!restored.clientSigningKey.extractable && !restored.clientStaticKey.extractable, 'restored key extractable');
+  const signingPublic = await crypto.subtle.importKey('raw', Uint8Array.from(atob(keys.publicKeys.ed25519_pub), c => c.charCodeAt(0)), 'Ed25519', false, ['verify']);
+  const message = new TextEncoder().encode('fixture');
+  const signature = await crypto.subtle.sign('Ed25519', restored.clientSigningKey, message);
+  assert(await crypto.subtle.verify('Ed25519', signingPublic, signature, message), 'stored signing key does not match public key');
+  const agreementPublic = await crypto.subtle.importKey('raw', Uint8Array.from(atob(keys.publicKeys.x25519_pub), c => c.charCodeAt(0)), 'X25519', false, []);
+  const peer = await crypto.subtle.generateKey('X25519', false, ['deriveBits']);
+  const a = await crypto.subtle.deriveBits({ name: 'X25519', public: peer.publicKey }, restored.clientStaticKey, 256);
+  const b = await crypto.subtle.deriveBits({ name: 'X25519', public: agreementPublic }, peer.privateKey, 256);
+  assert(new Uint8Array(a).every((byte, i) => byte === new Uint8Array(b)[i]), 'stored agreement key does not match public key');
+  await store.remove(binding, 'device');
+  assert(!await store.load(binding, 'device'), 'deleted key still present');
+  document.querySelector('#result').textContent = 'PASS: persisted device keys, signatures, agreement, isolation, and removal';
+} catch (error) {
+  document.querySelector('#result').textContent = `FAIL: ${error.message}`;
+} finally {
+  store?.close();
+  indexedDB.deleteDatabase(database);
+}
+</script>

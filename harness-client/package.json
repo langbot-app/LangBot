@@ -1,0 +1,16 @@
+{
+  "name": "langbot-harness",
+  "private": true,
+  "packageManager": "pnpm@11.18.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @langbot-harness/web dev",
+    "build:web": "pnpm --filter @langbot-harness/web build",
+    "tauri": "tauri",
+    "tauri:dev": "pnpm tauri dev",
+    "tauri:build": "pnpm tauri build",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.0"
+  }
+}

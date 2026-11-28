@@ -1,0 +1,31 @@
+{
+  "name": "@langbot-harness/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./instance-discovery": "./src/instance-discovery.ts",
+    "./password-enrollment": "./src/password-enrollment.ts",
+    "./registration": "./src/registration.ts",
+    "./key-rotation": "./src/key-rotation.ts",
+    "./device-keys": "./src/device-keys.ts",
+    "./oauth-session": "./src/oauth-session.ts",
+    "./browser-handoff": "./src/browser-handoff.ts",
+    "./transport": "./src/transport.ts",
+    "./rpc-transport": "./src/rpc-transport.ts",
+    "./bound-chat": "./src/bound-chat.ts",
+    "./chat-session": "./src/chat-session.ts",
+    "./browser-history": "./src/browser-history.ts",
+    "./conversations": "./src/conversations.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm build && node --test"
+  },
+  "dependencies": {
+    "@noble/ciphers": "2.4.0",
+    "@noble/hashes": "2.4.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "@langbot-harness/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -p tsconfig.json && vite build"
+  },
+  "dependencies": {
+    "@langbot-harness/core": "workspace:*",
+    "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "i18next": "^25.10.10",
+    "i18next-browser-languagedetector": "^8.3.1",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "react-i18next": "^15.7.4"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "5.1.4",
+    "typescript": "5.9.3",
+    "vite": "7.3.1"
+  }
+}

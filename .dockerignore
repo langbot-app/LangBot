@@ -13,6 +13,7 @@ __pycache__
 web/.next
 web/node_modules
 web/.env
+harness-client/
 
 # Documentation site dependencies and generated output
 docs/node_modules/

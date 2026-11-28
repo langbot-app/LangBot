@@ -16,7 +16,7 @@
 3. A successful response has `data.workspaces` containing only authorized
    `{uuid, name, role}` entries. If empty, nothing is enrolled. Otherwise the
    response includes `harness_id`, `instance_uuid`, `base_url`, `kid`,
-   `pub_x25519`, `pub_ed25519`, and `expires_at` (Unix seconds, five minutes).
+   `pub_x25519`, `pub_ed25519`, `device_id`, `device_kid`, and `expires_at` (Unix seconds, five minutes).
    It contains no access or refresh token. Verify the instance identity and
    use its returned public keys to authenticate HTS1.
 4. With those same device keys, send HTS1 RPC `oauth.first_workspace` with

@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "conversation_scope": {
+    "instance_id": "instance-1",
+    "account_uuid": "account-A",
+    "workspace_uuid": "workspace-1",
+    "processor_uuid": "processor-7",
+    "storage_key": "[\"instance-1\",\"account-A\",\"workspace-1\",\"processor-7\"]"
+  },
+  "message_request": {
+    "selection": {
+      "instanceId": "instance-1",
+      "accountUuid": "account-A",
+      "workspaceUuid": "workspace-1",
+      "processorUuid": "processor-7",
+      "processorKind": "agent"
+    },
+    "conversation_id": "conversation-9",
+    "message_id": "message-3",
+    "content": "hello",
+    "expected": {
+      "type": "message",
+      "processor_uuid": "processor-7",
+      "processor_kind": "agent",
+      "workspace_uuid": "workspace-1",
+      "conversation_id": "conversation-9",
+      "message_id": "message-3",
+      "content": "hello"
+    }
+  },
+  "hts1_handshake": {
+    "hs1": {
+      "v": 1,
+      "kid": "key-1",
+      "e_h": "AQID",
+      "ts": 1700000000,
+      "nonce_s": "nonce-1",
+      "sig_h": "AA=="
+    },
+    "signed_transcript": "HTS1/HS1\n1\nkey-1\n1700000000\nnonce-1\nAQID",
+    "hs2_fields": ["v", "e_c", "sig_c", "confirm"]
+  },
+  "encrypted_frame": {
+    "v": 1,
+    "kid": "key-1",
+    "seq": "1042",
+    "kind": "ws",
+    "box": "AA=="
+  },
+  "http_rpc": {
+    "handshake_request": {
+      "v": 1,
+      "harness_id": "binding-1",
+      "device_kid": "device-1",
+      "pinned_kid": "key-1"
+    },
+    "handshake_response_hs1": {
+      "v": 1,
+      "kid": "key-1",
+      "e_h": "AQID",
+      "ts": 1700000000,
+      "nonce_s": "nonce-1",
+      "sig_h": "AA=="
+    },
+    "request_plaintext": {
+      "v": 1,
+      "id": "rpc-1",
+      "method": "oauth.password",
+      "params": {
+        "email": "user@example.test",
+        "password": "test-only-password",
+        "workspace_uuid": "workspace-1"
+      }
+    },
+    "request_frame": {
+      "v": 1,
+      "kid": "key-1",
+      "seq": "0",
+      "kind": "rpc",
+      "box": "<ciphertext-base64>"
+    },
+    "rpc_envelope_fields": ["v", "harness_id", "device_kid", "pinned_kid", "nonce_s", "hs2", "frame"],
+    "success_plaintext": {
+      "v": 1,
+      "id": "rpc-1",
+      "ok": true,
+      "result": { "access_token": "<encrypted-only>", "refresh_token": "<encrypted-only>" }
+    },
+    "error_plaintext": {
+      "v": 1,
+      "id": "rpc-1",
+      "ok": false,
+      "error": { "code": "invalid_grant" }
+    }
+  },
+  "key_rotation": {
+    "transition": {
+      "v": 1,
+      "rotation_id": "rotation-1",
+      "instance_uuid": "instance-1",
+      "base_url": "https://langbot.example",
+      "old_kid": "key-1",
+      "new_kid": "key-2",
+      "pub_x25519": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+      "pub_ed25519": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+      "created_at": 1700000000
+    },
+    "signed_transcript": "HTS1/KEY-ROTATION\n1\nrotation-1\ninstance-1\nhttps://langbot.example\nkey-1\nkey-2\nAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\nAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\n1700000000",
+    "get_method": "instance.key_rotation.get",
+    "ack_request": {
+      "method": "instance.key_rotation.ack",
+      "params": { "rotation_id": "rotation-1", "new_kid": "key-2" }
+    },
+    "old_kid_rejected_after": "all active registered devices across all active bindings acknowledge rotation-1"
+  }
+}
