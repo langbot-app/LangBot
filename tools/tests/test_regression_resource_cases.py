@@ -450,6 +450,35 @@ class ResourceCasesTests(unittest.TestCase):
                 self.assertIsNone(state['meta'])
                 self.assertEqual(row['assertions']['artifact_cleanup'], 'passed')
 
+    def test_artifact_storage_lifecycle_marks_non_json_upload_error_as_failed(self):
+        cases = (
+            (502, b'<html>502 Bad Gateway</html>'),
+            (500, b'\xff\xfeinternal error'),
+            (200, b'not-json-body'),
+        )
+        for status, body in cases:
+            with self.subTest(status=status, body=body):
+                row = {'after_id': 0}
+                with (
+                    patch(
+                        'tools.regression.regression_resource_cases.auth_headers',
+                        return_value={'Authorization': 'Bearer k'},
+                    ),
+                    patch(
+                        'tools.regression.regression_resource_cases.raw_request',
+                        return_value=(status, {'content-type': 'text/plain'}, body),
+                    ),
+                    self.assertRaisesRegex(ValueError, f'Artifact upload failed \\(HTTP {status}\\)'),
+                ):
+                    run_case(
+                        self.suite,
+                        {'scenario': 'artifact_storage_lifecycle', 'expect': 'LANGBOT_ARTIFACT_STORAGE_OK'},
+                        row,
+                    )
+                self.assertEqual(row['assertions'].get('artifact_upload'), 'failed')
+                self.assertEqual(row['assertions'].get('artifact_cleanup'), 'passed')
+                self.assertEqual(row['owned_resources'][0]['state'], 'absent')
+
     def test_runtime_connectivity_readiness_checks_ping_box_and_plugins(self):
         self.suite.env.clear()
         with self.assertRaises(ScenarioUnavailable):

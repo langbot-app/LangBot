@@ -6,10 +6,12 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from tools.entrypoints.regression_ci import suite_profile
 from tools.regression.regression_isolation_cases import (
     CASE_NAMES,
+    cancel_neighbor,
     check_reply,
     overlapping,
     verify_blackbox_replies,
@@ -97,6 +99,58 @@ class IsolationTests(unittest.TestCase):
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify_blackbox_replies(bad, 2)
+
+    def test_cancel_neighbor_marks_blackbox_reply_failed_instead_of_incomplete(self):
+        cases = (
+            (
+                'exact_reply',
+                {'response_identity': 'passed', 'exact_reply': 'failed'},
+                ValueError('foreign output'),
+                True,
+            ),
+            ('response_identity', {'response_identity': 'failed'}, ValueError('missing reply'), True),
+            (
+                'transport_only',
+                {'response_identity': 'passed', 'exact_reply': 'passed'},
+                RuntimeError('db busy'),
+                False,
+            ),
+        )
+        for label, receipt_assertions, error, expect_failed in cases:
+            with self.subTest(case=label):
+                suite = SimpleNamespace(
+                    variables={'core_base_url': 'http://127.0.0.1:5300', 'workspace_uuid': 'ws-1'},
+                    timeout=lambda seconds: seconds,
+                )
+                row = {'after_id': 1, 'box_session_id': 'sess-1'}
+
+                def fake_turn(suite_arg, item, number, barrier, receipt):
+                    receipt['assertions'] = dict(receipt_assertions)
+                    raise error
+
+                def fake_run_case(suite_arg, case, row_arg, *, before_cancel=None):
+                    before_cancel()
+
+                with (
+                    patch('tools.regression.regression_isolation_cases.turn', side_effect=fake_turn),
+                    patch('tools.regression.regression_isolation_cases.execution.run_case', side_effect=fake_run_case),
+                    patch(
+                        'tools.regression.regression_isolation_cases.execution._poll',
+                        return_value={'run_id': 'run-peer', 'started_at': '2026-11-29 00:00:00'},
+                    ),
+                    patch(
+                        'tools.regression.regression_isolation_cases.execution._sessions',
+                        return_value={'sess-1': {'status': 'running'}},
+                    ),
+                    self.assertRaises(type(error)) as ctx,
+                ):
+                    cancel_neighbor(suite, row, ('bot-1', 'LANGBOT_SLOW_OK', 'mock-slow'))
+                self.assertEqual(str(ctx.exception), str(error))
+                self.assertEqual(len(row.get('requests', [])), 1)
+                if expect_failed:
+                    self.assertEqual(row['assertions'].get('blackbox_neighbor_reply'), 'failed')
+                else:
+                    self.assertNotIn('blackbox_neighbor_reply', row.get('assertions', {}))
 
 
 if __name__ == '__main__':

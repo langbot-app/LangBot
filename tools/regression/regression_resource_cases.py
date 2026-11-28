@@ -78,7 +78,11 @@ def upload_artifact(suite, filename, content, *, headers, mime_type='application
     request_headers = dict(headers)
     request_headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
     status, _, payload = raw_request(suite, 'POST', '/api/v1/artifacts', headers=request_headers, data=body)
-    return status, json.loads(payload.decode('utf-8'))
+    try:
+        parsed = json.loads(payload.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        parsed = None
+    return status, parsed
 
 
 def data(suite, method, path, body=None, *, headers=None):
@@ -674,16 +678,16 @@ def artifact_storage_lifecycle(suite, case, row):
         owned['state'] = 'deleted'
 
     try:
-        upload_status, upload_response = upload_artifact(
-            suite,
-            filename,
-            payload_bytes,
-            headers=headers,
-            mime_type='application/octet-stream',
-            ttl_seconds=3600,
-        )
 
         def verify_upload():
+            upload_status, upload_response = upload_artifact(
+                suite,
+                filename,
+                payload_bytes,
+                headers=headers,
+                mime_type='application/octet-stream',
+                ttl_seconds=3600,
+            )
             require(
                 upload_status == 200 and isinstance(upload_response, dict) and upload_response.get('code') == 0,
                 f'Artifact upload failed (HTTP {upload_status})',
