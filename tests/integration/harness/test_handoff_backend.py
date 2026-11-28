@@ -25,6 +25,7 @@ from langbot.pkg.api.http.service import totp
 from langbot.pkg.entity.persistence.harness_instance_key import HarnessInstanceKey, HarnessKeyAck
 from langbot.pkg.entity.persistence.harness_oauth import HarnessDevice, HarnessHandoff, HarnessOAuthGrant
 from langbot.pkg.entity.persistence.harness_registration import HarnessBinding, HarnessRegistrationLink
+from langbot.pkg.entity.persistence.harness_space import HarnessSpaceAttempt
 from langbot.pkg.entity.persistence.totp import TotpCredential, TotpRecoveryCode
 from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState, WorkspaceMembership
@@ -55,6 +56,7 @@ MODELS = (
     HarnessDevice,
     HarnessOAuthGrant,
     HarnessHandoff,
+    HarnessSpaceAttempt,
 )
 
 
@@ -247,6 +249,63 @@ async def _select_over_hts1(client, data, device_kid, static, signing, workspace
     reply = json.loads(open_(h2c, 0, base64.b64decode((await response.get_json())['frame']['box'])))
     assert reply['id'] == request['id']
     return reply
+
+
+@pytest.mark.asyncio
+async def test_space_harness_attempt_is_stateful_one_time_and_device_bound(tmp_path, monkeypatch):
+    from langbot.pkg.harness.space import HarnessSpace, STATE_PREFIX
+
+    ap, engine, account, workspace, _, _, _, _, _ = await _setup(tmp_path, monkeypatch)
+    try:
+        # A locally authenticated Space principal is required; email alone is not a link.
+        async with engine.begin() as conn:
+            await conn.execute(sa.update(User).where(User.uuid == account.uuid)
+                               .values(space_account_uuid='space-subject-1'))
+        service = HarnessSpace(ap, HarnessBindings(ap))
+        device = ed25519.Ed25519PrivateKey.generate()
+        payload = {
+            'instance_uuid': constants.instance_id, 'device_kid': 'space-browser-device',
+            'x25519_pub': base64.b64encode(x25519.X25519PrivateKey.generate().public_key()
+                                            .public_bytes_raw()).decode(),
+            'ed25519_pub': base64.b64encode(device.public_key().public_bytes_raw()).decode(),
+        }
+        attempt = await service.start(payload)
+        with pytest.raises(ValueError, match='^invalid_instance$'):
+            await service.start({**payload, 'instance_uuid': 'spoofed'})
+        browser_url, cookie = await service.launch(attempt['browser_url'].split('launch=', 1)[1])
+        assert browser_url.startswith('https://space.langbot.app/auth/authorize?')
+        assert 'code_contract=redirect-v1' in browser_url and STATE_PREFIX in browser_url
+        state = browser_url.split('state=', 1)[1].split('&', 1)[0]
+        from urllib.parse import unquote
+        state = unquote(state)
+        calls = []
+
+        async def exchange(code):
+            calls.append(code)
+            return 'space-subject-1'
+
+        service._exchange = exchange
+        with pytest.raises(ValueError, match='^invalid_space_attempt$'):
+            await service.complete(state=state, cookie='wrong-cookie', code='v4_' + 'a' * 64)
+        await service.complete(state=state, cookie=cookie, code='v4_' + 'a' * 64)
+        assert calls == ['v4_' + 'a' * 64]
+        result = await service.poll(attempt['attempt_id'], attempt['poll_token'])
+        assert result['status'] == 'approved'
+        assert [item['uuid'] for item in result['workspaces']] == [workspace.uuid]
+        assert await service.poll(attempt['attempt_id'], attempt['poll_token']) == result
+        with pytest.raises(ValueError, match='^invalid_space_attempt$'):
+            await service.complete(state=state, cookie=cookie, code='v4_' + 'b' * 64)
+        with pytest.raises(ValueError, match='^invalid_space_attempt$'):
+            await service.poll(attempt['attempt_id'], 'A' * 43)
+        async with engine.connect() as conn:
+            link = (await conn.execute(sa.select(HarnessRegistrationLink).where(
+                HarnessRegistrationLink.preferred_auth == 'direct_space',
+            ))).mappings().one()
+            assert link['token_hash'] == __import__('hashlib').sha256(
+                f"consumed:{link['id']}".encode()
+            ).hexdigest()
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.asyncio

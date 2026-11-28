@@ -68,6 +68,7 @@ class HarnessBindings:
         self.client_origin = _https_origin(config.get('client_origin'))
         self.jwt_secret = ap.instance_config.data['system']['jwt']['secret']
         self.engine = ap.persistence_mgr.get_db_engine()
+        self.space_enabled = config.get('space_authorization') is True
 
     def instance_metadata(self) -> dict:
         """Return the signed/enrollment identity advertised to a Harness client.
@@ -85,10 +86,7 @@ class HarnessBindings:
             'capabilities': {
                 'password_authorization': True,
                 'direct_password_enrollment': True,
-                # Space-account authorization requires a trusted Space-to-
-                # instance credential exchange, which is not configured by
-                # this self-hosted enrollment protocol.
-                'space_authorization': False,
+                'space_authorization': self.space_enabled,
                 'authorized_resource_listing': True,
             },
         }

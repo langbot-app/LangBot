@@ -12,6 +12,7 @@ from .....harness.binding import HarnessBindings
 from .....harness.oauth import HarnessOAuthService
 from .....harness.rpc import HarnessRpc, RpcError
 from .....harness.rotation import HarnessKeyRotation, RotationError
+from .....harness.space import ATTEMPT_TTL, COOKIE, HarnessSpace
 from ...authz import Permission
 from ...context import PrincipalType, RequestContext
 from .. import group
@@ -68,6 +69,101 @@ class HarnessRouterGroup(group.RouterGroup):
                 response.status_code = exc.status
             response.headers['Cache-Control'] = 'no-store'
             return response
+
+        device_fields = {'instance_uuid': 36, 'device_kid': 128, 'x25519_pub': 44, 'ed25519_pub': 44}
+
+        def valid_device_payload(payload, limits, optional=()):
+            return (isinstance(payload, dict) and set(payload) - set(optional) == set(limits)
+                    and all(isinstance(payload[k], str) and 0 < len(payload[k]) <= limit
+                            for k, limit in limits.items())
+                    and re.fullmatch(r'[A-Za-z0-9_-]+', payload['device_kid']) is not None)
+
+        def space_service(*, browser=False):
+            bindings = self._service() if browser else self._enrollment_service()
+            if bindings is None or not bindings.space_enabled:
+                return None
+            if browser and quart.request.host_url.rstrip('/') != bindings.base_url:
+                return None
+            return HarnessSpace(self.ap, bindings)
+
+        async def space_response(handler):
+            try:
+                response = await handler()
+            except RpcError as exc:
+                response = self.fail(str(exc), 'Invalid request parameters')
+                response.status_code = exc.status
+            except ValueError as exc:
+                code = str(exc)
+                status = {'invalid_instance': 409, 'invalid device key': 400, 'invalid_space_attempt': 401,
+                          'space_account_not_linked': 403, 'space_exchange_failed': 502}.get(code)
+                if status is None:
+                    raise
+                response = self.fail(code, 'Space authorization did not complete')
+                response.status_code = status
+            response.headers['Cache-Control'] = 'no-store'
+            response.headers['Referrer-Policy'] = 'no-referrer'
+            return response
+
+        @self.route('/space/start', methods=['POST'], auth_type=group.AuthType.NONE)
+        async def space_start():
+            service = space_service()
+            if service is None:
+                return self._unavailable()
+
+            async def start():
+                payload = await read_rpc_payload()
+                if not valid_device_payload(payload, device_fields):
+                    raise RpcError('invalid_request')
+                return self.success(await service.start(payload))
+
+            return await space_response(start)
+
+        @self.route('/space/authorize', methods=['GET'], auth_type=group.AuthType.NONE)
+        async def space_authorize():
+            service = space_service(browser=True)
+            if service is None:
+                return self._unavailable()
+
+            async def launch():
+                url, cookie = await service.launch(quart.request.args.get('launch'))
+                response = quart.redirect(url, 303)
+                response.set_cookie(COOKIE, cookie, secure=True, httponly=True, samesite='Lax', max_age=ATTEMPT_TTL)
+                return response
+
+            return await space_response(launch)
+
+        @self.route('/space/callback', methods=['POST'], auth_type=group.AuthType.NONE)
+        async def space_callback():
+            service = space_service(browser=True)
+            if service is None or quart.request.headers.get('Origin') != service.bindings.base_url:
+                return self._unavailable()
+
+            async def callback():
+                payload = await read_rpc_payload()
+                if not isinstance(payload, dict) or set(payload) != {'state', 'code'}:
+                    raise RpcError('invalid_request')
+                await service.complete(state=payload['state'], cookie=quart.request.cookies.get(COOKIE),
+                                       code=payload['code'])
+                response = self.success()
+                response.delete_cookie(COOKIE, secure=True, httponly=True, samesite='Lax')
+                return response
+
+            return await space_response(callback)
+
+        @self.route('/space/poll', methods=['POST'], auth_type=group.AuthType.NONE)
+        async def space_poll():
+            service = space_service()
+            if service is None:
+                return self._unavailable()
+
+            async def poll():
+                payload = await read_rpc_payload()
+                if (not isinstance(payload, dict) or set(payload) != {'attempt_id', 'poll_token'}
+                        or not isinstance(payload['attempt_id'], str) or len(payload['attempt_id']) != 36):
+                    raise RpcError('invalid_request')
+                return self.success(await service.poll(payload['attempt_id'], payload['poll_token']))
+
+            return await space_response(poll)
 
         @self.route('/rpc/handshake', methods=['POST'], auth_type=group.AuthType.NONE)
         async def rpc_handshake():
@@ -132,14 +228,10 @@ class HarnessRouterGroup(group.RouterGroup):
         async def password_enrollment():
             if self._enrollment_service() is None:
                 return self._unavailable()
-            limits = {'instance_uuid': 36, 'email': 320, 'password': 1024, 'device_kid': 128,
-                      'x25519_pub': 44, 'ed25519_pub': 44}
+            limits = {**device_fields, 'email': 320, 'password': 1024}
             try:
                 payload = await read_rpc_payload()
-                if (not isinstance(payload, dict) or set(payload) - {'totp_code'} != set(limits)
-                        or any(not isinstance(payload[k], str) or not 0 < len(payload[k]) <= limit
-                               for k, limit in limits.items())
-                        or not re.fullmatch(r'[A-Za-z0-9_-]+', payload['device_kid'])
+                if (not valid_device_payload(payload, limits, optional=('totp_code',))
                         or ('totp_code' in payload and (not isinstance(payload['totp_code'], str)
                                                        or not 0 < len(payload['totp_code']) <= 32))):
                     raise RpcError('invalid_request')

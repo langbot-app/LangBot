@@ -30,30 +30,38 @@ The legacy registration-link route is separate. Neither a registration-link
 token nor a WebUI access token is a Harness grant. Protect the password endpoint
 with the same ingress rate limits and log redaction as Core login.
 
-## Space exchange (proposed, disabled)
+## Space exchange (self-hosted, opt-in)
 
 Space revision `a135f289d8067de502ee26528c161991b5571fc1` implements Core's
-general `redirect-v1` exchange and a separate OIDC client configured for
-`billing.gateway.admin`. Neither is a Harness client contract. Core must not
-convert generic Space tokens, WebUI JWTs, personal access tokens, or email
-claims into Harness grants. Keep `space_authorization: false` until there is
-an agreed and verified Space issuer/client registration for Harness.
+`redirect-v1` code contract. Self-hosted Core's opt-in
+`harness.space_authorization` uses that redirect-bound, one-time authorization
+code, then retrieves the authenticated Space account UUID over fixed HTTPS
+Space endpoints. It accepts only accounts already linked to an active local
+Core account; it does not link by email. Space's Billing OIDC is not involved.
 
-Proposed contract for approval by Space and Core maintainers:
+1. `POST /api/v1/harness/space/start` receives `instance_uuid`, `device_kid`,
+   and raw public keys (base64). It returns a 10-minute `attempt_id`, opaque
+   `poll_token`, and one-time `browser_url`. Do not log or persist the launch
+   URL or poll token. The browser URL is same-instance HTTPS only.
+2. The instance consumes the URL's one-time launch secret and redirects to
+   `https://space.langbot.app/auth/authorize` with the exact instance callback
+   (`/auth/space/callback`), random `harness_` state, and `code_contract=redirect-v1`.
+   It sets an HttpOnly, Secure, SameSite=Lax host cookie. Space authenticates
+   the user and redirects with its v4 authorization code and state.
+3. The callback page POSTs `{state, code}` to the same-instance
+   `/api/v1/harness/space/callback`. Core atomically consumes the state/cookie,
+   exchanges the v4 code using the exact redirect URI and instance UUID, then
+   obtains the Space subject from `/api/v1/accounts/me` over TLS. It maps only
+   the already-linked Space UUID to the active local Account.
+4. `POST /api/v1/harness/space/poll` requires both attempt ID and poll token.
+   Once approved it returns the authorized workspaces and five-minute
+   device-bound enrollment identity. The client selects a returned workspace
+   with HTS1 `oauth.first_workspace`, exactly as in the password flow; membership
+   is checked again at token issuance. OAuth/browser callback responses never
+   contain Harness access tokens.
 
-- Core starts a server-side OAuth attempt for a specific instance and set of
-  device public keys. Core stores one-time state, nonce, PKCE verifier, exact
-  HTTPS callback, and a deadline; the browser only receives the authorization
-  URL. Space authenticates the user and asks for Harness authorization.
-- Space returns an authorization code and state to that registered Core
-  callback. Core validates and consumes state and exchanges the code over TLS
-  with the registered client identity, exact redirect URI, and S256 verifier.
-  A Harness-specific identity token must carry `iss`, `aud`, `sub`, `nonce`,
-  `iat`, and `exp`. Verify signature with the configured issuer's JWKS and check
-  issuer, audience, expiry, and nonce; do not accept a client-supplied issuer.
-- Core resolves the verified `(iss, sub)` to an already linked, active local
-  account. For Cloud, this must use the authoritative account and workspace
-  directory. Do not auto-link by email. Workspace permissions remain under
-  Core's control. Only the same device, after proving possession of its keys,
-  may receive the workspace list and redeem a one-time selection; revalidate
-  membership at redemption. Do not return tokens to a browser callback URL.
+Enable with `harness.space_authorization: true` only on a self-hosted instance
+with a valid Space account binding. Instance metadata advertises the capability
+only when enabled. Cloud bindings and Cloud Space accounts aren't handled by
+this local-Core flow; do not advertise Cloud authorization through these OSS
+routes.

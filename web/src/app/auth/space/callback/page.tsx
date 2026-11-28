@@ -266,6 +266,21 @@ function SpaceOAuthCallbackContent() {
     const errorDescription = searchParams.get('error_description');
     const mode = searchParams.get('mode');
     const state = searchParams.get('state');
+    if (state?.startsWith('harness_')) {
+      void httpClient.post('/api/v1/harness/space/callback', {
+        state,
+        code: searchParams.get('code'),
+      }).then(() => {
+        if (!isMountedRef.current) return;
+        setStatus('success');
+        window.opener?.postMessage({ type: 'langbot-harness-space-authorized' }, window.location.origin);
+      }).catch(() => {
+        if (!isMountedRef.current) return;
+        setStatus('error');
+        setErrorMessage(t('common.spaceLoginFailed'));
+      });
+      return () => { isMountedRef.current = false; };
+    }
     if (directLaunchFragmentRef.current === null) {
       const fragmentParams = new URLSearchParams(
         window.location.hash.startsWith('#')

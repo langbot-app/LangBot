@@ -28,6 +28,8 @@ ACCESS_TTL = 3600
 REFRESH_TTL = 180 * 24 * 3600
 FIRST_AUTH_TTL = 300
 _DIRECT = 'direct'
+_DIRECT_SPACE = 'direct_space'
+_DIRECT_METHODS = (_DIRECT, _DIRECT_SPACE)
 _DEFAULT_SCOPES = ('workspace.view', 'agent.run', 'resource.view')
 SCOPES = frozenset({'workspace.view', 'resource.view', 'resource.manage', 'member.view', 'agent.run'})
 SCOPE_PERMISSIONS = {
@@ -76,7 +78,10 @@ class HarnessOAuthService:
             raise ValueError('totp_invalid_code') from None
         except (ValueError, VerifyMismatchError):
             raise ValueError('invalid_grant') from None
-        workspaces = await self._workspaces(account.uuid)
+        return await self.begin_account_enrollment(bindings, account.uuid, payload)
+
+    async def begin_account_enrollment(self, bindings, account_uuid, payload, *, space_subject=None):
+        workspaces = await self._workspaces(account_uuid)
         if not workspaces:
             return {'workspaces': []}
 
@@ -87,9 +92,11 @@ class HarnessOAuthService:
             now = int(time.time())
             expires_at = now + FIRST_AUTH_TTL
             await conn.execute(HarnessRegistrationLink.__table__.insert().values(
-                id=binding_id, token_hash=_hash(f'consumed:{binding_id}'), instance_uuid=self.instance_uuid,
-                issuer_workspace_uuid=workspaces[0]['uuid'], created_by_account_uuid=account.uuid,
-                kid=key['kid'], preferred_auth=_DIRECT, expires_at=expires_at, consumed_at=now,
+                id=binding_id, token_hash=_hash(f'consumed:{binding_id}'),
+                instance_uuid=self.instance_uuid,
+                issuer_workspace_uuid=workspaces[0]['uuid'], created_by_account_uuid=account_uuid,
+                kid=key['kid'], preferred_auth=_DIRECT_SPACE if space_subject else _DIRECT,
+                expires_at=expires_at, consumed_at=now,
             ))
             await conn.execute(HarnessDevice.__table__.insert().values(
                 id=device_id, binding_id=binding_id, device_kid=payload['device_kid'],
@@ -108,7 +115,8 @@ class HarnessOAuthService:
             now = int(time.time())
             link = (await conn.execute(sa.select(HarnessRegistrationLink.__table__).where(
                 HarnessRegistrationLink.id == binding_id, HarnessRegistrationLink.instance_uuid == self.instance_uuid,
-                HarnessRegistrationLink.preferred_auth == _DIRECT, HarnessRegistrationLink.revoked_at.is_(None),
+                HarnessRegistrationLink.preferred_auth.in_(_DIRECT_METHODS),
+                HarnessRegistrationLink.revoked_at.is_(None),
                 HarnessRegistrationLink.consumed_at.is_not(None), HarnessRegistrationLink.expires_at > now,
                 HarnessRegistrationLink.kid == kid,
             ))).mappings().one_or_none()
@@ -121,14 +129,18 @@ class HarnessOAuthService:
             if device is None:
                 raise ValueError('invalid_grant')
             account_uuid = link['created_by_account_uuid']
-            role = await conn.scalar(sa.select(WorkspaceMembership.role).join(
+            member = (await conn.execute(sa.select(WorkspaceMembership.role, User.space_account_uuid).join(
                 User, User.uuid == WorkspaceMembership.account_uuid,
             ).join(Workspace, Workspace.uuid == WorkspaceMembership.workspace_uuid).where(
                 User.uuid == account_uuid, User.status == 'active', Workspace.uuid == workspace_uuid,
                 Workspace.instance_uuid == self.instance_uuid, Workspace.status == 'active',
                 WorkspaceMembership.status == 'active',
-            ).with_for_update())
-            permissions = permissions_for_role(role) if role is not None else ()
+            ).with_for_update())).one_or_none()
+            if link['preferred_auth'] == _DIRECT_SPACE and (
+                not HarnessBindings(self.ap).space_enabled or member is None or not member.space_account_uuid
+            ):
+                raise ValueError('invalid_grant')
+            permissions = permissions_for_role(member.role) if member is not None else ()
             scopes = [scope for scope in _DEFAULT_SCOPES if SCOPE_PERMISSIONS[scope] in permissions]
             if 'workspace.view' not in scopes:
                 raise ValueError('workspace_forbidden')
@@ -167,7 +179,7 @@ class HarnessOAuthService:
                         HarnessRegistrationLink.instance_uuid == self.instance_uuid,
                         HarnessRegistrationLink.consumed_at.is_not(None),
                         HarnessRegistrationLink.revoked_at.is_(None),
-                        HarnessRegistrationLink.preferred_auth.is_distinct_from(_DIRECT),
+                        *(HarnessRegistrationLink.preferred_auth.is_distinct_from(m) for m in _DIRECT_METHODS),
                     )),
                 )
             )).one_or_none()
@@ -199,7 +211,7 @@ class HarnessOAuthService:
                     HarnessRegistrationLink.consumed_at.is_not(None),
                     HarnessRegistrationLink.revoked_at.is_(None),
                     HarnessRegistrationLink.instance_uuid == self.instance_uuid,
-                    HarnessRegistrationLink.preferred_auth.is_distinct_from(_DIRECT),
+                    *(HarnessRegistrationLink.preferred_auth.is_distinct_from(m) for m in _DIRECT_METHODS),
                     HarnessRegistrationLink.expires_at > now,
                     sa.exists(sa.select(_KEY.c.kid).where(
                         _KEY.c.kid == HarnessRegistrationLink.kid, _KEY.c.status.in_(SERVING_KEY_STATES),
@@ -252,7 +264,8 @@ class HarnessOAuthService:
                                 HarnessRegistrationLink.consumed_at.is_not(None),
                                 HarnessRegistrationLink.revoked_at.is_(None),
                                 sa.or_(
-                                    HarnessRegistrationLink.preferred_auth.is_distinct_from(_DIRECT),
+                                    sa.and_(*(HarnessRegistrationLink.preferred_auth.is_distinct_from(m)
+                                              for m in _DIRECT_METHODS)),
                                     HarnessRegistrationLink.expires_at > int(time.time()),
                                     HarnessDevice.account_uuid.is_not(None),
                                 ),
@@ -290,7 +303,7 @@ class HarnessOAuthService:
                                 HarnessRegistrationLink.instance_uuid == self.instance_uuid,
                                 HarnessRegistrationLink.consumed_at.is_not(None),
                                 HarnessRegistrationLink.revoked_at.is_(None),
-                                HarnessRegistrationLink.preferred_auth.is_distinct_from(_DIRECT),
+                                *(HarnessRegistrationLink.preferred_auth.is_distinct_from(m) for m in _DIRECT_METHODS),
                             )),
                         )
                     )
