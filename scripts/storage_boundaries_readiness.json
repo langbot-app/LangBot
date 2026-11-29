@@ -155,15 +155,16 @@
       "id": "S09",
       "count": 1,
       "coverage_tier": "sufficient",
-      "mutation_status": "not_run",
+      "mutation_status": "pending_gaps",
       "refactor_admitted": false,
       "tests": [
         "tests/unit_tests/agent/test_run_ledger_store.py",
         "tests/unit_tests/agent/test_run_recovery.py",
         "tests/integration/persistence/test_sqlite_concurrency.py",
-        "tests/integration/persistence/test_runner_timestamps_postgres.py"
+        "tests/integration/persistence/test_runner_timestamps_postgres.py",
+        "tests/unit_tests/agent/test_run_ledger_write_admission_boundaries.py"
       ],
-      "notes": "S09 (L15 write_admission): state machine, write locks, cancel rollback, and SQLite/PG compatibility verified (85.7%L/71.0%B)."
+      "notes": "S09 (L15 write_admission): state machine, write locks, cancel rollback, and SQLite/PG compatibility verified (85.7%L/71.0%B). R2-5D-3: the 17 write-admission methods were mutated against a focused boundary suite plus test_run_ledger_store.py. Of 319 targeted mutants, 298 were killed, 1 is NO_NEW_TEST_JUSTIFIED (the heartbeat metadata default of {} versus None is observationally equivalent: both an empty and a missing legacy value produce the same replace-not-merge result), and 20 remain UNRESOLVED because the mutated lock/write-gate path makes the SQLite concurrency tests hang until the runner timeout; a hang is not counted as a kill. A separate whole-file exploratory run (2,154 mutants) produced 1,031 killed, 340 survived, 383 no-test and 237 timeout outcomes, but its read/stats mutants lie outside the S09 import boundary. PostgreSQL parity is still unavailable in this isolated Linux environment, so admission is withheld."
     }
   },
   "src/langbot/pkg/api/http/controller/group.py": {
@@ -171,12 +172,12 @@
       "id": "S10",
       "count": 1,
       "coverage_tier": "sufficient",
-      "mutation_status": "not_run",
-      "refactor_admitted": false,
+      "mutation_status": "verified",
+      "refactor_admitted": true,
       "tests": [
         "tests/unit_tests/api/http/test_internal_error_responses.py"
       ],
-      "notes": "S10 (L8 sqlalchemy.exc): _is_transient_auth_failure 5/5L (100%), 4/4B (100%) verifying transient DB 503 vs real auth 401."
+      "notes": "S10 (L8 sqlalchemy.exc): _is_transient_auth_failure 5/5L (100%), 4/4B (100%) verifying transient DB 503 vs real auth 401. R2-5D-3: 111 mutants across _is_transient_auth_failure, _auth_error_response and _localized_auth_error_response -> 102 killed, 9 NO_NEW_TEST_JUSTIFIED. The three classification mutants are all killed; new tests pin AuthorizationError 403, AuthenticationDeniedError 401, WorkspaceNotFoundError 404, MembershipPermissionError 403 and EntitlementUnavailableError 403, plus the concrete error type in both the 503 and 401 logs and workspace-language resolution. The 9 survivors only alter diagnostic message wording or case, the Retry-After header casing (HTTP headers are case-insensitive), or a logger fallback that is unreachable when ap.logger exists. 28 tests passed in 3 independent processes."
     }
   },
   "src/langbot/pkg/api/http/controller/groups/knowledge/migration.py": {
@@ -224,56 +225,58 @@
       "id": "S14",
       "count": 1,
       "coverage_tier": "sufficient",
-      "mutation_status": "not_run",
-      "refactor_admitted": false,
+      "mutation_status": "verified",
+      "refactor_admitted": true,
       "tests": [
         "tests/unit_tests/api/service/test_monitoring_sessions.py",
         "tests/integration/api/test_monitoring.py",
-        "tests/integration/persistence/test_monitoring_postgres.py"
+        "tests/integration/persistence/test_monitoring_postgres.py",
+        "tests/unit_tests/api/service/test_monitoring_summary_writer_boundary.py"
       ],
-      "notes": "S14 (L188 MonitoringService._summary_writer): 1/1L (100%), verified on SQLite and PostgreSQL (including required session_summary suite)."
+      "notes": "S14 (L188 MonitoringService._summary_writer): 1/1L (100%), verified on SQLite and PostgreSQL (including required session_summary suite). R2-5D-3: 1 mutant -> 1 killed. The new dialect-boundary test asserts that the writer binds sqlite.insert and postgresql.insert respectively and selects the C/BINARY collation, so the engine dialect cannot silently change projection behaviour. 2 new tests plus the existing session_summary suite pass in 3 independent runs."
     }
   },
   "src/langbot/pkg/api/http/service/pipeline_migration.py": {
     "DIALECT_NAME_BRANCH": {
       "id": "S15,S16",
       "count": 2,
-      "coverage_tier": "partial",
-      "mutation_status": "not_run",
-      "refactor_admitted": false,
+      "coverage_tier": "sufficient",
+      "mutation_status": "verified",
+      "refactor_admitted": true,
       "tests": [
         "tests/integration/persistence/test_pipeline_admission_postgres.py",
         "tests/unit_tests/api/service/test_pipeline_migration.py",
         "tests/unit_tests/api/service/test_pipeline_migration_pending_interactions.py"
       ],
-      "notes": "Aggregates S15 (sufficient) and S16 (partial); needs characterization test for _lock unsupported-dialect error.",
+      "notes": "Aggregates S15 (sufficient) and S16 (sufficient). R2-5D-3: 99 mutants across _interaction_state and _lock -> 99 killed (0 survivors, 0 timeouts). Tests now pin the query select-list, exact Workspace/NULL/empty-string ownership filter, processor_type=pipeline isolation, ORDER BY id, exception-path unavailability payload, the runtime.pending_interaction code, and the compiled FOR UPDATE scope for users, workspaces, execution state, membership and plugin settings. SQLite and PostgreSQL dialect names both proceed; an unsupported dialect fails closed before any FOR UPDATE. PostgreSQL itself remains unavailable in this isolated Linux environment, so the PG integration file is listed for parity but was not executed here.",
       "items": [
         {
           "id": "S15",
           "line": 322,
           "symbol": "PipelineMigrationService._interaction_state",
           "coverage_tier": "sufficient",
-          "mutation_status": "not_run",
-          "refactor_admitted": false,
+          "mutation_status": "verified",
+          "refactor_admitted": true,
           "tests": [
             "tests/unit_tests/api/service/test_pipeline_migration_pending_interactions.py",
             "tests/unit_tests/api/service/test_pipeline_migration.py",
             "tests/integration/persistence/test_pipeline_admission_postgres.py"
           ],
-          "notes": "S15: SQLite, PostgreSQL, and unsupported-dialect fail-closed branches all asserted (2/2B 100%)."
+          "notes": "S15: SQLite, PostgreSQL, and unsupported-dialect fail-closed branches all asserted (2/2B 100%). R2-5D-3 adds select-list, ownership-filter, processor isolation and store-failure payload tests; all _interaction_state mutants are killed."
         },
         {
           "id": "S16",
           "line": 891,
           "symbol": "PipelineMigrationService._lock",
-          "coverage_tier": "partial",
-          "mutation_status": "not_run",
-          "refactor_admitted": false,
+          "coverage_tier": "sufficient",
+          "mutation_status": "verified",
+          "refactor_admitted": true,
           "tests": [
             "tests/unit_tests/api/service/test_pipeline_migration.py",
-            "tests/integration/persistence/test_pipeline_admission_postgres.py"
+            "tests/integration/persistence/test_pipeline_admission_postgres.py",
+            "tests/unit_tests/api/service/test_pipeline_migration_pending_interactions.py"
           ],
-          "notes": "S16: supported SQLite/PG lock paths covered (3/4B 75%), but unsupported-dialect MigrationError branch at L892 is uncovered."
+          "notes": "S16: supported SQLite/PG lock paths and the unsupported-dialect MigrationError branch are all covered (4/4B 100%). R2-5D-3: the compiled statement scope test kills the remaining SELECT/WHERE mutants and the 4 previously-timed-out _interaction_state mutants now fail deterministically against the strengthened suite."
         }
       ]
     }
