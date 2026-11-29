@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
@@ -10,10 +11,13 @@ from typing import Optional
 from docx import Document
 from docx.oxml.ns import qn
 
-from ..utils import count_words, run_sync
+from ..utils import count_words, escape_markdown_table_cell, run_sync
 from ..vision import ANALYZE_IMAGE_PROMPT, InvokeVision, sanitize_vision_text
 
 logger = logging.getLogger(__name__)
+
+_DOCX_HEADING_RE = re.compile(r'(?:Heading|标题)\s*(\d+)', re.IGNORECASE)
+_VISION_CONCURRENCY = 5
 
 
 async def parse_docx(
@@ -51,10 +55,10 @@ async def parse_docx(
                 if text:
                     style_name = para.style.name if para.style else ''
 
-                    # Heading recognition: "Heading 1" through "Heading 6"
-                    heading_match = re.match(r'Heading\s*(\d+)', style_name, re.IGNORECASE)
+                    # Heading recognition: "Heading 1" / "标题 1" through level 6
+                    heading_match = _DOCX_HEADING_RE.match(style_name.strip())
                     if heading_match:
-                        level = min(int(heading_match.group(1)), 6)
+                        level = max(1, min(int(heading_match.group(1)), 6))
                         para_parts.append('#' * level + ' ' + text)
                     elif 'List' in style_name:
                         para_parts.append('* ' + text)
@@ -116,13 +120,22 @@ async def parse_docx(
     full_text, extra_metadata, vision_tasks = await run_sync(_sync)
 
     if invoke_vision is not None and vision_tasks:
+        semaphore = asyncio.Semaphore(_VISION_CONCURRENCY)
+
+        async def _call_vision(task: dict) -> tuple[dict, str, bool]:
+            async with semaphore:
+                try:
+                    raw_vision_text = await invoke_vision(task['image_b64'], ANALYZE_IMAGE_PROMPT)
+                    return task, raw_vision_text, False
+                except Exception as e:
+                    logger.warning(f'DOCX image vision call failed: {e}')
+                    return task, '', True
+
+        results = await asyncio.gather(*(_call_vision(task) for task in vision_tasks))
         described_count = 0
         failed_count = 0
-        for task in vision_tasks:
-            try:
-                raw_vision_text = await invoke_vision(task['image_b64'], ANALYZE_IMAGE_PROMPT)
-            except Exception as e:
-                logger.warning(f'DOCX image vision call failed: {e}')
+        for task, raw_vision_text, failed in results:
+            if failed:
                 failed_count += 1
                 continue
             vision_text = sanitize_vision_text(raw_vision_text)
@@ -146,7 +159,7 @@ def _docx_table_to_markdown(table) -> str:
     """Convert a python-docx Table object into a Markdown table string."""
     rows_data = []
     for row in table.rows:
-        cells = [cell.text.strip() for cell in row.cells]
+        cells = [escape_markdown_table_cell(cell.text) for cell in row.cells]
         rows_data.append(cells)
 
     if not rows_data:
