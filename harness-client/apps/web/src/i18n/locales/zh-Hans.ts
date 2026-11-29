@@ -21,6 +21,8 @@ export default { registration: {
   cloudBind: '绑定 Cloud 实例', selfBind: '绑定自部署实例',
   cloudHelp: '通过 LangBot Space 连接 LangBot Cloud 实例。',
   spaceConsentWaiting: '请在新标签页打开 Space 授权页面。Harness 正在等待批准。',
+  spaceDesktopWaiting: '请在系统浏览器完成授权，然后返回 Harness。',
+  handoffOpenFailed: '无法打开系统浏览器。请检查默认浏览器设置后重试。',
   handoffWaiting: '请在浏览器完成双重认证。Harness 正在等待批准。',
   handoffOpen: '打开浏览器授权', handoffCancel: '取消授权',
   selfHelp: '验证实例地址，登录后选择有权访问的工作区。',

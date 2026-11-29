@@ -12,6 +12,8 @@ In Harness Web, open **Workspace & processor**, choose an authorized workspace, 
 
 For first-time self-hosted sign-in, choose **Self-hosted**, verify the instance HTTPS address, sign in with your LangBot account (including its authenticator code when requested), and select a workspace returned by that instance. Harness stores the device keys locally; Core checks the selected workspace membership again before issuing a session. Space authorization is available only when the instance operator enables it and your Space account is already linked to your local LangBot account. For Cloud, choose **LangBot Cloud** and authorize through LangBot Space. Cloud access is limited to the workspace authorized by Space; membership is checked again when the device session is issued and refreshed.
 
+In Harness Desktop, **Authorize with Space** opens your default browser. Return to the same Harness window after approving, then select a workspace. If the browser does not open, use **Open browser authorization** to retry, or cancel the binding.
+
 The first authorized chat message to an Agent creates its managed Harness Bot. Later messages reuse that Bot. To remove an Agent that has a Harness Bot, stop sending messages to it and delete its Harness Bot before deleting the Agent.
 
 Harness chat replies carry an `execution: { source: "agent", id }` reference for Inspector. A client can read the trace over encrypted HTS1 HTTP RPC using `monitoring.execution.detail`, providing the access token, selected Workspace, processor, conversation ID, and execution ID. The server checks the current grant/device, Workspace membership, processor access, and ownership of the run before returning the bounded detail.

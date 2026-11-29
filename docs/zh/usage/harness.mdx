@@ -12,6 +12,8 @@ title: Harness 绑定预览
 
 首次连接自部署实例时，选择 **自部署**，验证实例 HTTPS 地址，使用 LangBot 账号登录（如有要求，输入验证器验证码），然后从实例返回的列表中选择工作区。设备密钥保存在本地；Core 在签发会话前会再次检查所选工作区的成员权限。只有实例管理员启用 Space 授权，且 Space 账号已关联到本地 LangBot 账号时，才能使用 Space 登录。连接 Cloud 时选择 **LangBot Cloud**，然后通过 LangBot Space 授权。Cloud 访问仅限 Space 授权的工作区；签发和刷新设备会话时都会重新检查成员权限。
 
+在 Harness 桌面端，点击 **使用 Space 授权** 会打开系统默认浏览器。批准后返回原来的 Harness 窗口，再选择工作区。如果浏览器没有打开，可点击 **打开浏览器授权** 重试，或取消绑定。
+
 向 Agent 发送第一条获准的聊天消息时，LangBot 会为该 Agent 创建专用的 Harness Bot；后续消息会复用该 Bot。如需删除已有 Harness Bot 的 Agent，请先停止向它发送消息并删除对应 Bot，再删除 Agent。
 
 Harness 聊天回复会包含供 Inspector 使用的 `execution: { source: "agent", id }` 执行引用。客户端可通过加密 HTS1 HTTP RPC 的 `monitoring.execution.detail` 读取记录，并提交访问令牌、当前工作区、处理器、会话和执行 ID。服务端会验证当前授权设备、工作区成员身份、处理器访问权限及执行归属，再返回有大小限制的详情。

@@ -19,6 +19,8 @@ export default { registration: {
   cloudBind: 'Bind a cloud instance', selfBind: 'Bind a self-hosted instance',
   cloudHelp: 'Connect a LangBot Cloud instance through LangBot Space.',
   spaceConsentWaiting: 'Open the Space authorization page in a new tab. Harness is waiting for your approval.',
+  spaceDesktopWaiting: 'Approve access in your system browser, then return to Harness.',
+  handoffOpenFailed: 'Could not open the system browser. Check your default browser and try again.',
   handoffWaiting: 'Complete two-factor authentication in the browser. Harness is waiting for approval.',
   handoffOpen: 'Open browser authorization', handoffCancel: 'Cancel authorization',
   selfHelp: 'Verify your instance address, sign in, and choose a workspace you can access.',

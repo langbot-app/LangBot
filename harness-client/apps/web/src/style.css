@@ -1,6 +1,7 @@
 /* Design tokens mirror LangBot WebUI (web/src/app/global.css, shadcn new-york / zinc). */
 :root {
   color-scheme: light;
+  --topbar-height: 56px;
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.141 0.005 285.823);
@@ -56,6 +57,7 @@
 
 * { box-sizing: border-box; border-color: var(--border); }
 html, body { margin: 0; min-height: 100%; overscroll-behavior: none; }
+html { scroll-padding-top: var(--topbar-height); }
 body {
   background: var(--page);
   color: var(--foreground);
@@ -92,7 +94,8 @@ button, textarea { font: inherit; color: inherit; }
 .add-binding:hover { background: var(--accent); }
 
 .topbar {
-  height: 56px; padding: 0 16px; display: flex; align-items: center; gap: 10px;
+  position: sticky; top: 0; z-index: 4;
+  flex: 0 0 var(--topbar-height); padding: 0 16px; display: flex; align-items: center; gap: 10px;
   background: var(--background); border-bottom: 1px solid var(--border);
 }
 .brand-logo { width: 32px; height: 32px; border-radius: 8px; }
@@ -213,7 +216,7 @@ textarea:disabled, .card-content input:disabled, .card-content select:disabled {
 .privacy strong { display: block; margin-bottom: 2px; color: var(--foreground); font-weight: 500; font-size: 14px; }
 
 footer { padding-top: 16px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted-foreground); }
-.language { margin-left: auto; }
+.language { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 0; }
 .language select { height: 34px; padding: 0 30px 0 10px; border: 1px solid var(--input); border-radius: 6px; background: var(--background); color: var(--foreground); font-size: 12px; }
 .muted { color: var(--muted-foreground); font-size: 13px; }
 .availability { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid color-mix(in oklch, var(--destructive) 24%, transparent); border-radius: 8px; color: var(--muted-foreground); background: color-mix(in oklch, var(--destructive) 4%, var(--card)); font-size: 13px; }

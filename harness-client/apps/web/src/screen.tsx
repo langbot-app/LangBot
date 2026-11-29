@@ -125,7 +125,6 @@ export function App({ accessClient }: {
     <header className="topbar">
       <img className="brand-logo" src={logo} alt="" width={32} height={32} />
       <div className="brand-copy"><strong>LangBot Harness</strong><span>{t('subtitle')}</span></div>
-      <label className="language"><span className="sr-only">{t('language')}</span><select value={language} onChange={event => void i18n.changeLanguage(event.target.value)}><option value="en-US">English</option><option value="zh-Hans">简体中文</option></select></label>
     </header>
     <details className="instance-picker" ref={picker} onKeyDown={event => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}>
       <summary><ServerIcon /><span>{selected?.label ?? t('noInstance')}</span><span aria-hidden="true">⌃</span></summary>
@@ -139,6 +138,7 @@ export function App({ accessClient }: {
           <button type="button" className="icon-button" disabled={busy} title={t('remove', { label: instance.label })} aria-label={t('remove', { label: instance.label })} onClick={() => void remove(instance)}><XIcon /></button>
         </li>)}</ul> : <p className="empty-hint">{t('empty')}</p>}
         <button type="button" className="add-binding" onClick={() => { if (!adding) setAdding(true); if (picker.current) picker.current.open = false; }}>＋ {t('addBinding')}</button>
+        <label className="language"><span>{t('language')}</span><select value={language} onChange={event => void i18n.changeLanguage(event.target.value)}><option value="en-US">English</option><option value="zh-Hans">简体中文</option></select></label>
       </div>
     </details>
       <section className={`content${!selected || adding ? ' onboarding' : ''}`}>

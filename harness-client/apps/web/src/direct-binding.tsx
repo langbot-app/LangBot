@@ -6,7 +6,7 @@ import { WorkspaceOAuthSession } from '@langbot-harness/core/oauth-session';
 import type { BrowserDeviceKeys } from '@langbot-harness/core/device-keys';
 import { createBindingRpc } from './binding-client';
 import { InstanceDiscovery } from './instance-discovery';
-import { BrowserHandoff, openDesktopAuthorization } from './browser-handoff';
+import { BrowserHandoff } from './browser-handoff';
 import type { BoundInstance } from './registry';
 
 export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
@@ -62,7 +62,6 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
           const attempt = await beginSpaceEnrollment({ ...instance, signal: op.signal });
           op.signal.throwIfAborted();
           setBrowserUrl(attempt.url);
-          if (cloudOrigin) void openDesktopAuthorization(attempt.url);
           const signal = AbortSignal.any([op.signal, AbortSignal.timeout(Math.max(0, attempt.expiresAt - Date.now()))]);
           while (!result) {
             await new Promise<void>((resolve, reject) => {
@@ -129,7 +128,7 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
           {totp && <><label htmlFor="direct-totp">{t('totpLabel')}</label><input id="direct-totp" name="totp" inputMode="numeric" autoComplete="one-time-code" maxLength={32} required disabled={busy} /></>}
         </>}
         {!noAuth && !cloudOrigin && !pending && !verified?.space && <p className="availability">{t('spaceUnavailable')}</p>}
-        {browserUrl && <BrowserHandoff url={browserUrl} cloud />}
+        {browserUrl && <BrowserHandoff key={browserUrl} url={browserUrl} space />}
         {!noAuth && !cloudOrigin && !verified?.password && <p className="availability">{t('passwordUnavailable')}</p>}
         {(error || (noAuth && !conflict)) && <p className="notice error" role="alert">{t(`directErrors.${error ?? 'authorization_unavailable'}`)}</p>}
       </div>
