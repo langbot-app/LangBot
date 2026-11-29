@@ -42,8 +42,15 @@ async def smoke(base_url, api_key, screenshot=None):
         await request('POST', '/api/v1/system/wizard/completed', {'status': 'skipped'})
 
         graph = {
+            'activity': {'activity-enabled': True, 'activity-show-source': True},
             'nodes': [
                 {'id': 'start', 'type': 'start', 'name': 'Message', 'config': {}},
+                {
+                    'id': 'platform',
+                    'type': 'platform',
+                    'name': 'Group info',
+                    'config': {'action': 'get_group_info', 'params': {'group_id': '20001'}},
+                },
                 {
                     'id': 'remember',
                     'type': 'remember',
@@ -59,7 +66,11 @@ async def smoke(base_url, api_key, screenshot=None):
                     },
                 },
             ],
-            'edges': [{'from': 'start', 'to': 'remember'}, {'from': 'remember', 'to': 'reply'}],
+            'edges': [
+                {'from': 'start', 'to': 'platform'},
+                {'from': 'platform', 'to': 'remember'},
+                {'from': 'remember', 'to': 'reply'},
+            ],
         }
         workflow = await request('POST', '/api/v1/workflows', {'name': 'Workflow EBA smoke', 'graph': graph})
         workflow_uuid = workflow['workflow']['uuid']
@@ -69,7 +80,17 @@ async def smoke(base_url, api_key, screenshot=None):
             f'/api/v1/workflows/{workflow_uuid}/test',
             {'text': 'manual', 'graph': graph, 'session_type': 'person'},
         )
-        assert run['status'] == 'completed' and run['replies'] == ['Echo manual (1)'], run
+        assert run['status'] == 'completed' and run['replies'][-1] == 'Echo manual (1)', run
+        assert len(run['replies']) == 2 and 'get_group_info' in run['replies'][0], run
+        disabled = await request(
+            'POST',
+            f'/api/v1/workflows/{workflow_uuid}/test',
+            {
+                'text': 'silent',
+                'graph': {**graph, 'activity': {'activity-enabled': False}},
+            },
+        )
+        assert disabled['replies'] == ['Echo silent (1)'], disabled
         joined_uuid = await create_event_workflow(request)
         friend_uuid = joined_uuid
         bot = await request(
@@ -126,21 +147,25 @@ async def smoke(base_url, api_key, screenshot=None):
                 await peer.emit(peer.message('private', 'friend'))
                 for attempt in range(100):
                     replies = [item for item in peer.requests if item.get('action') in ('send_msg', 'send_private_msg')]
-                    if replies:
+                    if any('Echo hello' in json.dumps(item) for item in replies):
                         break
                     await asyncio.sleep(0.1)
                 else:
                     raise AssertionError('No reply received over OneBot WebSocket')
                 assert 'Echo hello' in json.dumps(replies), replies
+                assert 'get_group_info' in json.dumps(replies[0]), replies
+                notice_index = peer.requests.index(replies[0])
+                action_index = next(i for i, item in enumerate(peer.requests) if item['action'] == 'get_group_info')
+                assert notice_index < action_index < peer.requests.index(replies[-1]), peer.requests
                 for attempt in range(50):
                     result = await request('GET', f'/api/v1/workflows/{workflow_uuid}/executions')
                     completed = [item for item in result['executions'] if item['status'] == 'completed']
-                    if len(completed) == 2:
+                    if len(completed) == 3:
                         break
                     await asyncio.sleep(0.1)
-                assert len(completed) == 2, result
+                assert len(completed) == 3, result
                 detail = await request('GET', f'/api/v1/workflows/{workflow_uuid}/executions/{completed[0]["uuid"]}')
-                assert len(detail['execution']['steps']) == 3, detail
+                assert len(detail['execution']['steps']) == 4, detail
                 await peer.emit(peer.message('private', 'friend') | {'message_id': 10})
                 group = peer.message(
                     'group', 'normal', [{'type': 'text', 'data': {'text': 'a longer message for the group'}}]
@@ -192,7 +217,7 @@ async def smoke(base_url, api_key, screenshot=None):
                             'manual_run': run['status'],
                             'wire_reply': 'Echo hello',
                             'completed_executions': len(completed),
-                            'node_records': 3,
+                            'node_records': 4,
                             'referenced_workflow_delete': response.status_code,
                         },
                         indent=2,

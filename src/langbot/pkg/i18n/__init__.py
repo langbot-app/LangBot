@@ -195,6 +195,11 @@ def pipeline_notice(query, config_key: str, default: str, **params) -> str:
     messages cannot cause a formatting exception.
     """
     config = query.pipeline_config.get('output', {}).get('misc', {})
+    return configurable_notice(config, config_key, default, **params)
+
+
+def configurable_notice(config: dict, config_key: str, default: str, **params) -> str:
+    """Render a notice from explicit settings in the current language scope."""
     custom = config.get(config_key)
     # This was the shipped default before language inheritance existed.
     if config_key == 'failure-hint' and custom == 'Request failed.':

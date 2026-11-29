@@ -530,3 +530,7 @@ Workspace API documentation for the 256 KiB RPC envelope and compatibility rules
 Use `list_message_upgrade_checks` to inspect pending message-policy upgrades and
 `list_bot_event_route_statuses` for per-route 24-hour counts. Upgrade actions
 and acknowledgments are administrator decisions: under `/api/v1/platform/bots/_/upgrade-checks`, GET lists items and reports; POST `action` with `{id,action}`, `confirm` with `{id}`, or `confirm-all` without a body. MCP exposes only the read operation. In execution monitoring, filter `handling` by `ai`, `command`, `plugin` or `policy`; inspect `policy_layer`, `policy_item`, `command_kind`, `command_name`, `command_denied` and `hook`. Reply formatting actions appear in input event `metadata.policy_events`.
+
+### Workflow activity notices
+
+Use `get_workflow` before `update_workflow`: graph updates replace the complete graph. Preserve nodes, edges and all other settings, and set `graph.activity` with booleans `activity-enabled`, `activity-knowledge`, `activity-tool`, and `activity-show-source`. The default is off. Knowledge and platform operations emit notices; handoffs use the destination processor's settings. `test_workflow` collects notices in replies without sending to a real bot.

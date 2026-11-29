@@ -4,7 +4,8 @@ import asyncio
 
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
 
-from ..i18n import language_scope, pipeline_notice, t
+from ..i18n import language_scope
+from ..i18n.activity import activity_notice
 from ..i18n.workspace import get_workspace_language
 from .pool import get_query_execution_context
 from .binding_guard import ensure_execution_binding_active, invalidate_execution_binding_lease
@@ -47,29 +48,7 @@ async def notify_activity(ap, query, activity: str, name: str, *, source: str = 
                 context = get_query_execution_context(query)
                 locale = await get_workspace_language(ap, context.workspace_uuid)
                 with language_scope(locale):
-                    if activity == 'tool':
-                        text = pipeline_notice(query, 'tool-call-hint', 'Agent is calling tool: {tools}', tools=name)
-                        if not str(config.get('tool-call-hint') or '').strip():
-                            text = '🛠️ ' + text
-                    else:
-                        text = pipeline_notice(query, 'knowledge-retrieval-hint', templates[activity], name=name)
-                        if not str(config.get('knowledge-retrieval-hint') or '').strip():
-                            text = '🔍 ' + text
-                    if config.get('activity-show-source', False):
-                        labels = {
-                            'plugin': 'Plugin',
-                            'mcp': 'MCP',
-                            'native': 'Built-in',
-                            'builtin': 'Built-in',
-                            'skill': 'Skill',
-                            'platform': 'Platform',
-                            'knowledge': 'Knowledge base',
-                        }
-                        if source in labels:
-                            origin = t(labels[source])
-                            if source_name:
-                                origin += ': ' + source_name
-                            text += ' · ' + origin
+                    text = activity_notice(config, activity, name, source=source, source_name=source_name)
                 policy = await ap.message_policy_mgr.for_query(query)
                 message = policy.build_notice(query.message_event, MessageChain([Plain(text=text)]))
 

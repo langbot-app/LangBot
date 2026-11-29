@@ -1266,6 +1266,7 @@ export interface WorkflowEdge {
 }
 
 export interface WorkflowGraph {
+  activity?: Record<string, unknown>;
   nodes: WorkflowStep[];
   edges: WorkflowEdge[];
 }

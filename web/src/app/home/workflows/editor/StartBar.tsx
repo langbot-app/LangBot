@@ -14,6 +14,7 @@ import { addStarts, startsOf, triggerOf } from '../lib/flow';
 import { startColor } from '../lib/ports';
 import { useEditor } from './EditorContext';
 import EventDialog from './EventDialog';
+import ActivitySettings from './ActivitySettings';
 import { startIcon, TRIGGER_ICONS, useStepTitle } from './summary';
 
 type Kind = WorkflowTrigger['type'];
@@ -136,6 +137,7 @@ export default function StartBar({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+      <ActivitySettings />
       {events && (
         <EventDialog
           used={starts.flatMap((step) => {

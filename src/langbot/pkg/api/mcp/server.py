@@ -780,7 +780,11 @@ class LangBotMCPServer:
             workflow_uuid = await ap.workflow_service.create_workflow(context, workflow_data)
             return _dump(await ap.workflow_service.workflow_response(context, workflow_uuid))
 
-        @mcp.tool(description='Update workspace workflow fields; a supplied graph replaces the entire tree.')
+        @mcp.tool(
+            description='Update workspace workflow fields; a supplied graph replaces the entire tree. '
+            'Preserve existing graph fields. graph.activity accepts activity-enabled, activity-knowledge, '
+            'activity-tool and activity-show-source booleans; notices are off by default.'
+        )
         async def update_workflow(workflow_uuid: str, workflow_data: dict) -> str:
             context = _authorized(Permission.RESOURCE_MANAGE)
             await ap.workflow_service.update_workflow(context, workflow_uuid, workflow_data)
