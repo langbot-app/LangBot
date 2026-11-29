@@ -39,6 +39,12 @@ class IsolationTests(unittest.TestCase):
                 check_reply(parts(texts), expected)
         invalid_replies = (
             [{'type': 'At', 'target': 'other-member', 'display': ''}] + parts([expected]),
+            [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}],
+            [
+                {'type': 'At', 'target': 'qa-isolation-member', 'display': ''},
+                {'type': 'At', 'target': 'qa-isolation-member', 'display': ''},
+            ]
+            + parts([expected]),
             [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}]
             + parts([expected])
             + [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}],

@@ -64,7 +64,23 @@ def package(name, version, *, broken=False):
     return buffer.getvalue()
 
 
-def confirm_permissions(suite, row, permissions_path):
+def wait_plugin_ready(suite, row, plugin_path, label):
+    deadline = time.monotonic() + suite.timeout(PLUGIN_READY_TIMEOUT_SECONDS)
+    while True:
+        status, response = api(suite, 'GET', plugin_path)
+        require(status in {200, 404}, f'{label}: plugin readiness query failed with HTTP {status}')
+        if status == 200:
+            require(response.get('code') == 0, f'{label}: plugin readiness response was not successful')
+            info = response.get('data', {}).get('plugin')
+            if isinstance(info, dict) and info.get('status') == 'initialized' and info.get('enabled') is True:
+                check(row, f'{label}_permission_ready', True, 'Plugin was not ready after permission confirmation')
+                return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f'{label}: plugin did not become ready after permission confirmation')
+        time.sleep(0.2)
+
+
+def confirm_permissions(suite, row, permissions_path, label):
     state = request(suite, row, 'GET', permissions_path)
     declared = state.get('permissions')
     require(isinstance(declared, list), 'Plugin permission declaration is missing')
@@ -81,10 +97,12 @@ def confirm_permissions(suite, row, permissions_path):
     )
     check(
         row,
-        'permission_confirmation',
+        f'{label}_permission_confirmation',
         confirmed.get('enabled') is True and confirmed.get('pending_confirmation') is False,
         'Plugin permission confirmation did not enable the installation',
     )
+    require(permissions_path.endswith('/permissions'), 'Plugin permission path has an unexpected format')
+    wait_plugin_ready(suite, row, permissions_path[: -len('/permissions')], label)
 
 
 def wait_task(suite, row, task_id, expected, label, *, permissions_path=None):
@@ -104,7 +122,7 @@ def wait_task(suite, row, task_id, expected, label, *, permissions_path=None):
                 check(row, label + '_error', bool(task.get('error')), 'Failed task omitted its error')
             if status == 'succeeded' and task.get('pending_permission_confirmation'):
                 require(permissions_path, f'{label}: pending permission confirmation has no plugin target')
-                confirm_permissions(suite, row, permissions_path)
+                confirm_permissions(suite, row, permissions_path, label)
             return
         if time.monotonic() >= deadline:
             raise TimeoutError(f'{label}: plugin task did not finish')
@@ -308,7 +326,6 @@ def run_case(suite, case, row):
                 package(name, '0.0.2', broken=True),
                 'broken_upgrade',
                 expected='failed',
-                permissions_path=path + '/permissions',
             )
             installed('0.0.1', 'after_failed_upgrade')
         elif case['scenario'] == 'plugin_failed_activation':
@@ -318,7 +335,6 @@ def run_case(suite, case, row):
                 package(name, '0.0.2', broken=True),
                 'broken_v2',
                 expected='failed',
-                permissions_path=path + '/permissions',
             )
             failed_generation_safe(suite, row, path, lambda: installed('0.0.1', 'automatic_restore_v1'))
             upload(suite, row, first, 'restore_v1', permissions_path=path + '/permissions')

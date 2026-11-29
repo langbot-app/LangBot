@@ -10,9 +10,11 @@ from tools.regression.regression_plugin_lifecycle import (
     CASE_NAMES,
     PLUGIN_READY_TIMEOUT_SECONDS,
     PLUGIN_TASK_TIMEOUT_SECONDS,
+    confirm_permissions,
     failed_generation_safe,
     run_case,
     wait_task,
+    wait_plugin_ready,
     workers_stopped,
 )
 from tools.entrypoints.regression_suite import validate
@@ -295,10 +297,20 @@ class PluginLifecycleTests(unittest.TestCase):
             ]
         }
         confirmed = {'enabled': True, 'pending_confirmation': False}
-        with patch(
-            'tools.regression.regression_plugin_lifecycle.request',
-            side_effect=[task, permission_state, confirmed],
-        ) as request_mock:
+        with (
+            patch(
+                'tools.regression.regression_plugin_lifecycle.request',
+                side_effect=[task, permission_state, confirmed],
+            ) as request_mock,
+            patch(
+                'tools.regression.regression_plugin_lifecycle.api',
+                side_effect=[
+                    (404, {'code': -1}),
+                    (200, {'code': 0, 'data': {'plugin': {'status': 'mounted', 'enabled': True}}}),
+                    (200, {'code': 0, 'data': {'plugin': {'status': 'initialized', 'enabled': True}}}),
+                ],
+            ) as api_mock,
+        ):
             wait_task(
                 suite,
                 row,
@@ -321,7 +333,52 @@ class PluginLifecycleTests(unittest.TestCase):
                 'confirm': True,
             },
         )
-        self.assertEqual(row['assertions']['permission_confirmation'], 'passed')
+        self.assertEqual(row['assertions']['install_v1_permission_confirmation'], 'passed')
+        self.assertEqual(row['assertions']['install_v1_permission_ready'], 'passed')
+        self.assertEqual(api_mock.call_count, 3)
+
+    def test_permission_confirmation_waits_through_startup_window(self):
+        suite = SimpleNamespace(timeout=lambda seconds: seconds)
+        row = {}
+        with patch(
+            'tools.regression.regression_plugin_lifecycle.api',
+            side_effect=[
+                (404, {'code': -1}),
+                (200, {'code': 0, 'data': {'plugin': {'status': 'mounted', 'enabled': True}}}),
+                (200, {'code': 0, 'data': {'plugin': {'status': 'initialized', 'enabled': True}}}),
+            ],
+        ) as api_mock:
+            wait_plugin_ready(suite, row, '/api/v1/plugins/regression-qa/probe', 'install_v1')
+        self.assertEqual(api_mock.call_count, 3)
+        self.assertEqual(row['assertions']['install_v1_permission_ready'], 'passed')
+
+    def test_permission_confirmation_runs_readiness_before_returning(self):
+        suite = SimpleNamespace(timeout=lambda seconds: seconds)
+        row = {}
+        events = []
+
+        def fake_request(_suite, _row, method, path, body=None, **_kwargs):
+            events.append(('request', method, path))
+            if method == 'GET':
+                return {'permissions': []}
+            return {'enabled': True, 'pending_confirmation': False}
+
+        def fake_ready(*_args):
+            events.append(('ready',))
+
+        with (
+            patch('tools.regression.regression_plugin_lifecycle.request', side_effect=fake_request),
+            patch('tools.regression.regression_plugin_lifecycle.wait_plugin_ready', side_effect=fake_ready),
+        ):
+            confirm_permissions(suite, row, '/api/v1/plugins/regression-qa/probe/permissions', 'install_v1')
+        self.assertEqual(
+            events,
+            [
+                ('request', 'GET', '/api/v1/plugins/regression-qa/probe/permissions'),
+                ('request', 'PUT', '/api/v1/plugins/regression-qa/probe/permissions'),
+                ('ready',),
+            ],
+        )
 
     def test_pending_permission_error_propagates_for_cleanup(self):
         suite = SimpleNamespace(timeout=lambda seconds: seconds)
