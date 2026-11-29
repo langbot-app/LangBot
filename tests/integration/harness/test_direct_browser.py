@@ -23,6 +23,7 @@ from langbot.pkg.entity.persistence.harness_space import HarnessSpaceAttempt
 from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState, WorkspaceMembership
 from langbot.pkg.harness import wiring
+from langbot.pkg.harness.binding import HarnessBindings
 from langbot.pkg.harness.space import HarnessSpace
 from langbot.pkg.utils import constants
 
@@ -30,7 +31,7 @@ from test_http_rpc import application, https_config
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize('scenario', ['bind', 'revoked', 'space-fixture'])
+@pytest.mark.parametrize('scenario', ['bind', 'revoked', 'password-with-space', 'space-fixture', 'no-auth'])
 async def test_direct_browser(tmp_path, monkeypatch, scenario):
     required = ['HARNESS_WEB_DIST', 'HARNESS_BROWSER_NSSDB', 'HARNESS_CERTUTIL']
     if not all(os.getenv(name) for name in required):
@@ -60,7 +61,16 @@ async def test_direct_browser(tmp_path, monkeypatch, scenario):
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "direct.db"}')
     ap = application(engine, origin, secrets.token_hex(32))
     ap.instance_config.data['harness']['client_origin'] = origin
-    ap.instance_config.data['harness']['space_authorization'] = scenario == 'space-fixture'
+    ap.instance_config.data['harness']['space_authorization'] = scenario in {'password-with-space', 'space-fixture'}
+    if scenario == 'no-auth':
+        original_metadata = HarnessBindings.instance_metadata
+
+        def metadata(self):
+            result = original_metadata(self)
+            result['capabilities']['direct_password_enrollment'] = False
+            return result
+
+        monkeypatch.setattr(HarnessBindings, 'instance_metadata', metadata)
     async with engine.begin() as conn:
         for model in (User, Workspace, WorkspaceExecutionState, WorkspaceMembership, HarnessRegistrationLink,
                       HarnessBinding, HarnessInstanceKey, HarnessKeyAck, HarnessDevice, HarnessOAuthGrant, HarnessSpaceAttempt):
@@ -73,7 +83,7 @@ async def test_direct_browser(tmp_path, monkeypatch, scenario):
 
         async def exchange(self, code):
             assert code == 'v4_' + 'a' * 64
-            return 'browser-test-subject'
+            return 'browser-test-subject', None
 
         monkeypatch.setattr(HarnessSpace, '_exchange', exchange)
     workspace = await ap.workspace_service.get_singleton_workspace()
@@ -121,7 +131,9 @@ async def test_direct_browser(tmp_path, monkeypatch, scenario):
         print(stdout.decode(), end='')
         async with engine.connect() as conn:
             for model in [HarnessBinding, HarnessOAuthGrant]:
-                assert await conn.scalar(sa.select(sa.func.count()).select_from(model)) == int(scenario != 'revoked')
+                assert await conn.scalar(sa.select(sa.func.count()).select_from(model)) == int(
+                    scenario not in {'revoked', 'no-auth'}
+                )
     finally:
         if process and process.returncode is None:
             process.kill()

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 const { chromium } = createRequire(import.meta.url)(process.env.HARNESS_PLAYWRIGHT_MODULE ?? 'playwright-core');
 const { origin, email, password, workspace, probe, scenario } = JSON.parse(process.env.HARNESS_DIRECT_TEST);
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN });
-try {
+async function run() {
   const page = await browser.newPage({ locale: 'en-US', reducedMotion: scenario === 'revoked' ? 'reduce' : 'no-preference' });
   async function screenshot(name) {
     const dir = process.env.HARNESS_SCREENSHOTS;
@@ -19,7 +19,16 @@ try {
   assert.equal(await page.locator('textarea').count(), 0);
   await page.getByLabel('LangBot instance address').fill(origin);
   await page.getByRole('button', { name: 'Verify address' }).click();
+  if (scenario === 'no-auth') {
+    await page.getByRole('alert').filter({ hasText: 'This instance supports neither password sign-in nor LangBot Space authorization.' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Sign in and list workspaces' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Authorize with Space' }).count(), 0);
+    console.log('direct-browser no-auth: showed an error and offered no sign-in action');
+    return;
+  }
   if (scenario === 'space-fixture') {
+    await page.context().route(url => url.origin === 'https://space.langbot.app', route =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Space login fixture</title>' }));
     await page.getByRole('button', { name: 'Authorize with Space' }).click();
     const popupEvent = page.waitForEvent('popup');
     await page.getByRole('link', { name: 'Open browser authorization' }).click();
@@ -39,8 +48,11 @@ try {
     await popup.close();
   } else {
     await page.getByLabel('Email').fill(email);
+    assert.equal(await page.getByRole('button', { name: 'Authorize with Space' }).count(), Number(scenario === 'password-with-space'));
     await page.locator('#direct-password').fill(password);
+    const enrollment = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/harness/instance/password-enrollment', { timeout: 8000 });
     await page.getByRole('button', { name: 'Sign in and list workspaces' }).click();
+    assert.equal((await enrollment).status(), 200);
   }
   const select = page.locator('#first-workspace');
   await select.waitFor();
@@ -67,4 +79,5 @@ try {
     await screenshot(`${scenario}-bound`);
   }
   console.log(`direct-browser ${scenario}: verified HTTPS, listed authorized workspace, encrypted selection ${scenario === 'revoked' ? 'denied' : 'succeeded'}`);
-} finally { await browser.close(); }
+}
+try { await run(); } finally { await browser.close(); }

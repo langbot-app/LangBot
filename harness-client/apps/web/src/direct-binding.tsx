@@ -29,6 +29,7 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
       (new URL(item.base_url).origin === instance.origin) !== (item.instance_uuid === instance.instanceId));
   }
   const conflict = verified && hasConflict(verified);
+  const noAuth = verified && !verified.password && !verified.space;
 
   async function submit(form?: HTMLFormElement) {
     if (operation.current || (!verified && !cloudOrigin) || !keys || conflict) return;
@@ -47,8 +48,17 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
         if (cloudOrigin && (instance.kind !== 'cloud' || !instance.space)) throw new Error('cloud_unavailable');
         if (hasConflict(instance)) throw new Error('pin_changed');
         let result: PasswordEnrollment | undefined;
-        if (!pending) {
-          if (!instance.space) return;
+        if (form && instance.password) {
+          const data = new FormData(form);
+          const password = String(data.get('password') ?? '');
+          const totpCode = String(data.get('totp') ?? '').trim();
+          for (const name of ['password', 'totp']) {
+            const field = form.elements.namedItem(name);
+            if (field instanceof HTMLInputElement) field.value = '';
+          }
+          result = await beginPasswordEnrollment({ ...instance, email: String(data.get('email') ?? ''),
+            password, totpCode, signal: AbortSignal.any([op.signal, AbortSignal.timeout(15_000)]) });
+        } else if (!form && instance.space) {
           const attempt = await beginSpaceEnrollment({ ...instance, signal: op.signal });
           op.signal.throwIfAborted();
           setBrowserUrl(attempt.url);
@@ -63,18 +73,9 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
             });
             result = await attempt.poll(signal);
           }
-        } else if (form && instance.password) {
-        const data = new FormData(form);
-        const password = String(data.get('password') ?? '');
-        const totpCode = String(data.get('totp') ?? '').trim();
-        for (const name of ['password', 'totp']) {
-          const field = form.elements.namedItem(name);
-          if (field instanceof HTMLInputElement) field.value = '';
+        } else {
+          throw new Error('authorization_unavailable');
         }
-        result = await beginPasswordEnrollment({ ...instance, email: String(data.get('email') ?? ''),
-          password, totpCode, signal: AbortSignal.any([op.signal, AbortSignal.timeout(15_000)]) });
-        }
-        if (!result) return;
         op.signal.throwIfAborted();
         const known = instances.find(item => item.instance_uuid === result.binding.instance_uuid);
         if (known && (known.kid !== result.binding.kid || known.pub_ed25519 !== result.binding.pub_ed25519
@@ -82,7 +83,6 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
         setPending(result);
         return;
       }
-      if (!pending) return;
       if (!pending.workspaces.some(item => item.uuid === workspace)) return;
       if (pending.expiresAt <= Date.now() / 1000) throw new Error('enrollment_expired');
       const { binding, deviceId, deviceKid, deviceKeys } = pending;
@@ -101,7 +101,7 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
       if (!op.signal.aborted) {
         const code = cause instanceof Error ? cause.message : '';
         if (code === 'totp_required' || code === 'totp_invalid_code') setTotp(true);
-        setError(['totp_required', 'totp_invalid_code', 'no_workspaces', 'pin_changed', 'enrollment_expired', 'space_account_not_linked', 'cloud_unavailable'].includes(code)
+        setError(['totp_required', 'totp_invalid_code', 'no_workspaces', 'pin_changed', 'enrollment_expired', 'space_account_not_linked', 'cloud_unavailable', 'authorization_unavailable'].includes(code)
           ? code : pending ? 'selection_denied' : form ? 'enrollment_failed' : 'space_exchange_failed');
         if (pending) { setPending(undefined); setWorkspace(''); }
       }
@@ -128,10 +128,10 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
           <label htmlFor="direct-password">{t('passwordLabel')}</label><input id="direct-password" name="password" type="password" autoComplete="current-password" required disabled={busy} />
           {totp && <><label htmlFor="direct-totp">{t('totpLabel')}</label><input id="direct-totp" name="totp" inputMode="numeric" autoComplete="one-time-code" maxLength={32} required disabled={busy} /></>}
         </>}
-        {!cloudOrigin && !pending && !verified?.space && <p className="availability">{t('spaceUnavailable')}</p>}
+        {!noAuth && !cloudOrigin && !pending && !verified?.space && <p className="availability">{t('spaceUnavailable')}</p>}
         {browserUrl && <BrowserHandoff url={browserUrl} cloud />}
-        {!cloudOrigin && !verified?.password && <p className="availability">{t('passwordUnavailable')}</p>}
-        {error && <p className="notice error" role="alert">{t(`directErrors.${error}`)}</p>}
+        {!noAuth && !cloudOrigin && !verified?.password && <p className="availability">{t('passwordUnavailable')}</p>}
+        {(error || (noAuth && !conflict)) && <p className="notice error" role="alert">{t(`directErrors.${error ?? 'authorization_unavailable'}`)}</p>}
       </div>
       {!conflict && <div className="card-footer">{(verified?.password || pending) && <button className="button" type="submit" disabled={busy || !keys || (!!pending && !workspace)} aria-busy={busy}>
         {busy && <span className="loading-indicator" aria-hidden="true" />}{t(busy ? 'connecting' : pending ? 'connectWorkspace' : 'verifyAccount')}
