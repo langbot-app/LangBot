@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import json
 import os
 import subprocess
@@ -76,3 +77,30 @@ async def test_websocket_worker_stdout_uses_stderr(capfd, tmp_path):
     out, err = capfd.readouterr()
     assert out == ""
     assert "worker diagnostic" in err
+
+
+async def test_stdio_process_exit_consumes_racing_readline_error():
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict[str, object]] = []
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: loop_errors.append(context))
+
+    class FailingReader:
+        async def readline(self) -> bytes:
+            raise ValueError("stream corrupted during exit")
+
+    class ExitedProcess:
+        async def wait(self) -> int:
+            return 0
+
+    conn = StdioConnection(FailingReader(), None, process=ExitedProcess())
+    conn.expecting_eof = True
+    try:
+        with pytest.raises(ConnectionClosedError, match="Connection closed"):
+            await conn.receive()
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(previous_handler)
+
+    assert loop_errors == []
