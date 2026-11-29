@@ -1231,6 +1231,8 @@ export type WorkflowStepType =
   | 'extract'
   | 'condition'
   | 'remember'
+  | 'set'
+  | 'transform'
   | 'reply'
   | 'send'
   | 'http'

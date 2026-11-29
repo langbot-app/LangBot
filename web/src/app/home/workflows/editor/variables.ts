@@ -1,9 +1,11 @@
 import { useCallback } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { WorkflowStep } from '@/app/infra/entities/api';
-import { rememberedKeys } from '../lib/catalog';
+import { rememberedKeys, writesMemory } from '../lib/catalog';
 import { startsOf, upstreamStarts, upstreamSteps } from '../lib/flow';
 import { commonStartKeys, outputKeys, outputPath } from '../lib/ports';
+import { outputInfo, pathInfo, type ValueInfo } from '../lib/types';
 import { useEditor } from './EditorContext';
 import { useStepTitle } from './summary';
 
@@ -11,6 +13,7 @@ export interface VariableOption {
   path: string;
   label: string;
   sample?: unknown;
+  info: ValueInfo;
 }
 
 export interface VariableGroup {
@@ -35,6 +38,8 @@ export function useOutputLabel() {
       }
       if (key.startsWith('memory.')) {
         const [, scope, ...name] = key.split('.');
+        // Values of this run are simply known by their name.
+        if (scope === 'run') return name.join('.');
         return `${t(`workflows.remember.scope.${scope}`)} · ${name.join('.')}`;
       }
       if (key.startsWith('args.')) return key.slice(5);
@@ -53,7 +58,9 @@ export function sampleOf(
   const path =
     step.type === 'remember'
       ? `value.${key.split('.').slice(2).join('.')}`
-      : key;
+      : step.type === 'set'
+        ? key.split('.').slice(2).join('.')
+        : key;
   return path
     .split('.')
     .reduce<unknown>(
@@ -74,7 +81,7 @@ export function useVariableGroups(stepId: string): VariableGroup[] {
   const upstream = upstreamSteps(graph, stepId);
   const starts = upstream.filter((step) => step.type === 'start');
   const groups: VariableGroup[] = upstream
-    .filter((step) => step.type !== 'remember')
+    .filter((step) => !writesMemory(step))
     .map((step) => ({
       key: step.id,
       title: title(step),
@@ -83,6 +90,7 @@ export function useVariableGroups(stepId: string): VariableGroup[] {
         path: outputPath(step, key),
         label: outputLabel(key),
         sample: sampleOf(lastRun[step.id]?.outputs, step, key),
+        info: outputInfo(graph, step, key),
       })),
     }))
     .filter((group) => group.options.length > 0);
@@ -96,20 +104,41 @@ export function useVariableGroups(stepId: string): VariableGroup[] {
         path: `trigger.${key}`,
         label: outputLabel(key),
         sample: fired && sampleOf(lastRun[fired.id]?.outputs, fired, key),
+        info: pathInfo(graph, stepId, `trigger.${key}`),
       })),
     });
   }
-  const memory = upstream.flatMap(rememberedKeys);
-  if (memory.length) {
-    groups.push({
-      key: 'memory',
-      title: t('workflows.variables.memory'),
-      options: [...new Set(memory)].map((path) => ({
-        path: `memory.${path}`,
-        label: `${t(`workflows.remember.scope.${path.split('.')[0]}`)} · ${path.split('.').slice(1).join('.')}`,
-      })),
+  // Named values: one entry per name, however many steps set it.
+  const writers = upstream.filter(writesMemory);
+  const memory = (scoped: (path: string) => boolean): VariableOption[] =>
+    [...new Set(writers.flatMap(rememberedKeys))].filter(scoped).map((path) => {
+      const ran = writers.filter(
+        (step) => lastRun[step.id] && rememberedKeys(step).includes(path),
+      );
+      const last = ran.sort((a, b) => lastRun[b.id].seq - lastRun[a.id].seq)[0];
+      const key = `memory.${path}`;
+      return {
+        path: key,
+        label: outputLabel(key),
+        sample: last && sampleOf(lastRun[last.id].outputs, last, key),
+        info: pathInfo(graph, stepId, key),
+      };
     });
-  }
+  for (const [key, title, options] of [
+    [
+      'run',
+      t('workflows.variables.run'),
+      memory((path) => path.startsWith('run.')),
+    ],
+    [
+      'memory',
+      t('workflows.variables.memory'),
+      memory((path) => !path.startsWith('run.')),
+    ],
+  ] as const)
+    if (options.length)
+      // Set on purpose for later steps, so these come first.
+      groups[key === 'run' ? 'unshift' : 'push']({ key, title, options });
   return groups;
 }
 
@@ -124,11 +153,7 @@ export function useRefLabel(stepId?: string) {
       const [head, ...rest] = path.split('.');
       const key = rest.join('.');
       if (head === 'memory') {
-        const [scope, ...name] = rest;
-        return {
-          text: `${t(`workflows.remember.scope.${scope}`)} · ${name.join('.')}`,
-          known: true,
-        };
+        return { text: outputLabel(path), known: rest.length > 1 };
       }
       const starts = stepId ? upstreamStarts(graph, stepId) : startsOf(graph);
       const step =
@@ -152,8 +177,32 @@ export function useRefLabel(stepId?: string) {
   );
 }
 
-export function formatSample(value: unknown): string {
+/** Branch results name the branch, also the one nobody named. */
+export function branchValue(
+  step: WorkflowStep | undefined,
+  key: string,
+  value: unknown,
+  t: TFunction,
+): unknown {
+  return value === 'else' &&
+    ((step?.type === 'condition' && key === 'matched') ||
+      (step?.type === 'classify' && key === 'category'))
+    ? t('workflows.branches.else')
+    : value;
+}
+
+/** A value in a few plain words. */
+export function formatSample(value: unknown, t: TFunction): string {
   if (value === undefined || value === null || value === '') return '';
-  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  if (typeof value === 'boolean')
+    return t(value ? 'workflows.types.yes' : 'workflows.types.no');
+  let text = String(value);
+  if (Array.isArray(value))
+    text =
+      value.length && value.every((item) => typeof item !== 'object')
+        ? value.map((item) => formatSample(item, t)).join('、')
+        : t('workflows.types.items', { count: value.length });
+  else if (typeof value === 'object')
+    text = t('workflows.types.fields', { count: Object.keys(value).length });
   return text.length > 40 ? `${text.slice(0, 40)}…` : text;
 }

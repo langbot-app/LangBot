@@ -44,6 +44,9 @@ export interface EditorState {
   canRedo: boolean;
   selected: string | null;
   select: (id: string | null) => void;
+  detailsOpen: boolean;
+  toggleDetails: (open: boolean) => void;
+  openTest: () => void;
   issues: WorkflowIssue[];
   /** Step runs of the latest test run, by step id. */
   lastRun: Record<string, WorkflowStepRun>;

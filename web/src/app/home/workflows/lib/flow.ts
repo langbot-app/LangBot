@@ -245,6 +245,84 @@ export function removeSteps(
   return next;
 }
 
+/** A copy beside the step, not connected to anything. */
+export function duplicateStep(
+  graph: WorkflowGraph,
+  id: string,
+  offset: number,
+): { graph: WorkflowGraph; id: string } | null {
+  const step = stepById(graph, id);
+  if (!step || step.type === 'start') return null;
+  const copy = newStepId(graph, step.type);
+  const at = step.position ?? { x: 0, y: 0 };
+  let x = at.x + offset;
+  const taken = (left: number) =>
+    graph.nodes.some(
+      ({ position }) =>
+        position &&
+        Math.abs(position.x - left) < offset / 2 &&
+        Math.abs(position.y - at.y) < 60,
+    );
+  while (taken(x)) x += offset;
+  return {
+    id: copy,
+    graph: {
+      ...graph,
+      nodes: [
+        ...graph.nodes,
+        {
+          ...step,
+          id: copy,
+          config: JSON.parse(JSON.stringify(step.config)),
+          position: { x, y: at.y },
+        },
+      ],
+    },
+  };
+}
+
+/** Take a step out of the flow, keeping it on the canvas. */
+export function isolateStep(graph: WorkflowGraph, id: string): WorkflowGraph {
+  return {
+    ...graph,
+    edges: graph.edges.filter((edge) => edge.from !== id && edge.to !== id),
+  };
+}
+
+/**
+ * Name for a new constant. Branches running side by side share it, so one step
+ * after them reads whichever ran; steps on the same path get their own.
+ */
+export function constantName(
+  graph: WorkflowGraph,
+  id: string,
+  fallback: string,
+): string {
+  const names = (step: WorkflowStep) =>
+    step.type === 'set'
+      ? ((step.config.items as { key?: string }[]) ?? [])
+          .map((item) => item.key)
+          .filter((key): key is string => Boolean(key))
+      : [];
+  const others = graph.nodes.filter((step) => step.id !== id);
+  const path = new Set([...walk(graph, id, 'up'), ...walk(graph, id, 'down')]);
+  const used = new Set(others.filter((s) => path.has(s.id)).flatMap(names));
+  const starts = new Set(upstreamStarts(graph, id).map((step) => step.id));
+  const shared = others
+    .filter(
+      (step) =>
+        !path.has(step.id) &&
+        upstreamStarts(graph, step.id).some((start) => starts.has(start.id)),
+    )
+    .flatMap(names)
+    .find((name) => !used.has(name));
+  if (shared) return shared;
+  const taken = new Set(others.flatMap(names));
+  let name = fallback;
+  for (let index = 2; taken.has(name); index += 1) name = `${fallback}${index}`;
+  return name;
+}
+
 /** Drop the connections of branches that no longer exist on a step. */
 export function pruneBranches(
   graph: WorkflowGraph,

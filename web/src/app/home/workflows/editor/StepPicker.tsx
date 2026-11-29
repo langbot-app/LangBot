@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from 'react-i18next';
 import { Search } from 'lucide-react';
-import { Input } from '@/components/ui/input';
+import { ClearableInput } from '@/components/ui/clearable-input';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 import type { WorkflowStepType } from '@/app/infra/entities/api';
@@ -44,13 +44,13 @@ export default function StepPicker({
     >
       <div className="relative mb-1">
         <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-        <Input
+        <ClearableInput
           // On a phone the keyboard would cover the list.
           autoFocus={!mobile}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={t('workflows.picker.search')}
-          className="pl-8"
+          inputClassName="pl-8"
         />
       </div>
       {CATEGORIES.map((category) => {

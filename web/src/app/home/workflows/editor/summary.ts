@@ -15,6 +15,8 @@ import {
   eventPatternLabel,
 } from '@/app/home/components/event-patterns/event-pattern-groups';
 import { triggerOf } from '../lib/flow';
+import { readField } from '../lib/ports';
+import { isUnary } from '../lib/types';
 import { scheduleSummary } from '../lib/schedule';
 import { parseTemplate } from '../lib/template';
 import type { EditorResources } from './EditorContext';
@@ -77,7 +79,16 @@ export function useFieldLabel() {
   return useCallback(
     (step: WorkflowStep, path: string) => {
       const [head, index, , rule] = path.split('.');
-      if (head === 'cases') {
+      // A whole list, as shown for a run, or a name of the step's own.
+      if (
+        index === undefined &&
+        ['cases', 'categories', 'fields', 'items', 'rows', 'input'].includes(
+          head,
+        ) &&
+        i18n.exists(`workflows.${step.type}.${head}`)
+      )
+        return t(`workflows.${step.type}.${head}`);
+      if (head === 'cases' && index !== undefined) {
         const cases =
           (step.config.cases as { label?: string; rules?: unknown[] }[]) ?? [];
         const name =
@@ -114,6 +125,23 @@ export function plainTemplate(value: unknown, label: Label) {
     .join('')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** A comparison in words, e.g. "Group chat is yes". */
+export function conditionText(
+  step: WorkflowStep,
+  field: string,
+  t: TFunction,
+  label: Label,
+) {
+  const rule = readField(step.config, field.replace(/\.left$/, '')) as
+    { left?: unknown; op?: string; right?: unknown } | undefined;
+  const left = plainTemplate(rule?.left, label);
+  if (!left || !rule?.op) return left;
+  const op = t(`workflows.condition.op.${rule.op}`);
+  return isUnary(rule.op)
+    ? `${left} ${op}`
+    : `${left} ${op} ${plainTemplate(rule.right, label) || '…'}`;
 }
 
 /** One-line description shown under a step's name on the canvas. */
@@ -157,6 +185,27 @@ export function stepSummary(
         .map((item) => item.key)
         .filter(Boolean)
         .join('、')}`;
+    case 'set':
+      return (
+        (config.items as { key?: string; type?: string; value?: string }[]) ??
+        []
+      )
+        .filter((item) => item.key)
+        .map(
+          (item) =>
+            `${item.key} = ${
+              item.type === 'boolean'
+                ? t(
+                    item.value === 'false'
+                      ? 'workflows.types.no'
+                      : 'workflows.types.yes',
+                  )
+                : plainTemplate(item.value, label) || '…'
+            }`,
+        )
+        .join('、');
+    case 'transform':
+      return t(`workflows.transform.modes.${String(config.mode ?? 'map')}`);
     case 'reply':
       return plainTemplate(config.text, label) || t('workflows.summary.empty');
     case 'send':

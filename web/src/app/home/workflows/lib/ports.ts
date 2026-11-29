@@ -1,5 +1,10 @@
 import type { WorkflowGraph, WorkflowStep } from '@/app/infra/entities/api';
-import { STEP_META, rememberedKeys, stepOutputs } from './catalog';
+import {
+  STEP_META,
+  rememberedKeys,
+  stepOutputs,
+  writesMemory,
+} from './catalog';
 import { startsOf, triggerOf, upstreamSteps, withContent } from './flow';
 import { eventFields } from './platform';
 import { refToken, templateRefs } from './template';
@@ -37,13 +42,13 @@ export function startOutputs(step: WorkflowStep): string[] {
 /** Output keys of any step; remembered values are `memory.<scope>.<key>`. */
 export function outputKeys(step: WorkflowStep): string[] {
   if (step.type === 'start') return startOutputs(step);
-  if (step.type === 'remember')
+  if (writesMemory(step))
     return rememberedKeys(step).map((key) => `memory.${key}`);
   return stepOutputs(step);
 }
 
 export const outputPath = (step: WorkflowStep, key: string) =>
-  step.type === 'remember' ? key : `${step.id}.${key}`;
+  writesMemory(step) ? key : `${step.id}.${key}`;
 
 /** Keys every one of these starts offers. */
 export function commonStartKeys(starts: WorkflowStep[]): string[] {
@@ -122,7 +127,10 @@ function primaryFields(step: WorkflowStep): string[] {
       return rows(config.cases).flatMap((item, index) =>
         rows(item.rules).map((_, rule) => `cases.${index}.rules.${rule}.left`),
       );
+    case 'transform':
+      return config.mode === 'date' ? [] : ['input'];
     case 'remember':
+    case 'set':
       return rows(config.items).map((_, index) => `items.${index}.value`);
     case 'code':
       return Object.keys((config.inputs as Config) ?? {}).map(
@@ -151,7 +159,7 @@ function stringFields(value: unknown, path = ''): [string, string][] {
 }
 
 const BLOCK = /\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g;
-const PATH = /[A-Za-z_一-鿿][\w一-鿿]*(?:\.[\w一-鿿]+)+/g;
+const PATH = /[\p{L}_][\p{L}\p{M}\p{N}_]*(?:\.[\p{L}\p{M}\p{N}_]+)+/gu;
 
 /** Variable paths a template reads, including ones inside Jinja expressions. */
 export function usedPaths(text: string): string[] {
@@ -176,7 +184,7 @@ export function inputFields(step: WorkflowStep): string[] {
 }
 
 /** The output key a path falls under, e.g. `json.items.0` under `json`. */
-function matchKey(step: WorkflowStep, rest: string): string {
+export function matchKey(step: WorkflowStep, rest: string): string {
   const key = outputKeys(step)
     .filter((item) => rest === item || rest.startsWith(`${item}.`))
     .sort((left, right) => right.length - left.length)[0];
@@ -229,7 +237,7 @@ export function dataLinks(graph: WorkflowGraph): DataLink[] {
             }
         } else if (head === 'memory') {
           for (const step of upstream)
-            for (const key of step.type === 'remember' ? outputKeys(step) : [])
+            for (const key of writesMemory(step) ? outputKeys(step) : [])
               if (path === key || path.startsWith(`${key}.`)) add(step, key);
         } else {
           const step = graph.nodes.find((node) => node.id === head);
@@ -292,6 +300,9 @@ export function referenceFor(
   return outputPath(source, key);
 }
 
+/** Fields holding one value: a variable dropped there replaces it. */
+const SINGLE = /^(voice|input|inputs\..+|cases\.\d+\.rules\.\d+\.left)$/;
+
 export function addReference(
   graph: WorkflowGraph,
   target: string,
@@ -301,7 +312,7 @@ export function addReference(
   return mapField(graph, target, field, (text) =>
     templateRefs(text).includes(path)
       ? text
-      : text && field !== 'voice'
+      : text && !SINGLE.test(field)
         ? `${text.trimEnd()} ${refToken(path)}`
         : refToken(path),
   );

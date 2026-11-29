@@ -44,10 +44,12 @@ import {
   addStep,
   canConnect,
   connect,
+  constantName,
   disconnect,
   removeSteps,
   startsOf,
   stepById,
+  updateStep,
   upstreamStarts,
   type Slot,
 } from '../lib/flow';
@@ -60,6 +62,7 @@ import {
   startColor,
   type DataLink,
 } from '../lib/ports';
+import { fitCondition } from '../lib/types';
 import { CanvasContext, CardsContext } from './CanvasContext';
 import { useEditor } from './EditorContext';
 import { DataEdge, SequenceEdge } from './FlowEdges';
@@ -85,6 +88,9 @@ function toNodes(graph: WorkflowGraph, current: Node[]): Node[] {
 
 /** Lower than this there is no room for the toolbar. */
 const LOW_CANVAS = 220;
+/** Room for the quick actions of the selected step. */
+const ACTIONS = 60;
+const ACTIONS_HEIGHT = 190;
 /** Readable on a phone. */
 const PHONE_ZOOM = 0.75;
 
@@ -271,7 +277,25 @@ function Canvas() {
         position ?? { x: 0, y: 0 },
         slot,
       );
-      setGraph(() => result.graph);
+      setGraph(() =>
+        type === 'set'
+          ? updateStep(result.graph, result.id, {
+              config: {
+                items: [
+                  {
+                    key: constantName(
+                      result.graph,
+                      result.id,
+                      t('workflows.set.defaultName'),
+                    ),
+                    type: 'text',
+                    value: '',
+                  },
+                ],
+              },
+            })
+          : result.graph,
+      );
       select(result.id);
     },
     [flow, graph, select, setGraph, t],
@@ -364,7 +388,9 @@ function Canvas() {
         toast.warning(t('workflows.canvas.notUpstream'));
         return;
       }
-      setGraph((current) => addReference(current, target, field, path));
+      setGraph((current) =>
+        fitCondition(addReference(current, target, field, path), target, field),
+      );
       select(target);
     },
     [graph, select, setGraph, t],
@@ -446,11 +472,25 @@ function Canvas() {
       const left = node.internals.positionAbsolute.x * scale + x;
       const right = left + (node.measured.width ?? NODE_WIDTH) * scale;
       const top = node.internals.positionAbsolute.y * scale + y;
-      const bottom = top + (node.measured.height ?? 120) * scale;
-      let dx = right > box.width - 24 ? box.width - 24 - right : 0;
+      const bottom =
+        top +
+        Math.max(
+          (node.measured.height ?? 120) * scale,
+          compact ? 0 : ACTIONS_HEIGHT,
+        );
+      // Quick actions sit beside the step, or above it on phones.
+      const aside = compact ? 24 : ACTIONS;
+      let dx = right > box.width - aside ? box.width - aside - right : 0;
       if (left + dx < 24) dx = 24 - left;
       let dy = bottom > box.height - 16 ? box.height - 16 - bottom : 0;
-      const above = box.height < LOW_CANVAS ? 14 : 68;
+      const above =
+        box.height < LOW_CANVAS
+          ? compact
+            ? ACTIONS + 8
+            : 14
+          : compact
+            ? 68 + ACTIONS
+            : 68;
       if (top + dy < above) dy = above - top;
       if (dx || dy)
         void flow.setViewport(
@@ -459,7 +499,7 @@ function Canvas() {
         );
     }, SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [selected, flow]);
+  }, [selected, flow, compact]);
 
   const focusStep = (ids: string | string[]) => {
     const [id] = [ids].flat();
@@ -474,7 +514,9 @@ function Canvas() {
         void flow.setViewport(
           {
             x: box.width / 2 - (x + NODE_WIDTH / 2) * PHONE_ZOOM,
-            y: (box.height < LOW_CANVAS ? 14 : 72) - y * PHONE_ZOOM,
+            y:
+              (box.height < LOW_CANVAS ? ACTIONS + 8 : 72 + ACTIONS) -
+              y * PHONE_ZOOM,
             zoom: PHONE_ZOOM,
           },
           { duration: 250 },

@@ -7,6 +7,18 @@ from .graph import reachable, render, validate
 from .steps import run_step
 
 
+# Config whose lone references keep their type instead of becoming text.
+NATIVE = {
+    'condition': ('cases',),
+    'transform': ('input', 'by', 'rows', 'fallback'),
+    'set': ('items',),
+    'remember': ('items',),
+    'code': ('inputs',),
+}
+# Read by programs, so yes and no stay true and false.
+MACHINE = ('http', 'code', 'platform', 'condition')
+
+
 def blocking_issue(graph, issues, start=None):
     """The first error on the path of ``start``; problems in other flows do not block it."""
     errors = [issue for issue in issues if issue['severity'] == 'error']
@@ -19,7 +31,20 @@ def blocking_issue(graph, issues, start=None):
 
 
 async def execute_flow(
-    graph, message, *, ap, runtime, memory, save_memory, history, models, targets, issues=None, now=None, start=None
+    graph,
+    message,
+    *,
+    ap,
+    runtime,
+    memory,
+    save_memory,
+    history,
+    models,
+    targets,
+    issues=None,
+    now=None,
+    start=None,
+    words=None,
 ):
     if issues is None:
         issues = validate(graph, models=models, targets=targets)
@@ -60,12 +85,24 @@ async def execute_flow(
                     elif kind == 'code':
                         inputs = {
                             **render(
-                                {key: value for key, value in config.items() if key != 'code'}, results, memory, now
+                                {key: value for key, value in config.items() if key != 'code'},
+                                results,
+                                memory,
+                                now,
+                                native=NATIVE['code'],
                             ),
                             'code': config['code'],
                         }
                     else:
-                        inputs = render(config, results, memory, now)
+                        inputs = render(
+                            config,
+                            results,
+                            memory,
+                            now,
+                            native=NATIVE.get(kind, ()),
+                            words=None if kind in MACHINE else words,
+                            as_json=kind == 'http',
+                        )
                     step['inputs'] = inputs
                     outputs, branch = await run_step(
                         kind,
@@ -77,6 +114,7 @@ async def execute_flow(
                         save_memory=save_memory,
                         history=history,
                         now=now,
+                        words=words,
                     )
                 except Exception as exc:
                     step['error'] = str(exc) or type(exc).__name__

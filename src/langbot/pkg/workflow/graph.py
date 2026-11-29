@@ -4,6 +4,7 @@ A graph holds one ``start`` step per trigger. Each start leads into its own
 flow; flows and branches may share later steps, but never form a cycle.
 """
 
+import re
 from collections import defaultdict
 
 import regex
@@ -11,6 +12,9 @@ from jinja2 import TemplateError
 
 from .templates import references, render as render
 from .triggers import start_conflicts, start_error
+
+
+RUN_VALUE = re.compile(r'\bmemory\.run\.(\w+)')
 
 
 def _step(category, outputs='', config='', branches='none', terminal=False):
@@ -36,6 +40,8 @@ CATALOG = {
     'platform': _step('action', 'result error', 'bot_uuid action params on_error'),
     'condition': _step('logic', 'matched error', 'cases', 'cases'),
     'remember': _step('logic', 'value', 'scope items'),
+    'set': _step('logic', '', 'items'),
+    'transform': _step('logic', 'value', 'mode input rows fallback find with separator position digits op by format'),
     'reply': _step('action', 'sent', 'content'),
     'send': _step('action', 'sent', 'bot_uuid target_type target_id content'),
     'http': _step('action', 'status body json error', 'method url headers body timeout on_error'),
@@ -91,7 +97,7 @@ def validate(graph, *, models=None, targets=None):
             continue
         ident = node['id']
         kind = node.get('type')
-        if ident in nodes or ident in ('memory', 'now', 'trigger', '_render_budget'):
+        if ident in nodes or ident in ('memory', 'now', 'trigger', '_render_budget', '_words', '_json'):
             issue('invalid_graph', ident)
             continue
         if not isinstance(kind, str) or kind not in CATALOG or not isinstance(node.get('config'), dict):
@@ -127,6 +133,8 @@ def validate(graph, *, models=None, targets=None):
             'send': ('target_type', 'target_id') if config.get('text') else ('target_type', 'target_id', 'content'),
             'handoff': ('target_type', 'target_uuid'),
             'remember': ('items',),
+            'set': ('items',),
+            'transform': ('mode',) if config.get('mode') == 'date' else ('mode', 'input'),
             'condition': ('cases',),
         }
         for key in required.get(kind, ()):
@@ -173,7 +181,7 @@ def validate(graph, *, models=None, targets=None):
                         issue('empty_category' if kind == 'classify' else 'branch_unknown', ident, group)
                     else:
                         branches[ident].add(key)
-        if kind in ('extract', 'remember'):
+        if kind in ('extract', 'remember', 'set'):
             key = 'fields' if kind == 'extract' else 'items'
             rows = config.get(key)
             if isinstance(rows, list):
@@ -236,6 +244,21 @@ def validate(graph, *, models=None, targets=None):
             )
         return ident in always[source]
 
+    # Run values set in different branches share their name: the value is only
+    # missing on a path that passes none of the steps setting it.
+    setters = defaultdict(set)
+    for ident, node in nodes.items():
+        rows = node['config'].get('items') if node['type'] in ('set', 'remember') else None
+        if node['type'] == 'set' or node['config'].get('scope', 'run') == 'run':
+            for row in rows if isinstance(rows, list) else ():
+                if isinstance(row, dict) and isinstance(row.get('key'), str):
+                    setters[row['key'].split('.')[0]].add(ident)
+
+    def may_be_unset(key, ident):
+        return ident in reachable(
+            {'edges': [edge for edge in valid_edges if not setters[key] & {edge['from'], edge['to']}]}, starts
+        )
+
     for ident, node in nodes.items():
         if node['type'] == 'start':
             continue
@@ -249,6 +272,9 @@ def validate(graph, *, models=None, targets=None):
             except TemplateError:
                 issue('template_invalid', ident, path)
                 continue
+            for key in set(RUN_VALUE.findall(text)):
+                if key in setters and may_be_unset(key, ident):
+                    issue('ref_maybe_empty', ident, path, severity='warning')
             for source in names:
                 if source == 'trigger':
                     continue

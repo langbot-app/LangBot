@@ -2,10 +2,14 @@ import { useTranslation } from 'react-i18next';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import {
+  ClearableInput,
+  ClearableTextarea,
+} from '@/components/ui/clearable-input';
 import { useEditor } from './EditorContext';
 import {
   Field,
+  KnowledgeBaseSelect,
   ListInput,
   ModelSelect,
   OptionSelect,
@@ -25,13 +29,10 @@ export function KnowledgeForm({ step, config, set }: FormProps) {
     <>
       <Field label={t('workflows.knowledge.base')} error={error('kb_uuid')}>
         {resources.knowledgeBases.length ? (
-          <OptionSelect
+          <KnowledgeBaseSelect
             value={str(config.kb_uuid)}
+            invalid={Boolean(error('kb_uuid'))}
             onChange={(value) => set({ kb_uuid: value })}
-            options={resources.knowledgeBases.map((base) => ({
-              value: base.uuid ?? '',
-              label: base.name,
-            }))}
           />
         ) : (
           <p className="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
@@ -206,7 +207,7 @@ export function HistoryForm({ config, set }: FormProps) {
           />
         </Field>
         <Field label={t('workflows.history.sinceHours')}>
-          <Input
+          <ClearableInput
             type="number"
             min={1}
             value={num(config.since_hours)}
@@ -251,7 +252,7 @@ export function CodeForm({ step, config, set }: FormProps) {
         <div className="space-y-2">
           {inputs.map(([key, value], index) => (
             <div key={index} className="flex gap-1.5">
-              <Input
+              <ClearableInput
                 className="w-28 shrink-0 font-mono"
                 value={key}
                 placeholder="name"
@@ -304,7 +305,7 @@ export function CodeForm({ step, config, set }: FormProps) {
         hint={t('workflows.code.codeHint')}
         error={error('code')}
       >
-        <Textarea
+        <ClearableTextarea
           rows={10}
           spellCheck={false}
           className="font-mono text-xs leading-5"
@@ -356,7 +357,7 @@ export function TtsForm({ step, config, set }: FormProps) {
           label={t('workflows.tts.voice')}
           hint={t('workflows.tts.voiceHint')}
         >
-          <Input
+          <ClearableInput
             value={str(config.voice)}
             placeholder={t('workflows.form.default')}
             onChange={(event) =>

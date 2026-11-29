@@ -213,11 +213,15 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       layoutRef.current = null;
     };
   }, []);
-  const toggleTest = (open: boolean) => {
+  const compactRef = useRef(false);
+  compactRef.current = box.compact;
+  const toggleTest = useCallback((open: boolean) => {
     setTestOpen(open);
-    if (!box.compact) localStorage.setItem(TEST_OPEN_KEY, open ? '1' : '0');
+    if (!compactRef.current)
+      localStorage.setItem(TEST_OPEN_KEY, open ? '1' : '0');
     if (open && isNarrow(layoutRef.current)) setDetailsOpen(false);
-  };
+  }, []);
+  const openTest = useCallback(() => toggleTest(true), [toggleTest]);
   const toggleDetails = useCallback((open: boolean) => {
     setDetailsOpen(open);
     if (open && isNarrow(layoutRef.current)) setTestOpen(false);
@@ -531,6 +535,9 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         setGraph,
         selected,
         select,
+        detailsOpen,
+        toggleDetails,
+        openTest,
         issues,
         lastRun,
         resources,
@@ -550,6 +557,9 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       setGraph,
       selected,
       select,
+      detailsOpen,
+      toggleDetails,
+      openTest,
       issues,
       lastRun,
       resources,

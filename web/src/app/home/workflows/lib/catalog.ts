@@ -17,6 +17,8 @@ import {
   Shield,
   Sparkles,
   Split,
+  Type,
+  Wand,
 } from 'lucide-react';
 import type { WorkflowStep, WorkflowStepType } from '@/app/infra/entities/api';
 
@@ -165,6 +167,27 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
       items: [{ key: '', op: 'set', value: '' }],
     }),
   },
+  set: {
+    type: 'set',
+    category: 'logic',
+    icon: Type,
+    tone: DATA,
+    outputs: [],
+    defaults: () => ({ items: [{ key: '', type: 'text', value: '' }] }),
+  },
+  transform: {
+    type: 'transform',
+    category: 'logic',
+    icon: Wand,
+    tone: DATA,
+    outputs: ['value'],
+    defaults: () => ({
+      mode: 'map',
+      input: '',
+      rows: [{ from: '', to: '' }],
+      fallback: '',
+    }),
+  },
   history: {
     type: 'history',
     category: 'logic',
@@ -237,6 +260,8 @@ export const EDITABLE_TYPES = new Set<WorkflowStepType>([
   'classify',
   'extract',
   'condition',
+  'set',
+  'transform',
   'remember',
   'reply',
   'send',
@@ -260,6 +285,8 @@ export const PICKER_ORDER: WorkflowStepType[] = [
   'tts',
   'asr',
   'condition',
+  'set',
+  'transform',
   'random',
   'remember',
   'history',
@@ -301,10 +328,15 @@ export function stepOutputs(step: WorkflowStep): string[] {
   return meta.outputs;
 }
 
-/** Memory keys written by a remember step, as `scope.key` paths. */
+/** Steps whose outputs are read as `memory.<scope>.<key>`. */
+export const writesMemory = (step: WorkflowStep) =>
+  step.type === 'remember' || step.type === 'set';
+
+/** Memory keys written by a step, as `scope.key` paths. */
 export function rememberedKeys(step: WorkflowStep): string[] {
-  if (step.type !== 'remember') return [];
-  const scope = String(step.config.scope ?? 'run');
+  if (!writesMemory(step)) return [];
+  const scope =
+    step.type === 'set' ? 'run' : String(step.config.scope ?? 'run');
   return rows(step.config.items)
     .map((row) => String(row.key ?? '').split('.')[0])
     .filter(Boolean)

@@ -11,6 +11,8 @@ const load = (name) =>
 const flow = load('flow');
 const ports = load('ports');
 const platform = load('platform');
+const types = load('types');
+const template = load('template');
 const { gutterRoute, roundedPath } = load('route');
 const { layout, withPositions, NODE_WIDTH } = load('layout');
 
@@ -89,7 +91,8 @@ test('dragging an output inserts a reference and removing the line drops it', ()
   );
   assert.equal(
     nested.nodes[2].config.cases[0].rules[0].left,
-    '{{ msg.text }} {{ msg.sender_id }}',
+    // A comparison looks at one value, so the new one takes its place.
+    '{{ msg.sender_id }}',
   );
   assert.equal(base.nodes[2].config.cases[0].rules[0].left, '{{ msg.text }}');
 });
@@ -216,4 +219,176 @@ test('adapter APIs come from the manifest shape', () => {
     ['send_message', 'mute_member'],
   );
   assert.deepEqual(platform.adapterApis(undefined), []);
+});
+
+/** Group and private messages get their own constant, then share one reply. */
+function greeting() {
+  const set = (id, key, value) =>
+    step(id, 'set', { items: [{ key, type: 'text', value }] });
+  return {
+    nodes: [
+      start('msg', { type: 'message' }),
+      step('cond', 'condition', {
+        cases: [
+          {
+            id: 'a',
+            rules: [{ left: '{{ msg.is_group }}', op: 'is_true', right: '' }],
+          },
+        ],
+      }),
+      set('set_1', 'called', 'group'),
+      set('set_2', 'called', 'private'),
+      step('reply', 'reply', { text: 'Hi {{ memory.run.called }}' }),
+    ],
+    edges: [
+      { from: 'msg', to: 'cond' },
+      { from: 'cond', branch: 'a', to: 'set_1' },
+      { from: 'cond', branch: 'else', to: 'set_2' },
+      { from: 'set_1', to: 'reply' },
+      { from: 'set_2', to: 'reply' },
+    ],
+  };
+}
+
+test('every output has a plain kind that follows its references', () => {
+  const base = greeting();
+  const kind = (path, id = 'reply') => types.pathInfo(base, id, path).type;
+  assert.equal(kind('msg.is_group'), 'boolean');
+  assert.equal(kind('trigger.is_group'), 'boolean');
+  assert.equal(kind('msg.text'), 'text');
+  assert.equal(kind('msg.images'), 'list');
+  assert.equal(kind('msg.voice'), 'voice');
+  assert.equal(kind('gone.text'), 'any');
+  assert.deepEqual(
+    types
+      .pathInfo(base, 'reply', 'msg.chat_type')
+      .choices.map((item) => item.value),
+    ['group', 'private'],
+  );
+  assert.deepEqual(
+    types
+      .pathInfo(base, 'reply', 'memory.run.called')
+      .choices.map((item) => item.value),
+    ['group', 'private'],
+  );
+  const of = (type, config, key) =>
+    types.outputInfo(base, step('x', type, config), key).type;
+  assert.equal(
+    of('extract', { fields: [{ key: 'n', type: 'number' }] }, 'n'),
+    'number',
+  );
+  assert.equal(of('random', { mode: 'number' }, 'value'), 'number');
+  assert.equal(of('http', {}, 'json'), 'any');
+  assert.equal(of('transform', { mode: 'split' }, 'value'), 'list');
+  assert.equal(
+    of(
+      'remember',
+      { scope: 'user', items: [{ key: 'n', op: 'increment' }] },
+      'memory.user.n',
+    ),
+    'number',
+  );
+  assert.equal(
+    types.templateInfo(base, 'reply', '{{ msg.is_group }}').type,
+    'boolean',
+  );
+  assert.equal(
+    types.templateInfo(base, 'reply', 'x {{ msg.is_group }}').type,
+    'text',
+  );
+});
+
+test('a comparison fits the variable it looks at', () => {
+  assert.deepEqual(types.conditionOps({ type: 'boolean' }), [
+    'is_true',
+    'is_false',
+  ]);
+  assert.deepEqual(
+    types.fitRule(
+      { type: 'boolean' },
+      { left: 'l', op: 'contains', right: 'x' },
+    ),
+    { left: 'l', op: 'is_true', right: '' },
+  );
+  const kept = { left: 'l', op: 'equals', right: '3' };
+  assert.equal(types.fitRule({ type: 'number' }, kept), kept);
+  assert.equal(
+    types.fitRule({ type: 'text', choices: [{ value: 'a' }] }, kept).right,
+    '',
+  );
+  const base = greeting();
+  base.nodes[1].config.cases[0].rules[0] = {
+    left: '{{ msg.text }}',
+    op: 'contains',
+    right: 'x',
+  };
+  const field = 'cases.0.rules.0.left';
+  const dropped = types.fitCondition(
+    ports.addReference(base, 'cond', field, 'msg.is_group'),
+    'cond',
+    field,
+  );
+  assert.deepEqual(dropped.nodes[1].config.cases[0].rules[0], {
+    left: '{{ msg.is_group }}',
+    op: 'is_true',
+    right: '',
+  });
+});
+
+test('constants with one name are one variable with a line from each', () => {
+  const base = greeting();
+  assert.deepEqual(
+    ports
+      .dataLinks(base)
+      .filter((link) => link.target === 'reply')
+      .map((link) => [link.source, link.key])
+      .sort(),
+    [
+      ['set_1', 'memory.run.called'],
+      ['set_2', 'memory.run.called'],
+    ],
+  );
+  // Side by side they share a name; on one path they do not.
+  const add = (graph, from, branch) =>
+    flow.addStep(graph, 'set', 'x', { x: 0, y: 0 }, { from, branch });
+  const bare = greeting();
+  bare.nodes = bare.nodes.filter((node) => node.id !== 'set_2');
+  bare.edges = bare.edges.filter(
+    (edge) => edge.to !== 'set_2' && edge.from !== 'set_2',
+  );
+  const beside = add(bare, 'cond', 'else');
+  assert.equal(flow.constantName(beside.graph, beside.id, 'called'), 'called');
+  const after = add(bare, 'set_1');
+  assert.equal(flow.constantName(after.graph, after.id, 'called'), 'called2');
+});
+
+test('a copied step stands beside the original, unconnected', () => {
+  const base = greeting();
+  const copy = flow.duplicateStep(base, 'set_1', 320);
+  const made = flow.stepById(copy.graph, copy.id);
+  assert.deepEqual(made.config, base.nodes[2].config);
+  assert.notEqual(made.config.items, base.nodes[2].config.items);
+  assert.equal(copy.graph.edges, base.edges);
+  assert.deepEqual(made.position, { x: 320, y: 0 });
+  assert.notEqual(flow.duplicateStep(copy.graph, 'set_1', 320).id, copy.id);
+  assert.equal(flow.duplicateStep(base, 'msg', 320), null);
+  assert.equal(
+    flow.isolateStep(base, 'set_1').edges.length,
+    base.edges.length - 2,
+  );
+});
+
+test('names work in every language of the interface', () => {
+  for (const name of ['称呼', 'имя', 'ชื่อ', 'noidung', 'name_2']) {
+    assert.equal(template.cleanName(name), name);
+    assert.equal(
+      template.singleRef(`{{ memory.run.${name} }}`),
+      `memory.run.${name}`,
+    );
+    assert.deepEqual(ports.usedPaths(`{{ memory.run.${name} }}`), [
+      `memory.run.${name}`,
+    ]);
+  }
+  assert.equal(template.cleanName('2 a-b.c'), 'abc');
+  assert.equal(template.singleRef('a {{ msg.text }}'), null);
 });

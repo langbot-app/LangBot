@@ -23,6 +23,12 @@ Schedules and webhooks run through `RuntimeBot.run_triggered_workflow` inside `_
 
 The `platform` step shares the Agent platform tool catalog (`agent/runner/platform_tools.py`, returned as `platform_tools` by the node-types endpoint) and runs it through `execute_platform_tool`. Each run carries a session shaped like an Agent run: bot routes freeze the event targets with `RuntimeBot._workflow_platform_context`; schedules and webhooks carry only their target, so event-scoped tools (`event_*`) fail there. Event tools bind the triggering message, member, group or request (`event_respond_friend_request` uses the real `request_id`); platform tools take explicit IDs and may run on another bot. Messages leave only through `reply`/`send`, so `event_reply`, `platform_send_message` and `request_interaction` are rejected. Standard APIs outside the catalog (`edit_message`, `forward_message`, request handling by ID, `upload_file`, `get_file_url`) and adapter `call_platform_api` actions call the adapter directly after checking `get_supported_apis()`.
 
+## Values
+
+`workflow/values.py` holds the plain-language rules. A template that is one reference keeps its native type in conditions, `set`, `remember`, `transform` and code inputs (`flow.NATIVE`); everywhere else it renders to text. Booleans read as yes/no in the Workspace message language, except in steps read by programs (`flow.MACHINE`). Conditions compare by meaning: `is_true`/`is_false` accept booleans and their words, numbers compare numerically, lists by item.
+
+`set` (Constant) writes typed values into `memory.run`, so branches that set the same name share one variable; `ref_maybe_empty` warns only when some path sets none of them. `transform` (Convert) applies one operation to one value. The editor derives kinds, fixed choices and the comparisons on offer in `web/src/app/home/workflows/lib/types.ts`.
+
 ## Media
 
 `tts` stores synthesized audio in the media cache and returns a `/api/v1/files/media/<file>` reference. `asr` reads such a reference. `reply`/`send` embed cached media as base64 because adapters cannot fetch relative LangBot URLs; other image or voice URLs must pass the outbound SSRF check.

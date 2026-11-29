@@ -20,8 +20,6 @@ import {
   Activity,
   AlertCircle,
   Ban,
-  Bot,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -40,9 +38,10 @@ import {
   UserMinus,
   UserPlus,
   Workflow,
-  FileCode2,
   XCircle,
 } from 'lucide-react';
+import ProcessorCommand from '@/app/home/components/entity-select/ProcessorCommand';
+import { ProcessorOption } from '@/app/home/components/entity-select/EntityOptions';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
@@ -51,14 +50,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
 import {
   Select,
   SelectContent,
@@ -524,7 +515,12 @@ function TargetCombobox({
   const { refreshPipelines } = useSidebarData();
   const pipelineAllowed = isMessageEventPattern(binding.event_pattern);
   const [allWorkflows, setWorkflows] = useState<
-    Array<{ uuid: string; name: string; patterns: string[] }>
+    Array<{
+      uuid: string;
+      name: string;
+      emoji?: string | null;
+      patterns: string[];
+    }>
   >([]);
   useEffect(() => {
     backendClient
@@ -536,6 +532,7 @@ function TargetCombobox({
             .map((workflow) => ({
               uuid: workflow.uuid!,
               name: workflow.name,
+              emoji: workflow.emoji,
               patterns: workflow.event_patterns ?? ['message.received'],
             })),
         ),
@@ -579,11 +576,18 @@ function TargetCombobox({
     : [];
 
   function currentLabel() {
-    if (targetType === 'workflow')
-      return (
-        workflows.find((workflow) => workflow.uuid === binding.target_uuid)
-          ?.name || binding.target_uuid
+    if (targetType === 'workflow') {
+      const workflow = workflows.find(
+        (item) => item.uuid === binding.target_uuid,
       );
+      return (
+        <ProcessorOption
+          kind="workflow"
+          emoji={workflow?.emoji}
+          name={workflow?.name || binding.target_uuid || ''}
+        />
+      );
+    }
     if (targetType === 'discard')
       return (
         <span className="flex items-center gap-1.5 text-destructive">
@@ -594,21 +598,26 @@ function TargetCombobox({
     const agent = agentOptions.find((a) => a.uuid === binding.target_uuid);
     if (agent)
       return (
-        <span className="flex items-center gap-1.5">
-          {agent.kind === 'event_processor' ? (
-            <FileCode2 className="size-3.5" />
-          ) : agent.kind === 'pipeline' ? (
-            <Workflow className="size-3.5" />
-          ) : (
-            <Bot className="size-3.5" />
-          )}
-          {targetLabel(agent)}
-        </span>
+        <ProcessorOption
+          kind={agent.kind}
+          emoji={agent.emoji}
+          name={agent.name}
+        />
       );
     return (
       <span className="text-muted-foreground">{t('bots.selectTarget')}</span>
     );
   }
+
+  const option = (
+    kind: 'agent' | 'pipeline' | 'workflow',
+    item: { uuid?: string; name: string; emoji?: string | null },
+  ) => ({
+    value: encodeTarget(kind, item.uuid || ''),
+    kind,
+    name: item.name,
+    emoji: item.emoji,
+  });
 
   function select(val: string) {
     const { type, uuid } = decodeTarget(val);
@@ -634,69 +643,24 @@ function TargetCombobox({
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-[240px] p-0" align="start">
-          <Command>
-            <CommandInput
-              placeholder={t('bots.searchTarget')}
-              className="h-8"
-            />
-            <CommandList>
-              <CommandEmpty>{t('bots.noTargetFound')}</CommandEmpty>
-              {agents.length > 0 && (
-                <CommandGroup heading={t('bots.targetAgent')}>
-                  {agents.map((a) => (
-                    <CommandItem
-                      key={a.uuid}
-                      value={`agent:${a.uuid}:${a.name}`}
-                      onSelect={() =>
-                        select(encodeTarget('agent', a.uuid || ''))
-                      }
-                    >
-                      <Bot className="mr-2 size-3.5 shrink-0" />
-                      <span className="truncate">{targetLabel(a)}</span>
-                      {current === encodeTarget('agent', a.uuid || '') && (
-                        <Check className="ml-auto size-3.5 shrink-0" />
-                      )}
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              )}
-              {pipelines.length > 0 && (
-                <CommandGroup heading={t('bots.targetPipeline')}>
-                  {pipelines.map((a) => (
-                    <CommandItem
-                      key={a.uuid}
-                      value={`pipeline:${a.uuid}:${a.name}`}
-                      onSelect={() =>
-                        select(encodeTarget('pipeline', a.uuid || ''))
-                      }
-                    >
-                      <Workflow className="mr-2 size-3.5 shrink-0" />
-                      <span className="truncate">{targetLabel(a)}</span>
-                      {current === encodeTarget('pipeline', a.uuid || '') && (
-                        <Check className="ml-auto size-3.5 shrink-0" />
-                      )}
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              )}
-              {workflows.length > 0 && (
-                <CommandGroup heading={t('workflows.title')}>
-                  {workflows.map((workflow) => (
-                    <CommandItem
-                      key={workflow.uuid}
-                      value={`workflow:${workflow.uuid}:${workflow.name}`}
-                      onSelect={() =>
-                        select(encodeTarget('workflow', workflow.uuid))
-                      }
-                    >
-                      <Workflow className="mr-2 size-3.5" />
-                      {workflow.name}
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              )}
-            </CommandList>
-          </Command>
+          <ProcessorCommand
+            value={current}
+            onSelect={select}
+            groups={[
+              {
+                heading: t('bots.targetAgent'),
+                items: agents.map((item) => option('agent', item)),
+              },
+              {
+                heading: t('bots.targetPipeline'),
+                items: pipelines.map((item) => option('pipeline', item)),
+              },
+              {
+                heading: t('workflows.title'),
+                items: workflows.map((item) => option('workflow', item)),
+              },
+            ]}
+          />
           <div className="border-t p-1">
             <Button
               type="button"
