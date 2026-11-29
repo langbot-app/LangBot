@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_right
 import re
 import logging
 import time
@@ -91,6 +92,97 @@ def _select_extension(filename: str, mime_type: str) -> tuple[str, str, str | No
     if filename_extension:
         return filename_extension, 'filename', None
     return '', 'unknown', None
+
+
+_FENCE_OPEN_RE = re.compile(r'^[ ]{0,3}(`{3,}|~{3,})(.*)$')
+_TOP_LEVEL_NUMBERED_LINE_RE = re.compile(r'^(\d+)\.\s+(.+)$')
+_NUMBERED_HEADING_MAX_LEN = 60
+_NUMBERED_HEADING_END_PUNCT = frozenset('.。;；,，!！')
+
+
+def _find_fenced_code_ranges(text: str) -> list[tuple[int, int]]:
+    """Return half-open character ranges for Markdown fenced code blocks."""
+    ranges: list[tuple[int, int]] = []
+    pos = 0
+    fence_char = ''
+    fence_len = 0
+    fence_start: int | None = None
+
+    for line in text.splitlines(keepends=True):
+        line_start = pos
+        line_end = pos + len(line)
+        stripped = line.rstrip('\r\n')
+
+        if fence_start is None:
+            match = _FENCE_OPEN_RE.match(stripped)
+            if match:
+                fence_str, info = match.group(1), match.group(2)
+                if not (fence_str[0] == '`' and '`' in info):
+                    fence_char = fence_str[0]
+                    fence_len = len(fence_str)
+                    fence_start = line_start
+        else:
+            close_candidate = stripped.lstrip(' ')
+            leading_spaces = len(stripped) - len(close_candidate)
+            trimmed = close_candidate.rstrip(' \t')
+            if (
+                leading_spaces <= 3
+                and len(trimmed) >= fence_len
+                and set(trimmed) == {fence_char}
+            ):
+                ranges.append((fence_start, line_end))
+                fence_start = None
+
+        pos = line_end
+
+    if fence_start is not None:
+        ranges.append((fence_start, len(text)))
+
+    return ranges
+
+
+def _in_ranges(pos: int, ranges: list[tuple[int, int]]) -> bool:
+    for start, end in ranges:
+        if pos < start:
+            return False
+        if start <= pos < end:
+            return True
+    return False
+
+
+def _is_numbered_section_heading(
+    stripped_lines: list[str],
+    line_idx: int,
+    match: re.Match[str],
+) -> bool:
+    """Filter out ordinary ordered lists so only genuine numbered sections split."""
+    number = int(match.group(1))
+    if number < 1 or number > 99:
+        return False
+
+    title = match.group(2).strip()
+    if not title or len(title) > _NUMBERED_HEADING_MAX_LEN or title[-1] in _NUMBERED_HEADING_END_PUNCT:
+        return False
+
+    prev_line = None
+    for idx in range(line_idx - 1, -1, -1):
+        if stripped_lines[idx]:
+            prev_line = stripped_lines[idx]
+            break
+
+    next_line = None
+    for idx in range(line_idx + 1, len(stripped_lines)):
+        if stripped_lines[idx]:
+            next_line = stripped_lines[idx]
+            break
+
+    if next_line is None or _TOP_LEVEL_NUMBERED_LINE_RE.match(next_line):
+        return False
+    if prev_line is not None and (
+        _TOP_LEVEL_NUMBERED_LINE_RE.match(prev_line) or prev_line.endswith((':', '：'))
+    ):
+        return False
+    return True
 
 
 def _load_parser(parser_ref: str):
@@ -270,6 +362,17 @@ class GeneralParsers(Parser):
                 offset += len(m.group(0))
             text = _PAGE_MARKER_RE.sub('', text)
 
+        fenced_ranges = _find_fenced_code_ranges(text)
+        line_starts: list[int] = []
+        stripped_lines: list[str] = []
+        line_offset = 0
+        for raw_line in text.splitlines(keepends=True):
+            line_starts.append(line_offset)
+            stripped_lines.append(raw_line.strip())
+            line_offset += len(raw_line)
+
+        top_level_numbered_pattern = re.compile(r'^(\d+)\.\s+(.+)$', re.MULTILINE)
+
         # Each pattern: (compiled regex, level_func(match) -> int, heading_func(match) -> str)
         heading_patterns = [
             # Markdown: # ~ ######
@@ -278,13 +381,13 @@ class GeneralParsers(Parser):
                 lambda m: len(m.group(1)),
                 lambda m: m.group(2).strip(),
             ),
-            # 第一章/第1章/第一篇/第一部
+            # Chinese chapter/part headings
             (
                 re.compile(r'^第[一二三四五六七八九十百千\d]+[章篇部]\s*(.+)$', re.MULTILINE),
                 lambda m: 1,
                 lambda m: m.group(0).strip(),
             ),
-            # 第一节
+            # Chinese section headings
             (
                 re.compile(r'^第[一二三四五六七八九十百千\d]+[节]\s*(.+)$', re.MULTILINE),
                 lambda m: 2,
@@ -302,9 +405,9 @@ class GeneralParsers(Parser):
                 lambda m: 2,
                 lambda m: m.group(0).strip(),
             ),
-            # 1. xxx (top-level numbered)
+            # 1. xxx (top-level numbered, filtered against ordinary ordered lists)
             (
-                re.compile(r'^(\d+)\.\s+(.+)$', re.MULTILINE),
+                top_level_numbered_pattern,
                 lambda m: 1,
                 lambda m: m.group(0).strip(),
             ),
@@ -331,7 +434,14 @@ class GeneralParsers(Parser):
         # Collect all heading matches: (start, end, level, heading_text)
         all_matches = []
         for pattern, level_func, heading_func in heading_patterns:
+            is_numbered_pattern = pattern is top_level_numbered_pattern
             for m in pattern.finditer(text):
+                if fenced_ranges and _in_ranges(m.start(), fenced_ranges):
+                    continue
+                if is_numbered_pattern:
+                    line_idx = bisect_right(line_starts, m.start()) - 1
+                    if line_idx < 0 or not _is_numbered_section_heading(stripped_lines, line_idx, m):
+                        continue
                 all_matches.append((m.start(), m.end(), level_func(m), heading_func(m)))
 
         if not all_matches:

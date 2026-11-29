@@ -24,7 +24,7 @@ try:  # PyMuPDF >= 1.24 exposes the modern import name
 except ImportError:  # pragma: no cover - legacy alias only
     import fitz
 
-from ..utils import count_words, strip_page_markers
+from ..utils import count_words, escape_markdown_table_cell, strip_page_markers
 from ..vision import encode_image_base64
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,7 @@ _HEADING_RATIO_H1 = 2.0
 _HEADING_RATIO_H2 = 1.6
 _HEADING_RATIO_H3 = 1.3
 _HEADING_MAX_LINE_LEN = 100  # lines longer than this are unlikely headings
+_MIN_VISION_IMAGE_DIM = 64  # skip decorative icons smaller than 64px in vision queue
 
 
 def extract_pdf(file_bytes: bytes, collect_vision_tasks: bool) -> dict[str, Any]:
@@ -223,40 +224,8 @@ def extract_pdf(file_bytes: bytes, collect_vision_tasks: bool) -> dict[str, Any]
                 else:
                     page_parts.append(content)
 
-            # --- Extract images ---
+            # --- B1: Improved scanned page detection before image vision queueing ---
             page_images = page.get_images(full=True)
-            for img_idx, img_info in enumerate(page_images):
-                xref = img_info[0]
-                try:
-                    pix = fitz.Pixmap(doc, xref)
-                    # Convert CMYK / other color spaces to RGB
-                    if pix.n - pix.alpha > 3:
-                        pix = fitz.Pixmap(fitz.csRGB, pix)
-                    img_bytes = pix.tobytes('png')
-                    images.append({
-                        'page': page_num,
-                        'index': img_idx,
-                        'width': pix.width,
-                        'height': pix.height,
-                        'format': 'png',
-                        'sha256': hashlib.sha256(img_bytes).hexdigest(),
-                        'size_bytes': len(img_bytes),
-                    })
-                    placeholder = f'[图片: 第{page_num}页-图片{img_idx + 1}]'
-                    page_parts.append(placeholder)
-                    # Collect embedded image vision task
-                    if collect_vision_tasks:
-                        vision_tasks.append({
-                            'type': 'embedded_image',
-                            'page': page_num,
-                            'img_idx': img_idx,
-                            'image_b64': encode_image_base64(img_bytes),
-                            'placeholder': placeholder,
-                        })
-                except Exception as e:
-                    logger.warning(f'Failed to extract image xref={xref} on page {page_num}: {e}')
-
-            # --- B1: Improved scanned page detection ---
             plain_text = page.get_text('text').strip()
             text_len = len(plain_text)
             page_has_images = len(page_images) > 0
@@ -288,19 +257,55 @@ def extract_pdf(file_bytes: bytes, collect_vision_tasks: bool) -> dict[str, Any]
 
             if is_scanned:
                 scanned_pages.append(page_num)
-
-            # Render scanned page to image for vision OCR
-            if is_scanned and collect_vision_tasks:
-                try:
-                    pix = page.get_pixmap(dpi=200)
-                    page_img_bytes = pix.tobytes('png')
-                    vision_tasks.append({
-                        'type': 'scanned_page',
-                        'page': page_num,
-                        'image_b64': encode_image_base64(page_img_bytes),
-                    })
-                except Exception as e:
-                    logger.warning(f'Failed to render scanned page {page_num}: {e}')
+                # Render scanned page to image for vision OCR; skip per-image tasks
+                # because scanned_page OCR replaces the entire page block.
+                if collect_vision_tasks:
+                    try:
+                        pix = page.get_pixmap(dpi=200)
+                        page_img_bytes = pix.tobytes('png')
+                        vision_tasks.append({
+                            'type': 'scanned_page',
+                            'page': page_num,
+                            'image_b64': encode_image_base64(page_img_bytes),
+                        })
+                    except Exception as e:
+                        logger.warning(f'Failed to render scanned page {page_num}: {e}')
+            else:
+                # --- Extract embedded images on non-scanned pages ---
+                for img_idx, img_info in enumerate(page_images):
+                    xref = img_info[0]
+                    try:
+                        pix = fitz.Pixmap(doc, xref)
+                        # Convert CMYK / other color spaces to RGB
+                        if pix.n - pix.alpha > 3:
+                            pix = fitz.Pixmap(fitz.csRGB, pix)
+                        img_bytes = pix.tobytes('png')
+                        images.append({
+                            'page': page_num,
+                            'index': img_idx,
+                            'width': pix.width,
+                            'height': pix.height,
+                            'format': 'png',
+                            'sha256': hashlib.sha256(img_bytes).hexdigest(),
+                            'size_bytes': len(img_bytes),
+                        })
+                        placeholder = f'[图片: 第{page_num}页-图片{img_idx + 1}]'
+                        page_parts.append(placeholder)
+                        # Skip decorative tiny icons when queueing vision tasks
+                        if (
+                            collect_vision_tasks
+                            and pix.width >= _MIN_VISION_IMAGE_DIM
+                            and pix.height >= _MIN_VISION_IMAGE_DIM
+                        ):
+                            vision_tasks.append({
+                                'type': 'embedded_image',
+                                'page': page_num,
+                                'img_idx': img_idx,
+                                'image_b64': encode_image_base64(img_bytes),
+                                'placeholder': placeholder,
+                            })
+                    except Exception as e:
+                        logger.warning(f'Failed to extract image xref={xref} on page {page_num}: {e}')
 
             if page_parts:
                 page_texts.append(f'<!-- PAGE:{page_num} -->\n' + '\n'.join(page_parts))
@@ -332,10 +337,10 @@ def _pymupdf_table_to_markdown(table) -> str:
     if not data:
         return ''
 
-    # Clean cell values: replace None with empty string, strip whitespace
+    # Clean cell values: normalize line breaks and escape literal pipes
     cleaned = []
     for row in data:
-        cleaned.append([str(cell).strip() if cell is not None else '' for cell in row])
+        cleaned.append([escape_markdown_table_cell(cell) for cell in row])
 
     if not cleaned:
         return ''

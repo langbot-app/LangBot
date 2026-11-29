@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import re
 from typing import Callable, Any
 
 import chardet
 
 _PAGE_MARKER_RE = re.compile(r'<!-- PAGE:\d+ -->\n?')
+_TABLE_NEWLINE_RE = re.compile(r'\s*[\r\n]+\s*')
 _LATIN_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*")
 _CJK_CHAR_RE = re.compile(
     r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
@@ -16,18 +18,30 @@ _CJK_CHAR_RE = re.compile(
 
 
 def decode_text(file_bytes: bytes) -> str:
-    """Decode bytes to text with conservative encoding detection."""
-    for encoding in ('utf-8', 'utf-8-sig'):
+    """Decode bytes to text with BOM-aware, conservative encoding detection."""
+    if file_bytes.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
         try:
-            return file_bytes.decode(encoding)
+            return file_bytes.decode('utf-32')
+        except UnicodeDecodeError:
+            pass
+    elif file_bytes.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            return file_bytes.decode('utf-16')
         except UnicodeDecodeError:
             pass
 
+    if file_bytes.startswith(codecs.BOM_UTF8) or b'\x00' not in file_bytes:
+        for encoding in ('utf-8-sig', 'utf-8'):
+            try:
+                return file_bytes.decode(encoding)
+            except UnicodeDecodeError:
+                pass
+
     detected = chardet.detect(file_bytes)
-    encoding = detected.get('encoding')
+    detected_encoding = detected.get('encoding')
     confidence = detected.get('confidence') or 0
-    if encoding and confidence >= 0.6:
-        return file_bytes.decode(encoding, errors='ignore')
+    if detected_encoding and confidence >= 0.6:
+        return file_bytes.decode(detected_encoding, errors='ignore')
 
     for encoding in ('gb18030', 'gbk', 'big5'):
         try:
@@ -35,7 +49,15 @@ def decode_text(file_bytes: bytes) -> str:
         except UnicodeDecodeError:
             pass
 
-    return file_bytes.decode(encoding or 'utf-8', errors='ignore')
+    return file_bytes.decode(detected_encoding or 'utf-8', errors='ignore')
+
+
+def escape_markdown_table_cell(value: Any) -> str:
+    """Normalize line breaks and escape literal pipes in a Markdown table cell."""
+    if value is None:
+        return ''
+    text = _TABLE_NEWLINE_RE.sub(' ', str(value))
+    return text.replace('|', r'\|').strip()
 
 
 def count_words(text: str) -> int:
