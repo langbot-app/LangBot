@@ -175,8 +175,10 @@ class StdioConnection(connection.Connection):
             # readline task must not outlive its connection.
             if not read_task.done():
                 read_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                with contextlib.suppress(asyncio.CancelledError, Exception):
                     await read_task
+            elif not read_task.cancelled():
+                read_task.exception()
 
     async def receive(self) -> str:
         """Receive message with chunked message support."""

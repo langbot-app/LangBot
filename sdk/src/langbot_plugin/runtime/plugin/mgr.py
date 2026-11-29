@@ -1662,7 +1662,7 @@ class PluginManager:
             )
             if not worker_task.done():
                 worker_task.cancel()
-                await asyncio.gather(worker_task, return_exceptions=True)
+            await asyncio.gather(worker_task, return_exceptions=True)
 
     @staticmethod
     def _record_shared_worker_failure(
@@ -2130,7 +2130,7 @@ class PluginManager:
             )
             if not worker_task.done():
                 worker_task.cancel()
-                await asyncio.gather(worker_task, return_exceptions=True)
+            await asyncio.gather(worker_task, return_exceptions=True)
 
     @staticmethod
     def _record_installation_launch_failure(
