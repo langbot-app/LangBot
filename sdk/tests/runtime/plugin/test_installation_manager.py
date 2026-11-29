@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import logging
 import os
 import stat
 import threading
@@ -23,7 +24,9 @@ from langbot_plugin.entities.io.context import (
     PluginWorkerPolicy,
     RuntimeIdentity,
 )
+from langbot_plugin.entities.io.errors import ConnectionClosedError
 from langbot_plugin.runtime.context import RuntimeContext
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 from langbot_plugin.runtime.plugin.artifact import PluginArtifactStore
 from langbot_plugin.runtime.plugin.dependency_environment import (
     DependencyEnvironmentPreparationError,
@@ -800,6 +803,86 @@ async def test_shared_worker_supervisor_survives_representative_detach(
     assert set(worker.slots) == {binding_b}
     release_supervisor.set()
     await supervisor
+
+
+async def test_shared_worker_supervisor_abandons_permit_when_runtime_closes_after_acquire(
+    tmp_path,
+):
+    _, manager = _manager(tmp_path)
+    worker = SimpleNamespace(
+        artifact=SimpleNamespace(digest="digest-a"),
+        slots={
+            "slot": SimpleNamespace(
+                state="running",
+                ready_event=asyncio.Event(),
+            )
+        },
+        ready_event=asyncio.Event(),
+        transport_registered_event=asyncio.Event(),
+    )
+    manager._shared_workers["digest-a"] = worker
+
+    class Permit:
+        def __init__(self):
+            self.abandon_calls = 0
+
+        async def abandon(self):
+            self.abandon_calls += 1
+
+    permit = Permit()
+
+    async def acquire(_key):
+        manager.context.closing = True
+        return permit
+
+    manager.restart_coordinator.acquire = acquire
+    await manager._supervise_shared_worker(worker)
+
+    assert permit.abandon_calls == 1
+
+
+async def test_shared_worker_supervisor_stops_after_recording_failure_during_close(
+    tmp_path,
+    caplog,
+):
+    _, manager = _manager(tmp_path)
+    worker = SimpleNamespace(
+        artifact=SimpleNamespace(digest="digest-a"),
+        slots={
+            "slot": SimpleNamespace(
+                state="running",
+                ready_event=asyncio.Event(),
+            )
+        },
+        ready_event=asyncio.Event(),
+        transport_registered_event=asyncio.Event(),
+    )
+    manager._shared_workers["digest-a"] = worker
+
+    class Permit:
+        def __init__(self):
+            self.record_failure_calls = 0
+
+        async def record_failure(self):
+            self.record_failure_calls += 1
+            manager.context.closing = True
+
+    permit = Permit()
+
+    async def acquire(_key):
+        return permit
+
+    async def run_attempt(_worker, _permit):
+        return None
+
+    manager.restart_coordinator.acquire = acquire
+    manager._run_shared_worker_attempt = run_attempt
+    with caplog.at_level("INFO"):
+        await manager._supervise_shared_worker(worker)
+
+    assert permit.record_failure_calls == 1
+    assert "Shared plugin worker failed" not in caplog.text
+    assert "restarting" not in caplog.text
 
 
 async def test_shared_worker_registration_attaches_all_slots_with_exact_settings(
@@ -3304,6 +3387,71 @@ async def test_stop_installation_worker_reaps_handler_process_and_task(
     assert runtime.plugin_handler is None
     assert runtime.plugin_container is None
     assert runtime.launch_task is None
+
+
+async def test_shutdown_fences_installation_stdio_and_skips_restart(
+    tmp_path,
+    caplog,
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+    binding = _binding(
+        "installation-a",
+        digest,
+        workspace_uuid="workspace-a",
+    )
+    await manager.apply_plugin_installation(
+        binding,
+        artifact_package=package,
+        enabled=False,
+    )
+    runtime = manager.installation_runtimes[binding]
+    runtime.enabled = True
+    reader = asyncio.StreamReader()
+    connection = StdioConnection(reader, None)
+    runtime.plugin_handler = None
+    manager._active_worker_controllers.add(mock.Mock(connection=connection))
+
+    permit_acquired = asyncio.Event()
+    release_attempt = asyncio.Event()
+
+    class Permit:
+        def __init__(self):
+            self.abandon_calls = 0
+
+        async def abandon(self):
+            self.abandon_calls += 1
+
+    permit = Permit()
+
+    async def acquire(_installation_uuid):
+        permit_acquired.set()
+        return permit
+
+    async def run_attempt(_runtime, _permit):
+        await release_attempt.wait()
+
+    manager.restart_coordinator.acquire = acquire
+    manager._run_installation_worker_attempt = run_attempt
+    supervisor = asyncio.create_task(manager._supervise_plugin_installation(runtime))
+    await permit_acquired.wait()
+    assert not supervisor.done()
+
+    context.closing = True
+    manager.mark_stdio_connections_expecting_eof()
+    reader.feed_eof()
+    with caplog.at_level(logging.INFO), pytest.raises(ConnectionClosedError):
+        await connection.receive()
+    release_attempt.set()
+    await supervisor
+
+    assert connection.expecting_eof is True
+    assert caplog.records[-1].levelname == "INFO"
+    assert "Stdio peer closed during shutdown" in caplog.text
+    assert not any(record.levelname == "ERROR" for record in caplog.records)
+    assert "exited unexpectedly" not in caplog.text
+    assert permit.abandon_calls == 1
 
 
 async def test_stop_installation_worker_bounds_stuck_supervisor_cleanup(
