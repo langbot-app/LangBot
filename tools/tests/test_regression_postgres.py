@@ -1,6 +1,6 @@
 """PostgreSQL configuration and read-only regression ledger coverage."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -16,7 +16,7 @@ from tests.e2e.utils.config_factory import create_minimal_config, parse_postgres
 from tools.entrypoints.regression_ci import ledger_reference, validate_database_options
 from tools.entrypoints.regression_suite import Suite
 from tools.regression.regression_mixed import interval
-from tools.regression.run_ledger import DatabaseRow, connect_readonly
+from tools.regression.run_ledger import DatabaseRow, connect_readonly, suite_ledger_reference
 
 
 class PostgreSQLConfigTests(unittest.TestCase):
@@ -102,6 +102,39 @@ class PostgreSQLConfigTests(unittest.TestCase):
                 self.assertNotIn('p@ss', content)
                 self.assertIn('[REDACTED]', content)
 
+    def test_private_request_keeps_credentials_and_public_artifacts_redact_them(self):
+        database_url = 'postgresql://qa:p%40ss@db:5432/langbot'
+        api_key = 'qa-api-key'
+        group_secret = 'qa-group-secret'
+        profile = {'cli': {'config': 'config.yaml'}, 'cases': [], 'vars': {'core_db_url': database_url}}
+        env = {
+            'LANGBOT_REGRESSION_DATABASE_URL': database_url,
+            'LANGBOT_QA_API_KEY': api_key,
+            'LANGBOT_QA_GROUP_SECRET': group_secret,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'suite'
+            output.mkdir()
+            suite = Suite(profile, Path(directory) / 'profile.json', output, env)
+            value = {'api_key': api_key, 'group_secret': group_secret, 'core_db_url': database_url}
+
+            request_path = Path(suite.write('request.json', value))
+            request = request_path.read_text()
+            self.assertEqual(request_path, output.resolve() / '.private/request.json')
+            self.assertIn(api_key, request)
+            self.assertIn(group_secret, request)
+            self.assertIn(database_url, request)
+            self.assertEqual(suite_ledger_reference(suite), database_url)
+
+            for name in ('cases.json', 'profile.json'):
+                suite.write(name, value)
+                content = (output / name).read_text()
+                self.assertNotIn(api_key, content)
+                self.assertNotIn(group_secret, content)
+                self.assertNotIn(database_url, content)
+                self.assertNotIn('p@ss', content)
+                self.assertIn('[REDACTED]', content)
+
     def test_database_rows_normalize_timestamps_and_raise_key_error(self):
         row = DatabaseRow(
             {
@@ -116,6 +149,8 @@ class PostgreSQLConfigTests(unittest.TestCase):
 
     def test_postgres_ledger_queries_use_backend_neutral_rows(self):
         calls = []
+        started_at = datetime(2026, 11, 29, 1, 2, 3, tzinfo=timezone.utc)
+        finished_at = datetime(2026, 11, 29, 1, 2, 4, tzinfo=timezone.utc)
 
         class FakeConnection:
             async def fetch(self, query, *params):
@@ -126,8 +161,8 @@ class PostgreSQLConfigTests(unittest.TestCase):
                         'run_id': 'run-1',
                         'status': 'completed',
                         'conversation_id': 'group-1',
-                        'started_at': datetime(2026, 11, 29, 1, 2, 3),
-                        'finished_at': datetime(2026, 11, 29, 1, 2, 4),
+                        'started_at': started_at,
+                        'finished_at': finished_at,
                         'created_at': date(2026, 11, 29),
                     },
                 ]
@@ -149,7 +184,10 @@ class PostgreSQLConfigTests(unittest.TestCase):
                 self.assertEqual(rows[0]['status'], 'completed')
                 self.assertEqual(rows[0][:2], ('run-1', 'completed'))
                 self.assertEqual(dict(rows[0])['run_id'], 'run-1')
-                self.assertEqual(interval(rows[0]['started_at'], rows[0]['finished_at']), (1795885323.0, 1795885324.0))
+                self.assertEqual(
+                    interval(rows[0]['started_at'], rows[0]['finished_at']),
+                    (started_at.timestamp(), finished_at.timestamp()),
+                )
                 self.assertNotIn('datetime', json.dumps(dict(rows[0])))
             self.assertEqual(calls[0]['ssl'], 'require')
             self.assertEqual(calls[0]['host'], 'db')

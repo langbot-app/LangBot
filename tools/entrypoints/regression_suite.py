@@ -624,8 +624,9 @@ class Suite:
             private.mkdir(exist_ok=True, mode=0o700)
             path = private / name
         serialized = json.dumps(value, ensure_ascii=False, indent=2)
-        for secret in self.secrets:
-            serialized = serialized.replace(secret, '[REDACTED]')
+        if name != 'request.json':
+            for secret in self.secrets:
+                serialized = serialized.replace(secret, '[REDACTED]')
         path.write_text(serialized)
         path.chmod(0o600)
         return str(path)
