@@ -291,7 +291,11 @@ export default function ProcessorDetailWorkbench({
       <TabsContent
         value="workbench"
         forceMount
-        className="mt-0 min-h-0 flex-1 overflow-y-auto lg:overflow-hidden data-[state=inactive]:hidden"
+        className={cn(
+          'mt-0 min-h-0 flex-1 overflow-y-auto lg:overflow-hidden data-[state=inactive]:hidden',
+          // A lone canvas fills the width; nothing scrolls here on desktop.
+          !hasDebug && 'lg:[scrollbar-gutter:auto]!',
+        )}
       >
         <div
           className={cn(
