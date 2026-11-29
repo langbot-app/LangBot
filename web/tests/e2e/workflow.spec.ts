@@ -454,6 +454,44 @@ test('the selected step has quick actions beside it', async ({ page }) => {
   await expect(page.getByTestId('test-run')).toBeVisible();
 });
 
+test('long text stays readable and the details pane can be widened', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const graph = twoFlows();
+  graph.nodes[2] = step(
+    'answer',
+    'http',
+    {
+      method: 'GET',
+      url: `https://example.com/${'a-long-path/'.repeat(8)}?q={{ msg.text }}`,
+    },
+    0,
+    300,
+  );
+  await mockWorkflow(page, graph);
+  await openEditor(page);
+  await page.getByTestId('step-answer').click({ position: { x: 100, y: 20 } });
+  const field = page.getByTestId('step-panel').getByTestId('template-field');
+  await expect(field).toBeVisible();
+  const box = await field.evaluate((element) => ({
+    hidden: element.scrollWidth - element.clientWidth,
+    lines: element.clientHeight / 24,
+  }));
+  expect(box.hidden).toBeLessThanOrEqual(0);
+  expect(box.lines).toBeGreaterThan(2);
+  await page.waitForTimeout(600);
+  const panel = page.getByTestId('step-panel');
+  const before = (await panel.boundingBox())!;
+  await page.mouse.move(before.x + 1, before.y + 300);
+  await page.mouse.down();
+  await page.mouse.move(before.x - 99, before.y + 300, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await panel.boundingBox())!.width)
+    .toBeGreaterThan(before.width + 80);
+});
+
 test.describe('on a phone', () => {
   test.use({
     viewport: { width: 390, height: 780 },

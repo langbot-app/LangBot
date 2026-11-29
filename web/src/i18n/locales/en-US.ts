@@ -5155,6 +5155,7 @@ const enUS = {
       details: 'Step details',
       selectStep: 'Click a step on the canvas to edit it here',
       choose: 'Choose',
+      resize: 'Drag to resize',
       deleteRow: 'Remove',
     },
     start: {

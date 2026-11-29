@@ -5226,6 +5226,7 @@ const esES = {
       details: 'Detalles del paso',
       selectStep: 'Haz clic en un paso para editarlo aquí',
       choose: 'Elegir',
+      resize: 'Arrastra para cambiar el ancho',
       deleteRow: 'Quitar',
     },
     start: {

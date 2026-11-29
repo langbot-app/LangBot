@@ -127,12 +127,19 @@ function errorText(error: unknown) {
 }
 
 const TEST_OPEN_KEY = 'langbot_workflow_test_open';
-const DETAILS_WIDTH = 360;
+const DETAILS_WIDTH_KEY = 'langbot_workflow_details_width';
+const DETAILS_WIDTH = 400;
+const MIN_DETAILS = 320;
+const MAX_DETAILS = 720;
 const TEST_WIDTH = 320;
+/** The canvas keeps at least this much beside the panes. */
+const MIN_CANVAS = 320;
 
 /** Too narrow to show both panes beside a usable canvas. */
 const isNarrow = (layout: HTMLElement | null) =>
-  Boolean(layout && layout.clientWidth < DETAILS_WIDTH + TEST_WIDTH + 320);
+  Boolean(
+    layout && layout.clientWidth < DETAILS_WIDTH + TEST_WIDTH + MIN_CANVAS,
+  );
 
 function PaneButton({
   open,
@@ -192,7 +199,14 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const layoutRef = useRef<HTMLDivElement>(null);
   // Phone layout whenever the editor itself is narrow, e.g. a tablet with the
   // sidebar open. Matches the @3xl container queries.
-  const [box, setBox] = useState({ compact: false, short: false });
+  const [box, setBox] = useState({
+    compact: false,
+    short: false,
+    width: 0,
+  });
+  const [detailsWidth, setDetailsWidth] = useState(
+    () => Number(localStorage.getItem(DETAILS_WIDTH_KEY)) || DETAILS_WIDTH,
+  );
   const observeLayout = useCallback((element: HTMLDivElement | null) => {
     layoutRef.current = element;
     if (!element) return;
@@ -200,9 +214,11 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       const compact = element.clientWidth < 768;
       const short = element.clientHeight < 320;
       setBox((current) =>
-        current.compact === compact && current.short === short
+        current.compact === compact &&
+        current.short === short &&
+        current.width === element.clientWidth
           ? current
-          : { compact, short },
+          : { compact, short, width: element.clientWidth },
       );
     };
     measure();
@@ -221,6 +237,15 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       localStorage.setItem(TEST_OPEN_KEY, open ? '1' : '0');
     if (open && isNarrow(layoutRef.current)) setDetailsOpen(false);
   }, []);
+  const widest = Math.max(
+    MIN_DETAILS,
+    Math.min(MAX_DETAILS, box.width - MIN_CANVAS - (testOpen ? TEST_WIDTH : 0)),
+  );
+  const resizeDetails = (width: number) => {
+    const next = Math.round(Math.min(widest, Math.max(MIN_DETAILS, width)));
+    setDetailsWidth(next);
+    localStorage.setItem(DETAILS_WIDTH_KEY, String(next));
+  };
   const openTest = useCallback(() => toggleTest(true), [toggleTest]);
   const toggleDetails = useCallback((open: boolean) => {
     setDetailsOpen(open);
@@ -735,7 +760,8 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                 </div>
                 <SidePane
                   open={detailsOpen}
-                  width={DETAILS_WIDTH}
+                  width={Math.min(detailsWidth, widest)}
+                  onResize={resizeDetails}
                   label={t('workflows.form.details')}
                 >
                   {selected ? (

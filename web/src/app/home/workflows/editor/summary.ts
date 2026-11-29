@@ -103,6 +103,11 @@ export function useFieldLabel() {
         return items[Number(index)]?.key || t('workflows.ports.value');
       }
       const last = path.split('.').pop()!;
+      if (
+        step.type === 'transform' &&
+        ['from', 'to', 'fallback', 'find', 'with', 'by'].includes(last)
+      )
+        return t(`workflows.transform.${last}`);
       for (const key of [
         `workflows.ports.${head}`,
         `workflows.platform.params.${last}`,

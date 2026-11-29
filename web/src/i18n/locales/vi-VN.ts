@@ -5119,6 +5119,7 @@ const viVN = {
       details: 'Chi tiết bước',
       selectStep: 'Nhấp vào một bước trên khung vẽ để sửa tại đây',
       choose: 'Chọn',
+      resize: 'Kéo để đổi độ rộng',
       deleteRow: 'Xóa',
     },
     start: {

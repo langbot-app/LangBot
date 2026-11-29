@@ -5169,6 +5169,7 @@ const jaJP = {
       details: '手順の詳細',
       selectStep: 'キャンバスの手順をクリックすると、ここで編集できます',
       choose: '選択',
+      resize: 'ドラッグで幅を調整',
       deleteRow: '削除',
     },
     start: {

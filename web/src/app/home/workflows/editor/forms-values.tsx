@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { ArrowRight } from 'lucide-react';
+import { CornerDownRight } from 'lucide-react';
 import { ClearableInput } from '@/components/ui/clearable-input';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { stepById, upstreamStarts } from '../lib/flow';
@@ -254,17 +254,15 @@ export function TransformForm({ step, config, set }: FormProps) {
                   ),
                 });
               return (
-                <div className="flex items-center gap-2">
+                <div className="space-y-1.5">
                   {choices ? (
                     <ChoiceSelect
-                      className="w-28 shrink-0"
                       choices={choices}
                       value={str(row.from)}
                       onChange={(from) => update({ from })}
                     />
                   ) : (
                     <TemplateField
-                      className="min-w-0 flex-1"
                       stepId={step.id}
                       value={str(row.from)}
                       onChange={(from) => update({ from })}
@@ -272,15 +270,16 @@ export function TransformForm({ step, config, set }: FormProps) {
                       ariaLabel={t('workflows.transform.from')}
                     />
                   )}
-                  <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
-                  <TemplateField
-                    className="min-w-0 flex-1"
-                    stepId={step.id}
-                    value={str(row.to)}
-                    onChange={(to) => update({ to })}
-                    placeholder={t('workflows.transform.to')}
-                    ariaLabel={t('workflows.transform.to')}
-                  />
+                  <div className="flex items-start gap-2">
+                    <CornerDownRight className="mt-2.5 size-4 shrink-0 text-muted-foreground" />
+                    <TemplateField
+                      stepId={step.id}
+                      value={str(row.to)}
+                      onChange={(to) => update({ to })}
+                      placeholder={t('workflows.transform.to')}
+                      ariaLabel={t('workflows.transform.to')}
+                    />
+                  </div>
                 </div>
               );
             }}

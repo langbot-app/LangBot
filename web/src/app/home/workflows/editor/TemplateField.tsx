@@ -20,9 +20,9 @@ import { STEP_META } from '../lib/catalog';
 import { TypeIcon } from './values';
 
 const CHIP =
-  'mx-0.5 inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 align-baseline text-xs leading-5 text-blue-700 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300';
+  'mx-0.5 inline rounded-md border border-blue-200 bg-blue-50 box-decoration-clone px-1.5 py-0.5 text-xs leading-5 text-blue-700 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300';
 const CHIP_UNKNOWN =
-  'mx-0.5 inline-flex items-center rounded-md border border-red-200 bg-red-50 px-1.5 align-baseline text-xs leading-5 text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300';
+  'mx-0.5 inline rounded-md border border-red-200 bg-red-50 box-decoration-clone px-1.5 py-0.5 text-xs leading-5 text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300';
 
 function escapeHtml(text: string) {
   return text
@@ -219,7 +219,45 @@ export default function TemplateField({
   };
 
   return (
-    <div className={cn('relative', className)}>
+    <div
+      className={cn(
+        // Text uses the whole box and wraps around the buttons, like a float.
+        'relative w-full min-w-0 rounded-md border bg-transparent py-1.5 pr-1.5 pl-3 shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50',
+        'flow-root cursor-text',
+        invalid && 'border-destructive',
+        className,
+      )}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) ref.current?.focus();
+      }}
+    >
+      <div className="float-right ml-1 flex items-center pointer-coarse:-my-1">
+        {!empty && <ClearButton onClick={clear} />}
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-6 text-muted-foreground pointer-coarse:size-8"
+              aria-label={t('workflows.variables.insert')}
+              title={t('workflows.variables.insert')}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                saveRange();
+              }}
+            >
+              <Braces className="size-4" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="w-80 max-w-[calc(100vw-2rem)] p-0"
+          >
+            <VariableMenu groups={groups} onPick={insert} />
+          </PopoverContent>
+        </Popover>
+      </div>
       <div
         ref={ref}
         role="textbox"
@@ -229,12 +267,8 @@ export default function TemplateField({
         suppressContentEditableWarning
         data-testid="template-field"
         className={cn(
-          'w-full rounded-md border bg-transparent px-3 py-1.5 text-base leading-6 md:text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:border-ring',
-          multiline
-            ? 'min-h-24 whitespace-pre-wrap break-words'
-            : 'min-h-9 overflow-x-auto whitespace-nowrap',
-          empty ? 'pr-9' : 'pr-16 pointer-coarse:pr-[4.75rem]',
-          invalid && 'border-destructive',
+          'text-base leading-6 [overflow-wrap:anywhere] whitespace-pre-wrap outline-none md:text-sm',
+          multiline ? 'min-h-20' : 'min-h-6',
         )}
         onInput={emit}
         onBlur={() => {
@@ -257,40 +291,10 @@ export default function TemplateField({
         }}
       />
       {empty && placeholder && (
-        <span className="pointer-events-none absolute top-1.5 left-3 text-base leading-6 md:text-sm text-muted-foreground">
+        <span className="pointer-events-none absolute top-1.5 right-9 left-3 truncate text-base leading-6 text-muted-foreground pointer-coarse:right-11 md:text-sm">
           {placeholder}
         </span>
       )}
-      {!empty && (
-        <ClearButton
-          className="absolute top-1.5 right-9 bg-background pointer-coarse:top-0.5"
-          onClick={clear}
-        />
-      )}
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="absolute top-1 right-1 size-7 bg-background text-muted-foreground"
-            aria-label={t('workflows.variables.insert')}
-            title={t('workflows.variables.insert')}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              saveRange();
-            }}
-          >
-            <Braces className="size-4" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="end"
-          className="w-80 max-w-[calc(100vw-2rem)] p-0"
-        >
-          <VariableMenu groups={groups} onPick={insert} />
-        </PopoverContent>
-      </Popover>
     </div>
   );
 }

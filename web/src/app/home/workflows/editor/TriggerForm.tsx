@@ -4,7 +4,10 @@ import { Copy, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ClearableInput } from '@/components/ui/clearable-input';
+import {
+  ClearableInput,
+  ClearableTextarea,
+} from '@/components/ui/clearable-input';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -62,29 +65,27 @@ function CommandFields({
       : (trigger.bots as string[]);
   return (
     <>
-      <div className="grid grid-cols-2 gap-2">
-        <Field label={t('workflows.triggers.command.name')}>
-          <div className="flex items-center rounded-md border pl-2.5 focus-within:ring-[3px] focus-within:ring-ring/50">
-            <span className="text-sm text-muted-foreground">/</span>
-            <ClearableInput
-              inputClassName="border-0 pl-0.5 shadow-none focus-visible:ring-0"
-              value={str(trigger.name)}
-              placeholder={t('workflows.triggers.command.namePlaceholder')}
-              onChange={(event) =>
-                update({ name: event.target.value.replace(/[\s/]/g, '') })
-              }
-            />
-          </div>
-        </Field>
-        <Field label={t('workflows.triggers.command.aliases')}>
-          <ListInput
-            value={(trigger.aliases as string[]) ?? []}
-            placeholder={t('workflows.triggers.command.aliasesPlaceholder')}
-            clean={(item) => item.replace(/\//g, '')}
-            onChange={(aliases) => update({ aliases })}
+      <Field label={t('workflows.triggers.command.name')}>
+        <div className="flex items-center rounded-md border pl-2.5 focus-within:ring-[3px] focus-within:ring-ring/50">
+          <span className="text-sm text-muted-foreground">/</span>
+          <ClearableInput
+            inputClassName="border-0 pl-0.5 shadow-none focus-visible:ring-0"
+            value={str(trigger.name)}
+            placeholder={t('workflows.triggers.command.namePlaceholder')}
+            onChange={(event) =>
+              update({ name: event.target.value.replace(/[\s/]/g, '') })
+            }
           />
-        </Field>
-      </div>
+        </div>
+      </Field>
+      <Field label={t('workflows.triggers.command.aliases')}>
+        <ListInput
+          value={(trigger.aliases as string[]) ?? []}
+          placeholder={t('workflows.triggers.command.aliasesPlaceholder')}
+          clean={(item) => item.replace(/\//g, '')}
+          onChange={(aliases) => update({ aliases })}
+        />
+      </Field>
       <Field
         label={t('workflows.triggers.command.args')}
         hint={t('workflows.triggers.command.argsHint')}
@@ -149,7 +150,9 @@ function CommandFields({
         </div>
       </Field>
       <Field label={t('workflows.triggers.command.description')}>
-        <ClearableInput
+        <ClearableTextarea
+          rows={1}
+          className="field-sizing-content min-h-9 resize-none py-1.5"
           value={str(trigger.description)}
           placeholder={t('workflows.triggers.command.descriptionPlaceholder')}
           onChange={(event) => update({ description: event.target.value })}
@@ -265,7 +268,7 @@ function ScheduleFields({
           {(mode === 'daily' || mode === 'weekly') && (
             <Input
               type="time"
-              className="w-28"
+              className="w-32"
               value={cronTime(cron)}
               onChange={(event) => setTime(event.target.value)}
             />

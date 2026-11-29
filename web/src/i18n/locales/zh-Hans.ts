@@ -4862,6 +4862,7 @@ const zhHans = {
       details: '步骤详情',
       selectStep: '点击画布上的步骤，在这里编辑',
       choose: '请选择',
+      resize: '拖动调整宽度',
       deleteRow: '删除',
     },
     start: {

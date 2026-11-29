@@ -3,7 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ClearableInput } from '@/components/ui/clearable-input';
+import {
+  ClearableInput,
+  ClearableTextarea,
+} from '@/components/ui/clearable-input';
 import { Switch } from '@/components/ui/switch';
 import {
   Collapsible,
@@ -88,25 +91,30 @@ export function RowList({
   addLabel: string;
   minRows?: number;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="space-y-2">
       {rows.map((row, index) => (
         <div
           key={String(row.id ?? index)}
-          className="relative space-y-2 rounded-lg border p-3 pr-10"
+          className="space-y-2 rounded-lg border p-3"
         >
-          {render(row, index)}
           {rows.length > minRows && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="absolute top-2 right-2 size-7 text-muted-foreground"
-              onClick={() => onRemove(index)}
-            >
-              <Trash2 className="size-3.5" />
-            </Button>
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>{index + 1}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="-my-1 -mr-1 size-7 text-muted-foreground"
+                aria-label={t('workflows.form.deleteRow')}
+                onClick={() => onRemove(index)}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            </div>
           )}
+          {render(row, index)}
         </div>
       ))}
       <Button
@@ -147,6 +155,37 @@ export function ChoiceSelect({
         label: choice.label ? t(choice.label) : choice.value,
       }))}
     />
+  );
+}
+
+/** A name and, below it with room to read, its value. */
+export function PairRow({
+  name,
+  onRemove,
+  children,
+}: {
+  name: ReactNode;
+  onRemove: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-1.5 rounded-lg border p-2">
+      <div className="flex items-center gap-1">
+        {name}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-9 shrink-0 text-muted-foreground"
+          aria-label={t('workflows.form.deleteRow')}
+          onClick={onRemove}
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -323,7 +362,9 @@ export function ClassifyForm({ step, config, set }: FormProps) {
                   update(index, { label: event.target.value })
                 }
               />
-              <ClearableInput
+              <ClearableTextarea
+                rows={1}
+                className="field-sizing-content min-h-9 resize-none py-1.5"
                 value={str(row.description)}
                 placeholder={t('workflows.classify.descriptionPlaceholder')}
                 onChange={(event) =>
@@ -416,7 +457,9 @@ export function ExtractForm({ step, config, set }: FormProps) {
                   }))}
                 />
               </div>
-              <ClearableInput
+              <ClearableTextarea
+                rows={1}
+                className="field-sizing-content min-h-9 resize-none py-1.5"
                 value={str(row.description)}
                 placeholder={t('workflows.extract.descriptionPlaceholder')}
                 onChange={(event) =>
@@ -466,10 +509,10 @@ function ConditionRule({
         placeholder={t('workflows.condition.left')}
         ariaLabel={t('workflows.condition.left')}
       />
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-2">
         {reference && <TypeLabel type={info.type} />}
         <OptionSelect
-          className={isUnary(op) ? 'min-w-0 flex-1' : 'w-32 shrink-0'}
+          className="min-w-0 flex-1"
           ariaLabel={t('workflows.condition.how')}
           value={op}
           onChange={(value) => onChange({ ...rule, op: value })}
@@ -478,28 +521,6 @@ function ConditionRule({
             label: t(`workflows.condition.op.${value}`),
           }))}
         />
-        {!isUnary(op) && !info.choices && (
-          <TemplateField
-            className="min-w-0 flex-1"
-            stepId={step.id}
-            value={str(rule.right)}
-            onChange={(right) => onChange({ ...rule, right })}
-            placeholder={t(
-              info.type === 'number' || NUMERIC.has(op)
-                ? 'workflows.condition.rightNumber'
-                : 'workflows.condition.right',
-            )}
-            ariaLabel={t('workflows.condition.right')}
-          />
-        )}
-        {!isUnary(op) && info.choices && (
-          <ChoiceSelect
-            className="min-w-0 flex-1"
-            choices={info.choices}
-            value={str(rule.right)}
-            onChange={(right) => onChange({ ...rule, right })}
-          />
-        )}
         {onRemove && (
           <Button
             type="button"
@@ -513,6 +534,26 @@ function ConditionRule({
           </Button>
         )}
       </div>
+      {!isUnary(op) && !info.choices && (
+        <TemplateField
+          stepId={step.id}
+          value={str(rule.right)}
+          onChange={(right) => onChange({ ...rule, right })}
+          placeholder={t(
+            info.type === 'number' || NUMERIC.has(op)
+              ? 'workflows.condition.rightNumber'
+              : 'workflows.condition.right',
+          )}
+          ariaLabel={t('workflows.condition.right')}
+        />
+      )}
+      {!isUnary(op) && info.choices && (
+        <ChoiceSelect
+          choices={info.choices}
+          value={str(rule.right)}
+          onChange={(right) => onChange({ ...rule, right })}
+        />
+      )}
     </div>
   );
 }
@@ -735,26 +776,24 @@ export function SendForm({ step, config, set }: FormProps) {
           onChange={(next) => set({ bot_uuid: next })}
         />
       </Field>
-      <div className="grid grid-cols-[120px_minmax(0,1fr)] gap-2">
-        <Field label={t('workflows.send.targetType')}>
-          <OptionSelect
-            value={str(config.target_type) || 'group'}
-            onChange={(value) => set({ target_type: value })}
-            options={[
-              { value: 'group', label: t('workflows.send.group') },
-              { value: 'person', label: t('workflows.send.person') },
-            ]}
-          />
-        </Field>
-        <Field label={t('workflows.send.targetId')} error={error('target_id')}>
-          <TemplateField
-            stepId={step.id}
-            value={str(config.target_id)}
-            onChange={(value) => set({ target_id: value })}
-            invalid={Boolean(error('target_id'))}
-          />
-        </Field>
-      </div>
+      <Field label={t('workflows.send.targetType')}>
+        <OptionSelect
+          value={str(config.target_type) || 'group'}
+          onChange={(value) => set({ target_type: value })}
+          options={[
+            { value: 'group', label: t('workflows.send.group') },
+            { value: 'person', label: t('workflows.send.person') },
+          ]}
+        />
+      </Field>
+      <Field label={t('workflows.send.targetId')} error={error('target_id')}>
+        <TemplateField
+          stepId={step.id}
+          value={str(config.target_id)}
+          onChange={(value) => set({ target_id: value })}
+          invalid={Boolean(error('target_id'))}
+        />
+      </Field>
       <Field
         label={t('workflows.reply.text')}
         error={error('content') ?? error('text')}
@@ -777,27 +816,25 @@ export function HttpForm({ step, config, set }: FormProps) {
   const headers = rowsOf(config.headers);
   return (
     <>
-      <div className="grid grid-cols-[104px_minmax(0,1fr)] gap-2">
-        <Field label={t('workflows.http.method')}>
-          <OptionSelect
-            value={method}
-            onChange={(value) => set({ method: value })}
-            options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((value) => ({
-              value,
-              label: value,
-            }))}
-          />
-        </Field>
-        <Field label={t('workflows.http.url')} error={error('url')}>
-          <TemplateField
-            stepId={step.id}
-            value={str(config.url)}
-            onChange={(value) => set({ url: value })}
-            placeholder="https://"
-            invalid={Boolean(error('url'))}
-          />
-        </Field>
-      </div>
+      <Field label={t('workflows.http.method')}>
+        <OptionSelect
+          value={method}
+          onChange={(value) => set({ method: value })}
+          options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((value) => ({
+            value,
+            label: value,
+          }))}
+        />
+      </Field>
+      <Field label={t('workflows.http.url')} error={error('url')}>
+        <TemplateField
+          stepId={step.id}
+          value={str(config.url)}
+          onChange={(value) => set({ url: value })}
+          placeholder="https://"
+          invalid={Boolean(error('url'))}
+        />
+      </Field>
       {method !== 'GET' && (
         <Field
           label={t('workflows.http.body')}
@@ -818,21 +855,28 @@ export function HttpForm({ step, config, set }: FormProps) {
         <Field label={t('workflows.http.headers')}>
           <div className="space-y-2">
             {headers.map((header, index) => (
-              <div key={index} className="flex gap-1.5">
-                <ClearableInput
-                  className="w-36 shrink-0"
-                  value={str(header.key)}
-                  placeholder="Authorization"
-                  onChange={(event) =>
-                    set({
-                      headers: headers.map((row, i) =>
-                        i === index ? { ...row, key: event.target.value } : row,
-                      ),
-                    })
-                  }
-                />
+              <PairRow
+                key={index}
+                name={
+                  <ClearableInput
+                    value={str(header.key)}
+                    placeholder="Authorization"
+                    onChange={(event) =>
+                      set({
+                        headers: headers.map((row, i) =>
+                          i === index
+                            ? { ...row, key: event.target.value }
+                            : row,
+                        ),
+                      })
+                    }
+                  />
+                }
+                onRemove={() =>
+                  set({ headers: headers.filter((_, i) => i !== index) })
+                }
+              >
                 <TemplateField
-                  className="min-w-0 flex-1"
                   stepId={step.id}
                   value={str(header.value)}
                   onChange={(value) =>
@@ -842,19 +886,9 @@ export function HttpForm({ step, config, set }: FormProps) {
                       ),
                     })
                   }
+                  placeholder={t('workflows.ports.value')}
                 />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-9 shrink-0 text-muted-foreground"
-                  onClick={() =>
-                    set({ headers: headers.filter((_, i) => i !== index) })
-                  }
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
-              </div>
+              </PairRow>
             ))}
             <Button
               type="button"

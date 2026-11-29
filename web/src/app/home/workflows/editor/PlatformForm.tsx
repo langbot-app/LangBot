@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ClearableInput } from '@/components/ui/clearable-input';
 import { Switch } from '@/components/ui/switch';
@@ -22,7 +22,7 @@ import {
   OptionSelect,
   useFieldError,
 } from './fields';
-import { Advanced, OnError, str, type FormProps } from './forms';
+import { Advanced, OnError, PairRow, str, type FormProps } from './forms';
 import TemplateField from './TemplateField';
 
 /** Messages go out through the reply/send steps so the bot's output policy applies. */
@@ -454,44 +454,39 @@ function CustomAction({
       >
         <div className="space-y-2">
           {rows.map((row, index) => (
-            <div key={index} className="flex items-start gap-2">
-              <ClearableInput
-                className="w-32 shrink-0 font-mono text-xs"
-                value={row.key}
-                placeholder="user_id"
-                aria-label={t('workflows.platform.paramName')}
-                onChange={(event) =>
-                  commit(
-                    rows.map((item, i) =>
-                      i === index ? { ...item, key: event.target.value } : item,
-                    ),
-                  )
-                }
-              />
-              <div className="min-w-0 flex-1">
-                <TemplateField
-                  stepId={stepId}
-                  value={row.value}
-                  onChange={(value) =>
+            <PairRow
+              key={index}
+              name={
+                <ClearableInput
+                  className="font-mono"
+                  value={row.key}
+                  placeholder="user_id"
+                  aria-label={t('workflows.platform.paramName')}
+                  onChange={(event) =>
                     commit(
                       rows.map((item, i) =>
-                        i === index ? { ...item, value } : item,
+                        i === index
+                          ? { ...item, key: event.target.value }
+                          : item,
                       ),
                     )
                   }
                 />
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-8 shrink-0 text-muted-foreground"
-                aria-label={t('workflows.platform.removeParam')}
-                onClick={() => commit(rows.filter((_, i) => i !== index))}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            </div>
+              }
+              onRemove={() => commit(rows.filter((_, i) => i !== index))}
+            >
+              <TemplateField
+                stepId={stepId}
+                value={row.value}
+                onChange={(value) =>
+                  commit(
+                    rows.map((item, i) =>
+                      i === index ? { ...item, value } : item,
+                    ),
+                  )
+                }
+              />
+            </PairRow>
           ))}
           <Button
             type="button"
