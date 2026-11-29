@@ -1145,9 +1145,17 @@ class MixedScheduleTest(unittest.TestCase):
             self.assertEqual(coverage['priorities']['P0']['status']['not_run'], 0)
             self.assertEqual(coverage['priorities']['P1']['status']['missing_test'], 0)
             self.assertEqual(coverage['priorities']['P1']['status']['not_run'], 0)
+            self.assertEqual(coverage['priorities']['P2']['status']['missing_test'], 0)
+            self.assertEqual(coverage['priorities']['P2']['status']['not_run'], 2)
             self.assertTrue(coverage['priority_gate']['passed'])
             self.assertEqual(coverage['priority_gate']['passed_count'], 48)
-            self.assertEqual(coverage['kinds']['blackbox']['status']['not_run'], 0)
+            self.assertEqual(coverage['kinds']['blackbox']['status']['missing_test'], 0)
+            not_run_blackbox = sorted(
+                item['id']
+                for item in coverage['contracts']
+                if item['kind'] == 'blackbox' and item['status'] == 'not_run'
+            )
+            self.assertEqual(not_run_blackbox, ['platform.real_adapter', 'retrieval.semantic_embedding'])
             contracts_by_id = {item['id']: item['status'] for item in coverage['contracts']}
             self.assertEqual(contracts_by_id['persistence.postgres_parity'], 'passed')
             for area, expected_passed in (('api', 8), ('cli', 3), ('state', 4), ('isolation', 5), ('persistence', 5)):
