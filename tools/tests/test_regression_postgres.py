@@ -51,8 +51,9 @@ class PostgreSQLConfigTests(unittest.TestCase):
         self.assertEqual(config['database']['postgresql']['database'], 'langbot')
 
     def test_environment_database_url_is_supported(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(
-            'os.environ', {'LANGBOT_REGRESSION_DATABASE_URL': 'postgresql://qa:secret@db/langbot'}
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict('os.environ', {'LANGBOT_REGRESSION_DATABASE_URL': 'postgresql://qa:secret@db/langbot'}),
         ):
             path = create_minimal_config(Path(directory))
             config = yaml.safe_load(path.read_text())
