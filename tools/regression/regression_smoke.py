@@ -22,8 +22,10 @@ from tools.regression.run_ledger import (
     completed_run,
     connect_readonly,
     high_water_mark,
+    is_postgresql_reference,
     reconcile_scenario_runs,
     scenario_run_rows,
+    suite_ledger_reference,
 )
 
 
@@ -124,8 +126,8 @@ def run_cycle(suite, rows, health, cycle):
     from tools.entrypoints.regression_suite import resolve
 
     settings = suite.profile['smoke']
-    path = Path(suite.path(settings['ledger_db'])).resolve()
-    if not path.is_file():
+    ledger_reference = suite_ledger_reference(suite)
+    if not is_postgresql_reference(ledger_reference) and not Path(ledger_reference).resolve().is_file():
         raise ValueError('smoke.ledger_db must be an existing target Core SQLite database')
     mock_path = Path(suite.path(settings['mock_records'])) if settings.get('mock_records') else None
     errors = []
@@ -151,8 +153,8 @@ def run_cycle(suite, rows, health, cycle):
         suite.write('health.json', health)
 
     sample_health('before')
-    # shortcut: local SQLite only; use a terminal-run API when lbctl exposes one.
-    with closing(connect_readonly(path)) as connection:
+    # Use the shared read-only adapter so the same oracle works for SQLite and PostgreSQL.
+    with closing(connect_readonly(ledger_reference)) as connection:
         connection.row_factory = sqlite3.Row
         connection.execute('PRAGMA query_only=ON')
         for original in suite.profile['cases']:

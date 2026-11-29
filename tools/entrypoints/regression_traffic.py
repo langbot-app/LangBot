@@ -18,6 +18,7 @@ import threading
 import time
 import urllib.error
 import uuid
+from urllib.parse import unquote, urlsplit
 
 from tools.regression.evidence import check_attachment, check_fields, check_response, checked
 from tools.regression.http_bot import group_request, valid_group_settings
@@ -403,6 +404,15 @@ def main():
     started = time.monotonic()
     deadline = started + args.duration
     redactions = [value for name, value in os.environ.items() if 'API_KEY' in name and value]
+    database_references = [os.environ.get('LANGBOT_REGRESSION_DATABASE_URL')]
+    if args.ledger_db:
+        database_references.append(str(args.ledger_db))
+    for reference in database_references:
+        if reference and '://' in reference:
+            redactions.append(reference)
+            password = urlsplit(reference).password
+            if password:
+                redactions.append(unquote(password))
     group_state = None
     groups = []
     if args.groups:
@@ -523,7 +533,7 @@ def main():
                         row['health'][name] = {'error': str(exc)}
                 if args.container or args.box_data_root:
                     row.update(sample_containers(args.container, args.box_data_root))
-                stream.write(json.dumps(row) + '\n')
+                stream.write(redact(json.dumps(row)) + '\n')
                 stream.flush()
                 with lock:
                     progress = {
@@ -532,7 +542,7 @@ def main():
                         'requests': len(rows),
                         'status': dict(Counter(item['status'] for item in rows)),
                     }
-                (args.output / 'progress.json').write_text(json.dumps(progress))
+                (args.output / 'progress.json').write_text(redact(json.dumps(progress)))
                 # Collection time counts toward the three-second sampling cadence.
                 stop.wait(max(0, sample_started + 3 - time.monotonic()))
 
@@ -630,7 +640,7 @@ def main():
         with group_condition:
             rows.append(row)
             with (args.output / 'requests.jsonl').open('a') as stream:
-                stream.write(json.dumps(row, ensure_ascii=False) + '\n')
+                stream.write(redact(json.dumps(row, ensure_ascii=False)) + '\n')
             if group is not None:
                 group.update(busy=False, failed=row['status'] != 'ok')
                 if row['status'] == 'ok':
@@ -990,7 +1000,7 @@ def main():
                 arrival_latency_count=len(selected),
                 arrival_latency_population='all dispatched outcomes, including verification',
             )
-    (args.output / 'summary.json').write_text(json.dumps(summary, indent=2))
+    (args.output / 'summary.json').write_text(redact(json.dumps(summary, indent=2)))
     if action_writer is not None:
         trace_index = args.output / 'trace-index.json'
         write_trace_index(
