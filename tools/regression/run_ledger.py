@@ -1,10 +1,15 @@
 """Read-only AgentRun evidence, shared by finite and repeating workloads."""
 
+import asyncio
+from collections.abc import Mapping
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
+import threading
 import time
+from urllib.parse import urlsplit
 
 
 class UnresolvedRun(RuntimeError):
@@ -28,9 +33,142 @@ def completed_run(connection, workspace, conversation, after_id, timeout):
         time.sleep(0.1)
 
 
+class DatabaseRow(Mapping):
+    """Small sqlite3.Row-compatible view over an asyncpg Record."""
+
+    def __init__(self, record):
+        self._keys = tuple(record.keys())
+        self._values = tuple(record[key] for key in self._keys)
+
+    def __getitem__(self, key):
+        if isinstance(key, (int, slice)):
+            return self._values[key]
+        return self._values[self._keys.index(key)]
+
+    def __iter__(self):
+        return iter(self._keys)
+
+    def __len__(self):
+        return len(self._values)
+
+
+class DatabaseCursor:
+    def __init__(self, records):
+        self._records = tuple(DatabaseRow(record) for record in records)
+
+    def fetchall(self):
+        return list(self._records)
+
+    def fetchone(self):
+        return self._records[0] if self._records else None
+
+    def __iter__(self):
+        return iter(tuple(row._values for row in self._records))
+
+
+class PostgreSQLReadonlyConnection:
+    """Synchronous, read-only facade over the project's asyncpg dependency."""
+
+    def __init__(self, dsn, *, timeout=5):
+        self.row_factory = None
+        self._loop = asyncio.new_event_loop()
+        self._ready = threading.Event()
+        self._closed = False
+        self._error = None
+
+        def run_loop():
+            asyncio.set_event_loop(self._loop)
+            self._loop.run_until_complete(self._open(dsn, timeout))
+            self._ready.set()
+            self._loop.run_forever()
+
+        self._thread = threading.Thread(target=run_loop, name='regression-pg-ledger', daemon=True)
+        self._thread.start()
+        self._ready.wait(timeout)
+        if self._error is not None:
+            self.close()
+            raise self._error
+        if not self._ready.is_set():
+            self.close()
+            raise TimeoutError('Timed out opening the PostgreSQL regression ledger')
+
+    async def _open(self, dsn, timeout):
+        try:
+            import asyncpg
+
+            parsed = urlsplit(dsn)
+            if parsed.scheme.lower() == 'postgresql+asyncpg':
+                dsn = 'postgresql://' + dsn.split('://', 1)[1]
+            self._connection = await asyncpg.connect(
+                dsn=dsn,
+                timeout=timeout,
+                server_settings={'default_transaction_read_only': 'on'},
+            )
+        except Exception as exc:
+            self._error = sqlite3.Error(f'PostgreSQL ledger connection failed: {exc}')
+
+    @staticmethod
+    def _query(query, params):
+        if query.strip().upper().startswith('PRAGMA '):
+            return None
+        return query.replace('?', '{}').format(*('$' + str(index) for index in range(1, len(params) + 1)))
+
+    def execute(self, query, params=()):
+        if self._closed:
+            raise sqlite3.Error('PostgreSQL ledger connection is closed')
+        params = tuple(params)
+        converted = self._query(query, params)
+        if converted is None:
+            return DatabaseCursor(())
+        future = asyncio.run_coroutine_threadsafe(self._connection.fetch(converted, *params), self._loop)
+        try:
+            return DatabaseCursor(future.result())
+        except Exception as exc:
+            raise sqlite3.Error(f'PostgreSQL ledger query failed: {exc}') from exc
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        if getattr(self, '_connection', None) is not None:
+            future = asyncio.run_coroutine_threadsafe(self._connection.close(), self._loop)
+            try:
+                future.result(timeout=5)
+            except Exception:
+                pass
+        self._loop.call_soon_threadsafe(self._loop.stop)
+        self._thread.join(timeout=5)
+        self._loop.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        self.close()
+
+
+def is_postgresql_reference(value):
+    try:
+        return urlsplit(str(value)).scheme.lower() in {'postgresql', 'postgresql+asyncpg'}
+    except ValueError:
+        return False
+
+
 def connect_readonly(path, *, timeout=5):
-    """Open the SQLite ledger without creating a missing file or allowing writes."""
-    return sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=timeout)
+    """Open a SQLite file or PostgreSQL DSN without permitting writes."""
+    reference = os.environ.get('LANGBOT_REGRESSION_DATABASE_URL') or path
+    if is_postgresql_reference(reference):
+        return PostgreSQLReadonlyConnection(str(reference), timeout=timeout)
+    path = Path(path).resolve()
+    return sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=timeout)
+
+
+def suite_ledger_reference(suite):
+    """Resolve the backend-neutral ledger reference used by a running suite."""
+    database_url = suite.profile.get('vars', {}).get('core_db_url')
+    if database_url:
+        return database_url
+    return suite.path(suite.profile['smoke']['ledger_db'])
 
 
 def high_water_mark(connection):
@@ -47,8 +185,7 @@ def run_event_rows(connection, run_id, event_type=None):
 
 
 def ledger(suite):
-    path = Path(suite.path(suite.profile['smoke']['ledger_db'])).resolve()
-    connection = connect_readonly(path, timeout=min(5, suite.timeout(5)))
+    connection = connect_readonly(suite_ledger_reference(suite), timeout=min(5, suite.timeout(5)))
     connection.row_factory = sqlite3.Row
     return connection
 
@@ -71,9 +208,8 @@ def record_run(suite, row, run_id, expected_status):
     """Register exact run ownership for the independent final ledger check."""
     if expected_status not in {'completed', 'failed', 'cancelled', 'timeout'}:
         raise ValueError('Expected Run status must be terminal')
-    path = Path(suite.path(suite.profile['smoke']['ledger_db'])).resolve()
     deadline = time.monotonic() + suite.timeout(30)
-    with closing(connect_readonly(path)) as connection:
+    with closing(connect_readonly(suite_ledger_reference(suite))) as connection:
         connection.row_factory = sqlite3.Row
         while True:
             run = connection.execute(
@@ -177,7 +313,7 @@ def reconcile_scenario_runs(suite, result, *, key='ledger'):
         return
     try:
         result[key] = reconcile_runs(
-            suite.path(suite.profile['smoke']['ledger_db']),
+            suite_ledger_reference(suite),
             suite.variables['workspace_uuid'],
             min(row['after_id'] for row in executed),
             {row['conversation_id'] for row in executed if 'conversation_id' in row},
