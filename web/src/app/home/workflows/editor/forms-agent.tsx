@@ -25,7 +25,8 @@ import { extractI18nObject } from '@/i18n/I18nProvider';
 import { useEditor } from './EditorContext';
 import FieldsEditor from './FieldsEditor';
 import { Field, OptionSelect, ProcessorSelect, useFieldError } from './fields';
-import { Advanced, ChoiceSelect, rowsOf, str, type FormProps } from './forms';
+import { Advanced, rowsOf, str, type FormProps } from './forms';
+import ParamFields, { type ParamSchema } from './ParamFields';
 import TemplateField from './TemplateField';
 import ToolSelect from './ToolSelect';
 
@@ -408,12 +409,6 @@ export function CallForm({ step, config, set }: FormProps) {
   );
 }
 
-interface ToolParam {
-  type?: string;
-  description?: string;
-  enum?: unknown[];
-}
-
 /** One tool of a plugin or MCP server, with its parameters as fields. */
 export function ToolForm({ step, config, set }: FormProps) {
   const { t } = useTranslation();
@@ -426,12 +421,7 @@ export function ToolForm({ step, config, set }: FormProps) {
       (!config.source || item.source === config.source) &&
       (!config.source_id || item.source_id === config.source_id),
   );
-  const schema = (tool?.parameters ?? {}) as {
-    properties?: Record<string, ToolParam>;
-    required?: string[];
-  };
-  const setParam = (key: string, value: string) =>
-    set({ params: { ...params, [key]: value } });
+  const schema = (tool?.parameters ?? {}) as ParamSchema;
   const choose = (next: PluginTool) =>
     set({
       tool: next.name,
@@ -462,43 +452,12 @@ export function ToolForm({ step, config, set }: FormProps) {
           {tool.human_desc || tool.description}
         </p>
       )}
-      {Object.entries(schema.properties ?? {}).map(([key, param]) => {
-        const required = schema.required?.includes(key);
-        const label = required
-          ? key
-          : `${key} (${t('workflows.platform.optional')})`;
-        const choices = param.enum?.map((value) => ({ value: String(value) }));
-        const yesNo = [
-          { value: 'true', label: 'workflows.types.yes' },
-          { value: 'false', label: 'workflows.types.no' },
-        ];
-        return (
-          <Field key={key} label={label} hint={param.description}>
-            {choices || param.type === 'boolean' ? (
-              <ChoiceSelect
-                choices={choices ?? yesNo}
-                value={str(params[key])}
-                onChange={(value) => setParam(key, value)}
-              />
-            ) : (
-              <TemplateField
-                stepId={step.id}
-                multiline={param.type === 'object' || param.type === 'array'}
-                value={str(params[key])}
-                onChange={(value) => setParam(key, value)}
-                placeholder={
-                  param.type === 'array'
-                    ? t('workflows.tool.arrayHint')
-                    : param.type === 'object'
-                      ? '{ }'
-                      : undefined
-                }
-                ariaLabel={key}
-              />
-            )}
-          </Field>
-        );
-      })}
+      <ParamFields
+        stepId={step.id}
+        schema={schema}
+        params={params}
+        onChange={(next) => set({ params: next })}
+      />
     </>
   );
 }

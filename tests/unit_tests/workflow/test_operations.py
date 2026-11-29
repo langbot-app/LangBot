@@ -6,7 +6,8 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.entity.persistence.monitoring import MonitoringMessage
-from langbot.pkg.workflow.operations import history, knowledge
+from langbot.pkg.workflow.operations import history
+from langbot.pkg.workflow.steps import run_step
 
 
 async def test_history_is_scoped_before_limiting():
@@ -49,15 +50,20 @@ async def test_history_is_scoped_before_limiting():
 
 
 async def test_knowledge_uses_workspace_context_and_retrieval_limit():
-    context = object()
-    entry = SimpleNamespace(id='first', content=[SimpleNamespace(type='text', text='answer')])
+    context = SimpleNamespace(workspace_uuid='w')
+    entry = SimpleNamespace(model_dump=lambda mode: {'id': 'first', 'content': [{'type': 'text', 'text': 'answer'}]})
     kb = SimpleNamespace(retrieve=AsyncMock(return_value=[entry, entry]))
     manager = SimpleNamespace(get_knowledge_base_by_uuid=AsyncMock(return_value=kb))
-    result = await knowledge(
+    result, _ = await run_step(
+        'knowledge',
         {'kb_uuid': 'kb', 'query': 'question', 'top_k': 1},
-        SimpleNamespace(rag_mgr=manager),
-        SimpleNamespace(execution_context=context),
+        {},
+        ap=SimpleNamespace(rag_mgr=manager),
+        runtime=SimpleNamespace(execution_context=context),
+        memory={},
+        save_memory=None,
+        history=[],
     )
     manager.get_knowledge_base_by_uuid.assert_awaited_once_with(context, 'kb')
-    kb.retrieve.assert_awaited_once_with(context, 'question', {'top_k': 1})
+    kb.retrieve.assert_awaited_once_with(context, 'question', settings={'top_k': 1, 'filters': {}})
     assert result == {'chunks': [{'id': 'first', 'text': 'answer'}], 'text': 'answer'}

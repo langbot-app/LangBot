@@ -19,6 +19,7 @@ import { readField } from '../lib/ports';
 import { isUnary } from '../lib/types';
 import { scheduleSummary } from '../lib/schedule';
 import { parseTemplate } from '../lib/template';
+import { paramLabel } from './params';
 import type { EditorResources } from './EditorContext';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 
@@ -104,6 +105,7 @@ export function useFieldLabel() {
         return items[Number(index)]?.key || t('workflows.ports.value');
       }
       const last = path.split('.').pop()!;
+      if (step.type === 'operation') return paramLabel(last, t);
       if (
         step.type === 'transform' &&
         ['from', 'to', 'fallback', 'find', 'with', 'by'].includes(last)
@@ -215,6 +217,14 @@ export function stepSummary(
     }
     case 'tool':
       return String(config.tool || '') || t('workflows.tool.choose');
+    case 'operation': {
+      const operation = resources.operations.find(
+        (item) => item.id === config.operation,
+      );
+      return operation
+        ? extractI18nObject(operation.label)
+        : String(config.operation || '') || t('workflows.operation.choose');
+    }
     case 'set':
       return (
         (config.items as { key?: string; type?: string; value?: string }[]) ??

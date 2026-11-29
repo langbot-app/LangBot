@@ -365,7 +365,16 @@ def test_graphs_with_agents_are_validated():
 async def test_calls_stop_before_they_loop_forever():
     runtime = WorkflowRuntime(context(), depth=8, call=AsyncMock())
     with pytest.raises(ValueError, match='levels deep'):
-        await agents.call('k', {'target_type': 'workflow', 'target_uuid': 'x'}, {'text': 'a'}, None, runtime)
+        await run_step(
+            'call',
+            {'target_type': 'workflow', 'target_uuid': 'x'},
+            {'text': 'a'},
+            ap=None,
+            runtime=runtime,
+            memory={},
+            save_memory=None,
+            history=[],
+        )
     assert not runtime.call.await_count
 
 

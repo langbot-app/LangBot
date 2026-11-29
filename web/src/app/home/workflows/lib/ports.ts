@@ -111,6 +111,7 @@ function primaryFields(step: WorkflowStep): string[] {
     case 'extract':
       return ['input'];
     case 'tool':
+    case 'operation':
       return Object.keys((config.params as Config) ?? {}).map(
         (key) => `params.${key}`,
       );

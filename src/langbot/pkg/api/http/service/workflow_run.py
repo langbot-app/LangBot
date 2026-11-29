@@ -7,6 +7,7 @@ from langbot_plugin.api.entities.builtin.platform.message import MessageChain, P
 
 from ..authz import Permission, require_permission
 from ..context import ExecutionContext, RequestContext
+from ...application.workflow_operations import depth
 from ....workflow.entities import MessageContext
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.triggers import derive_triggers, parse_command_args, upgrade_graph
@@ -59,7 +60,9 @@ async def run_workflow(
     # Messages of one test conversation share what they remember.
     session_id = session_id or str(uuid.uuid4())
     history = _test_history(history)
-    runtime = WorkflowRuntime(execution_context, test=True, simulate=simulate, memory=memory, test_history=history)
+    runtime = WorkflowRuntime(
+        execution_context, test=True, simulate=simulate, memory=memory, test_history=history, depth=depth.get()
+    )
     message_context = MessageContext(
         message_id=str(uuid.uuid4()),
         message_content=message,
@@ -139,7 +142,9 @@ async def run_workflow(
     runtime.dispatch = dispatcher(runtime, message)
     if graph is not None:
         stored = await ap.workflow_service.get_workflow(execution_context, workflow_uuid)
-        graph = keep_secrets(graph, (stored or {}).get('graph') or {'nodes': []})
+        saved = (stored or {}).get('graph') or {'nodes': []}
+        graph = keep_secrets(graph, saved)
+        ap.workflow_service.check_grants(context, saved, graph)
     definition = {}
     if graph is not None:
         graph = definition = upgrade_graph(graph, triggers)

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from langbot.pkg.command import builtin
+from langbot.pkg.api.application import capabilities
 from langbot.pkg.workflow import operations
 from langbot.pkg.workflow.scheduler import WorkflowScheduler
 from langbot.pkg.workflow.triggers import (
@@ -147,6 +148,10 @@ async def test_help_lists_workflow_commands_the_sender_may_run():
     assert '/ban' not in text and '/other' not in text
 
 
+async def platform(config, ap, runtime):
+    return await operations.platform(config, ap, runtime, capabilities.call_platform_api)
+
+
 async def test_platform_step_rejects_unsupported_actions_and_calls_supported_ones():
     adapter = SimpleNamespace(
         get_supported_apis=lambda: ['mute_member', 'call_platform_api'],
@@ -156,16 +161,16 @@ async def test_platform_step_rejects_unsupported_actions_and_calls_supported_one
     running = SimpleNamespace(adapter=adapter)
     ap = SimpleNamespace(platform_mgr=SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=running)))
     runtime = SimpleNamespace(execution_context=SimpleNamespace(bot_uuid='b'))
-    await operations.platform(
+    await platform(
         {'action': 'mute_member', 'params': {'group_id': '1', 'user_id': '2', 'duration': '60'}}, ap, runtime
     )
     adapter.mute_member.assert_awaited_once_with(group_id='1', user_id='2', duration=60)
-    result = await operations.platform(
+    result = await platform(
         {'action': 'call_platform_api', 'params': {'action': 'set_group_card', 'params': {'card': 'x'}}}, ap, runtime
     )
     assert result == {'result': {'ok': True}}
     with pytest.raises(ValueError, match='not supported'):
-        await operations.platform({'action': 'kick_member', 'params': {}}, ap, runtime)
+        await platform({'action': 'kick_member', 'params': {'group_id': '1', 'user_id': '2'}}, ap, runtime)
 
 
 async def test_tts_saves_audio_as_media_and_asr_reads_it_back():
@@ -208,19 +213,19 @@ async def test_platform_step_coerces_event_api_parameters():
         get_supported_apis=lambda: ['approve_friend_request', 'edit_message', 'get_group_list', 'send_message'],
         approve_friend_request=AsyncMock(return_value=None),
         edit_message=AsyncMock(return_value=None),
-        get_group_list=AsyncMock(return_value=[SimpleNamespace(model_dump=lambda mode: {'id': 1})]),
+        get_group_list=AsyncMock(return_value=[SimpleNamespace(id=1)]),
     )
     ap = SimpleNamespace(
         platform_mgr=SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=SimpleNamespace(adapter=adapter)))
     )
     runtime = SimpleNamespace(execution_context=SimpleNamespace(bot_uuid='b'))
-    await operations.platform(
+    await platform(
         {'action': 'approve_friend_request', 'params': {'request_id': 'r1', 'approve': 'false', 'remark': ''}},
         ap,
         runtime,
     )
     adapter.approve_friend_request.assert_awaited_once_with(request_id='r1', approve=False)
-    await operations.platform(
+    await platform(
         {
             'action': 'edit_message',
             'params': {'chat_type': 'group', 'chat_id': 5, 'message_id': 9, 'new_content': 'fixed', 'extra': 1},
@@ -230,11 +235,11 @@ async def test_platform_step_coerces_event_api_parameters():
     )
     kwargs = adapter.edit_message.await_args.kwargs
     assert kwargs['chat_id'] == '5' and kwargs['new_content'][0].text == 'fixed' and 'extra' not in kwargs
-    assert await operations.platform({'action': 'get_group_list'}, ap, runtime) == {'result': [{'id': 1}]}
+    assert (await platform({'action': 'get_group_list'}, ap, runtime))['result'][0].id == 1
     with pytest.raises(ValueError, match='request_id is required'):
-        await operations.platform({'action': 'approve_friend_request', 'params': {}}, ap, runtime)
+        await platform({'action': 'approve_friend_request', 'params': {}}, ap, runtime)
     with pytest.raises(ValueError, match='cannot be called'):
-        await operations.platform({'action': 'send_message', 'params': {}}, ap, runtime)
+        await platform({'action': 'send_message', 'params': {}}, ap, runtime)
 
 
 def test_event_patterns_and_route_compatibility():
@@ -274,19 +279,17 @@ async def test_event_actions_bind_the_triggering_event_like_agent_tools():
         execution_context=SimpleNamespace(bot_uuid='b', workspace_uuid='w'),
         platform_session=operations.platform_session(bot_uuid='b', context=context),
     )
-    await operations.platform(
-        {'action': 'event_respond_friend_request', 'params': {'approve': 'true', 'remark': ''}}, ap, runtime
-    )
+    await platform({'action': 'event_respond_friend_request', 'params': {'approve': 'true', 'remark': ''}}, ap, runtime)
     adapter.approve_friend_request.assert_awaited_once_with(request_id='req-7', approve=True)
     with pytest.raises(ValueError, match='reply or send step'):
-        await operations.platform({'action': 'event_reply', 'params': {'text': 'x'}}, ap, runtime)
+        await platform({'action': 'event_reply', 'params': {'text': 'x'}}, ap, runtime)
 
     scheduled = SimpleNamespace(
         execution_context=runtime.execution_context, platform_session=operations.platform_session(bot_uuid='b')
     )
     with pytest.raises(ValueError, match='needs the event'):
-        await operations.platform({'action': 'event_mute_member', 'params': {}}, ap, scheduled)
-    await operations.platform(
+        await platform({'action': 'event_mute_member', 'params': {}}, ap, scheduled)
+    await platform(
         {'action': 'platform_mute_member', 'params': {'group_id': 'g', 'user_id': 'u', 'duration': '60'}},
         ap,
         scheduled,
@@ -311,9 +314,9 @@ async def test_test_run_events_are_simulated_and_platform_actions_mocked():
         execution_context=SimpleNamespace(bot_uuid=None, workspace_uuid='w'), platform_session=_mock_session(context)
     )
     ap = SimpleNamespace(platform_mgr=SimpleNamespace(get_bot_by_uuid=AsyncMock(side_effect=AssertionError)))
-    result = (await operations.platform({'action': 'event_kick_member', 'params': {}}, ap, runtime))['result']
+    result = (await platform({'action': 'event_kick_member', 'params': {}}, ap, runtime))['result']
     assert result['mock'] is True and result['parameters'] == {'group_id': 'g1', 'user_id': 'u9'}
-    result = (await operations.platform({'action': 'edit_message', 'params': {'chat_id': '1'}}, ap, runtime))['result']
+    result = (await platform({'action': 'edit_message', 'params': {'chat_id': '1'}}, ap, runtime))['result']
     assert result['mock'] is True and result['api'] == 'edit_message'
     with pytest.raises(ValueError, match='Test received messages'):
         _test_event({'type': 'message.received'}, '', 's')

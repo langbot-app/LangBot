@@ -758,33 +758,36 @@ class LangBotMCPServer:
             context = _authorized(Permission.RESOURCE_VIEW)
             return _dump(await ap.pipeline_service.get_pipelines(context))
 
+        async def workflow_operation(operation, permission, payload) -> str:
+            from ..secrets import redact_secrets
+
+            return _dump(redact_secrets(await artifact_operation(operation, _authorized(permission), payload)))
+
         @mcp.tool(description='List workflows in the current Workspace.')
         async def list_workflows() -> str:
-            from ..http.service.secrets import redact_secrets
-
-            return _dump(redact_secrets(await ap.workflow_service.get_workflows(_authorized(Permission.RESOURCE_VIEW))))
+            return await workflow_operation('workflow.list', Permission.RESOURCE_VIEW, {})
 
         @mcp.tool(description='Get a workflow definition by UUID in the current Workspace.')
         async def get_workflow(workflow_uuid: str) -> str:
-            from ..http.service.secrets import redact_secrets
+            return await workflow_operation('workflow.get', Permission.RESOURCE_VIEW, {'workflow_uuid': workflow_uuid})
 
-            return _dump(
-                redact_secrets(
-                    await ap.workflow_service.workflow_response(_authorized(Permission.RESOURCE_VIEW), workflow_uuid)
-                )
-            )
+        @mcp.tool(description='List step types, platform actions and LangBot operations a workflow graph may use.')
+        async def get_workflow_options() -> str:
+            return await workflow_operation('workflow.options', Permission.RESOURCE_VIEW, {})
 
         @mcp.tool(description='Create a workflow definition and return its validation issues.')
         async def create_workflow(workflow_data: dict) -> str:
-            context = _authorized(Permission.RESOURCE_MANAGE)
-            workflow_uuid = await ap.workflow_service.create_workflow(context, workflow_data)
-            return _dump(await ap.workflow_service.workflow_response(context, workflow_uuid))
+            return await workflow_operation(
+                'workflow.create', Permission.RESOURCE_MANAGE, {'workflow_data': workflow_data}
+            )
 
-        @mcp.tool(description='Update workspace workflow fields; a supplied graph replaces the entire tree.')
+        @mcp.tool(description='Update workspace workflow fields; a supplied graph replaces the entire graph.')
         async def update_workflow(workflow_uuid: str, workflow_data: dict) -> str:
-            context = _authorized(Permission.RESOURCE_MANAGE)
-            await ap.workflow_service.update_workflow(context, workflow_uuid, workflow_data)
-            return _dump(await ap.workflow_service.workflow_response(context, workflow_uuid))
+            return await workflow_operation(
+                'workflow.update',
+                Permission.RESOURCE_MANAGE,
+                {'workflow_uuid': workflow_uuid, 'workflow_data': workflow_data},
+            )
 
         @mcp.tool(description='Test a workflow synchronously; returns execution UUID, status and collected replies.')
         async def test_workflow(
@@ -794,21 +797,16 @@ class LangBotMCPServer:
             graph: dict | None = None,
             simulate: bool = True,
         ) -> str:
-            from ..http.service.workflow_run import run_workflow as run
-            from ..secrets import redact_secrets
-
-            return _dump(
-                redact_secrets(
-                    await run(
-                        ap,
-                        _authorized(Permission.RUNTIME_OPERATE),
-                        workflow_uuid,
-                        text,
-                        session_type=session_type,
-                        graph=graph,
-                        simulate=simulate,
-                    )
-                )
+            return await workflow_operation(
+                'workflow.test',
+                Permission.RUNTIME_OPERATE,
+                {
+                    'workflow_uuid': workflow_uuid,
+                    'text': text,
+                    'session_type': session_type,
+                    'graph': graph,
+                    'simulate': simulate,
+                },
             )
 
         @mcp.tool(description='Get a single Chat (pipeline) by UUID.')

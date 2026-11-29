@@ -385,6 +385,19 @@ export interface GetAgentMetadataResponseData {
   }>;
 }
 
+/** One operation of LangBot's own API that a workflow step may use. */
+export interface WorkflowOperation {
+  id: string;
+  group: I18nObject;
+  label: I18nObject;
+  summary: string;
+  risk: 'read' | 'write' | 'dangerous';
+  side_effect: boolean;
+  /** Whether this member may add it to a workflow. */
+  grantable: boolean;
+  input_schema: Record<string, unknown>;
+}
+
 export interface AgentPlatformTool {
   name: string;
   api: string;
@@ -1231,6 +1244,7 @@ export type WorkflowStepType =
   | 'agent'
   | 'call'
   | 'tool'
+  | 'operation'
   | 'llm'
   | 'classify'
   | 'extract'

@@ -4,21 +4,23 @@ import hmac
 
 import quart
 
+from .....application.contracts import ApplicationAPIException
 from ....authz import Permission, has_permission
-from ....service.secrets import redact_secrets
 from ....context import RequestContext
-from ....service.workflow import public_workflow
-from ....service.workflow_run import run_workflow
 from ... import group
 
 
 @group.group_class('workflows', '/api/v1/workflows')
 class WorkflowsRouterGroup(group.RouterGroup):
-    def _read_response(self, context: RequestContext, *, data: dict) -> str:
-        data = public_workflow(data)
-        if not has_permission(context, Permission.RESOURCE_MANAGE):
-            data = redact_secrets(data)
-        return self.success(data=data)
+    async def _execute(self, context: RequestContext, operation: str, payload: dict) -> str:
+        try:
+            return self.success(data=await self.ap.application_api.execute(operation, context, payload))
+        except ApplicationAPIException as exc:
+            return self.http_status(exc.error.status_code, -1, exc.error.message)
+
+    @staticmethod
+    def _include_secret(context: RequestContext) -> dict:
+        return {'include_secret': has_permission(context, Permission.RESOURCE_MANAGE)}
 
     async def initialize(self) -> None:
         @self.route(
@@ -73,34 +75,31 @@ class WorkflowsRouterGroup(group.RouterGroup):
             return self.success(data=result)
 
         @self.route(
-            '', methods=['GET'], auth_type=group.AuthType.USER_TOKEN_OR_API_KEY, permission=Permission.RESOURCE_VIEW
+            '',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
         )
         async def _(request_context: RequestContext) -> str:
-            return self._read_response(
+            args = quart.request.args
+            sort_by = args.get('sort_by', 'created_at')
+            return await self._execute(
                 request_context,
-                data={
-                    'workflows': await self.ap.workflow_service.get_workflows(
-                        request_context,
-                        quart.request.args.get('sort_by', 'created_at'),
-                        quart.request.args.get('sort_order', 'DESC'),
-                    )
+                'workflow.list',
+                {
+                    'sort_by': sort_by if sort_by in ('updated_at', 'name') else 'created_at',
+                    'sort_order': 'ASC' if args.get('sort_order') == 'ASC' else 'DESC',
                 },
             )
 
         @self.route(
-            '', methods=['POST'], auth_type=group.AuthType.USER_TOKEN_OR_API_KEY, permission=Permission.RESOURCE_MANAGE
+            '',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
         )
         async def _(request_context: RequestContext) -> str:
-            try:
-                workflow_uuid = await self.ap.workflow_service.create_workflow(
-                    request_context, await quart.request.json
-                )
-                return self._read_response(
-                    request_context,
-                    data=await self.ap.workflow_service.workflow_response(request_context, workflow_uuid),
-                )
-            except ValueError as exc:
-                return self.http_status(400, -1, str(exc))
+            return await self._execute(request_context, 'workflow.create', {'workflow_data': await quart.request.json})
 
         @self.route(
             '/_/node-types',
@@ -109,15 +108,7 @@ class WorkflowsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_VIEW,
         )
         async def _(request_context: RequestContext) -> str:
-            from ......agent.runner.platform_tools import platform_tool_catalog
-
-            return self._read_response(
-                request_context,
-                data={
-                    'node_types': await self.ap.workflow_service.get_node_types(),
-                    'platform_tools': platform_tool_catalog(),
-                },
-            )
+            return await self._execute(request_context, 'workflow.options', {})
 
         @self.route(
             '/<workflow_uuid>',
@@ -126,15 +117,10 @@ class WorkflowsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_VIEW,
         )
         async def _(workflow_uuid: str, request_context: RequestContext) -> str:
-            workflow = await self.ap.workflow_service.get_workflow(request_context, workflow_uuid)
-            if workflow is None:
-                return self.http_status(404, -1, 'Workflow not found')
-            return self._read_response(
+            return await self._execute(
                 request_context,
-                data={
-                    'workflow': workflow,
-                    'issues': await self.ap.workflow_service.validate_graph(request_context, workflow['graph']),
-                },
+                'workflow.get',
+                {'workflow_uuid': workflow_uuid, **self._include_secret(request_context)},
             )
 
         @self.route(
@@ -144,14 +130,11 @@ class WorkflowsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(workflow_uuid: str, request_context: RequestContext) -> str:
-            try:
-                await self.ap.workflow_service.update_workflow(request_context, workflow_uuid, await quart.request.json)
-                return self._read_response(
-                    request_context,
-                    data=await self.ap.workflow_service.workflow_response(request_context, workflow_uuid),
-                )
-            except ValueError as exc:
-                return self.http_status(400, -1, str(exc))
+            return await self._execute(
+                request_context,
+                'workflow.update',
+                {'workflow_uuid': workflow_uuid, 'workflow_data': await quart.request.json},
+            )
 
         @self.route(
             '/<workflow_uuid>',
@@ -160,11 +143,7 @@ class WorkflowsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(workflow_uuid: str, request_context: RequestContext) -> str:
-            try:
-                await self.ap.workflow_service.delete_workflow(request_context, workflow_uuid)
-                return self.success()
-            except ValueError as exc:
-                return self.http_status(400, -1, str(exc))
+            return await self._execute(request_context, 'workflow.delete', {'workflow_uuid': workflow_uuid})
 
         @self.route(
             '/<workflow_uuid>/copy',
@@ -173,15 +152,7 @@ class WorkflowsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(workflow_uuid: str, request_context: RequestContext) -> str:
-            try:
-                return self._read_response(
-                    request_context,
-                    data=await self.ap.workflow_service.workflow_response(
-                        request_context, await self.ap.workflow_service.copy_workflow(request_context, workflow_uuid)
-                    ),
-                )
-            except ValueError as exc:
-                return self.http_status(400, -1, str(exc))
+            return await self._execute(request_context, 'workflow.copy', {'workflow_uuid': workflow_uuid})
 
         @self.route(
             '/<workflow_uuid>/executions',
@@ -190,16 +161,16 @@ class WorkflowsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_VIEW,
         )
         async def _(workflow_uuid: str, request_context: RequestContext) -> str:
+            args = quart.request.args
             try:
-                limit = min(max(int(quart.request.args.get('limit', 50)), 1), 100)
-                offset = max(int(quart.request.args.get('offset', 0)), 0)
+                limit = min(max(int(args.get('limit', 50)), 1), 100)
+                offset = max(int(args.get('offset', 0)), 0)
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
-            return self._read_response(
+            return await self._execute(
                 request_context,
-                data=await self.ap.workflow_service.get_executions(
-                    request_context, workflow_uuid, limit, offset, quart.request.args.get('status')
-                ),
+                'workflow.execution.list',
+                {'workflow_uuid': workflow_uuid, 'limit': limit, 'offset': offset, 'status': args.get('status')},
             )
 
         @self.route(
@@ -209,10 +180,15 @@ class WorkflowsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_VIEW,
         )
         async def _(workflow_uuid: str, execution_uuid: str, request_context: RequestContext) -> str:
-            execution = await self.ap.workflow_service.get_execution(request_context, workflow_uuid, execution_uuid)
-            if execution is None:
-                return self.http_status(404, -1, 'Execution not found')
-            return self._read_response(request_context, data={'execution': execution})
+            return await self._execute(
+                request_context,
+                'workflow.execution.get',
+                {
+                    'workflow_uuid': workflow_uuid,
+                    'execution_uuid': execution_uuid,
+                    **self._include_secret(request_context),
+                },
+            )
 
         @self.route(
             '/<workflow_uuid>/test',
@@ -222,25 +198,17 @@ class WorkflowsRouterGroup(group.RouterGroup):
         )
         async def _(workflow_uuid: str, request_context: RequestContext) -> str:
             payload = await quart.request.json
-            try:
-                return self._read_response(
-                    request_context,
-                    data=await run_workflow(
-                        self.ap,
-                        request_context,
-                        workflow_uuid,
-                        payload.get('text'),
-                        graph=payload.get('graph'),
-                        triggers=payload.get('triggers'),
-                        session_type=payload.get('session_type', 'person'),
-                        event=payload.get('event'),
-                        start=payload.get('start'),
-                        payload=payload.get('payload'),
-                        memory=payload.get('memory'),
-                        history=payload.get('history'),
-                        session_id=payload.get('session_id'),
-                        simulate=payload.get('simulate', True) is not False,
-                    ),
-                )
-            except ValueError as exc:
-                return self.http_status(400, -1, str(exc))
+            if not isinstance(payload, dict):
+                return self.http_status(400, -1, 'The request body must be a JSON object')
+            keys = ('session_type', 'graph', 'triggers', 'event', 'start', 'payload', 'memory', 'history', 'session_id')
+            return await self._execute(
+                request_context,
+                'workflow.test',
+                {
+                    'workflow_uuid': workflow_uuid,
+                    'text': payload.get('text') or '',
+                    **{key: payload[key] for key in keys if payload.get(key) is not None},
+                    'simulate': payload.get('simulate', True) is not False,
+                    **self._include_secret(request_context),
+                },
+            )

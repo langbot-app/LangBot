@@ -23,6 +23,16 @@ Schedules and webhooks run through `RuntimeBot.run_triggered_workflow` inside `_
 
 The `platform` step shares the Agent platform tool catalog (`agent/runner/platform_tools.py`, returned as `platform_tools` by the node-types endpoint) and runs it through `execute_platform_tool`. Each run carries a session shaped like an Agent run: bot routes freeze the event targets with `RuntimeBot._workflow_platform_context`; schedules and webhooks carry only their target, so event-scoped tools (`event_*`) fail there. Event tools bind the triggering message, member, group or request (`event_respond_friend_request` uses the real `request_id`); platform tools take explicit IDs and may run on another bot. Messages leave only through `reply`/`send`, so `event_reply`, `platform_send_message` and `request_interaction` are rejected. Standard APIs outside the catalog (`edit_message`, `forward_message`, request handling by ID, `upload_file`, `get_file_url`) and adapter `call_platform_api` actions call the adapter directly after checking `get_supported_apis()`.
 
+## Unified API
+
+Steps reach LangBot only through the Unified API (`pkg/api/application`). `workflow_operations.bind` gives a run `runtime.api`, which invokes `ExecutionAPI` with a `WorkflowExecutionContext`; every call checks the placement and enters the tenant scope. `workflow_operations.py` lists what workflows may invoke: ids shared with plugins use the same implementations (`capabilities.py`, also behind the plugin actions), and scope `workflow` marks the ones only workflows have (`invoke_tts`, `invoke_asr`, `run_code`, `http_request`, `state_update`, `conversation_messages`, `run_agent`, `run_processor`). These are not part of the plugin catalog or the SDK snapshot.
+
+The `operation` step invokes any Workspace operation with exposure `all`, as a `workflow` processor principal limited to the operations in the saved graph. Adding one needs its permission (`WorkflowService.check_grants`), also for test runs of a draft and for Agents inside steps. Changes are simulated in test runs.
+
+Workflow management itself is `workflow.*` in the Workspace catalog; HTTP, MCP, `/operations`, plugins and Agents share those handlers.
+
+New step capabilities belong in this catalog, not in a step.
+
 ## Agents, processors and tools
 
 `workflow/agents.py` runs Agents through the Agent run orchestrator. An `agent` step holds an Agent config (`runner`, `runner_config`, `allowed_tools`, `allowed_platform_tools`) and has no Agent of its own, so its binding carries no `processor_id`. `deliver: reply` enables the orchestrator's reply (streaming, files) only for a received message on a real bot; otherwise the answer is collected and, for `reply`, sent through the workflow's reply path. While collecting, `event_reply` and `request_interaction` are withheld so only the flow decides what goes out. `fields` ask for a JSON object, read by `workflow/structured.py`.

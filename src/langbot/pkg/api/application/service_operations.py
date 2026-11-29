@@ -966,34 +966,135 @@ class PipelineRunInput(Input):
     timeout: float = Field(default=60.0, gt=0, le=300, description='Maximum execution time in seconds')
 
 
-class WorkflowGetInput(Input):
-    workflow_uuid: str = Field(min_length=1)
+class WorkflowListInput(Input):
+    sort_by: typing.Literal['created_at', 'updated_at', 'name'] = 'created_at'
+    sort_order: typing.Literal['ASC', 'DESC'] = 'DESC'
 
 
-async def _workflow_get(ap, context, payload):
-    from ..secrets import redact_secrets
-
-    return redact_secrets(await ap.workflow_service.workflow_response(context, payload.workflow_uuid))
+class WorkflowInput(Input):
+    workflow_uuid: str = Field(min_length=1, description='UUID of the workflow; get it from workflow.list')
 
 
-async def _workflow_list(ap, context, payload):
-    return {'workflows': await ap.workflow_service.get_workflows(context)}
+class WorkflowGetInput(WorkflowInput):
+    include_secret: bool = False
+
+
+class WorkflowCreateInput(Input):
+    workflow_data: dict = Field(description='name, description, emoji, graph, timezone and is_enabled; all optional')
+
+
+class WorkflowUpdateInput(WorkflowInput):
+    workflow_data: dict = Field(description='Fields to change; a supplied graph replaces the whole graph')
+
+
+class WorkflowRunsInput(WorkflowInput):
+    limit: int = Field(default=50, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    status: str | None = None
+
+
+class WorkflowRunGetInput(WorkflowGetInput):
+    execution_uuid: str = Field(min_length=1, description='UUID of the run; get it from workflow.execution.list')
 
 
 class WorkflowTestInput(WorkflowGetInput):
-    text: str = Field(min_length=1, max_length=100_000)
+    text: str = Field(default='', max_length=100_000, description='The message to test with')
     session_type: typing.Literal['person', 'group'] = 'person'
-    graph: dict | None = None
+    graph: dict | None = Field(default=None, description='An unsaved graph to test; requires resource.manage')
+    triggers: list | None = None
+    event: dict | None = Field(default=None, description='A simulated platform event: type and data')
+    start: str | None = Field(default=None, description='Id of the start step to run')
+    payload: dict | None = Field(default=None, description='Webhook payload')
+    memory: dict | None = None
+    history: list | None = None
+    session_id: str | None = None
+    simulate: bool = Field(default=True, description='Simulate tools, writes and requests other than GET')
+
+
+def _workflow_result(context, payload, data):
+    """Secret settings never leave; other secrets only for members who may edit and ask for them."""
+    from ..http.service.workflow import public_workflow
+    from ..secrets import redact_secrets
+
+    data = public_workflow(data)
+    if not payload.include_secret:
+        return redact_secrets(data)
+    require_permission(context, Permission.RESOURCE_MANAGE)
+    return data
+
+
+async def _workflow_response(ap, context, workflow_uuid):
+    from ..http.service.workflow import public_workflow
+
+    if await ap.workflow_service.get_workflow(context, workflow_uuid) is None:
+        raise WorkspaceNotFoundError('Workflow not found')
+    return public_workflow(await ap.workflow_service.workflow_response(context, workflow_uuid))
+
+
+async def _workflow_get(ap, context, payload):
+    return _workflow_result(context, payload, await _workflow_response(ap, context, payload.workflow_uuid))
+
+
+async def _workflow_list(ap, context, payload):
+    return {'workflows': await ap.workflow_service.get_workflows(context, payload.sort_by, payload.sort_order)}
+
+
+async def _workflow_create(ap, context, payload):
+    return await _workflow_response(
+        ap, context, await ap.workflow_service.create_workflow(context, payload.workflow_data)
+    )
+
+
+async def _workflow_update(ap, context, payload):
+    if await ap.workflow_service.get_workflow(context, payload.workflow_uuid) is None:
+        raise WorkspaceNotFoundError('Workflow not found')
+    await ap.workflow_service.update_workflow(context, payload.workflow_uuid, payload.workflow_data)
+    return await _workflow_response(ap, context, payload.workflow_uuid)
+
+
+async def _workflow_copy(ap, context, payload):
+    if await ap.workflow_service.get_workflow(context, payload.workflow_uuid) is None:
+        raise WorkspaceNotFoundError('Workflow not found')
+    return await _workflow_response(
+        ap, context, await ap.workflow_service.copy_workflow(context, payload.workflow_uuid)
+    )
+
+
+async def _workflow_delete(ap, context, payload):
+    await ap.workflow_service.delete_workflow(context, payload.workflow_uuid)
+
+
+async def _workflow_options(ap, context, payload):
+    from ...agent.runner.platform_tools import platform_tool_catalog
+
+    return {
+        'node_types': await ap.workflow_service.get_node_types(),
+        'platform_tools': platform_tool_catalog(),
+        'operations': ap.workflow_service.get_operations(context),
+    }
+
+
+async def _workflow_runs(ap, context, payload):
+    return await ap.workflow_service.get_executions(
+        context, payload.workflow_uuid, payload.limit, payload.offset, payload.status
+    )
+
+
+async def _workflow_run_get(ap, context, payload):
+    execution = await ap.workflow_service.get_execution(context, payload.workflow_uuid, payload.execution_uuid)
+    if execution is None:
+        raise WorkspaceNotFoundError('Execution not found')
+    return _workflow_result(context, payload, {'execution': execution})
 
 
 async def _workflow_test(ap, context, payload):
     from ..http.service.workflow_run import run_workflow
-    from ..secrets import redact_secrets
 
-    return redact_secrets(
-        await run_workflow(
-            ap, context, payload.workflow_uuid, payload.text, session_type=payload.session_type, graph=payload.graph
-        )
+    arguments = payload.model_dump(exclude={'workflow_uuid', 'text', 'include_secret'})
+    if payload.include_secret:
+        require_permission(context, Permission.RESOURCE_MANAGE)
+    return _workflow_result(
+        context, payload, await run_workflow(ap, context, payload.workflow_uuid, payload.text, **arguments)
     )
 
 
@@ -1102,7 +1203,14 @@ def _special_operations():
         Operation('pipeline.run', Permission.RUNTIME_OPERATE, _pipeline_run, PipelineRunInput, dict, True),
         Operation('workflow.test', Permission.RUNTIME_OPERATE, _workflow_test, WorkflowTestInput, dict, True),
         Operation('workflow.get', Permission.RESOURCE_VIEW, _workflow_get, WorkflowGetInput, dict),
-        Operation('workflow.list', Permission.RESOURCE_VIEW, _workflow_list, Input, dict),
+        Operation('workflow.list', Permission.RESOURCE_VIEW, _workflow_list, WorkflowListInput, dict),
+        Operation('workflow.options', Permission.RESOURCE_VIEW, _workflow_options, Input, dict),
+        Operation('workflow.create', Permission.RESOURCE_MANAGE, _workflow_create, WorkflowCreateInput, dict, True),
+        Operation('workflow.update', Permission.RESOURCE_MANAGE, _workflow_update, WorkflowUpdateInput, dict, True),
+        Operation('workflow.copy', Permission.RESOURCE_MANAGE, _workflow_copy, WorkflowInput, dict, True),
+        Operation('workflow.delete', Permission.RESOURCE_MANAGE, _workflow_delete, WorkflowInput, type(None), True),
+        Operation('workflow.execution.list', Permission.RESOURCE_VIEW, _workflow_runs, WorkflowRunsInput, dict),
+        Operation('workflow.execution.get', Permission.RESOURCE_VIEW, _workflow_run_get, WorkflowRunGetInput, dict),
         Operation('bot.routes.preview', Permission.RESOURCE_MANAGE, _route_preview, RoutePreviewInput, dict),
         Operation(
             'pipeline.migration.preview', Permission.RESOURCE_VIEW, _migration_preview, Input, dict, principals=account

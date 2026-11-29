@@ -51,22 +51,6 @@ async def code(config, ap, runtime):
     return value
 
 
-async def knowledge(config, ap, runtime):
-    context = runtime.execution_context
-    kb = await ap.rag_mgr.get_knowledge_base_by_uuid(context, config['kb_uuid'])
-    if kb is None:
-        raise ValueError('Knowledge base not found')
-    limit = int(config.get('top_k', 5))
-    if limit < 1:
-        raise ValueError('top_k must be positive')
-    entries = await kb.retrieve(context, config['query'], {'top_k': limit})
-    chunks = [
-        {'id': entry.id, 'text': '\n'.join(part.text for part in entry.content if part.type == 'text' and part.text)}
-        for entry in entries[:limit]
-    ]
-    return {'chunks': chunks, 'text': '\n'.join(chunk['text'] for chunk in chunks)}
-
-
 PART_LABELS = {'Image': '[Image]', 'Voice': '[Voice]', 'File': '[File]', 'Face': '[Emoji]', 'Forward': '[Forward]'}
 
 
@@ -206,16 +190,6 @@ async def asr(config, ap, runtime):
     return {'text': (text or '').strip()}
 
 
-def _plain(value):
-    if hasattr(value, 'model_dump'):
-        return value.model_dump(mode='json')
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _plain(item) for key, item in value.items()}
-    return value
-
-
 # Standard APIs outside the Agent platform tool catalog, with each parameter's
 # type. Catalog tools (event_* and platform_*) run through execute_platform_tool.
 CHAT = ('chat_type', 'chat_id', 'message_id')
@@ -307,7 +281,7 @@ def platform_session(*, bot_uuid=None, context=None, run_id=''):
     }
 
 
-async def platform(config, ap, runtime):
+async def platform(config, ap, runtime, call):
     from ..agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME, execute_platform_tool
 
     action = config['action']
@@ -328,19 +302,13 @@ async def platform(config, ap, runtime):
         result = await execute_platform_tool(
             ap, runtime.execution_context, session, action, _tool_params(definition, raw)
         )
-        return {'result': _plain(result)}
+        return {'result': result}
     if action not in PLATFORM_APIS:
         raise ValueError(f'{action} cannot be called from a workflow')
     if mock:
-        return {'result': {'ok': True, 'mock': True, 'api': action, 'parameters': _plain(raw), 'result': None}}
+        return {'result': {'ok': True, 'mock': True, 'api': action, 'parameters': raw, 'result': None}}
     bot_uuid = config.get('bot_uuid') or session['authorization'].get('bot_id')
     if not bot_uuid:
         raise ValueError('Choose the bot that performs this action')
-    bot = await ap.platform_mgr.get_bot_by_uuid(runtime.execution_context, bot_uuid)
-    if bot is None:
-        raise ValueError('The bot is not running')
-    if action not in bot.adapter.get_supported_apis():
-        raise ValueError(f'{action} is not supported by this platform')
-    params = await _platform_params(ap, action, raw)
-    result = await getattr(bot.adapter, action)(**params)
-    return {'result': _plain(result)}
+    result = await call(ap, runtime.execution_context, bot_uuid, action, await _platform_params(ap, action, raw))
+    return {'result': result}

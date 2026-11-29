@@ -468,6 +468,19 @@ SkillGithubPreviewArguments = TypedDict('SkillGithubPreviewArguments', {
     'data': dict[str, JSONValue],
 })
 
+WorkflowExecutionGetArguments = TypedDict('WorkflowExecutionGetArguments', {
+    'execution_uuid': str,
+    'include_secret': NotRequired[bool],
+    'workflow_uuid': str,
+})
+
+WorkflowExecutionListArguments = TypedDict('WorkflowExecutionListArguments', {
+    'limit': NotRequired[int],
+    'offset': NotRequired[int],
+    'status': NotRequired[Union[str, None]],
+    'workflow_uuid': str,
+})
+
 AdapterGetArguments = TypedDict('AdapterGetArguments', {
     'adapter_name': str,
 })
@@ -818,14 +831,46 @@ ToolListArguments = TypedDict('ToolListArguments', {
     'pipeline_uuid': NotRequired[Union[str, None]],
 })
 
-WorkflowGetArguments = TypedDict('WorkflowGetArguments', {
+WorkflowCopyArguments = TypedDict('WorkflowCopyArguments', {
     'workflow_uuid': str,
 })
 
+WorkflowCreateArguments = TypedDict('WorkflowCreateArguments', {
+    'workflow_data': dict[str, JSONValue],
+})
+
+WorkflowDeleteArguments = TypedDict('WorkflowDeleteArguments', {
+    'workflow_uuid': str,
+})
+
+WorkflowGetArguments = TypedDict('WorkflowGetArguments', {
+    'include_secret': NotRequired[bool],
+    'workflow_uuid': str,
+})
+
+WorkflowListArguments = TypedDict('WorkflowListArguments', {
+    'sort_by': NotRequired[Literal['created_at', 'updated_at', 'name']],
+    'sort_order': NotRequired[Literal['ASC', 'DESC']],
+})
+
 WorkflowTestArguments = TypedDict('WorkflowTestArguments', {
+    'event': NotRequired[Union[dict[str, JSONValue], None]],
     'graph': NotRequired[Union[dict[str, JSONValue], None]],
+    'history': NotRequired[Union[builtins.list[JSONValue], None]],
+    'include_secret': NotRequired[bool],
+    'memory': NotRequired[Union[dict[str, JSONValue], None]],
+    'payload': NotRequired[Union[dict[str, JSONValue], None]],
+    'session_id': NotRequired[Union[str, None]],
     'session_type': NotRequired[Literal['person', 'group']],
-    'text': str,
+    'simulate': NotRequired[bool],
+    'start': NotRequired[Union[str, None]],
+    'text': NotRequired[str],
+    'triggers': NotRequired[Union[builtins.list[JSONValue], None]],
+    'workflow_uuid': str,
+})
+
+WorkflowUpdateArguments = TypedDict('WorkflowUpdateArguments', {
+    'workflow_data': dict[str, JSONValue],
     'workflow_uuid': str,
 })
 
@@ -1350,6 +1395,20 @@ class SkillGithubDomain:
         arguments: SkillGithubPreviewArguments = {'data': data}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('skill.github.preview', **arguments))
 
+class WorkflowExecutionDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def get(self, *, execution_uuid: str, include_secret: bool = False, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.execution.get: Use an ID from workflow.execution.list.\nParameters (Python -> wire): execution_uuid -> execution_uuid, include_secret -> include_secret, workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowExecutionGetArguments = {'execution_uuid': execution_uuid, 'include_secret': include_secret, 'workflow_uuid': workflow_uuid}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.execution.get', **arguments))
+
+    async def list(self, *, limit: int = 50, offset: int = 0, status: Union[str, None] = None, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.execution.list: Newest first; filter by status completed or failed.\nParameters (Python -> wire): limit -> limit, offset -> offset, status -> status, workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowExecutionListArguments = {'limit': limit, 'offset': offset, 'status': status, 'workflow_uuid': workflow_uuid}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.execution.list', **arguments))
+
 class WorkspaceLanguageDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
@@ -1768,20 +1827,46 @@ class ToolDomain:
 class WorkflowDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
+        self.execution = WorkflowExecutionDomain(workspace)
 
-    async def get(self, *, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
-        'workflow.get: Use an ID from workflow.list to inspect the graph before running it.\nParameters (Python -> wire): workflow_uuid -> workflow_uuid.'
-        arguments: WorkflowGetArguments = {'workflow_uuid': workflow_uuid}
+    async def copy(self, *, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.copy: The copy is created disabled.\nParameters (Python -> wire): workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowCopyArguments = {'workflow_uuid': workflow_uuid}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.copy', **arguments))
+
+    async def create(self, *, workflow_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.create: Returns the workflow and its validation issues. Steps that use workspace operations require the permission of those operations.\nParameters (Python -> wire): workflow_data -> workflow_data.'
+        arguments: WorkflowCreateArguments = {'workflow_data': workflow_data}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.create', **arguments))
+
+    async def delete(self, *, workflow_uuid: str) -> OperationResult[None]:
+        'workflow.delete: Refused while a bot uses it. This cannot be undone.\nParameters (Python -> wire): workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowDeleteArguments = {'workflow_uuid': workflow_uuid}
+        return cast(OperationResult[None], await self._workspace.call('workflow.delete', **arguments))
+
+    async def get(self, *, include_secret: bool = False, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.get: Use an ID from workflow.list to inspect the graph before running it.\nParameters (Python -> wire): include_secret -> include_secret, workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowGetArguments = {'include_secret': include_secret, 'workflow_uuid': workflow_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.get', **arguments))
 
-    async def list(self) -> OperationResult[dict[str, JSONValue]]:
-        'workflow.list: Returns workflow summaries and IDs for workflow.get.'
-        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.list'))
+    async def list(self, *, sort_by: Literal['created_at', 'updated_at', 'name'] = 'created_at', sort_order: Literal['ASC', 'DESC'] = 'DESC') -> OperationResult[dict[str, JSONValue]]:
+        'workflow.list: Returns workflow summaries and IDs for workflow.get.\nParameters (Python -> wire): sort_by -> sort_by, sort_order -> sort_order.'
+        arguments: WorkflowListArguments = {'sort_by': sort_by, 'sort_order': sort_order}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.list', **arguments))
 
-    async def test(self, *, graph: Union[dict[str, JSONValue], None] = None, session_type: Literal['person', 'group'] = 'person', text: str, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
-        'workflow.test: Returns the execution ID, replies and steps. A draft graph also requires resource.manage. Tests can invoke models and create execution records.\nParameters (Python -> wire): graph -> graph, session_type -> session_type, text -> text, workflow_uuid -> workflow_uuid.'
-        arguments: WorkflowTestArguments = {'graph': graph, 'session_type': session_type, 'text': text, 'workflow_uuid': workflow_uuid}
+    async def options(self) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.options: Returns step types, platform actions and LangBot operations for building a graph.'
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.options'))
+
+    async def test(self, *, event: Union[dict[str, JSONValue], None] = None, graph: Union[dict[str, JSONValue], None] = None, history: Union[builtins.list[JSONValue], None] = None, include_secret: bool = False, memory: Union[dict[str, JSONValue], None] = None, payload: Union[dict[str, JSONValue], None] = None, session_id: Union[str, None] = None, session_type: Literal['person', 'group'] = 'person', simulate: bool = True, start: Union[str, None] = None, text: str = '', triggers: Union[builtins.list[JSONValue], None] = None, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.test: Returns the execution ID, replies and steps. A draft graph also requires resource.manage. Tests can invoke models and create execution records.\nParameters (Python -> wire): event -> event, graph -> graph, history -> history, include_secret -> include_secret, memory -> memory, payload -> payload, session_id -> session_id, session_type -> session_type, simulate -> simulate, start -> start, text -> text, triggers -> triggers, workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowTestArguments = {'event': event, 'graph': graph, 'history': history, 'include_secret': include_secret, 'memory': memory, 'payload': payload, 'session_id': session_id, 'session_type': session_type, 'simulate': simulate, 'start': start, 'text': text, 'triggers': triggers, 'workflow_uuid': workflow_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.test', **arguments))
+
+    async def update(self, *, workflow_data: dict[str, JSONValue], workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.update: Call workflow.get first; a supplied graph replaces the whole graph. Masked secrets sent back unchanged are kept. Adding workspace operations requires their permission.\nParameters (Python -> wire): workflow_data -> workflow_data, workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowUpdateArguments = {'workflow_data': workflow_data, 'workflow_uuid': workflow_uuid}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.update', **arguments))
 
 class WorkspaceDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):

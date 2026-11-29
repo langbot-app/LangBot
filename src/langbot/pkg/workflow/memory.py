@@ -112,6 +112,15 @@ class RunMemory:
                 rows = await self.manager.execute_async(self.query(scope))
                 self.values[scope] = {row.key: json.loads(row.value) for row in rows}
 
+    async def read(self, scope):
+        """Current values of one scope; other runs may have changed the stored ones."""
+        if scope != 'run' and not self.ids.get(scope):
+            raise ValueError(f'No {scope} memory for this trigger')
+        if scope != 'run' and not self.test:
+            rows = await self.manager.execute_async(self.query(scope))
+            self.values[scope] = {row.key: json.loads(row.value) for row in rows}
+        return self.values[scope]
+
     async def write(self, scope, items, expires_at=None):
         if scope == 'run':
             return apply_items(self.values[scope], items)
