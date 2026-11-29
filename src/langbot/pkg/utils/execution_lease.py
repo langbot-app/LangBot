@@ -132,20 +132,6 @@ async def _reconcile_workspace(
         (MonitoringMessage, ['pending'], MonitoringMessage.workspace_uuid, MonitoringMessage.id),
         (ScheduledTaskRun, ['running'], ScheduledTaskRun.workspace_uuid, ScheduledTaskRun.uuid),
     ):
-        # Avoid opening an extra tenant transaction for installations that have
-        # no scheduled-run ledger rows yet. This also keeps lease maintenance
-        # proportional to live work during the migration rollout.
-        if model is ScheduledTaskRun and persistence_mgr is None:
-            async with engine.connect() as connection:
-                has_rows = (
-                    await connection.execute(
-                        sa.select(ScheduledTaskRun.uuid)
-                        .where(ScheduledTaskRun.workspace_uuid == workspace_uuid, ScheduledTaskRun.status == 'running')
-                        .limit(1)
-                    )
-                ).first()
-            if has_rows is None:
-                continue
         conditions = [model.status.in_(statuses), scope == workspace_uuid]
         if model is AgentRun:
             conditions.extend([AgentRun.queue_name.is_(None), AgentRun.claimed_by_runtime_id.is_(None)])
@@ -225,6 +211,7 @@ async def _reconcile_workspace(
                         .where(*expired, model.uuid == run['uuid'])
                         .values(
                             status='interrupted',
+                            error_bucket='delivery_unknown',
                             status_reason='host_lease_expired',
                             finished_at=now,
                         )
@@ -244,7 +231,12 @@ async def _reconcile_workspace(
                         counter.updated_at = now
                     task = (
                         await uow.execute(
-                            sa.select(ScheduledTask).where(ScheduledTask.uuid == run['task_uuid']).with_for_update()
+                            sa.select(ScheduledTask)
+                            .where(
+                                ScheduledTask.workspace_uuid == workspace_uuid,
+                                ScheduledTask.uuid == run['task_uuid'],
+                            )
+                            .with_for_update()
                         )
                     ).scalar_one_or_none()
                     if task is not None:

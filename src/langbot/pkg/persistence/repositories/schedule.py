@@ -27,6 +27,7 @@ from ..tenant_uow import TenantUnitOfWork
 
 TERMINAL_RUN_STATUSES = frozenset({'completed', 'failed', 'skipped', 'misfired', 'cancelled', 'interrupted'})
 FAILURE_BUCKETS = frozenset({'temporary_unavailable', 'permanent_invalid', 'permission_denied', 'delivery_unknown'})
+_UNSET = object()
 
 
 def _now() -> datetime.datetime:
@@ -153,7 +154,12 @@ class SchedulerRepository:
     async def get_task(self, workspace_uuid: str, task_uuid: str) -> ScheduledTask | None:
         async with self._read_uow(workspace_uuid) as uow:
             return (
-                await uow.execute(sa.select(ScheduledTask).where(ScheduledTask.uuid == task_uuid))
+                await uow.execute(
+                    sa.select(ScheduledTask).where(
+                        ScheduledTask.workspace_uuid == workspace_uuid,
+                        ScheduledTask.uuid == task_uuid,
+                    )
+                )
             ).scalar_one_or_none()
 
     async def list_tasks(self, workspace_uuid: str, *, include_archived: bool = False) -> list[ScheduledTask]:
@@ -176,7 +182,11 @@ class SchedulerRepository:
         self._normalize_values(changes)
         async with self._write_uow(workspace_uuid) as uow:
             task = (
-                await uow.execute(sa.select(ScheduledTask).where(ScheduledTask.uuid == task_uuid).with_for_update())
+                await uow.execute(
+                    sa.select(ScheduledTask)
+                    .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid)
+                    .with_for_update()
+                )
             ).scalar_one_or_none()
             if task is None:
                 return None
@@ -192,24 +202,56 @@ class SchedulerRepository:
         return task
 
     async def pause_task(self, workspace_uuid: str, task_uuid: str) -> ScheduledTask | None:
-        return await self.update_task(workspace_uuid, task_uuid, manual_paused=True, status='paused')
+        return await self.update_task(
+            workspace_uuid, task_uuid, manual_paused=True, status='paused', next_run_at=None
+        )
 
-    async def resume_task(self, workspace_uuid: str, task_uuid: str) -> ScheduledTask | None:
-        return await self.update_task(workspace_uuid, task_uuid, manual_paused=False, status='active')
+    async def resume_task(
+        self, workspace_uuid: str, task_uuid: str, *, next_run_at: datetime.datetime | None = None
+    ) -> ScheduledTask | None:
+        return await self.update_task(
+            workspace_uuid,
+            task_uuid,
+            manual_paused=False,
+            status='active',
+            next_run_at=next_run_at,
+        )
 
     async def archive_task(
         self, workspace_uuid: str, task_uuid: str, *, reason: str = 'user_archived'
     ) -> ScheduledTask | None:
         return await self.update_task(
-            workspace_uuid, task_uuid, status='archived', archive_reason=reason, archived_at=_now()
+            workspace_uuid,
+            task_uuid,
+            status='archived',
+            enabled=False,
+            next_run_at=None,
+            archive_reason=reason,
+            archived_at=_now(),
         )
 
     async def delete_task(self, workspace_uuid: str, task_uuid: str) -> bool:
         async with self._write_uow(workspace_uuid) as uow:
+            task = (
+                await uow.execute(
+                    sa.select(ScheduledTask)
+                    .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if task is None:
+                return False
             await uow.execute(
-                sa.delete(ScheduledTaskDispatchIndex).where(ScheduledTaskDispatchIndex.task_uuid == task_uuid)
+                sa.delete(ScheduledTaskDispatchIndex).where(
+                    ScheduledTaskDispatchIndex.workspace_uuid == workspace_uuid,
+                    ScheduledTaskDispatchIndex.task_uuid == task_uuid,
+                )
             )
-            result = await uow.execute(sa.delete(ScheduledTask).where(ScheduledTask.uuid == task_uuid))
+            result = await uow.execute(
+                sa.delete(ScheduledTask).where(
+                    ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid
+                )
+            )
         return bool(result.rowcount)
 
     async def horizon_scan(self, horizon_utc: datetime.datetime, *, limit: int = 1000) -> list[dict[str, typing.Any]]:
@@ -262,6 +304,13 @@ class SchedulerRepository:
         return due + datetime.timedelta(minutes=1)
 
     @staticmethod
+    def _finish_task_if_exhausted(task: ScheduledTask, next_due: datetime.datetime | None) -> None:
+        task.next_run_at = next_due
+        if next_due is None:
+            task.status = 'completed'
+            task.enabled = False
+
+    @staticmethod
     def _summary(run: ScheduledTaskRun) -> dict[str, typing.Any]:
         return {
             'run_uuid': run.uuid,
@@ -301,7 +350,7 @@ class SchedulerRepository:
             finished_at=now,
         )
         uow.session.add(run)
-        task.next_run_at = next_due
+        self._finish_task_if_exhausted(task, next_due)
         task.schedule_version += 1
         task.updated_at = now
         task.last_run_at = due
@@ -322,6 +371,7 @@ class SchedulerRepository:
         max_concurrent_runs: int = 5,
         occurrence_key: str | None = None,
         now: datetime.datetime | None = None,
+        next_run_at: datetime.datetime | None | object = _UNSET,
     ) -> ScheduledTaskRun | None:
         due_utc = as_naive_utc(due_utc)
         now = as_naive_utc(now or _now())
@@ -348,13 +398,14 @@ class SchedulerRepository:
             existing_run = (
                 await uow.execute(
                     sa.select(ScheduledTaskRun).where(
+                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
                         ScheduledTaskRun.task_uuid == task_uuid,
                         ScheduledTaskRun.occurrence_key == occurrence_key,
                     )
                 )
             ).scalar_one_or_none()
             if existing_run is not None:
-                return existing_run
+                return None
             if task.circuit_state == 'open' and task.circuit_open_until and task.circuit_open_until > now:
                 return await self._insert_skipped(uow, task, due_utc, occurrence_key, 'circuit_open', now)
             if task.concurrency_policy == 'forbid':
@@ -362,7 +413,11 @@ class SchedulerRepository:
                     await uow.execute(
                         sa.select(sa.func.count())
                         .select_from(ScheduledTaskRun)
-                        .where(ScheduledTaskRun.task_uuid == task.uuid, ScheduledTaskRun.status == 'running')
+                        .where(
+                            ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                            ScheduledTaskRun.task_uuid == task.uuid,
+                            ScheduledTaskRun.status == 'running',
+                        )
                     )
                 ).scalar_one()
                 if active:
@@ -372,7 +427,13 @@ class SchedulerRepository:
                 return await self._insert_skipped(
                     uow, task, due_utc, occurrence_key, 'workspace_concurrency_limit', now
                 )
-            next_due = self._next_due(task, due_utc)
+            next_due = (
+                as_naive_utc(next_run_at)
+                if next_run_at is not _UNSET and next_run_at is not None
+                else None
+                if next_run_at is None
+                else self._next_due(task, due_utc)
+            )
             run = ScheduledTaskRun(
                 uuid=str(uuid.uuid4()),
                 workspace_uuid=workspace_uuid,
@@ -389,7 +450,7 @@ class SchedulerRepository:
             )
             counter.running_count += 1
             counter.updated_at = now
-            task.next_run_at = next_due
+            self._finish_task_if_exhausted(task, next_due)
             if task.remaining_runs is not None:
                 task.remaining_runs = max(task.remaining_runs - 1, 0)
             task.schedule_version += 1
@@ -432,6 +493,8 @@ class SchedulerRepository:
             if run is None:
                 return None
             was_running = run.status == 'running'
+            if not was_running:
+                return run
             run.status = status
             run.error_bucket = error_bucket
             run.status_reason = status_reason
@@ -444,20 +507,24 @@ class SchedulerRepository:
                 counter.running_count = max(counter.running_count - 1, 0)
                 counter.updated_at = finished_at
             task = (
-                await uow.execute(sa.select(ScheduledTask).where(ScheduledTask.uuid == run.task_uuid).with_for_update())
+                await uow.execute(
+                    sa.select(ScheduledTask)
+                    .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == run.task_uuid)
+                    .with_for_update()
+                )
             ).scalar_one_or_none()
             if task is not None:
                 task.last_run_status = status
                 task.last_run_at = run.scheduled_for
-                if error_bucket in FAILURE_BUCKETS:
+                if status == 'completed':
+                    task.consecutive_failures = 0
+                    task.circuit_state = 'closed'
+                    task.circuit_open_until = None
+                elif status in {'failed', 'interrupted'}:
                     task.consecutive_failures += 1
                     if task.consecutive_failures >= 5:
                         task.circuit_state = 'open'
                         task.circuit_open_until = finished_at + datetime.timedelta(minutes=5)
-                elif status not in {'skipped', 'misfired'}:
-                    task.consecutive_failures = 0
-                    task.circuit_state = 'closed'
-                    task.circuit_open_until = None
                 self._push_summary(task, self._summary(run))
                 task.updated_at = finished_at
                 await self._sync_dispatch(uow, task)
@@ -516,3 +583,20 @@ class SchedulerRepository:
                 return 0
             result = await uow.execute(sa.delete(ScheduledTaskRun).where(ScheduledTaskRun.uuid.in_(ids)))
             return int(result.rowcount or 0)
+
+    async def reconcile_workspace_counter(self, workspace_uuid: str) -> int:
+        async with self._write_uow(workspace_uuid) as uow:
+            counter = await self._counter(uow, workspace_uuid)
+            running_count = (
+                await uow.execute(
+                    sa.select(sa.func.count())
+                    .select_from(ScheduledTaskRun)
+                    .where(
+                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                        ScheduledTaskRun.status == 'running',
+                    )
+                )
+            ).scalar_one()
+            counter.running_count = int(running_count)
+            counter.updated_at = _now()
+            return counter.running_count

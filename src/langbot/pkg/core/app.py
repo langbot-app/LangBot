@@ -582,7 +582,9 @@ class Application:
                                         )
                                 if 'scheduled_runs' in due:
                                     try:
-                                        removed = await SchedulerRepository(self.persistence_mgr).cleanup_terminal_runs(
+                                        scheduler_repository = SchedulerRepository(self.persistence_mgr)
+                                        await scheduler_repository.reconcile_workspace_counter(context.workspace_uuid)
+                                        removed = await scheduler_repository.cleanup_terminal_runs(
                                             context.workspace_uuid,
                                             datetime.datetime.now(datetime.timezone.utc)
                                             - datetime.timedelta(days=retention_days),
