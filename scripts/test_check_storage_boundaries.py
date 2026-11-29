@@ -16,6 +16,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parent
 GATE = SCRIPTS_DIR / 'check_storage_boundaries.py'
 BASELINE_FILE = SCRIPTS_DIR / 'storage_boundaries_baseline.json'
+READINESS_FILE = SCRIPTS_DIR / 'storage_boundaries_readiness.json'
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 import check_storage_boundaries as gate  # noqa: E402
@@ -345,6 +346,283 @@ class StorageBoundaryRulesTests(unittest.TestCase):
         baseline = json.loads(BASELINE_FILE.read_text(encoding='utf-8'))
         ast_legacy = {path for path, rules in baseline.items() if 'STORAGE_DIALECT_IMPORT' in rules}
         self.assertEqual(ruff_legacy, ast_legacy)
+
+        readiness = gate.load_readiness(READINESS_FILE)
+        self.assertEqual(gate.validate_readiness(baseline, readiness), [])
+        expected_total = sum(count for rules in baseline.values() for count in rules.values())
+        summary = gate.summarize_readiness(readiness)
+        self.assertEqual(summary['total'], expected_total)
+        for file_path, rules in readiness.items():
+            for rule, entry in rules.items():
+                for test_path in entry['tests']:
+                    self.assertTrue((REPO_ROOT / test_path).is_file(), (file_path, rule, test_path))
+                for item in entry.get('items', []):
+                    for test_path in item['tests']:
+                        self.assertTrue((REPO_ROOT / test_path).is_file(), (item['id'], test_path))
+
+    def test_readiness_validation_enforces_alignment_enums_rollups_and_hard_invariants(self):
+        baseline = {
+            'src/langbot/pkg/box/a.py': {'DIALECT_NAME_BRANCH': 1},
+            'src/langbot/pkg/box/b.py': {'STORAGE_DIALECT_IMPORT': 2},
+        }
+        valid_readiness = {
+            'src/langbot/pkg/box/a.py': {
+                'DIALECT_NAME_BRANCH': {
+                    'id': 'S01',
+                    'count': 1,
+                    'coverage_tier': 'sufficient',
+                    'mutation_status': 'verified',
+                    'refactor_admitted': True,
+                    'tests': ['tests/unit_tests/test_a.py'],
+                    'notes': 'verified',
+                }
+            },
+            'src/langbot/pkg/box/b.py': {
+                'STORAGE_DIALECT_IMPORT': {
+                    'id': 'S02,S03',
+                    'count': 2,
+                    'coverage_tier': 'partial',
+                    'mutation_status': 'not_run',
+                    'refactor_admitted': False,
+                    'tests': ['tests/unit_tests/test_b.py'],
+                    'notes': 'two items',
+                    'items': [
+                        {
+                            'id': 'S02',
+                            'coverage_tier': 'partial',
+                            'mutation_status': 'not_run',
+                            'refactor_admitted': False,
+                            'tests': ['tests/unit_tests/test_b.py'],
+                            'notes': 'partial',
+                        },
+                        {
+                            'id': 'S03',
+                            'coverage_tier': 'sufficient',
+                            'mutation_status': 'verified',
+                            'refactor_admitted': True,
+                            'tests': ['tests/unit_tests/test_b.py'],
+                            'notes': 'verified',
+                        },
+                    ],
+                }
+            },
+        }
+        self.assertEqual(gate.validate_readiness(baseline, valid_readiness), [])
+
+        # Missing entry fails closed.
+        missing = {'src/langbot/pkg/box/a.py': valid_readiness['src/langbot/pkg/box/a.py']}
+        missing_errs = gate.validate_readiness(baseline, missing)
+        self.assertTrue(any('MISSING_READINESS_ENTRY' in err for err in missing_errs), missing_errs)
+
+        # Orphan entry fails closed.
+        orphan = json.loads(json.dumps(valid_readiness))
+        orphan['src/langbot/pkg/box/c.py'] = {
+            'DIALECT_SQL_FUNC': {
+                'id': 'S99',
+                'count': 1,
+                'coverage_tier': 'none',
+                'mutation_status': 'not_run',
+                'refactor_admitted': False,
+                'tests': [],
+                'notes': 'orphan',
+            }
+        }
+        orphan_errs = gate.validate_readiness(baseline, orphan)
+        self.assertTrue(any('ORPHAN_READINESS_ENTRY' in err for err in orphan_errs), orphan_errs)
+
+        # Invalid enum values fail closed.
+        bad_enum = json.loads(json.dumps(valid_readiness))
+        bad_enum['src/langbot/pkg/box/a.py']['DIALECT_NAME_BRANCH']['coverage_tier'] = 'full'
+        bad_enum['src/langbot/pkg/box/a.py']['DIALECT_NAME_BRANCH']['mutation_status'] = 'passed'
+        bad_enum['src/langbot/pkg/box/a.py']['DIALECT_NAME_BRANCH']['refactor_admitted'] = False
+        enum_errs = gate.validate_readiness(baseline, bad_enum)
+        self.assertTrue(any('coverage_tier' in err for err in enum_errs), enum_errs)
+        self.assertTrue(any('mutation_status' in err for err in enum_errs), enum_errs)
+
+        # Hard invariant: refactor_admitted=true requires sufficient + verified.
+        for tier, status in [
+            ('sufficient', 'not_run'),
+            ('sufficient', 'pending_gaps'),
+            ('partial', 'verified'),
+            ('none', 'verified'),
+        ]:
+            bad_admit = json.loads(json.dumps(valid_readiness))
+            entry = bad_admit['src/langbot/pkg/box/a.py']['DIALECT_NAME_BRANCH']
+            entry['coverage_tier'] = tier
+            entry['mutation_status'] = status
+            entry['refactor_admitted'] = True
+            errs = gate.validate_readiness(baseline, bad_admit)
+            self.assertTrue(any('INVALID_REFACTOR_ADMISSION' in err for err in errs), (tier, status, errs))
+
+        # Rollup mismatch (parent claims sufficient while child item is partial) fails closed.
+        bad_rollup = json.loads(json.dumps(valid_readiness))
+        bad_rollup['src/langbot/pkg/box/b.py']['STORAGE_DIALECT_IMPORT']['coverage_tier'] = 'sufficient'
+        rollup_errs = gate.validate_readiness(baseline, bad_rollup)
+        self.assertTrue(any('conservative rollup' in err for err in rollup_errs), rollup_errs)
+
+        # Duplicate item ID across entries fails closed.
+        dup_id = json.loads(json.dumps(valid_readiness))
+        dup_id['src/langbot/pkg/box/b.py']['STORAGE_DIALECT_IMPORT']['items'][0]['id'] = 'S01'
+        dup_id['src/langbot/pkg/box/b.py']['STORAGE_DIALECT_IMPORT']['id'] = 'S01,S03'
+        dup_errs = gate.validate_readiness(baseline, dup_id)
+        self.assertTrue(any('DUPLICATE_READINESS_ID' in err for err in dup_errs), dup_errs)
+
+    def test_refactor_admission_checks_single_and_multi_item_removals(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_baseline_path = root / 'base_baseline.json'
+            base_readiness_path = root / 'base_readiness.json'
+            target_baseline_path = root / 'target_baseline.json'
+            target_readiness_path = root / 'target_readiness.json'
+
+            base_baseline = {
+                'src/langbot/pkg/box/a.py': {'DIALECT_NAME_BRANCH': 1},
+                'src/langbot/pkg/box/b.py': {'STORAGE_DIALECT_IMPORT': 2},
+            }
+            base_readiness = {
+                'src/langbot/pkg/box/a.py': {
+                    'DIALECT_NAME_BRANCH': {
+                        'id': 'S01',
+                        'count': 1,
+                        'coverage_tier': 'partial',
+                        'mutation_status': 'not_run',
+                        'refactor_admitted': False,
+                        'tests': [],
+                        'notes': 'unadmitted',
+                    }
+                },
+                'src/langbot/pkg/box/b.py': {
+                    'STORAGE_DIALECT_IMPORT': {
+                        'id': 'S02,S03',
+                        'count': 2,
+                        'coverage_tier': 'partial',
+                        'mutation_status': 'not_run',
+                        'refactor_admitted': False,
+                        'tests': ['tests/unit_tests/test_b.py'],
+                        'notes': 'mixed',
+                        'items': [
+                            {
+                                'id': 'S02',
+                                'coverage_tier': 'partial',
+                                'mutation_status': 'not_run',
+                                'refactor_admitted': False,
+                                'tests': [],
+                                'notes': 'not admitted',
+                            },
+                            {
+                                'id': 'S03',
+                                'coverage_tier': 'sufficient',
+                                'mutation_status': 'verified',
+                                'refactor_admitted': True,
+                                'tests': ['tests/unit_tests/test_b.py'],
+                                'notes': 'admitted',
+                            },
+                        ],
+                    }
+                },
+            }
+            base_baseline_path.write_text(json.dumps(base_baseline), encoding='utf-8')
+            base_readiness_path.write_text(json.dumps(base_readiness), encoding='utf-8')
+
+            # Removing admitted item S03 (reducing b.py count 2 -> 1 while keeping S02) succeeds.
+            ok_baseline = {
+                'src/langbot/pkg/box/a.py': {'DIALECT_NAME_BRANCH': 1},
+                'src/langbot/pkg/box/b.py': {'STORAGE_DIALECT_IMPORT': 1},
+            }
+            ok_readiness = {
+                'src/langbot/pkg/box/a.py': base_readiness['src/langbot/pkg/box/a.py'],
+                'src/langbot/pkg/box/b.py': {
+                    'STORAGE_DIALECT_IMPORT': {
+                        'id': 'S02',
+                        'count': 1,
+                        'coverage_tier': 'partial',
+                        'mutation_status': 'not_run',
+                        'refactor_admitted': False,
+                        'tests': [],
+                        'notes': 'remaining item',
+                    }
+                },
+            }
+            target_baseline_path.write_text(json.dumps(ok_baseline), encoding='utf-8')
+            target_readiness_path.write_text(json.dumps(ok_readiness), encoding='utf-8')
+            ok = subprocess.run(
+                [
+                    sys.executable,
+                    str(GATE),
+                    '--baseline',
+                    str(target_baseline_path),
+                    '--readiness',
+                    str(target_readiness_path),
+                    '--check-refactor-admission',
+                    str(base_baseline_path),
+                    '--base-readiness',
+                    str(base_readiness_path),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ok.returncode, 0, (ok.stdout, ok.stderr))
+
+            # Removing unadmitted item S02 (keeping S03) must fail with UNADMITTED_REFACTOR.
+            bad_multi_readiness = {
+                'src/langbot/pkg/box/a.py': base_readiness['src/langbot/pkg/box/a.py'],
+                'src/langbot/pkg/box/b.py': {
+                    'STORAGE_DIALECT_IMPORT': {
+                        'id': 'S03',
+                        'count': 1,
+                        'coverage_tier': 'sufficient',
+                        'mutation_status': 'verified',
+                        'refactor_admitted': True,
+                        'tests': ['tests/unit_tests/test_b.py'],
+                        'notes': 'remaining admitted item',
+                    }
+                },
+            }
+            target_readiness_path.write_text(json.dumps(bad_multi_readiness), encoding='utf-8')
+            bad_multi = subprocess.run(
+                [
+                    sys.executable,
+                    str(GATE),
+                    '--baseline',
+                    str(target_baseline_path),
+                    '--readiness',
+                    str(target_readiness_path),
+                    '--check-refactor-admission',
+                    str(base_baseline_path),
+                    '--base-readiness',
+                    str(base_readiness_path),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bad_multi.returncode, 1, (bad_multi.stdout, bad_multi.stderr))
+            self.assertIn('UNADMITTED_REFACTOR', bad_multi.stdout)
+            self.assertIn('S02', bad_multi.stdout)
+
+            # Removing unadmitted single-item S01 completely must also fail.
+            bad_single_baseline = {'src/langbot/pkg/box/b.py': {'STORAGE_DIALECT_IMPORT': 2}}
+            bad_single_readiness = {'src/langbot/pkg/box/b.py': base_readiness['src/langbot/pkg/box/b.py']}
+            target_baseline_path.write_text(json.dumps(bad_single_baseline), encoding='utf-8')
+            target_readiness_path.write_text(json.dumps(bad_single_readiness), encoding='utf-8')
+            bad_single = subprocess.run(
+                [
+                    sys.executable,
+                    str(GATE),
+                    '--baseline',
+                    str(target_baseline_path),
+                    '--readiness',
+                    str(target_readiness_path),
+                    '--check-refactor-admission',
+                    str(base_baseline_path),
+                    '--base-readiness',
+                    str(base_readiness_path),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bad_single.returncode, 1, (bad_single.stdout, bad_single.stderr))
+            self.assertIn('UNADMITTED_REFACTOR', bad_single.stdout)
+            self.assertIn('S01', bad_single.stdout)
 
 
 if __name__ == '__main__':
