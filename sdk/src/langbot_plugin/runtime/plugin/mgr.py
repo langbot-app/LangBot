@@ -910,7 +910,7 @@ class PluginManager:
         delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
         consecutive_failures = 0
         while (
-            not self._shutting_down
+            not self._is_closing()
             and plugin_path in self._desired_plugin_paths
             and os.path.isdir(plugin_path)
         ):
@@ -923,7 +923,7 @@ class PluginManager:
                 logger.exception("Plugin process failed: %s", plugin_path)
 
             if (
-                self._shutting_down
+                self._is_closing()
                 or plugin_path not in self._desired_plugin_paths
                 or not os.path.isdir(plugin_path)
             ):
@@ -1075,6 +1075,9 @@ class PluginManager:
                 self._active_worker_controllers.add(ctrl)
 
                 async def new_plugin_connection_callback(connection: Connection):
+                    if self._is_closing():
+                        await connection.close()
+                        return
                     handler = runtime_plugin_handler_cls.PluginConnectionHandler(
                         connection,
                         self.context,
@@ -1525,12 +1528,15 @@ class PluginManager:
         delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
         consecutive_failures = 0
         while (
-            not self._shutting_down
+            not self._is_closing()
             and self._shared_workers.get(digest) is worker
             and worker.slots
         ):
             permit: RestartPermit | None = None
             permit = await self.restart_coordinator.acquire(f"shared:{digest}")
+            if self._is_closing():
+                await permit.abandon()
+                return
             started_at = asyncio.get_running_loop().time()
             try:
                 for runtime in worker.slots.values():
@@ -1548,7 +1554,7 @@ class PluginManager:
                 self._record_shared_worker_failure(worker, exc)
                 logger.exception("Shared plugin worker failed: %s", digest)
             if (
-                self._shutting_down
+                self._is_closing()
                 or self._shared_workers.get(digest) is not worker
                 or not worker.slots
             ):
@@ -1556,6 +1562,8 @@ class PluginManager:
                     await permit.abandon()
                 return
             await permit.record_failure()
+            if self._is_closing():
+                return
             uptime = asyncio.get_running_loop().time() - started_at
             if uptime >= _PLUGIN_STABLE_WINDOW_SEC:
                 delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
@@ -2010,12 +2018,8 @@ class PluginManager:
                     await permit.abandon()
                 return
 
-            if self._is_closing():
-                await permit.abandon()
-                return
             await permit.record_failure()
             if self._is_closing():
-                await permit.abandon()
                 return
             uptime = asyncio.get_running_loop().time() - started_at
             if uptime >= _PLUGIN_STABLE_WINDOW_SEC:
@@ -2174,7 +2178,8 @@ class PluginManager:
 
             async def new_plugin_connection_callback(connection: Connection):
                 if (
-                    worker.draining
+                    self._is_closing()
+                    or worker.draining
                     or worker.registration_generation != launch_generation
                     or not worker.slots
                     or self._shared_workers.get(worker.artifact.digest) is not worker
@@ -2271,7 +2276,10 @@ class PluginManager:
             self._active_worker_controllers.add(controller)
 
             async def new_plugin_connection_callback(connection: Connection):
-                if not self.context.is_current_installation_binding(binding):
+                if (
+                    self._is_closing()
+                    or not self.context.is_current_installation_binding(binding)
+                ):
                     await connection.close()
                     return
                 plugin_handler = runtime_plugin_handler_cls.PluginConnectionHandler(
