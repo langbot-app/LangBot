@@ -1621,6 +1621,14 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='read',
         exposure='all',
     ),
+    'system.info': OperationDoc(
+        domain='system',
+        label={'zh_Hans': '系统信息', 'en_US': 'System Information'},
+        summary='Get LangBot system identity and version information.',
+        description='Read the instance version, edition and instance identifier for the authenticated Workspace.',
+        risk='read',
+        exposure='all',
+    ),
     'task.get': OperationDoc(
         domain='task',
         label={'zh_Hans': '查询任务', 'en_US': 'Get Task'},
