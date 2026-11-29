@@ -15,11 +15,13 @@ import json
 import time
 import datetime
 import hashlib
+import mimetypes
 from Crypto.Cipher import AES
 import tempfile
 import os
 import threading
 
+from langbot.pkg.platform import lark_resource
 from langbot.pkg.utils import httpclient
 import lark_oapi.ws.exception
 import quart
@@ -731,6 +733,14 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     'duration': message_content.get('duration', 0),
                 }
             ]
+        elif message.message_type == 'media':
+            message_content['content'] = [
+                {
+                    'tag': 'media',
+                    'file_key': message_content.get('file_key', ''),
+                    'file_name': message_content.get('file_name', ''),
+                }
+            ]
 
         for ele in message_content['content']:
             if ele['tag'] in {'text', 'code_block'}:
@@ -809,38 +819,30 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
             elif ele['tag'] == 'file':
                 file_key = ele['file_key']
                 file_name = ele['file_name']
-
-                request: GetMessageResourceRequest = (
-                    GetMessageResourceRequest.builder()
-                    .message_id(message.message_id)
-                    .file_key(file_key)
-                    .type('file')
-                    .build()
-                )
-
-                response: GetMessageResourceResponse = await api_client.im.v1.message_resource.aget(request)
-
-                if not response.success():
-                    raise Exception(
-                        f'client.im.v1.message_resource.get failed, code: {response.code}, msg: {response.msg}, log_id: {response.get_log_id()}, resp: \n{json.dumps(json.loads(response.raw.content), indent=4, ensure_ascii=False)}'
+                file_bytes = await lark_resource.read_inline_file(api_client, message.message_id, file_key)
+                if file_bytes is None:
+                    lb_msg_list.append(
+                        lark_resource.deferred_file(message.message_id, file_key, file_name, default_name='file')
                     )
-
-                file_bytes = await asyncio.to_thread(
-                    _read_lark_response_file_limited,
-                    response,
-                )
+                    continue
                 file_base64 = (await asyncio.to_thread(base64.b64encode, file_bytes)).decode()
-
-                file_format = response.raw.headers['content-type']
-
-                file_size = len(file_bytes)
+                file_format = mimetypes.guess_type(file_name)[0] or 'application/octet-stream'
 
                 lb_msg_list.append(
                     platform_message.File(
                         id=file_key,
                         name=file_name,
-                        size=file_size,
+                        size=len(file_bytes),
                         base64=f'data:{file_format};base64,{file_base64}',
+                    )
+                )
+            elif ele['tag'] == 'media':
+                lb_msg_list.append(
+                    lark_resource.deferred_file(
+                        message.message_id,
+                        ele.get('file_key') or '',
+                        ele.get('file_name') or '',
+                        default_name='video.mp4',
                     )
                 )
 
@@ -1005,6 +1007,7 @@ class LarkEventConverter(abstract_platform_adapter.AbstractEventConverter):
                     elif isinstance(comp, platform_message.Plain):
                         # Add text with context prefix
                         message_chain.append(platform_message.Plain(text=f'[引用消息] {comp.text}'))
+        lark_resource.bind_tenant(message_chain, getattr(getattr(event, 'header', None), 'tenant_key', None))
 
         if event.event.message.chat_type == 'p2p':
             return platform_events.FriendMessage(
@@ -1490,6 +1493,17 @@ class LarkAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         if tenant_access_token is None or int(time.time()) >= tenant_access_token['expire_at']:
             self.request_tenant_access_token(tenant_key)
         return self.tenant_access_tokens.get(tenant_key)['token'] if self.tenant_access_tokens.get(tenant_key) else None
+
+    async def open_file_stream(self, file_id: str) -> typing.AsyncGenerator[bytes, None]:
+        """Stream an inbound file that was deferred when its message arrived."""
+        resource = lark_resource.LarkResource.decode(file_id)
+        if resource is None:
+            raise lark_resource.LarkResourceError('unknown file')
+        token = None
+        if self.config.get('app_type', 'self') == 'isv':
+            token = await asyncio.to_thread(self.get_tenant_access_token, resource.tenant_key)
+        async for chunk in lark_resource.stream_resource(self.api_client, resource, tenant_token=token):
+            yield chunk
 
     def get_launcher_id(self, event: platform_events.MessageEvent) -> str | None:
         """

@@ -125,3 +125,7 @@ turns. Concurrent writes to the same resumed session are serialized by a
 POSIX file lock in its shared sessions directory. Different accounts/session IDs
 remain independent. This is continuity within an installation, not a claim that
 Agent configurations sharing an external account are separate security tenants.
+
+## Attachments
+
+With `location=local`, attachments of the current and quoted message are written to `<workspace>/.langbot-attachments/` and Codex receives their paths. Files can be up to 100 MiB on a LangBot version with chunked attachment reads, and up to 10 MiB on older versions. They are kept for at most 7 days; above 2 GiB, older files are removed first. `remote-ssh` and `daemon` do not transfer files.

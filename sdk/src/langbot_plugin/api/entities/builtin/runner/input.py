@@ -78,6 +78,26 @@ class InputAttachmentData(pydantic.BaseModel):
         return len(self.data)
 
 
+class InputAttachmentChunk(pydantic.BaseModel):
+    """One part of an input attachment, read by ref and offset from the Host."""
+
+    ref: str
+    name: str | None = None
+    mime_type: str | None = None
+
+    size: int
+    """Total attachment size in bytes."""
+
+    offset: int
+    """Position of ``data`` in the attachment."""
+
+    data: bytes
+
+    @property
+    def is_last(self) -> bool:
+        return self.offset + len(self.data) >= self.size
+
+
 class AgentInput(pydantic.BaseModel):
     """Input for an agent run.
 

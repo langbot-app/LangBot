@@ -36,6 +36,7 @@ from pkg.daemon_relay import (
     agent_runtime_daemon_config_from_plugin_config,
     get_agent_runtime_daemon_hub,
 )
+from pkg.input_files import deliver_attachments
 from pkg.runtime_support import local_workspace, serialize_codex_session, terminate_process_group
 from pkg.steering import resume_checkpoint, run_with_steering
 
@@ -794,6 +795,8 @@ class NativeCodexRunner(Runner):
         try:
             config = self._validate_config(ctx)
             prompt = _input_text(ctx)
+            attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
+            prompt = "\n\n".join(part for part in (prompt, attachments) if part)
             if not prompt:
                 raise NativeCliError("input text is required", code="codex.empty_input")
 

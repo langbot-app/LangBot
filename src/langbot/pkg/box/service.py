@@ -1178,7 +1178,7 @@ class BoxService:
         return cleaned or fallback
 
     @staticmethod
-    async def _component_to_bytes(component) -> tuple[bytes, str] | None:
+    async def _component_to_bytes(component, adapter=None) -> tuple[bytes, str] | None:
         """Best-effort extraction of (bytes, mime) from a platform component.
 
         Handles base64, http(s) url and local path sources. Returns None when
@@ -1186,7 +1186,7 @@ class BoxService:
         """
         from ..agent.runner.input_media import read_component_bytes
 
-        return await read_component_bytes(component, max_bytes=BoxService._ATTACHMENT_MAX_BYTES)
+        return await read_component_bytes(component, max_bytes=BoxService._ATTACHMENT_MAX_BYTES, adapter=adapter)
 
     async def _write_files_into_sandbox(
         self,
@@ -1580,7 +1580,7 @@ class BoxService:
             if resolved is not None:
                 data = resolved[1]
             else:
-                payload = await self._component_to_bytes(component)
+                payload = await self._component_to_bytes(component, getattr(query, 'adapter', None))
                 if payload is None:
                     continue
                 data, _mime = payload

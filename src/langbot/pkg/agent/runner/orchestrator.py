@@ -28,6 +28,7 @@ from ...pipeline.pool import get_query_execution_context
 from .binding_resolver import AgentBindingResolver
 from .context_builder import RunnerContextBuilder, RunnerContextPayload
 from .descriptor import RunnerDescriptor
+from . import input_spool
 from .errors import RunnerExecutionError
 from .config_schema import extract_prompt_config, project_automatic_knowledge_bases
 from .execution_context import (
@@ -904,6 +905,7 @@ class AgentRunOrchestrator:
                 )
                 cleanup_cancellation = cleanup_cancellation or expiry_cancellation
                 object.__delattr__(execution_query, '_box_binding')
+            input_spool.release(execution_query)
             if artifact_input_ids:
 
                 async def release_input_files():
@@ -1070,6 +1072,11 @@ class AgentRunOrchestrator:
             thread_id=event.thread_id,
         )
         if target_run_id is None:
+            return False
+        if event.input and event.input.attachments and target_run_id not in self.interaction_manager.waiting_run_ids():
+            # Refs address one run's own input, so an absorbed message would lose
+            # its files. Let it start its own run once the active one finishes;
+            # only a run blocked on the user's answer still takes it.
             return False
 
         execution_event = event
