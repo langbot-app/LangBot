@@ -1,0 +1,97 @@
+"""MCP registration stays derived from ApplicationAPI operation contracts."""
+
+from __future__ import annotations
+
+import base64
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+import pytest
+
+from langbot.pkg.api.application import ApplicationAPI
+from langbot.pkg.api.mcp import server as mcp_server
+from langbot.pkg.api.mcp.declarative import MCP_EXPOSURES
+from langbot.pkg.api.mcp.server import LangBotMCPServer
+
+
+def _app() -> SimpleNamespace:
+    return SimpleNamespace(
+        persistence_mgr=SimpleNamespace(tenant_scope=lambda _: nullcontext()),
+        instance_config=SimpleNamespace(data={'system': {'edition': 'community', 'instance_id': 'test'}}),
+        ver_mgr=SimpleNamespace(get_current_version=lambda: 'test'),
+    )
+
+
+@pytest.mark.asyncio
+async def test_exposure_allowlist_reuses_operation_input_schema(monkeypatch):
+    app = _app()
+    server = LangBotMCPServer(app)
+    monkeypatch.setattr(mcp_server.usage, 'inc', lambda *args, **kwargs: None)
+    monkeypatch.setattr(mcp_server, 'get_request_context', lambda: SimpleNamespace(workspace_uuid='workspace'))
+    calls = []
+
+    async def execute(operation_id, payload):
+        calls.append((operation_id, payload))
+        return [{'uuid': 'bot-1'}]
+
+    monkeypatch.setattr(server, 'execute_operation', execute)
+    tool = next(item for item in await server.mcp.list_tools() if item.name == 'list_bots')
+    expected = app.application_api.operation('bot.list').input_type.model_json_schema()
+    assert 'include_secret' not in tool.inputSchema['properties']
+    assert tool.inputSchema['properties'] == {
+        name: value for name, value in expected['properties'].items() if name != 'include_secret'
+    }
+    assert await server.mcp.call_tool('list_bots', {})
+    assert calls == [('bot.list', {})]
+
+
+@pytest.mark.asyncio
+async def test_hidden_fields_are_rejected_before_direct_invocation(monkeypatch):
+    app = _app()
+    server = LangBotMCPServer(app)
+    monkeypatch.setattr(mcp_server.usage, 'inc', lambda *args, **kwargs: None)
+    monkeypatch.setattr(mcp_server, 'get_request_context', lambda: SimpleNamespace(workspace_uuid='workspace'))
+
+    async def unexpected_execute(*args, **kwargs):
+        raise AssertionError('hidden fields must be rejected before execution')
+
+    monkeypatch.setattr(server, 'execute_operation', unexpected_execute)
+    with pytest.raises(Exception, match='hidden operation fields'):
+        await server.mcp._tool_manager._tools['list_bots'].fn(include_secret=True)
+
+
+def test_every_declared_exposure_is_registered_in_the_application_catalog():
+    app = _app()
+    api = ApplicationAPI(app)
+    assert len({item.tool_name for item in MCP_EXPOSURES}) == len(MCP_EXPOSURES)
+    assert all(item.operation_id in api._operations for item in MCP_EXPOSURES)
+
+
+@pytest.mark.asyncio
+async def test_create_artifact_is_the_only_base64_adapter(monkeypatch):
+    app = _app()
+    server = LangBotMCPServer(app)
+    monkeypatch.setattr(mcp_server.usage, 'inc', lambda *args, **kwargs: None)
+    monkeypatch.setattr(mcp_server, 'get_request_context', lambda: SimpleNamespace(workspace_uuid='workspace'))
+    calls = []
+
+    async def execute(operation_id, payload):
+        calls.append((operation_id, payload))
+        return {'id': 'artifact-1'}
+
+    monkeypatch.setattr(server, 'execute_operation', execute)
+    await server.mcp.call_tool(
+        'create_artifact',
+        {'filename': 'hello.txt', 'content_base64': base64.b64encode(b'hello').decode()},
+    )
+    assert calls == [
+        (
+            'artifact.create',
+            {
+                'filename': 'hello.txt',
+                'mime_type': 'application/octet-stream',
+                'ttl_seconds': 86400,
+                'content': b'hello',
+            },
+        )
+    ]
