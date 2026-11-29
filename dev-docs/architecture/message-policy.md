@@ -10,7 +10,7 @@ The settings around the AI (trigger, safety, general output) and plugin enableme
 - Each `event_bindings[]` item may carry `policy`, a partial override merged over the bot policy (`resolve_policy`). Only `message.received` uses it.
 - Saving a bot: an omitted route `policy` (or `policy.plugins`) keeps the stored value; explicit `null` removes it (`retain_plugin_selection`). Old WebUI/clients therefore cannot wipe migrated overrides.
 - Added switches with no old equivalent: `trigger.group-respond-rules.enabled`, `safety.rate-limit.enabled`. `neutral_policy()` (admit everything, change nothing) depends on them.
-- Chat configs keep the AI-specific output (`remove-think`, `track-function-calls`, tool-call / runner hints, the Cloud `daily-message-quota-exceeded` hint) and lose the moved keys. Old clients posting `trigger` / `safety` / moved `output` keys to the pipeline API are accepted; the keys are dropped (`split_legacy_config`). One conversion function serves the migration, legacy import and the pipeline API.
+- Chat configs keep the AI-specific output (`remove-think`, activity visualization switches and hints, legacy `track-function-calls`, tool-call / runner hints, the Cloud `daily-message-quota-exceeded` hint) and lose the moved keys. Old clients posting `trigger` / `safety` / moved `output` keys to the pipeline API are accepted; the keys are dropped (`split_legacy_config`). One conversion function serves the migration, legacy import and the pipeline API.
 
 ## Runtime
 
