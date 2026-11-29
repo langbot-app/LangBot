@@ -3,10 +3,9 @@
 import json
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ..entity.persistence.workflow import WorkflowMemory
+from ..persistence.dialect import upsert_insert
 from ..storage.media import MediaCache
 
 
@@ -77,14 +76,15 @@ class RunMemory:
         if self.test:
             return apply_items(self.values[scope], items)
         roots = sorted({item['key'].split('.')[0] for item in items})
-        insert = pg_insert if self.manager.get_db_engine().dialect.name == 'postgresql' else sqlite_insert
         identity = dict(
             workspace_uuid=self.workspace, workflow_uuid=self.workflow, scope=scope, scope_id=self.ids[scope]
         )
         async with self.manager.tenant_write_uow(self.workspace, operation='workflow.remember') as transaction:
             for root in roots:
                 await transaction.execute(
-                    insert(WorkflowMemory).values(**identity, key=root, value='{}').on_conflict_do_nothing()
+                    upsert_insert(self.manager, WorkflowMemory)
+                    .values(**identity, key=root, value='{}')
+                    .on_conflict_do_nothing()
                 )
             rows = await transaction.execute(
                 self.query(scope).where(WorkflowMemory.key.in_(roots)).order_by(WorkflowMemory.key).with_for_update()

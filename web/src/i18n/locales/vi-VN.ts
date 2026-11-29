@@ -4983,7 +4983,7 @@ const viVN = {
       handoff: 'Chuyển giao',
     },
     stepDesc: {
-      start: 'Khi nào workflow này chạy',
+      start: 'Khi nào luồng này chạy',
       llm: 'Sinh văn bản từ prompt; đọc được ảnh',
       classify: 'Rẽ nhánh theo ý định người dùng',
       extract: 'Lấy các trường như mã đơn hàng',
@@ -5505,7 +5505,8 @@ const viVN = {
         aliases: 'Bí danh',
         aliasesPlaceholder: 'Cách nhau bằng dấu cách',
         args: 'Tham số',
-        argsHint: 'Tách bằng dấu cách; cái cuối nhận phần còn lại',
+        argsHint:
+          'Tách bằng dấu cách; mục cuối lấy phần còn lại. Mỗi mục là một đầu ra của điểm bắt đầu này.',
         argPlaceholder: 'Tên, ví dụ thanh_pho',
         required: 'Bắt buộc',
         addArg: 'Thêm tham số',
@@ -5541,7 +5542,7 @@ const viVN = {
       webhook: {
         botHint: 'Gửi tin qua bot này',
         url: 'URL',
-        urlHint: 'POST JSON; đọc ở Bắt đầu › Nội dung yêu cầu',
+        urlHint: 'POST JSON; là đầu ra "Nội dung yêu cầu" của điểm bắt đầu này',
         saveFirst: 'Chọn bot và lưu để có URL',
         copied: 'Đã sao chép',
       },

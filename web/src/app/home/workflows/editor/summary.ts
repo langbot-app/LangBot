@@ -78,10 +78,11 @@ export function useFieldLabel() {
     (step: WorkflowStep, path: string) => {
       const [head, index, , rule] = path.split('.');
       if (head === 'cases') {
-        const cases = (step.config.cases as { rules?: unknown[] }[]) ?? [];
-        const name = t('workflows.branches.unnamed', {
-          index: Number(index) + 1,
-        });
+        const cases =
+          (step.config.cases as { label?: string; rules?: unknown[] }[]) ?? [];
+        const name =
+          cases[Number(index)]?.label ||
+          t('workflows.branches.unnamed', { index: Number(index) + 1 });
         return (cases[Number(index)]?.rules?.length ?? 0) > 1
           ? `${name}-${Number(rule) + 1}`
           : name;
@@ -130,7 +131,9 @@ export function stepSummary(
     Array.isArray(config[key]) ? (config[key] as unknown[]).length : 0;
   switch (step.type) {
     case 'start':
-      return t(`workflows.triggers.kinds.${triggerOf(step).type ?? 'message'}`);
+      return triggerOf(step).type === 'message'
+        ? t('workflows.steps.start')
+        : `${t('workflows.steps.start')} · ${t(`workflows.triggers.kinds.${triggerOf(step).type}`)}`;
     case 'llm':
       return model();
     case 'classify':

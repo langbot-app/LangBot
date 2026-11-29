@@ -242,6 +242,8 @@ export function dataLinks(graph: WorkflowGraph): DataLink[] {
 }
 
 const PREVIEW = 3;
+/** Steps whose only output says they ran; shown once something uses it. */
+const QUIET = new Set(['reply', 'send', 'handoff']);
 
 /** Outputs shown on a card: the used ones plus the first few, or all of them. */
 export function visibleOutputs(
@@ -256,12 +258,15 @@ export function visibleOutputs(
     .map((link) => link.key);
   const keys = [
     ...all.filter(
-      (key, index) => expanded || used.includes(key) || index < PREVIEW,
+      (key, index) =>
+        used.includes(key) ||
+        (!QUIET.has(step.type) && (expanded || index < PREVIEW)),
     ),
     ...used.filter(
       (key, index) => !all.includes(key) && used.indexOf(key) === index,
     ),
   ];
+  if (QUIET.has(step.type)) return { keys, hidden: 0 };
   return {
     keys,
     hidden: all.length - all.filter((k) => keys.includes(k)).length,

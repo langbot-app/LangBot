@@ -5616,7 +5616,8 @@ const esES = {
         aliases: 'Alias',
         aliasesPlaceholder: 'Separados por espacios',
         args: 'Argumentos',
-        argsHint: 'Separados por espacios; el último toma el resto',
+        argsHint:
+          'Separados por espacios; el último toma el resto. Cada uno es una salida de este inicio.',
         argPlaceholder: 'Nombre, p. ej. ciudad',
         required: 'Obligatorio',
         addArg: 'Añadir argumento',
@@ -5652,7 +5653,7 @@ const esES = {
       webhook: {
         botHint: 'Los envíos salen por este bot',
         url: 'URL',
-        urlHint: 'Envía un JSON; léelo en Inicio › Cuerpo',
+        urlHint: 'Envía un JSON; es la salida "Cuerpo" de este inicio',
         saveFirst: 'Elige un bot y guarda para obtener la URL',
         copied: 'Copiado',
       },

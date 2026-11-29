@@ -94,15 +94,3 @@ test('monitoring names workflow-handled messages instead of "unhandled"', () => 
   );
   assert.match(source, /data-testid="execution-kind-workflow"/);
 });
-
-test('workflow tree helpers keep the graph a tree', async () => {
-  const source = fs.readFileSync(
-    new URL('../../src/app/home/workflows/lib/tree.ts', import.meta.url),
-    'utf8',
-  );
-  // A step inserted into an occupied slot adopts the existing step.
-  assert.match(source, /edges\.push\(\{\s*from: id,\s*to: existing/);
-  // Removing a branching step removes its branches, a linear step is spliced.
-  assert.match(source, /export function removalImpact/);
-  assert.match(source, /export function pruneBranches/);
-});

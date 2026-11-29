@@ -22,7 +22,7 @@ type Kind = WorkflowTrigger['type'];
 export default function StartBar({
   onFocus,
 }: {
-  onFocus: (id: string) => void;
+  onFocus: (ids: string | string[]) => void;
 }) {
   const { t } = useTranslation();
   const { graph, setGraph, selected, issues, readOnly, timezone, setTimezone } =
@@ -33,7 +33,7 @@ export default function StartBar({
   const add = (triggers: WorkflowTrigger[]) => {
     const result = addStarts(graph, triggers);
     setGraph(() => result.graph);
-    if (result.ids.length) onFocus(result.ids[0]);
+    if (result.ids.length) onFocus(result.ids);
   };
   const pick = (kind: Kind) => {
     if (kind === 'event') {

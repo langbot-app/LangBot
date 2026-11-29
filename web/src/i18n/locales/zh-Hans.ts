@@ -4726,7 +4726,7 @@ const zhHans = {
       handoff: '交给处理器',
     },
     stepDesc: {
-      start: '这个工作流什么时候运行',
+      start: '这条流程什么时候运行',
       llm: '按提示词生成文字，可以看图',
       classify: '按用户意图走不同分支',
       extract: '从消息里取出订单号等字段',
@@ -5247,7 +5247,7 @@ const zhHans = {
         aliasesPlaceholder: '用空格分隔',
         args: '参数',
         argsHint:
-          '按空格切分，最后一个取剩余全部；后续步骤里用「开始 › 命令参数」插入',
+          '按空格切分，最后一个取剩余全部；每个参数都是这个起点的一个输出',
         argPlaceholder: '名称，如「城市」',
         required: '必填',
         addArg: '添加参数',
@@ -5283,7 +5283,7 @@ const zhHans = {
       webhook: {
         botHint: '「发到其他会话」等通过这个机器人发送',
         url: '地址',
-        urlHint: 'POST 一个 JSON 对象，在「开始 › 请求内容」里读取',
+        urlHint: 'POST 一个 JSON 对象，它就是这个起点的「请求内容」输出',
         saveFirst: '选好机器人并保存后生成地址',
         copied: '已复制',
       },

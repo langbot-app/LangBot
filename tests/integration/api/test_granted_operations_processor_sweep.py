@@ -45,6 +45,7 @@ def sweep_app(monkeypatch):
             record=AsyncMock(),
         ),
         pipeline_service=Mock(),
+        workflow_service=Mock(),
         llm_model_service=Mock(),
         embedding_models_service=Mock(),
         rerank_models_service=Mock(),
@@ -64,6 +65,8 @@ def sweep_app(monkeypatch):
     )
 
     # Pipeline service
+    ap.workflow_service.get_workflows = AsyncMock(return_value=[])
+    ap.workflow_service.workflow_response = AsyncMock(return_value={'workflow': {'uuid': 'wf-1'}, 'issues': []})
     ap.pipeline_service.get_pipelines = AsyncMock(return_value=[])
     ap.pipeline_service.get_pipeline = AsyncMock(
         return_value={'uuid': 'p-1', 'name': 'Pipeline 1', 'extensions_preferences': {}}
@@ -270,6 +273,7 @@ MIN_READ_PARAMS = {
     'skill.github.preview': {'data': {}},
     'task.get': {'task_id': 1},
     'tool.get': {'tool_name': 'test_tool'},
+    'workflow.get': {'workflow_uuid': 'wf-1'},
 }
 
 
@@ -284,7 +288,7 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
         and not spec.side_effect
         and (spec.principals is None or PrincipalType.PROCESSOR in spec.principals)
     ]
-    assert len(read_op_ids) == 89
+    assert len(read_op_ids) == 91
 
     proc_ctx = await build_processor_request_context(
         sweep_app,

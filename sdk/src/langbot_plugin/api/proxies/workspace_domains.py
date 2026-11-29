@@ -408,6 +408,7 @@ PluginGithubReleasesArguments = TypedDict('PluginGithubReleasesArguments', {
 })
 
 PluginInstallMarketplaceArguments = TypedDict('PluginInstallMarketplaceArguments', {
+    'allow_incompatible': NotRequired[bool],
     'auto_confirm_permissions': NotRequired[bool],
     'plugin_author': str,
     'plugin_name': str,
@@ -815,6 +816,17 @@ ToolGetArguments = TypedDict('ToolGetArguments', {
 
 ToolListArguments = TypedDict('ToolListArguments', {
     'pipeline_uuid': NotRequired[Union[str, None]],
+})
+
+WorkflowGetArguments = TypedDict('WorkflowGetArguments', {
+    'workflow_uuid': str,
+})
+
+WorkflowTestArguments = TypedDict('WorkflowTestArguments', {
+    'graph': NotRequired[Union[dict[str, JSONValue], None]],
+    'session_type': NotRequired[Literal['person', 'group']],
+    'text': str,
+    'workflow_uuid': str,
 })
 
 class ModelLlmDefaultDomain:
@@ -1280,9 +1292,9 @@ class PluginInstallDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
 
-    async def marketplace(self, *, auto_confirm_permissions: bool = False, plugin_author: str, plugin_name: str, plugin_version: Union[str, None] = None) -> OperationResult[PluginInstallMarketplaceOutput]:
-        'plugin.install.marketplace: Download and install a plugin package from the LangBot Plugin Marketplace. Prerequisites: Call plugin.marketplace.search to find plugin_author and plugin_name. Returns task_id; poll task.get for progress. A new installation stays disabled until a member confirms its permissions. auto_confirm_permissions defaults to false; when true, only an account or support administrator with every declared permission can confirm and activate it. API keys, plugins and Agents cannot grant permissions, and plugins and Agents cannot replace an installed plugin. Side effect: Installs executable code.\nParameters (Python -> wire): auto_confirm_permissions -> auto_confirm_permissions, plugin_author -> plugin_author, plugin_name -> plugin_name, plugin_version -> plugin_version.'
-        arguments: PluginInstallMarketplaceArguments = {'auto_confirm_permissions': auto_confirm_permissions, 'plugin_author': plugin_author, 'plugin_name': plugin_name, 'plugin_version': plugin_version}
+    async def marketplace(self, *, allow_incompatible: bool = False, auto_confirm_permissions: bool = False, plugin_author: str, plugin_name: str, plugin_version: Union[str, None] = None) -> OperationResult[PluginInstallMarketplaceOutput]:
+        'plugin.install.marketplace: Use allow_incompatible only when explicitly requested by the user. Download and install a plugin package from the LangBot Plugin Marketplace. Prerequisites: Call plugin.marketplace.search to find plugin_author and plugin_name. Returns task_id; poll task.get for progress. A new installation stays disabled until a member confirms its permissions. auto_confirm_permissions defaults to false; when true, only an account or support administrator with every declared permission can confirm and activate it. API keys, plugins and Agents cannot grant permissions, and plugins and Agents cannot replace an installed plugin. Side effect: Installs executable code.\nParameters (Python -> wire): allow_incompatible -> allow_incompatible, auto_confirm_permissions -> auto_confirm_permissions, plugin_author -> plugin_author, plugin_name -> plugin_name, plugin_version -> plugin_version.'
+        arguments: PluginInstallMarketplaceArguments = {'allow_incompatible': allow_incompatible, 'auto_confirm_permissions': auto_confirm_permissions, 'plugin_author': plugin_author, 'plugin_name': plugin_name, 'plugin_version': plugin_version}
         return cast(OperationResult[PluginInstallMarketplaceOutput], await self._workspace.call('plugin.install.marketplace', **arguments))
 
 class PluginMarketplaceDomain:
@@ -1574,10 +1586,10 @@ class PipelineDomain:
         arguments: PipelineCopyArguments = {'pipeline_uuid': pipeline_uuid}
         return cast(OperationResult[str], await self._workspace.call('pipeline.copy', **arguments))
 
-    async def create(self, *, pipeline_data: dict[str, JSONValue], runner_id: Union[str, None] = None) -> OperationResult[str]:
+    async def create(self, *, pipeline_data: dict[str, JSONValue], runner_id: Union[str, None] = None) -> OperationResult[Union[str, dict[str, JSONValue]]]:
         'pipeline.create: Create and configure a new message processing pipeline. Provide pipeline_data containing nodes and flow definition. Side effect: Creates a new pipeline entity.\nParameters (Python -> wire): pipeline_data -> pipeline_data, runner_id -> runner_id.'
         arguments: PipelineCreateArguments = {'pipeline_data': pipeline_data, 'runner_id': runner_id}
-        return cast(OperationResult[str], await self._workspace.call('pipeline.create', **arguments))
+        return cast(OperationResult[Union[str, dict[str, JSONValue]]], await self._workspace.call('pipeline.create', **arguments))
 
     async def defaults(self, *, runner_id: Union[str, None] = None) -> OperationResult[dict[str, JSONValue]]:
         'pipeline.defaults: Retrieve default pipeline templates and starter configuration presets for creating standard processing workflows.\nParameters (Python -> wire): runner_id -> runner_id.'
@@ -1608,10 +1620,10 @@ class PipelineDomain:
         arguments: PipelineRunArguments = {'pipeline_uuid': pipeline_uuid, 'text': text, 'timeout': timeout}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('pipeline.run', **arguments))
 
-    async def update(self, *, pipeline_data: dict[str, JSONValue], pipeline_uuid: str) -> OperationResult[None]:
+    async def update(self, *, pipeline_data: dict[str, JSONValue], pipeline_uuid: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
         'pipeline.update: Modify pipeline settings or name. Call pipeline.get first: config merges top-level sections, preserving omitted sections and replacing each supplied section in full. Supplied sections must be objects. The merged configuration is validated and runtime initialization is checked before persistence. Side effect: Updates pipeline definition.\nParameters (Python -> wire): pipeline_data -> pipeline_data, pipeline_uuid -> pipeline_uuid.'
         arguments: PipelineUpdateArguments = {'pipeline_data': pipeline_data, 'pipeline_uuid': pipeline_uuid}
-        return cast(OperationResult[None], await self._workspace.call('pipeline.update', **arguments))
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('pipeline.update', **arguments))
 
 class PluginDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -1753,6 +1765,24 @@ class ToolDomain:
         arguments: ToolListArguments = {'pipeline_uuid': pipeline_uuid}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('tool.list', **arguments))
 
+class WorkflowDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def get(self, *, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.get: Use an ID from workflow.list to inspect the graph before running it.\nParameters (Python -> wire): workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowGetArguments = {'workflow_uuid': workflow_uuid}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.get', **arguments))
+
+    async def list(self) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.list: Returns workflow summaries and IDs for workflow.get.'
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.list'))
+
+    async def test(self, *, graph: Union[dict[str, JSONValue], None] = None, session_type: Literal['person', 'group'] = 'person', text: str, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.test: Returns the execution ID, replies and steps. A draft graph also requires resource.manage. Tests can invoke models and create execution records.\nParameters (Python -> wire): graph -> graph, session_type -> session_type, text -> text, workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowTestArguments = {'graph': graph, 'session_type': session_type, 'text': text, 'workflow_uuid': workflow_uuid}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.test', **arguments))
+
 class WorkspaceDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
@@ -1778,4 +1808,5 @@ class WorkspaceDomains:
         self.stats = StatsDomain(workspace)
         self.task = TaskDomain(workspace)
         self.tool = ToolDomain(workspace)
+        self.workflow = WorkflowDomain(workspace)
         self.workspace = WorkspaceDomain(workspace)

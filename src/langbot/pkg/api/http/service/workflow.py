@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from datetime import datetime
@@ -13,6 +14,7 @@ from ....entity.persistence import workflow as persistence_workflow
 from ....entity.persistence.bot import Bot
 from ....entity.persistence.agent import Agent
 from ....entity.persistence.pipeline import LegacyPipeline
+from ...secrets import SECRET_MASK
 from ....workflow.graph import CATALOG, validate
 from ....workflow.flow import blocking_issue, execute_flow
 from ....workflow.triggers import (
@@ -32,7 +34,7 @@ BASIC_STEPS = tuple(CATALOG)
 
 
 def initial_graph():
-    return {'nodes': [{'id': 'start', 'type': 'start', 'name': 'Start', 'config': {'type': 'message'}}], 'edges': []}
+    return {'nodes': [{'id': 'start', 'type': 'start', 'name': '', 'config': {'type': 'message'}}], 'edges': []}
 
 
 def without_secrets(graph):
@@ -46,6 +48,22 @@ def without_secrets(graph):
             for node in graph.get('nodes', [])
         ],
     }
+
+
+def keep_secrets(graph, stored):
+    secrets = {
+        node['id']: node['config']['secret']
+        for node in stored.get('nodes', [])
+        if node.get('type') == 'start' and (node.get('config') or {}).get('secret')
+    }
+    graph = copy.deepcopy(graph)
+    for node in graph.get('nodes') or []:
+        config = node.get('config') if isinstance(node, dict) else None
+        if not isinstance(config, dict) or config.get('type') != 'webhook' or node.get('id') not in secrets:
+            continue
+        if config.get('secret') in (None, '', SECRET_MASK):
+            config['secret'] = secrets[node['id']]
+    return graph
 
 
 def payload(value):
@@ -165,6 +183,8 @@ class WorkflowService:
             validate_triggers(values['triggers'])
         if 'graph' in values:
             graph = upgrade_graph(values['graph'], values.get('triggers'))
+            if graph is values['graph'] and any('start' not in trigger for trigger in values.get('triggers', [])):
+                raise ValueError('Set triggers on the start steps of the graph')
             values.update(graph=graph, triggers=derive_triggers(graph))
         if 'timezone' in values:
             try:
@@ -174,8 +194,12 @@ class WorkflowService:
         return values
 
     async def update_workflow(self, context, workflow_uuid, workflow_data):
-        if await self.get_workflow(context, workflow_uuid) is None:
+        stored = await self.get_workflow(context, workflow_uuid)
+        if stored is None:
             raise ValueError('Workflow not found')
+        if isinstance(workflow_data.get('graph'), dict):
+            # A graph read with masked secrets keeps its webhook address when sent back.
+            workflow_data = {**workflow_data, 'graph': keep_secrets(workflow_data['graph'], stored['graph'])}
         values = self.definition_values(workflow_data)
         if values:
             model = persistence_workflow.Workflow

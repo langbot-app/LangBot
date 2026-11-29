@@ -403,3 +403,31 @@ def test_test_runs_pick_the_command_start():
     assert _command_args(triggers, '/weather Paris') == ('s2', {'city': 'Paris'})
     assert _command_args(triggers, '/weather Paris', 'other') == (None, None)
     assert _command_args(triggers, 'weather') == (None, None)
+
+
+def test_masked_webhook_secrets_survive_a_round_trip_and_copies_get_their_own():
+    from langbot.pkg.api.http.service.workflow import keep_secrets, without_secrets
+
+    def graph(**config):
+        return {'nodes': [{'id': 'hook', 'type': 'start', 'config': {'type': 'webhook', 'bot_uuid': 'b', **config}}]}
+
+    stored = graph(secret='s' * 32)
+    for sent in (graph(secret='***'), graph()):
+        assert keep_secrets(sent, stored)['nodes'][0]['config']['secret'] == 's' * 32
+    assert 'secret' not in without_secrets(stored)['nodes'][0]['config']
+    assert stored['nodes'][0]['config']['secret'] == 's' * 32
+
+
+def test_triggers_beside_configured_starts_are_rejected_not_ignored():
+    from langbot.pkg.api.http.service.workflow import WorkflowService
+
+    graph = {'nodes': [{'id': 's', 'type': 'start', 'name': '', 'config': {'type': 'message'}}], 'edges': []}
+    values = WorkflowService.definition_values
+    with pytest.raises(ValueError, match='start steps'):
+        values({'graph': graph, 'triggers': [{'type': 'command', 'name': 'go'}]})
+    with pytest.raises(ValueError, match='start steps'):
+        values({'triggers': [{'type': 'message'}]})
+    # A definition sent back as it was read stays valid.
+    assert values({'graph': graph, 'triggers': [{'type': 'message', 'start': 's'}]})['triggers'] == [
+        {'type': 'message', 'start': 's'}
+    ]

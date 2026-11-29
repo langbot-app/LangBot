@@ -326,6 +326,16 @@
         "platform"
       ]
     },
+    "workflow": {
+      "layer": "orchestration",
+      "depends_on": [
+        "agent",
+        "entity",
+        "persistence",
+        "storage",
+        "utils"
+      ]
+    },
     "api": {
       "layer": "interface",
       "depends_on": [
@@ -348,6 +358,7 @@
         "storage",
         "telemetry",
         "utils",
+        "workflow",
         "workspace"
       ],
       "legacy_upward_depends_on": [
@@ -371,6 +382,7 @@
         "plugin",
         "telemetry",
         "utils",
+        "workflow",
         "workspace"
       ],
       "legacy_upward_depends_on": [
@@ -404,6 +416,7 @@
         "telemetry",
         "utils",
         "vector",
+        "workflow",
         "workspace"
       ]
     }

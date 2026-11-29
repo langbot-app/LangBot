@@ -7,6 +7,7 @@ import {
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useReactFlow,
   useStore,
   type Connection,
@@ -38,7 +39,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import type { WorkflowStepType } from '@/app/infra/entities/api';
+import type { WorkflowGraph, WorkflowStepType } from '@/app/infra/entities/api';
 import {
   addStep,
   canConnect,
@@ -69,6 +70,34 @@ import StepPicker from './StepPicker';
 const NODE_TYPES = { step: FlowNode };
 const EDGE_TYPES = { sequence: SequenceEdge, data: DataEdge };
 const SHOW_ALL_KEY = 'langbot_workflow_lines_all';
+
+function toNodes(graph: WorkflowGraph, current: Node[]): Node[] {
+  const known = new Map(current.map((node) => [node.id, node]));
+  return graph.nodes.map((step) => ({
+    ...known.get(step.id),
+    id: step.id,
+    type: 'step',
+    data: {},
+    position: step.position ?? { x: 0, y: 0 },
+    deletable: !(step.type === 'start' && startsOf(graph).length === 1),
+  }));
+}
+
+/** Leaves room for the toolbar. */
+const FIT = {
+  maxZoom: 1,
+  padding: {
+    top: '76px',
+    bottom: '48px',
+    left: '40px',
+    right: '40px',
+  },
+} as const;
+
+/** Lines enter a field from the side its source is on. */
+const fromLeft = (graph: WorkflowGraph, link: DataLink) =>
+  (stepById(graph, link.source)?.position?.x ?? 0) + NODE_WIDTH <
+  (stepById(graph, link.target)?.position?.x ?? 0);
 
 const branchOf = (handle?: string | null) =>
   handle?.startsWith('flow:') ? handle.slice(5) : undefined;
@@ -122,7 +151,7 @@ function Canvas() {
   const flow = useReactFlow();
   const zoom = useStore((state) => state.transform[2]);
   const wrapper = useRef<HTMLDivElement>(null);
-  const [nodes, setNodes] = useState<Node[]>([]);
+  const [nodes, setNodes] = useState<Node[]>(() => toNodes(graph, []));
   const [edgeId, setEdgeId] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
@@ -139,17 +168,7 @@ function Canvas() {
 
   // React Flow owns measuring and dragging; the graph owns what is on the canvas.
   useEffect(() => {
-    setNodes((current) => {
-      const known = new Map(current.map((node) => [node.id, node]));
-      return graph.nodes.map((step) => ({
-        ...known.get(step.id),
-        id: step.id,
-        type: 'step',
-        data: {},
-        position: step.position ?? { x: 0, y: 0 },
-        deletable: !(step.type === 'start' && startsOf(graph).length === 1),
-      }));
-    });
+    setNodes((current) => toNodes(graph, current));
   }, [graph]);
 
   useEffect(() => {
@@ -190,10 +209,13 @@ function Canvas() {
           source: link.source,
           sourceHandle: `out:${link.key}`,
           target: link.target,
-          targetHandle: `in:${link.field}`,
+          targetHandle: `${fromLeft(graph, link) ? 'in' : 'inr'}:${link.field}`,
           selected: edgeId === link.id,
           data: { link, hovered: hovered === link.id },
-          zIndex: 0,
+          zIndex:
+            showAll || link.source === focused || link.target === focused
+              ? 1002
+              : 0,
         })),
       ...graph.edges.map((edge) => {
         const id = `flow:${edge.from}:${edge.branch ?? ''}`;
@@ -214,7 +236,7 @@ function Canvas() {
         };
       }),
     ];
-  }, [graph, links, lastRun, edgeId, hovered]);
+  }, [graph, links, lastRun, edgeId, hovered, focused, showAll]);
 
   const addAt = useCallback(
     (
@@ -234,11 +256,17 @@ function Canvas() {
           y: base.y + height + 72,
         };
       }
-      const result = addStep(graph, type, '', position ?? { x: 0, y: 0 }, slot);
+      const result = addStep(
+        graph,
+        type,
+        t(`workflows.steps.${type}`),
+        position ?? { x: 0, y: 0 },
+        slot,
+      );
       setGraph(() => result.graph);
       select(result.id);
     },
-    [flow, graph, select, setGraph],
+    [flow, graph, select, setGraph, t],
   );
 
   const removeLink = useCallback(
@@ -290,7 +318,7 @@ function Canvas() {
       if (isFlow(sourceHandle))
         return isFlow(targetHandle) && canConnect(graph, source, target);
       return Boolean(
-        sourceHandle?.startsWith('out:') && targetHandle?.startsWith('in:'),
+        sourceHandle?.startsWith('out:') && /^inr?:/.test(targetHandle ?? ''),
       );
     },
     [graph],
@@ -310,7 +338,7 @@ function Canvas() {
       }
       const step = stepById(graph, source);
       const key = sourceHandle?.slice(4);
-      const field = targetHandle?.slice(3);
+      const field = targetHandle?.replace(/^inr?:/, '');
       if (!step || !key || !field) return;
       const path = referenceFor(graph, step, key, target);
       if (!path) {
@@ -328,15 +356,59 @@ function Canvas() {
       nodes.map((node) => [node.id, node.measured?.height]),
     );
     setGraph((current) => layout(current, sizes));
-    setTimeout(() => void flow.fitView({ maxZoom: 1, duration: 250 }), 60);
+    setTimeout(() => void flow.fitView({ ...FIT, duration: 250 }), 160);
   };
 
-  const focusStep = (id: string) => {
+  // Show the whole workflow once its steps have been measured.
+  const measured = useNodesInitialized();
+  const placed = useRef(false);
+  useEffect(() => {
+    const box = wrapper.current?.getBoundingClientRect();
+    if (!measured || placed.current || !box) return;
+    placed.current = true;
+    const only = nodes.length === 1 ? nodes[0] : null;
+    if (only)
+      // A new workflow: leave room for the templates below its start.
+      void flow.setViewport({
+        x: box.width / 2 - only.position.x - NODE_WIDTH / 2,
+        y: 72 - only.position.y,
+        zoom: 1,
+      });
+    else void flow.fitView(FIT);
+  }, [measured, nodes, flow]);
+
+  // Settings open beside the canvas: keep the selected step in view.
+  useEffect(() => {
+    if (!selected) return;
+    const timer = setTimeout(() => {
+      const node = flow.getInternalNode(selected);
+      const box = wrapper.current?.getBoundingClientRect();
+      if (!node || !box) return;
+      const { x, y, zoom: scale } = flow.getViewport();
+      const left = node.internals.positionAbsolute.x * scale + x;
+      const right = left + (node.measured.width ?? NODE_WIDTH) * scale;
+      const shift = right > box.width - 24 ? box.width - 24 - right : 0;
+      if (shift)
+        void flow.setViewport(
+          { x: x + Math.max(shift, 24 - left), y, zoom: scale },
+          { duration: 200 },
+        );
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [selected, flow]);
+
+  const focusStep = (ids: string | string[]) => {
+    const [id] = [ids].flat();
     select(id);
     // Wait until a new step has been measured.
     setTimeout(
-      () => void flow.fitView({ nodes: [{ id }], maxZoom: 1, duration: 250 }),
-      60,
+      () =>
+        void flow.fitView({
+          ...FIT,
+          nodes: [ids].flat().map((item) => ({ id: item })),
+          duration: 250,
+        }),
+      120,
     );
   };
 
@@ -467,9 +539,9 @@ function Canvas() {
             connectionRadius={28}
             minZoom={0.2}
             maxZoom={1.6}
-            fitView
-            fitViewOptions={{ maxZoom: 1, padding: 0.15 }}
-            proOptions={{ hideAttribution: true }}
+            style={{
+              ['--xy-attribution-background-color' as string]: 'transparent',
+            }}
           >
             <Background
               variant={BackgroundVariant.Dots}
@@ -507,7 +579,7 @@ function Canvas() {
             </ToolButton>
             <ToolButton
               label={t('workflows.canvas.reset')}
-              onClick={() => void flow.fitView({ maxZoom: 1, duration: 250 })}
+              onClick={() => void flow.fitView({ ...FIT, duration: 250 })}
             >
               <Maximize className="size-4" />
             </ToolButton>
@@ -579,7 +651,7 @@ function Canvas() {
               </Button>
             )}
           </div>
-          <div className="pointer-events-none absolute right-3 bottom-3 z-10 flex gap-3 rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground">
+          <div className="pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
               <span className="w-5 border-t-2 border-muted-foreground/60" />
               {t('workflows.canvas.legendFlow')}

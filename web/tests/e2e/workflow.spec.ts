@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installLangBotApiMocks } from './fixtures/langbot-api';
 
 test('workflow quota does not consume pipeline quota or block unrelated resources', async ({
@@ -54,119 +54,220 @@ test('workflow quota does not consume pipeline quota or block unrelated resource
   ).toBeEnabled();
 });
 
-test('processors offer workflow creation and open the workflow editor', async ({
+interface Graph {
+  nodes: { id: string; config: Record<string, unknown> }[];
+  edges: { from: string; to: string }[];
+}
+
+const step = (id: string, type: string, config: object, x = 0, y = 0) => ({
+  id,
+  type,
+  name: '',
+  config,
+  position: { x, y },
+});
+
+async function mockWorkflow(page: Page, graph: object) {
+  const calls: { saved?: { graph: Graph }; tested?: Record<string, unknown> } =
+    {};
+  const workflow = {
+    uuid: 'workflow-1',
+    name: 'Community helper',
+    description: '',
+    is_enabled: true,
+    timezone: 'UTC',
+    graph,
+  };
+  await page.route('**/api/v1/workflows**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+    let data: unknown = { workflows: [workflow] };
+    if (path.endsWith('/test')) {
+      calls.tested = route.request().postDataJSON();
+      data = {
+        execution_uuid: 'run-1',
+        status: 'completed',
+        replies: ['Welcome!'],
+        steps: [
+          {
+            seq: 1,
+            node_id: 'join',
+            node_type: 'start',
+            node_name: 'join',
+            status: 'completed',
+            outputs: { event: { member: { nickname: 'Ann' } } },
+          },
+          {
+            seq: 2,
+            node_id: 'welcome',
+            node_type: 'reply',
+            node_name: 'welcome',
+            status: 'completed',
+          },
+        ],
+      };
+    } else if (path.endsWith('/_/node-types'))
+      data = {
+        node_types: ['llm', 'reply', 'random'].map((type) => ({ type })),
+        platform_tools: [],
+      };
+    else if (path.endsWith('/workflow-1')) {
+      if (method === 'PUT') {
+        calls.saved = route.request().postDataJSON();
+        Object.assign(workflow, calls.saved);
+      }
+      data = { workflow, issues: [] };
+    } else if (method === 'POST')
+      data = {
+        workflow: { ...workflow, ...route.request().postDataJSON() },
+        issues: [],
+      };
+    await route.fulfill({ json: { code: 0, data } });
+  });
+  return calls;
+}
+
+const twoFlows = () => ({
+  nodes: [
+    step('msg', 'start', { type: 'message' }),
+    step(
+      'join',
+      'start',
+      { type: 'event', events: ['group.member_joined'] },
+      400,
+    ),
+    step('answer', 'reply', { text: 'Hi {{ msg.sender_name }}' }, 0, 300),
+    step('welcome', 'reply', { text: 'Welcome' }, 400, 340),
+  ],
+  edges: [
+    { from: 'msg', to: 'answer' },
+    { from: 'join', to: 'welcome' },
+  ],
+});
+
+async function openEditor(page: Page) {
+  await page.goto('/home/workflows?id=workflow-1');
+  // The editor chunk is compiled on first use by the dev server.
+  await expect(page.getByTestId('step-welcome')).toBeVisible({
+    timeout: 20_000,
+  });
+  // Wait for the initial fit so handles stop moving.
+  await page.waitForTimeout(800);
+}
+
+async function dragTo(page: Page, from: Locator, to: Locator) {
+  const a = (await from.boundingBox())!;
+  const b = (await to.boundingBox())!;
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 20, a.y + 20, { steps: 4 });
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 10 });
+  await page.mouse.up();
+}
+
+test('creating a workflow only asks for its name and opens the canvas', async ({
   page,
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
-  let createdName = '';
-  await page.route('**/api/v1/workflows**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    let data: unknown = { workflows: [] };
-    if (route.request().method() === 'POST') {
-      createdName = route.request().postDataJSON().name;
-      data = { uuid: 'created-workflow' };
-    } else if (path.endsWith('/created-workflow')) {
-      data = {
-        workflow: {
-          uuid: 'created-workflow',
-          name: createdName,
-          nodes: [],
-          edges: [],
-          settings: {},
-          variables: {},
-          is_enabled: true,
-        },
-      };
-    } else if (path.endsWith('/_/node-types')) {
-      data = { node_types: [], categories: [] };
-    }
-    await route.fulfill({ json: { code: 0, data } });
+  await mockWorkflow(page, {
+    nodes: [step('start', 'start', { type: 'message' })],
+    edges: [],
   });
   await page.goto('/home/agents?id=new');
   await page.locator('[data-processor-kind="workflow"]').click();
   await page.locator('input[name="name"]').fill('Created workflow');
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
-  await expect(page).toHaveURL(/\/home\/workflows\?id=created-workflow/);
-  expect(createdName).toBe('Created workflow');
-  await expect(page.getByRole('tab', { name: 'Test run' })).toBeVisible();
+  await expect(page).toHaveURL(/\/home\/workflows\?id=workflow-1/);
+  await expect(page.getByTestId('workflow-template-chooser')).toBeVisible();
+  await page.getByTestId('workflow-preset-intent').click();
+  await expect(page.getByTestId('step-classify_1')).toBeVisible();
+  await expect(page.locator('.react-flow__edge-sequence')).toHaveCount(4);
 });
 
-test('workflow test run shows replies and persisted node details', async ({
+test('variables are lines that can be dragged, removed and undone', async ({
   page,
-}, testInfo) => {
+}) => {
   await installLangBotApiMocks(page, { authenticated: true });
-  const workflow = {
-    uuid: 'workflow-1',
-    name: 'Echo workflow',
-    description: '',
-    version: 1,
-    is_enabled: true,
-    nodes: [],
-    edges: [],
-    variables: {},
-    settings: {},
-  };
-  const execution = {
-    uuid: 'execution-1',
-    workflow_uuid: workflow.uuid,
-    status: 'completed',
-    node_executions: [
-      {
-        node_id: 'trigger',
-        node_type: 'message_trigger',
-        status: 'completed',
-        inputs: {},
-        outputs: { message: 'hello' },
-      },
-      {
-        node_id: 'condition',
-        node_type: 'condition',
-        status: 'completed',
-        inputs: { input: 'hello' },
-        outputs: { true: 'hello' },
-      },
-      {
-        node_id: 'reply',
-        node_type: 'reply_message',
-        status: 'completed',
-        inputs: { input: 'hello' },
-        outputs: { message_content: 'Echo hello' },
-      },
-    ],
-  };
-  let runInput: unknown;
-  await page.route('**/api/v1/workflows**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    let data: unknown;
-    if (path.endsWith('/run')) {
-      runInput = route.request().postDataJSON();
-      data = {
-        execution_uuid: execution.uuid,
-        status: 'completed',
-        replies: ['Echo hello'],
-      };
-    } else if (path.endsWith('/_/node-types'))
-      data = { node_types: [], categories: [] };
-    else if (path.endsWith('/executions/execution-1')) data = { execution };
-    else if (path.endsWith('/executions'))
-      data = { executions: [execution], total: 1 };
-    else if (path.endsWith('/workflow-1')) data = { workflow };
-    else data = { workflows: [workflow] };
-    await route.fulfill({ json: { code: 0, data } });
-  });
-  await page.goto('/home/workflows?id=workflow-1');
-  await page.getByRole('tab', { name: 'Test run' }).click();
-  await page.getByRole('textbox', { name: 'Message input' }).fill('hello');
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const lines = page.locator('.react-flow__edge-data');
+  await expect(page.locator('.react-flow__edge-sequence')).toHaveCount(2);
+  await expect(lines).toHaveCount(1);
+  const member = page
+    .getByTestId('step-join')
+    .locator('[data-handleid="out:event.group.name"]');
+  const drop = (id: string) =>
+    page.getByTestId(`step-${id}`).locator('[data-handleid="inr:text"]');
+  await dragTo(page, member, drop('welcome'));
+  await expect(lines).toHaveCount(2);
+  await page
+    .getByTestId('variable-sources')
+    .getByRole('button', { name: 'Remove this variable' })
+    .click();
+  await expect(lines).toHaveCount(1);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(lines).toHaveCount(2);
+  // A step of another flow cannot be used.
+  await page.waitForTimeout(400);
+  await dragTo(page, member, drop('answer'));
+  await expect(lines).toHaveCount(2);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        calls.saved?.graph.nodes.find((node) => node.id === 'welcome')?.config
+          .text,
+    )
+    .toBe('Welcome {{ join.event.group.name }}');
+});
+
+test('each chosen event becomes a start, and flows can share a step', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const chips = page.locator('[data-testid^="start-chip-"]');
+  await expect(chips).toHaveCount(2);
+  await page.getByTestId('add-start').click();
+  await page
+    .getByRole('menuitem')
+    .filter({ hasText: 'Platform event' })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox').nth(1).click();
+  await dialog.getByRole('checkbox').nth(2).click();
+  await dialog.getByRole('button', { name: 'Add 2 start(s)' }).click();
+  await expect(chips).toHaveCount(4);
+  await page
+    .getByTestId('step-panel')
+    .getByRole('button', { name: 'Close' })
+    .click();
+  await page.getByRole('button', { name: 'Tidy up' }).click();
+  await page.waitForTimeout(900);
+  await dragTo(
+    page,
+    page.getByTestId('step-start').locator('.react-flow__handle-bottom'),
+    page.getByTestId('step-welcome').locator('.react-flow__handle-top'),
+  );
+  await expect(page.locator('.react-flow__edge-sequence')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(() => calls.saved?.graph.edges)
+    .toContainEqual({ from: 'start', to: 'welcome' });
+});
+
+test('a test run starts from the chosen start', async ({ page }) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
   await page.getByRole('button', { name: 'Test run', exact: true }).click();
-  await expect(page.getByText('Echo hello', { exact: true })).toBeVisible();
-  await expect(page.getByText('execution-1: completed')).toBeVisible();
-  await expect(page.locator('summary')).toHaveCount(3);
-  expect(runInput).toEqual({ message: 'hello', session_type: 'person' });
-  await page.screenshot({
-    path: testInfo.outputPath('workflow-test-run.png'),
-    fullPage: true,
+  await page.getByLabel('Start from').click();
+  await page.getByRole('option').nth(1).click();
+  await page.getByRole('button', { name: 'Simulate event' }).click();
+  await expect(page.getByTestId('test-reply')).toHaveText('Welcome!');
+  expect(calls.tested).toMatchObject({
+    start: 'join',
+    event: { type: 'group.member_joined' },
   });
-  await page.getByRole('tab', { name: /Execution/ }).click();
-  await page.getByRole('button', { name: /execution-1.*completed/ }).click();
-  await expect(page.locator('summary')).toHaveCount(3);
 });

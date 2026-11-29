@@ -4726,7 +4726,7 @@ const zhHant = {
       handoff: '交給處理器',
     },
     stepDesc: {
-      start: '這個工作流什麼時候執行',
+      start: '這條流程什麼時候執行',
       llm: '依提示詞生成文字，可以看圖',
       classify: '依使用者意圖走不同分支',
       extract: '從訊息中取出訂單號等欄位',
@@ -5247,7 +5247,7 @@ const zhHant = {
         aliasesPlaceholder: '用空格分隔',
         args: '參數',
         argsHint:
-          '依空格切分，最後一個取剩餘全部；後續步驟裡用「開始 › 命令參數」插入',
+          '依空格切分，最後一個取剩餘全部；每個參數都是這個起點的一個輸出',
         argPlaceholder: '名稱，如「城市」',
         required: '必填',
         addArg: '新增參數',
@@ -5283,7 +5283,7 @@ const zhHant = {
       webhook: {
         botHint: '「傳到其他對話」等透過這個機器人傳送',
         url: '網址',
-        urlHint: 'POST 一個 JSON 物件，在「開始 › 請求內容」裡讀取',
+        urlHint: 'POST 一個 JSON 物件，它就是這個起點的「請求內容」輸出',
         saveFirst: '選好機器人並儲存後產生網址',
         copied: '已複製',
       },

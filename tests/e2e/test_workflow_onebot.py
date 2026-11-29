@@ -22,7 +22,8 @@ from tests.e2e.test_local_runner_fake_provider import (  # noqa: F401
 )
 from tests.unit_tests.platform.onebot_mock import OneBotMock
 
-pytestmark = [pytest.mark.e2e, pytest.mark.local_agent]
+# Not part of the required local_agent suite: it needs a globally routable address.
+pytestmark = [pytest.mark.e2e]
 
 
 def test_workflow_classification_wire(request):
