@@ -974,6 +974,8 @@ class MixedScheduleTest(unittest.TestCase):
         self.assertFalse(scan_step.get('continue-on-error', False))
         self.assertIn('tools/log_scan_allowlist.yaml', scan_step['run'])
         self.assertIn('tools/log_scan_fault_allowlist.yaml', scan_step['run'])
+        self.assertIn('elif [[ "$suite" == plugin-lifecycle ]]; then', scan_step['run'])
+        self.assertIn('tools/log_scan_plugin_lifecycle_allowlist.yaml', scan_step['run'])
 
         info_line = (
             '[2026-11-29 00:00:00.000000+00:00] INFO  [CORE.HTTP] access (logging.py:89) '

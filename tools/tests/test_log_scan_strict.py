@@ -569,6 +569,122 @@ class LogScanHardGateTests(unittest.TestCase):
             self.assertEqual(faults_fail.returncode, 1)
             self.assertIn('Gate: **FAIL**', summary.read_text(encoding='utf-8'))
 
+    def test_plugin_lifecycle_allowlist_inherits_base_rules_and_covers_expected_groups(self):
+        base_path = ROOT / 'tools/log_scan_allowlist.yaml'
+        lifecycle_path = ROOT / 'tools/log_scan_plugin_lifecycle_allowlist.yaml'
+        base_rules = yaml.safe_load(base_path.read_text(encoding='utf-8'))
+        lifecycle_rules = yaml.safe_load(lifecycle_path.read_text(encoding='utf-8'))
+        self.assertEqual(lifecycle_rules[: len(base_rules)], base_rules)
+        self.assertGreater(len(lifecycle_rules), len(base_rules))
+
+        plugin_init = (
+            '[2026-11-28 19:35:46.000000+00:00] ERROR [PLUGIN.regression-qa/lifecycle-{name}] add_line '
+            '(plugin.py:1) [100][MainThread/job][ws=test][Y-abc] Unhandled exception ActionCallError: '
+            'ActionCallError: RuntimeError: QA deliberate initialization failure'
+        )
+        plugin_eof = (
+            '[2026-11-28 19:35:47.000000+00:00] ERROR [PLUGIN.regression-qa/lifecycle-{name}] add_line '
+            '(stdio.py:1) [100][MainThread/job][ws=test][Y-abc] Error receiving message: 标准输出流已关闭。'
+        )
+        runtime_closed = (
+            '[2026-11-28 19:35:48.000000+00:00] ERROR [RUNTIME.IO] receive (stdio.py:1) '
+            '[100][MainThread/job][ws=test][Y-abc] Error receiving message: Connection closed'
+        )
+        runtime_read = (
+            '[2026-11-28 19:35:49.000000+00:00] ERROR [RUNTIME.IO] receive (stdio.py:1) '
+            '[100][MainThread/job][ws=test][Y-abc] Error receiving message: Unexpected error in reading'
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            core_log = root / 'core.log'
+            runtime_log = root / 'runtime.log'
+            plugin_log = root / 'plugin.log'
+            core_log.write_text(INFO_LINE + '\n', encoding='utf-8')
+            runtime_log.write_text(
+                INFO_LINE + '\n' + '\n'.join([runtime_closed] * 16 + [runtime_read] * 16) + '\n',
+                encoding='utf-8',
+            )
+            plugin_lines = []
+            for name in ('a', 'b'):
+                plugin_lines.extend([plugin_init.format(name=name)] * 15)
+                plugin_lines.extend([plugin_eof.format(name=name)] * 6)
+            plugin_log.write_text(INFO_LINE + '\n' + '\n'.join(plugin_lines) + '\n', encoding='utf-8')
+            rc, _, stderr = self._run_main(
+                [
+                    '--input',
+                    str(core_log),
+                    str(runtime_log),
+                    str(plugin_log),
+                    '--allowlist',
+                    str(lifecycle_path),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 0, stderr)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['gate']['blocking_count'], 0)
+            self.assertEqual(report['anomalies'], [])
+
+    def test_plugin_lifecycle_allowlist_rejects_unrelated_signatures_and_overages(self):
+        lifecycle_path = ROOT / 'tools/log_scan_plugin_lifecycle_allowlist.yaml'
+        cases = [
+            (
+                'plugin.log',
+                '[2026-11-28 19:35:46.000000+00:00] ERROR [PLUGIN.regression-qa/other] add_line '
+                '(plugin.py:1) [100][MainThread/job][ws=test][Y-abc] Unhandled exception ActionCallError: '
+                'ActionCallError: RuntimeError: QA deliberate initialization failure',
+            ),
+            (
+                'core.log',
+                '[2026-11-28 19:35:46.000000+00:00] ERROR [CORE.API] handler_error (group.py:1) '
+                '[100][MainThread/job][ws=test][Y-abc] Unhandled HTTP error request_id=abc method=GET '
+                'path=/api/v1/plugins PluginRuntimeNotConnectedError: Plugin runtime is not connected',
+            ),
+            (
+                'core.log',
+                '[2026-11-28 19:35:46.000000+00:00] ERROR [CORE.RUNTIME] done (handler.py:1) '
+                '[100][MainThread/job][ws=test][Y-abc] Future exception was never retrieved',
+            ),
+        ]
+        for filename, line in cases:
+            with self.subTest(case=line), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                log_file = root / filename
+                log_file.write_text(INFO_LINE + '\n' + line + '\n', encoding='utf-8')
+                rc, _, stderr = self._run_main(
+                    [
+                        '--input',
+                        str(log_file),
+                        '--allowlist',
+                        str(lifecycle_path),
+                        '--output',
+                        str(root / 'out'),
+                    ]
+                )
+                self.assertEqual(rc, 1, stderr)
+
+        overage = (
+            '[2026-11-28 19:35:49.000000+00:00] ERROR [RUNTIME.IO] receive (stdio.py:1) '
+            '[100][MainThread/job][ws=test][Y-abc] Error receiving message: Unexpected error in reading'
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'runtime.log'
+            log_file.write_text(INFO_LINE + '\n' + '\n'.join([overage] * 17) + '\n', encoding='utf-8')
+            rc, _, stderr = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(lifecycle_path),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 1, stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -477,6 +477,8 @@ jobs:
             allowlist="tools/log_scan_allowlist.yaml"
             if [[ "$suite" == state ]]; then
               allowlist="tools/log_scan_fault_allowlist.yaml"
+            elif [[ "$suite" == plugin-lifecycle ]]; then
+              allowlist="tools/log_scan_plugin_lifecycle_allowlist.yaml"
             fi
             set +e
             uv run --no-sync python -m tools.entrypoints.log_scan \
