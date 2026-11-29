@@ -2,6 +2,7 @@
 
 import io
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import time
 import urllib.request
@@ -11,7 +12,7 @@ import zipfile
 import yaml
 
 from tools.regression.regression_api_checks import check, request
-from tools.regression.evidence import checked
+from tools.regression.evidence import checked, declare_expected_log_anomaly
 from tools.regression.regression_local_cases import api, auth_headers, endpoint, require
 from tools.regression.resource_cleanup import cleanup, journal
 
@@ -20,6 +21,7 @@ FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures' / 'plugin_lifecycle'
 AUTHOR = 'regression-qa'
 PLUGIN_READY_TIMEOUT_SECONDS = 30.0
 PLUGIN_TASK_TIMEOUT_SECONDS = 90.0
+BROKEN_PLUGIN_FAILURE_MAX_COUNT = 8
 
 
 def add_cases(profile):
@@ -153,6 +155,29 @@ def upload(suite, row, content, name, *, expected='succeeded', permissions_path=
             'Local plugin upload was not accepted',
         )
     wait_task(suite, row, result['data']['task_id'], expected, name, permissions_path=permissions_path)
+
+
+def upload_broken_generation(suite, row, content, label, case, path):
+    """Upload a deliberately failing generation and scope only its known error."""
+    started = datetime.now(timezone.utc) - timedelta(seconds=1)
+    try:
+        upload(suite, row, content, label, expected='failed')
+    finally:
+        finished = datetime.now(timezone.utc) + timedelta(seconds=1)
+        declare_expected_log_anomaly(
+            suite,
+            row,
+            pattern=(
+                f'plugin:{AUTHOR}/{path.rsplit("/", 1)[1]}|PLUGIN.{AUTHOR}/{path.rsplit("/", 1)[1]}'
+                '|add_line||Unhandled exception ActionCallError: ActionCallError: '
+                'RuntimeError: QA deliberate initialization failure'
+            ),
+            max_count=BROKEN_PLUGIN_FAILURE_MAX_COUNT,
+            case=case['scenario'],
+            reason='The plugin lifecycle case deliberately raises FAIL_INITIALIZE during this upload window.',
+            not_before=started,
+            not_after=finished,
+        )
 
 
 def process_identity(pid):
@@ -320,22 +345,10 @@ def run_case(suite, case, row):
             upload(suite, row, b'not a plugin zip', 'invalid_archive', expected='failed')
             installed('0.0.1', 'after_invalid_archive')
         elif case['scenario'] == 'plugin_upgrade_recovery':
-            upload(
-                suite,
-                row,
-                package(name, '0.0.2', broken=True),
-                'broken_upgrade',
-                expected='failed',
-            )
+            upload_broken_generation(suite, row, package(name, '0.0.2', broken=True), 'broken_upgrade', case, path)
             installed('0.0.1', 'after_failed_upgrade')
         elif case['scenario'] == 'plugin_failed_activation':
-            upload(
-                suite,
-                row,
-                package(name, '0.0.2', broken=True),
-                'broken_v2',
-                expected='failed',
-            )
+            upload_broken_generation(suite, row, package(name, '0.0.2', broken=True), 'broken_v2', case, path)
             failed_generation_safe(suite, row, path, lambda: installed('0.0.1', 'automatic_restore_v1'))
             upload(suite, row, first, 'restore_v1', permissions_path=path + '/permissions')
             installed('0.0.1', 'restored_v1')
