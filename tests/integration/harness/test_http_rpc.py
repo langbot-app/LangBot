@@ -66,12 +66,12 @@ def application(engine, origin, secret):
     return ap
 
 
-async def serve(ap, config, sockets, stop=None):
+async def serve(ap, config, sockets, stop, *, announce=False):
     await wiring.install(ap)
     controller = HTTPController(ap)
     controller.register_harness_route()
     await HarnessRouterGroup(ap, controller.quart_app).initialize()
-    if stop is None:
+    if announce:
         print(json.dumps({'pid': os.getpid(), 'port': sockets.secure_sockets[0].getsockname()[1]}), flush=True)
     await worker_serve(wrap_app(controller.quart_app, config.wsgi_max_body_size, None), config,
                        sockets=sockets, shutdown_trigger=stop)
@@ -81,10 +81,20 @@ async def observer_worker(settings):
     constants.instance_id = 'rpc-test-instance'
     engine = create_async_engine(settings['url'], connect_args=settings['connect_args'])
     config = https_config(settings['cert'], settings['key'])
+    sockets = config.create_sockets()
+
+    async def parent_closed_pipe():
+        # A thread also works for Windows stdin pipes, unlike add_reader().
+        await asyncio.to_thread(sys.stdin.read)
+
     try:
-        await serve(application(engine, settings['origin'], settings['secret']), config, config.create_sockets())
+        await serve(application(engine, settings['origin'], settings['secret']), config, sockets,
+                    parent_closed_pipe, announce=True)
     finally:
+        for sock in sockets.secure_sockets:
+            sock.close()
         await engine.dispose()
+    print(json.dumps({'stopped_pid': os.getpid()}), flush=True)
 
 
 @pytest.mark.integration
@@ -117,6 +127,7 @@ async def test_typescript_http_rpc(tmp_path, monkeypatch, scenario):
     stop = asyncio.Event()
     server = None
     observer = None
+    worker = None
     process = None
     try:
         ap = application(engine, origin, secret)
@@ -154,14 +165,16 @@ async def test_typescript_http_rpc(tmp_path, monkeypatch, scenario):
             observer.stdin.write(json.dumps(dict(url=url, connect_args=connect_args, origin=origin, secret=secret,
                                                  cert=config.certfile, key=config.keyfile)).encode() + b'\n')
             await observer.stdin.drain()
-            observer.stdin.close()
             async with asyncio.timeout(15):
                 ready = await observer.stdout.readline()
             assert ready, 'HTTPS observer exited before startup; see captured stderr'
             worker = json.loads(ready)
-            assert worker['pid'] == observer.pid != os.getpid()
+            # Windows venv redirectors can have a different PID from Python.
+            assert observer.pid != os.getpid() and worker['pid'] != os.getpid()
+            assert worker['port'] != sockets.secure_sockets[0].getsockname()[1]
             observer_origin = f'https://127.0.0.1:{worker["port"]}'
-            print(f'{scenario}: HTTPS PIDs {os.getpid()}, {observer.pid} ({engine.dialect.name})')
+            print(f'{scenario}: primary PID {os.getpid()}, launcher PID {observer.pid}, '
+                  f'observer PID {worker["pid"]} ({engine.dialect.name})')
         server = asyncio.create_task(serve(ap, config, sockets, stop.wait))
         process = await asyncio.create_subprocess_exec(
             'node', str(Path(__file__).with_name('http-rpc-smoke.mjs')),
@@ -201,26 +214,35 @@ async def test_typescript_http_rpc(tmp_path, monkeypatch, scenario):
             process.kill()
             await process.wait()
         try:
-            if observer is not None and observer.returncode is None:
-                observer.terminate()
+            if observer is not None:
+                observer.stdin.close()
                 try:
-                    await asyncio.wait_for(observer.wait(), 5)
+                    async with asyncio.timeout(5):
+                        stopped = await observer.stdout.read()
+                        exit_code = await observer.wait()
                 except TimeoutError:
-                    observer.kill()
+                    if observer.returncode is None:
+                        observer.kill()
                     await observer.wait()
-            if server is not None:
-                stop.set()
-                await server
+                    raise
+                if worker is not None:
+                    assert exit_code == 0
+                    assert json.loads(stopped) == {'stopped_pid': worker['pid']}
         finally:
-            for sock in sockets.secure_sockets:
-                sock.close()
             try:
-                if postgres:
-                    async with engine.begin() as conn:
-                        await conn.execute(sa.schema.DropSchema(schema, cascade=True, if_exists=True))
+                if server is not None:
+                    stop.set()
+                    await server
             finally:
-                await engine.dispose()
+                for sock in sockets.secure_sockets:
+                    sock.close()
+                try:
+                    if postgres:
+                        async with engine.begin() as conn:
+                            await conn.execute(sa.schema.DropSchema(schema, cascade=True, if_exists=True))
+                finally:
+                    await engine.dispose()
 
 
 if __name__ == '__main__':
-    asyncio.run(observer_worker(json.load(sys.stdin)))
+    asyncio.run(observer_worker(json.loads(sys.stdin.readline())))
