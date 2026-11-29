@@ -1,4 +1,4 @@
-import type { BrowserHistory } from './browser-history.js';
+import type { ChatHistory } from './chat-history.js';
 import type { AssociatedMessage, Conversation } from './conversations.js';
 import type { ReconnectingHarnessTransport } from './transport.js';
 
@@ -11,7 +11,7 @@ export class ChatSession {
   private pending?: PendingTurn;
   private closed = false;
 
-  constructor(conversation: Conversation, private readonly history: BrowserHistory,
+  constructor(conversation: Conversation, private readonly history: ChatHistory,
     private readonly transport: ReconnectingHarnessTransport,
     onMessage: (message: AssociatedMessage) => void,
     private readonly onError: (error: unknown) => void,

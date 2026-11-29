@@ -1,4 +1,5 @@
 import { conversationScopeKey, type AssociatedMessage, type Conversation, type ProcessorSelection } from './conversations.js';
+import { newConversation, type ChatHistory } from './chat-history.js';
 
 function result<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -11,7 +12,7 @@ type StoredConversation = Conversation & { scope: string };
 type StoredMessage = AssociatedMessage & { scope: string };
 
 /** Browser history keyed by scope on every read and write, including repeated conversation IDs. */
-export class BrowserHistory {
+export class BrowserHistory implements ChatHistory {
   private constructor(private readonly db: IDBDatabase) {}
 
   static async open(name = 'langbot-harness-history'): Promise<BrowserHistory> {
@@ -27,11 +28,25 @@ export class BrowserHistory {
     return new BrowserHistory(db);
   }
 
+  /** Read the previous desktop store without creating it on a fresh install. */
+  static async openExisting(): Promise<BrowserHistory | undefined> {
+    const request = indexedDB.open('langbot-harness-history', 1);
+    let missing = false;
+    request.onupgradeneeded = () => { missing = true; request.transaction!.abort(); };
+    try {
+      const db = await result(request);
+      db.onversionchange = () => db.close();
+      return new BrowserHistory(db);
+    } catch (error) {
+      if (missing && request.error?.name === 'AbortError') return undefined;
+      throw error;
+    }
+  }
+
   close(): void { this.db.close(); }
 
   async create(selection: ProcessorSelection): Promise<Conversation> {
-    const now = Date.now();
-    const conversation = { ...selection, id: crypto.randomUUID(), createdAt: now, updatedAt: now };
+    const conversation = newConversation(selection);
     await this.write(['conversations'], async (tx) => {
       await result(tx.objectStore('conversations').add({ ...conversation, scope: conversationScopeKey(selection) }));
     });

@@ -18,4 +18,6 @@ title: Harness 绑定预览
 
 向 Agent 发送第一条获准的聊天消息时，LangBot 会为该 Agent 创建专用的 Harness Bot；后续消息会复用该 Bot。如需删除已有 Harness Bot 的 Agent，请先停止向它发送消息并删除对应 Bot，再删除 Agent。
 
+Harness 桌面端将聊天记录保存在本地 SQLite 数据库中，与 Web 端的浏览器记录分开。升级后，请使用原来的系统账号和应用配置打开同一个实例、账号、工作区和 Agent，桌面端会导入旧版的对应聊天记录。原始记录会保留。
+
 Harness 聊天回复会包含供 Inspector 使用的 `execution: { source: "agent", id }` 执行引用。客户端可通过加密 HTS1 HTTP RPC 的 `monitoring.execution.detail` 读取记录，并提交访问令牌、当前工作区、处理器、会话和执行 ID。服务端会验证当前授权设备、工作区成员身份、处理器访问权限及执行归属，再返回有大小限制的详情。

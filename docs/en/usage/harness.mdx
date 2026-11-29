@@ -18,4 +18,6 @@ In Harness Desktop, **Authorize with Space** opens your default browser. Return 
 
 The first authorized chat message to an Agent creates its managed Harness Bot. Later messages reuse that Bot. To remove an Agent that has a Harness Bot, stop sending messages to it and delete its Harness Bot before deleting the Agent.
 
+Harness Desktop keeps chat history in a local SQLite database, separate from Harness Web's browser history. After upgrading, open the same instance, account, workspace, and Agent to import that chat history from the previous desktop version. Use the same OS account and app profile for the import. The original records are kept.
+
 Harness chat replies carry an `execution: { source: "agent", id }` reference for Inspector. A client can read the trace over encrypted HTS1 HTTP RPC using `monitoring.execution.detail`, providing the access token, selected Workspace, processor, conversation ID, and execution ID. The server checks the current grant/device, Workspace membership, processor access, and ownership of the run before returning the bounded detail.

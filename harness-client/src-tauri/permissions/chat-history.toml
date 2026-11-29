@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-chat-history"
+description = "Allows access to local, scoped chat history."
+commands.allow = ["chat_history"]

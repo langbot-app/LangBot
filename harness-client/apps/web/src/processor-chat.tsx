@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createBoundChatTransport } from '@langbot-harness/core/bound-chat';
-import { BrowserHistory } from '@langbot-harness/core/browser-history';
+import type { ChatHistory } from '@langbot-harness/core/chat-history';
 import { ChatSession } from '@langbot-harness/core/chat-session';
 import type { AssociatedMessage, ChatAttachment, ChatContent, ProcessorSelection } from '@langbot-harness/core/conversations';
 import type { BrowserDeviceKeys } from '@langbot-harness/core/device-keys';
@@ -9,6 +9,7 @@ import type { BindingSession } from './binding-client';
 import type { BoundInstance } from './registry';
 import { ExecutionInspector } from './execution-inspector';
 import { relayFor } from './relay-origin';
+import { openChatHistory } from './chat-history';
 
 type Props = { instance: BoundInstance; deviceKeys: BrowserDeviceKeys; session: BindingSession };
 
@@ -56,14 +57,14 @@ function Conversation({ instance, deviceKeys, session, selection }: Props & { se
   const { instanceId, workspaceUuid, accountUuid, processorUuid, processorKind } = selection;
   useLayoutEffect(() => {
     let alive = true;
-    let history: BrowserHistory | undefined;
+    let history: ChatHistory | undefined;
     const scope = { instanceId, workspaceUuid, accountUuid, processorUuid, processorKind };
     const fail = () => { if (alive) { setError(true); setBusy(false); } };
     void (async () => {
       const device = instance.deviceKid && await deviceKeys.load(instance, instance.deviceKid);
       if (!device || device.deviceId !== instance.deviceId) throw new Error('device_missing');
       if (!alive) return;
-      const db = await BrowserHistory.open();
+      const db = await openChatHistory(scope);
       if (!alive) { db.close(); return; }
       history = db;
       const conversation = (await db.list(scope))[0] ?? await db.create(scope);
