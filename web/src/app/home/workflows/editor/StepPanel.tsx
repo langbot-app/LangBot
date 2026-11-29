@@ -101,7 +101,10 @@ export default function StepPanel({ id }: { id: string }) {
         }
         return next;
       },
-      `${id}:${Object.keys(patch).join()}`,
+      // Only keystrokes undo as one; picking or clearing is its own change.
+      window.event instanceof InputEvent
+        ? `${id}:${Object.keys(patch).join()}`
+        : undefined,
     );
 
   const remove = () => {
