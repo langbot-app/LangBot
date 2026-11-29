@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import io
 import logging
@@ -3596,3 +3597,86 @@ async def test_launch_installation_fails_closed_without_current_ready_runtime(
     context.deactivate_installation_binding(binding)
     with pytest.raises(ValueError, match="no longer current"):
         await manager.launch_plugin_installation(binding)
+
+
+async def test_stop_installation_worker_stdio_eof_during_shutdown_emits_no_loop_error(
+    tmp_path,
+    caplog,
+):
+    from langbot_plugin.runtime.io.handlers.plugin import PluginConnectionHandler
+
+    context, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+    binding = _binding(
+        "installation-a",
+        digest,
+        workspace_uuid="workspace-a",
+    )
+    await manager.apply_plugin_installation(
+        binding,
+        artifact_package=package,
+        enabled=False,
+    )
+    runtime = manager.installation_runtimes[binding]
+    runtime.enabled = True
+
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict[str, object]] = []
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: loop_errors.append(ctx))
+
+    reader = asyncio.StreamReader()
+    run_finished = asyncio.Event()
+
+    class RacingWriter:
+        def write(self, data: bytes) -> None:
+            del data
+
+        async def drain(self) -> None:
+            reader.feed_eof()
+            await run_finished.wait()
+            raise BrokenPipeError("worker exited during shutdown")
+
+        def close(self) -> None:
+            return None
+
+        async def wait_closed(self) -> None:
+            return None
+
+    conn = StdioConnection(reader, RacingWriter())
+    handler = PluginConnectionHandler(
+        conn,
+        context,
+        file_storage_dir=str(tmp_path / "rpc-transfer"),
+    )
+    runtime.plugin_handler = handler
+    manager.plugin_handlers.append(handler)
+
+    async def drive_handler() -> None:
+        await handler.run()
+        run_finished.set()
+
+    run_task = asyncio.create_task(drive_handler())
+    try:
+        await asyncio.sleep(0)
+        context.closing = True
+        manager.mark_stdio_connections_expecting_eof()
+        with caplog.at_level(logging.INFO):
+            await manager._stop_installation_worker(runtime)
+        await run_task
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(previous_handler)
+        if not run_task.done():
+            run_task.cancel()
+            await asyncio.gather(run_task, return_exceptions=True)
+
+    assert loop_errors == []
+    assert "Stdio peer closed during shutdown" in caplog.text
+    assert (
+        "Failed to notify revoked plugin worker: Connection closed during send"
+        in caplog.text
+    )
+    assert not any(record.levelname == "ERROR" for record in caplog.records)

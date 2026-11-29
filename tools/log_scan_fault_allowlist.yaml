@@ -67,6 +67,12 @@
 - pattern: 'core|CORE.PIPELINE|handle||Conversation(#) Request Failed:*RunnerExecutionError: Agent runner plugin:langbot-team/LocalAgent/default execution failed: Connection closed'
   reason: Pipeline chat handler logs the expected RunnerExecutionError when runtime_restart_recovery kills Runtime mid-flight.
   max_count: 1
+- pattern: 'core|CORE.PIPELINE|_check_output||Agent runner plugin:langbot-team/LocalAgent/default execution failed: Plugin langbot-team/LocalAgent not found'
+  reason: runtime_restart_recovery may reconnect WebSocket before the rebuilt Runtime worker registers during the intentional Runtime kill window.
+  max_count: 1
+- pattern: 'core|CORE.PIPELINE|handle||Conversation(#) Request Failed:*RunnerExecutionError: Agent runner plugin:langbot-team/LocalAgent/default execution failed: Plugin langbot-team/LocalAgent not found'
+  reason: runtime_restart_recovery may log the RunnerExecutionError while WebSocket reconnects before the rebuilt Runtime worker registers.
+  max_count: 1
 - pattern: 'core|CORE.API|handler_error||Unhandled HTTP error request_id=# method=GET path=/api/v#/plugins *PluginRuntimeNotConnectedError: Plugin runtime is not connected'
   reason: Bounded readiness probe race if Core and Runtime reconnect momentarily during restart-checks (1 per Core/Runtime restart).
   max_count: 2

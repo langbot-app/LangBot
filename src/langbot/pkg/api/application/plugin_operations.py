@@ -70,6 +70,10 @@ class ReadmeResult(TypedDict):
     readme: str
 
 
+class WebhooksResult(TypedDict):
+    webhooks: list[dict[str, Any]]
+
+
 class FileResult(TypedDict):
     file_key: str
 
@@ -277,6 +281,11 @@ async def readme(ap, context, payload):
             payload.author, payload.plugin_name, language=payload.language
         )
     }
+
+
+async def webhooks(ap, context, payload):
+    await _get(ap, context, payload)
+    return {'webhooks': await ap.plugin_connector.list_plugin_webhooks(payload.author, payload.plugin_name)}
 
 
 async def logs(ap, context, payload):
@@ -694,6 +703,7 @@ def operations() -> list[Operation]:
         Operation('plugin.config.get', view, get_config, PluginInput, ConfigResult),
         Operation('plugin.config.update', manage, update_config, ConfigInput, dict, side_effect=True),
         Operation('plugin.readme', view, readme, ReadmeInput, ReadmeResult),
+        Operation('plugin.webhooks', view, webhooks, PluginInput, WebhooksResult),
         Operation('plugin.logs', Permission.AUDIT_VIEW, logs, LogsInput, dict),
         Operation('plugin.icon', view, icon, PluginInput, BinaryResult),
         Operation('plugin.asset', view, asset, AssetInput, BinaryResult),

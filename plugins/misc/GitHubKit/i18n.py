@@ -64,6 +64,7 @@ TRANSLATIONS = {
         # event formatters
         "ev.push": "  \U0001f4e4 {actor} pushed {n} commit(s) to {ref}{head}",
         "ev.push_head": ": {msg}",
+        "ev.push_nocount": "  \U0001f4e4 {actor} pushed to {ref} ({sha})",
         "ev.pr_opened": "opened",
         "ev.pr_closed": "closed",
         "ev.pr_merged": "merged",
@@ -161,6 +162,7 @@ TRANSLATIONS = {
         # event formatters
         "ev.push": "  \U0001f4e4 {actor} \u63a8\u9001\u4e86 {n} \u4e2a\u63d0\u4ea4\u5230 {ref}{head}",
         "ev.push_head": "\uff1a{msg}",
+        "ev.push_nocount": "  \U0001f4e4 {actor} \u63a8\u9001\u5230 {ref}\uff08{sha}\uff09",
         "ev.pr_opened": "\u5f00\u542f",
         "ev.pr_closed": "\u5173\u95ed",
         "ev.pr_merged": "\u5408\u5e76",

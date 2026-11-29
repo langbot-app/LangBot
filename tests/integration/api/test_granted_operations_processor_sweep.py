@@ -210,6 +210,7 @@ def sweep_app(monkeypatch):
     ap.plugin_connector.get_debug_info = AsyncMock(
         return_value={'debug_url': 'http://test', 'plugin_debug_key': 'k', 'expires_at': '2026-01-01'}
     )
+    ap.plugin_connector.list_plugin_webhooks = AsyncMock(return_value=[])
     ap.plugin_connector.get_plugin_logs = AsyncMock(return_value={'logs': []})
 
     # Background tasks
@@ -270,6 +271,7 @@ MIN_READ_PARAMS = {
     'plugin.github.releases': {'repo_url': 'https://github.com/langbot-app/test/tree/main'},
     'plugin.logs': {'author': 'a', 'plugin_name': 'p'},
     'plugin.readme': {'author': 'a', 'plugin_name': 'p'},
+    'plugin.webhooks': {'author': 'a', 'plugin_name': 'p'},
     'provider.get': {'provider_uuid': 'pr-1'},
     'provider.models.count': {'provider_uuid': 'pr-1'},
     'requester.get': {'requester_name': 'req-1'},
@@ -296,7 +298,7 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
         and not spec.side_effect
         and (spec.principals is None or PrincipalType.PROCESSOR in spec.principals)
     ]
-    assert len(read_op_ids) == 94
+    assert len(read_op_ids) == 95
 
     proc_ctx = await build_processor_request_context(
         sweep_app,

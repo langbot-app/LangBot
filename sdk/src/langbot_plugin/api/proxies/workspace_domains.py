@@ -770,6 +770,15 @@ PluginReadmeOutput = TypedDict('PluginReadmeOutput', {
     'readme': str,
 })
 
+PluginWebhooksArguments = TypedDict('PluginWebhooksArguments', {
+    'author': str,
+    'plugin_name': str,
+})
+
+PluginWebhooksOutput = TypedDict('PluginWebhooksOutput', {
+    'webhooks': builtins.list[dict[str, JSONValue]],
+})
+
 ProviderCreateArguments = TypedDict('ProviderCreateArguments', {
     'provider_data': dict[str, JSONValue],
 })
@@ -1714,6 +1723,11 @@ class PluginDomain:
         'plugin.readme: Fetch the README documentation of an installed plugin in the requested language. Prerequisites: Call plugin.list to obtain author and plugin_name.\nParameters (Python -> wire): author -> author, language -> language, plugin_name -> plugin_name.'
         arguments: PluginReadmeArguments = {'author': author, 'language': language, 'plugin_name': plugin_name}
         return cast(OperationResult[PluginReadmeOutput], await self._workspace.call('plugin.readme', **arguments))
+
+    async def webhooks(self, *, author: str, plugin_name: str) -> OperationResult[PluginWebhooksOutput]:
+        "plugin.webhooks: List the public URLs of an installed plugin's Webhook components, for configuring external systems. The URLs need no login; the plugin verifies callers. Prerequisites: Call plugin.list to obtain author and plugin_name.\nParameters (Python -> wire): author -> author, plugin_name -> plugin_name."
+        arguments: PluginWebhooksArguments = {'author': author, 'plugin_name': plugin_name}
+        return cast(OperationResult[PluginWebhooksOutput], await self._workspace.call('plugin.webhooks', **arguments))
 
 class ProviderDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
