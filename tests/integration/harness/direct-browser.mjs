@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const { chromium } = createRequire(import.meta.url)(process.env.HARNESS_PLAYWRIGHT_MODULE ?? 'playwright-core');
-const { origin, email, password, workspace, probe, scenario } = JSON.parse(process.env.HARNESS_DIRECT_TEST);
+const { origin, email, password, workspace, probe, scenario, codes } = JSON.parse(process.env.HARNESS_DIRECT_TEST);
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN });
 async function run() {
   const page = await browser.newPage({ locale: 'en-US', reducedMotion: scenario === 'revoked' ? 'reduce' : 'no-preference' });
@@ -50,9 +50,29 @@ async function run() {
     await page.getByLabel('Email').fill(email);
     assert.equal(await page.getByRole('button', { name: 'Authorize with Space' }).count(), Number(scenario === 'password-with-space'));
     await page.locator('#direct-password').fill(password);
-    const enrollment = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/harness/instance/password-enrollment', { timeout: 8000 });
-    await page.getByRole('button', { name: 'Sign in and list workspaces' }).click();
-    assert.equal((await enrollment).status(), 200);
+    async function signIn() {
+      const [response] = await Promise.all([
+        page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/harness/instance/password-enrollment', { timeout: 8000 }),
+        page.getByRole('button', { name: 'Sign in and list workspaces' }).click(),
+      ]);
+      return response;
+    }
+    if (scenario === 'totp-retry') {
+      const challenge = await signIn();
+      assert.equal(challenge.status(), 401);
+      assert.equal((await challenge.json()).code, 'totp_required');
+      const input = page.locator('#direct-totp');
+      await input.fill(codes.invalid);
+      const rejected = await signIn();
+      assert.equal(rejected.status(), 401);
+      assert.equal((await rejected.json()).code, 'totp_invalid_code');
+      await page.getByRole('alert').filter({ hasText: 'That authenticator code was not accepted.' }).waitFor();
+      assert.ok(await page.locator('#direct-email').inputValue() === email, 'email was not retained');
+      assert.ok(await page.locator('#direct-password').inputValue() === password, 'password was not retained');
+      assert.ok(await input.inputValue() === codes.invalid, 'authenticator input was not retained');
+      await input.fill(codes.valid);
+    }
+    assert.equal((await signIn()).status(), 200);
   }
   const select = page.locator('#first-workspace');
   await select.waitFor();
@@ -60,7 +80,11 @@ async function run() {
   assert.equal(await page.getByRole('button', { name: 'Connect workspace' }).isDisabled(), true);
   await select.selectOption(workspace);
   await screenshot(`${scenario}-workspace-list`);
-  if (scenario === 'revoked') {
+  const revoke = scenario === 'revoked' || scenario === 'totp-retry';
+  if (scenario === 'totp-retry') {
+    assert.equal(await page.locator('#direct-email, #direct-password, #direct-totp').count(), 0);
+  }
+  if (revoke) {
     const status = await page.evaluate(async key => (await fetch('/_test/revoke', {
       method: 'POST', headers: { Authorization: `Bearer ${key}` },
     })).status, probe);
@@ -69,9 +93,16 @@ async function run() {
   const rpc = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/harness/rpc');
   await page.getByRole('button', { name: 'Connect workspace' }).click();
   assert.equal((await rpc).status(), 200);
-  if (scenario === 'revoked') {
+  if (revoke) {
     await page.getByRole('alert').filter({ hasText: 'Could not connect to this workspace.' }).waitFor();
-    await screenshot('workspace-revoked');
+    if (scenario === 'totp-retry') {
+      assert.ok(await page.locator('#direct-email').inputValue() === '', 'email survived workspace selection');
+      assert.ok(await page.locator('#direct-password').inputValue() === '', 'password survived workspace selection');
+      assert.equal(await page.locator('#direct-totp').count(), 0);
+      console.log('direct-browser totp-retry: wrong code retained fields, corrected code listed workspaces, returning to sign-in left a clean form');
+    } else {
+      await screenshot('workspace-revoked');
+    }
   } else {
     await page.getByText(`${origin} has been bound to your account.`, { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Refresh session' }).click();
@@ -96,6 +127,6 @@ async function run() {
       await screenshot('first-chat-reply');
     }
   }
-  console.log(`direct-browser ${scenario}: verified HTTPS, listed authorized workspace, encrypted selection ${scenario === 'revoked' ? 'denied' : 'succeeded'}`);
+  console.log(`direct-browser ${scenario}: verified HTTPS, listed authorized workspace, encrypted selection ${revoke ? 'denied' : 'succeeded'}`);
 }
 try { await run(); } finally { await browser.close(); }

@@ -50,14 +50,10 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
         let result: PasswordEnrollment | undefined;
         if (form && instance.password) {
           const data = new FormData(form);
-          const password = String(data.get('password') ?? '');
-          const totpCode = String(data.get('totp') ?? '').trim();
-          for (const name of ['password', 'totp']) {
-            const field = form.elements.namedItem(name);
-            if (field instanceof HTMLInputElement) field.value = '';
-          }
           result = await beginPasswordEnrollment({ ...instance, email: String(data.get('email') ?? ''),
-            password, totpCode, signal: AbortSignal.any([op.signal, AbortSignal.timeout(15_000)]) });
+            password: String(data.get('password') ?? ''), totpCode: String(data.get('totp') ?? '').trim(),
+            signal: AbortSignal.any([op.signal, AbortSignal.timeout(15_000)]) });
+          form.reset();
         } else if (!form && instance.space) {
           const attempt = await beginSpaceEnrollment({ ...instance, signal: op.signal });
           op.signal.throwIfAborted();
@@ -80,6 +76,7 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
         if (known && (known.kid !== result.binding.kid || known.pub_ed25519 !== result.binding.pub_ed25519
           || known.pub_x25519 !== result.binding.pub_x25519)) throw new Error('pin_changed');
         setPending(result);
+        setTotp(false);
         return;
       }
       if (!pending.workspaces.some(item => item.uuid === workspace)) return;
