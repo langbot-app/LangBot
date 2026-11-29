@@ -406,13 +406,115 @@ class LogScanHardGateTests(unittest.TestCase):
             self.assertEqual(fail_proc.returncode, 1)
             self.assertIn('Gate: **FAIL**', summary.read_text(encoding='utf-8'))
 
-    def test_daily_endurance_workflow_enforces_hard_log_scan_gate_for_both_lanes(self):
+    def test_fault_allowlist_extends_base_rules_and_bounds_fault_signatures(self):
+        base_path = ROOT / 'tools/log_scan_allowlist.yaml'
+        fault_path = ROOT / 'tools/log_scan_fault_allowlist.yaml'
+        base_rules = yaml.safe_load(base_path.read_text(encoding='utf-8'))
+        fault_rules = yaml.safe_load(fault_path.read_text(encoding='utf-8'))
+        self.assertIsInstance(fault_rules, list)
+        self.assertGreater(len(fault_rules), len(base_rules))
+        for rule in fault_rules:
+            self.assertIsInstance(rule, dict)
+            self.assertTrue(isinstance(rule.get('pattern'), str) and rule['pattern'].strip())
+            self.assertTrue(isinstance(rule.get('reason'), str) and rule['reason'].strip())
+            self.assertIsInstance(rule.get('max_count'), int)
+            self.assertGreater(rule['max_count'], 0)
+            self.assertNotIn('Terminal monitoring write failed', rule['pattern'])
+
+        base_patterns = {rule['pattern'] for rule in base_rules}
+        fault_patterns = {rule['pattern'] for rule in fault_rules}
+        self.assertTrue(base_patterns <= fault_patterns)
+
+        fault_only_lines = [
+            (
+                'core.log',
+                '[2026-11-28 19:35:48.181282+00:00] ERROR [CORE.AGENT] invoke (invoker.py:93) '
+                '[63309][MainThread/query-1][ws=test][Y-abc] Runner plugin:langbot-team/LocalAgent/default unexpected error: '
+                'langbot_plugin.entities.io.errors.ConnectionClosedError: Connection closed',
+                1,
+            ),
+            (
+                'core.log',
+                '[2026-11-28 19:35:48.204706+00:00] ERROR [CORE.PIPELINE] _check_output (pipelinemgr.py:341) '
+                '[63309][MainThread/query-1][ws=test][Y-abc] Agent runner plugin:langbot-team/LocalAgent/default execution failed: Connection closed',
+                1,
+            ),
+            (
+                'core.log',
+                '[2026-11-28 19:35:48.194985+00:00] ERROR [CORE.PIPELINE] handle (chat.py:267) '
+                '[63309][MainThread/query-1][ws=test][Y-abc] Conversation(1) Request Failed: '
+                'langbot.pkg.agent.runner.errors.RunnerExecutionError: Agent runner plugin:langbot-team/LocalAgent/default execution failed: Connection closed',
+                1,
+            ),
+            (
+                'core.log',
+                '[2026-11-28 19:35:46.609792+00:00] ERROR [CORE.API] handler_error (group.py:340) '
+                '[63309][MainThread/Task-70][ws=test][Y-abc] Unhandled HTTP error '
+                'request_id=503ee655-c098-49e6-8f98-11106cff29ea method=GET path=/api/v1/plugins '
+                'langbot.pkg.plugin.errors.PluginRuntimeNotConnectedError: Plugin runtime is not connected',
+                2,
+            ),
+            (
+                'core.log',
+                '[2026-11-28 19:35:46.610720+00:00] ERROR [CORE.HTTP] access (logging.py:89) '
+                '[63309][MainThread/Task-70][ws=test][Y-abc] 127.0.0.1:35018 GET /api/v1/plugins 1.1 500 108 6153',
+                2,
+            ),
+            (
+                'runtime.log',
+                '[2026-11-28 19:35:48.176558+00:00] ERROR [RUNTIME.IO] receive (stdio.py:300) '
+                '[62650][MainThread/Task-238][ws=test][Y-abc] Error receiving message: 标准输出流意外关闭。',
+                5,
+            ),
+            (
+                'core.log',
+                '\n'.join(
+                    [
+                        '[2026-11-28 19:37:35.821179+00:00] ERROR [CORE.PLUGIN] call_tool (handler.py:2133) '
+                        '[63309][MainThread/Task-13828][ws=test][Y-abc] Failed to execute tool read ValueError: Path escapes the workspace boundary.',
+                        '\tTraceback (most recent call last):',
+                        '\tValueError: Path escapes the workspace boundary.',
+                    ]
+                ),
+                1,
+            ),
+        ]
+        for filename, entry, max_count in fault_only_lines:
+            with self.subTest(filename=filename, max_count=max_count), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                log_file = root / filename
+                log_file.write_text(INFO_LINE + '\n' + entry + '\n', encoding='utf-8')
+                rc_strict, _, _ = self._run_main(
+                    ['--input', str(log_file), '--allowlist', str(base_path), '--output', str(root / 'strict')]
+                )
+                self.assertEqual(rc_strict, 1)
+
+                log_file.write_text(INFO_LINE + '\n' + '\n'.join([entry] * max_count) + '\n', encoding='utf-8')
+                rc_bounded, _, _ = self._run_main(
+                    ['--input', str(log_file), '--allowlist', str(fault_path), '--output', str(root / 'bounded')]
+                )
+                self.assertEqual(rc_bounded, 0)
+
+                log_file.write_text(INFO_LINE + '\n' + '\n'.join([entry] * (max_count + 1)) + '\n', encoding='utf-8')
+                rc_over, _, _ = self._run_main(
+                    ['--input', str(log_file), '--allowlist', str(fault_path), '--output', str(root / 'over')]
+                )
+                self.assertEqual(rc_over, 1)
+
+    def test_daily_endurance_workflow_enforces_hard_log_scan_gate_and_isolates_fault_allowlist(self):
         workflow_path = ROOT / '.github/workflows/daily-endurance.yml'
         workflow = yaml.safe_load(workflow_path.read_text(encoding='utf-8'))
         steps = workflow['jobs']['endurance']['steps']
         scan_step = next(step for step in steps if step.get('name') == 'Scan service logs')
         self.assertFalse(scan_step.get('continue-on-error', False))
         self.assertIn('tools.entrypoints.log_scan', scan_step['run'])
+        self.assertIn('tools/log_scan_allowlist.yaml', scan_step['run'])
+        self.assertIn('tools/log_scan_fault_allowlist.yaml', scan_step['run'])
+
+        fault_disconnect_line = (
+            '[2026-11-28 19:35:48.204706+00:00] ERROR [CORE.PIPELINE] _check_output (pipelinemgr.py:341) '
+            '[63309][MainThread/query-1][ws=test][Y-abc] Agent runner plugin:langbot-team/LocalAgent/default execution failed: Connection closed'
+        )
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -420,17 +522,20 @@ class LogScanHardGateTests(unittest.TestCase):
             bindir.mkdir()
             self._make_uv_python_wrapper(bindir)
             (root / 'tools').symlink_to(ROOT / 'tools')
-            for lane in ('mixed', 'scenarios'):
+            for lane in ('mixed', 'contracts', 'faults'):
                 run_dir = root / '.qa/daily' / lane / 'run'
                 run_dir.mkdir(parents=True)
                 for name in ('core.log', 'runtime.log', 'box.log'):
                     (run_dir / name).write_text(INFO_LINE + '\n', encoding='utf-8')
+            (root / '.qa/daily/faults/run/core.log').write_text(
+                INFO_LINE + '\n' + fault_disconnect_line + '\n', encoding='utf-8'
+            )
             summary = root / 'summary.md'
             env = {
                 **os.environ,
                 'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
                 'PYTHONPATH': str(ROOT),
-                'WORKLOAD': 'both',
+                'WORKLOAD': 'all',
                 'GITHUB_STEP_SUMMARY': str(summary),
             }
 
@@ -439,23 +544,30 @@ class LogScanHardGateTests(unittest.TestCase):
             )
             self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
             summary_text = summary.read_text(encoding='utf-8')
-            self.assertIn('### Service logs (mixed)', summary_text)
-            self.assertIn('### Service logs (scenarios)', summary_text)
-            self.assertTrue((root / '.qa/daily/mixed/run/log-anomalies.json').is_file())
-            self.assertTrue((root / '.qa/daily/scenarios/run/log-anomalies.json').is_file())
+            for lane in ('mixed', 'contracts', 'faults'):
+                self.assertIn(f'### Service logs ({lane})', summary_text)
+                self.assertTrue((root / '.qa/daily' / lane / 'run/log-anomalies.json').is_file())
 
             summary.write_text('', encoding='utf-8')
-            (root / '.qa/daily/scenarios/run/core.log').write_text(
-                INFO_LINE + '\n' + ERROR_LINE + '\n', encoding='utf-8'
+            (root / '.qa/daily/contracts/run/core.log').write_text(
+                INFO_LINE + '\n' + fault_disconnect_line + '\n', encoding='utf-8'
             )
-            fail_proc = subprocess.run(
+            contracts_fail = subprocess.run(
                 ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
             )
-            self.assertEqual(fail_proc.returncode, 1)
-            fail_summary = summary.read_text(encoding='utf-8')
-            self.assertIn('### Service logs (mixed)', fail_summary)
-            self.assertIn('### Service logs (scenarios)', fail_summary)
-            self.assertIn('Gate: **FAIL**', fail_summary)
+            self.assertEqual(contracts_fail.returncode, 1)
+            contracts_summary = summary.read_text(encoding='utf-8')
+            self.assertIn('### Service logs (contracts)', contracts_summary)
+            self.assertIn('Gate: **FAIL**', contracts_summary)
+
+            (root / '.qa/daily/contracts/run/core.log').write_text(INFO_LINE + '\n', encoding='utf-8')
+            summary.write_text('', encoding='utf-8')
+            (root / '.qa/daily/faults/run/core.log').write_text(INFO_LINE + '\n' + ERROR_LINE + '\n', encoding='utf-8')
+            faults_fail = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(faults_fail.returncode, 1)
+            self.assertIn('Gate: **FAIL**', summary.read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

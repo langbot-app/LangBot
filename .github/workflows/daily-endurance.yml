@@ -16,20 +16,20 @@ on:
         type: boolean
         default: false
       workload:
-        description: 'Run both mixed load and finite fault/lifecycle contracts, or a single workload'
+        description: 'Run all three lanes (mixed, contracts, faults), or a single lane (both aliases all)'
         type: choice
-        options: [both, mixed, contracts]
-        default: both
+        options: [all, both, mixed, contracts, faults]
+        default: all
       scenario_groups:
-        description: 'Contracts/both mode: local groups, space separated; empty runs base cases'
+        description: 'Contracts lane: clean local groups (excludes faults), space separated; empty runs base cases'
         type: string
-        default: 'faults resources lifecycle plugins'
+        default: 'resources lifecycle plugins'
       extra_plugins:
-        description: 'Contracts/both mode: additional source plugin paths'
+        description: 'Contracts lane: additional source plugin paths'
         type: string
         default: 'misc/EssentialCommands misc/FAQManager'
       restart_services:
-        description: 'Contracts/both mode: check owned Core and Runtime restarts once'
+        description: 'Faults lane: check owned Core and Runtime restarts once'
         type: boolean
         default: true
 
@@ -104,14 +104,14 @@ jobs:
     uses: ./.github/workflows/plugins-plugin-catalog.yml
 
   endurance:
-    name: Daily mixed load and scenario contracts
+    name: Daily mixed load, contracts, and fault drills
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       SPACE__DISABLE_TELEMETRY: 'true'
       ANONYMIZED_TELEMETRY: 'False'
-      WORKLOAD: ${{ github.event_name == 'schedule' && 'both' || inputs.workload }}
-      SCENARIO_GROUPS: ${{ github.event_name == 'schedule' && 'faults resources lifecycle plugins' || inputs.scenario_groups }}
+      WORKLOAD: ${{ github.event_name == 'schedule' && 'all' || inputs.workload }}
+      SCENARIO_GROUPS: ${{ github.event_name == 'schedule' && 'resources lifecycle plugins' || inputs.scenario_groups }}
       EXTRA_PLUGINS: ${{ github.event_name == 'schedule' && 'misc/EssentialCommands misc/FAQManager' || inputs.extra_plugins }}
       RESTART_SERVICES: ${{ github.event_name == 'schedule' || inputs.restart_services }}
     steps:
@@ -130,19 +130,19 @@ jobs:
         id: lbctl
       - name: Prepare sandbox image
         run: docker pull python:3.12-alpine
-      - name: Run daily mixed load and scenario contracts
+      - name: Run daily mixed load, contracts, and fault drills
         id: execute
         env:
           LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
         run: |
           case "$WORKLOAD" in
-            both|mixed|contracts) ;;
+            all|both|mixed|contracts|faults) ;;
             *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
           esac
           mkdir -p .qa/daily
           printf '%s\n' "$WORKLOAD" > .qa/daily-workload.txt
           rc=0
-          if [[ "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then
+          if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then
             mkdir -p .qa/daily/mixed
             printf 'mixed\n' > .qa/daily/mixed/daily-workload.txt
             set +e
@@ -157,23 +157,46 @@ jobs:
               rc=$mixed_rc
             fi
           fi
-          if [[ "$WORKLOAD" == both || "$WORKLOAD" == contracts ]]; then
+          if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == contracts ]]; then
             read -r -a groups <<< "$SCENARIO_GROUPS"
+            for group in "${groups[@]}"; do
+              if [[ "$group" == faults ]]; then
+                echo "The contracts lane excludes faults; use workload=faults or workload=all." >&2
+                exit 2
+              fi
+            done
             read -r -a extras <<< "$EXTRA_PLUGINS"
-            args=(--suite scenarios --scenario-groups "${groups[@]}" --extra-plugins "${extras[@]}")
-            if [[ "$RESTART_SERVICES" == true ]]; then args+=(--restart-services); fi
-            mkdir -p .qa/daily/scenarios
-            printf 'contracts\n' > .qa/daily/scenarios/daily-workload.txt
+            args=(--suite scenarios --scenario-groups "${groups[@]}")
+            if (( ${#extras[@]} > 0 )); then args+=(--extra-plugins "${extras[@]}"); fi
+            mkdir -p .qa/daily/contracts
+            printf 'contracts\n' > .qa/daily/contracts/daily-workload.txt
             set +e
             uv run --no-sync python -m tools.entrypoints.regression_ci \
-              "${args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/scenarios/run
-            scenarios_rc=$?
+              "${args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/contracts/run
+            contracts_rc=$?
             set -e
-            if (( scenarios_rc == 0 )); then
-              printf 'success\n' > .qa/daily/scenarios/step-outcome.txt
+            if (( contracts_rc == 0 )); then
+              printf 'success\n' > .qa/daily/contracts/step-outcome.txt
             else
-              printf 'failure\n' > .qa/daily/scenarios/step-outcome.txt
-              rc=$scenarios_rc
+              printf 'failure\n' > .qa/daily/contracts/step-outcome.txt
+              rc=$contracts_rc
+            fi
+          fi
+          if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == faults ]]; then
+            fault_args=(--suite scenarios --scenario-groups faults)
+            if [[ "$RESTART_SERVICES" == true ]]; then fault_args+=(--restart-services); fi
+            mkdir -p .qa/daily/faults
+            printf 'faults\n' > .qa/daily/faults/daily-workload.txt
+            set +e
+            uv run --no-sync python -m tools.entrypoints.regression_ci \
+              "${fault_args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/faults/run
+            faults_rc=$?
+            set -e
+            if (( faults_rc == 0 )); then
+              printf 'success\n' > .qa/daily/faults/step-outcome.txt
+            else
+              printf 'failure\n' > .qa/daily/faults/step-outcome.txt
+              rc=$faults_rc
             fi
           fi
           exit "$rc"
@@ -183,12 +206,11 @@ jobs:
           RUN_OUTCOME: ${{ steps.execute.outcome }}
         run: |
           lanes=()
-          if [[ "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then lanes+=(mixed); fi
-          if [[ "$WORKLOAD" == both || "$WORKLOAD" == contracts ]]; then lanes+=(scenarios); fi
-          if (( ${#lanes[@]} == 0 )); then
-            echo "Unknown workload: $WORKLOAD" >&2
-            exit 2
-          fi
+          case "$WORKLOAD" in
+            all|both) lanes=(mixed contracts faults) ;;
+            mixed|contracts|faults) lanes=("$WORKLOAD") ;;
+            *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
+          esac
           status=0
           for lane in "${lanes[@]}"; do
             outcome="$RUN_OUTCOME"
@@ -208,12 +230,11 @@ jobs:
         if: always()
         run: |
           lanes=()
-          if [[ "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then lanes+=(mixed); fi
-          if [[ "$WORKLOAD" == both || "$WORKLOAD" == contracts ]]; then lanes+=(scenarios); fi
-          if (( ${#lanes[@]} == 0 )); then
-            echo "Unknown workload: $WORKLOAD" >&2
-            exit 2
-          fi
+          case "$WORKLOAD" in
+            all|both) lanes=(mixed contracts faults) ;;
+            mixed|contracts|faults) lanes=("$WORKLOAD") ;;
+            *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
+          esac
           run_args=()
           http_log_args=()
           missing_lanes=()
@@ -254,12 +275,11 @@ jobs:
         run: |
           shopt -s nullglob
           lanes=()
-          if [[ "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then lanes+=(mixed); fi
-          if [[ "$WORKLOAD" == both || "$WORKLOAD" == contracts ]]; then lanes+=(scenarios); fi
-          if (( ${#lanes[@]} == 0 )); then
-            echo "Unknown workload: $WORKLOAD" >&2
-            exit 2
-          fi
+          case "$WORKLOAD" in
+            all|both) lanes=(mixed contracts faults) ;;
+            mixed|contracts|faults) lanes=("$WORKLOAD") ;;
+            *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
+          esac
           status=0
           for lane in "${lanes[@]}"; do
             run_dir=".qa/daily/$lane/run"
@@ -279,10 +299,14 @@ jobs:
               status=1
               continue
             fi
+            allowlist="tools/log_scan_allowlist.yaml"
+            if [[ "$lane" == faults ]]; then
+              allowlist="tools/log_scan_fault_allowlist.yaml"
+            fi
             set +e
             uv run --no-sync python -m tools.entrypoints.log_scan \
               --input "${present_logs[@]}" \
-              --allowlist tools/log_scan_allowlist.yaml --output "$run_dir"
+              --allowlist "$allowlist" --output "$run_dir"
             lane_rc=$?
             set -e
             if [ -f "$run_dir/log-anomalies.md" ]; then
