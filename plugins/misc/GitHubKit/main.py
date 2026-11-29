@@ -711,6 +711,14 @@ EVENT_ALIASES = {
 }
 
 
+def _short_ref(ref: str) -> str:
+    """Drop the ``refs/heads/`` or ``refs/tags/`` prefix and keep slashes in the name."""
+    for prefix in ("refs/heads/", "refs/tags/"):
+        if ref.startswith(prefix):
+            return ref[len(prefix):]
+    return ref
+
+
 def _event_kind(ev: dict) -> str:
     return _EVENT_TYPE_MAP.get(ev.get("type", ""), ev.get("type", "").lower())
 
@@ -720,8 +728,13 @@ def _format_event(lang: str, repo: str, ev: dict) -> str:
     actor = (ev.get("actor") or {}).get("login", "?")
     payload = ev.get("payload", {})
     if etype == "PushEvent":
-        ref = (payload.get("ref") or "").split("/")[-1]
+        ref = _short_ref(payload.get("ref") or "")
         commits = payload.get("commits", [])
+        if "size" not in payload and not commits:
+            # The Events API no longer sends the commits or the size of a push
+            # (GitHub changelog 2025-08-08), so there is no count to report.
+            sha = (payload.get("head") or "")[:7]
+            return get_text(lang, "ev.push_nocount", actor=actor, ref=ref, sha=sha)
         n = payload.get("size", len(commits))
         head = ""
         if commits:
