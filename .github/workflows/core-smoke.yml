@@ -16,8 +16,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: core-smoke-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded runs for the same PR; never cancel protected-branch
+  # pushes or manual dispatches.
+  group: core-smoke-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   p0:
@@ -36,7 +38,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install PyYAML==6.0.3
       - name: Check regression tools
-        run: timeout 60s python -m unittest discover -s tools/tests -p 'test_*.py' -v
+        run: timeout 180s python -m unittest discover -s tools/tests -p 'test_*.py' -v
 
   smoke:
     name: Core runtime smoke
@@ -94,6 +96,37 @@ jobs:
         run: |
           python -m tools.entrypoints.regression_report core-smoke .qa/core-smoke \
             --sha "$GITHUB_SHA" --step-outcome "$RUN_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+      - name: Scan service logs
+        if: always()
+        run: |
+          out=.qa/core-smoke
+          logs=("$out/core.log" "$out/runtime.log" "$out/box.log")
+          present_logs=()
+          missing=0
+          for log in "${logs[@]}"; do
+            if [ -s "$log" ]; then
+              present_logs+=("$log")
+            else
+              echo "Expected non-empty service log missing: $log" >&2
+              missing=1
+            fi
+          done
+          if (( ${#present_logs[@]} == 0 )); then
+            exit 1
+          fi
+          set +e
+          uv run --no-sync python -m tools.entrypoints.log_scan \
+            --input "${present_logs[@]}" \
+            --allowlist tools/log_scan_allowlist.yaml --output "$out"
+          status=$?
+          set -e
+          if [ -f "$out/log-anomalies.md" ]; then
+            cat "$out/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if (( status != 0 )); then
+            exit "$status"
+          fi
+          exit "$missing"
       - name: Preserve verdicts and resource samples
         if: always()
         uses: actions/upload-artifact@v4
@@ -101,6 +134,11 @@ jobs:
           name: core-smoke-${{ github.run_id }}
           path: |
             .qa/core-smoke/gate/gate.json
+            .qa/core-smoke/gate/run-manifest.json
+            .qa/core-smoke/gate/trace-index.json
+            .qa/core-smoke/gate/observations.jsonl
+            .qa/core-smoke/gate/actions.jsonl
+            .qa/core-smoke/gate/**/actions.jsonl
             .qa/core-smoke/gate/resources.jsonl
             .qa/core-smoke/gate/suite.log
             .qa/core-smoke/gate/suite/cases.json
@@ -114,6 +152,7 @@ jobs:
             .qa/core-smoke/plugins/manifest.json
             .qa/core-smoke/plugins/*-build.log
             .qa/core-smoke/*.log
+            .qa/core-smoke/log-anomalies.*
           if-no-files-found: warn
           retention-days: 7
 

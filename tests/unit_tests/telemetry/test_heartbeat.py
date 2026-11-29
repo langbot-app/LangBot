@@ -56,6 +56,7 @@ def make_app():
 
     # platform manager with one enabled bot
     bot = Mock()
+    bot.bot_entity = SimpleNamespace(command_settings={}, message_policy={}, event_bindings=[])
     bot.enable = True
     bot.adapter = Mock()
     bot.adapter.__class__.__name__ = 'TelegramAdapter'
@@ -261,6 +262,29 @@ class TestBuildHeartbeatPayload:
         ap.workspace_service.list_active_execution_bindings.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_cloud_payload_does_not_scan_instance_bots_per_workspace(self):
+        # LANG-752: every Cloud Workspace payload used to walk all instance bots
+        # (O(workspaces x bots) resolve_policy calls), starving the event loop.
+        heartbeat = get_heartbeat_module()
+        iterations = 0
+
+        class CountingBots(list):
+            def __iter__(self):
+                nonlocal iterations
+                iterations += 1
+                return super().__iter__()
+
+        ap = make_app()
+        ap.platform_mgr.bots = CountingBots([SimpleNamespace(enable=True, adapter=object())])
+        resource = {'workspace_uuid': 'workspace-a', 'bot_count': 3, 'adapters': ['A']}
+
+        payload = await heartbeat.build_heartbeat_payload(ap, workspace_uuid='workspace-a', workspace_resource=resource)
+
+        assert iterations == 0
+        assert payload['features']['bot_count'] == 3
+        assert payload['features']['adapters'] == ['A']
+
+    @pytest.mark.asyncio
     async def test_no_user_content_fields(self):
         """The heartbeat must never carry message content / credentials keys."""
         heartbeat = get_heartbeat_module()
@@ -268,3 +292,27 @@ class TestBuildHeartbeatPayload:
         flat = json.dumps(payload).lower()
         for forbidden in ('api_key', 'password', 'token', 'message_content'):
             assert forbidden not in flat
+
+
+def test_message_policy_counts_only_count_departures_from_command_defaults():
+    heartbeat = get_heartbeat_module()
+
+    def bot(**command_settings):
+        return SimpleNamespace(message_policy={}, event_bindings=[], command_settings=command_settings)
+
+    default = heartbeat._message_policy_counts([bot()])
+    # /model is off by default; a default bot has not turned any built-in off.
+    assert default['builtin_disabled_bots'] == 0
+    assert default['commands_disabled_bots'] == 0
+    assert default['custom_prefix_bots'] == 0
+
+    changed = heartbeat._message_policy_counts(
+        [
+            bot(builtin={'help': {'enabled': False}}),
+            bot(builtin={'model': {'enabled': True}}),
+            bot(enabled=False, prefixes=['!']),
+        ]
+    )
+    assert changed['builtin_disabled_bots'] == 1
+    assert changed['commands_disabled_bots'] == 1
+    assert changed['custom_prefix_bots'] == 1

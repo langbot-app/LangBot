@@ -72,6 +72,37 @@ class ArrivalScheduleTests(unittest.TestCase):
         self.assertEqual(summary['expired'], 7)
         self.assertTrue(summary['conserved'])
 
+    def test_drain_all_dispatches_pending_arrivals_after_deadline(self):
+        settled, calls = [], []
+        started = time.monotonic()
+
+        def execute(item):
+            calls.append(item['arrival_id'])
+            time.sleep(0.02)
+            return {'status': 'ok'}
+
+        summary = run_open_loop(
+            started=started,
+            duration=0.05,
+            rps=100,
+            workers=2,
+            queue_capacity=None,
+            execute=execute,
+            key_for=lambda index: None,
+            blocked=lambda key: False,
+            settle=lambda item, outcome, row: settled.append({**item, 'outcome': outcome}),
+            stop=threading.Event(),
+            drain_all=True,
+            drain_timeout=1,
+        )
+        self.assertEqual(summary['scheduled'], 5)
+        self.assertEqual(summary['dispatched'], 5)
+        self.assertEqual(summary['dropped'], 0)
+        self.assertEqual(summary['expired'], 0)
+        self.assertTrue(summary['drain_all'])
+        self.assertEqual(sorted(calls), list(range(5)))
+        self.assertTrue(summary['conserved'])
+
 
 class CliTrafficArrivalTests(unittest.TestCase):
     def test_slow_independent_cli_accounts_for_wire_calls_queue_full_and_deadline(self):
@@ -147,6 +178,18 @@ print(json.dumps({'ok': True, 'data': {'status': 'completed', 'reply': 'CLI_OK'}
             self.assertLess(rows[0]['dispatch_elapsed'], 0.4)
             self.assertGreater(rows[0]['completed_elapsed'], 0.4)
             self.assertNotIn('group_id', rows[0])
+            self.assertTrue(rows[0]['trace_id'].startswith('Y-'))
+            matched_arrival = next(item for item in arrivals if item['arrival_id'] == rows[0]['arrival_id'])
+            self.assertEqual(rows[0]['action_id'], matched_arrival['action_id'])
+            self.assertEqual(rows[0]['trace_id'], matched_arrival['trace_id'])
+            trace_index = json.loads((output / 'trace-index.json').read_text())
+            self.assertEqual(trace_index['unindexed_records'], 0)
+            self.assertEqual(trace_index['missing_trace_observations'], 0)
+            self.assertTrue(
+                any(
+                    ref['artifact'] == 'requests.jsonl' for entry in trace_index['entries'] for ref in entry['evidence']
+                )
+            )
             self.assertEqual(sorted(item['arrival_id'] for item in arrivals), list(range(40)))
             self.assertTrue(all(item['serialization_key'] is None for item in arrivals))
 

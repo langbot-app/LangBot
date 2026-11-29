@@ -10,14 +10,13 @@ import base64
 import contextlib
 import contextvars
 import copy
-import traceback
 import uuid
 from dataclasses import dataclass
 
 import pydantic
 import sqlalchemy
-import sqlalchemy.dialects.postgresql
-import sqlalchemy.dialects.sqlite
+
+from ..persistence.dialect import upsert_insert
 
 from langbot_plugin.runtime.io import handler
 from langbot_plugin.runtime.io.connection import Connection
@@ -89,8 +88,10 @@ _HOST_RESERVED_QUERY_VAR_PREFIXES = (
 _HOST_RESERVED_QUERY_VAR_KEYS = frozenset(
     {
         '_activated_skills',
+        '_bot_command_settings',
         '_fallback_model_uuids',
         '_routed_by_rule',
+        '_message_route_id',
     }
 )
 
@@ -1269,7 +1270,11 @@ class RuntimeConnectionHandler(handler.Handler):
                     data={},
                 )
             except Exception as e:
-                traceback.print_exc()
+                self.ap.logger.exception(
+                    'Failed to initialize plugin settings for %s/%s',
+                    plugin_author,
+                    plugin_name,
+                )
                 return handler.ActionResponse.error(
                     message=f'Failed to initialize plugin settings: {e}',
                 )
@@ -1360,11 +1365,11 @@ class RuntimeConnectionHandler(handler.Handler):
 
             plugin = _plugin_handler_ref(plugin_identity)
             try:
-                await query.adapter.reply_message(
-                    query.message_event,
-                    message_chain_obj,
-                    quote_origin,
-                )
+                policy = getattr(query, '_message_policy', None)
+                if policy is not None and hasattr(query, '_listener_plugins'):
+                    await policy.send_command_reply(query, message_chain_obj, quote_origin)
+                else:
+                    await query.adapter.reply_message(query.message_event, message_chain_obj, quote_origin)
             except Exception as exc:
                 await MonitoringHelper.record_plugin_reply(self.ap, query, plugin, message_chain_obj, error=exc)
                 raise
@@ -1467,15 +1472,9 @@ class RuntimeConnectionHandler(handler.Handler):
                     message=f'Query with query_id {query_id} not found',
                 )
 
-            from ..agent.runner.context_reset import reset_runner_context
-            from ..agent.runner.query_entry_adapter import QueryEntryAdapter
+            from ..agent.runner.context_reset import reset_conversation
 
-            conversation_id = QueryEntryAdapter._build_conversation_context(query).conversation_id
-            async with self.ap.persistence_mgr.tenant_uow(action_context.workspace_uuid):
-                await reset_runner_context(
-                    self.ap.persistence_mgr, action_context.workspace_uuid, query.bot_uuid, conversation_id
-                )
-            query.session.using_conversation = None
+            await reset_conversation(self.ap, query)
 
             return handler.ActionResponse.success(
                 data={},
@@ -1781,15 +1780,6 @@ class RuntimeConnectionHandler(handler.Handler):
                 if error:
                     return error
 
-            if not await self._resource_exists(
-                persistence_model.LLMModel,
-                persistence_model.LLMModel.uuid,
-                llm_model_uuid,
-                action_context.workspace_uuid,
-            ):
-                return handler.ActionResponse.error(
-                    message=f'LLM model with llm_model_uuid {llm_model_uuid} not found',
-                )
             try:
                 llm_model = await self.ap.model_mgr.get_model_by_uuid(
                     self._execution_context(action_context),
@@ -1865,15 +1855,6 @@ class RuntimeConnectionHandler(handler.Handler):
                 if error:
                     return error
 
-            if not await self._resource_exists(
-                persistence_model.LLMModel,
-                persistence_model.LLMModel.uuid,
-                llm_model_uuid,
-                action_context.workspace_uuid,
-            ):
-                return handler.ActionResponse.error(
-                    message=f'LLM model with llm_model_uuid {llm_model_uuid} not found',
-                )
             try:
                 execution_context = self._execution_context(action_context)
                 llm_model = await self.ap.model_mgr.get_model_by_uuid(
@@ -1969,16 +1950,6 @@ class RuntimeConnectionHandler(handler.Handler):
                     yield error
                     return
 
-            if not await self._resource_exists(
-                persistence_model.LLMModel,
-                persistence_model.LLMModel.uuid,
-                llm_model_uuid,
-                action_context.workspace_uuid,
-            ):
-                yield handler.ActionResponse.error(
-                    message=f'LLM model with llm_model_uuid {llm_model_uuid} not found',
-                )
-                return
             try:
                 execution_context = self._execution_context(action_context)
                 llm_model = await self.ap.model_mgr.get_model_by_uuid(
@@ -2160,7 +2131,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     return handler.ActionResponse.success(data={'result': result})
                 return handler.ActionResponse.success(data={'tool_response': result})
             except Exception as e:
-                traceback.print_exc()
+                self.ap.logger.exception('Failed to execute tool %s', tool_name)
                 return handler.ActionResponse.error(
                     message=f'Failed to execute tool {tool_name}: {e}',
                 )
@@ -2225,7 +2196,7 @@ class RuntimeConnectionHandler(handler.Handler):
 
                 return handler.ActionResponse.success(data={'tool': tool_detail})
             except Exception as e:
-                traceback.print_exc()
+                self.ap.logger.exception('Failed to get tool detail for %s', tool_name)
                 return handler.ActionResponse.error(
                     message=f'Failed to get tool detail for {tool_name}: {e}',
                 )
@@ -2338,24 +2309,19 @@ class RuntimeConnectionHandler(handler.Handler):
                 )
                 return handler.ActionResponse.success(data={})
 
-            dialect_name = self.ap.persistence_mgr.get_db_engine().dialect.name
-            insert = {
-                'postgresql': sqlalchemy.dialects.postgresql.insert,
-                'sqlite': sqlalchemy.dialects.sqlite.insert,
-            }.get(dialect_name)
-            if insert is None:
-                return handler.ActionResponse.error(message=f'Unsupported storage database dialect: {dialect_name}')
+            try:
+                insert_statement = upsert_insert(self.ap.persistence_mgr, persistence_bstorage.BinaryStorage)
+            except ValueError as exc:
+                return handler.ActionResponse.error(message=str(exc))
             await self.ap.persistence_mgr.execute_async(
-                insert(persistence_bstorage.BinaryStorage)
-                .values(
+                insert_statement.values(
                     workspace_uuid=action_context.workspace_uuid,
                     unique_key=unique_key,
                     key=key,
                     owner_type=owner_type,
                     owner=owner,
                     value=value,
-                )
-                .on_conflict_do_update(
+                ).on_conflict_do_update(
                     index_elements=['workspace_uuid', 'unique_key'],
                     set_={'value': value},
                 )
@@ -3727,6 +3693,20 @@ class RuntimeConnectionHandler(handler.Handler):
             )
 
         return result['tool_response']
+
+    async def list_plugin_registrations(self, include_plugins):
+        from langbot_plugin.entities.io.errors import ActionCallError
+
+        action = getattr(LangBotToRuntimeAction, 'LIST_PLUGIN_REGISTRATIONS', None)
+        if action is None:
+            return None
+        try:
+            result = await self.call_action(action, {'include_plugins': include_plugins}, timeout=10)
+        except ActionCallError as exc:
+            if f'Action {action.value} not found' in str(exc):
+                return None
+            raise
+        return result['plugins']
 
     async def list_commands(self, include_plugins: list[str] | None = None) -> list[dict[str, Any]]:
         """List commands"""

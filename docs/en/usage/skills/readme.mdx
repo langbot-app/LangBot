@@ -77,9 +77,9 @@ Automatic asset import handles local files with verifiable instance ownership. U
 Retain the old directories and a database restore point from the maintenance window. New-mode writes do not update those directories. Rolling back requires restoring that database point and old configuration together, or exporting and restoring all new versions and assets first. Merely selecting `filesystem` / `local` hides new writes. This change separates Box-related files; configuration, plugin private data and other Core subsystems retain their own persistence requirements.
 
 
-## Enabling in a Pipeline
+## Enabling in a Chat
 
-Once a skill is installed, the pipeline extension config decides which skills the Agent can see:
+Once a skill is installed, the Chat's extension config decides which skills the Agent can see:
 
 - Enable "all skills", or
 - Bind only specific skills
@@ -147,7 +147,8 @@ Use **Share to Space** on a skill's detail page to submit the current Skill pack
 |---------|---------------|
 | Skill list is empty | Workspace, Skill bindings, `skills.persistence` and `skills.root` |
 | Agent doesn't activate a skill | Whether `description` is specific, whether the pipeline has the skill bound, whether the model supports function calling |
-| Files missing after activation | Files must live inside the Skill package; use the version path returned by activation |
+| Files missing after activation | Files must live inside the Skill package; use the version path returned by activation (`/workspace/.skills/{skill-name}/`) |
+| `write`/`edit` cannot change an activated skill | An activated revision is immutable; copy it to `/workspace/skill-drafts`, edit it there, then call `register_skill` |
 | `register_skill` errors | The path must be under `/workspace`, and the directory or subdirectories within two levels must contain `SKILL.md` |
 
 <Note>
