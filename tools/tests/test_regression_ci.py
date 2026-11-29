@@ -12,6 +12,7 @@ from unittest.mock import patch
 import yaml
 
 from tools.entrypoints.regression_ci import SUITE_BUDGETS, _remove_box_container, main, mixed_scenarios, suite_profile
+from tools.entrypoints.regression_coverage import load_catalog
 from tools.entrypoints.regression_suite import validate
 
 
@@ -808,6 +809,347 @@ class MixedScheduleTest(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, expected, result.stderr)
                     self.assertIn('migrations', summary.read_text())
+
+    def test_state_isolation_workloads_report_matching_budgets_and_reject_conflicts(self):
+        for suite_name, expected_budget in (
+            ('state', 300),
+            ('isolation', 300),
+            ('cli', 180),
+            ('plugin-lifecycle', 600),
+        ):
+            with self.subTest(suite=suite_name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder) / suite_name / 'run'
+                (root / 'gate/suite').mkdir(parents=True)
+                (root.parent / 'daily-workload.txt').write_text(suite_name + '\n')
+                (root / 'gate/suite/profile.json').write_text(json.dumps({'coverage_suite': suite_name}))
+                (root / 'gate/gate.json').write_text(json.dumps({'passed': True, 'budget_seconds': expected_budget}))
+                (root / 'gate/suite/summary.json').write_text(json.dumps({'passed': True}))
+                result = run_report('daily', root)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('Daily regression: PASS', result.stdout)
+                self.assertIn(
+                    f'Workload: `{suite_name}`. Configured execution guard: {expected_budget} seconds.',
+                    result.stdout,
+                )
+
+                wrong = 'cli' if suite_name != 'cli' else 'state'
+                (root.parent / 'daily-workload.txt').write_text(wrong + '\n')
+                conflict = run_report('daily', root)
+                self.assertEqual(conflict.returncode, 1)
+                self.assertIn(f"conflicts with recorded '{suite_name}' run", conflict.stdout)
+
+    def test_state_isolation_job_isolates_outputs_allowlists_and_excludes_pr_ci(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        workflow = self.workflow()
+        self.assertEqual(set(workflow[True].keys()), {'schedule', 'workflow_dispatch'})
+        for pr_workflow in ('.github/workflows/run-tests.yml', '.github/workflows/core-smoke.yml'):
+            text = (repo_root / pr_workflow).read_text(encoding='utf-8')
+            for suite_name in ('state', 'isolation', 'cli', 'plugin-lifecycle'):
+                self.assertNotIn(f'--suite {suite_name}', text)
+
+        jobs = workflow['jobs']
+        job = jobs['state-isolation-contracts']
+        self.assertNotIn('needs', job)
+        self.assertEqual(job['env']['SPACE__DISABLE_TELEMETRY'], 'true')
+        steps = {step.get('name'): step for step in job['steps']}
+        upload = steps['Preserve state, isolation, CLI, and plugin-lifecycle evidence']
+        self.assertEqual(upload['with']['name'], 'daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}')
+
+        execute_cmd = steps['Run daily state, isolation, CLI, and plugin-lifecycle suites']['run']
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_stub = bindir / 'uv'
+            uv_stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\n')
+            uv_stub.chmod(0o700)
+            subprocess.run(
+                ['bash', '-e', '-c', execute_cmd],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                env={
+                    **os.environ,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'TEST_CALLS': str(root / 'calls.txt'),
+                    'LBCTL_BIN': '/usr/local/bin/lbctl',
+                },
+            )
+            calls = [line.split() for line in (root / 'calls.txt').read_text().splitlines()]
+            expected_suites = ['state', 'isolation', 'cli', 'plugin-lifecycle']
+            self.assertEqual(len(calls), 4)
+            self.assertEqual([args[args.index('--suite') + 1] for args in calls], expected_suites)
+            outputs = [args[args.index('--output') + 1] for args in calls]
+            self.assertEqual(len(set(outputs)), 4)
+            self.assertEqual(outputs, [f'.qa/daily-state-isolation/{name}/run' for name in expected_suites])
+            for args in calls:
+                self.assertNotIn('--scenario-groups', args)
+                self.assertNotIn('--restart-services', args)
+            for name in expected_suites:
+                self.assertEqual(
+                    (root / f'.qa/daily-state-isolation/{name}/daily-workload.txt').read_text().strip(), name
+                )
+                self.assertEqual(
+                    (root / f'.qa/daily-state-isolation/{name}/step-outcome.txt').read_text().strip(), 'success'
+                )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_stub = bindir / 'uv'
+            uv_stub.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\ncase "$*" in *"--suite state"*) exit 1 ;; esac\n'
+            )
+            uv_stub.chmod(0o700)
+            failed = subprocess.run(
+                ['bash', '-e', '-c', execute_cmd],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'TEST_CALLS': str(root / 'calls.txt'),
+                    'LBCTL_BIN': '/usr/local/bin/lbctl',
+                },
+            )
+            self.assertEqual(failed.returncode, 1)
+            self.assertEqual(len((root / 'calls.txt').read_text().splitlines()), 4)
+            self.assertEqual((root / '.qa/daily-state-isolation/state/step-outcome.txt').read_text().strip(), 'failure')
+            for name in ('isolation', 'cli', 'plugin-lifecycle'):
+                self.assertEqual(
+                    (root / f'.qa/daily-state-isolation/{name}/step-outcome.txt').read_text().strip(), 'success'
+                )
+
+        scan_step = steps['Scan service logs']
+        self.assertFalse(scan_step.get('continue-on-error', False))
+        self.assertIn('tools/log_scan_allowlist.yaml', scan_step['run'])
+        self.assertIn('tools/log_scan_fault_allowlist.yaml', scan_step['run'])
+
+        info_line = (
+            '[2026-11-29 00:00:00.000000+00:00] INFO  [CORE.HTTP] access (logging.py:89) '
+            '[1][MainThread/Task-1][ws=test][Y-abc] 127.0.0.1:1 GET /api/v1/plugins 1.1 200 10 1'
+        )
+        restart_disconnect_line = (
+            '[2026-11-29 00:00:01.000000+00:00] ERROR [CORE.API] handler_error (group.py:340) '
+            '[1][MainThread/Task-2][ws=test][Y-abc] Unhandled HTTP error '
+            'request_id=503ee655-c098-49e6-8f98-11106cff29ea method=GET path=/api/v1/plugins '
+            'langbot.pkg.plugin.errors.PluginRuntimeNotConnectedError: Plugin runtime is not connected'
+        )
+        unallowlisted_error = (
+            '[2026-11-29 00:00:02.000000+00:00] ERROR [CORE.APP] boom (app.py:1) '
+            '[1][MainThread/Task-3][ws=test][Y-abc] Unexpected unallowlisted failure'
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_wrapper = bindir / 'uv'
+            uv_wrapper.write_text(
+                f'#!/bin/sh\nif [ "$1" = "run" ] && [ "$2" = "--no-sync" ] && [ "$3" = "python" ]; then\n'
+                f'  shift 3\n  exec "{sys.executable}" "$@"\nfi\nexit 2\n',
+                encoding='utf-8',
+            )
+            uv_wrapper.chmod(0o700)
+            (root / 'tools').symlink_to(repo_root / 'tools')
+            for suite_name in ('state', 'isolation', 'cli', 'plugin-lifecycle'):
+                run_dir = root / '.qa/daily-state-isolation' / suite_name / 'run'
+                run_dir.mkdir(parents=True)
+                for log_name in ('core.log', 'runtime.log', 'box.log'):
+                    (run_dir / log_name).write_text(info_line + '\n', encoding='utf-8')
+            (root / '.qa/daily-state-isolation/state/run/core.log').write_text(
+                info_line + '\n' + restart_disconnect_line + '\n', encoding='utf-8'
+            )
+            summary = root / 'summary.md'
+            env = {
+                **os.environ,
+                'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                'PYTHONPATH': str(repo_root),
+                'GITHUB_STEP_SUMMARY': str(summary),
+            }
+            ok_proc = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
+
+            for strict_suite in ('isolation', 'cli', 'plugin-lifecycle'):
+                with self.subTest(strict_suite=strict_suite):
+                    log_path = root / '.qa/daily-state-isolation' / strict_suite / 'run/core.log'
+                    log_path.write_text(info_line + '\n' + restart_disconnect_line + '\n', encoding='utf-8')
+                    fail_proc = subprocess.run(
+                        ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+                    )
+                    self.assertEqual(fail_proc.returncode, 1)
+                    log_path.write_text(info_line + '\n', encoding='utf-8')
+
+            (root / '.qa/daily-state-isolation/state/run/core.log').write_text(
+                info_line + '\n' + unallowlisted_error + '\n', encoding='utf-8'
+            )
+            state_fail = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(state_fail.returncode, 1)
+
+    def test_unified_daily_coverage_job_covers_all_48_p0_contracts_and_fails_closed(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        jobs = self.workflow()['jobs']
+        coverage_job = jobs['coverage']
+        self.assertEqual(coverage_job['needs'], ['endurance', 'api-contracts', 'state-isolation-contracts'])
+        steps = {step.get('name'): step for step in coverage_job['steps']}
+        self.assertEqual(
+            steps['Download daily endurance artifacts']['with']['name'],
+            'daily-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+        self.assertEqual(
+            steps['Download daily API artifacts']['with']['name'],
+            'daily-api-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+        self.assertEqual(
+            steps['Download daily state and isolation artifacts']['with']['name'],
+            'daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+        self.assertEqual(
+            steps['Preserve unified blackbox coverage dashboard']['with']['name'],
+            'daily-coverage-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+
+        catalog = load_catalog()
+        bindings_map = {}
+        for contract in catalog['contracts']:
+            for binding in contract['bindings']:
+                bindings_map.setdefault((binding['profile'], binding['case']), []).append((contract['id'], binding))
+
+        def make_rows(csuite, cases):
+            rows = []
+            for case_name in cases:
+                entries = bindings_map.get((csuite, case_name), [])
+                combos = set()
+                all_checks = {}
+                contract_ids = set()
+                for cid, binding in entries:
+                    contract_ids.add(cid)
+                    for chk in binding['checks']:
+                        all_checks[chk] = 'passed'
+                    combos.add((binding.get('group_index'), binding.get('turn', binding.get('min_turn', 0))))
+                if not combos:
+                    combos.add((None, 0))
+                if csuite == 'api':
+                    rows.append(
+                        {
+                            'case': case_name,
+                            'status': 'passed',
+                            'assertions': all_checks,
+                            'contract_ids': sorted(contract_ids),
+                        }
+                    )
+                else:
+                    for gi, turn in sorted(combos, key=lambda x: (-1 if x[0] is None else x[0], x[1])):
+                        row = {'case': case_name, 'status': 'passed', 'assertions': dict(all_checks)}
+                        if gi is not None:
+                            row['group_index'] = gi
+                        if turn:
+                            row['turn'] = turn
+                        rows.append(row)
+            return rows
+
+        access_line = (
+            '[2026-11-29 00:00:00+00:00] INFO  [CORE.HTTP] access (logging.py:1) [1][t][ws=w][y] '
+            '127.0.0.1:1 GET /api/v1/plugins 1.1 200 1 1\n'
+        )
+        aggregate_cmd = steps['Aggregate unified daily blackbox coverage dashboard']['run']
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            (bindir / 'python').symlink_to(sys.executable)
+
+            suite_specs = [
+                (root / '.qa/artifacts/daily/daily/mixed/run', 'endurance', ()),
+                (root / '.qa/artifacts/daily/daily/contracts/run', 'scenarios', ['resources', 'lifecycle', 'plugins']),
+                (root / '.qa/artifacts/daily/daily/faults/run', 'scenarios', ['faults']),
+                (root / '.qa/artifacts/api', 'api', ()),
+                (root / '.qa/artifacts/state-isolation/state/run', 'state', ()),
+                (root / '.qa/artifacts/state-isolation/isolation/run', 'isolation', ()),
+                (root / '.qa/artifacts/state-isolation/cli/run', 'cli', ()),
+                (root / '.qa/artifacts/state-isolation/plugin-lifecycle/run', 'plugin-lifecycle', ()),
+            ]
+            for run_root, sname, groups in suite_specs:
+                prof, _ = suite_profile(sname, 'test-run', groups=groups, api_seed=1, api_fixed_only=False)
+                suite_dir = run_root / 'gate/suite'
+                suite_dir.mkdir(parents=True)
+                (suite_dir / 'profile.json').write_text(json.dumps(prof))
+                rows = make_rows(prof['coverage_suite'], [case['name'] for case in prof['cases']])
+                if 'smoke' in prof:
+                    (suite_dir / 'cases.json').write_text(json.dumps(rows))
+                else:
+                    for phase in prof['phases']:
+                        phase_dir = suite_dir / phase['name']
+                        phase_dir.mkdir(parents=True)
+                        (phase_dir / 'requests.jsonl').write_text('\n'.join(json.dumps(r) for r in rows) + '\n')
+                (run_root / 'core.log').write_text(access_line)
+
+            restart_dir = root / '.qa/artifacts/daily/daily/faults/run/restart-checks'
+            restart_dir.mkdir(parents=True)
+            restart_cases = ['runtime_restart_recovery', 'core_restart_history']
+            (restart_dir / 'profile.json').write_text(
+                json.dumps(
+                    {
+                        'coverage_suite': 'scenarios',
+                        'smoke': {},
+                        'cases': [{'name': name} for name in restart_cases],
+                    }
+                )
+            )
+            (restart_dir / 'cases.json').write_text(json.dumps(make_rows('scenarios', restart_cases)))
+
+            summary = root / 'summary.md'
+            env = {
+                **os.environ,
+                'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                'PYTHONPATH': str(repo_root),
+                'WORKLOAD': 'all',
+                'RESTART_SERVICES': 'true',
+                'GITHUB_STEP_SUMMARY': str(summary),
+            }
+            ok = subprocess.run(['bash', '-e', '-c', aggregate_cmd], cwd=root, capture_output=True, text=True, env=env)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            coverage = json.loads((root / '.qa/daily-coverage/coverage.json').read_text())
+            self.assertEqual(coverage['evidence_errors'], [])
+            self.assertEqual(coverage['unclassified_cases'], [])
+            self.assertEqual(coverage['priorities']['P0']['total'], 48)
+            self.assertEqual(coverage['priorities']['P0']['passed'], 48)
+            self.assertEqual(coverage['priorities']['P0']['status']['not_run'], 0)
+            self.assertTrue(coverage['priority_gate']['passed'])
+            self.assertEqual(coverage['priority_gate']['passed_count'], 48)
+            self.assertEqual(coverage['kinds']['blackbox']['status']['not_run'], 0)
+            for area, expected_passed in (('api', 8), ('cli', 3), ('state', 4), ('isolation', 5), ('persistence', 4)):
+                self.assertEqual(coverage['areas'][area]['passed'], expected_passed)
+                self.assertEqual(coverage['areas'][area]['status']['not_run'], 0)
+            summary_text = summary.read_text()
+            self.assertIn('| P0 | 48/48 | 100.0% | 0 | 0 | 0 | 0 | 0 |', summary_text)
+            self.assertIn('Required blackbox priorities: P0 — PASS (48/48).', summary_text)
+
+            api_profile = root / '.qa/artifacts/api/gate/suite/profile.json'
+            saved_api_profile = api_profile.read_text()
+            api_profile.unlink()
+            missing_api = subprocess.run(
+                ['bash', '-e', '-c', aggregate_cmd], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(missing_api.returncode, 1)
+            self.assertIn('Missing suite coverage evidence for suite(s): api', missing_api.stderr)
+            api_profile.write_text(saved_api_profile)
+
+            restart_profile = restart_dir / 'profile.json'
+            restart_profile.unlink()
+            missing_restart = subprocess.run(
+                ['bash', '-e', '-c', aggregate_cmd], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(missing_restart.returncode, 1)
+            self.assertIn('Missing suite coverage evidence for suite(s): faults/restart-checks', missing_restart.stderr)
 
 
 if __name__ == '__main__':
