@@ -82,9 +82,7 @@ async def test_mcp_server_exposes_bot_event_route_tools():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'filters', [{}, {'bot_ids': ['bot-1'], 'user_query': 'Alice'}, {'is_active': True}]
-)
+@pytest.mark.parametrize('filters', [{}, {'bot_ids': ['bot-1'], 'user_query': 'Alice'}, {'is_active': True}])
 async def test_monitoring_sessions_accept_only_conversation_filters(monkeypatch, filters):
     app = _make_app()
     context = SimpleNamespace(workspace_uuid='workspace-1')

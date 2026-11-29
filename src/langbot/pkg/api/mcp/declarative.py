@@ -21,6 +21,7 @@ from ..application.operation_docs import get_operation_doc
 
 
 _MCP_HIDDEN_FIELDS = frozenset({'include_secret'})
+_MCP_DEFAULT_FACTORY_SENTINEL = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +136,7 @@ def _tool_signature(input_type: type[BaseModel]) -> inspect.Signature:
         if field.is_required():
             default = inspect.Parameter.empty
         elif field.default_factory is not None:
-            default = field.default_factory()
+            default = _MCP_DEFAULT_FACTORY_SENTINEL
         else:
             default = field.default
         parameters.append(
@@ -156,9 +157,18 @@ def _dump(value: typing.Any) -> str:
 
 
 def _operation_function(server, exposure: MCPExposure, spec: Operation):
+    factory_fields = frozenset(
+        name for name, field in spec.input_type.model_fields.items() if field.default_factory is not None
+    )
+
     async def invoke(**kwargs):
         if _MCP_HIDDEN_FIELDS.intersection(kwargs):
             raise ToolError('MCP cannot set hidden operation fields.')
+        kwargs = {
+            name: value
+            for name, value in kwargs.items()
+            if name not in factory_fields or value is not _MCP_DEFAULT_FACTORY_SENTINEL
+        }
         result = await server.execute_operation(exposure.operation_id, kwargs)
         return _dump(result)
 
@@ -217,7 +227,7 @@ async def execute_artifact_adapter(server, operation_id: str, payload: dict):
                 mcp_types.EmbeddedResource(
                     type='resource',
                     resource=mcp_types.BlobResourceContents(
-                        uri=f"artifact://{payload['artifact_id']}", blob=blob, mimeType=mime
+                        uri=f'artifact://{payload["artifact_id"]}', blob=blob, mimeType=mime
                     ),
                 )
             )

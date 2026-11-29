@@ -98,9 +98,7 @@ class LangBotMCPServer:
             structured_output=False,
         )
         async def read_artifact(artifact_id: str, max_bytes: int = MAX_ARTIFACT_BYTES) -> str:
-            result = await self.execute_operation(
-                'artifact.read', {'artifact_id': artifact_id, 'max_bytes': max_bytes}
-            )
+            result = await self.execute_operation('artifact.read', {'artifact_id': artifact_id, 'max_bytes': max_bytes})
             return _dump(
                 {
                     'metadata': result['metadata'],
@@ -143,7 +141,8 @@ class LangBotMCPServer:
                 context = get_request_context()
                 status = '5xx'
                 try:
-                    result = await fn(*args, **kwargs)
+                    async with self.ap.persistence_mgr.tenant_scope(context.workspace_uuid):
+                        result = await fn(*args, **kwargs)
                     status = '2xx'
                     return result
                 except ApplicationAPIException as exc:

@@ -60,6 +60,28 @@ async def test_hidden_fields_are_rejected_before_direct_invocation(monkeypatch):
         await server.mcp._tool_manager._tools['list_bots'].fn(include_secret=True)
 
 
+@pytest.mark.asyncio
+async def test_default_factory_values_are_created_per_call(monkeypatch):
+    app = _app()
+    server = LangBotMCPServer(app)
+    monkeypatch.setattr(mcp_server.usage, 'inc', lambda *args, **kwargs: None)
+    monkeypatch.setattr(mcp_server, 'get_request_context', lambda: SimpleNamespace(workspace_uuid='workspace'))
+    seen = []
+
+    async def execute(operation_id, payload):
+        assert operation_id == 'plugin.permissions.update'
+        seen.append(server.application_api.operation(operation_id).input_type.model_validate(payload).model_dump())
+        return {'ok': True}
+
+    monkeypatch.setattr(server, 'execute_operation', execute)
+    for _ in range(2):
+        await server.mcp.call_tool('revoke_plugin_permissions', {'author': 'acme', 'plugin_name': 'demo'})
+
+    assert seen[0]['workspace_operations'] == []
+    assert seen[1]['workspace_operations'] == []
+    assert seen[0]['workspace_operations'] is not seen[1]['workspace_operations']
+
+
 def test_every_declared_exposure_is_registered_in_the_application_catalog():
     app = _app()
     api = ApplicationAPI(app)
