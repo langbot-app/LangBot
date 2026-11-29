@@ -20,6 +20,7 @@ from ....workspace.errors import WorkspaceNotFoundError
 from ....cloud.entitlements import EntitlementUnavailableError
 from ....core.errors import TaskCapacityError
 from ....rag.errors import KnowledgeIngestionInProgressError
+from ....plugin.errors import PluginRuntimeNotConnectedError
 from ...application.contracts import ApplicationAPIException
 from ....provider.modelmgr.codex_errors import CodexProviderError
 from ....i18n import DEFAULT_LANGUAGE, language, language_scope, t, error_text
@@ -321,6 +322,8 @@ class RouterGroup(abc.ABC):
                         return self.http_status(409, e.code, str(e))
                     if isinstance(e, TaskCapacityError):
                         return self.http_status(429, 'task_capacity_exceeded', str(e))
+                    if isinstance(e, PluginRuntimeNotConnectedError):
+                        return self.http_status(503, 'plugin_runtime_not_connected', str(e))
                     if isinstance(e, ApplicationAPIException) and 400 <= e.error.status_code < 500:
                         # Application operations carry their own client-facing
                         # status (e.g. a disabled plugin is 403 permission_denied).
