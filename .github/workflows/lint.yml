@@ -11,8 +11,10 @@ on:
       - 'scripts/*check_traceback_logging.py'
       - 'scripts/*check_storage_boundaries.py'
       - 'scripts/storage_boundaries_baseline.json'
+      - 'scripts/storage_boundaries_readiness.json'
       - 'scripts/*check_module_graph.py'
       - 'scripts/module_graph.json'
+      - 'scripts/*check_refactor_readiness.py'
       - 'pyproject.toml'
       - '.github/workflows/lint.yml'
   workflow_dispatch:
