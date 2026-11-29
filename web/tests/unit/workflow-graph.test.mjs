@@ -10,6 +10,7 @@ const load = (name) =>
   );
 const flow = load('flow');
 const ports = load('ports');
+const { gutterRoute, roundedPath } = load('route');
 const { layout, withPositions, NODE_WIDTH } = load('layout');
 
 const start = (id, config) => ({ id, type: 'start', name: '', config });
@@ -174,4 +175,33 @@ test('layout places steps below their parents without overlaps', () => {
   });
   assert.deepEqual(extra.nodes.slice(0, -1), placed.nodes);
   assert.ok(Number.isFinite(extra.nodes.at(-1).position.x));
+});
+
+test('variable lines stay off the cards between two steps of a column', () => {
+  const cards = [0, 200, 400].map((top) => ({
+    left: 0,
+    right: 264,
+    top,
+    bottom: top + 120,
+  }));
+  const points = gutterRoute({ x: 264, y: 60 }, { x: 0, y: 460 }, 400);
+  for (let i = 1; i < points.length; i += 1) {
+    const [a, b] = [points[i - 1], points[i]];
+    for (const card of cards)
+      assert.ok(
+        Math.max(a.x, b.x) <= card.left ||
+          Math.min(a.x, b.x) >= card.right ||
+          Math.max(a.y, b.y) <= card.top ||
+          Math.min(a.y, b.y) >= card.bottom,
+        `segment ${i} crosses the card at ${card.top}`,
+      );
+  }
+  assert.match(roundedPath(points), /^M264,60 L.* L0,460$/);
+
+  // A card beside the column is passed on its far side.
+  const beside = { left: 250, right: 514, top: 200, bottom: 320 };
+  const around = gutterRoute({ x: 264, y: 60 }, { x: 0, y: 460 }, 400, 0, [
+    beside,
+  ]);
+  assert.ok(around[1].x > beside.right);
 });

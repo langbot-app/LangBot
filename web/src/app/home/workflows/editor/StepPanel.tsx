@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Trash2, X } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -120,7 +120,7 @@ export default function StepPanel({ id }: { id: string }) {
   return (
     <aside
       data-testid="step-panel"
-      className="flex h-full w-[360px] shrink-0 flex-col border-l bg-background"
+      className="flex h-full flex-col"
       onClick={(event) => event.stopPropagation()}
     >
       <div className="flex items-start gap-2.5 border-b px-4 py-3">
@@ -169,16 +169,6 @@ export default function StepPanel({ id }: { id: string }) {
             <Trash2 className="size-4" />
           </Button>
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-8 text-muted-foreground"
-          aria-label={t('common.close')}
-          onClick={() => select(null)}
-        >
-          <X className="size-4" />
-        </Button>
       </div>
       <fieldset
         disabled={readOnly}

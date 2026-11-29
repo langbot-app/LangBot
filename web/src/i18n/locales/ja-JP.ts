@@ -5162,6 +5162,8 @@ const jaJP = {
       noModelsSpeech:
         '音声モデルがありません。先にモデル設定で追加してください。',
       inputHint: '分析するテキスト。通常はユーザーのメッセージ',
+      details: '手順の詳細',
+      selectStep: 'キャンバスの手順をクリックすると、ここで編集できます',
     },
     start: {
       messageTitle: 'ボットのルートがこのワークフローを選ぶと実行',
@@ -5316,7 +5318,6 @@ const jaJP = {
       message: 'メッセージ',
       event: 'イベント',
       eventType: '試すイベント',
-      collapse: 'テスト実行を閉じる',
       sendEvent: 'イベントを試す',
       mockHint:
         'プラットフォーム操作は Agent のデバッグと同じく模擬実行され、実際には呼び出されません。',

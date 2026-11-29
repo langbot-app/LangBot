@@ -193,11 +193,18 @@ test('variables are lines that can be dragged, removed and undone', async ({
   const lines = page.locator('.react-flow__edge-data');
   await expect(page.locator('.react-flow__edge-sequence')).toHaveCount(2);
   await expect(lines).toHaveCount(1);
+  // Inputs sit on the left only; a reply has nothing on its right.
+  await expect(
+    page.getByTestId('step-answer').locator('.react-flow__handle-left'),
+  ).toHaveCount(1);
+  await expect(
+    page.getByTestId('step-answer').locator('.react-flow__handle-right'),
+  ).toHaveCount(0);
   const member = page
     .getByTestId('step-join')
     .locator('[data-handleid="out:event.group.name"]');
   const drop = (id: string) =>
-    page.getByTestId(`step-${id}`).locator('[data-handleid="inr:text"]');
+    page.getByTestId(`step-${id}`).locator('[data-handleid="in:text"]');
   await dragTo(page, member, drop('welcome'));
   await expect(lines).toHaveCount(2);
   await page
@@ -239,10 +246,8 @@ test('each chosen event becomes a start, and flows can share a step', async ({
   await dialog.getByRole('checkbox').nth(2).click();
   await dialog.getByRole('button', { name: 'Add 2 start(s)' }).click();
   await expect(chips).toHaveCount(4);
-  await page
-    .getByTestId('step-panel')
-    .getByRole('button', { name: 'Close' })
-    .click();
+  await page.getByRole('button', { name: 'Step details' }).click();
+  await page.waitForTimeout(400);
   await page.getByRole('button', { name: 'Tidy up' }).click();
   await page.waitForTimeout(900);
   await dragTo(
@@ -270,4 +275,57 @@ test('a test run starts from the chosen start', async ({ page }) => {
     start: 'join',
     event: { type: 'group.member_joined' },
   });
+});
+
+test('each pane has one toggle and the canvas scales with the space left', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  // Where every card is, as a share of the canvas width.
+  const shares = async () => {
+    await page.waitForTimeout(500);
+    const canvas = (await page.getByTestId('workflow-canvas').boundingBox())!;
+    const cards = await Promise.all(
+      ['msg', 'join', 'answer', 'welcome'].map(async (id) => {
+        const box = (await page.getByTestId(`step-${id}`).boundingBox())!;
+        return [
+          (box.x - canvas.x) / canvas.width,
+          (box.x + box.width - canvas.x) / canvas.width,
+        ];
+      }),
+    );
+    return { width: canvas.width, cards: cards.flat() };
+  };
+  const same = (
+    a: Awaited<ReturnType<typeof shares>>,
+    b: Awaited<ReturnType<typeof shares>>,
+  ) => a.cards.forEach((value, i) => expect(value).toBeCloseTo(b.cards[i], 2));
+  const details = page.getByRole('button', { name: 'Step details' });
+  const testRun = page.getByRole('button', { name: 'Test run', exact: true });
+  const closed = await shares();
+
+  await testRun.click();
+  await expect(testRun).toHaveAttribute('aria-pressed', 'true');
+  const open = await shares();
+  expect(open.width).toBeLessThan(closed.width - 200);
+  same(open, closed);
+
+  await testRun.click();
+  await expect(testRun).toHaveAttribute('aria-pressed', 'false');
+  const again = await shares();
+  expect(again.width).toBeCloseTo(closed.width, 0);
+  same(again, closed);
+
+  // Choosing a step opens its details; only the button closes them.
+  await page.getByTestId('step-answer').click({ position: { x: 60, y: 12 } });
+  await expect(details).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('step-panel')).toBeVisible();
+  await expect(
+    page.getByTestId('step-panel').getByRole('button', { name: 'Close' }),
+  ).toHaveCount(0);
+  await details.click();
+  await expect(details).toHaveAttribute('aria-pressed', 'false');
+  same(await shares(), closed);
 });

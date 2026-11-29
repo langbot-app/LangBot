@@ -5112,6 +5112,8 @@ const viVN = {
       unsupported: 'Chưa thể sửa bước này ở đây.',
       noModelsSpeech: 'Chưa có mô hình giọng nói. Hãy thêm trong mục Mô hình.',
       inputHint: 'Văn bản cần phân tích, thường là tin nhắn',
+      details: 'Chi tiết bước',
+      selectStep: 'Nhấp vào một bước trên khung vẽ để sửa tại đây',
     },
     start: {
       messageTitle: 'Chạy khi tuyến của bot chọn workflow này',
@@ -5266,7 +5268,6 @@ const viVN = {
       message: 'Tin nhắn',
       event: 'Sự kiện',
       eventType: 'Sự kiện mô phỏng',
-      collapse: 'Thu gọn chạy thử',
       sendEvent: 'Mô phỏng sự kiện',
       mockHint: 'Thao tác nền tảng được mô phỏng như khi gỡ lỗi Agent.',
       startFrom: 'Bắt đầu từ',

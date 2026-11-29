@@ -200,18 +200,6 @@ function FlowNodeView({ id }: NodeProps) {
                       : 'var(--muted-foreground)',
                   }}
                 />
-                <Handle
-                  type="target"
-                  id={`inr:${field}`}
-                  position={Position.Right}
-                  isConnectable={!readOnly}
-                  className={PORT}
-                  style={{
-                    borderColor: linked('target', field)
-                      ? '#8b5cf6'
-                      : 'var(--muted-foreground)',
-                  }}
-                />
                 <span className="max-w-[45%] shrink-0 truncate">
                   {fieldLabel(step, field)}
                 </span>

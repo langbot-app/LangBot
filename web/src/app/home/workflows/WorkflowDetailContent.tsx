@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -8,13 +15,14 @@ import {
   Ellipsis,
   FlaskConical,
   Info,
-  PanelRightClose,
+  SlidersHorizontal,
   Trash2,
   Upload,
   Workflow as WorkflowIcon,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Toggle } from '@/components/ui/toggle';
 import {
   Tooltip,
   TooltipContent,
@@ -53,6 +61,7 @@ import type {
 } from '@/app/infra/entities/api';
 import { EditorContext, type EditorResources } from './editor/EditorContext';
 import FlowCanvas from './editor/FlowCanvas';
+import SidePane from './editor/SidePane';
 import StepPanel from './editor/StepPanel';
 import TestRunPanel from './editor/TestRunPanel';
 import TemplateChooser from './editor/TemplateChooser';
@@ -117,6 +126,36 @@ function errorText(error: unknown) {
 }
 
 const TEST_OPEN_KEY = 'langbot_workflow_test_open';
+const DETAILS_WIDTH = 360;
+const TEST_WIDTH = 320;
+
+/** Too narrow to show both panes beside a usable canvas. */
+const isNarrow = (layout: HTMLElement | null) =>
+  Boolean(layout && layout.clientWidth < DETAILS_WIDTH + TEST_WIDTH + 320);
+
+function PaneButton({
+  open,
+  onToggle,
+  icon,
+  label,
+}: {
+  open: boolean;
+  onToggle: (open: boolean) => void;
+  icon: ReactNode;
+  label: string;
+}) {
+  return (
+    <Toggle
+      variant="outline"
+      size="sm"
+      pressed={open}
+      onPressedChange={onToggle}
+    >
+      {icon}
+      {label}
+    </Toggle>
+  );
+}
 
 export default function WorkflowDetailContent({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -142,14 +181,28 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const [selected, setSelected] = useState<string | null>(null);
   // Templates are offered on an empty workflow until the user picks one or starts blank.
   const [templatesDismissed, setTemplatesDismissed] = useState(false);
-  // The test run is docked next to the canvas and stays collapsed until asked for.
-  const [testOpen, setTestOpenState] = useState(
+  // Panes beside the canvas, each toggled by its own button.
+  const [testOpen, setTestOpen] = useState(
     () => localStorage.getItem(TEST_OPEN_KEY) === '1',
   );
-  const setTestOpen = (open: boolean) => {
-    setTestOpenState(open);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const toggleTest = (open: boolean) => {
+    setTestOpen(open);
     localStorage.setItem(TEST_OPEN_KEY, open ? '1' : '0');
+    if (open && isNarrow(layoutRef.current)) setDetailsOpen(false);
   };
+  const toggleDetails = useCallback((open: boolean) => {
+    setDetailsOpen(open);
+    if (open && isNarrow(layoutRef.current)) setTestOpen(false);
+  }, []);
+  const select = useCallback(
+    (id: string | null) => {
+      setSelected(id);
+      if (id) toggleDetails(true);
+    },
+    [toggleDetails],
+  );
   const [lastRun, setLastRun] = useState<Record<string, WorkflowStepRun>>({});
   const [resources, setResources] = useState(EMPTY_RESOURCES);
   const [saving, setSaving] = useState(false);
@@ -451,7 +504,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         graph,
         setGraph,
         selected,
-        select: setSelected,
+        select,
         issues,
         lastRun,
         resources,
@@ -468,6 +521,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       graph,
       setGraph,
       selected,
+      select,
       issues,
       lastRun,
       resources,
@@ -576,20 +630,28 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         configTitle={t('workflows.editor')}
         configIcon={<WorkflowIcon className="size-4" />}
         configActions={
-          canRun && !testOpen ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setTestOpen(true)}
-            >
-              <FlaskConical className="size-4" />
-              {t('workflows.test.title')}
-            </Button>
-          ) : undefined
+          <>
+            <PaneButton
+              open={detailsOpen}
+              onToggle={toggleDetails}
+              icon={<SlidersHorizontal className="size-4" />}
+              label={t('workflows.form.details')}
+            />
+            {canRun && (
+              <PaneButton
+                open={testOpen}
+                onToggle={toggleTest}
+                icon={<FlaskConical className="size-4" />}
+                label={t('workflows.test.title')}
+              />
+            )}
+          </>
         }
         configContent={
-          <div className="-m-4 flex h-[calc(100%+2rem)] min-w-0">
+          <div
+            ref={layoutRef}
+            className="-m-4 flex h-[calc(100%+2rem)] min-w-0"
+          >
             <form
               id="workflow-form"
               className="relative flex h-full min-w-0 flex-1 overflow-hidden"
@@ -618,51 +680,58 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                     </div>
                   )}
               </div>
-              {selected && <StepPanel id={selected} />}
-            </form>
-            {canRun && testOpen && (
-              <aside
-                aria-label={t('workflows.test.title')}
-                className="flex w-80 shrink-0 flex-col border-l bg-background"
+              <SidePane
+                open={detailsOpen}
+                width={DETAILS_WIDTH}
+                label={t('workflows.form.details')}
               >
-                <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3 text-sm font-medium">
-                  <FlaskConical className="size-4" />
-                  <span className="truncate">{t('workflows.test.title')}</span>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-6 text-muted-foreground"
-                        aria-label={t('workflows.test.description')}
-                      >
-                        <Info className="size-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs whitespace-normal">
-                      {t('workflows.test.description')}
-                    </TooltipContent>
-                  </Tooltip>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="ml-auto size-7 text-muted-foreground"
-                    aria-label={t('workflows.test.collapse')}
-                    onClick={() => setTestOpen(false)}
-                  >
-                    <PanelRightClose className="size-4" />
-                  </Button>
+                {selected ? (
+                  <StepPanel id={selected} />
+                ) : (
+                  <p className="p-6 text-center text-sm text-muted-foreground">
+                    {t('workflows.form.selectStep')}
+                  </p>
+                )}
+              </SidePane>
+            </form>
+            {canRun && (
+              <SidePane
+                open={testOpen}
+                width={TEST_WIDTH}
+                label={t('workflows.test.title')}
+              >
+                <div className="flex h-full flex-col">
+                  <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3 text-sm font-medium">
+                    <FlaskConical className="size-4" />
+                    <span className="truncate">
+                      {t('workflows.test.title')}
+                    </span>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-6 text-muted-foreground"
+                          aria-label={t('workflows.test.description')}
+                        >
+                          <Info className="size-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs whitespace-normal">
+                        {t('workflows.test.description')}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <div className="min-h-0 flex-1">
+                    <TestRunPanel
+                      workflowId={id}
+                      graph={graph!}
+                      onResult={applyRun}
+                    />
+                  </div>
                 </div>
-                <div className="min-h-0 flex-1">
-                  <TestRunPanel
-                    workflowId={id}
-                    graph={graph!}
-                    onResult={applyRun}
-                  />
-                </div>
-              </aside>
+              </SidePane>
             )}
           </div>
         }
