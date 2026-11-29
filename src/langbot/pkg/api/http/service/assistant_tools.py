@@ -9,7 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 
 from ....entity.persistence.plugin import PluginSetting
+from ....workflow import guide
+from ...application.contracts import ApplicationAPIException
 from ..authz import Permission, require_permission
+from . import workflow_builder
 from ..context import ExecutionContext
 from .assistant_disclosure import (
     PresentSetupPlan,
@@ -30,7 +33,15 @@ class Arguments(BaseModel):
 
 class ListResources(Arguments):
     kind: Literal[
-        'models', 'embedding_models', 'pipelines', 'knowledge_bases', 'knowledge_engines', 'plugins', 'skills', 'bots'
+        'models',
+        'embedding_models',
+        'pipelines',
+        'workflows',
+        'knowledge_bases',
+        'knowledge_engines',
+        'plugins',
+        'skills',
+        'bots',
     ]
 
 
@@ -157,6 +168,58 @@ def _compact_operation_records(result: dict) -> dict:
     }
 
 
+class WorkflowGuide(Arguments):
+    topics: list[str] = Field(
+        default_factory=list,
+        max_length=12,
+        description='Step types (e.g. agent, ask, condition), or events, tools, operations, platform_actions. '
+        'Empty for the rules and the list of step types.',
+    )
+    query: str | None = Field(default=None, max_length=100, description='Narrows events, tools, operations, actions.')
+
+
+class ReadWorkflow(Arguments):
+    workflow_uuid: UUID
+    steps: list[str] = Field(default_factory=list, max_length=100, description='Only these step ids; empty for all.')
+
+
+class WorkflowTest(Arguments):
+    start: str | None = Field(default=None, description='Id of the start to run; the first one by default.')
+    text: str | None = Field(default=None, max_length=2000)
+    session_type: Literal['person', 'group'] = 'person'
+    event: dict | None = Field(default=None, description='Fields of the event.')
+    args: dict | None = None
+    payload: dict | None = None
+    memory: dict | None = Field(default=None, description='Remembered values by scope.')
+    samples: dict[str, dict] | None = Field(
+        default=None,
+        description='Stand-in outputs by step id, e.g. {"classify_1": {"branch": "sales"}, "http_1": {"json": {}}}.',
+    )
+
+
+class WorkflowDraft(Arguments):
+    workflow_uuid: UUID | None = Field(default=None, description='The workflow to change; omit for a new one.')
+    nodes: list[dict] = Field(default_factory=list, max_length=100, description='Steps to add, or to replace by id.')
+    remove: list[str] = Field(default_factory=list, max_length=100, description='Ids of steps to remove.')
+    edges: list[dict] | None = Field(
+        default=None, max_length=300, description='All connections of the result; omit to keep the existing ones.'
+    )
+    settings: list[dict] | None = Field(default=None, max_length=50, description='All settings; omit to keep them.')
+
+
+class CheckWorkflow(WorkflowDraft):
+    name: str | None = Field(default=None, max_length=100)
+    timezone: str | None = Field(default=None, max_length=64)
+    tests: list[WorkflowTest] = Field(default_factory=list, max_length=6)
+
+
+class SaveWorkflow(WorkflowDraft):
+    name: str | None = Field(default=None, min_length=1, max_length=100, description='Required for a new workflow.')
+    description: str | None = Field(default=None, max_length=1000)
+    timezone: str | None = Field(default=None, max_length=64)
+    preview: dict | None = Field(default=None, description='Filled in by LangBot; leave it out.')
+
+
 class PipelineID(Arguments):
     pipeline_uuid: UUID
 
@@ -235,6 +298,32 @@ TOOLS = {
         True,
         None,
     ),
+    'workflow_guide': (
+        WorkflowGuide,
+        'How to write a LangBot workflow: rules, step types with config and examples, and what they can use. '
+        'Read it before the first draft.',
+        False,
+        None,
+    ),
+    'get_workflow': (
+        ReadWorkflow,
+        'Read a saved workflow in the form drafts are written in. Secrets show as *** and are kept when sent back.',
+        False,
+        None,
+    ),
+    'check_workflow': (
+        CheckWorkflow,
+        'Check a draft without saving: errors, warnings and simulated runs of every start. Nothing outside is touched '
+        'and no model is called. Use tests with samples to walk the other branches. Fix errors before saving.',
+        False,
+        Permission.RESOURCE_MANAGE,
+    ),
+    'save_workflow': (
+        SaveWorkflow,
+        'Create or change a workflow from a draft. The user sees the steps and confirms. New ones are saved turned off.',
+        True,
+        None,
+    ),
     'workspace_search': (
         WorkspaceSearch,
         'Search granted workspace operations by keyword or domain filter. Returns [{id, summary, risk}].',
@@ -291,6 +380,78 @@ def tool_definitions(context) -> list[LLMTool]:
     ]
 
 
+async def _workflow(ap, context, workflow_uuid):
+    workflow = await ap.workflow_service.get_workflow(context, workflow_uuid)
+    if workflow is None:
+        raise workflow_builder.DraftError('Workflow not found')
+    return workflow
+
+
+async def _draft(ap, context, args):
+    stored = await _workflow(ap, context, args['workflow_uuid']) if args.get('workflow_uuid') else None
+    if stored is None and not (args.get('name') or '').strip():
+        raise workflow_builder.DraftError('A new workflow needs a name')
+    return stored, *await workflow_builder.check(ap, context, args, stored)
+
+
+def _revision(stored):
+    return str((stored or {}).get('updated_at') or '')
+
+
+async def review_call(ap, context, name: str, arguments: dict) -> tuple[dict, dict | None]:
+    """Before anyone is asked to confirm: the arguments to show, or why it cannot work."""
+    if name != 'save_workflow':
+        return arguments, None
+    args = validate_call(context, name, arguments).model_dump(mode='json')
+    try:
+        stored, graph, issues = await _draft(ap, context, args)
+    except (ValueError, ApplicationAPIException) as exc:
+        return arguments, {'error': str(exc)}
+    if workflow_builder.errors(issues):
+        return arguments, {'error': 'The draft has errors', 'issues': workflow_builder.errors(issues)}
+    shown = {
+        **workflow_builder.preview(graph, stored),
+        'name': args.get('name') or stored['name'],
+        'updates': stored is not None,
+        'is_enabled': bool(stored and stored.get('is_enabled')),
+        'base': _revision(stored),
+    }
+    return {**arguments, 'preview': shown}, None
+
+
+async def _save_workflow(ap, context, args):
+    stored, graph, issues = await _draft(ap, context, args)
+    if workflow_builder.errors(issues):
+        return {'error': 'The draft has errors', 'issues': workflow_builder.errors(issues)}
+    if args.get('preview') and args['preview'].get('base') != _revision(stored):
+        return {'error': 'The workflow changed in the meantime. Read it again and propose the change anew.'}
+    data = {
+        'graph': graph,
+        **{key: args[key] for key in ('name', 'description', 'timezone') if args.get(key) is not None},
+    }
+    if stored is None:
+        saved = await ap.application_api.execute(
+            'workflow.create', context, {'workflow_data': {**data, 'is_enabled': False}}
+        )
+    else:
+        saved = await ap.application_api.execute(
+            'workflow.update', context, {'workflow_uuid': stored['uuid'], 'workflow_data': data}
+        )
+    workflow = saved['workflow']
+    return {
+        'uuid': workflow['uuid'],
+        'name': workflow['name'],
+        'is_enabled': workflow['is_enabled'],
+        'url': f'/home/workflows?id={workflow["uuid"]}',
+        'warnings': [item for item in issues if item['severity'] != 'error'],
+        'secrets_to_fill_in': [
+            item.get('key')
+            for item in graph.get('settings') or []
+            if item.get('type') == 'secret' and not item.get('value')
+        ],
+    }
+
+
 async def execute_tool(ap, context, name: str, arguments: dict):
     args = validate_call(context, name, arguments).model_dump(mode='json')
     if name == 'workspace_search':
@@ -314,6 +475,26 @@ async def execute_tool(ap, context, name: str, arguments: dict):
             operation_id=args['operation_id'],
             arguments=args.get('arguments'),
         )
+    if name == 'workflow_guide':
+        if not args['topics']:
+            return guide.overview()
+        return {topic: await workflow_builder.topic(ap, context, topic, args['query']) for topic in args['topics']}
+    if name == 'get_workflow':
+        workflow = await _workflow(ap, context, args['workflow_uuid'])
+        return await workflow_builder.compact_graph(ap, context, workflow, set(args['steps']))
+    if name == 'check_workflow':
+        try:
+            stored = await _workflow(ap, context, args['workflow_uuid']) if args['workflow_uuid'] else None
+            graph, issues = await workflow_builder.check(ap, context, args, stored)
+        except (ValueError, ApplicationAPIException) as exc:
+            return {'ok': False, 'error': str(exc)}
+        return {
+            'ok': not workflow_builder.errors(issues),
+            'issues': issues,
+            'runs': await workflow_builder.dry_runs(ap, context, graph, issues, args['tests']),
+        }
+    if name == 'save_workflow':
+        return await _save_workflow(ap, context, args)
     if name == 'list_resources':
         if args['kind'] == 'skills':
             skills = await ap.skill_service.list_skills(context)
@@ -343,6 +524,9 @@ async def execute_tool(ap, context, name: str, arguments: dict):
             'pipelines': getattr(ap.pipeline_service, 'get_pipelines', None)
             if hasattr(ap, 'pipeline_service')
             else None,
+            'workflows': getattr(ap.workflow_service, 'get_workflows', None)
+            if hasattr(ap, 'workflow_service')
+            else None,
             'knowledge_bases': getattr(ap.knowledge_service, 'get_knowledge_base_summaries', None)
             if hasattr(ap, 'knowledge_service')
             else None,
@@ -354,6 +538,7 @@ async def execute_tool(ap, context, name: str, arguments: dict):
         reader = readers.get(args['kind'])
         resources = await reader(context) if reader else []
         if args['kind'] in ('models', 'embedding_models'):
+            resources = [item for item in resources if workflow_builder.callable_model(item)]
             for item in resources:
                 provider = item.get('provider')
                 if isinstance(provider, dict):
@@ -369,6 +554,7 @@ async def execute_tool(ap, context, name: str, arguments: dict):
                 'abilities',
                 'knowledge_engine_plugin_id',
                 'initialized',
+                'is_enabled',
                 'adapter',
                 'provider_name',
                 'provider_uuid',

@@ -472,6 +472,18 @@ For a request to build an IM assistant from one sentence, carry the setup throug
 - Once required plugins are active, create/configure the knowledge base with a selected embedding
   model and real engine schema, then attach it to the conversation processor. Ask the user to
   add source documents if none were provided; an empty base cannot answer from their content.
+- Workflows: "工作流" means a LangBot workflow unless the user names Dify, n8n or another product. Build one when the
+  request has steps, branches, events, schedules, commands, buttons, forms, counters or calls to other systems; a plain
+  conversation needs only an Agent.
+  1) workflow_guide without topics, then the step types you need, and events, tools or operations when they matter.
+  2) Discover real ids (models are optional; tools, knowledge bases, bots and processors must exist). Never ask for or
+     write credentials: add an empty secret setting and tell the user to fill it in under workflow settings.
+  3) check_workflow with the draft; walk every branch with tests and samples; fix all errors. Keep it as short as the
+     task allows and name steps in the user's language. Prefer asking one question over guessing who gets messages.
+  4) save_workflow. New ones are saved turned off. Share the link, say in plain words what it does, what is left to do,
+     and that simulated runs did not call models. Offer to turn it on (workflow.update is_enabled) and to bind it to a
+     bot (bot.update event_bindings, target_type "workflow", one route per event) as separate confirmed steps.
+  To change one: get_workflow, then send only the steps that change, plus edges if connections change. Keep the rest.
 - For message conversations choose an Agent or Pipeline; for an event-only Runner choose an
   event_processor. Configure the selected processor with the user's model and minimum required
   tools/Workspace operations.

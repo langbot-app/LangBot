@@ -62,6 +62,7 @@ async def execute_flow(
     now=None,
     start=None,
     words=None,
+    sample=None,
 ):
     if issues is None:
         issues = validate(graph, models=models, targets=targets)
@@ -130,6 +131,10 @@ async def execute_flow(
                     attempts = 1 + (min(3, int(config.get('retry') or 0)) if kind in RETRYABLE else 0)
                     for attempt in range(attempts):
                         try:
+                            answer = sample(node, inputs) if sample else None
+                            if answer is not None:
+                                outputs, branch = answer
+                                break
                             outputs, branch = await run_step(
                                 kind,
                                 inputs,

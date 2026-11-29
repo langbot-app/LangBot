@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import copy
 import json
 import uuid
 import weakref
@@ -17,6 +16,7 @@ from ....entity.persistence import workflow as persistence_workflow
 from ....entity.persistence.bot import Bot
 from ....entity.persistence.agent import Agent
 from ....entity.persistence.pipeline import LegacyPipeline
+from ...graph_secrets import masked_leftovers, restore_graph
 from ...secrets import SECRET_MASK
 from ....workflow.graph import CATALOG, validate
 from ....workflow.flow import blocking_issue, execute_flow
@@ -102,7 +102,7 @@ def keep_secrets(graph, stored):
         for node in stored.get('nodes', [])
         if node.get('type') == 'start' and (node.get('config') or {}).get('secret')
     }
-    graph = copy.deepcopy(graph)
+    graph = restore_graph(graph, stored)
     for item in graph.get('settings') or []:
         if isinstance(item, dict) and item.get('type') == 'secret' and item.get('value') == SECRET_MASK:
             item['value'] = kept.get(item.get('key'), '')
@@ -223,6 +223,7 @@ class WorkflowService:
         data = dict(workflow_data)
         data.setdefault('graph', {**initial_graph(), 'nodes': [{**initial_graph()['nodes'][0], 'config': {}}]})
         values = self.definition_values(data)
+        self.check_masked(values.get('graph'))
         self.check_grants(context, None, values.get('graph'))
         values.setdefault('name', 'New Workflow')
         values.setdefault('emoji', '🔄')
@@ -268,6 +269,7 @@ class WorkflowService:
             workflow_data = {**workflow_data, 'graph': keep_secrets(workflow_data['graph'], stored['graph'])}
         values = self.definition_values(workflow_data)
         if 'graph' in values:
+            self.check_masked(values['graph'])
             self.check_grants(context, stored['graph'], values['graph'])
         if values:
             model = persistence_workflow.Workflow
@@ -276,6 +278,12 @@ class WorkflowService:
                     **values
                 )
             )
+
+    @staticmethod
+    def check_masked(graph):
+        leftovers = masked_leftovers(graph)
+        if leftovers:
+            raise ValueError(f'Steps hold a masked secret that was never set: {", ".join(map(str, leftovers))}')
 
     def check_grants(self, context, stored, graph):
         """Adding a Workspace operation to a workflow takes the permission that operation needs."""

@@ -14,7 +14,7 @@ import dataclasses
 from datetime import datetime
 from typing import Annotated, Literal
 
-from langbot_plugin.api.entities.builtin.platform.message import MessageChain
+from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
 from pydantic import Field, JsonValue
 
 from . import capabilities
@@ -267,6 +267,11 @@ async def reply_message(ap, context, data):
 )
 async def send_message(ap, context, data):
     chain = MessageChain.model_validate(data.message_chain)
+    if getattr(context.runtime, 'simulate', False):
+        # A test run shows what would be sent, and to whom.
+        shown = [Plain(text=f'→ {data.target_type} {data.target_id}\n'), *chain]
+        context.runtime.replies.append(MessageChain(shown))
+        return {'result': None, 'simulated': True}
     if getattr(context.runtime, 'target_sender', None) is None:
         raise ValueError('This workflow test has no sending bot')
     result = None

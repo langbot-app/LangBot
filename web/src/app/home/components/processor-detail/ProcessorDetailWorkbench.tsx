@@ -132,7 +132,9 @@ export default function ProcessorDetailWorkbench({
         ) : (
           <>
             {configIcon ?? <Settings className="size-4" />}
-            <span className="truncate">{configTitle}</span>
+            <span className={cn('truncate', canvas && 'max-md:hidden')}>
+              {configTitle}
+            </span>
           </>
         )}
         {isDirty && (

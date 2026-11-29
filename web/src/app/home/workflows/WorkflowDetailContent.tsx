@@ -16,6 +16,7 @@ import {
   FlaskConical,
   Info,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
   Workflow as WorkflowIcon,
@@ -50,6 +51,10 @@ import EntityBasicInfoDialog, {
 } from '@/app/home/components/entity-basic-info/EntityBasicInfoDialog';
 import EntityTitleEditButton from '@/app/home/components/entity-basic-info/EntityTitleEditButton';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
+import {
+  askAssistant,
+  onWorkflowSaved,
+} from '@/app/home/components/assistant-bridge';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import type {
@@ -495,6 +500,30 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
     refreshPipelines();
   };
 
+  const askAi = () => {
+    if (!workflow) return;
+    if (dirty) toast.info(t('workflows.ai.saveFirst'));
+    askAssistant(
+      t('workflows.ai.request', { name: workflow.name, id: workflow.uuid }),
+    );
+  };
+
+  // The assistant saved this workflow: show it, unless that would lose edits made here.
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(
+    () =>
+      onWorkflowSaved((uuid) => {
+        if (uuid !== id) return;
+        if (dirtyRef.current) toast.warning(t('workflows.ai.changedElsewhere'));
+        else {
+          void load();
+          toast.success(t('workflows.ai.changed'));
+        }
+      }),
+    [id, load, t],
+  );
+
   const exportWorkflow = () => {
     if (!workflow || !graph) return;
     const blob = new Blob(
@@ -736,6 +765,21 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         configIcon={<WorkflowIcon className="size-4" />}
         configActions={
           <>
+            {canManage && canRun && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="workflow-ask-ai"
+                aria-label={t('workflows.ai.edit')}
+                onClick={askAi}
+              >
+                <Sparkles className="size-4" />
+                <span className="@max-3xl/editor:hidden max-md:hidden">
+                  {t('workflows.ai.edit')}
+                </span>
+              </Button>
+            )}
             <WorkflowSettings />
             <PaneButton
               open={detailsOpen}
@@ -783,6 +827,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                     graph?.nodes.length === 1 && (
                       <div className="pointer-events-none absolute inset-x-0 top-28 bottom-3 z-20 flex items-end justify-center @3xl/editor:bottom-8">
                         <TemplateChooser
+                          onAskAi={askAi}
                           onDismiss={() => setTemplatesDismissed(true)}
                         />
                       </div>

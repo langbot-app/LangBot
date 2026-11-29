@@ -7,6 +7,7 @@ import uuid
 
 import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.provider.message import Message
+from pydantic import ValidationError
 
 from ....entity.persistence.assistant import AssistantConversation as Conversation
 from ....provider.modelmgr.errors import RequesterError
@@ -15,11 +16,15 @@ from ..authz import Permission, require_permission
 from ..context import ExecutionContext, PrincipalType
 from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_write
 from .assistant_context import model_context
-from .assistant_tools import execute_tool, tool_definitions, validate_call
+from .assistant_tools import execute_tool, review_call, tool_definitions, validate_call
 from .secrets import redact_secrets
 
 
 SYSTEM_PROMPT = build_system_prompt()
+# A run that needs more is worth a look by whoever pays for it; they can continue it.
+MAX_ROUNDS = 40
+MAX_RUNS = 16
+MAX_WORKSPACE_RUNS = 4
 
 
 class AssistantError(Exception):
@@ -33,7 +38,7 @@ class AssistantService:
     def __init__(self, ap):
         self.ap = ap
         # ponytail: per-process admission; shared quotas if multiple workers need a global ceiling.
-        self._slots = asyncio.Semaphore(4)
+        self._slots = asyncio.Semaphore(MAX_RUNS)
         self._runs = {}
 
     async def list_conversations(self, context):
@@ -75,11 +80,13 @@ class AssistantService:
         """Own execution independently of any HTTP subscriber; never block on a slow browser."""
         if conversation_id in self._runs:
             raise AssistantError('stale_turn')
-        if len(self._runs) >= 4:
+        mine = sum(run['workspace'] == context.workspace_uuid for run in self._runs.values())
+        if len(self._runs) >= MAX_RUNS or mine >= MAX_WORKSPACE_RUNS:
             raise AssistantError('busy', 429)
         queue = asyncio.Queue(maxsize=32)
         run = {
             'queue': queue,
+            'workspace': context.workspace_uuid,
             'snapshot': None,
             'progress': {},
             'stopping': False,
@@ -290,6 +297,9 @@ class AssistantService:
                 function = call['function']
                 name = function['name']
                 arguments = json.loads(function['arguments'] or '{}')
+                if not is_write(name, arguments):
+                    # Lookups in the same batch need no decision.
+                    continue
                 item = {
                     'name': name,
                     'arguments': arguments,
@@ -452,22 +462,14 @@ class AssistantService:
                         )
                         await self._execute(context, conversation, calls, approved, on_event)
                         uncertain_write = False
-                    # Clean up unfulfilled trailing assistant messages from a prior failed turn so the model context remains valid.
-                    while (
-                        conversation['messages']
-                        and conversation['messages'][-1].get('role') == 'assistant'
-                        and conversation['messages'][-1].get('tool_calls')
-                    ):
-                        tool_calls = conversation['messages'][-1].get('tool_calls') or []
-                        completed = {m.get('tool_call_id') for m in conversation['messages'] if m.get('role') == 'tool'}
-                        if not all(call.get('id') in completed for call in tool_calls):
-                            conversation['messages'].pop()
-                        else:
-                            break
+                    self._close_calls(conversation)
                     round_index = 0
                     repeated_call = None
                     repeated_count = 0
                     while True:
+                        if round_index >= MAX_ROUNDS:
+                            await self._save(context, conversation, 'paused', 'round_limit')
+                            return conversation
                         round_index += 1
                         await self._snapshot(conversation, on_event)
                         if on_event is not None:
@@ -517,15 +519,36 @@ class AssistantService:
                         for call in calls:
                             function = call['function']
                             try:
-                                validate_call(context, function['name'], json.loads(function['arguments'] or '{}'))
+                                arguments = json.loads(function['arguments'] or '{}')
+                                validate_call(context, function['name'], arguments)
+                                reviewed, problem = await review_call(self.ap, context, function['name'], arguments)
+                                if problem is not None:
+                                    invalid_calls[call['id']] = problem
+                                    continue
+                                if reviewed is not arguments:
+                                    function['arguments'] = json.dumps(reviewed, ensure_ascii=False)
                                 valid_calls.append(call)
+                            except ValidationError as exc:
+                                # Which fields, never what was in them.
+                                fields = '; '.join(
+                                    f'{".".join(map(str, item["loc"]))}: {item["msg"]}'
+                                    for item in exc.errors(include_input=False, include_url=False)[:6]
+                                )
+                                invalid_calls[call['id']] = {'error': f'Invalid tool arguments. {fields}'}
                             except Exception:
                                 invalid_calls[call['id']] = {'error': 'Invalid or unauthorized tool arguments.'}
+                        if invalid_calls:
+                            # What is confirmed is the whole batch, so a broken one is proposed again.
+                            for call in list(valid_calls):
+                                function = call['function']
+                                if is_write(function['name'], json.loads(function['arguments'] or '{}')):
+                                    valid_calls.remove(call)
+                                    invalid_calls[call['id']] = {
+                                        'error': 'Not executed: another call in this batch was invalid. Propose it again.'
+                                    }
                         if invalid_calls and not valid_calls:
                             for call in calls:
-                                self._append_result(
-                                    conversation, call, {'error': 'Invalid or unauthorized tool arguments.'}
-                                )
+                                self._append_result(conversation, call, invalid_calls[call['id']])
                             stalled = repeated_count >= 3
                             await self._save(
                                 context,
@@ -624,6 +647,30 @@ class AssistantService:
                 await self._save(context, conversation, 'failed', 'turn_failed')
             return conversation
 
+    @classmethod
+    def _close_calls(cls, conversation):
+        """Answer calls an earlier run left open; providers reject a history without their results."""
+        messages = conversation['messages']
+        conversation['messages'] = []
+        for index, message in enumerate(messages):
+            conversation['messages'].append(message)
+            if message.get('role') not in ('assistant', 'tool'):
+                continue
+            following = messages[index + 1] if index + 1 < len(messages) else {}
+            if following.get('role') == 'tool':
+                continue
+            start = index
+            while start > 0 and messages[start].get('role') == 'tool':
+                start -= 1
+            done = {item.get('tool_call_id') for item in messages[start + 1 : index + 1]}
+            for call in messages[start].get('tool_calls') or []:
+                if call.get('id') not in done:
+                    cls._append_result(
+                        conversation,
+                        call,
+                        {'error': 'Interrupted; the outcome is unknown. Check the resource before repeating it.'},
+                    )
+
     @staticmethod
     def _append_result(conversation, call, result):
         content = json.dumps(redact_secrets(result), ensure_ascii=False, default=str)
@@ -682,6 +729,10 @@ class AssistantService:
                             'error': 'Tool failed. Inspect the resource before retrying; the write outcome may be unknown.',
                         },
                     )
+                    for later in calls[calls.index(call) + 1 :]:
+                        self._append_result(
+                            conversation, later, {'error': 'Not executed, because an earlier call of the batch failed.'}
+                        )
                     await self._save(context, conversation, 'failed', 'tool_failed')
                     raise AssistantError('tool_failed')
             self._append_result(conversation, call, result)

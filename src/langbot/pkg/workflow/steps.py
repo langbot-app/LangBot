@@ -15,6 +15,7 @@ from .memory import expiry
 from .values import convert, is_empty, number, same, transform, yes_no
 from .values import text as as_text
 
+THINKING = regex.compile(r'<think>.*?</think>', regex.S)
 API_STEPS = {
     'agent',
     'call',
@@ -127,7 +128,10 @@ async def via_api(kind, step_id, config, message, ap, runtime):
                 'step_id': step_id,
             },
         )
-        return {'text': result['text'], **(structured.parse(result['text'], fields) if fields else {})}
+        if not fields:
+            return {'text': result['text']}
+        answer = THINKING.sub('', result['text']).strip()
+        return {'text': answer, **structured.parse(answer, fields)}
     if kind == 'call':
         return await api(
             'run_processor',

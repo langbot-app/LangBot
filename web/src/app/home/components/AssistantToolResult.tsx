@@ -44,7 +44,7 @@ export default function AssistantToolResult({
       ? (data.result as Record<string, unknown>)
       : {};
   const running = data.status === 'running';
-  const failed = !!data.error;
+  const failed = !!data.error && tool?.name !== 'check_workflow';
   const denied = data.status === 'denied';
   const partial = !!data.truncated;
   const Icon = running
@@ -54,6 +54,8 @@ export default function AssistantToolResult({
       : denied
         ? MinusCircle
         : CheckCircle2;
+  // A draft that needs work comes back with what is wrong; that is not a failure to worry about.
+  const revising = tool?.name === 'check_workflow' && data.ok === false;
   const items = Array.isArray(result)
     ? result
     : Array.isArray(data.items)
@@ -87,7 +89,9 @@ export default function AssistantToolResult({
           : 'completed';
   const url =
     typeof data.url === 'string' &&
-    /^\/home\/(agents|bots|pipelines|knowledge)\?id=[\w-]+$/.test(data.url)
+    /^\/home\/(agents|bots|pipelines|knowledge|workflows)\?id=[\w-]+$/.test(
+      data.url,
+    )
       ? data.url
       : null;
   const name =
@@ -158,6 +162,7 @@ export default function AssistantToolResult({
           {total !== undefined && (
             <p>{t('assistant.found', { count: total })}</p>
           )}
+          {revising && <p>{t('assistant.workflow.revising')}</p>}
           {name && <p className="break-words">{name}</p>}
           {items && (
             <ul className="space-y-0.5 text-[11px] text-muted-foreground">
