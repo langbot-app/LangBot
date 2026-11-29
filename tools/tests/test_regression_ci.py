@@ -11,7 +11,14 @@ from unittest.mock import patch
 
 import yaml
 
-from tools.entrypoints.regression_ci import SUITE_BUDGETS, _remove_box_container, main, mixed_scenarios, suite_profile
+from tools.entrypoints.regression_ci import (
+    SUITE_BUDGETS,
+    _remove_box_container,
+    apply_thread_drift_allowance,
+    main,
+    mixed_scenarios,
+    suite_profile,
+)
 from tools.entrypoints.regression_coverage import load_catalog
 from tools.entrypoints.regression_suite import validate
 
@@ -127,6 +134,45 @@ class CIProfileTest(unittest.TestCase):
                 self.assertEqual(result.exception.code, 2)
                 run.assert_not_called()
             self.assertFalse((root / 'run').exists())
+
+    def test_thread_drift_allowance_is_explicit_endurance_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = ['regression_ci', '--lbctl', 'unused', '--output', str(root / 'run')]
+            with (
+                patch(
+                    'sys.argv',
+                    [*base, '--suite', 'endurance', '--thread-drift-allowance', '16'],
+                ),
+                patch('tools.entrypoints.regression_ci.run', return_value={'passed': True}) as run,
+                patch('builtins.print'),
+                self.assertRaises(SystemExit) as result,
+            ):
+                main()
+            self.assertEqual(result.exception.code, 0)
+            self.assertEqual(run.call_args.args[0].thread_drift_allowance, 16)
+            for extra in (
+                ['--suite', 'smoke', '--thread-drift-allowance', '16'],
+                ['--suite', 'endurance', '--thread-drift-allowance', '-1'],
+                ['--suite', 'endurance', '--thread-drift-allowance', 'nan'],
+                ['--suite', 'endurance', '--thread-drift-allowance', 'inf'],
+            ):
+                with (
+                    self.subTest(extra=extra),
+                    patch('sys.argv', [*base, *extra]),
+                    patch('tools.entrypoints.regression_ci.run') as run,
+                    patch('sys.stderr'),
+                    self.assertRaises(SystemExit) as result,
+                ):
+                    main()
+                self.assertEqual(result.exception.code, 2)
+                run.assert_not_called()
+
+    def test_thread_drift_allowance_updates_every_resource_target(self):
+        profile, _ = suite_profile('endurance', 'thread-targets')
+        apply_thread_drift_allowance(profile, 16)
+        for target in ('core', 'runtime', 'box'):
+            self.assertEqual(profile['resource_limits']['targets'][target]['threads'], 16)
 
     def test_local_groups_are_explicit_and_smoke_rejects_them(self):
         profile, _ = suite_profile('daily', 'test-run', ['resources'])
