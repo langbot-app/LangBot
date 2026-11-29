@@ -48,6 +48,46 @@ def _query_log_ref(query: str | None) -> str:
     return f"hash={hash_text(query)}, length={len(query or '')}"
 
 
+def _resolve_retrieval_settings(retrieval_settings: dict) -> dict:
+    """Apply preset defaults while preserving explicit non-default user overrides."""
+    resolved = dict(retrieval_settings or {})
+    preset = resolved.get("retrieval_preset", "custom")
+    if preset not in ("balanced", "high_precision"):
+        return resolved
+
+    search_type = resolved.get("search_type")
+    if not search_type or search_type == "vector":
+        resolved["search_type"] = "auto"
+    if not resolved.get("top_k") or resolved.get("top_k") == 5:
+        resolved["top_k"] = 8
+    if not resolved.get("context_window"):
+        resolved["context_window"] = 1
+
+    if preset == "high_precision":
+        rerank_mode = resolved.get("rerank", "off")
+        if rerank_mode in ("off", "", None):
+            if resolved.get("rerank_model_uuid"):
+                resolved["rerank"] = "rerank_model"
+            elif resolved.get("rerank_llm_model_uuid"):
+                resolved["rerank"] = "llm"
+    return resolved
+
+
+async def _search_with_auto_fallback(plugin, search_type, **kwargs) -> tuple[list[dict], object]:
+    """Run vector_search and support ``auto`` (hybrid with vector fallback)."""
+    raw_mode = getattr(search_type, "value", search_type)
+    if raw_mode != "auto":
+        results = await plugin.vector_search(search_type=search_type, **kwargs)
+        return results, search_type
+    try:
+        results = await plugin.vector_search(search_type=SearchType.HYBRID, **kwargs)
+        return results, SearchType.HYBRID
+    except Exception:
+        logger.info("LangRAG auto hybrid search unavailable; falling back to vector search")
+        results = await plugin.vector_search(search_type=SearchType.VECTOR, **kwargs)
+        return results, SearchType.VECTOR
+
+
 def _trace_spans(trace_id: str, stage_durations: dict[str, float]) -> list[dict]:
     """Build LangRAG-local spans from recorded stage timings."""
     return [
@@ -561,9 +601,10 @@ class LangRAG(KnowledgeEngine):
         trace_id = telemetry.new_trace_id("retrieval")
         stage_durations: dict[str, float] = {}
         query = context.query
-        top_k = context.retrieval_settings.get("top_k", 5)
+        effective_settings = _resolve_retrieval_settings(context.retrieval_settings)
+        top_k = effective_settings.get("top_k", 5)
         collection_id = context.get_collection_id()
-        search_type = context.retrieval_settings.get("search_type", SearchType.VECTOR)
+        search_type = effective_settings.get("search_type", SearchType.VECTOR)
         raw_count = None
         result_count = None
         fetch_k = None
@@ -579,20 +620,20 @@ class LangRAG(KnowledgeEngine):
         correlation = telemetry.correlation_summary(
             context.filters,
             context.creation_settings,
-            context.retrieval_settings,
+            effective_settings,
             trace_id=trace_id,
         )
 
         try:
             # Read hybrid fusion weight (YAML default 0.7; vdb fallback handles None)
-            vector_weight = float(context.retrieval_settings.get("vector_weight", 0.7))
+            vector_weight = float(effective_settings.get("vector_weight", 0.7))
 
             # Determine strategy for post-processing
             index_type = context.creation_settings.get("index_type") or "chunk"
             strategy = get_strategy(index_type)
             logger.info(
                 f"Retrieve: strategy={index_type}, top_k={top_k}, "
-                f"query_rewrite={context.retrieval_settings.get('query_rewrite', 'off')}, "
+                f"query_rewrite={effective_settings.get('query_rewrite', 'off')}, "
                 f"query_ref=({_query_log_ref(query)})"
             )
             logger.info(
@@ -600,9 +641,9 @@ class LangRAG(KnowledgeEngine):
                 f"vector_weight={vector_weight}"
             )
 
-            rerank_mode = context.retrieval_settings.get("rerank", "off")
-            rerank_llm = context.retrieval_settings.get("rerank_llm_model_uuid", "")
-            rerank_model = context.retrieval_settings.get("rerank_model_uuid", "")
+            rerank_mode = effective_settings.get("rerank", "off")
+            rerank_llm = effective_settings.get("rerank_llm_model_uuid", "")
+            rerank_model = effective_settings.get("rerank_model_uuid", "")
             rerank_enabled = (
                 rerank_mode == "llm"
                 and bool(rerank_llm)
@@ -619,8 +660,8 @@ class LangRAG(KnowledgeEngine):
                 fetch_k = top_k
 
             # Check query rewrite settings
-            query_rewrite = context.retrieval_settings.get("query_rewrite", "off")
-            rewrite_llm = context.retrieval_settings.get("rewrite_llm_model_uuid", "")
+            query_rewrite = effective_settings.get("query_rewrite", "off")
+            rewrite_llm = effective_settings.get("rewrite_llm_model_uuid", "")
 
             if query_rewrite != "off" and rewrite_llm:
                 logger.info(f"Query rewrite enabled: strategy={query_rewrite}")
@@ -664,12 +705,13 @@ class LangRAG(KnowledgeEngine):
                     )
 
                 stage_started = telemetry.start_timer()
-                results = await self.plugin.vector_search(
+                results, search_type = await _search_with_auto_fallback(
+                    self.plugin,
+                    search_type,
                     collection_id=collection_id,
                     query_vector=query_vector,
                     top_k=fetch_k,
                     filters=context.filters or None,
-                    search_type=search_type,
                     query_text=query,
                     vector_weight=vector_weight,
                 )
@@ -764,7 +806,7 @@ class LangRAG(KnowledgeEngine):
             # C2: Context window — attempt to fetch adjacent chunks from the same
             # document to provide surrounding context.  Only works when the vector
             # store supports ``vector_get_by_ids`` (gracefully skipped otherwise).
-            context_window = context.retrieval_settings.get("context_window", 0)
+            context_window = effective_settings.get("context_window", 0)
             if context_window and context_window > 0:
                 try:
                     stage_started = telemetry.start_timer()
@@ -795,6 +837,16 @@ class LangRAG(KnowledgeEngine):
             for res in results:
                 meta = res.get("metadata", {})
                 content_text = meta.get("text", "")
+                context_before = meta.get("context_before", "")
+                context_after = meta.get("context_after", "")
+                text_parts: list[str] = []
+                if context_before:
+                    text_parts.append(f"[Previous Context]\n{context_before}")
+                if content_text:
+                    text_parts.append(content_text)
+                if context_after:
+                    text_parts.append(f"[Following Context]\n{context_after}")
+                rendered_text = "\n\n".join(text_parts)
                 raw_score = res.get("score")
                 distance = res.get("distance")
                 if distance is None and raw_score is not None:
@@ -816,7 +868,7 @@ class LangRAG(KnowledgeEngine):
 
                 content_entry: dict = {
                     "type": "text",
-                    "text": content_text,
+                    "text": rendered_text,
                     "file_name": doc_name,
                 }
                 if page is not None:
@@ -898,7 +950,7 @@ class LangRAG(KnowledgeEngine):
                     distance_max=distance_max,
                     filters=context.filters,
                     creation_settings=context.creation_settings,
-                    retrieval_settings=context.retrieval_settings,
+                    retrieval_settings=effective_settings,
                     stage_durations_ms=stage_durations,
                     trace_spans=_trace_spans(trace_id, stage_durations),
                     reranked=reranked,
