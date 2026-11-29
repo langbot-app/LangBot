@@ -63,12 +63,13 @@ const EVENT: Record<string, ValueInfo> = {
 const OUTPUTS: Record<string, Record<string, ValueInfo>> = {
   extract: { ok: { type: 'boolean' } },
   knowledge: { chunks: { type: 'list' } },
-  history: { messages: { type: 'list' } },
+  history: { messages: { type: 'list' }, count: { type: 'number' } },
   tts: { voice: { type: 'voice' } },
   reply: { sent: { type: 'boolean' } },
   send: { sent: { type: 'boolean' } },
   http: { status: { type: 'number' }, json: ANY },
   platform: { result: ANY },
+  tool: { result: ANY },
 };
 
 /** What each conversion makes. */
@@ -129,11 +130,12 @@ export function outputInfo(
           { value: 'else', label: 'workflows.branches.else' },
         ],
       };
+    case 'agent':
     case 'extract': {
       const field = rows(config.fields).find((row) => row.key === key);
-      return field
-        ? { type: (field.type as ValueType) || 'text' }
-        : (OUTPUTS.extract[key] ?? ANY);
+      if (field) return fieldInfo(field);
+      if (key === 'text') return TEXT;
+      return OUTPUTS.extract[key] ?? TEXT;
     }
     case 'random':
       return { type: config.mode === 'number' ? 'number' : 'text' };
@@ -156,12 +158,31 @@ export function outputInfo(
             }
           : TEXT;
       }
+      if (mode === 'find' && config.all === true) return { type: 'list' };
       return { type: CONVERTED[mode] ?? 'text' };
     }
     default:
       return OUTPUTS[step.type]?.[key] ?? TEXT;
   }
 }
+
+/** A field a model fills in, or a setting people fill in. */
+export function fieldInfo(field: Row): ValueInfo {
+  const type = String(field.type ?? 'text');
+  if (type === 'choice') {
+    const choices = fieldOptions(field.options).map((value) => ({ value }));
+    return choices.length ? { type: 'text', choices } : TEXT;
+  }
+  return type === 'secret' ? TEXT : { type: (type as ValueType) || 'text' };
+}
+
+export const fieldOptions = (value: unknown) =>
+  (Array.isArray(value)
+    ? value.map(String)
+    : String(value ?? '').split(/[,，]/)
+  )
+    .map((item) => item.trim())
+    .filter(Boolean);
 
 /** The texts a constant can be, when every step setting it uses a fixed one. */
 function constants(graph: WorkflowGraph, name: string): ValueInfo {
@@ -207,6 +228,10 @@ export function pathInfo(
     return merge(
       writers.map((step) => outputInfo(graph, step, path, depth + 1)),
     );
+  }
+  if (head === 'settings') {
+    const setting = graph.settings?.find((item) => item.key === rest);
+    return setting ? fieldInfo({ ...setting }) : ANY;
   }
   if (head === 'trigger') {
     const starts = upstream.filter((step) => step.type === 'start');

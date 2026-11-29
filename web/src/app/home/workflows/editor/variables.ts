@@ -139,6 +139,18 @@ export function useVariableGroups(stepId: string): VariableGroup[] {
     if (options.length)
       // Set on purpose for later steps, so these come first.
       groups[key === 'run' ? 'unshift' : 'push']({ key, title, options });
+  const settings = graph.settings ?? [];
+  if (settings.length)
+    groups.push({
+      key: 'settings',
+      title: t('workflows.settings.title'),
+      options: settings.map((item) => ({
+        path: `settings.${item.key}`,
+        label: item.label || item.key,
+        sample: item.type === 'secret' ? undefined : item.value,
+        info: pathInfo(graph, stepId, `settings.${item.key}`),
+      })),
+    });
   return groups;
 }
 
@@ -152,6 +164,13 @@ export function useRefLabel(stepId?: string) {
     (path: string): { text: string; known: boolean } => {
       const [head, ...rest] = path.split('.');
       const key = rest.join('.');
+      if (head === 'settings') {
+        const item = graph.settings?.find((setting) => setting.key === key);
+        return {
+          text: item?.label || item?.key || path,
+          known: Boolean(item),
+        };
+      }
       if (head === 'memory') {
         return { text: outputLabel(path), known: rest.length > 1 };
       }

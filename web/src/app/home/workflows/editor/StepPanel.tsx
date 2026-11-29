@@ -18,6 +18,7 @@ import {
   ClassifyForm,
   ConditionForm,
   ExtractForm,
+  FailureOptions,
   HandoffForm,
   HttpForm,
   LlmForm,
@@ -37,6 +38,7 @@ import {
   TtsForm,
 } from './forms-more';
 import { PlatformForm } from './PlatformForm';
+import { AgentForm, CallForm, ToolForm } from './forms-agent';
 import { SetForm, TransformForm } from './forms-values';
 import { startIcon, useFieldLabel, useStepTitle } from './summary';
 import TriggerForm from './TriggerForm';
@@ -45,6 +47,9 @@ import VariableSources from './VariableSources';
 import { branchValue, useOutputLabel } from './variables';
 
 const FORMS: Partial<Record<string, (props: FormProps) => React.ReactNode>> = {
+  agent: AgentForm,
+  call: CallForm,
+  tool: ToolForm,
   llm: LlmForm,
   classify: ClassifyForm,
   extract: ExtractForm,
@@ -179,6 +184,7 @@ export default function StepPanel({ id }: { id: string }) {
             {(step.type === 'reply' || step.type === 'send') && (
               <Attachments step={step} config={step.config} set={set} />
             )}
+            <FailureOptions step={step} config={step.config} set={set} />
           </>
         ) : (
           <p className="text-sm text-muted-foreground">

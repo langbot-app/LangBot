@@ -79,6 +79,7 @@ export function useFieldLabel() {
   return useCallback(
     (step: WorkflowStep, path: string) => {
       const [head, index, , rule] = path.split('.');
+      if (head === 'agent') return t('workflows.llm.prompt');
       // A whole list, as shown for a run, or a name of the step's own.
       if (
         index === undefined &&
@@ -190,6 +191,30 @@ export function stepSummary(
         .map((item) => item.key)
         .filter(Boolean)
         .join('、')}`;
+    case 'agent': {
+      const runner = (config.agent as { runner?: { id?: string } } | undefined)
+        ?.runner?.id;
+      const option = resources.runners?.stages
+        .find((stage) => stage.name === 'runner')
+        ?.config.find((item) => item.name === 'id')
+        ?.options?.find((item) => item.name === runner);
+      return option
+        ? extractI18nObject(option.label)
+        : t('workflows.agent.noRunner');
+    }
+    case 'call': {
+      const target =
+        config.target_type === 'workflow'
+          ? resources.workflows.find((item) => item.uuid === config.target_uuid)
+          : resources.processors.find(
+              (item) => item.uuid === config.target_uuid,
+            );
+      return target
+        ? `${target.emoji ?? ''} ${target.name}`.trim()
+        : t('workflows.summary.noTarget');
+    }
+    case 'tool':
+      return String(config.tool || '') || t('workflows.tool.choose');
     case 'set':
       return (
         (config.items as { key?: string; type?: string; value?: string }[]) ??

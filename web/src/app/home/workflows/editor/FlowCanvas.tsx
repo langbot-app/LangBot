@@ -54,6 +54,7 @@ import {
   type Slot,
 } from '../lib/flow';
 import { netColors, netOf } from '../lib/nets';
+import { STEP_META } from '../lib/catalog';
 import { layout, NODE_WIDTH } from '../lib/layout';
 import {
   addReference,
@@ -69,6 +70,7 @@ import { useEditor } from './EditorContext';
 import { DataEdge, SequenceEdge } from './FlowEdges';
 import FlowNode from './FlowNode';
 import { useRoutes } from './routes';
+import { useDefaultAgent } from './useDefaultAgent';
 import StartBar from './StartBar';
 import StepPicker from './StepPicker';
 
@@ -162,6 +164,7 @@ function Canvas() {
     canUndo,
     canRedo,
   } = useEditor();
+  const newAgent = useDefaultAgent();
   const flow = useReactFlow();
   const zoom = useStore((state) => state.transform[2]);
   const wrapper = useRef<HTMLDivElement>(null);
@@ -294,11 +297,18 @@ function Canvas() {
                 ],
               },
             })
-          : result.graph,
+          : type === 'agent'
+            ? updateStep(result.graph, result.id, {
+                config: {
+                  ...STEP_META.agent.defaults(),
+                  agent: newAgent(),
+                },
+              })
+            : result.graph,
       );
       select(result.id);
     },
-    [flow, graph, select, setGraph, t],
+    [flow, graph, newAgent, select, setGraph, t],
   );
 
   const removeLink = useCallback(

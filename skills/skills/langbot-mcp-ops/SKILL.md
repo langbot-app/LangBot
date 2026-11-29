@@ -120,7 +120,12 @@ branches may share later steps but never form a loop, and a slot leads to one st
 `{{ step_id.key }}`, or `{{ trigger.key }}` in steps several starts lead to.
 A lone reference keeps its type in conditions: use `is_true`/`is_false` for booleans, `gt`/`gte`/`lt`/`lte` for numbers.
 `{type: set, config: {items: [{key, type: text|number|boolean, value}]}}` names a value read as `{{ memory.run.<key> }}`;
-use one key in several branches to feed one later step. `transform` converts one value (`mode: map|default|replace|…`). `workflow.triggers` is derived from the
+use one key in several branches to feed one later step. `transform` converts one value (`mode: map|default|replace|…`).
+`{type: agent, config: {agent: {runner: {id}, runner_config: {<id>: {...}}, allowed_tools: []}, input, deliver: collect|reply, use_history, fields?}}`
+runs an Agent; `call` (`target_type: agent|chat|workflow|event_processor`, `target_uuid`, `deliver`) uses an existing processor;
+`tool` (`tool`, `source`, `source_id`, `params`) uses a plugin or MCP tool. `graph.settings: [{key, type, value}]` are read as
+`{{ settings.<key> }}`; secrets come back as `***` and are kept when sent back. Any step may set `on_error: continue`.
+Test runs simulate tools and non-GET requests unless `simulate: false`. `workflow.triggers` is derived from the
 starts; do not set it. Test a command by sending `/name args`.
 
 Slack quick setup: create a disabled `slack-omni` bot draft first, then use

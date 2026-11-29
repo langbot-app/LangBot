@@ -16,7 +16,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { Agent, WorkflowStep } from '@/app/infra/entities/api';
 import { outputKeys } from '../lib/ports';
-import { cleanName, singleRef } from '../lib/template';
+import { singleRef } from '../lib/template';
 import {
   conditionOps,
   fitRule,
@@ -34,6 +34,7 @@ import {
   ProcessorSelect,
   useFieldError,
 } from './fields';
+import FieldsEditor from './FieldsEditor';
 import TemplateField from './TemplateField';
 import { TypeIcon, TypeLabel } from './values';
 import { useOutputLabel } from './variables';
@@ -58,7 +59,13 @@ function nextId(rows: Row[], prefix: string) {
   return `${prefix}${index}`;
 }
 
-export function Advanced({ children }: { children: ReactNode }) {
+export function Advanced({
+  children,
+  label,
+}: {
+  children: ReactNode;
+  label?: string;
+}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
@@ -67,7 +74,7 @@ export function Advanced({ children }: { children: ReactNode }) {
         <ChevronRight
           className={cn('size-3.5 transition-transform', open && 'rotate-90')}
         />
-        {t('workflows.form.advanced')}
+        {label ?? t('workflows.form.advanced')}
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-4 pt-3">
         {children}
@@ -189,19 +196,56 @@ export function PairRow({
   );
 }
 
-export function OnError({ config, set }: Omit<FormProps, 'step'>) {
+/** Steps that only read or compute can safely be tried again. */
+const RETRYABLE = new Set([
+  'llm',
+  'agent',
+  'classify',
+  'extract',
+  'knowledge',
+  'tts',
+  'asr',
+  'code',
+  'history',
+  'http',
+  'tool',
+]);
+
+/** What happens when this step does not work out. */
+export function FailureOptions({ step, config, set }: FormProps) {
   const { t } = useTranslation();
+  if (['start', 'condition', 'handoff'].includes(step.type)) return null;
+  const onError = str(config.on_error) || 'stop';
   return (
-    <Field label={t('workflows.form.onError')}>
-      <OptionSelect
-        value={str(config.on_error) || 'stop'}
-        onChange={(value) => set({ on_error: value })}
-        options={[
-          { value: 'stop', label: t('workflows.form.onErrorStop') },
-          { value: 'continue', label: t('workflows.form.onErrorContinue') },
-        ]}
-      />
-    </Field>
+    <Advanced label={t('workflows.form.failure')}>
+      {RETRYABLE.has(step.type) && (
+        <Field label={t('workflows.form.retry')}>
+          <OptionSelect
+            value={String(config.retry ?? 0)}
+            ariaLabel={t('workflows.form.retry')}
+            onChange={(value) => set({ retry: Number(value) || undefined })}
+            options={[0, 1, 2, 3].map((count) => ({
+              value: String(count),
+              label: t('workflows.form.retryTimes', { count }),
+            }))}
+          />
+        </Field>
+      )}
+      <Field
+        label={t('workflows.form.onError')}
+        hint={onError === 'continue' ? t('workflows.form.onErrorHint') : ''}
+      >
+        <OptionSelect
+          value={onError}
+          ariaLabel={t('workflows.form.onError')}
+          onChange={(value) => set({ on_error: value })}
+          options={[
+            { value: 'stop', label: t('workflows.form.onErrorStop') },
+            { value: 'continue', label: t('workflows.form.onErrorContinue') },
+          ]}
+        />
+      </Field>
+    </Advanced>
   );
 }
 
@@ -298,7 +342,6 @@ export function LlmForm({ step, config, set }: FormProps) {
             />
           </Field>
         </div>
-        <OnError config={config} set={set} />
       </Advanced>
     </>
   );
@@ -396,12 +439,6 @@ export function ExtractForm({ step, config, set }: FormProps) {
   const { t } = useTranslation();
   const error = useFieldError(step.id);
   const fields = rowsOf(config.fields);
-  const update = (index: number, patch: Row) =>
-    set({
-      fields: fields.map((row, i) =>
-        i === index ? { ...row, ...patch } : row,
-      ),
-    });
   return (
     <>
       <Field label={t('workflows.form.model')} error={error('model_uuid')}>
@@ -423,51 +460,25 @@ export function ExtractForm({ step, config, set }: FormProps) {
         />
       </Field>
       <Field
+        label={t('workflows.extract.instruction')}
+        hint={t('workflows.extract.instructionHint')}
+      >
+        <TemplateField
+          stepId={step.id}
+          multiline
+          value={str(config.instruction)}
+          onChange={(value) => set({ instruction: value })}
+          ariaLabel={t('workflows.extract.instruction')}
+        />
+      </Field>
+      <Field
         label={t('workflows.extract.fields')}
         hint={t('workflows.extract.fieldsHint')}
         error={error('fields')}
       >
-        <RowList
-          rows={fields}
-          addLabel={t('workflows.extract.add')}
-          onAdd={() =>
-            set({
-              fields: [...fields, { key: '', description: '', type: 'text' }],
-            })
-          }
-          onRemove={(index) =>
-            set({ fields: fields.filter((_, i) => i !== index) })
-          }
-          render={(row, index) => (
-            <>
-              <div className="grid grid-cols-[minmax(0,1fr)_96px] gap-2">
-                <ClearableInput
-                  value={str(row.key)}
-                  placeholder={t('workflows.extract.keyPlaceholder')}
-                  onChange={(event) =>
-                    update(index, { key: cleanName(event.target.value) })
-                  }
-                />
-                <OptionSelect
-                  value={str(row.type) || 'text'}
-                  onChange={(value) => update(index, { type: value })}
-                  options={['text', 'number', 'boolean'].map((value) => ({
-                    value,
-                    label: t(`workflows.extract.type.${value}`),
-                  }))}
-                />
-              </div>
-              <ClearableTextarea
-                rows={1}
-                className="field-sizing-content min-h-9 resize-none py-1.5"
-                value={str(row.description)}
-                placeholder={t('workflows.extract.descriptionPlaceholder')}
-                onChange={(event) =>
-                  update(index, { description: event.target.value })
-                }
-              />
-            </>
-          )}
+        <FieldsEditor
+          fields={fields}
+          onChange={(next) => set({ fields: next })}
         />
       </Field>
     </>
@@ -679,7 +690,14 @@ export function RememberForm({ step, config, set }: FormProps) {
         <OptionSelect
           value={str(config.scope) || 'run'}
           onChange={(value) => set({ scope: value })}
-          options={['run', 'user', 'group', 'workflow'].map((value) => ({
+          options={[
+            'run',
+            'user',
+            'session',
+            'group',
+            'bot_user',
+            'workflow',
+          ].map((value) => ({
             value,
             label: t(`workflows.remember.scope.${value}`),
           }))}
@@ -714,15 +732,19 @@ export function RememberForm({ step, config, set }: FormProps) {
                   <OptionSelect
                     value={op}
                     onChange={(value) => update(index, { op: value })}
-                    options={['set', 'increment', 'append', 'remove'].map(
-                      (value) => ({
-                        value,
-                        label: t(`workflows.remember.op.${value}`),
-                      }),
-                    )}
+                    options={[
+                      'set',
+                      'increment',
+                      'append',
+                      'remove',
+                      'delete',
+                    ].map((value) => ({
+                      value,
+                      label: t(`workflows.remember.op.${value}`),
+                    }))}
                   />
                 </div>
-                {op !== 'remove' && (
+                {op !== 'delete' && (
                   <TemplateField
                     stepId={step.id}
                     value={str(row.value)}
@@ -739,6 +761,52 @@ export function RememberForm({ step, config, set }: FormProps) {
           }}
         />
       </Field>
+      {str(config.scope) !== 'run' && Boolean(config.scope) && (
+        <Field
+          label={t('workflows.remember.expires')}
+          hint={t('workflows.remember.expiresHint')}
+        >
+          <div className="flex gap-2">
+            <OptionSelect
+              className="min-w-0 flex-1"
+              ariaLabel={t('workflows.remember.expires')}
+              value={
+                !config.expires
+                  ? 'never'
+                  : config.expires === 'day'
+                    ? 'day'
+                    : 'hours'
+              }
+              onChange={(value) =>
+                set({
+                  expires:
+                    value === 'never'
+                      ? undefined
+                      : value === 'day'
+                        ? 'day'
+                        : 24,
+                })
+              }
+              options={['never', 'day', 'hours'].map((value) => ({
+                value,
+                label: t(`workflows.remember.expiresAfter.${value}`),
+              }))}
+            />
+            {Boolean(config.expires) && config.expires !== 'day' && (
+              <Input
+                type="number"
+                min={1}
+                className="w-24"
+                aria-label={t('workflows.remember.expiresAfter.hours')}
+                value={String(config.expires)}
+                onChange={(event) =>
+                  set({ expires: Math.max(1, Number(event.target.value) || 1) })
+                }
+              />
+            )}
+          </div>
+        </Field>
+      )}
     </>
   );
 }
@@ -915,7 +983,6 @@ export function HttpForm({ step, config, set }: FormProps) {
             }
           />
         </Field>
-        <OnError config={config} set={set} />
       </Advanced>
     </>
   );

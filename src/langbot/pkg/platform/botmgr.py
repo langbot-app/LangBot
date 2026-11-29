@@ -1664,6 +1664,11 @@ class RuntimeBot:
                     if not processor_uuid or processor_uuid in seen or not subscription.get('enabled', True):
                         continue
                     seen.add(processor_uuid)
+                    if subscription.get('kind') == 'workflow':
+                        tasks.append(
+                            self._run_event_delivery(self._dispatch_workflow_listener, event, adapter, processor_uuid)
+                        )
+                        continue
                     tasks.append(
                         self._run_event_delivery(
                             self._dispatch_plugin_subscription, event, adapter, processor_uuid, execution_id
@@ -2388,7 +2393,168 @@ class RuntimeBot:
             },
         }
 
-    async def _dispatch_eba_workflow(self, event, adapter, binding, query=None, altered=None, node=None, command=None):
+    async def _record_workflow_conversation(self, event, workflow, message, kind, chat, runtime):
+        """Put what was said into the message records, like a Chat does."""
+        from ..persistence.session_summary_contract import build_monitoring_session_id
+
+        service = getattr(self.ap, 'monitoring_service', None)
+        if service is None or not chat:
+            return
+        shared = {
+            'bot_id': self.bot_entity.uuid,
+            'bot_name': self.bot_entity.name or self.bot_entity.uuid,
+            'pipeline_id': workflow['uuid'],
+            'pipeline_name': workflow['name'],
+            'session_id': build_monitoring_session_id(kind, chat, message.sender_id or None),
+            'platform': kind,
+            'user_id': message.sender_id or None,
+            'user_name': message.sender_name or None,
+            'handled_by': f'workflow:{workflow["uuid"]}',
+        }
+        try:
+            parent = None
+            if not runtime.recorded:
+                parent = await service.record_message(
+                    self.execution_context, message_content=event.message_chain.model_dump(), **shared
+                )
+            for chain in runtime.replies:
+                await service.record_message(
+                    self.execution_context,
+                    message_content=chain.model_dump(),
+                    role='assistant',
+                    parent_message_id=parent,
+                    **shared,
+                )
+        except Exception as exc:
+            await self.logger.warning(f'Failed to record a workflow conversation: {exc}')
+
+    async def _call_from_workflow(
+        self, runtime, event, adapter, binding, kind, target, text, deliver, dispatch
+    ) -> dict[str, typing.Any]:
+        """Run a processor for a workflow step and return what it answered."""
+        from ..workflow.runtime import WorkflowRuntime
+
+        if kind == 'event_processor':
+            # It acts on the event itself and has no answer to pass on.
+            outcome = await self._dispatch_eba_event_to_processor(
+                event, adapter, event_binding={**binding, 'target_type': kind, 'target_uuid': target}
+            )
+            if outcome and outcome.get('status') == 'failed':
+                raise ValueError(outcome.get('reason') or 'The plugin processor failed')
+            return {'text': ''}
+        if kind == 'workflow':
+            collected: list[platform_message.MessageChain] = []
+
+            async def collect(chain, quote):
+                collected.append(chain)
+
+            child = WorkflowRuntime(
+                self.execution_context, runtime.reply_sender if deliver else collect, runtime.target_sender
+            )
+            child.depth = runtime.depth + 1
+            for name in ('platform_session', 'envelope', 'call', 'dispatch'):
+                setattr(child, name, getattr(runtime, name))
+            child.delivery = runtime.delivery if deliver else None
+            child.call = lambda *args: self._call_from_workflow(child, event, adapter, binding, *args, dispatch)
+            message = runtime.message.model_copy(update={'message_content': text})
+            await self.ap.workflow_service.execute_workflow(
+                self.execution_context,
+                target,
+                trigger_type='workflow',
+                message_context=message,
+                session_id=runtime.session_id,
+                user_id=runtime.user_id,
+                runtime=child,
+            )
+            if deliver:
+                runtime.replies.extend(child.replies)
+            answers = child.replies if deliver else collected
+        elif kind == 'chat':
+            answers = await self._run_chat(event, adapter, target, text, deliver)
+            # The Chat records the message, and the answers it sends itself.
+            runtime.recorded = True
+        else:
+            raise ValueError('Unsupported processor')
+        return {
+            'text': '\n'.join(
+                filter(
+                    None,
+                    (
+                        ''.join(part.text for part in chain if isinstance(part, platform_message.Plain))
+                        for chain in answers
+                    ),
+                )
+            )
+        }
+
+    async def _run_chat(self, event, adapter, pipeline_uuid, text, deliver, timeout=300):
+        """Run a message through a Chat and wait; its answers are sent only when ``deliver`` is set."""
+        from ..telemetry import execution as telemetry_execution
+        from ..workflow.delivery import ChatAnswers
+
+        if not isinstance(event, platform_events.MessageReceivedEvent):
+            raise ValueError('A chat can only answer a received message')
+        if not await self._pipeline_target_exists(pipeline_uuid):
+            raise ValueError('The chat was not found')
+        forwarded = event.model_copy()
+        if text:
+            forwarded.message_chain = platform_message.MessageChain([platform_message.Plain(text=text)])
+        legacy = forwarded.to_legacy_event()
+        is_group = isinstance(legacy, platform_events.GroupMessage)
+        launcher_id = legacy.group.id if is_group else legacy.sender.id
+        if hasattr(adapter, 'get_launcher_id'):
+            launcher_id = adapter.get_launcher_id(legacy) or launcher_id
+        answers = ChatAnswers(adapter, deliver)
+        query = await self.ap.query_pool.add_query(
+            bot_uuid=self.bot_entity.uuid,
+            launcher_type=provider_session.LauncherTypes.GROUP if is_group else provider_session.LauncherTypes.PERSON,
+            launcher_id=launcher_id,
+            sender_id=legacy.sender.id,
+            message_event=legacy,
+            message_chain=legacy.message_chain,
+            adapter=adapter,
+            pipeline_uuid=pipeline_uuid,
+            routed_by_rule=True,
+            variables={'_cli_run_status': 'failed', **telemetry_execution.handoff(self.ap)},
+            execution_context=self.execution_context,
+        )
+        # add_query does not yield after enqueueing, so nothing runs before this.
+        completed = asyncio.Event()
+        object.__setattr__(query, '_completion_event', completed)
+        # The workflow's message was admitted by the bot already.
+        object.__setattr__(query, '_workflow_admitted', True)
+        object.__setattr__(query, '_answer_collected', not deliver)
+        object.__setattr__(query, 'adapter', answers)
+        try:
+            await asyncio.wait_for(completed.wait(), timeout)
+        except asyncio.TimeoutError as exc:
+            raise ValueError(f'The chat did not finish within {timeout} seconds') from exc
+        if query.variables.get('_cli_run_status') != 'completed' and not answers.chains:
+            raise ValueError(str(query.variables.get('_cli_run_error') or 'The chat did not answer'))
+        return answers.chains
+
+    async def _dispatch_workflow_listener(self, event, adapter, workflow_uuid):
+        """Run a workflow alongside the processor that handles this event."""
+        from ..workflow.triggers import accepts_event
+
+        workflow = await self.ap.workflow_service.get_workflow(self.execution_context, workflow_uuid)
+        if not workflow or not workflow.get('is_enabled', True) or not accepts_event(workflow, event.type):
+            return None
+        return await self._dispatch_eba_workflow(
+            event,
+            adapter,
+            {
+                'id': f'workflow_listener:{workflow_uuid}',
+                'target_type': 'workflow',
+                'target_uuid': workflow_uuid,
+                'event_pattern': event.type,
+            },
+            listening=True,
+        )
+
+    async def _dispatch_eba_workflow(
+        self, event, adapter, binding, query=None, altered=None, node=None, command=None, listening=False
+    ):
         from ..api.http.service.workflow import WorkflowExecutionFailedError
         from ..telemetry import trace as trace_mod
         from ..workflow.entities import MessageContext
@@ -2470,6 +2636,20 @@ class RuntimeBot:
                     raise ValueError(outcome.get('reason') or 'Workflow handoff failed')
 
             runtime.dispatch = dispatch
+            runtime.envelope = lambda: self._eba_event_to_agent_envelope(event, adapter)
+            if is_message:
+                runtime.delivery = {
+                    '_delivery_adapter': adapter,
+                    '_platform_event': event,
+                    **({'_entry_query': query} if query is not None else {}),
+                }
+
+            async def call(kind, target, text, deliver):
+                return await self._call_from_workflow(
+                    runtime, event, adapter, binding, kind, target, text, deliver, dispatch
+                )
+
+            runtime.call = call
             if altered is not None and not isinstance(altered, str):
                 parts = altered if isinstance(altered, list) else [altered]
                 altered = ''.join(part.text or '' for part in parts)
@@ -2499,9 +2679,13 @@ class RuntimeBot:
                 is_group=reply_type == 'group',
                 group_id=reply_id if reply_type == 'group' else None,
             )
+            runtime.message = message_context
             try:
                 with trace_mod.scope(route_ref=self._route_ref(binding)):
-                    async with processing_indicator(adapter, reply_type, reply_id):
+                    indicator = (
+                        contextlib.nullcontext() if listening else processing_indicator(adapter, reply_type, reply_id)
+                    )
+                    async with indicator:
                         await self.ap.workflow_service.execute_workflow(
                             self.execution_context,
                             target_uuid,
@@ -2518,6 +2702,10 @@ class RuntimeBot:
                         )
             except WorkflowExecutionFailedError as exc:
                 failure_code, reason = 'runner_failed', str(exc)
+            if is_message and not listening and not runtime.depth:
+                await self._record_workflow_conversation(
+                    event, workflow, message_context, reply_type, reply_id, runtime
+                )
         return await self._record_event_route_trace(
             event_type=event.type,
             status='failed' if failure_code else 'delivered',

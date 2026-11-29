@@ -5070,7 +5070,7 @@ const esES = {
       'Los pasos con problemas aparecen en rojo. Corrígelos para poder ejecutar el flujo.',
     steps: {
       start: 'Inicio',
-      llm: 'Respuesta del modelo',
+      llm: 'Llamada única al modelo',
       classify: 'Clasificar',
       extract: 'Extraer datos',
       knowledge: 'Buscar en conocimiento',
@@ -5088,10 +5088,13 @@ const esES = {
       handoff: 'Derivar',
       set: 'Constante',
       transform: 'Convertir',
+      agent: 'Agente',
+      call: 'Llamar a un procesador',
+      tool: 'Usar una herramienta',
     },
     stepDesc: {
       start: 'Cuándo se ejecuta este flujo',
-      llm: 'Genera texto con un prompt; puede ver imágenes',
+      llm: 'Un prompt, una respuesta, sin herramientas',
       classify: 'Ramifica según lo que quiere el usuario',
       extract: 'Obtén campos como un número de pedido',
       knowledge: 'Busca contenido relacionado en una base',
@@ -5109,6 +5112,9 @@ const esES = {
       handoff: 'Deja que un Chat, Agent u otro flujo continúe',
       set: 'Escribe un texto, número o sí/no para los pasos siguientes',
       transform: 'Convierte un valor en otro',
+      agent: 'Piensa, usa herramientas y conocimiento, y responde',
+      call: 'Usa un Agente, Chat o flujo existente y continúa',
+      tool: 'Una herramienta de un plugin o MCP',
     },
     picker: {
       search: 'Buscar pasos',
@@ -5180,6 +5186,8 @@ const esES = {
       chat_type: 'Tipo de chat',
       chat_id: 'ID del chat',
       message_id: 'ID del mensaje',
+      error: 'Qué falló',
+      count: 'Cantidad',
     },
     issues: {
       start_missing: 'Falta el inicio',
@@ -5201,6 +5209,8 @@ const esES = {
       trigger_invalid: 'Termina de configurar este inicio',
       ref_maybe_empty:
         'Usa un paso que algunas rutas omiten; entonces estará vacía',
+      setting_invalid: 'Un ajuste no tiene un nombre válido',
+      setting_duplicate: 'Dos ajustes tienen el mismo nombre',
     },
     form: {
       model: 'Modelo',
@@ -5228,6 +5238,10 @@ const esES = {
       choose: 'Elegir',
       resize: 'Arrastra para cambiar el ancho',
       deleteRow: 'Quitar',
+      failure: 'Si falla',
+      retry: 'Reintentar',
+      retryTimes: '{{count}} veces',
+      onErrorHint: 'Los resultados quedan vacíos; «Qué falló» lo explica',
     },
     start: {
       messageTitle: 'Se ejecuta cuando una ruta del bot elige este flujo',
@@ -5267,6 +5281,12 @@ const esES = {
         number: 'Número',
         boolean: 'Sí/No',
       },
+      instruction: 'Cómo decidir',
+      instructionHint: 'Opcional: reglas, puntuación, ejemplos',
+      required: 'Obligatorio',
+      optionsPlaceholder: 'Opciones separadas por comas',
+      min: 'Mínimo',
+      max: 'Máximo',
     },
     condition: {
       cases: 'Casos',
@@ -5307,12 +5327,16 @@ const esES = {
         user: 'Cada usuario',
         group: 'Cada grupo',
         workflow: 'Todo el flujo',
+        session: 'Este chat',
+        bot_user: 'Cada usuario de este bot',
       },
       scopeHint: {
         run: 'Se pierde al terminar',
         user: 'Por remitente, p. ej. check-ins o límites diarios',
         group: 'Por grupo, p. ej. rankings',
         workflow: 'Compartido, p. ej. el último envío',
+        session: 'Se conserva en este chat de este bot',
+        bot_user: 'Separado por cada bot',
       },
       items: 'Valores',
       itemsHint: 'Léelos luego en Memoria. Usa puntos para anidar',
@@ -5324,6 +5348,14 @@ const esES = {
         increment: 'Sumar',
         append: 'Añadir a lista',
         remove: 'Quitar',
+        delete: 'Olvidar',
+      },
+      expires: 'Conservar hasta',
+      expiresHint: 'Después cuenta como no recordado',
+      expiresAfter: {
+        never: 'Siempre',
+        day: 'Fin del día',
+        hours: 'Unas horas',
       },
     },
     reply: {
@@ -5396,6 +5428,8 @@ const esES = {
       mockHint:
         'Las acciones de plataforma se simulan, como al depurar un Agent.',
       startFrom: 'Empezar desde',
+      live: 'Enviar peticiones y usar herramientas de verdad',
+      liveHint: 'Se ejecutan de verdad y pueden enviar o cambiar cosas',
     },
     run: {
       status: {
@@ -5455,6 +5489,7 @@ const esES = {
         llm: 'Redactar respuesta',
         prompt:
           'Responde con estos datos.\nPregunta: {{ trigger.text }}\nDatos: {{ http_1.body }}',
+        instructions: 'Responde usando solo los datos dados.',
       },
     },
     knowledge: {
@@ -5744,6 +5779,8 @@ const esES = {
       empty: 'Vacío',
       items: '{{count}} elementos',
       fields: '{{count}} campos',
+      choiceOf: 'Una opción',
+      secret: 'Secreto',
     },
     set: {
       items: 'Valores',
@@ -5796,6 +5833,7 @@ const esES = {
         item: 'Tomar un elemento',
         count: 'Contar',
         date: 'Hora actual',
+        find: 'Buscar en el texto',
       },
       modeHint: {
         map: 'p. ej., grupo «sí» → «grupo», si no «privado»',
@@ -5813,6 +5851,22 @@ const esES = {
         item: 'El primero, segundo… o último',
         count: 'Elementos de una lista o caracteres de un texto',
         date: 'En la zona horaria del flujo',
+        find: 'Teléfono, correo o enlace sin usar un modelo',
+      },
+      kind: 'Qué buscar',
+      kinds: {
+        phone: 'Teléfono',
+        email: 'Correo',
+        url: 'Enlace',
+        number: 'Número',
+        date: 'Fecha',
+        custom: 'Patrón propio',
+      },
+      pattern: 'Patrón',
+      howMany: 'Cuántos',
+      many: {
+        first: 'El primero',
+        all: 'Todos',
       },
     },
     actions: {
@@ -5823,6 +5877,66 @@ const esES = {
       hideDetails: 'Ocultar detalles',
       duplicate: 'Duplicar',
       disconnect: 'Desconectar',
+    },
+    agent: {
+      input: 'Qué pedirle',
+      runner: 'Cómo se ejecuta',
+      noRunner: 'Elige cómo se ejecuta',
+      tools: 'Herramientas que puede usar',
+      toolsHint: 'Vienen de plugins, MCP y skills',
+      chooseTools: 'Elegir',
+      noTools: 'Sin herramientas',
+      history: 'Recordar este chat',
+      historyHint: 'Ve lo dicho antes. Desactívalo para clasificar.',
+      deliver: 'Su respuesta',
+      deliverTo: {
+        collect: 'Solo para pasos siguientes',
+        reply: 'Enviarla enseguida',
+      },
+      deliverHint: {
+        collect: 'No se envía sola; puedes editarla y responder',
+        reply: 'Mantiene el streaming; los pasos siguientes la usan',
+      },
+      fields: 'Responder con campos',
+      fieldsHint: 'Opcional. Cada campo queda disponible y no se envía nada.',
+      more: 'Más ajustes del Agente',
+    },
+    call: {
+      target: 'Cuál',
+      targetHint: 'Al terminar, el flujo sigue',
+      text: 'Qué darle',
+      textHint: 'Vacío: el mensaje original',
+      plugin: 'Procesadores de plugin',
+      pluginHint: 'Actúa sobre el evento inicial y no devuelve respuesta',
+    },
+    tool: {
+      tool: 'Herramienta',
+      toolHint: 'Instala plugins o agrega MCP para tener más',
+      choose: 'Elige una herramienta',
+      missing: '{{name}} ya no está disponible',
+      search: 'Buscar herramientas',
+      none: 'Sin herramientas',
+      arrayHint: 'Uno por línea',
+    },
+    settings: {
+      title: 'Ajustes del flujo',
+      description:
+        'Pon aquí lo que cambia a menudo: textos, límites, destinatarios. Los pasos lo usan como variable.',
+      add: 'Añadir ajuste',
+      defaultKey: 'ajuste',
+      valuePlaceholder: 'Valor',
+      listPlaceholder: 'Uno por línea',
+      secretPlaceholder: 'Oculto tras guardar',
+    },
+    listeners: {
+      title: 'Flujos que escuchan',
+      description:
+        'Reciben los mismos eventos a la vez sin afectar a quien responde: avisos, registros, traducción…',
+      add: 'Añadir flujo',
+      missing: 'Flujo no encontrado',
+      edit: 'Editar {{name}}',
+      enable: 'Activar o desactivar {{name}}',
+      remove: 'Quitar {{name}}',
     },
   },
   sensitiveTools: {

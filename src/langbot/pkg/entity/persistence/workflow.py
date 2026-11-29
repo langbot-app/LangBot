@@ -77,3 +77,4 @@ class WorkflowMemory(Base):
     key = sa.Column(sa.String(255), nullable=False)
     value = sa.Column(MediaReferenceText(), nullable=False)
     updated_at = sa.Column(sa.DateTime, nullable=False, server_default=sa.func.now(), onupdate=sa.func.now())
+    expires_at = sa.Column(sa.DateTime)

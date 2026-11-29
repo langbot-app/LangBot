@@ -4708,7 +4708,7 @@ const zhHant = {
     issueCountHint: '有問題的步驟在畫布上標紅了，修正後工作流才能執行。',
     steps: {
       start: '起點',
-      llm: '模型回覆',
+      llm: '單次模型呼叫',
       classify: '問題分類',
       extract: '擷取資訊',
       knowledge: '知識庫檢索',
@@ -4726,10 +4726,13 @@ const zhHant = {
       handoff: '交給處理器',
       set: '常數',
       transform: '轉換',
+      agent: 'Agent',
+      call: '呼叫處理器',
+      tool: '使用工具',
     },
     stepDesc: {
       start: '這條流程什麼時候執行',
-      llm: '依提示詞生成文字，可以看圖',
+      llm: '一段提示詞，一個回答，不用工具',
       classify: '依使用者意圖走不同分支',
       extract: '從訊息中取出訂單號等欄位',
       knowledge: '從知識庫找相關內容',
@@ -4747,6 +4750,9 @@ const zhHant = {
       handoff: '讓聊天、Agent 或其他工作流接手',
       set: '寫好一段文字、數字或是/否，給後面的步驟用',
       transform: '把一個內容變成另一個',
+      agent: '會思考、能用工具和知識庫，再給出回答',
+      call: '用既有的 Agent、聊天或工作流，然後繼續',
+      tool: '外掛或 MCP 提供的工具',
     },
     picker: {
       search: '搜尋步驟',
@@ -4817,6 +4823,8 @@ const zhHant = {
       chat_type: '對話類型',
       chat_id: '對話 ID',
       message_id: '訊息 ID',
+      error: '失敗原因',
+      count: '數量',
     },
     issues: {
       start_missing: '缺少開始步驟',
@@ -4837,6 +4845,8 @@ const zhHant = {
       duplicate_start: '已經有起點處理它了',
       trigger_invalid: '這個起點還沒設定完整',
       ref_maybe_empty: '引用的步驟在部分路徑上不會執行，那時變數為空',
+      setting_invalid: '有一項工作流設定的名字不可用',
+      setting_duplicate: '有兩項工作流設定同名',
     },
     form: {
       model: '模型',
@@ -4864,6 +4874,10 @@ const zhHant = {
       choose: '請選擇',
       resize: '拖曳調整寬度',
       deleteRow: '刪除',
+      failure: '失敗時怎麼辦',
+      retry: '自動重試',
+      retryTimes: '{{count}} 次',
+      onErrorHint: '這時結果為空，可以用「失敗原因」判斷',
     },
     start: {
       messageTitle: '機器人路由選中這個工作流時執行',
@@ -4901,6 +4915,12 @@ const zhHant = {
         number: '數字',
         boolean: '是/否',
       },
+      instruction: '判斷標準',
+      instructionHint: '選填：規則、評分標準、例子',
+      required: '必須有',
+      optionsPlaceholder: '選項，用逗號分隔',
+      min: '最小',
+      max: '最大',
     },
     condition: {
       cases: '情況',
@@ -4940,12 +4960,16 @@ const zhHant = {
         user: '每個使用者',
         group: '每個群',
         workflow: '整個工作流',
+        session: '這個會話',
+        bot_user: '這個機器人的每個使用者',
       },
       scopeHint: {
         run: '只在這次執行裡有效',
         user: '依傳訊息的人分別保存，適合簽到、次數限制',
         group: '依群分別保存，適合排行榜',
         workflow: '所有執行共用，適合記錄上次推送的內容',
+        session: '在這個機器人的這個會話裡一直記得',
+        bot_user: '不同機器人分開記',
       },
       items: '要記住的內容',
       itemsHint:
@@ -4958,6 +4982,14 @@ const zhHant = {
         increment: '加上',
         append: '追加到列表',
         remove: '刪除',
+        delete: '忘掉',
+      },
+      expires: '記多久',
+      expiresHint: '過了之後就當沒記過',
+      expiresAfter: {
+        never: '一直記著',
+        day: '到當天結束',
+        hours: '若干小時',
       },
     },
     reply: {
@@ -5029,6 +5061,8 @@ const zhHant = {
       mockHint:
         '平台操作在這裡是模擬執行的（和 Agent 除錯一樣），不會真的呼叫平台。',
       startFrom: '從哪個起點開始',
+      live: '真的傳送請求、使用工具',
+      liveHint: '會真的執行，可能送出或改動內容',
     },
     run: {
       status: {
@@ -5087,6 +5121,7 @@ const zhHant = {
         llm: '整理回覆',
         prompt:
           '根據下面的資料回答使用者的問題。\n問題：{{ trigger.text }}\n資料：{{ http_1.body }}',
+        instructions: '只根據給你的資料回答問題。',
       },
     },
     knowledge: {
@@ -5374,6 +5409,8 @@ const zhHant = {
       empty: '空',
       items: '{{count}} 項',
       fields: '{{count}} 項資訊',
+      choiceOf: '從選項裡選',
+      secret: '密鑰',
     },
     set: {
       items: '內容',
@@ -5426,6 +5463,7 @@ const zhHant = {
         item: '取列表裡的一項',
         count: '數一數有多少',
         date: '目前時間',
+        find: '從文字裡取出',
       },
       modeHint: {
         map: '例如：是否群聊為「是」→「群聊」，其他情況→「私聊」',
@@ -5443,6 +5481,22 @@ const zhHant = {
         item: '第一個、第二個……或最後一個',
         count: '列表有幾項，或文字有幾個字',
         date: '按工作流的時區',
+        find: '取出電話、信箱、網址等，不用問模型',
+      },
+      kind: '找什麼',
+      kinds: {
+        phone: '電話號碼',
+        email: '電子郵件',
+        url: '網址',
+        number: '數字',
+        date: '日期',
+        custom: '自訂規則',
+      },
+      pattern: '規則（正則）',
+      howMany: '要幾個',
+      many: {
+        first: '第一個',
+        all: '全部',
       },
     },
     actions: {
@@ -5453,6 +5507,67 @@ const zhHant = {
       hideDetails: '收起詳情',
       duplicate: '複製一個',
       disconnect: '斷開連線',
+    },
+    agent: {
+      input: '交給它的內容',
+      runner: '執行方式',
+      noRunner: '還沒選執行方式',
+      tools: '可以用的工具',
+      toolsHint: '工具來自外掛、MCP 和技能',
+      chooseTools: '選擇',
+      noTools: '沒有選工具',
+      history: '記得這個會話',
+      historyHint: '能看到之前聊了什麼；只做判斷、整理時可以關掉',
+      deliver: '它的回答',
+      deliverTo: {
+        collect: '只給後面的步驟用',
+        reply: '直接回給使用者',
+      },
+      deliverHint: {
+        collect: '不會自己發出去，可以改寫、拼接後再回覆',
+        reply: '保留串流輸出，後面的步驟仍能用到',
+      },
+      fields: '按欄位回答',
+      fieldsHint:
+        '選填。填了之後，後面的步驟能分別拿到每一項，回答不會發給使用者',
+      more: 'Agent 的更多設定',
+    },
+    call: {
+      target: '用哪一個',
+      targetHint: '它處理完，流程會繼續往下走',
+      text: '交給它的內容',
+      textHint: '留空則交給它原訊息',
+      plugin: '外掛處理器',
+      pluginHint: '它直接處理觸發這條流程的事件，沒有回答可以取用',
+    },
+    tool: {
+      tool: '工具',
+      toolHint: '安裝外掛或新增 MCP 就會有更多工具',
+      choose: '選擇工具',
+      missing: '{{name}} 已無法使用',
+      search: '搜尋工具',
+      none: '還沒有工具',
+      arrayHint: '每行一項',
+    },
+    settings: {
+      title: '工作流設定',
+      description:
+        '把常改的內容放在這裡，例如話術、分數線、收件人；步驟裡用「插入變數」取用',
+      add: '新增一項',
+      defaultKey: '設定',
+      valuePlaceholder: '內容',
+      listPlaceholder: '每行一項',
+      secretPlaceholder: '儲存後不再顯示',
+    },
+    listeners: {
+      title: '旁聽的工作流',
+      description:
+        '和負責回覆的處理器同時收到同樣的事件，互不影響；適合提醒、記錄、翻譯等',
+      add: '新增工作流',
+      missing: '工作流不存在',
+      edit: '編輯 {{name}}',
+      enable: '啟用或停用 {{name}}',
+      remove: '移除 {{name}}',
     },
   },
   workspaceOperations: {

@@ -3,7 +3,7 @@
 import asyncio
 from datetime import datetime
 
-from .graph import reachable, render, validate
+from .graph import CATALOG, reachable, render, settings_value, validate
 from .steps import run_step
 
 
@@ -14,9 +14,25 @@ NATIVE = {
     'set': ('items',),
     'remember': ('items',),
     'code': ('inputs',),
+    'tool': ('params',),
 }
+# These read or compute, so trying again cannot do anything twice.
+RETRYABLE = {'llm', 'agent', 'classify', 'extract', 'knowledge', 'tts', 'asr', 'code', 'history', 'http', 'tool'}
+NO_FALLBACK = {'start', 'condition', 'handoff'}
+RUN_SECONDS = 600
+
+
+def failed_outputs(kind, config):
+    """Outputs of a step that failed but lets the flow go on."""
+    if kind == 'http':
+        return {'status': 0, 'body': '', 'json': None}
+    if kind in ('llm', 'agent', 'call'):
+        return {'text': ''}
+    return {key: None for key in CATALOG[kind]['outputs'] if key != 'error'}
+
+
 # Read by programs, so yes and no stay true and false.
-MACHINE = ('http', 'code', 'platform', 'condition')
+MACHINE = ('http', 'code', 'platform', 'condition', 'tool')
 
 
 def blocking_issue(graph, issues, start=None):
@@ -57,9 +73,12 @@ async def execute_flow(
     edges = {(edge['from'], edge.get('branch')): edge['to'] for edge in graph['edges']}
     current = start or next(node['id'] for node in nodes.values() if node['type'] == 'start')
     # Steps shared by several flows read the start that fired as `trigger`.
-    results = {'trigger': message}
+    results = {
+        'trigger': message,
+        'settings': {item['key']: settings_value(item) for item in graph.get('settings') or []},
+    }
     try:
-        async with asyncio.timeout(300):
+        async with asyncio.timeout(RUN_SECONDS):
             while current is not None:
                 node = nodes[current]
                 kind = node['type']
@@ -104,29 +123,36 @@ async def execute_flow(
                             as_json=kind == 'http',
                         )
                     step['inputs'] = inputs
-                    outputs, branch = await run_step(
-                        kind,
-                        inputs,
-                        message,
-                        ap=ap,
-                        runtime=runtime,
-                        memory=memory,
-                        save_memory=save_memory,
-                        history=history,
-                        now=now,
-                        words=words,
-                    )
+                    attempts = 1 + (min(3, int(config.get('retry') or 0)) if kind in RETRYABLE else 0)
+                    for attempt in range(attempts):
+                        try:
+                            outputs, branch = await run_step(
+                                kind,
+                                inputs,
+                                message,
+                                ap=ap,
+                                runtime=runtime,
+                                memory=memory,
+                                save_memory=save_memory,
+                                history=history,
+                                now=now,
+                                words=words,
+                                step_id=current,
+                            )
+                        except Exception:
+                            if attempt + 1 == attempts:
+                                raise
+                            await asyncio.sleep(attempt + 1)
+                            continue
+                        if not (kind == 'http' and outputs.get('error')) or attempt + 1 == attempts:
+                            break
+                        await asyncio.sleep(attempt + 1)
                 except Exception as exc:
                     step['error'] = str(exc) or type(exc).__name__
-                    if kind not in ('llm', 'http', 'platform') or inputs.get('on_error') != 'continue':
+                    if kind in NO_FALLBACK or node['config'].get('on_error') != 'continue':
                         return steps, f'{step["node_name"]}: {step["error"]}'
-                    outputs = {
-                        'llm': {'text': ''},
-                        'http': {'status': 0, 'body': '', 'json': None},
-                        'platform': {'result': None},
-                    }[kind]
-                    outputs['error'] = step['error']
-                    branch = None
+                    outputs = {**failed_outputs(kind, inputs), 'error': step['error']}
+                    branch = 'else' if CATALOG[kind]['branches'] != 'none' else None
                 finally:
                     step['finished_at'] = datetime.now()
                 step.update(outputs=outputs, branch=branch)
@@ -139,6 +165,6 @@ async def execute_flow(
                 current = edges.get((current, branch))
     except TimeoutError:
         if steps:
-            steps[-1]['error'] = 'Workflow timed out after 300 seconds'
-        return steps, 'Workflow timed out after 300 seconds'
+            steps[-1]['error'] = f'Workflow timed out after {RUN_SECONDS} seconds'
+        return steps, f'Workflow timed out after {RUN_SECONDS} seconds'
     return steps, None

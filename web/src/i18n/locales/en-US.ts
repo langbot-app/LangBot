@@ -4998,7 +4998,7 @@ const enUS = {
       'Steps with problems are marked red on the canvas. Fix them so the workflow can run.',
     steps: {
       start: 'Start',
-      llm: 'Model reply',
+      llm: 'Single model call',
       classify: 'Classify',
       extract: 'Extract',
       knowledge: 'Knowledge search',
@@ -5016,10 +5016,13 @@ const enUS = {
       handoff: 'Hand off',
       set: 'Constant',
       transform: 'Convert',
+      agent: 'Agent',
+      call: 'Call a processor',
+      tool: 'Use a tool',
     },
     stepDesc: {
       start: 'When this flow runs',
-      llm: 'Generate text from a prompt; can read images',
+      llm: 'One prompt, one answer, no tools',
       classify: 'Route by what the user wants',
       extract: 'Pull fields such as an order number',
       knowledge: 'Find related content in a knowledge base',
@@ -5037,6 +5040,9 @@ const enUS = {
       handoff: 'Let a Chat, Agent or workflow take over',
       set: 'Write a text, number or yes/no for later steps',
       transform: 'Turn one value into another',
+      agent: 'Thinks, uses tools and knowledge, then answers',
+      call: 'Use an existing Agent, Chat or workflow, then go on',
+      tool: 'A tool of a plugin or MCP server',
     },
     picker: {
       search: 'Search steps',
@@ -5109,6 +5115,8 @@ const enUS = {
       chat_type: 'Chat type',
       chat_id: 'Chat ID',
       message_id: 'Message ID',
+      error: 'What went wrong',
+      count: 'Count',
     },
     issues: {
       start_missing: 'The workflow has no start',
@@ -5130,6 +5138,8 @@ const enUS = {
       trigger_invalid: 'Finish setting up this start',
       ref_maybe_empty:
         'Uses a step that some paths skip; the variable is empty then',
+      setting_invalid: 'A workflow setting has no valid name',
+      setting_duplicate: 'Two workflow settings have the same name',
     },
     form: {
       model: 'Model',
@@ -5157,6 +5167,10 @@ const enUS = {
       choose: 'Choose',
       resize: 'Drag to resize',
       deleteRow: 'Remove',
+      failure: 'If it fails',
+      retry: 'Try again',
+      retryTimes: '{{count}} times',
+      onErrorHint: 'Its results are empty then; “What went wrong” tells why',
     },
     start: {
       messageTitle: 'Runs when a bot route picks this workflow',
@@ -5197,6 +5211,12 @@ const enUS = {
         number: 'Number',
         boolean: 'Yes/No',
       },
+      instruction: 'How to decide',
+      instructionHint: 'Optional: rules, scoring, examples',
+      required: 'Must be there',
+      optionsPlaceholder: 'Options, separated by commas',
+      min: 'Lowest',
+      max: 'Highest',
     },
     condition: {
       cases: 'Cases',
@@ -5237,12 +5257,16 @@ const enUS = {
         user: 'Each user',
         group: 'Each group',
         workflow: 'Whole workflow',
+        session: 'This chat',
+        bot_user: 'Each user of this bot',
       },
       scopeHint: {
         run: 'Gone when this run ends',
         user: 'Kept per sender, e.g. sign-ins or daily limits',
         group: 'Kept per group, e.g. leaderboards',
         workflow: 'Shared by every run, e.g. the last item pushed',
+        session: 'Kept for this chat on this bot',
+        bot_user: 'Kept apart for each bot',
       },
       items: 'Values',
       itemsHint:
@@ -5255,6 +5279,14 @@ const enUS = {
         increment: 'Add',
         append: 'Append to list',
         remove: 'Remove',
+        delete: 'Forget',
+      },
+      expires: 'Keep until',
+      expiresHint: 'After that it counts as never remembered',
+      expiresAfter: {
+        never: 'Always',
+        day: 'The end of the day',
+        hours: 'A number of hours',
       },
     },
     reply: {
@@ -5327,6 +5359,8 @@ const enUS = {
       mockHint:
         'Platform actions are simulated here, like in Agent debugging: nothing is sent to a real platform.',
       startFrom: 'Start from',
+      live: 'Really send requests and use tools',
+      liveHint: 'Requests and tools really run, and may send or change things',
     },
     run: {
       status: {
@@ -5386,6 +5420,7 @@ const enUS = {
         llm: 'Write the reply',
         prompt:
           "Answer the user's question using the data below.\nQuestion: {{ trigger.text }}\nData: {{ http_1.body }}",
+        instructions: 'Answer the question using only the data given to you.',
       },
     },
     knowledge: {
@@ -5678,6 +5713,8 @@ const enUS = {
       empty: 'Empty',
       items: '{{count}} items',
       fields: '{{count}} fields',
+      choiceOf: 'One of several',
+      secret: 'Secret',
     },
     set: {
       items: 'Values',
@@ -5730,6 +5767,7 @@ const enUS = {
         item: 'Take one from a list',
         count: 'Count items or characters',
         date: 'Current time',
+        find: 'Find in text',
       },
       modeHint: {
         map: 'e.g. group chat “yes” → “group”, otherwise “private”',
@@ -5747,6 +5785,22 @@ const enUS = {
         item: 'The first, second… or last one',
         count: 'How many items a list has, or characters a text has',
         date: 'In the time zone of this workflow',
+        find: 'A phone number, email or link, without asking a model',
+      },
+      kind: 'What to find',
+      kinds: {
+        phone: 'Phone number',
+        email: 'Email',
+        url: 'Link',
+        number: 'Number',
+        date: 'Date',
+        custom: 'Custom pattern',
+      },
+      pattern: 'Pattern',
+      howMany: 'How many',
+      many: {
+        first: 'The first one',
+        all: 'All of them',
       },
     },
     actions: {
@@ -5757,6 +5811,69 @@ const enUS = {
       hideDetails: 'Hide details',
       duplicate: 'Duplicate',
       disconnect: 'Disconnect',
+    },
+    agent: {
+      input: 'What to ask it',
+      runner: 'How it runs',
+      noRunner: 'Choose how it runs',
+      tools: 'Tools it may use',
+      toolsHint: 'Tools come from plugins, MCP servers and skills',
+      chooseTools: 'Choose',
+      noTools: 'No tools',
+      history: 'Remember this chat',
+      historyHint:
+        'It sees what was said before. Turn off for judging or sorting.',
+      deliver: 'Its answer',
+      deliverTo: {
+        collect: 'Only for later steps',
+        reply: 'Send it right away',
+      },
+      deliverHint: {
+        collect: 'Not sent by itself; change it or add to it, then reply',
+        reply: 'Keeps streaming; later steps can still use it',
+      },
+      fields: 'Answer as fields',
+      fieldsHint:
+        'Optional. Later steps then get each field, and nothing is sent.',
+      more: 'More Agent settings',
+    },
+    call: {
+      target: 'Which one',
+      targetHint: 'When it is done, the flow goes on',
+      text: 'What to give it',
+      textHint: 'Leave empty to give it the original message',
+      plugin: 'Plugin processors',
+      pluginHint:
+        'It acts on the event that started this flow and gives no answer back',
+    },
+    tool: {
+      tool: 'Tool',
+      toolHint: 'Install a plugin or add an MCP server to get more',
+      choose: 'Choose a tool',
+      missing: '{{name}} is no longer available',
+      search: 'Search tools',
+      none: 'No tools yet',
+      arrayHint: 'One per line',
+    },
+    settings: {
+      title: 'Workflow settings',
+      description:
+        'Put what changes often here, such as wording, limits and recipients. Steps read it with “insert variable”.',
+      add: 'Add a setting',
+      defaultKey: 'setting',
+      valuePlaceholder: 'Value',
+      listPlaceholder: 'One per line',
+      secretPlaceholder: 'Hidden after saving',
+    },
+    listeners: {
+      title: 'Workflows that listen along',
+      description:
+        'They get the same events at the same time and do not affect who answers. For alerts, records, translation…',
+      add: 'Add a workflow',
+      missing: 'Workflow not found',
+      edit: 'Edit {{name}}',
+      enable: 'Turn {{name}} on or off',
+      remove: 'Remove {{name}}',
     },
   },
   workspaceOperations: {

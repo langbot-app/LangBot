@@ -788,7 +788,11 @@ class LangBotMCPServer:
 
         @mcp.tool(description='Test a workflow synchronously; returns execution UUID, status and collected replies.')
         async def test_workflow(
-            workflow_uuid: str, text: str, session_type: str = 'person', graph: dict | None = None
+            workflow_uuid: str,
+            text: str,
+            session_type: str = 'person',
+            graph: dict | None = None,
+            simulate: bool = True,
         ) -> str:
             from ..http.service.workflow_run import run_workflow as run
             from ..secrets import redact_secrets
@@ -802,6 +806,7 @@ class LangBotMCPServer:
                         text,
                         session_type=session_type,
                         graph=graph,
+                        simulate=simulate,
                     )
                 )
             )

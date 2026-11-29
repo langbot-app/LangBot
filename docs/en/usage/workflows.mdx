@@ -9,7 +9,7 @@ A workflow is a processor next to Chats, Agents and plugin processors. When a me
 
 1. Open **Processors**, click **Create** and choose **Workflow**.
 2. Start from a template: **Blank**, **Route by intent**, **Keyword reply** or **Answer from an API**.
-3. The editor shows **Test run** on the left and **Steps** on the right.
+3. Build on the canvas; **Workflow settings**, **Step details** and **Test run** open from the top right.
 
 ## Build on the canvas
 
@@ -41,25 +41,27 @@ Click a start to set its trigger:
 
 | Group | Step | Use |
 | --- | --- | --- |
-| AI | Model reply | Generate text from a prompt, optionally with the last 10 turns and the message's images |
+| AI | Agent | An AI that thinks and uses tools and knowledge, set up like on the Agent page: how it runs, model, prompt, tools, knowledge. Its answer can go straight to the user (with streaming) or only to later steps, and it can answer as separate fields |
+| AI | Call a processor | Use an existing Agent, Chat, workflow or plugin processor, then go on. "Send it right away" lets it reply itself; "Only for later steps" lets you change or extend the answer first |
+| AI | Single model call | One prompt, one answer, no tools |
 | AI | Classify | Branch by what the user wants |
-| AI | Extract | Pull fields such as an order number or a city |
+| AI | Extract | Pull fields such as an order number or a score, with your own rules. Fields can be text, numbers (with limits), yes/no, one of several options or lists |
 | AI | Knowledge search | Find related passages in a knowledge base |
 | AI | Text to speech / Speech to text | Produce a voice message, or transcribe one |
 | Logic & data | Condition | Branch on rules (contains, equals, greater than, regex…) without expressions |
 | Logic & data | Constant | A named text, number or yes/no for later steps. Use the same name in different branches and one later step gets whichever ran |
-| Logic & data | Convert | Turn one value into another: replace by table, fill in when empty, replace text, split or join lists, arithmetic, rounding, current time… |
+| Logic & data | Convert | Turn one value into another: replace by table, find a phone number, email or link, fill in when empty, replace text, split or join lists, arithmetic, rounding, current time… |
 | Logic & data | Random | Pick one, a random number, or the same pick per person per day (daily fortune) |
-| Logic & data | Remember | Set, add, append or remove values for this run, each user, each group or the whole workflow: sign-ins, daily limits, leaderboards |
+| Logic & data | Remember | Set, add, append, remove or forget values for this run, each user, this chat, each group, each user of this bot or the whole workflow. They can expire at the end of the day or after some hours: sign-ins, daily limits, leaderboards |
 | Logic & data | Chat history | Recent messages of this conversation or group, e.g. for summaries |
 | Logic & data | Code | Python in the sandbox (up to 10 seconds); needs Box |
 | Actions | Reply | Reply to the sender, optionally with an image or voice. Quoting and @mentions follow the bot's message policy |
 | Actions | Send to a chat | Send to a group or person through this or another bot |
 | Actions | HTTP request | Call an HTTP service and get the status, body and JSON. Internal addresses are blocked |
 | Actions | Platform action | The same platform actions Agents use. "This message or event" needs no IDs: recall this message, mute or remove this member, accept or reject this friend request or group invite, look up the sender or this group. Every other standard platform API (messages, groups, moderation, users and friends, files) runs on the IDs you fill in, and adapter-specific actions are available too. The picker shows which of your bots support an action; the step fails where the platform lacks it |
-| Actions | Hand off | Let a Chat, Agent or another workflow take the message and reply; nothing can follow it |
+| Actions | Use a tool | Call a tool of a plugin or MCP server; its parameters follow the tool. Sending email or writing spreadsheets comes from plugins and MCP servers |
 
-**Model reply**, **HTTP request** and **Platform action** can continue with an empty result on failure (under "More settings").
+Every step can go on when it fails, under "If it fails": its results are empty and "What went wrong" tells why. Steps that only read or compute can also be tried again up to 3 times.
 
 ## Kinds of data
 
@@ -81,9 +83,20 @@ A yes/no inserted into text reads as "Yes" or "No" in the Workspace's message la
 
 To swap a single word, no branch is needed: **Convert** with "Replace by table" turns yes into "group" and anything else into "private".
 
+## Workflow settings
+
+Put what changes often, such as wording, limits and recipients, into **Workflow settings** and insert it into steps as a variable. A **secret** is hidden after saving and never appears in run records or exports; use one for request headers instead of typing the key there.
+
+## Listening along
+
+On a bot's **Plugins** tab, add **Workflows that listen along**. They get the same events at the same time as the processor that replies, without affecting it: alerts, records, translation.
+
+Messages one person sends in one chat are handled one after another.
+
 ## Test runs and run history
 
 - **Test run** uses the steps currently on the canvas, including unsaved changes. Replies only show there and are not sent to any bot. Steps that ran turn green with their duration, skipped branches turn gray, and clicking a step shows its input and output.
+- Messages of one test conversation belong together: remembered values and chat history carry over until you press **Clear**. Nothing outside changes by default: requests other than GET and tools are simulated unless you turn on **Really send requests and use tools**.
 - With several starts, choose where to start: type text for messages and commands, edit the sample data for events, or fill in the request body for webhooks. As in Agent debugging, platform actions are simulated and never reach a platform.
 - The **Runs** tab lists every run with each step's input, output and errors. Message runs also appear in the Dashboard's execution records.
 
@@ -94,5 +107,5 @@ Inserted variables look like `{{ step_id.result }}`. Remembered values are `{{ m
 ## Limits
 
 - A run follows one path; there is no parallel execution and no loops. A problem in one flow does not stop the others.
-- A run lasts at most 300 seconds.
+- A run lasts at most 600 seconds.
 - The **Code** step needs the Box sandbox enabled on the instance.

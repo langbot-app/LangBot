@@ -4,6 +4,8 @@ import json
 import math
 from datetime import datetime, timezone
 
+import regex
+
 TRUE_WORDS = {'true', 'yes', 'y', 'on', '1', '是', '对', '真', 'はい', 'sí', 'si', 'да', 'ใช่', 'có', 'đúng'}
 FALSE_WORDS = {
     'false',
@@ -35,6 +37,16 @@ YES_NO = {
     'ru_RU': ('Да', 'Нет'),
     'th_TH': ('ใช่', 'ไม่'),
     'vi_VN': ('Có', 'Không'),
+}
+
+
+# Looked up without a model: the things people leave in a chat.
+PATTERNS = {
+    'phone': r'(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d(?:[-\s]?\d{4}){2}(?!\d)|(?<!\d)0\d{2,3}-\d{7,8}(?!\d)|\+\d[\d\s-]{6,16}\d',
+    'email': r'[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}',
+    'url': r'https?://[^\s<>"\'，。；！？、）】》]+',
+    'number': r'(?<![\d.])-?\d+(?:\.\d+)?',
+    'date': r'\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?',
 }
 
 
@@ -124,6 +136,19 @@ def transform(config, now=None, words=None):
     if mode == 'replace':
         found = text(config.get('find'))
         return text(value, words).replace(found, text(config.get('with'))) if found else text(value, words)
+    if mode == 'find':
+        source = text(value, words)
+        pattern = config.get('pattern') if config.get('kind') == 'custom' else PATTERNS.get(config.get('kind'))
+        if not pattern:
+            raise ValueError('Choose what to find')
+        if len(source) > 100_000:
+            raise ValueError('This text is too long to search')
+        try:
+            found = [match.group(0).strip() for match in regex.finditer(pattern, source, timeout=0.5)]
+        except (regex.error, TimeoutError) as exc:
+            raise ValueError('This pattern cannot be used') from exc
+        found = list(dict.fromkeys(found))
+        return found if config.get('all') in (True, 'true') else found[0] if found else ''
     if mode in ('upper', 'lower', 'trim'):
         return getattr(text(value, words), {'trim': 'strip'}.get(mode, mode))()
     if mode == 'split':

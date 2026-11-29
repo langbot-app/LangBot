@@ -23,6 +23,26 @@ Schedules and webhooks run through `RuntimeBot.run_triggered_workflow` inside `_
 
 The `platform` step shares the Agent platform tool catalog (`agent/runner/platform_tools.py`, returned as `platform_tools` by the node-types endpoint) and runs it through `execute_platform_tool`. Each run carries a session shaped like an Agent run: bot routes freeze the event targets with `RuntimeBot._workflow_platform_context`; schedules and webhooks carry only their target, so event-scoped tools (`event_*`) fail there. Event tools bind the triggering message, member, group or request (`event_respond_friend_request` uses the real `request_id`); platform tools take explicit IDs and may run on another bot. Messages leave only through `reply`/`send`, so `event_reply`, `platform_send_message` and `request_interaction` are rejected. Standard APIs outside the catalog (`edit_message`, `forward_message`, request handling by ID, `upload_file`, `get_file_url`) and adapter `call_platform_api` actions call the adapter directly after checking `get_supported_apis()`.
 
+## Agents, processors and tools
+
+`workflow/agents.py` runs Agents through the Agent run orchestrator. An `agent` step holds an Agent config (`runner`, `runner_config`, `allowed_tools`, `allowed_platform_tools`) and has no Agent of its own, so its binding carries no `processor_id`. `deliver: reply` enables the orchestrator's reply (streaming, files) only for a received message on a real bot; otherwise the answer is collected and, for `reply`, sent through the workflow's reply path. While collecting, `event_reply` and `request_interaction` are withheld so only the flow decides what goes out. `fields` ask for a JSON object, read by `workflow/structured.py`.
+
+`call` uses an existing Agent the same way, and reaches chats, workflows and plugin processors through `runtime.call`. A chat runs as its own admitted query; `workflow/delivery.py` notes its answers and withholds them when collecting. `tool` resolves one tool in the Host catalog by name, source and source id, coerces parameters to its schema and executes it through the tool manager. Capabilities that plugins or MCP servers can offer do not get a step of their own.
+
+Any step except starts and conditions may set `on_error: continue` and gets an `error` output; `flow.RETRYABLE` steps may set `retry`. Runs of one person in one chat are serialized per workflow (`WorkflowService.execute_workflow`), except nested and test runs.
+
+## Settings and secrets
+
+`graph.settings` holds typed values read as `settings.<key>`. Values of type `secret` are masked in every API response (`public_graph`), kept when a masked graph is saved (`keep_secrets`), dropped from copies and exports, and replaced in run records and errors (`hide`).
+
+## Listening along
+
+`bots.plugin_processors` entries with `kind: workflow` run a workflow next to the primary route. Listeners skip message admission, show no typing indicator and do not write message records.
+
+## Records
+
+Workflow routes write the received message and every reply to `monitoring_messages`; a called chat records the message itself. The `history` step reads these records as text. Run records and expired memory follow the monitoring retention.
+
 ## Values
 
 `workflow/values.py` holds the plain-language rules. A template that is one reference keeps its native type in conditions, `set`, `remember`, `transform` and code inputs (`flow.NATIVE`); everywhere else it renders to text. Booleans read as yes/no in the Workspace message language, except in steps read by programs (`flow.MACHINE`). Conditions compare by meaning: `is_true`/`is_false` accept booleans and their words, numbers compare numerically, lists by item.

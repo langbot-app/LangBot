@@ -62,6 +62,7 @@ import type {
 import { EditorContext, type EditorResources } from './editor/EditorContext';
 import FlowCanvas from './editor/FlowCanvas';
 import SidePane from './editor/SidePane';
+import WorkflowSettings from './editor/WorkflowSettings';
 import StepPanel from './editor/StepPanel';
 import TestRunPanel from './editor/TestRunPanel';
 import TemplateChooser from './editor/TemplateChooser';
@@ -71,6 +72,8 @@ import { withPositions } from './lib/layout';
 import { adapterApis } from './lib/platform';
 
 const EMPTY_RESOURCES: EditorResources = {
+  tools: [],
+  runners: null,
   models: [],
   ttsModels: [],
   asrModels: [],
@@ -106,6 +109,9 @@ function normalize(graph: WorkflowGraph): WorkflowGraph {
 function shareable(graph: WorkflowGraph): WorkflowGraph {
   return {
     ...graph,
+    settings: graph.settings?.map((item) =>
+      item.type === 'secret' ? { ...item, value: '' } : item,
+    ),
     nodes: graph.nodes.map((node) => {
       if (node.type !== 'start') return node;
       const { secret: _secret, ...config } = node.config;
@@ -309,8 +315,20 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       backendClient.getProviderASRModels(),
       backendClient.getKnowledgeBases(),
       backendClient.getAdapters(),
+      backendClient.getAgentMetadata(),
     ]).then(
-      ([models, agents, workflows, bots, types, tts, asr, bases, adapters]) => {
+      ([
+        models,
+        agents,
+        workflows,
+        bots,
+        types,
+        tts,
+        asr,
+        bases,
+        adapters,
+        metadata,
+      ]) => {
         if (!alive) return;
         setResources({
           models: models.status === 'fulfilled' ? models.value.models : [],
@@ -355,6 +373,14 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
             types.status === 'fulfilled'
               ? (types.value.platform_tools ?? [])
               : [],
+          tools:
+            metadata.status === 'fulfilled'
+              ? (metadata.value.host_tools ?? [])
+              : [],
+          runners:
+            metadata.status === 'fulfilled'
+              ? (metadata.value.runner_config ?? null)
+              : null,
           availableTypes:
             types.status === 'fulfilled'
               ? new Set(
@@ -707,6 +733,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         configIcon={<WorkflowIcon className="size-4" />}
         configActions={
           <>
+            <WorkflowSettings />
             <PaneButton
               open={detailsOpen}
               onToggle={toggleDetails}

@@ -1,12 +1,32 @@
 """Read and update workflow memory under the executing Workspace."""
 
 import json
+from datetime import datetime, timedelta, timezone
 
 import sqlalchemy as sa
 
 from ..entity.persistence.workflow import WorkflowMemory
 from ..persistence.dialect import upsert_insert
 from ..storage.media import MediaCache
+
+
+def utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def expiry(value, now=None):
+    """When a value stops counting: ``day`` ends with the workflow's day, a number is hours."""
+    if value in (None, '', 'never'):
+        return None
+    now = now or datetime.now(timezone.utc)
+    if value == 'day':
+        end = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        try:
+            end = now + timedelta(hours=float(value))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError('The expiry must be a number of hours') from exc
+    return end.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def apply_items(values, items):
@@ -24,6 +44,10 @@ def apply_items(values, items):
         leaf = path[-1]
         value = item.get('value', '')
         op = item.get('op', 'set')
+        if op == 'delete':
+            parent.pop(leaf, None)
+            changed[key] = None
+            continue
         if op == 'increment':
             value = float(parent.get(leaf, 0)) + float(value)
             value = int(value) if value.is_integer() else value
@@ -40,7 +64,20 @@ def apply_items(values, items):
 
 
 class RunMemory:
-    def __init__(self, manager, workspace, workflow, platform, user_id, group_id, *, test=False):
+    def __init__(
+        self,
+        manager,
+        workspace,
+        workflow,
+        platform,
+        user_id,
+        group_id,
+        *,
+        test=False,
+        bot_uuid='',
+        session_id='',
+        initial=None,
+    ):
         self.manager = manager
         self.workspace = workspace
         self.workflow = workflow
@@ -49,8 +86,14 @@ class RunMemory:
             'user': f'{platform}:{user_id}' if platform and user_id else None,
             'group': f'{platform}:{group_id}' if platform and group_id else None,
             'workflow': workflow,
+            'session': f'{bot_uuid}:{session_id}' if session_id else None,
+            'bot_user': f'{bot_uuid}:{user_id}' if user_id else None,
         }
         self.values = {scope: {} for scope in ('run', *self.ids)}
+        # A test conversation brings along what its earlier messages remembered.
+        for scope in self.ids:
+            if test and isinstance((initial or {}).get(scope), dict):
+                self.values[scope] = dict(initial[scope])
 
     def query(self, scope):
         return sa.select(WorkflowMemory.key, WorkflowMemory.value).where(
@@ -58,6 +101,7 @@ class RunMemory:
             WorkflowMemory.workflow_uuid == self.workflow,
             WorkflowMemory.scope == scope,
             WorkflowMemory.scope_id == self.ids[scope],
+            sa.or_(WorkflowMemory.expires_at.is_(None), WorkflowMemory.expires_at > utcnow()),
         )
 
     async def load(self):
@@ -68,7 +112,7 @@ class RunMemory:
                 rows = await self.manager.execute_async(self.query(scope))
                 self.values[scope] = {row.key: json.loads(row.value) for row in rows}
 
-    async def write(self, scope, items):
+    async def write(self, scope, items, expires_at=None):
         if scope == 'run':
             return apply_items(self.values[scope], items)
         if not self.ids.get(scope):
@@ -80,6 +124,12 @@ class RunMemory:
             workspace_uuid=self.workspace, workflow_uuid=self.workflow, scope=scope, scope_id=self.ids[scope]
         )
         async with self.manager.tenant_write_uow(self.workspace, operation='workflow.remember') as transaction:
+            # What has expired counts as never remembered.
+            await transaction.execute(
+                sa.delete(WorkflowMemory)
+                .filter_by(**identity)
+                .where(WorkflowMemory.key.in_(roots), WorkflowMemory.expires_at <= utcnow())
+            )
             for root in roots:
                 await transaction.execute(
                     upsert_insert(self.manager, WorkflowMemory)
@@ -96,10 +146,16 @@ class RunMemory:
                     values.pop(key)
             changed = apply_items(values, items)
             for root in roots:
+                row = sa.update(WorkflowMemory).filter_by(**identity, key=root)
+                if root not in values:
+                    await transaction.execute(sa.delete(WorkflowMemory).filter_by(**identity, key=root))
+                    self.values[scope].pop(root, None)
+                    continue
                 await transaction.execute(
-                    sa.update(WorkflowMemory)
-                    .filter_by(**identity, key=root)
-                    .values(value=json.dumps(MediaCache.redact_inline_images(values[root]), ensure_ascii=False))
+                    row.values(
+                        value=json.dumps(MediaCache.redact_inline_images(values[root]), ensure_ascii=False),
+                        expires_at=expires_at,
+                    )
                 )
         self.values[scope].update(values)
         return changed

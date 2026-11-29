@@ -106,14 +106,20 @@ function primaryFields(step: WorkflowStep): string[] {
   switch (step.type) {
     case 'llm':
       return ['prompt'];
+    case 'agent':
     case 'classify':
     case 'extract':
       return ['input'];
+    case 'tool':
+      return Object.keys((config.params as Config) ?? {}).map(
+        (key) => `params.${key}`,
+      );
     case 'knowledge':
       return ['query'];
     case 'tts':
     case 'reply':
     case 'handoff':
+    case 'call':
       return ['text'];
     case 'asr':
       return ['voice'];
@@ -303,6 +309,11 @@ export function referenceFor(
 /** Fields holding one value: a variable dropped there replaces it. */
 const SINGLE = /^(voice|input|inputs\..+|cases\.\d+\.rules\.\d+\.left)$/;
 
+const isSingle = (graph: WorkflowGraph, target: string, field: string) =>
+  SINGLE.test(field) &&
+  // What to ask an Agent is a text like any other.
+  graph.nodes.find((node) => node.id === target)?.type !== 'agent';
+
 export function addReference(
   graph: WorkflowGraph,
   target: string,
@@ -312,7 +323,7 @@ export function addReference(
   return mapField(graph, target, field, (text) =>
     templateRefs(text).includes(path)
       ? text
-      : text && !SINGLE.test(field)
+      : text && !isSingle(graph, target, field)
         ? `${text.trimEnd()} ${refToken(path)}`
         : refToken(path),
   );

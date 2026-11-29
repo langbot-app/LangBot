@@ -756,6 +756,12 @@ class BotService:
             enabled = subscription.get('enabled', True)
             if not isinstance(enabled, bool):
                 raise ValueError('Plugin processor enabled must be a boolean')
+            if subscription.get('kind') == 'workflow':
+                if await self.ap.workflow_service.get_workflow(context, processor_uuid) is None:
+                    raise ValueError('Workflow not found')
+                seen.add(processor_uuid)
+                normalized.append({'processor_uuid': processor_uuid, 'kind': 'workflow', 'enabled': enabled})
+                continue
             agent = await self._get_agent_entity(context, processor_uuid)
             if agent is None or agent.kind != 'event_processor':
                 raise ValueError('Plugin processor not found')

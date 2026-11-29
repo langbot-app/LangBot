@@ -51,7 +51,7 @@ async def test_workflow_upgrade_and_downgrade(workflow_engine):
         async with engine.begin() as connection:
             await connection.execute(sa.text('CREATE TABLE workspaces (uuid VARCHAR(36) PRIMARY KEY)'))
         await run_alembic_stamp(engine, '0060_bot_plugin_selection')
-        await run_alembic_upgrade(engine, '0061_workflow_tables')
+        await run_alembic_upgrade(engine, '0062_workflow_memory_expiry')
         async with engine.connect() as connection:
             actual = await connection.run_sync(lambda conn: set(sa.inspect(conn).get_table_names()))
             assert tables <= actual
@@ -59,6 +59,8 @@ async def test_workflow_upgrade_and_downgrade(workflow_engine):
                 columns = await connection.run_sync(lambda conn: sa.inspect(conn).get_columns(table))
                 workspace_column = next(column for column in columns if column['name'] == 'workspace_uuid')
                 assert not workspace_column['nullable']
+            columns = await connection.run_sync(lambda conn: sa.inspect(conn).get_columns('workflow_memory'))
+            assert 'expires_at' in {column['name'] for column in columns}
             if engine.dialect.name == 'postgresql':
                 policies = await connection.execute(
                     sa.text("SELECT tablename FROM pg_policies WHERE policyname = 'langbot_workspace_isolation'")

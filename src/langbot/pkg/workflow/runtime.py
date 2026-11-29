@@ -38,8 +38,26 @@ class WorkflowRuntime:
 
     depth: int = 0
     session_id: str = ''
+    user_id: str = ''
+    workflow_uuid: str = ''
     handoff: dict | None = None
     test: bool = False
+    simulate: bool = False
+    """Test runs do not change anything outside: requests and tools are simulated."""
+    test_history: list | None = None
+    """What was said earlier in a test conversation."""
+    memory: dict | None = None
+    """Remembered values a test run starts from; the run leaves its own here."""
+    envelope: typing.Callable[[], typing.Any] | None = None
+    """The Agent envelope of the platform event that started the workflow."""
+    delivery: dict | None = None
+    """What an Agent needs to answer the user itself, with streaming and files."""
+    call: typing.Callable[[str, str, str, bool], typing.Awaitable[dict]] | None = None
+    """Run a chat, workflow or plugin processor and return what it answered."""
+    message: typing.Any = None
+    """The message context the workflow started with."""
+    recorded: bool = False
+    """A called processor already put this conversation into the message records."""
     dispatch: typing.Callable[[dict], typing.Awaitable[None]] | None = None
     """Nesting depth of call_workflow invocations."""
     platform_session: dict | None = None

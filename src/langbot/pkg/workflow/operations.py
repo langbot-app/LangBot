@@ -10,6 +10,8 @@ from langbot_plugin.api.entities.builtin.platform.message import MessageChain, P
 
 from ..entity.persistence.monitoring import MonitoringMessage
 
+MAX_HISTORY = 1000
+
 
 def draw(config, now):
     mode = config['mode']
@@ -65,17 +67,59 @@ async def knowledge(config, ap, runtime):
     return {'chunks': chunks, 'text': '\n'.join(chunk['text'] for chunk in chunks)}
 
 
+PART_LABELS = {'Image': '[Image]', 'Voice': '[Voice]', 'File': '[File]', 'Face': '[Emoji]', 'Forward': '[Forward]'}
+
+
+def message_text(content):
+    """A recorded message, usually a JSON message chain, as plain text."""
+    try:
+        parts = json.loads(content) if isinstance(content, str) else content
+    except ValueError:
+        return str(content)
+    if isinstance(parts, dict):
+        parts = parts.get('content', parts)
+    if isinstance(parts, str):
+        return parts
+    if not isinstance(parts, list):
+        return str(content)
+    texts = []
+    for part in parts:
+        kind = part.get('type') if isinstance(part, dict) else None
+        if kind in ('Plain', 'text'):
+            texts.append(str(part.get('text') or ''))
+        elif kind and kind not in ('Source', 'Quote', 'At', 'AtAll'):
+            texts.append(PART_LABELS.get(kind, f'[{kind}]'))
+    return ''.join(texts).strip()
+
+
 async def history(config, ap, runtime):
+    from ..persistence.session_summary_contract import build_monitoring_session_id
+
+    if getattr(runtime, 'test_history', None) is not None:
+        messages = [
+            {
+                'role': item['role'],
+                'sender_name': 'AI' if item['role'] == 'bot' else 'User',
+                'text': item['text'],
+                'time': item['time'],
+            }
+            for item in runtime.test_history[-int(config.get('limit', 200)) :]
+        ]
+        return history_outputs(messages)
     context = runtime.execution_context
     if not context.bot_uuid or not runtime.session_id:
         raise ValueError('History requires a bot conversation')
-    if config.get('scope') == 'group' and not runtime.session_id.startswith('group_'):
+    kind, _, chat = runtime.session_id.partition('_')
+    if config.get('scope') == 'group' and kind != 'group':
         raise ValueError('Group history requires a group conversation')
     model = MonitoringMessage
+    if config.get('scope') == 'group':
+        members = f'groupmember_{len(chat)}_{chat}_'
+        where = sa.or_(model.session_id == runtime.session_id, model.session_id.startswith(members, autoescape=True))
+    else:
+        where = model.session_id == build_monitoring_session_id(kind, chat, runtime.user_id or None)
     query = sa.select(model.timestamp, model.user_name, model.role, model.message_content).where(
-        model.workspace_uuid == context.workspace_uuid,
-        model.bot_id == context.bot_uuid,
-        model.session_id == runtime.session_id,
+        model.workspace_uuid == context.workspace_uuid, model.bot_id == context.bot_uuid, where
     )
     if 'since_hours' in config:
         query = query.where(
@@ -83,16 +127,29 @@ async def history(config, ap, runtime):
             >= datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=float(config['since_hours']))
         )
     limit = int(config.get('limit', 200))
-    if not 1 <= limit <= 200:
-        raise ValueError('History limit must be between 1 and 200')
+    if not 1 <= limit <= MAX_HISTORY:
+        raise ValueError(f'History limit must be between 1 and {MAX_HISTORY}')
     rows = (
         await ap.persistence_mgr.execute_async(query.order_by(model.timestamp.desc(), model.id.desc()).limit(limit))
     ).all()
     messages = [
-        {'sender_name': row.user_name or row.role, 'text': row.message_content, 'time': row.timestamp.isoformat()}
+        {
+            'role': 'bot' if row.role == 'assistant' else 'user',
+            'sender_name': 'AI' if row.role == 'assistant' else row.user_name or 'User',
+            'text': message_text(row.message_content),
+            'time': row.timestamp.isoformat(),
+        }
         for row in reversed(rows)
     ]
-    return {'messages': messages, 'text': '\n'.join(f'{item["sender_name"]}: {item["text"]}' for item in messages)}
+    return history_outputs([item for item in messages if item['text']])
+
+
+def history_outputs(messages):
+    return {
+        'messages': messages,
+        'text': '\n'.join(f'{item["sender_name"]}: {item["text"]}' for item in messages),
+        'count': len(messages),
+    }
 
 
 MEDIA_PREFIX = '/api/v1/files/media/'

@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   AudioLines,
+  Bot,
   BookOpen,
   Code,
   Database,
@@ -18,7 +19,9 @@ import {
   Sparkles,
   Split,
   Type,
+  Waypoints,
   Wand,
+  Wrench,
 } from 'lucide-react';
 import type { WorkflowStep, WorkflowStepType } from '@/app/infra/entities/api';
 
@@ -67,6 +70,41 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
       'voice',
     ],
     defaults: () => ({ type: 'message' }),
+  },
+  agent: {
+    type: 'agent',
+    category: 'ai',
+    icon: Bot,
+    tone: AI,
+    outputs: ['text'],
+    defaults: () => ({
+      input: '{{ trigger.text }}',
+      deliver: 'collect',
+      use_history: true,
+      agent: { runner: { id: '' }, runner_config: {}, allowed_tools: [] },
+      fields: [],
+    }),
+  },
+  call: {
+    type: 'call',
+    category: 'ai',
+    icon: Waypoints,
+    tone: HANDOFF,
+    outputs: ['text'],
+    defaults: () => ({
+      target_type: 'chat',
+      target_uuid: '',
+      text: '',
+      deliver: 'reply',
+    }),
+  },
+  tool: {
+    type: 'tool',
+    category: 'action',
+    icon: Wrench,
+    tone: NET,
+    outputs: ['text', 'result'],
+    defaults: () => ({ tool: '', params: {} }),
   },
   llm: {
     type: 'llm',
@@ -193,7 +231,7 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
     category: 'logic',
     icon: History,
     tone: DATA,
-    outputs: ['text', 'messages'],
+    outputs: ['text', 'messages', 'count'],
     defaults: () => ({ scope: 'conversation', limit: 50 }),
   },
   code: {
@@ -256,6 +294,9 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
 
 /** Steps the editor has a form for; others stay out of the picker. */
 export const EDITABLE_TYPES = new Set<WorkflowStepType>([
+  'agent',
+  'call',
+  'tool',
   'llm',
   'classify',
   'extract',
@@ -278,6 +319,8 @@ export const EDITABLE_TYPES = new Set<WorkflowStepType>([
 
 /** Order of steps in the picker; types the server does not offer are hidden. */
 export const PICKER_ORDER: WorkflowStepType[] = [
+  'agent',
+  'call',
   'llm',
   'classify',
   'extract',
@@ -293,9 +336,9 @@ export const PICKER_ORDER: WorkflowStepType[] = [
   'code',
   'reply',
   'send',
+  'tool',
   'http',
   'platform',
-  'handoff',
 ];
 
 type Row = Record<string, unknown>;
@@ -308,8 +351,25 @@ function rows(value: unknown): Row[] {
 
 /** Output keys a later step can reference. */
 export function stepOutputs(step: WorkflowStep): string[] {
+  const keys = ownOutputs(step);
+  // Later steps can tell what went wrong.
+  return step.config.on_error === 'continue' && !keys.includes('error')
+    ? [...keys, 'error']
+    : keys;
+}
+
+function ownOutputs(step: WorkflowStep): string[] {
   const meta = STEP_META[step.type];
   if (!meta) return [];
+  if (step.type === 'agent' && rows(step.config.fields).length) {
+    return [
+      ...rows(step.config.fields)
+        .map((row) => String(row.key ?? ''))
+        .filter(Boolean),
+      'ok',
+      'text',
+    ];
+  }
   if (step.type === 'extract') {
     return [
       ...rows(step.config.fields)

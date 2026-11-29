@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import uuid
+import weakref
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -41,6 +43,13 @@ def initial_graph():
 
 def without_secrets(graph):
     """A graph copy whose webhook starts get their own secret when saved."""
+    graph = {
+        **graph,
+        'settings': [
+            {**item, 'value': ''} if isinstance(item, dict) and item.get('type') == 'secret' else item
+            for item in graph.get('settings') or []
+        ],
+    }
     return {
         **graph,
         'nodes': [
@@ -52,13 +61,47 @@ def without_secrets(graph):
     }
 
 
+def secret_settings(graph):
+    return {
+        item['key']: str(item['value'])
+        for item in (graph or {}).get('settings') or []
+        if isinstance(item, dict) and item.get('type') == 'secret' and item.get('key') and item.get('value')
+    }
+
+
+def public_graph(graph):
+    """A graph to show: the values of secret settings stay on the server."""
+    if not isinstance(graph, dict) or not graph.get('settings'):
+        return graph
+    return {
+        **graph,
+        'settings': [
+            {**item, 'value': SECRET_MASK if item.get('value') else ''}
+            if isinstance(item, dict) and item.get('type') == 'secret'
+            else item
+            for item in graph['settings']
+        ],
+    }
+
+
+def public_workflow(data):
+    """A response about a workflow without its secrets."""
+    if isinstance(data.get('workflow'), dict) and 'graph' in data['workflow']:
+        data = {**data, 'workflow': {**data['workflow'], 'graph': public_graph(data['workflow']['graph'])}}
+    return data
+
+
 def keep_secrets(graph, stored):
+    kept = secret_settings(stored)
     secrets = {
         node['id']: node['config']['secret']
         for node in stored.get('nodes', [])
         if node.get('type') == 'start' and (node.get('config') or {}).get('secret')
     }
     graph = copy.deepcopy(graph)
+    for item in graph.get('settings') or []:
+        if isinstance(item, dict) and item.get('type') == 'secret' and item.get('value') == SECRET_MASK:
+            item['value'] = kept.get(item.get('key'), '')
     for node in graph.get('nodes') or []:
         config = node.get('config') if isinstance(node, dict) else None
         if not isinstance(config, dict) or config.get('type') != 'webhook' or node.get('id') not in secrets:
@@ -68,8 +111,23 @@ def keep_secrets(graph, stored):
     return graph
 
 
-def payload(value):
-    return json.dumps(MediaCache.redact_inline_images(value), ensure_ascii=False)
+def payload(value, secrets=()):
+    return json.dumps(hide(MediaCache.redact_inline_images(value), secrets), ensure_ascii=False)
+
+
+def hide(value, secrets):
+    """Records never hold what a secret setting says."""
+    if not secrets:
+        return value
+    if isinstance(value, str):
+        for secret in secrets:
+            value = value.replace(secret, SECRET_MASK)
+        return value
+    if isinstance(value, dict):
+        return {key: hide(item, secrets) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [hide(item, secrets) for item in value]
+    return value
 
 
 class WorkflowExecutionFailedError(Exception):
@@ -88,6 +146,7 @@ class WorkflowService:
 
     def __init__(self, ap) -> None:
         self.ap = ap
+        self._queues = weakref.WeakValueDictionary()
 
     async def get_workflows(
         self,
@@ -217,7 +276,7 @@ class WorkflowService:
             if any(
                 binding.get('target_type') == 'workflow' and binding.get('target_uuid') == workflow_uuid
                 for binding in (bot.event_bindings or [])
-            ):
+            ) or any(item.get('processor_uuid') == workflow_uuid for item in (bot.plugin_processors or [])):
                 raise ValueError(f'Workflow is referenced by bot {bot.name}')
         executions = scope_statement(
             sqlalchemy.select(persistence_workflow.WorkflowExecution.uuid).where(
@@ -276,7 +335,7 @@ class WorkflowService:
                     ).scalars()
                 )
         targets = set()
-        if any(node.get('type') == 'handoff' for node in nodes):
+        if any(node.get('type') in ('handoff', 'call') for node in nodes):
             for kind, model in (
                 ('agent', Agent),
                 ('chat', LegacyPipeline),
@@ -286,6 +345,10 @@ class WorkflowService:
                     scope_statement(sqlalchemy.select(model.uuid), model, context)
                 )
                 targets.update((kind, ident) for ident in ids.scalars())
+            events = await self.ap.persistence_mgr.execute_async(
+                scope_statement(sqlalchemy.select(Agent.uuid).where(Agent.kind == 'event_processor'), Agent, context)
+            )
+            targets.update(('event_processor', ident) for ident in events.scalars())
         issues = validate(graph, models=model_ids, targets=targets)
         for node in nodes:
             if node.get('type') == 'code' and not self._box_available():
@@ -350,7 +413,21 @@ class WorkflowService:
                 history.append({'role': 'assistant', 'content': replies[row.uuid]})
         return history
 
-    async def execute_workflow(
+    async def execute_workflow(self, execution_context, workflow_uuid, **kwargs):
+        """Run a workflow. Messages of one person in one chat run one after another."""
+        runtime = kwargs.get('runtime')
+        user, session = kwargs.get('user_id'), kwargs.get('session_id')
+        if not user or not session or getattr(runtime, 'test', False) or getattr(runtime, 'depth', 0):
+            return await self._execute(execution_context, workflow_uuid, **kwargs)
+        key = (workflow_uuid, execution_context.bot_uuid, session, user)
+        # Nobody holds an idle lock, so it goes away by itself.
+        lock = self._queues.get(key)
+        if lock is None:
+            lock = self._queues[key] = asyncio.Lock()
+        async with lock:
+            return await self._execute(execution_context, workflow_uuid, **kwargs)
+
+    async def _execute(
         self,
         execution_context,
         workflow_uuid,
@@ -371,8 +448,12 @@ class WorkflowService:
         graph = workflow['graph'] if graph is None else upgrade_graph(graph)
         triggers = derive_triggers(graph)
         execution_uuid = str(uuid.uuid4())
+        # Long enough not to blank out ordinary words.
+        secrets = [value for value in secret_settings(graph).values() if len(value) >= 4]
         runtime = runtime or WorkflowRuntime(execution_context)
         runtime.session_id = session_id
+        runtime.user_id = str(user_id or '')
+        runtime.workflow_uuid = workflow_uuid
         message = {
             key: getattr(message_context, key)
             for key in ('sender_id', 'sender_name', 'group_id', 'platform', 'is_group')
@@ -437,8 +518,12 @@ class WorkflowService:
                     message['sender_id'],
                     message['group_id'],
                     test=runtime.test,
+                    bot_uuid=execution_context.bot_uuid or '',
+                    session_id=session_id,
+                    initial=runtime.memory,
                 )
                 await memory.load()
+                runtime.memory = memory.values
                 steps, error = await execute_flow(
                     graph,
                     message,
@@ -462,7 +547,12 @@ class WorkflowService:
                 for step in steps:
                     await db(
                         sqlalchemy.insert(persistence_workflow.WorkflowExecutionStep).values(
-                            **{**step, 'inputs': payload(step['inputs']), 'outputs': payload(step['outputs'])},
+                            **{
+                                **step,
+                                'inputs': payload(step['inputs'], secrets),
+                                'outputs': payload(step['outputs'], secrets),
+                                'error': hide(step['error'], secrets),
+                            },
                             execution_uuid=execution_uuid,
                             workspace_uuid=workspace,
                         )
@@ -499,13 +589,13 @@ class WorkflowService:
                 sqlalchemy.update(model).where(model.uuid == execution_uuid), model, execution_context
             ).values(
                 status='failed' if error else 'completed',
-                error=error,
+                error=hide(error, secrets),
                 handoff=runtime.handoff,
                 finished_at=datetime.now(),
             )
         )
         if error:
-            raise WorkflowExecutionFailedError(execution_uuid, error)
+            raise WorkflowExecutionFailedError(execution_uuid, hide(error, secrets))
         return execution_uuid, runtime
 
     @staticmethod
