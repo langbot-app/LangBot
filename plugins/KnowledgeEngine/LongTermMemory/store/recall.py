@@ -238,6 +238,78 @@ def resolve_relative_date_hints(
         ("last_year", r"\blast\s+year\b|去年", -1),
         ("next_year", r"\bnext\s+year\b|明年", 1),
     )
+
+    weekdays = (
+        ("monday", 0),
+        ("tuesday", 1),
+        ("wednesday", 2),
+        ("thursday", 3),
+        ("friday", 4),
+        ("saturday", 5),
+        ("sunday", 6),
+    )
+    en_weekday_by_name = dict(weekdays)
+    zh_weekday_map = {
+        "一": ("monday", 0),
+        "二": ("tuesday", 1),
+        "三": ("wednesday", 2),
+        "四": ("thursday", 3),
+        "五": ("friday", 4),
+        "六": ("saturday", 5),
+        "日": ("sunday", 6),
+        "天": ("sunday", 6),
+    }
+    en_days_re = "|".join(en_weekday_by_name.keys())
+    weekday_patterns = (
+        ("last", -1, rf"\blast\s+({en_days_re})\b", False),
+        ("next", 1, rf"\bnext\s+({en_days_re})\b", False),
+        ("last", -1, r"上周([一二三四五六日天])", True),
+        ("next", 1, r"下周([一二三四五六日天])", True),
+    )
+    for prefix, direction, pattern, is_zh in weekday_patterns:
+        for match in re.finditer(pattern, masked):
+            token = match.group(1)
+            if is_zh:
+                day_name, target_wd = zh_weekday_map[token]
+            else:
+                day_name = token
+                target_wd = en_weekday_by_name[token]
+            if direction < 0:
+                offset_days = -((anchor.weekday() - target_wd) % 7 or 7)
+            else:
+                offset_days = (target_wd - anchor.weekday()) % 7 or 7
+            resolved = _safe_delta(offset_days)
+            if resolved:
+                _add_hint(f"{prefix}_{day_name}", resolved)
+        masked = re.sub(pattern, " ", masked)
+
+    week_patterns = (
+        ("last_week", r"\blast\s+week\b|上周", -1),
+        ("next_week", r"\bnext\s+week\b|下周", 1),
+    )
+    for label, pattern, delta_weeks in week_patterns:
+        if re.search(pattern, masked):
+            try:
+                week_start = anchor - timedelta(days=anchor.weekday()) + timedelta(weeks=delta_weeks)
+                week_end = week_start + timedelta(days=6)
+                _add_hint(label, f"{week_start.isoformat()}..{week_end.isoformat()}")
+            except OverflowError:
+                pass
+            masked = re.sub(pattern, " ", masked)
+
+    month_patterns = (
+        ("last_month", r"\blast\s+month\b|上个月", -1),
+        ("this_month", r"\bthis\s+month\b|这个月|本月", 0),
+        ("next_month", r"\bnext\s+month\b|下个月", 1),
+    )
+    for label, pattern, delta_months in month_patterns:
+        if re.search(pattern, masked):
+            month_idx = anchor.year * 12 + (anchor.month - 1) + delta_months
+            target_year, target_month_zero = divmod(month_idx, 12)
+            if 1 <= target_year <= 9999:
+                _add_hint(label, f"{target_year:04d}-{target_month_zero + 1:02d}")
+            masked = re.sub(pattern, " ", masked)
+
     for label, pattern, delta_years in year_patterns:
         if re.search(pattern, masked):
             target_year = anchor.year + delta_years
