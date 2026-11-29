@@ -330,6 +330,44 @@ test('each pane has one toggle and the canvas scales with the space left', async
   same(await shares(), closed);
 });
 
+test('each variable has its own colour and can be traced', async ({ page }) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const graph = twoFlows();
+  graph.nodes[2].config = { text: 'Hi {{ msg.sender_name }}: {{ msg.text }}' };
+  await mockWorkflow(page, graph);
+  await openEditor(page);
+  const lines = page.locator('.react-flow__edge-data');
+  await expect(lines).toHaveCount(2);
+  const paths = lines.locator('path.react-flow__edge-path');
+  const strokes = await paths.evaluateAll((all) =>
+    all.map((path) => getComputedStyle(path).stroke),
+  );
+  expect(new Set(strokes).size).toBe(2);
+  // Pointing at an output leaves only its line.
+  await page.getByTestId('out-msg-text').hover();
+  await expect
+    .poll(() =>
+      paths.evaluateAll((all) =>
+        all.map((path) => getComputedStyle(path).opacity).sort(),
+      ),
+    )
+    .toEqual(['0.1', '1']);
+  // Pointing at a line names it.
+  const spot = await paths.first().evaluate((node) => {
+    const path = node as SVGPathElement;
+    const at = path.getPointAtLength(path.getTotalLength() * 0.2);
+    const screen = at.matrixTransform(path.getScreenCTM()!);
+    return { x: screen.x, y: screen.y };
+  });
+  await page.mouse.move(spot.x, spot.y);
+  await expect(page.getByTestId('line-label')).toContainText('Sender name');
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.mouse.move(5, 5);
+  await page.getByRole('button', { name: 'Remove this variable' }).click();
+  await expect(lines).toHaveCount(1);
+});
+
 test('a yes/no variable is compared as yes or no', async ({ page }) => {
   await installLangBotApiMocks(page, { authenticated: true });
   const calls = await mockWorkflow(page, {

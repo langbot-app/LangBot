@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type { WorkflowStepType } from '@/app/infra/entities/api';
 import type { Slot } from '../lib/flow';
 import type { DataLink } from '../lib/ports';
-import type { Box } from '../lib/route';
+import type { Route } from '../lib/route';
 
 export interface CanvasState {
   links: DataLink[];
@@ -14,14 +14,21 @@ export interface CanvasState {
   removeEdge: (slot: Slot) => void;
   removeLink: (link: DataLink) => void;
   colorOf: (stepId: string) => string;
+  /** Colour of a variable; undefined while nothing uses it. */
+  netColor: (net: string) => string | undefined;
+  /** Variable being looked at: its lines stand out from all others. */
+  traced: string | null;
+  trace: (net: string | null) => void;
 }
 
 export const CanvasContext = createContext<CanvasState | null>(null);
 
-/** Where the cards are, for lines to go around; changes while dragging. */
-export const CardsContext = createContext<Box[]>([]);
+/** Paths of the variable lines; they change while cards are dragged. */
+export const RoutesContext = createContext<Map<string, Route>>(new Map());
 
-export const useCards = () => useContext(CardsContext);
+export const useRoute = (id: string) => useContext(RoutesContext).get(id);
+
+export const useRouteMap = () => useContext(RoutesContext);
 
 export function useCanvas(): CanvasState {
   const value = useContext(CanvasContext);

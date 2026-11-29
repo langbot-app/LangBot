@@ -2,8 +2,9 @@ import { useTranslation } from 'react-i18next';
 import { ArrowRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { WorkflowStep } from '@/app/infra/entities/api';
-import { stepById, upstreamStarts } from '../lib/flow';
-import { dataLinks, removeReference, startColor } from '../lib/ports';
+import { stepById } from '../lib/flow';
+import { netColors, netOf } from '../lib/nets';
+import { dataLinks, removeReference } from '../lib/ports';
 import { useEditor } from './EditorContext';
 import { useFieldLabel, useStepTitle } from './summary';
 import { useOutputLabel } from './variables';
@@ -15,7 +16,9 @@ export default function VariableSources({ step }: { step: WorkflowStep }) {
   const title = useStepTitle();
   const outputLabel = useOutputLabel();
   const fieldLabel = useFieldLabel();
-  const links = dataLinks(graph).filter((link) => link.target === step.id);
+  const all = dataLinks(graph);
+  const colors = netColors(all);
+  const links = all.filter((link) => link.target === step.id);
   if (!links.length) return null;
   return (
     <div className="space-y-1 border-t pt-4" data-testid="variable-sources">
@@ -37,10 +40,7 @@ export default function VariableSources({ step }: { step: WorkflowStep }) {
               <span
                 className="size-2 shrink-0 rounded-full"
                 style={{
-                  backgroundColor: startColor(
-                    graph,
-                    upstreamStarts(graph, source.id)[0]?.id ?? '',
-                  ),
+                  backgroundColor: colors.get(netOf(link)),
                 }}
               />
               <span className="truncate">

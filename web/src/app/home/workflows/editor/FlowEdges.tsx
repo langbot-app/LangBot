@@ -3,18 +3,21 @@ import {
   BaseEdge,
   EdgeLabelRenderer,
   getBezierPath,
-  useInternalNode,
   type EdgeProps,
 } from '@xyflow/react';
 import { X } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import type { Slot } from '../lib/flow';
+import { stepById, type Slot } from '../lib/flow';
+import { netOf } from '../lib/nets';
 import type { DataLink } from '../lib/ports';
-import { gutterRoute, roundedPath } from '../lib/route';
+import { roundedPath } from '../lib/route';
 import AddStepButton from './AddStepButton';
-import { useCanvas, useCards } from './CanvasContext';
+import { useCanvas, useRoute } from './CanvasContext';
 import { useEditor } from './EditorContext';
+import { useStepTitle } from './summary';
+import { useOutputLabel } from './variables';
 
 function EdgeTools({
   x,
@@ -31,7 +34,7 @@ function EdgeTools({
     <EdgeLabelRenderer>
       <div
         className={cn(
-          'nodrag nopan absolute flex gap-1 transition-opacity',
+          'nodrag nopan absolute flex items-center gap-1 transition-opacity',
           visible
             ? 'pointer-events-auto opacity-100'
             : 'pointer-events-none opacity-0',
@@ -141,14 +144,19 @@ export function DataEdge({
   selected,
 }: EdgeProps) {
   const { t } = useTranslation();
-  const { readOnly } = useEditor();
-  const { links, removeLink, colorOf, focused, showAll } = useCanvas();
+  const { graph, readOnly } = useEditor();
+  const { removeLink, netColor, focused, showAll, traced } = useCanvas();
+  const outputLabel = useOutputLabel();
+  const title = useStepTitle();
   const { link, hovered } = data as unknown as {
     link: DataLink;
     hovered: boolean;
   };
+  const net = netOf(link);
   const related = link.source === focused || link.target === focused;
-  const strong = selected || hovered || related || showAll;
+  const strong = traced ? traced === net : related || showAll;
+  const color = netColor(net);
+  const route = useRoute(id);
   let [path, x, y] = getBezierPath({
     sourceX,
     sourceY,
@@ -158,42 +166,80 @@ export function DataEdge({
     targetPosition,
     curvature: 0.35,
   });
-  const cards = useCards();
-  const card = useInternalNode(link.target);
-  if (card && sourceX + 40 > targetX) {
-    const lane = links
-      .filter((item) => item.target === link.target)
-      .findIndex((item) => item.id === link.id);
-    const corners = gutterRoute(
-      { x: sourceX, y: sourceY },
-      { x: targetX, y: targetY },
-      card.internals.positionAbsolute.y,
-      Math.max(0, lane) % 5,
-      cards,
-    );
-    path = roundedPath(corners);
-    x = corners[1].x;
-    y = (corners[1].y + corners[2].y) / 2;
+  // Leave the ports free to start a line from.
+  let grip = path;
+  if (route) {
+    const { points } = route;
+    path = roundedPath(points, 8, route.tee);
+    grip = roundedPath([
+      { ...points[0], x: points[0].x + 8 },
+      ...points.slice(1, -1),
+      { ...points[points.length - 1], x: points[points.length - 1].x - 8 },
+    ]);
+    // Between the turns closest to the target, away from shared stretches.
+    const [from, to] = points.slice(-4, -2);
+    x = (from.x + to.x) / 2;
+    y = (from.y + to.y) / 2;
   }
+  const source = stepById(graph, link.source);
   return (
     <>
+      <path
+        d={path}
+        fill="none"
+        stroke="var(--background)"
+        strokeWidth={strong ? 4.5 : 0}
+        pointerEvents="none"
+      />
       <BaseEdge
         id={id}
         path={path}
-        interactionWidth={related || showAll ? 0 : 8}
+        interactionWidth={0}
         style={{
-          stroke: colorOf(link.source),
-          strokeWidth: selected || related ? 2 : 1.4,
-          strokeDasharray: '5 4',
-          opacity: strong ? (related || selected || hovered ? 1 : 0.75) : 0.22,
+          stroke: color,
+          strokeWidth: traced === net ? 2.5 : strong ? 2 : 1.5,
+          opacity: strong ? 1 : traced ? 0.1 : 0.3,
+          transition: 'opacity 120ms',
         }}
       />
-      {!readOnly && (
-        <EdgeTools x={x} y={y} visible={Boolean(selected)}>
-          <RemoveButton
-            label={t('workflows.canvas.removeLink')}
-            onClick={() => removeLink(link)}
-          />
+      {route?.joints.map((joint) => (
+        <circle
+          key={`${joint.x},${joint.y}`}
+          cx={joint.x}
+          cy={joint.y}
+          r={3.5}
+          fill={color}
+          opacity={strong ? 1 : traced ? 0.1 : 0.3}
+          pointerEvents="none"
+        />
+      ))}
+      <path
+        d={grip}
+        fill="none"
+        strokeOpacity={0}
+        strokeWidth={10}
+        className="react-flow__edge-interaction"
+      />
+      {(hovered || selected) && (
+        <EdgeTools x={x} y={y} visible>
+          <Badge
+            variant="outline"
+            className="pointer-events-none gap-1.5 bg-background font-normal shadow-sm"
+            data-testid="line-label"
+          >
+            <span
+              className="size-2 rounded-full"
+              style={{ backgroundColor: color }}
+            />
+            {source && `${title(source)} · `}
+            {outputLabel(link.key)}
+          </Badge>
+          {!readOnly && selected && (
+            <RemoveButton
+              label={t('workflows.canvas.removeLink')}
+              onClick={() => removeLink(link)}
+            />
+          )}
         </EdgeTools>
       )}
     </>

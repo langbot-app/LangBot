@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NodeToolbar, Position } from '@xyflow/react';
+import { NodeToolbar, Position, useStore } from '@xyflow/react';
 import { Copy, Play, Plus, Settings2, Trash2, Unlink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -24,7 +24,7 @@ import {
   startsOf,
 } from '../lib/flow';
 import { NODE_WIDTH } from '../lib/layout';
-import { useCanvas } from './CanvasContext';
+import { useCanvas, useRouteMap } from './CanvasContext';
 import { useEditor } from './EditorContext';
 import StepPicker from './StepPicker';
 
@@ -82,6 +82,16 @@ export default function StepActions({ step }: { step: WorkflowStep }) {
     openTest,
   } = useEditor();
   const { addAt } = useCanvas();
+  const routes = useRouteMap();
+  const zoom = useStore((state) => state.transform[2]);
+  const right = (step.position?.x ?? 0) + NODE_WIDTH;
+  // Beside the lines that run down the side of the card.
+  const lanes = Math.max(
+    0,
+    ...[...routes.values()]
+      .map((route) => route.points[1].x - right)
+      .filter((distance) => distance > 0 && distance < 56),
+  );
   const [picking, setPicking] = useState(false);
   const isStart = step.type === 'start';
   const meta = STEP_META[step.type];
@@ -94,7 +104,7 @@ export default function StepActions({ step }: { step: WorkflowStep }) {
       isVisible={selected === step.id}
       position={compact ? Position.Top : Position.Right}
       align={compact ? 'center' : 'start'}
-      offset={compact ? 16 : 14}
+      offset={compact ? 16 : 14 + lanes * zoom}
       className="nodrag nopan"
       data-testid="step-actions"
     >
