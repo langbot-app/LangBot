@@ -89,25 +89,28 @@ export default function StepPanel({ id }: { id: string }) {
   const run = lastRun[id];
 
   const set = (patch: Record<string, unknown>) =>
-    setGraph((current) => {
-      const target = stepById(current, id);
-      if (!target) return current;
-      let config: Record<string, unknown> = { ...target.config, ...patch };
-      if (target.type === 'start')
-        config = Object.fromEntries(
-          Object.entries(config).filter(([, value]) => value !== undefined),
-        );
-      config = withContent(target, config);
-      let next = updateStep(current, id, { config });
-      const branching = STEP_META[target.type]?.branching;
-      if (branching && branching in patch) {
-        const ids = ((config[branching] as { id?: string }[]) ?? [])
-          .map((row) => String(row.id ?? ''))
-          .concat('else');
-        next = pruneBranches(next, id, ids);
-      }
-      return next;
-    });
+    setGraph(
+      (current) => {
+        const target = stepById(current, id);
+        if (!target) return current;
+        let config: Record<string, unknown> = { ...target.config, ...patch };
+        if (target.type === 'start')
+          config = Object.fromEntries(
+            Object.entries(config).filter(([, value]) => value !== undefined),
+          );
+        config = withContent(target, config);
+        let next = updateStep(current, id, { config });
+        const branching = STEP_META[target.type]?.branching;
+        if (branching && branching in patch) {
+          const ids = ((config[branching] as { id?: string }[]) ?? [])
+            .map((row) => String(row.id ?? ''))
+            .concat('else');
+          next = pruneBranches(next, id, ids);
+        }
+        return next;
+      },
+      `${id}:${Object.keys(patch).join()}`,
+    );
 
   const remove = () => {
     setGraph((current) => removeSteps(current, [id]));
@@ -117,7 +120,7 @@ export default function StepPanel({ id }: { id: string }) {
   return (
     <aside
       data-testid="step-panel"
-      className="flex h-full w-[400px] flex-col border-l bg-background shadow-xl"
+      className="flex h-full w-[360px] shrink-0 flex-col border-l bg-background"
       onClick={(event) => event.stopPropagation()}
     >
       <div className="flex items-start gap-2.5 border-b px-4 py-3">
@@ -142,8 +145,10 @@ export default function StepPanel({ id }: { id: string }) {
             disabled={readOnly}
             className="h-8 border-transparent px-1 text-sm font-semibold shadow-none hover:border-input focus-visible:border-ring"
             onChange={(event) =>
-              setGraph((current) =>
-                updateStep(current, id, { name: event.target.value }),
+              setGraph(
+                (current) =>
+                  updateStep(current, id, { name: event.target.value }),
+                `${id}:name`,
               )
             }
           />

@@ -11,25 +11,28 @@ A workflow is a processor next to Chats, Agents and plugin processors. When a me
 2. Start from a template: **Blank**, **Route by intent**, **Keyword reply** or **Answer from an API**.
 3. The editor shows **Test run** on the left and **Steps** on the right.
 
-## Arrange steps
+## Build on the canvas
 
-- Steps are laid out top to bottom automatically. Every workflow starts at the **Start** step.
-- Click **+** below any step to add the next one. Inserting between two steps moves the later step under the new one.
-- **Classify** and **Condition** grow a branch per category or case, plus an **Other** branch.
-- Click a step to edit it on the right. To use an earlier result, click **{ }** in a field and pick it, e.g. "Start · Text" or "Look up order · Response JSON". Gray values come from the last test run.
-- Steps with problems (no model selected, a reference to a result that does not exist) are marked red. After saving, the number of problems appears next to the title.
+- Every **start** is one way to trigger the workflow and leads into its own flow. One canvas can hold several starts and flows; **Handles** above the canvas lists them all.
+- Click **Add start** for a message, platform event, command, schedule or webhook. Choosing several events adds one start per event. An event or command can have only one start; when "Groups · all events" and "Member joined" both exist, the specific one wins.
+- **Solid lines** are the execution order: drag from the dot under a step to the dot above another. Dropping on an empty spot lets you pick a new step. You can also click **+** under a dot, or hover a line and click **+** to insert a step.
+- **Classify** and **Condition** have one dot per branch plus **Other**. Branches and flows may lead into the same step; the run continues from whichever path it took. Loops are not allowed.
+- **Dashed lines** show where variables come from, in the color of their start. Selecting a step highlights its lines; the toolbar can show **All variable lines**.
+- To use a variable, drag an output dot onto a field of another step, or click `{ }` inside the field. Click a dashed line and its cross to remove it. Gray values come from the last test run.
+- In steps shared by several flows, "Current trigger" reads whichever start fired.
+- The toolbar has undo, redo, **Tidy up** and zoom. Steps with problems are red; a step no start leads to never runs. A yellow mark means a variable comes from a step that some paths skip, so it is empty there.
 
 ## Triggers
 
-Click the **Start** step to set triggers. A workflow can have several:
+Click a start to set its trigger:
 
 | Trigger | Notes |
 | --- | --- |
 | Message | In a bot's **event routes**, point `message.received` at the workflow. The bot's access rules, rate limits and output settings still apply. |
 | Command | For example `/weather Beijing`. Set aliases, arguments (split by spaces, the last one takes the rest), admins only, and which bots offer it. Commands are listed in `/help` with system and plugin commands; system commands win name clashes, then plugin commands. A missing argument gets a usage reply. |
 | Schedule | Every day, every week, every N minutes or a cron expression, in the workflow time zone. Choose the bot that sends and the chats to send to; each chat gets its own run and **Reply** goes to that chat. |
-| Platform event | Every standard event: messages edited, recalled or reacted to; members joining, leaving or muted and group info changes; friend requests, new and removed friends; the bot invited to, removed from or muted in a group; feedback; plus platform-specific events (such as WeCom customer service sessions). Tick a whole group (for example "Groups · All"); each event shows which of your bots send it. Event fields such as "Start · Event · Member name" or the request ID can be inserted directly. Also point these events at the workflow in the bot's event routes; a route lists only workflows that handle its event. |
-| Webhook | Another system `POST`s a JSON object to the generated URL; read it as "Start · Request body". The URL contains a secret, so keep it private. |
+| Platform event | Every standard event: messages edited, recalled or reacted to; members joining, leaving or muted and group info changes; friend requests, new and removed friends; the bot invited to, removed from or muted in a group; feedback; plus platform-specific events (such as WeCom customer service sessions). You can also choose a whole group (for example "Groups · all events"); each event shows which of your bots send it. Event fields such as the member name or request ID are outputs of the start. Also point these events at the workflow in the bot's event routes; a route lists only workflows that handle its event. |
+| Webhook | Another system `POST`s a JSON object to the generated URL; it is the "Request body" output of this start. The URL contains a secret, so keep it private. |
 
 ## Steps
 
@@ -56,8 +59,7 @@ Click the **Start** step to set triggers. A workflow can have several:
 ## Test runs and run history
 
 - **Test run** uses the steps currently on the canvas, including unsaved changes. Replies only show there and are not sent to any bot. Steps that ran turn green with their duration, skipped branches turn gray, and clicking a step shows its input and output.
-- Type `/command arguments` to test a command trigger.
-- When the workflow listens to platform events, switch to **Event**, pick an event, edit the sample data and click **Simulate event**. As in Agent debugging, platform actions are simulated and never reach a platform.
+- With several starts, choose where to start: type text for messages and commands, edit the sample data for events, or fill in the request body for webhooks. As in Agent debugging, platform actions are simulated and never reach a platform.
 - The **Runs** tab lists every run with each step's input, output and errors. Message runs also appear in the Dashboard's execution records.
 
 ## Advanced: templates
@@ -66,6 +68,6 @@ Inserted variables look like `{{ step_id.result }}`. Remembered values are `{{ m
 
 ## Limits
 
-- Steps form a tree: each step has one previous step, branches never merge, and there are no loops.
+- A run follows one path; there is no parallel execution and no loops. A problem in one flow does not stop the others.
 - A run lasts at most 300 seconds.
 - The **Code** step needs the Box sandbox enabled on the instance.

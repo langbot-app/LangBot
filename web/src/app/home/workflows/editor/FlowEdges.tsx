@@ -3,6 +3,7 @@ import {
   BaseEdge,
   EdgeLabelRenderer,
   getBezierPath,
+  Position,
   type EdgeProps,
 } from '@xyflow/react';
 import { X } from 'lucide-react';
@@ -147,7 +148,7 @@ export function DataEdge({
   };
   const related = link.source === focused || link.target === focused;
   const strong = selected || hovered || related || showAll;
-  const [path, x, y] = getBezierPath({
+  let [path, x, y] = getBezierPath({
     sourceX,
     sourceY,
     targetX,
@@ -156,12 +157,21 @@ export function DataEdge({
     targetPosition,
     curvature: 0.35,
   });
+  if (targetPosition === Position.Right) {
+    // Same column: arc along the gutter instead of crossing the cards between.
+    const reach =
+      Math.max(sourceX, targetX) +
+      Math.min(110, 34 + Math.abs(targetY - sourceY) * 0.11);
+    path = `M${sourceX},${sourceY} C${reach},${sourceY} ${reach},${targetY} ${targetX},${targetY}`;
+    x = (sourceX + targetX) / 8 + reach * 0.75;
+    y = (sourceY + targetY) / 2;
+  }
   return (
     <>
       <BaseEdge
         id={id}
         path={path}
-        interactionWidth={strong ? 14 : 8}
+        interactionWidth={related || showAll ? 0 : 8}
         style={{
           stroke: colorOf(link.source),
           strokeWidth: selected || related ? 2 : 1.4,

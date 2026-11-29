@@ -5016,7 +5016,7 @@ const enUS = {
       handoff: 'Hand off',
     },
     stepDesc: {
-      start: 'When this workflow runs',
+      start: 'When this flow runs',
       llm: 'Generate text from a prompt; can read images',
       classify: 'Route by what the user wants',
       extract: 'Pull fields such as an order number',
@@ -5550,7 +5550,7 @@ const enUS = {
         aliasesPlaceholder: 'Separate with spaces',
         args: 'Arguments',
         argsHint:
-          'Split by spaces; the last one takes the rest. Insert them as Start › Command arguments.',
+          'Split by spaces; the last one takes the rest. Each becomes an output of this start.',
         argPlaceholder: 'Name, e.g. city',
         required: 'Required',
         addArg: 'Add argument',
@@ -5586,7 +5586,8 @@ const enUS = {
       webhook: {
         botHint: 'Messages from Send / Reply go through this bot',
         url: 'URL',
-        urlHint: 'POST a JSON object; read it as Start › Request body',
+        urlHint:
+          'POST a JSON object; it is the "Request body" output of this start',
         saveFirst: 'Choose a bot and save to get the URL',
         copied: 'Copied',
       },

@@ -71,7 +71,7 @@ async def smoke(base_url, api_key, screenshot=None):
         )
         assert run['status'] == 'completed' and run['replies'] == ['Echo manual (1)'], run
         joined_uuid = await create_event_workflow(request)
-        friend_uuid = await create_friend_workflow(request)
+        friend_uuid = joined_uuid
         bot = await request(
             'POST',
             '/api/v1/platform/bots',
@@ -204,41 +204,42 @@ async def smoke(base_url, api_key, screenshot=None):
 
 
 async def create_event_workflow(request):
-    from tests.unit_tests.workflow.test_flow import node, path
+    """One canvas, two flows: greet new members, and accept friend.* requests through the event action."""
 
-    trigger = {'type': 'event', 'events': ['group.member_joined']}
-    graph = path(
-        node('start'),
-        node('random', mode='seeded_pick', items=['welcome'], seed='{{start.event.member.id}}'),
-        node('reply', text='{{random.value}} {{start.event.member.id}}'),
-    )
-    created = await request(
-        'POST', '/api/v1/workflows', {'name': 'Welcome members', 'triggers': [trigger], 'graph': graph}
-    )
-    assert not created['issues']
-    return created['workflow']['uuid']
+    def node(ident, kind, **config):
+        return {'id': ident, 'type': kind, 'name': ident, 'config': config}
 
-
-async def create_friend_workflow(request):
-    """friend.* (a wildcard route) → accept through the event action, then greet the requester."""
-    from tests.unit_tests.workflow.test_flow import node, path
-
-    graph = path(
-        node('start'),
-        node('platform', action='event_respond_friend_request', params={'approve': True, 'remark': 'from workflow'}),
-        node('reply', text='hi {{start.event.user.id}} ({{start.event_type}}: {{start.event.message}})'),
-    )
-    created = await request(
-        'POST',
-        '/api/v1/workflows',
-        {'name': 'Friend gate', 'triggers': [{'type': 'event', 'events': ['friend.*']}], 'graph': graph},
-    )
+    graph = {
+        'nodes': [
+            node('joined', 'start', type='event', events=['group.member_joined']),
+            node('friend', 'start', type='event', events=['friend.*']),
+            node('random', 'random', mode='seeded_pick', items=['welcome'], seed='{{joined.event.member.id}}'),
+            node('greet', 'reply', text='{{random.value}} {{joined.event.member.id}}'),
+            node(
+                'accept',
+                'platform',
+                action='event_respond_friend_request',
+                params={'approve': True, 'remark': 'from workflow'},
+            ),
+            node('hi', 'reply', text='hi {{friend.event.user.id}} ({{trigger.event_type}}: {{friend.event.message}})'),
+        ],
+        'edges': [
+            {'from': 'joined', 'to': 'random'},
+            {'from': 'random', 'to': 'greet'},
+            {'from': 'friend', 'to': 'accept'},
+            {'from': 'accept', 'to': 'hi'},
+        ],
+    }
+    created = await request('POST', '/api/v1/workflows', {'name': 'Events', 'graph': graph})
     assert not created['issues'], created['issues']
-    listed = await request('GET', '/api/v1/workflows')
-    assert next(item for item in listed['workflows'] if item['uuid'] == created['workflow']['uuid'])[
-        'event_patterns'
-    ] == ['friend.*']
-    return created['workflow']['uuid']
+    uuid = created['workflow']['uuid']
+    assert [trigger['start'] for trigger in created['workflow']['triggers']] == ['joined', 'friend']
+    listed = (await request('GET', '/api/v1/workflows'))['workflows']
+    assert next(item for item in listed if item['uuid'] == uuid)['event_patterns'] == [
+        'group.member_joined',
+        'friend.*',
+    ]
+    return uuid
 
 
 async def friend_smoke(request, peer, workflow_uuid):
@@ -261,6 +262,7 @@ async def friend_smoke(request, peer, workflow_uuid):
     resource = '/api/v1/workflows/' + workflow_uuid
     rows = (await request('GET', resource + '/executions'))['executions']
     detail = await request('GET', resource + '/executions/' + rows[0]['uuid'])
+    assert [step['node_id'] for step in detail['execution']['steps']] == ['friend', 'accept', 'hi']
     platform_step = next(step for step in detail['execution']['steps'] if step['node_type'] == 'platform')
     assert platform_step['status'] == 'completed', platform_step
 
@@ -336,6 +338,7 @@ async def event_smoke(request, peer, workflow_uuid):
             await asyncio.sleep(0.1)
     detail = await request('GET', resource + '/executions/' + rows[0]['uuid'])
     assert detail['execution']['steps'][0]['outputs']['trigger'] == 'event'
+    assert [step['node_id'] for step in detail['execution']['steps']] == ['joined', 'random', 'greet']
     if target := os.getenv('LANGBOT_EVENT_EVIDENCE'):
         Path(target).write_text(
             json.dumps(

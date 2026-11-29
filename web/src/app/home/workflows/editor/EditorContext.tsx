@@ -33,7 +33,11 @@ export interface EditorState {
   workflowId: string;
   /** Starts hold the triggers; the server derives the trigger list on save. */
   graph: WorkflowGraph;
-  setGraph: (update: (graph: WorkflowGraph) => WorkflowGraph) => void;
+  /** Edits sharing a `typing` key in quick succession undo as one. */
+  setGraph: (
+    update: (graph: WorkflowGraph) => WorkflowGraph,
+    typing?: string,
+  ) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;

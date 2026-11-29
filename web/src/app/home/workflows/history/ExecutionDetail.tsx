@@ -131,7 +131,9 @@ function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
           )}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">
-              {step.node_name || t(`workflows.steps.${step.node_type}`)}
+              {step.node_name && step.node_name !== step.node_id
+                ? step.node_name
+                : t(`workflows.steps.${step.node_type}`)}
             </span>
             <span className="block truncate text-xs text-muted-foreground">
               {t(`workflows.steps.${step.node_type}`, {

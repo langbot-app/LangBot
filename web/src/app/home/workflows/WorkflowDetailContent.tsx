@@ -105,7 +105,7 @@ function shareable(graph: WorkflowGraph): WorkflowGraph {
 }
 
 const HISTORY = 60;
-/** Edits closer together than this undo as one. */
+/** Typing in one step with pauses shorter than this undoes as one edit. */
 const MERGE_MS = 700;
 
 function errorText(error: unknown) {
@@ -134,6 +134,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
     past: WorkflowGraph[];
     future: WorkflowGraph[];
     at: number;
+    typing?: string;
   }>({ past: [], future: [], at: 0 });
   const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
   const [timezone, setTimezone] = useState('UTC');
@@ -277,19 +278,20 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   }, []);
 
   const setGraph = useCallback(
-    (update: (current: WorkflowGraph) => WorkflowGraph) => {
+    (update: (current: WorkflowGraph) => WorkflowGraph, typing?: string) => {
       const current = graphRef.current;
       if (!current) return;
       const next = update(current);
       if (next === current) return;
       const log = history.current;
       const now = Date.now();
-      const structural =
-        next.nodes.length !== current.nodes.length ||
-        next.edges !== current.edges;
-      if (structural || now - log.at > MERGE_MS || !log.past.length)
-        log.past = [...log.past, current].slice(-HISTORY);
-      log.at = structural ? 0 : now;
+      const merge =
+        typing !== undefined &&
+        typing === log.typing &&
+        now - log.at < MERGE_MS;
+      if (!merge) log.past = [...log.past, current].slice(-HISTORY);
+      log.at = now;
+      log.typing = typing;
       log.future = [];
       showGraph(next);
     },
@@ -304,7 +306,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       if (!current || !next) return;
       log[from] = log[from].slice(0, -1);
       log[to] = [...log[to], current];
-      log.at = 0;
+      log.typing = undefined;
       showGraph(next);
       setSelected((id) =>
         id && next.nodes.some((node) => node.id === id) ? id : null,
@@ -590,7 +592,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
           <div className="-m-4 flex h-[calc(100%+2rem)] min-w-0">
             <form
               id="workflow-form"
-              className="relative h-full min-w-0 flex-1 overflow-hidden"
+              className="relative flex h-full min-w-0 flex-1 overflow-hidden"
               onSubmit={(event) => {
                 event.preventDefault();
                 void save();
@@ -604,21 +606,19 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                 }
               }}
             >
-              <FlowCanvas />
-              {canManage &&
-                !templatesDismissed &&
-                graph?.nodes.length === 1 && (
-                  <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 flex justify-center">
-                    <TemplateChooser
-                      onDismiss={() => setTemplatesDismissed(true)}
-                    />
-                  </div>
-                )}
-              {selected && (
-                <div className="absolute inset-y-0 right-0 z-20">
-                  <StepPanel id={selected} />
-                </div>
-              )}
+              <div className="relative h-full min-w-0 flex-1">
+                <FlowCanvas />
+                {canManage &&
+                  !templatesDismissed &&
+                  graph?.nodes.length === 1 && (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 flex justify-center">
+                      <TemplateChooser
+                        onDismiss={() => setTemplatesDismissed(true)}
+                      />
+                    </div>
+                  )}
+              </div>
+              {selected && <StepPanel id={selected} />}
             </form>
             {canRun && testOpen && (
               <aside

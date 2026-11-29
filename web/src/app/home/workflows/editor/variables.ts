@@ -31,13 +31,13 @@ export function useOutputLabel() {
       if (key.startsWith('event.')) {
         const field = key.slice(6);
         const fieldKey = `workflows.eventFields.${field.replace(/\./g, '_')}`;
-        return `${label('event')} · ${i18n.exists(fieldKey) ? t(fieldKey) : field}`;
+        return i18n.exists(fieldKey) ? t(fieldKey) : field;
       }
       if (key.startsWith('memory.')) {
         const [, scope, ...name] = key.split('.');
         return `${t(`workflows.remember.scope.${scope}`)} · ${name.join('.')}`;
       }
-      if (key.startsWith('args.')) return `${label('args')} · ${key.slice(5)}`;
+      if (key.startsWith('args.')) return key.slice(5);
       return label(key);
     },
     [t, i18n],

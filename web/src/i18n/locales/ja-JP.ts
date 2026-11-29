@@ -5029,7 +5029,7 @@ const jaJP = {
       handoff: '処理を引き継ぐ',
     },
     stepDesc: {
-      start: 'このワークフローの実行タイミング',
+      start: 'この流れが実行される条件',
       llm: 'プロンプトから文章を生成（画像も可）',
       classify: 'ユーザーの意図で分岐',
       extract: '注文番号などの項目を取り出す',
@@ -5557,7 +5557,7 @@ const jaJP = {
         aliasesPlaceholder: 'スペース区切り',
         args: '引数',
         argsHint:
-          'スペース区切り、最後は残り全部。「開始 › コマンド引数」で挿入',
+          'スペースで分割し、最後が残りを取ります。それぞれがこの起点の出力になります',
         argPlaceholder: '名前（例：都市）',
         required: '必須',
         addArg: '引数を追加',
@@ -5593,7 +5593,7 @@ const jaJP = {
       webhook: {
         botHint: '送信系の手順はこのボットで送ります',
         url: 'URL',
-        urlHint: 'JSON を POST し、「開始 › リクエスト内容」で読みます',
+        urlHint: 'JSON を POST すると、この起点の「リクエスト内容」になります',
         saveFirst: 'ボットを選んで保存すると URL が作られます',
         copied: 'コピーしました',
       },
