@@ -44,7 +44,7 @@ from .github import (
     validate_github_plugin_install_info,
     validate_github_release_asset_url,
 )
-from ..utils import constants, httpclient, platform
+from ..utils import bounded_executor, constants, httpclient, platform
 from ..utils.managed_runtime import ManagedRuntimeConnector
 from langbot_plugin.runtime.io.controllers.stdio import (
     client as stdio_client_controller,
@@ -78,7 +78,8 @@ from ..entity.persistence import bstorage as persistence_bstorage
 from ..entity.persistence import plugin as persistence_plugin
 from ..api.http.context import ExecutionContext
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
-from ..workspace.errors import WorkspaceNotFoundError
+from .webhook_ingress import WEBHOOK_NAME_PATTERN
+from ..workspace.errors import WorkspaceError, WorkspaceNotFoundError
 
 
 _PLUGIN_ARTIFACT_OWNER_TYPE = 'plugin_artifact'
@@ -2937,6 +2938,21 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         with runtime_handler.installation_scope(binding):
             return await runtime_handler.handle_page_api(plugin_author, plugin_name, page_id, endpoint, method, body)
 
+    def resolve_public_webhook(self, installation_uuid: str) -> tuple[str, bool] | None:
+        """Normalize a public installation key without touching the database.
+
+        Returns the key and whether this process already knows it. Only the
+        one-Workspace OSS profile may go on to look up an unknown key.
+        """
+        try:
+            normalized = str(uuid.UUID(installation_uuid))
+        except (ValueError, AttributeError, TypeError):
+            return None
+        known = normalized in self._known_desired_states
+        if not known and self.runtime_profile != 'oss_dev':
+            return None
+        return normalized, known
+
     async def handle_public_webhook(
         self,
         installation_uuid: str,
@@ -2948,32 +2964,49 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         Like Bot webhooks, the opaque installation UUID in the URL is the only
         routing key: the Workspace comes from Core's own desired-state
         projection, never from request headers. Returns ``None`` when the URL
-        does not resolve to an enabled installation in this Core process.
+        does not resolve to an installation in this Core process.
         """
-        try:
-            normalized = str(uuid.UUID(installation_uuid))
-        except (ValueError, AttributeError, TypeError):
+        resolved = self.resolve_public_webhook(installation_uuid)
+        if resolved is None:
             return None
+        normalized, _ = resolved
         if not self.is_enable_plugin or not self._runtime_available():
             return {'error': 'plugin_runtime_unavailable'}
 
         desired = self._known_desired_states.get(normalized)
         if desired is not None:
             execution_context = self._execution_from_binding(desired.binding)
-        elif self.runtime_profile == 'oss_dev':
+        else:
             execution_context = self._execution_from_binding(
                 await self.ap.workspace_service.get_local_execution_binding()
             )
-        else:
-            return None
 
+        with bounded_executor.blocking_work_scope(execution_context.workspace_uuid):
+            async with self._public_tenant_scope(execution_context.workspace_uuid):
+                return await self._dispatch_public_webhook(execution_context, normalized, webhook_name, request)
+
+    def _public_tenant_scope(self, workspace_uuid: str) -> contextlib.AbstractAsyncContextManager:
+        persistence_mgr = getattr(self.ap, 'persistence_mgr', None)
+        if getattr(getattr(persistence_mgr, 'mode', None), 'value', None) != 'cloud_runtime':
+            return contextlib.nullcontext()
+        return persistence_mgr.tenant_scope(workspace_uuid)
+
+    async def _dispatch_public_webhook(
+        self,
+        execution_context: ExecutionContext,
+        installation_uuid: str,
+        webhook_name: str,
+        request: dict[str, Any],
+    ) -> dict[str, Any] | None:
         try:
             execution_context, settings = await self._prepare_workspace_context(execution_context)
-        except WorkspaceNotFoundError:
+        except WorkspaceError:
             return None
+        except PluginRuntimeNotConnectedError:
+            return {'error': 'plugin_runtime_unavailable'}
         if settings is None:
             settings = await self._load_workspace_settings(execution_context)
-        setting = next((item for item in settings if item.installation_uuid == normalized), None)
+        setting = next((item for item in settings if item.installation_uuid == installation_uuid), None)
         if setting is None:
             return None
         if not setting.enabled:
@@ -3004,7 +3037,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 continue
             metadata = manifest.get('metadata') or {}
             name = str(metadata.get('name') or '')
-            if not name:
+            if WEBHOOK_NAME_PATTERN.fullmatch(name) is None:
                 continue
             path = f'/plugins/webhooks/{setting.installation_uuid}/{name}'
             webhooks.append(
@@ -3015,7 +3048,6 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                     'webhook_url': path,
                     'webhook_full_url': f'{webhook_prefix}{path}',
                     'extra_webhook_full_url': f'{extra_webhook_prefix}{path}' if extra_webhook_prefix else '',
-                    'enabled': bool(setting.enabled),
                 }
             )
         return webhooks

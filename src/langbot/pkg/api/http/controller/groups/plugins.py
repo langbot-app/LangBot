@@ -838,14 +838,17 @@ class PluginsRouterGroup(group.RouterGroup):
         )
         async def _(author: str, plugin_name: str, request_context: RequestContext) -> str:
             """List the public webhook URLs exposed by a plugin's Webhook components."""
-            await self._require_authenticated_plugin_runtime_context(request_context)
-            from .....plugin.errors import PluginNotInstalledError
+            from .....api.application.contracts import ApplicationAPIException
 
             try:
-                webhooks = await self.ap.plugin_connector.list_plugin_webhooks(author, plugin_name)
-            except PluginNotInstalledError:
-                return self.http_status(404, -1, 'plugin not found')
-            return self.success(data={'webhooks': webhooks})
+                data = await self.ap.application_api.execute(
+                    'plugin.webhooks', request_context, {'author': author, 'plugin_name': plugin_name}
+                )
+            except ApplicationAPIException as exc:
+                return quart.jsonify(
+                    {'code': exc.error.code, 'msg': exc.error.message, 'data': exc.error.details}
+                ), exc.error.status_code
+            return self.success(data=data)
 
         @self.route(
             '/github/refs',

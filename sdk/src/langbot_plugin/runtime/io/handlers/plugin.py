@@ -21,6 +21,7 @@ import math
 
 from langbot_plugin.runtime.plugin.logbuffer import PluginLogBuffer
 from langbot_plugin.api.proxies.langbot_api import SEND_MESSAGE_DEFAULT_TIMEOUT
+from langbot_plugin.entities.io.errors import ActionCallTimeoutError
 from langbot_plugin.entities.io.context import (
     ActionContext,
     ActionEnvelopeContext,
@@ -1392,11 +1393,16 @@ class PluginConnectionHandler(handler.Handler):
         webhook_name: str,
         request: dict[str, Any],
     ) -> dict[str, Any]:
-        return await self.call_action(
-            RuntimeToPluginAction.WEBHOOK_REQUEST,
-            {"webhook_name": webhook_name, "request": request},
-            timeout=WEBHOOK_REQUEST_TIMEOUT,
-        )
+        try:
+            return await self.call_action(
+                RuntimeToPluginAction.WEBHOOK_REQUEST,
+                {"webhook_name": webhook_name, "request": request},
+                timeout=WEBHOOK_REQUEST_TIMEOUT,
+                cancel_peer_on_cancel=True,
+            )
+        except ActionCallTimeoutError:
+            # An error response would reach Core as a generic ActionCallError.
+            return {"error": "webhook_timeout"}
 
     async def emit_event(self, event_context: dict[str, Any]) -> dict[str, Any]:
         resp = await self.call_action(

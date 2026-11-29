@@ -65,6 +65,8 @@ def test_webhook_response_to_wire_limits():
         WebhookResponse(body=b"x" * (WEBHOOK_MAX_RESPONSE_BYTES + 1)).to_wire()
     with pytest.raises(ValueError):
         WebhookResponse(status=42).to_wire()
+    with pytest.raises(ValueError):
+        WebhookResponse(status=100).to_wire()
     wire = WebhookResponse.json({"a": 1}, status=201).to_wire()
     assert wire["status"] == 201
     assert base64.b64decode(wire["body_base64"]) == b'{"a": 1}'

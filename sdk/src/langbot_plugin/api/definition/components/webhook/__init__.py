@@ -125,8 +125,8 @@ class WebhookResponse(pydantic.BaseModel):
     def to_wire(self) -> dict[str, typing.Any]:
         if len(self.body) > WEBHOOK_MAX_RESPONSE_BYTES:
             raise ValueError("Webhook response body exceeds the 1 MiB limit")
-        if not 100 <= self.status <= 599:
-            raise ValueError("Webhook response status must be between 100 and 599")
+        if not 200 <= self.status <= 599:
+            raise ValueError("Webhook response status must be between 200 and 599")
         return {
             "status": self.status,
             "headers": {str(k): str(v) for k, v in self.headers.items()},

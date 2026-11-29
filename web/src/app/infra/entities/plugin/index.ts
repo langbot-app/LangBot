@@ -36,7 +36,6 @@ export interface PluginWebhook {
   webhook_url: string;
   webhook_full_url: string;
   extra_webhook_full_url: string;
-  enabled: boolean;
 }
 
 // A single log line captured from a running plugin's stderr.

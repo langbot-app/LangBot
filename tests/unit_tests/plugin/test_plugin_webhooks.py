@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -16,7 +16,9 @@ from langbot.pkg.api.http.controller.groups.plugin_webhooks import (
     PluginWebhookRouterGroup,
 )
 from langbot.pkg.plugin.connector import PluginRuntimeConnector
-from langbot.pkg.workspace.errors import WorkspaceNotFoundError
+from langbot.pkg.plugin.webhook_ingress import WebhookAdmission, WebhookRateLimitError
+from langbot.pkg.utils.bounded_executor import BlockingWorkCapacityError, current_blocking_work_scope
+from langbot.pkg.workspace.errors import WorkspaceGenerationMismatchError, WorkspaceNotFoundError
 from langbot_plugin.entities.io.context import InstallationBinding, PluginInstallationDesiredState
 from langbot_plugin.entities.io.errors import ActionCallTimeoutError
 
@@ -121,6 +123,34 @@ async def test_public_webhook_oss_resolves_local_workspace_before_first_sync():
     connector.ap.workspace_service.get_local_execution_binding.assert_awaited_once()
 
 
+async def test_public_webhook_cloud_dispatch_runs_in_the_resolved_tenant_scope():
+    connector = _connector()
+    active: list[str] = []
+
+    @asynccontextmanager
+    async def tenant_scope(workspace_uuid):
+        active.append(workspace_uuid)
+        yield
+        active.pop()
+
+    connector.ap.persistence_mgr = SimpleNamespace(
+        mode=SimpleNamespace(value='cloud_runtime'), tenant_scope=tenant_scope
+    )
+    seen = []
+
+    async def handle(*_args):
+        seen.append((list(active), current_blocking_work_scope()))
+        return {'response': {}}
+
+    connector.handler.handle_webhook_request = handle
+
+    await connector.handle_public_webhook(INSTALLATION, 'orders', {})
+
+    assert seen[0][0] == ['workspace']
+    assert seen[0][1] == 'workspace'
+    assert active == []
+
+
 async def test_public_webhook_disabled_plugin_is_reported():
     connector = _connector(enabled=False)
 
@@ -128,9 +158,10 @@ async def test_public_webhook_disabled_plugin_is_reported():
     connector.handler.handle_webhook_request.assert_not_awaited()
 
 
-async def test_public_webhook_stale_workspace_binding_is_not_found():
+@pytest.mark.parametrize('error', [WorkspaceNotFoundError('gone'), WorkspaceGenerationMismatchError('moved')])
+async def test_public_webhook_stale_workspace_binding_is_not_found(error):
     connector = _connector()
-    connector._prepare_workspace_context = AsyncMock(side_effect=WorkspaceNotFoundError('gone'))
+    connector._prepare_workspace_context = AsyncMock(side_effect=error)
 
     assert await connector.handle_public_webhook(INSTALLATION, 'orders', {}) is None
 
@@ -164,41 +195,43 @@ async def test_list_plugin_webhooks_builds_urls_from_webhook_components():
             'webhook_url': f'/plugins/webhooks/{INSTALLATION}/orders',
             'webhook_full_url': f'https://bot.example.com/plugins/webhooks/{INSTALLATION}/orders',
             'extra_webhook_full_url': '',
-            'enabled': True,
         }
     ]
 
 
-async def _client(result=None, side_effect=None):
+async def _client(result=None, side_effect=None, resolved=(INSTALLATION, True)):
     application = SimpleNamespace(
         logger=Mock(),
-        plugin_connector=SimpleNamespace(handle_public_webhook=AsyncMock(return_value=result, side_effect=side_effect)),
+        plugin_connector=SimpleNamespace(
+            resolve_public_webhook=Mock(return_value=resolved),
+            handle_public_webhook=AsyncMock(return_value=result, side_effect=side_effect),
+        ),
     )
     quart_app = quart.Quart(__name__)
-    await PluginWebhookRouterGroup(application, quart_app).initialize()
-    return application, quart_app.test_client()
+    router = PluginWebhookRouterGroup(application, quart_app)
+    await router.initialize()
+    return application, quart_app.test_client(), router
 
 
 async def test_route_forwards_raw_request_and_returns_plugin_response():
     plugin_response = {
         'response': {
             'status': 201,
-            'headers': {'content-type': 'application/json', 'set-cookie': 'x=1', 'x-handled': 'yes'},
+            'headers': {'content-type': 'application/json', 'X-Hook-Secret': 'echo'},
             'body_base64': base64.b64encode(b'{"ok":true}').decode(),
         }
     }
-    application, client = await _client(plugin_response)
+    application, client, _ = await _client(plugin_response)
 
     response = await client.post(
-        f'/plugins/webhooks/{INSTALLATION}/orders/github/push?delivery=7',
+        f'/plugins/webhooks/{INSTALLATION}/orders/github/push?delivery=6&delivery=7',
         data=b'{"zen":"hi"}',
-        headers={'X-Hub-Signature-256': 'sha256=abc', 'Cookie': 'session=secret', 'Content-Type': 'application/json'},
+        headers={'X-Hub-Signature-256': 'sha256=abc', 'Cookie': 'session=secret', 'X-Workspace-Id': 'forged'},
     )
 
     assert response.status_code == 201
     assert await response.get_data() == b'{"ok":true}'
-    assert response.headers['x-handled'] == 'yes'
-    assert 'set-cookie' not in response.headers
+    assert response.headers['x-hook-secret'] == 'echo'
     installation, name, payload = application.plugin_connector.handle_public_webhook.await_args.args
     assert (installation, name) == (INSTALLATION, 'orders')
     assert payload['method'] == 'POST'
@@ -209,6 +242,38 @@ async def test_route_forwards_raw_request_and_returns_plugin_response():
     assert base64.b64decode(payload['body_base64']) == b'{"zen":"hi"}'
 
 
+async def test_plugin_html_cannot_act_on_the_langbot_origin():
+    _, client, _ = await _client(
+        {
+            'response': {
+                'status': 200,
+                'headers': {
+                    'Content-Type': 'text/html',
+                    'Content-Security-Policy': "default-src * 'unsafe-inline'",
+                    'X-Content-Type-Options': 'none',
+                    'Set-Cookie': 'session=stolen',
+                    'Clear-Site-Data': '"storage"',
+                    'Location': 'https://evil.example',
+                    'X-Accel-Redirect': '/data/config.yaml',
+                    'X-Sendfile': '/etc/passwd',
+                    'X-Split': 'a\r\nSet-Cookie: b=1',
+                },
+                'body_base64': base64.b64encode(b'<script>localStorage.token</script>').decode(),
+            }
+        }
+    )
+
+    response = await client.get(f'/plugins/webhooks/{INSTALLATION}/orders')
+
+    assert response.status_code == 200
+    assert response.headers.getlist('Content-Security-Policy')[0].startswith('sandbox;')
+    assert len(response.headers.getlist('Content-Security-Policy')) == 1
+    assert 'allow-scripts' not in response.headers['Content-Security-Policy']
+    assert response.headers.getlist('X-Content-Type-Options') == ['nosniff']
+    for dropped in ('Set-Cookie', 'Clear-Site-Data', 'Location', 'X-Accel-Redirect', 'X-Sendfile', 'X-Split'):
+        assert dropped not in response.headers
+
+
 @pytest.mark.parametrize(
     ('result', 'side_effect', 'status'),
     [
@@ -217,13 +282,18 @@ async def test_route_forwards_raw_request_and_returns_plugin_response():
         ({'error': 'plugin_disabled'}, None, 403),
         ({'error': 'plugin_runtime_unavailable'}, None, 503),
         ({'error': 'webhook_handler_failed'}, None, 502),
+        ({'error': 'webhook_timeout'}, None, 504),
+        ({'error': 'token=do-not-return'}, None, 502),
         ({'response': {'status': 9000}}, None, 502),
+        ({'response': {'status': 100}}, None, 502),
+        ({'response': {'body_base64': 'not base64!'}}, None, 502),
         (None, ActionCallTimeoutError('slow'), 504),
-        (None, RuntimeError('token=do-not-return'), 502),
+        (None, BlockingWorkCapacityError('busy'), 429),
+        (None, RuntimeError('token=do-not-return'), 500),
     ],
 )
 async def test_route_maps_failures(result, side_effect, status):
-    _application, client = await _client(result, side_effect)
+    _application, client, _ = await _client(result, side_effect)
 
     response = await client.post(f'/plugins/webhooks/{INSTALLATION}/orders', data=b'{}')
 
@@ -232,14 +302,57 @@ async def test_route_maps_failures(result, side_effect, status):
 
 
 async def test_route_rejects_oversized_body_and_bad_names_before_dispatch():
-    application, client = await _client({'response': {'status': 200}})
+    application, client, _ = await _client({'response': {'status': 200}})
 
     too_large = await client.post(
         f'/plugins/webhooks/{INSTALLATION}/orders',
         data=b'x' * (MAX_WEBHOOK_BODY_BYTES + 1),
     )
     bad_name = await client.get(f'/plugins/webhooks/{INSTALLATION}/bad%20name')
+    newline = await client.get(f'/plugins/webhooks/{INSTALLATION}/orders%0A')
 
     assert too_large.status_code == 413
     assert bad_name.status_code == 404
+    assert newline.status_code == 404
     application.plugin_connector.handle_public_webhook.assert_not_awaited()
+
+
+async def test_route_rate_limits_one_installation_without_affecting_another():
+    application, client, router = await _client({'response': {'status': 204}})
+    router._admission = WebhookAdmission(rate=0.001, burst=2)
+
+    codes = [(await client.post(f'/plugins/webhooks/{INSTALLATION}/orders')).status_code for _ in range(3)]
+    application.plugin_connector.resolve_public_webhook.return_value = ('other', True)
+    other = await client.post('/plugins/webhooks/other/orders')
+
+    assert codes == [204, 204, 429]
+    assert other.status_code == 204
+
+
+async def test_guessed_installations_share_one_bucket():
+    application, client, router = await _client(None, resolved=('guess', False))
+    router._admission = WebhookAdmission(rate=0.001, burst=1)
+
+    first = await client.get('/plugins/webhooks/a/orders')
+    application.plugin_connector.resolve_public_webhook.return_value = ('guess-2', False)
+    second = await client.get('/plugins/webhooks/b/orders')
+
+    assert (first.status_code, second.status_code) == (404, 429)
+
+
+def test_admission_caps_in_flight_and_refills():
+    now = [0.0]
+    admission = WebhookAdmission(rate=1, burst=2, max_in_flight=1, clock=lambda: now[0])
+    with admission.admit('a'):
+        with pytest.raises(WebhookRateLimitError):
+            with admission.admit('a'):
+                pass
+    with admission.admit('a'):
+        pass
+    with pytest.raises(WebhookRateLimitError):
+        with admission.admit('a'):
+            pass
+    now[0] = 1.0
+    with admission.admit('a'):
+        pass
+    assert admission._in_flight == {}

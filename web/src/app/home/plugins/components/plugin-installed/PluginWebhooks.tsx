@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Copy, Info, TriangleAlert, Webhook } from 'lucide-react';
+import { Check, Copy, Info, Webhook } from 'lucide-react';
 import { backendClient } from '@/app/infra/http';
 import type { PluginWebhook } from '@/app/infra/entities/plugin';
 import { extractI18nObject } from '@/i18n/I18nProvider';
@@ -84,8 +84,6 @@ export default function PluginWebhooks({
 
   if (!failed && webhooks !== null && webhooks.length === 0) return null;
 
-  const disabled = webhooks?.some((webhook) => !webhook.enabled) ?? false;
-
   return (
     <Card data-testid="plugin-webhooks">
       <CardHeader>
@@ -102,12 +100,6 @@ export default function PluginWebhooks({
           </p>
         )}
         {!failed && webhooks === null && <Skeleton className="h-9 w-full" />}
-        {disabled && (
-          <div className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-300">
-            <TriangleAlert className="size-4 shrink-0" />
-            <span>{t('pluginWebhooks.disabled')}</span>
-          </div>
-        )}
         {webhooks?.map((webhook) => {
           const label = extractI18nObject(webhook.label) || webhook.name;
           const description = extractI18nObject(webhook.description);

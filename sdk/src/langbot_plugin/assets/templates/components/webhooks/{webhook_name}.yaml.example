@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Webhook
+metadata:
+  name: {{ webhook_name }}
+  label:
+    en_US: {{ webhook_label }}
+    zh_Hans: {{ webhook_label }}
+    th_TH: {{ webhook_label }}
+    vi_VN: {{ webhook_label }}
+    es_ES: {{ webhook_label }}
+  description:
+    en_US: '{{ webhook_description }}'
+    zh_Hans: '{{ webhook_description }}'
+    th_TH: '{{ webhook_description }}'
+    vi_VN: '{{ webhook_description }}'
+    es_ES: '{{ webhook_description }}'
+spec: {}
+execution:
+  python:
+    path: {{ webhook_name }}.py
+    attr: {{ webhook_attr }}

@@ -26,7 +26,13 @@ Webhook 组件为插件开放一个公开的 HTTP 地址。外部系统（订单
 
 ## 添加 Webhook 组件
 
-在 `manifest.yaml` 中添加组件发现配置：
+在插件目录执行命令，按提示输入名称和描述：
+
+```bash
+lbp comp Webhook
+```
+
+命令会在 `components/webhooks/` 下生成清单和代码，并在 `manifest.yaml` 中添加组件发现配置：
 
 ```yaml
 spec:
@@ -39,7 +45,7 @@ spec:
       - path: components/webhooks/
 ```
 
-在 `components/webhooks/` 下新建清单 `notify.yaml`。`metadata.name` 会出现在地址中，只能使用字母、数字、`_`、`-`、`.`；`spec` 字段必须存在，没有配置项时写 `{}`：
+生成的清单如下（以 `notify.yaml` 为例）。`metadata.name` 会出现在地址中，只能使用字母、数字、`_`、`-`、`.`；`spec` 字段必须存在，没有配置项时写 `{}`：
 
 ```yaml
 apiVersion: v1
@@ -77,7 +83,7 @@ from langbot_plugin.api.entities.builtin.platform import message as platform_mes
 class NotifyWebhook(Webhook):
     async def handle(self, request: WebhookRequest) -> WebhookResponse:
         token = self.get_plugin_config().get("token", "")
-        if not token or not hmac.compare_digest(request.headers.get("x-token", ""), token):
+        if not token or not hmac.compare_digest(request.headers.get("x-token", "").encode(), token.encode()):
             return WebhookResponse.json({"error": "unauthorized"}, status=401)
 
         event = request.json_body()
@@ -120,8 +126,19 @@ Webhook 地址无需登录即可访问，知道地址的人都可以调用。请
 - 请求体上限 1 MiB，超过时 LangBot 直接返回 `413`。
 - 响应体上限 1 MiB；插件处理超时（约 30 秒）返回 `504`。
 - 插件停用时返回 `403`，地址不存在返回 `404`，插件处理出错返回 `502`。
-- 响应中的 `Set-Cookie` 等头不会返回给调用方。
+- 每个插件安装平均每秒最多处理 10 个请求，允许短时突发 60 个，同时处理中的请求最多 16 个，超过时返回 `429`。
+- 返回给调用方的响应头只保留 `Content-Type`、`Cache-Control`、`ETag`、`Retry-After`、`Allow`、`WWW-Authenticate`、`Content-Language` 以及 `X-`、`Webhook-` 开头的头；`Set-Cookie`、`Location` 等会被丢弃。响应会强制加上沙箱 CSP，返回的 HTML 不能执行脚本。
 - 主动发消息受各平台规则限制，例如公众号只能在用户 48 小时内互动后发送客服消息。
+
+## 查询地址
+
+除了插件详情页，也可以用下面的方式查询：
+
+- 插件内：声明并获得 `plugin.webhooks` 工作区操作权限后，调用 `self.plugin.workspace.plugin.webhooks(author=..., plugin_name=...)`，例如把地址放进命令回复。
+- 命令行：`lbctl plugin webhooks <author> <name>`（需要支持该命令的 lbctl 版本）。
+- HTTP API：`GET /api/v1/plugins/<author>/<name>/webhooks`；MCP 工具：`list_plugin_webhooks`。
+
+插件停用或尚未确认权限时，列表为空。
 
 ## 把外部账号和聊天用户对应起来
 
