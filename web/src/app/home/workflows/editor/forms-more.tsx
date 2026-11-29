@@ -15,7 +15,7 @@ import {
   OptionSelect,
   useFieldError,
 } from './fields';
-import { Advanced, str, type FormProps } from './forms';
+import { Advanced, PairRow, str, type FormProps } from './forms';
 import TemplateField from './TemplateField';
 
 const num = (value: unknown, fallback = '') =>
@@ -251,22 +251,26 @@ export function CodeForm({ step, config, set }: FormProps) {
       >
         <div className="space-y-2">
           {inputs.map(([key, value], index) => (
-            <div key={index} className="flex gap-1.5">
-              <ClearableInput
-                className="w-28 shrink-0 font-mono"
-                value={key}
-                placeholder="name"
-                onChange={(event) => {
-                  const next = [...inputs];
-                  next[index] = [
-                    event.target.value.replace(/[^\w]/g, ''),
-                    value,
-                  ];
-                  setInputs(next);
-                }}
-              />
+            <PairRow
+              key={index}
+              name={
+                <ClearableInput
+                  className="font-mono"
+                  value={key}
+                  placeholder="name"
+                  onChange={(event) => {
+                    const next = [...inputs];
+                    next[index] = [
+                      event.target.value.replace(/[^\w]/g, ''),
+                      value,
+                    ];
+                    setInputs(next);
+                  }}
+                />
+              }
+              onRemove={() => setInputs(inputs.filter((_, i) => i !== index))}
+            >
               <TemplateField
-                className="min-w-0 flex-1"
                 stepId={step.id}
                 value={value}
                 onChange={(next) => {
@@ -275,16 +279,7 @@ export function CodeForm({ step, config, set }: FormProps) {
                   setInputs(entries);
                 }}
               />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-9 shrink-0 text-muted-foreground"
-                onClick={() => setInputs(inputs.filter((_, i) => i !== index))}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            </div>
+            </PairRow>
           ))}
           <Button
             type="button"

@@ -4862,6 +4862,7 @@ const zhHant = {
       details: '步驟詳情',
       selectStep: '點選畫布上的步驟，在這裡編輯',
       choose: '請選擇',
+      resize: '拖曳調整寬度',
       deleteRow: '刪除',
     },
     start: {
