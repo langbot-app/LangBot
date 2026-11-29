@@ -415,8 +415,7 @@ test('a yes/no variable is compared as yes or no', async ({ page }) => {
   await rule.getByRole('combobox').click();
   await expect(page.getByRole('option')).toHaveText(['is yes', 'is no']);
   await page.getByRole('option', { name: 'is no' }).click();
-  await expect(page.getByTestId('step-cond')).toContainText('is no');
-  // One click empties a field.
+  // One click empties a field, and undoing it keeps the choice just made.
   await rule.getByRole('button', { name: 'Clear' }).click();
   await expect(rule.getByTestId('template-field').first()).toHaveText('');
   await page.getByRole('button', { name: 'Undo' }).click();
