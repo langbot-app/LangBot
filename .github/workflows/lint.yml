@@ -64,3 +64,8 @@ jobs:
         run: |
           python scripts/test_check_module_graph.py
           python scripts/check_module_graph.py
+      - name: Check refactor readiness manifests
+        if: ${{ !cancelled() }}
+        run: |
+          python scripts/test_check_refactor_readiness.py
+          python scripts/check_refactor_readiness.py --summary
