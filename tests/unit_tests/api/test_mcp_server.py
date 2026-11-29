@@ -93,7 +93,8 @@ async def test_monitoring_sessions_accept_only_conversation_filters(monkeypatch,
     server.application_api.execute = AsyncMock(return_value={'items': [], 'total': 0})
 
     await server.mcp.call_tool('get_monitoring_sessions', filters)
-    server.application_api.execute.assert_awaited_once_with('monitoring.sessions', context, filters)
+    expected = server.application_api.operation('monitoring.sessions').input_type.model_validate(filters).model_dump()
+    server.application_api.execute.assert_awaited_once_with('monitoring.sessions', context, expected)
 
 
 @pytest.mark.asyncio

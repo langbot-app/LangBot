@@ -26,6 +26,8 @@ async def test_knowledge_artifact_mcp_routes_only_reference_and_trusted_context(
         'add_knowledge_file_artifact', {'kb_uuid': 'kb-one', 'artifact_id': 'art_example'}
     )
     content = result.content if hasattr(result, 'content') else result[0]
+    if not isinstance(content, list):
+        content = [content]
     assert json.loads(content[0].text) == 42
     server.application_api.execute.assert_awaited_once_with(
         'knowledge.file.store_artifact',
