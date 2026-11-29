@@ -5219,6 +5219,8 @@ const esES = {
       unsupported: 'Este paso aún no se puede editar aquí.',
       noModelsSpeech: 'Aún no hay modelos de voz. Añade uno en Modelos.',
       inputHint: 'El texto a analizar, normalmente el mensaje',
+      details: 'Detalles del paso',
+      selectStep: 'Haz clic en un paso para editarlo aquí',
     },
     start: {
       messageTitle: 'Se ejecuta cuando una ruta del bot elige este flujo',
@@ -5374,7 +5376,6 @@ const esES = {
       message: 'Mensaje',
       event: 'Evento',
       eventType: 'Evento a simular',
-      collapse: 'Ocultar prueba',
       sendEvent: 'Simular evento',
       mockHint:
         'Las acciones de plataforma se simulan, como al depurar un Agent.',

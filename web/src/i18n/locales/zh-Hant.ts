@@ -4855,6 +4855,8 @@ const zhHant = {
       unsupported: '這個步驟暫時不能在這裡編輯。',
       noModelsSpeech: '還沒有語音模型，先到「模型設定」裡新增。',
       inputHint: '要分析的文字，通常是使用者傳來的訊息',
+      details: '步驟詳情',
+      selectStep: '點選畫布上的步驟，在這裡編輯',
     },
     start: {
       messageTitle: '機器人路由選中這個工作流時執行',
@@ -5007,7 +5009,6 @@ const zhHant = {
       message: '訊息',
       event: '事件',
       eventType: '模擬的事件',
-      collapse: '收起試執行',
       sendEvent: '模擬觸發',
       mockHint:
         '平台操作在這裡是模擬執行的（和 Agent 除錯一樣），不會真的呼叫平台。',

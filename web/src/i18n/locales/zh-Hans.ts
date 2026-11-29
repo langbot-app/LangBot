@@ -4855,6 +4855,8 @@ const zhHans = {
       unsupported: '这个步骤暂时不能在这里编辑。',
       noModelsSpeech: '还没有语音模型，先到「模型配置」里添加。',
       inputHint: '要分析的文本，通常是用户发来的消息',
+      details: '步骤详情',
+      selectStep: '点击画布上的步骤，在这里编辑',
     },
     start: {
       messageTitle: '机器人路由选中这个工作流时运行',
@@ -5007,7 +5009,6 @@ const zhHans = {
       message: '消息',
       event: '事件',
       eventType: '模拟的事件',
-      collapse: '收起试运行',
       sendEvent: '模拟触发',
       mockHint:
         '平台操作在这里是模拟执行的（和 Agent 调试一样），不会真的调用平台。',

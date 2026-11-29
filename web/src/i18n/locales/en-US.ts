@@ -5148,6 +5148,8 @@ const enUS = {
       unsupported: 'This step cannot be edited here yet.',
       noModelsSpeech: 'No speech models yet. Add one under Models first.',
       inputHint: "The text to analyze, usually the user's message",
+      details: 'Step details',
+      selectStep: 'Click a step on the canvas to edit it here',
     },
     start: {
       messageTitle: 'Runs when a bot route picks this workflow',
@@ -5305,7 +5307,6 @@ const enUS = {
       message: 'Message',
       event: 'Event',
       eventType: 'Event to simulate',
-      collapse: 'Collapse test run',
       sendEvent: 'Simulate event',
       mockHint:
         'Platform actions are simulated here, like in Agent debugging: nothing is sent to a real platform.',

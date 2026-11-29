@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import type { WorkflowStepType } from '@/app/infra/entities/api';
 import type { Slot } from '../lib/flow';
 import type { DataLink } from '../lib/ports';
+import type { Box } from '../lib/route';
 
 export interface CanvasState {
   links: DataLink[];
@@ -16,6 +17,11 @@ export interface CanvasState {
 }
 
 export const CanvasContext = createContext<CanvasState | null>(null);
+
+/** Where the cards are, for lines to go around; changes while dragging. */
+export const CardsContext = createContext<Box[]>([]);
+
+export const useCards = () => useContext(CardsContext);
 
 export function useCanvas(): CanvasState {
   const value = useContext(CanvasContext);

@@ -60,7 +60,7 @@ import {
   startColor,
   type DataLink,
 } from '../lib/ports';
-import { CanvasContext } from './CanvasContext';
+import { CanvasContext, CardsContext } from './CanvasContext';
 import { useEditor } from './EditorContext';
 import { DataEdge, SequenceEdge } from './FlowEdges';
 import FlowNode from './FlowNode';
@@ -83,6 +83,11 @@ function toNodes(graph: WorkflowGraph, current: Node[]): Node[] {
   }));
 }
 
+/** Below this the canvas is squeezed out and keeps its view. */
+const MIN_CANVAS = 200;
+/** Panes have finished sliding. */
+const SETTLE_MS = 260;
+
 /** Leaves room for the toolbar. */
 const FIT = {
   maxZoom: 1,
@@ -93,11 +98,6 @@ const FIT = {
     right: '40px',
   },
 } as const;
-
-/** Lines enter a field from the side its source is on. */
-const fromLeft = (graph: WorkflowGraph, link: DataLink) =>
-  (stepById(graph, link.source)?.position?.x ?? 0) + NODE_WIDTH <
-  (stepById(graph, link.target)?.position?.x ?? 0);
 
 const branchOf = (handle?: string | null) =>
   handle?.startsWith('flow:') ? handle.slice(5) : undefined;
@@ -209,7 +209,7 @@ function Canvas() {
           source: link.source,
           sourceHandle: `out:${link.key}`,
           target: link.target,
-          targetHandle: `${fromLeft(graph, link) ? 'in' : 'inr'}:${link.field}`,
+          targetHandle: `in:${link.field}`,
           selected: edgeId === link.id,
           data: { link, hovered: hovered === link.id },
           zIndex:
@@ -294,6 +294,17 @@ function Canvas() {
     [graph],
   );
 
+  const cards = useMemo(
+    () =>
+      nodes.map((node) => ({
+        left: node.position.x,
+        right: node.position.x + (node.measured?.width ?? NODE_WIDTH),
+        top: node.position.y,
+        bottom: node.position.y + (node.measured?.height ?? 120),
+      })),
+    [nodes],
+  );
+
   const context = useMemo(
     () => ({
       links,
@@ -318,7 +329,7 @@ function Canvas() {
       if (isFlow(sourceHandle))
         return isFlow(targetHandle) && canConnect(graph, source, target);
       return Boolean(
-        sourceHandle?.startsWith('out:') && /^inr?:/.test(targetHandle ?? ''),
+        sourceHandle?.startsWith('out:') && targetHandle?.startsWith('in:'),
       );
     },
     [graph],
@@ -338,7 +349,7 @@ function Canvas() {
       }
       const step = stepById(graph, source);
       const key = sourceHandle?.slice(4);
-      const field = targetHandle?.replace(/^inr?:/, '');
+      const field = targetHandle?.slice(3);
       if (!step || !key || !field) return;
       const path = referenceFor(graph, step, key, target);
       if (!path) {
@@ -377,6 +388,33 @@ function Canvas() {
     else void flow.fitView(FIT);
   }, [measured, nodes, flow]);
 
+  // Panes open beside the canvas: scale the view with it so the same part stays
+  // visible. Panes slide, so this follows them frame by frame.
+  useEffect(() => {
+    const box = wrapper.current;
+    if (!box) return;
+    let last = box.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const width = box.clientWidth;
+      if (width === last || width < MIN_CANVAS || last < MIN_CANVAS) {
+        if (width >= MIN_CANVAS) last = width;
+        return;
+      }
+      const ratio = width / last;
+      last = width;
+      if (!placed.current) return;
+      const { x, y, zoom: scale } = flow.getViewport();
+      const middle = box.clientHeight / 2;
+      void flow.setViewport({
+        x: x * ratio,
+        y: middle - (middle - y) * ratio,
+        zoom: scale * ratio,
+      });
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [flow]);
+
   // Settings open beside the canvas: keep the selected step in view.
   useEffect(() => {
     if (!selected) return;
@@ -393,7 +431,7 @@ function Canvas() {
           { x: x + Math.max(shift, 24 - left), y, zoom: scale },
           { duration: 200 },
         );
-    }, 80);
+    }, SETTLE_MS);
     return () => clearTimeout(timer);
   }, [selected, flow]);
 
@@ -408,286 +446,293 @@ function Canvas() {
           nodes: [ids].flat().map((item) => ({ id: item })),
           duration: 250,
         }),
-      120,
+      SETTLE_MS,
     );
   };
 
   return (
     <CanvasContext.Provider value={context}>
-      <div className="flex h-full min-h-0 flex-col">
-        <StartBar onFocus={focusStep} />
-        <div
-          ref={wrapper}
-          className="relative min-h-0 flex-1"
-          data-testid="workflow-canvas"
-          onKeyDown={(event) => {
-            const target = event.target as HTMLElement;
-            if (
-              readOnly ||
-              !(event.ctrlKey || event.metaKey) ||
-              target.closest('input,textarea,[contenteditable=true]')
-            )
-              return;
-            const key = event.key.toLowerCase();
-            if (key === 'z' && !event.shiftKey) undo();
-            else if (key === 'y' || (key === 'z' && event.shiftKey)) redo();
-            else return;
-            event.preventDefault();
-          }}
-        >
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={NODE_TYPES}
-            edgeTypes={EDGE_TYPES}
-            onNodesChange={onNodesChange}
-            onNodeClick={(_, node) => {
-              setEdgeId(null);
-              select(node.id);
-            }}
-            onNodeMouseEnter={(_, node) => setHoveredNode(node.id)}
-            onNodeMouseLeave={() => setHoveredNode(null)}
-            onNodeDragStop={(_, __, dragged) =>
-              setGraph((current) => {
-                const moved = new Map(
-                  dragged.map((node) => [node.id, node.position]),
-                );
-                const changed = current.nodes.some((node) => {
-                  const next = moved.get(node.id);
-                  return (
-                    next &&
-                    (next.x !== node.position?.x || next.y !== node.position?.y)
-                  );
-                });
-                return changed
-                  ? {
-                      ...current,
-                      nodes: current.nodes.map((node) =>
-                        moved.has(node.id)
-                          ? {
-                              ...node,
-                              position: {
-                                x: Math.round(moved.get(node.id)!.x),
-                                y: Math.round(moved.get(node.id)!.y),
-                              },
-                            }
-                          : node,
-                      ),
-                    }
-                  : current;
-              })
-            }
-            onNodesDelete={(deleted) => {
-              setGraph((current) =>
-                removeSteps(
-                  current,
-                  deleted.map((node) => node.id),
-                ),
-              );
-              select(null);
-            }}
-            onEdgesDelete={(deleted) => {
-              for (const edge of deleted) {
-                // Edges that go with a deleted step are handled there.
-                if (edge.id !== edgeId) continue;
-                if (edge.type === 'data')
-                  removeLink((edge.data as { link: DataLink }).link);
-                else
-                  setGraph((current) =>
-                    disconnect(current, (edge.data as { slot: Slot }).slot),
-                  );
-              }
-              setEdgeId(null);
-            }}
-            onEdgeClick={(_, edge) => setEdgeId(edge.id)}
-            onEdgeMouseEnter={(_, edge) => setHovered(edge.id)}
-            onEdgeMouseLeave={() => setHovered(null)}
-            onPaneClick={() => {
-              select(null);
-              setEdgeId(null);
-            }}
-            isValidConnection={isValidConnection}
-            onConnect={onConnect}
-            onConnectEnd={(event, state) => {
+      <CardsContext.Provider value={cards}>
+        <div className="flex h-full min-h-0 flex-col">
+          <StartBar onFocus={focusStep} />
+          <div
+            ref={wrapper}
+            className="relative min-h-0 flex-1"
+            data-testid="workflow-canvas"
+            onKeyDown={(event) => {
+              const target = event.target as HTMLElement;
               if (
-                state.toNode ||
-                !state.fromNode ||
-                state.fromHandle?.type !== 'source' ||
-                !isFlow(state.fromHandle.id)
+                readOnly ||
+                !(event.ctrlKey || event.metaKey) ||
+                target.closest('input,textarea,[contenteditable=true]')
               )
                 return;
-              const point =
-                'changedTouches' in event ? event.changedTouches[0] : event;
-              const box = wrapper.current!.getBoundingClientRect();
-              setPicker({
-                x: point.clientX - box.left,
-                y: point.clientY - box.top,
-                position: flow.screenToFlowPosition({
-                  x: point.clientX,
-                  y: point.clientY,
-                }),
-                slot: {
-                  from: state.fromNode.id,
-                  branch: branchOf(state.fromHandle.id),
-                },
-              });
-            }}
-            nodesDraggable={!readOnly}
-            nodesConnectable={!readOnly}
-            edgesFocusable={!readOnly}
-            deleteKeyCode={readOnly ? null : ['Delete', 'Backspace']}
-            connectionRadius={28}
-            minZoom={0.2}
-            maxZoom={1.6}
-            style={{
-              ['--xy-attribution-background-color' as string]: 'transparent',
+              const key = event.key.toLowerCase();
+              if (key === 'z' && !event.shiftKey) undo();
+              else if (key === 'y' || (key === 'z' && event.shiftKey)) redo();
+              else return;
+              event.preventDefault();
             }}
           >
-            <Background
-              variant={BackgroundVariant.Dots}
-              gap={18}
-              size={1.4}
-              color="var(--border)"
-            />
-            {graph.nodes.length > 8 && (
-              <MiniMap
-                pannable
-                zoomable
-                position="bottom-left"
-                className="!m-3 overflow-hidden rounded-lg border !bg-background"
-                maskColor="color-mix(in oklab, var(--muted) 60%, transparent)"
-                nodeColor={(node) => `${context.colorOf(node.id)}99`}
-                style={{ width: 150, height: 100 }}
-              />
-            )}
-          </ReactFlow>
-          <div className="absolute top-3 left-3 z-10 flex items-center gap-0.5 rounded-lg border bg-background p-1 shadow-sm">
-            <ToolButton
-              label={t('workflows.canvas.zoomOut')}
-              onClick={() => void flow.zoomOut({ duration: 150 })}
-            >
-              <Minus className="size-4" />
-            </ToolButton>
-            <span className="w-10 text-center text-xs text-muted-foreground tabular-nums">
-              {Math.round(zoom * 100)}%
-            </span>
-            <ToolButton
-              label={t('workflows.canvas.zoomIn')}
-              onClick={() => void flow.zoomIn({ duration: 150 })}
-            >
-              <Plus className="size-4" />
-            </ToolButton>
-            <ToolButton
-              label={t('workflows.canvas.reset')}
-              onClick={() => void flow.fitView({ ...FIT, duration: 250 })}
-            >
-              <Maximize className="size-4" />
-            </ToolButton>
-            {!readOnly && (
-              <>
-                <Separator orientation="vertical" className="mx-1 !h-5" />
-                <ToolButton
-                  label={t('workflows.canvas.undo')}
-                  disabled={!canUndo}
-                  onClick={undo}
-                >
-                  <Undo2 className="size-4" />
-                </ToolButton>
-                <ToolButton
-                  label={t('workflows.canvas.redo')}
-                  disabled={!canRedo}
-                  onClick={redo}
-                >
-                  <Redo2 className="size-4" />
-                </ToolButton>
-                <ToolButton label={t('workflows.canvas.tidy')} onClick={tidy}>
-                  <Wand2 className="size-4" />
-                </ToolButton>
-              </>
-            )}
-            <Separator orientation="vertical" className="mx-1 !h-5" />
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span>
-                  <Toggle
-                    size="sm"
-                    pressed={showAll}
-                    className="h-7 gap-1.5 px-2 text-xs"
-                    aria-label={t('workflows.canvas.allLines')}
-                    onPressedChange={(value) => {
-                      setShowAll(value);
-                      localStorage.setItem(SHOW_ALL_KEY, value ? '1' : '0');
-                    }}
-                  >
-                    <Spline className="size-3.5" />
-                    {t('workflows.canvas.allLines')}
-                  </Toggle>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" className="max-w-64">
-                {t('workflows.canvas.allLinesHint')}
-              </TooltipContent>
-            </Tooltip>
-            {!readOnly && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 gap-1.5 px-2 text-xs"
-                onClick={() => {
-                  const box = wrapper.current!.getBoundingClientRect();
-                  setPicker({
-                    x: 300,
-                    y: 40,
-                    position: flow.screenToFlowPosition({
-                      x: box.left + box.width / 2 - NODE_WIDTH / 2,
-                      y: box.top + box.height / 2,
-                    }),
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={NODE_TYPES}
+              edgeTypes={EDGE_TYPES}
+              onNodesChange={onNodesChange}
+              onNodeClick={(_, node) => {
+                setEdgeId(null);
+                select(node.id);
+              }}
+              onNodeMouseEnter={(_, node) => setHoveredNode(node.id)}
+              onNodeMouseLeave={() => setHoveredNode(null)}
+              onNodeDragStop={(_, __, dragged) =>
+                setGraph((current) => {
+                  const moved = new Map(
+                    dragged.map((node) => [node.id, node.position]),
+                  );
+                  const changed = current.nodes.some((node) => {
+                    const next = moved.get(node.id);
+                    return (
+                      next &&
+                      (next.x !== node.position?.x ||
+                        next.y !== node.position?.y)
+                    );
                   });
-                }}
+                  return changed
+                    ? {
+                        ...current,
+                        nodes: current.nodes.map((node) =>
+                          moved.has(node.id)
+                            ? {
+                                ...node,
+                                position: {
+                                  x: Math.round(moved.get(node.id)!.x),
+                                  y: Math.round(moved.get(node.id)!.y),
+                                },
+                              }
+                            : node,
+                        ),
+                      }
+                    : current;
+                })
+              }
+              onNodesDelete={(deleted) => {
+                setGraph((current) =>
+                  removeSteps(
+                    current,
+                    deleted.map((node) => node.id),
+                  ),
+                );
+                select(null);
+              }}
+              onEdgesDelete={(deleted) => {
+                for (const edge of deleted) {
+                  // Edges that go with a deleted step are handled there.
+                  if (edge.id !== edgeId) continue;
+                  if (edge.type === 'data')
+                    removeLink((edge.data as { link: DataLink }).link);
+                  else
+                    setGraph((current) =>
+                      disconnect(current, (edge.data as { slot: Slot }).slot),
+                    );
+                }
+                setEdgeId(null);
+              }}
+              onEdgeClick={(_, edge) => setEdgeId(edge.id)}
+              onEdgeMouseEnter={(_, edge) => setHovered(edge.id)}
+              onEdgeMouseLeave={() => setHovered(null)}
+              onPaneClick={() => {
+                select(null);
+                setEdgeId(null);
+              }}
+              isValidConnection={isValidConnection}
+              onConnect={onConnect}
+              onConnectEnd={(event, state) => {
+                if (
+                  state.toNode ||
+                  !state.fromNode ||
+                  state.fromHandle?.type !== 'source' ||
+                  !isFlow(state.fromHandle.id)
+                )
+                  return;
+                const point =
+                  'changedTouches' in event ? event.changedTouches[0] : event;
+                const box = wrapper.current!.getBoundingClientRect();
+                setPicker({
+                  x: point.clientX - box.left,
+                  y: point.clientY - box.top,
+                  position: flow.screenToFlowPosition({
+                    x: point.clientX,
+                    y: point.clientY,
+                  }),
+                  slot: {
+                    from: state.fromNode.id,
+                    branch: branchOf(state.fromHandle.id),
+                  },
+                });
+              }}
+              nodesDraggable={!readOnly}
+              nodesConnectable={!readOnly}
+              edgesFocusable={!readOnly}
+              deleteKeyCode={readOnly ? null : ['Delete', 'Backspace']}
+              connectionRadius={28}
+              minZoom={0.1}
+              maxZoom={1.6}
+              style={{
+                ['--xy-attribution-background-color' as string]: 'transparent',
+              }}
+            >
+              <Background
+                variant={BackgroundVariant.Dots}
+                gap={18}
+                size={1.4}
+                color="var(--border)"
+              />
+              {graph.nodes.length > 8 && (
+                <MiniMap
+                  pannable
+                  zoomable
+                  position="bottom-left"
+                  className="!m-3 overflow-hidden rounded-lg border !bg-background"
+                  maskColor="color-mix(in oklab, var(--muted) 60%, transparent)"
+                  nodeColor={(node) => `${context.colorOf(node.id)}99`}
+                  style={{ width: 150, height: 100 }}
+                />
+              )}
+            </ReactFlow>
+            <div className="absolute top-3 left-3 z-10 flex items-center gap-0.5 rounded-lg border bg-background p-1 shadow-sm">
+              <ToolButton
+                label={t('workflows.canvas.zoomOut')}
+                onClick={() => void flow.zoomOut({ duration: 150 })}
               >
-                <Plus className="size-3.5" />
-                {t('workflows.canvas.addStep')}
-              </Button>
-            )}
+                <Minus className="size-4" />
+              </ToolButton>
+              <span className="w-10 text-center text-xs text-muted-foreground tabular-nums">
+                {Math.round(zoom * 100)}%
+              </span>
+              <ToolButton
+                label={t('workflows.canvas.zoomIn')}
+                onClick={() => void flow.zoomIn({ duration: 150 })}
+              >
+                <Plus className="size-4" />
+              </ToolButton>
+              <ToolButton
+                label={t('workflows.canvas.reset')}
+                onClick={() => void flow.fitView({ ...FIT, duration: 250 })}
+              >
+                <Maximize className="size-4" />
+              </ToolButton>
+              {!readOnly && (
+                <>
+                  <Separator orientation="vertical" className="mx-1 !h-5" />
+                  <ToolButton
+                    label={t('workflows.canvas.undo')}
+                    disabled={!canUndo}
+                    onClick={undo}
+                  >
+                    <Undo2 className="size-4" />
+                  </ToolButton>
+                  <ToolButton
+                    label={t('workflows.canvas.redo')}
+                    disabled={!canRedo}
+                    onClick={redo}
+                  >
+                    <Redo2 className="size-4" />
+                  </ToolButton>
+                  <ToolButton label={t('workflows.canvas.tidy')} onClick={tidy}>
+                    <Wand2 className="size-4" />
+                  </ToolButton>
+                </>
+              )}
+              <Separator orientation="vertical" className="mx-1 !h-5" />
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span>
+                    <Toggle
+                      size="sm"
+                      pressed={showAll}
+                      className="h-7 gap-1.5 px-2 text-xs"
+                      aria-label={t('workflows.canvas.allLines')}
+                      onPressedChange={(value) => {
+                        setShowAll(value);
+                        localStorage.setItem(SHOW_ALL_KEY, value ? '1' : '0');
+                      }}
+                    >
+                      <Spline className="size-3.5" />
+                      {t('workflows.canvas.allLines')}
+                    </Toggle>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="max-w-64">
+                  {t('workflows.canvas.allLinesHint')}
+                </TooltipContent>
+              </Tooltip>
+              {!readOnly && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1.5 px-2 text-xs"
+                  onClick={() => {
+                    const box = wrapper.current!.getBoundingClientRect();
+                    setPicker({
+                      x: 300,
+                      y: 40,
+                      position: flow.screenToFlowPosition({
+                        x: box.left + box.width / 2 - NODE_WIDTH / 2,
+                        y: box.top + box.height / 2,
+                      }),
+                    });
+                  }}
+                >
+                  <Plus className="size-3.5" />
+                  {t('workflows.canvas.addStep')}
+                </Button>
+              )}
+            </div>
+            <div className="pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground">
+              <span className="flex items-center gap-1.5">
+                <span className="w-5 border-t-2 border-muted-foreground/60" />
+                {t('workflows.canvas.legendFlow')}
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-5 border-t-2 border-dashed border-violet-500" />
+                {t('workflows.canvas.legendData')}
+              </span>
+            </div>
+            <Popover
+              open={picker !== null}
+              onOpenChange={(open) => !open && setPicker(null)}
+            >
+              <PopoverAnchor asChild>
+                <div
+                  className="pointer-events-none absolute size-px"
+                  style={{ left: picker?.x ?? 0, top: picker?.y ?? 0 }}
+                />
+              </PopoverAnchor>
+              <PopoverContent
+                className="w-auto p-0"
+                side="bottom"
+                align="start"
+              >
+                <StepPicker
+                  available={resources.availableTypes}
+                  allowTerminal
+                  onPick={(type) => {
+                    if (!picker) return;
+                    addAt(picker.slot, type, {
+                      x: picker.position.x - (picker.slot ? NODE_WIDTH / 2 : 0),
+                      y: picker.position.y,
+                    });
+                    setPicker(null);
+                  }}
+                />
+              </PopoverContent>
+            </Popover>
           </div>
-          <div className="pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              <span className="w-5 border-t-2 border-muted-foreground/60" />
-              {t('workflows.canvas.legendFlow')}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-5 border-t-2 border-dashed border-violet-500" />
-              {t('workflows.canvas.legendData')}
-            </span>
-          </div>
-          <Popover
-            open={picker !== null}
-            onOpenChange={(open) => !open && setPicker(null)}
-          >
-            <PopoverAnchor asChild>
-              <div
-                className="pointer-events-none absolute size-px"
-                style={{ left: picker?.x ?? 0, top: picker?.y ?? 0 }}
-              />
-            </PopoverAnchor>
-            <PopoverContent className="w-auto p-0" side="bottom" align="start">
-              <StepPicker
-                available={resources.availableTypes}
-                allowTerminal
-                onPick={(type) => {
-                  if (!picker) return;
-                  addAt(picker.slot, type, {
-                    x: picker.position.x - (picker.slot ? NODE_WIDTH / 2 : 0),
-                    y: picker.position.y,
-                  });
-                  setPicker(null);
-                }}
-              />
-            </PopoverContent>
-          </Popover>
         </div>
-      </div>
+      </CardsContext.Provider>
     </CanvasContext.Provider>
   );
 }

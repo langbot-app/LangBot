@@ -3,7 +3,7 @@ import {
   BaseEdge,
   EdgeLabelRenderer,
   getBezierPath,
-  Position,
+  useInternalNode,
   type EdgeProps,
 } from '@xyflow/react';
 import { X } from 'lucide-react';
@@ -11,8 +11,9 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { Slot } from '../lib/flow';
 import type { DataLink } from '../lib/ports';
+import { gutterRoute, roundedPath } from '../lib/route';
 import AddStepButton from './AddStepButton';
-import { useCanvas } from './CanvasContext';
+import { useCanvas, useCards } from './CanvasContext';
 import { useEditor } from './EditorContext';
 
 function EdgeTools({
@@ -141,7 +142,7 @@ export function DataEdge({
 }: EdgeProps) {
   const { t } = useTranslation();
   const { readOnly } = useEditor();
-  const { removeLink, colorOf, focused, showAll } = useCanvas();
+  const { links, removeLink, colorOf, focused, showAll } = useCanvas();
   const { link, hovered } = data as unknown as {
     link: DataLink;
     hovered: boolean;
@@ -157,14 +158,22 @@ export function DataEdge({
     targetPosition,
     curvature: 0.35,
   });
-  if (targetPosition === Position.Right) {
-    // Same column: arc along the gutter instead of crossing the cards between.
-    const reach =
-      Math.max(sourceX, targetX) +
-      Math.min(110, 34 + Math.abs(targetY - sourceY) * 0.11);
-    path = `M${sourceX},${sourceY} C${reach},${sourceY} ${reach},${targetY} ${targetX},${targetY}`;
-    x = (sourceX + targetX) / 8 + reach * 0.75;
-    y = (sourceY + targetY) / 2;
+  const cards = useCards();
+  const card = useInternalNode(link.target);
+  if (card && sourceX + 40 > targetX) {
+    const lane = links
+      .filter((item) => item.target === link.target)
+      .findIndex((item) => item.id === link.id);
+    const corners = gutterRoute(
+      { x: sourceX, y: sourceY },
+      { x: targetX, y: targetY },
+      card.internals.positionAbsolute.y,
+      Math.max(0, lane) % 5,
+      cards,
+    );
+    path = roundedPath(corners);
+    x = corners[1].x;
+    y = (corners[1].y + corners[2].y) / 2;
   }
   return (
     <>
