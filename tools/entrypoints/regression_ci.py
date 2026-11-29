@@ -454,6 +454,7 @@ def run(args):
             core_db=str(core_db_path),
             mock_records=str(root / 'mock-requests.jsonl'),
         )
+        profile['database_backend'] = 'postgresql' if database_url is not None else 'sqlite'
         if database_url is not None:
             profile['vars']['core_db_url'] = database_url
         if args.suite == 'endurance':
@@ -687,6 +688,7 @@ def run(args):
         result['coverage_errors'] = coverage['evidence_errors']
         result['scenario_groups'] = groups
         result['box_backend'] = args.box_backend
+        result['database_backend'] = profile['database_backend']
         if host:
             result['docker_container_evidence'] = 'not_applicable_host'
         if args.suite == 'api':
