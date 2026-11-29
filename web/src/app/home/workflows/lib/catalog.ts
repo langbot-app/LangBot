@@ -11,6 +11,7 @@ import {
   Globe,
   History,
   MessageCircle,
+  MessageCircleQuestion,
   Mic,
   Reply,
   ScanText,
@@ -36,7 +37,7 @@ export interface StepMeta {
   tone: string;
   /** Static output keys; dynamic keys come from `outputs()`. */
   outputs: string[];
-  branching?: 'categories' | 'cases';
+  branching?: 'categories' | 'cases' | 'options';
   terminal?: boolean;
   defaults: () => Record<string, unknown>;
 }
@@ -259,6 +260,24 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
     outputs: ['sent'],
     defaults: () => ({ text: '' }),
   },
+  ask: {
+    type: 'ask',
+    category: 'action',
+    icon: MessageCircleQuestion,
+    tone: ACTION,
+    outputs: ['answer', 'answered'],
+    branching: 'options',
+    defaults: () => ({
+      text: '',
+      mode: 'choice',
+      options: [
+        { id: 'o1', label: '' },
+        { id: 'o2', label: '' },
+      ],
+      timeout: 10,
+      responders: 'actor',
+    }),
+  },
   send: {
     type: 'send',
     category: 'action',
@@ -315,6 +334,7 @@ export const EDITABLE_TYPES = new Set<WorkflowStepType>([
   'transform',
   'remember',
   'reply',
+  'ask',
   'send',
   'http',
   'handoff',
@@ -345,6 +365,7 @@ export const PICKER_ORDER: WorkflowStepType[] = [
   'history',
   'code',
   'reply',
+  'ask',
   'send',
   'tool',
   'http',
@@ -359,6 +380,21 @@ function rows(value: unknown): Row[] {
     ? value.filter((row): row is Row => !!row && typeof row === 'object')
     : [];
 }
+
+const USER = ['id', 'nickname'];
+const MEMBER = ['user.id', 'user.nickname', 'display_name', 'role'];
+/** What the lookups return, by the end of their action name. */
+const RESULTS: Record<string, string[]> = {
+  event_get_actor: USER,
+  platform_get_user_info: USER,
+  event_get_group: ['id', 'name', 'member_count'],
+  platform_get_group_info: ['id', 'name', 'member_count'],
+  event_get_group_member: MEMBER,
+  platform_get_group_member_info: MEMBER,
+};
+
+const platformResults = (step: WorkflowStep) =>
+  (RESULTS[String(step.config.action)] ?? []).map((key) => `result.${key}`);
 
 /** Output keys a later step can reference. */
 export function stepOutputs(step: WorkflowStep): string[] {
@@ -380,6 +416,17 @@ function ownOutputs(step: WorkflowStep): string[] {
       'ok',
       'text',
     ];
+  }
+  if (step.type === 'ask' && step.config.mode === 'form') {
+    return [
+      ...rows(step.config.fields)
+        .map((row) => String(row.key ?? ''))
+        .filter(Boolean),
+      'answered',
+    ];
+  }
+  if (step.type === 'platform') {
+    return [...meta.outputs, ...platformResults(step)];
   }
   if (step.type === 'extract') {
     return [

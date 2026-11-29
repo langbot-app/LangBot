@@ -4730,6 +4730,7 @@ const zhHant = {
       call: '呼叫處理器',
       tool: '使用工具',
       operation: 'LangBot 操作',
+      ask: '詢問使用者',
     },
     stepDesc: {
       start: '這條流程什麼時候執行',
@@ -4755,6 +4756,7 @@ const zhHant = {
       call: '用既有的 Agent、聊天或工作流，然後繼續',
       tool: '外掛或 MCP 提供的工具',
       operation: '檢視或修改機器人、聊天、知識庫、儲存等',
+      ask: '發按鈕或表單，等使用者回答再繼續',
     },
     picker: {
       search: '搜尋步驟',
@@ -4827,6 +4829,8 @@ const zhHant = {
       message_id: '訊息 ID',
       error: '失敗原因',
       count: '數量',
+      answer: '回答',
+      answered: '是否回答',
     },
     issues: {
       start_missing: '缺少開始步驟',
@@ -4850,6 +4854,7 @@ const zhHant = {
       setting_invalid: '有一項工作流設定的名字不可用',
       setting_duplicate: '有兩項工作流設定同名',
       operation_not_found: '這個操作無法使用',
+      event_action_mismatch: '這條流程的事件沒有這個操作',
     },
     form: {
       model: '模型',
@@ -5002,6 +5007,7 @@ const zhHant = {
       imageHint: '圖片網址或前面步驟的圖片',
       voice: '附帶語音',
       voiceHint: '通常是「文字轉語音」的結果',
+      quote: '引用原訊息',
     },
     send: {
       bot: '用哪個機器人傳',
@@ -5617,6 +5623,46 @@ const zhHant = {
         workspace: '整個工作空間和外掛',
         workflow: '只有這個工作流',
       },
+    },
+    eventActions: {
+      title: '這個事件可用的操作',
+      hint: '直接作用於這次事件，不用填 ID',
+      before: '新步驟會接在起點後面',
+    },
+    resultFields: {
+      id: 'ID',
+      nickname: '暱稱',
+      name: '群名稱',
+      member_count: '人數',
+      user_id: '使用者 ID',
+      user_nickname: '暱稱',
+      display_name: '群暱稱',
+      role: '身分',
+    },
+    ask: {
+      text: '問題',
+      mode: '怎麼回答',
+      modes: {
+        choice: '點按鈕',
+        form: '填表單',
+      },
+      options: '按鈕',
+      optionsHint: '每個按鈕對應一條分支',
+      optionPlaceholder: '按鈕文字',
+      add: '新增按鈕',
+      fields: '要填的內容',
+      fieldsHint: '平台不支援表單時，會逐項詢問',
+      submitted: '已提交',
+      responders: '誰可以回答',
+      who: {
+        actor: '觸發的人',
+        any: '對話裡的任何人',
+      },
+      timeout: '最多等待',
+      timeoutHint: '沒等到回答就走「其他」分支',
+      minutes: '{{count}} 分鐘',
+      hours: '{{count}} 小時',
+      note: '平台沒有按鈕時會發文字，讓使用者回覆。重啟 LangBot 會中斷等待。試執行預設選第一個按鈕。',
     },
   },
   workspaceOperations: {

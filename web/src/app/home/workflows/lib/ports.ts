@@ -119,6 +119,7 @@ function primaryFields(step: WorkflowStep): string[] {
       return ['query'];
     case 'tts':
     case 'reply':
+    case 'ask':
     case 'handoff':
     case 'call':
       return ['text'];

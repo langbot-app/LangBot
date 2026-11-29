@@ -4,13 +4,19 @@ import type { Slot } from '../lib/flow';
 import type { DataLink } from '../lib/ports';
 import type { Route } from '../lib/route';
 
+/** A step that comes with a name and some of its settings. */
+export interface StepPreset {
+  name: string;
+  config: Record<string, unknown>;
+}
+
 export interface CanvasState {
   links: DataLink[];
   /** Step whose variable lines stand out. */
   focused: string | null;
   showAll: boolean;
   /** Slot whose step picker is open. */
-  addAt: (slot: Slot, type: WorkflowStepType) => void;
+  addAt: (slot: Slot, type: WorkflowStepType, preset?: StepPreset) => void;
   removeEdge: (slot: Slot) => void;
   removeLink: (link: DataLink) => void;
   colorOf: (stepId: string) => string;

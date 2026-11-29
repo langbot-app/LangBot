@@ -41,6 +41,12 @@ New step capabilities belong in this catalog, not in a step.
 
 Any step except starts and conditions may set `on_error: continue` and gets an `error` output; `flow.RETRYABLE` steps may set `retry`. Runs of one person in one chat are serialized per workflow (`WorkflowService.execute_workflow`), except nested and test runs.
 
+## Event actions
+
+`platform` steps run event actions through `execute_platform_tool`, bound to the event like an Agent run. `check_event_action` rejects an action its event does not offer or has no target for, and validation reports `event_action_mismatch` when no start of the flow offers it. Replies to other events than messages are `event_reply`, so adapters' `reply_to_event` applies. `ask` is `request_interaction`: it uses `InteractionManager` with processor type `workflow`. In a test run actions return the simulated result in the same shape as a real one.
+
+While `ask` waits, `runtime.pause` gives back the per-user queue and `runtime.idle` ends the processing indicator and calls `platform/event_waiting.release`, which lets an adapter that delivers one event at a time go on. The wait does not count towards the time of the run.
+
 ## Settings and secrets
 
 `graph.settings` holds typed values read as `settings.<key>`. Values of type `secret` are masked in every API response (`public_graph`), kept when a masked graph is saved (`keep_secrets`), dropped from copies and exports, and replaced in run records and errors (`hide`).

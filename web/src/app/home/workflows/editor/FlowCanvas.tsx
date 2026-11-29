@@ -65,7 +65,7 @@ import {
   type DataLink,
 } from '../lib/ports';
 import { fitCondition } from '../lib/types';
-import { CanvasContext, RoutesContext } from './CanvasContext';
+import { CanvasContext, RoutesContext, type StepPreset } from './CanvasContext';
 import { useEditor } from './EditorContext';
 import { DataEdge, SequenceEdge } from './FlowEdges';
 import FlowNode from './FlowNode';
@@ -260,6 +260,7 @@ function Canvas() {
       slot: Slot | undefined,
       type: WorkflowStepType,
       at?: { x: number; y: number },
+      preset?: StepPreset,
     ) => {
       let position = at;
       if (!position && slot) {
@@ -276,7 +277,7 @@ function Canvas() {
       const result = addStep(
         graph,
         type,
-        t(`workflows.steps.${type}`),
+        preset?.name ?? t(`workflows.steps.${type}`),
         position ?? { x: 0, y: 0 },
         slot,
       );
@@ -304,7 +305,11 @@ function Canvas() {
                   agent: newAgent(),
                 },
               })
-            : result.graph,
+            : preset
+              ? updateStep(result.graph, result.id, {
+                  config: { ...STEP_META[type].defaults(), ...preset.config },
+                })
+              : result.graph,
       );
       select(result.id);
     },
@@ -357,7 +362,8 @@ function Canvas() {
       links,
       focused,
       showAll,
-      addAt: (slot: Slot, type: WorkflowStepType) => addAt(slot, type),
+      addAt: (slot: Slot, type: WorkflowStepType, preset?: StepPreset) =>
+        addAt(slot, type, undefined, preset),
       removeEdge: (slot: Slot) =>
         setGraph((current) => disconnect(current, slot)),
       removeLink,
@@ -843,12 +849,24 @@ function Canvas() {
                 <StepPicker
                   available={resources.availableTypes}
                   allowTerminal
-                  onPick={(type) => {
+                  starts={
+                    picker?.slot
+                      ? upstreamStarts(graph, picker.slot.from)
+                      : startsOf(graph)
+                  }
+                  onPick={(type, preset) => {
                     if (!picker) return;
-                    addAt(picker.slot, type, {
-                      x: picker.position.x - (picker.slot ? NODE_WIDTH / 2 : 0),
-                      y: picker.position.y,
-                    });
+                    addAt(
+                      picker.slot,
+                      type,
+                      {
+                        x:
+                          picker.position.x -
+                          (picker.slot ? NODE_WIDTH / 2 : 0),
+                        y: picker.position.y,
+                      },
+                      preset,
+                    );
                     setPicker(null);
                   }}
                 />

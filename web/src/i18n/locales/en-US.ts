@@ -5020,6 +5020,7 @@ const enUS = {
       call: 'Call a processor',
       tool: 'Use a tool',
       operation: 'Use LangBot',
+      ask: 'Ask a question',
     },
     stepDesc: {
       start: 'When this flow runs',
@@ -5045,6 +5046,7 @@ const enUS = {
       call: 'Use an existing Agent, Chat or workflow, then go on',
       tool: 'A tool of a plugin or MCP server',
       operation: 'Look up or change bots, chats, knowledge bases, storage…',
+      ask: 'Buttons or a form, then continue with the answer',
     },
     picker: {
       search: 'Search steps',
@@ -5119,6 +5121,8 @@ const enUS = {
       message_id: 'Message ID',
       error: 'What went wrong',
       count: 'Count',
+      answer: 'Answer',
+      answered: 'Was answered',
     },
     issues: {
       start_missing: 'The workflow has no start',
@@ -5143,6 +5147,8 @@ const enUS = {
       setting_invalid: 'A workflow setting has no valid name',
       setting_duplicate: 'Two workflow settings have the same name',
       operation_not_found: 'This operation is not available',
+      event_action_mismatch:
+        'The event of this flow does not offer this action',
     },
     form: {
       model: 'Model',
@@ -5299,6 +5305,7 @@ const enUS = {
       imageHint: 'An image URL or an image from earlier steps',
       voice: 'Attach voice',
       voiceHint: 'Usually the result of a text-to-speech step',
+      quote: 'Quote the original message',
     },
     send: {
       bot: 'Send with',
@@ -5923,6 +5930,46 @@ const enUS = {
         workspace: 'The whole workspace and its plugins',
         workflow: 'Only this workflow',
       },
+    },
+    eventActions: {
+      title: 'What this event offers',
+      hint: 'They act on this event itself, so no IDs are needed',
+      before: 'New steps go right after the start',
+    },
+    resultFields: {
+      id: 'ID',
+      nickname: 'Nickname',
+      name: 'Group name',
+      member_count: 'Members',
+      user_id: 'User ID',
+      user_nickname: 'Nickname',
+      display_name: 'Name in the group',
+      role: 'Role',
+    },
+    ask: {
+      text: 'Question',
+      mode: 'How to answer',
+      modes: {
+        choice: 'Pick a button',
+        form: 'Fill in a form',
+      },
+      options: 'Buttons',
+      optionsHint: 'Each button leads to its own branch',
+      optionPlaceholder: 'Button text',
+      add: 'Add a button',
+      fields: 'What to fill in',
+      fieldsHint: 'Platforms without forms ask one after another',
+      submitted: 'Submitted',
+      responders: 'Who may answer',
+      who: {
+        actor: 'The person who triggered it',
+        any: 'Anyone in the chat',
+      },
+      timeout: 'Wait for',
+      timeoutHint: 'Without an answer it takes the “Other” branch',
+      minutes: '{{count}} min',
+      hours: '{{count}} h',
+      note: 'Platforms without buttons get a text to answer. Restarting LangBot ends the wait. Test runs take the first button.',
     },
   },
   workspaceOperations: {

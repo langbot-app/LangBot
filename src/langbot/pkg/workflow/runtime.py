@@ -49,6 +49,10 @@ class WorkflowRuntime:
     """Workspace operations the saved definition may use."""
     state: typing.Any = None
     """The memory of this run, behind the state operations."""
+    pause: typing.Callable[[], typing.Any] | None = None
+    """While waiting for a person, let their other messages run."""
+    idle: typing.Callable[[], typing.Any] | None = None
+    """While waiting for a person, the bot is free for other events."""
     handoff: dict | None = None
     test: bool = False
     simulate: bool = False

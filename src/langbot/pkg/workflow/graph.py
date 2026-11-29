@@ -6,6 +6,7 @@ flow; flows and branches may share later steps, but never form a cycle.
 
 import re
 from collections import defaultdict
+from fnmatch import fnmatchcase
 
 import regex
 from jinja2 import TemplateError
@@ -50,7 +51,8 @@ CATALOG = {
     'transform': _step(
         'logic', 'value', 'mode input rows fallback find with separator position digits op by format kind pattern all'
     ),
-    'reply': _step('action', 'sent', 'content'),
+    'reply': _step('action', 'sent', 'content quote'),
+    'ask': _step('action', 'answer answered', 'text mode options fields timeout responders', 'options'),
     'send': _step('action', 'sent', 'bot_uuid target_type target_id content'),
     'http': _step('action', 'status body json error', 'method url headers body timeout on_error'),
     'handoff': _step('action', config='target_type target_uuid text', terminal=True),
@@ -93,6 +95,23 @@ def reachable(graph, sources):
             seen.add(ident)
             queue.extend(following[ident])
     return seen
+
+
+def event_action_patterns(node):
+    """Events whose own API includes the action of a platform step."""
+    from ..agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME
+
+    definition = PLATFORM_TOOLS_BY_NAME.get(node['config'].get('action'))
+    return definition.event_patterns if definition is not None and definition.scope == 'event' else None
+
+
+def start_events(start):
+    config = start['config']
+    kind = config.get('type', 'message')
+    if kind in ('message', 'command'):
+        return ['message.received']
+    events = config.get('events') if kind == 'event' else None
+    return [event for event in events if isinstance(event, str)] if isinstance(events, list) else []
 
 
 def validate(graph, *, models=None, targets=None):
@@ -158,6 +177,7 @@ def validate(graph, *, models=None, targets=None):
             'platform': ('action',),
             'random': ('mode',) if config.get('mode') == 'number' else ('mode', 'items'),
             'reply': () if config.get('text') else ('content',),
+            'ask': ('text', 'fields') if config.get('mode') == 'form' else ('text',),
             'send': ('target_type', 'target_id') if config.get('text') else ('target_type', 'target_id', 'content'),
             'handoff': ('target_type', 'target_uuid'),
             'remember': ('items',),
@@ -204,7 +224,7 @@ def validate(graph, *, models=None, targets=None):
                         not isinstance(key, str)
                         or not key
                         or key in branches[ident]
-                        or (kind == 'classify' and not row.get('label'))
+                        or (kind in ('classify', 'ask') and not row.get('label'))
                     ):
                         issue('empty_category' if kind == 'classify' else 'branch_unknown', ident, group)
                     else:
@@ -215,8 +235,8 @@ def validate(graph, *, models=None, targets=None):
             issue('required_missing', ident, 'agent')
         if kind == 'agent' and config.get('fields'):
             outputs[ident].add('ok')
-        if kind in ('extract', 'remember', 'set', 'agent'):
-            key = 'fields' if kind in ('extract', 'agent') else 'items'
+        if kind in ('extract', 'remember', 'set', 'agent') or (kind == 'ask' and config.get('mode') == 'form'):
+            key = 'fields' if kind in ('extract', 'agent', 'ask') else 'items'
             rows = config.get(key)
             if isinstance(rows, list):
                 for row in rows:
@@ -266,6 +286,11 @@ def validate(graph, *, models=None, targets=None):
             issue('cycle', ident)
         if ident not in runnable:
             issue('unreachable', ident, severity='warning')
+    for ident, node in nodes.items():
+        patterns = event_action_patterns(node) if node['type'] == 'platform' else None
+        events = [event for start in starts if start in ancestors[ident] for event in start_events(nodes[start])]
+        if patterns and not any(fnmatchcase(e, p) or fnmatchcase(p, e) for e in events for p in patterns):
+            issue('event_action_mismatch', ident, 'action')
     trigger_outputs = set(CATALOG['start']['outputs'])
     settings = {item.get('key') for item in graph.get('settings') or [] if isinstance(item, dict)}
     for item in graph.get('settings') or []:

@@ -314,10 +314,13 @@ async def test_test_run_events_are_simulated_and_platform_actions_mocked():
         execution_context=SimpleNamespace(bot_uuid=None, workspace_uuid='w'), platform_session=_mock_session(context)
     )
     ap = SimpleNamespace(platform_mgr=SimpleNamespace(get_bot_by_uuid=AsyncMock(side_effect=AssertionError)))
-    result = (await platform({'action': 'event_kick_member', 'params': {}}, ap, runtime))['result']
-    assert result['mock'] is True and result['parameters'] == {'group_id': 'g1', 'user_id': 'u9'}
-    result = (await platform({'action': 'edit_message', 'params': {'chat_id': '1'}}, ap, runtime))['result']
-    assert result['mock'] is True and result['api'] == 'edit_message'
+    result = await platform({'action': 'event_kick_member', 'params': {}}, ap, runtime)
+    assert result == {'result': None, 'simulated': True, 'parameters': {'group_id': 'g1', 'user_id': 'u9'}}
+    # Reads look the same as on a real platform.
+    actor = (await platform({'action': 'event_get_actor', 'params': {}}, ap, runtime))['result']
+    assert actor['id'] == 'u9' and actor['nickname'] == 'Neo'
+    result = await platform({'action': 'edit_message', 'params': {'chat_id': '1'}}, ap, runtime)
+    assert result['simulated'] is True and result['result'] is None
     with pytest.raises(ValueError, match='Test received messages'):
         _test_event({'type': 'message.received'}, '', 's')
 

@@ -1245,6 +1245,7 @@ export type WorkflowStepType =
   | 'call'
   | 'tool'
   | 'operation'
+  | 'ask'
   | 'llm'
   | 'classify'
   | 'extract'

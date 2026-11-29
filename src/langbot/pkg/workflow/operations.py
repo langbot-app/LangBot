@@ -281,6 +281,40 @@ def platform_session(*, bot_uuid=None, context=None, run_id=''):
     }
 
 
+def check_event_action(definition, context):
+    """Event actions act on what the event is about, so it must be such an event."""
+    from fnmatch import fnmatchcase
+
+    event_type = context.get('event_type')
+    if not event_type:
+        raise ValueError('This action needs the event that started the workflow')
+    if not any(fnmatchcase(event_type, pattern) for pattern in definition.event_patterns):
+        raise ValueError(f'{event_type} does not offer this action')
+    target = (context.get('delivery') or {}).get('reply_target') or {}
+    subject = context.get('subject') or {}
+    actor = (context.get('actor') or {}).get('actor_id')
+    group = target.get('group_id') or (subject.get('subject_id') if subject.get('subject_type') == 'group' else None)
+    chat = target.get('target_type') and target.get('target_id')
+    available = {
+        'reply_target': chat,
+        'current_message': chat and target.get('message_id'),
+        'actor': actor,
+        'group': group,
+        'group_actor': group and actor,
+        'request': (context.get('data') or {}).get('request_id'),
+    }
+    if definition.binding and not available.get(definition.binding):
+        missing = {
+            'reply_target': 'a conversation',
+            'current_message': 'a message',
+            'actor': 'a user',
+            'group': 'a group',
+            'group_actor': 'a group member',
+            'request': 'a request',
+        }
+        raise ValueError(f'This event has no {missing[definition.binding].split(" ", 1)[1]} to act on')
+
+
 async def platform(config, ap, runtime, call):
     from ..agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME, execute_platform_tool
 
@@ -297,16 +331,21 @@ async def platform(config, ap, runtime, call):
             raise ValueError('Use the reply or send step to send messages')
         if definition.scope == 'platform' and config.get('bot_uuid') and not mock:
             session = {**session, 'authorization': {**session['authorization'], 'bot_id': config['bot_uuid']}}
-        if definition.scope == 'event' and not context.get('event_type'):
-            raise ValueError('This action needs the event that started the workflow')
+        if definition.scope == 'event':
+            check_event_action(definition, context)
         result = await execute_platform_tool(
             ap, runtime.execution_context, session, action, _tool_params(definition, raw)
         )
+        if mock:
+            if result.get('error'):
+                raise ValueError(str(result['error']))
+            # Same shape as on a real platform, so later steps can be tested.
+            return {'result': result.get('result'), 'simulated': True, 'parameters': result.get('parameters')}
         return {'result': result}
     if action not in PLATFORM_APIS:
         raise ValueError(f'{action} cannot be called from a workflow')
     if mock:
-        return {'result': {'ok': True, 'mock': True, 'api': action, 'parameters': raw, 'result': None}}
+        return {'result': None, 'simulated': True, 'parameters': raw}
     bot_uuid = config.get('bot_uuid') or session['authorization'].get('bot_id')
     if not bot_uuid:
         raise ValueError('Choose the bot that performs this action')

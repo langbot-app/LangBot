@@ -10,10 +10,9 @@ import {
   API_GROUPS,
   API_PARAMS,
   PARAM_DEFAULTS,
-  STANDARD_EVENTS,
   type ApiParam,
 } from '../lib/platform';
-import { triggerOf, upstreamStarts } from '../lib/flow';
+import { upstreamStarts } from '../lib/flow';
 import { useEditor } from './EditorContext';
 import {
   BotSelect,
@@ -24,6 +23,7 @@ import {
 } from './fields';
 import { PairRow, str, type FormProps } from './forms';
 import TemplateField from './TemplateField';
+import { useEventActions } from './useEventActions';
 
 /** Messages go out through the reply/send steps so the bot's output policy applies. */
 const STEP_ONLY = new Set([
@@ -90,36 +90,6 @@ function defaults(fields: ParamField[], scope: 'event' | 'platform') {
   );
 }
 
-/** Event patterns this workflow can start from, for event-bound actions. */
-function triggerEvents(
-  triggers: { type: string; events?: unknown }[],
-): string[] {
-  return triggers.flatMap((trigger) => {
-    if (trigger.type === 'message' || trigger.type === 'command')
-      return ['message.received'];
-    if (trigger.type === 'event') return (trigger.events as string[]) ?? [];
-    return [];
-  });
-}
-
-/** Whether any event the workflow starts from fits one of the tool's patterns. */
-function matches(patterns: string[], toolPatterns: string[]) {
-  const glob = (pattern: string, event: string) =>
-    new RegExp(
-      `^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`,
-    ).test(event);
-  const concrete = patterns.flatMap((pattern) =>
-    pattern.includes('*')
-      ? ['message.received', ...STANDARD_EVENTS].filter((event) =>
-          glob(pattern, event),
-        )
-      : [pattern],
-  );
-  return concrete.some((event) =>
-    toolPatterns.some((toolPattern) => glob(toolPattern, event)),
-  );
-}
-
 export function PlatformForm({ step, config, set }: FormProps) {
   const { t } = useTranslation();
   const { resources, graph } = useEditor();
@@ -131,11 +101,13 @@ export function PlatformForm({ step, config, set }: FormProps) {
   );
   const tool = tools.find((item) => item.name === action);
   // Only the flows this step belongs to matter.
-  const events = triggerEvents(upstreamStarts(graph, step.id).map(triggerOf));
+  const offered = useEventActions()(upstreamStarts(graph, step.id)).map(
+    (item) => item.tool.name,
+  );
   const eventTools = tools.filter(
     (item) =>
       item.scope === 'event' &&
-      (matches(events, item.event_patterns) || item.name === action),
+      (offered.includes(item.name) || item.name === action),
   );
   const botAdapters = config.bot_uuid
     ? resources.bots

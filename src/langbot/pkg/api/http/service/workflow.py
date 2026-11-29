@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import uuid
@@ -450,8 +451,28 @@ class WorkflowService:
         lock = self._queues.get(key)
         if lock is None:
             lock = self._queues[key] = asyncio.Lock()
-        async with lock:
+
+        held = True
+
+        @contextlib.asynccontextmanager
+        async def pause():
+            nonlocal held
+            held = False
+            lock.release()
+            try:
+                yield
+            finally:
+                await lock.acquire()
+                held = True
+
+        await lock.acquire()
+        try:
+            if runtime is not None:
+                runtime.pause = pause
             return await self._execute(execution_context, workflow_uuid, **kwargs)
+        finally:
+            if held:
+                lock.release()
 
     async def _execute(
         self,
@@ -483,6 +504,17 @@ class WorkflowService:
         runtime.run_id = execution_uuid
         runtime.operations = access.workspace_operations(graph)
         bind(self.ap, runtime)
+        if runtime.platform_session is not None:
+            # A called workflow shares the event, not the identity of its caller.
+            runtime.platform_session = {
+                **runtime.platform_session,
+                'authorization': {
+                    **runtime.platform_session['authorization'],
+                    'processor_id': workflow_uuid,
+                    'workspace_id': workspace,
+                    'conversation_id': session_id,
+                },
+            }
         message = {
             key: getattr(message_context, key)
             for key in ('sender_id', 'sender_name', 'group_id', 'platform', 'is_group')
