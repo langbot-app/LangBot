@@ -202,9 +202,7 @@ class SchedulerRepository:
         return task
 
     async def pause_task(self, workspace_uuid: str, task_uuid: str) -> ScheduledTask | None:
-        return await self.update_task(
-            workspace_uuid, task_uuid, manual_paused=True, status='paused', next_run_at=None
-        )
+        return await self.update_task(workspace_uuid, task_uuid, manual_paused=True, status='paused', next_run_at=None)
 
     async def resume_task(
         self, workspace_uuid: str, task_uuid: str, *, next_run_at: datetime.datetime | None = None

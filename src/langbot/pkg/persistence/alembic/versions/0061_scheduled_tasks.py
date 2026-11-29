@@ -23,6 +23,8 @@ TENANT_TABLES = (
 def _create_tables() -> None:
     inspector = sa.inspect(op.get_bind())
     existing = set(inspector.get_table_names())
+    if 'workspaces' not in existing:
+        return
     if 'scheduled_tasks' not in existing:
         op.create_table(
             'scheduled_tasks',
@@ -178,7 +180,10 @@ def _set_rls(enabled: bool) -> None:
     conn = op.get_bind()
     if conn.dialect.name != 'postgresql':
         return
+    existing = set(sa.inspect(conn).get_table_names())
     for table in TENANT_TABLES:
+        if table not in existing:
+            continue
         quoted = conn.dialect.identifier_preparer.quote(table)
         policy = conn.dialect.identifier_preparer.quote('langbot_workspace_isolation')
         if enabled:
