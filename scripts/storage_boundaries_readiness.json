@@ -283,14 +283,15 @@
       "id": "S17",
       "count": 1,
       "coverage_tier": "sufficient",
-      "mutation_status": "not_run",
-      "refactor_admitted": false,
+      "mutation_status": "verified",
+      "refactor_admitted": true,
       "tests": [
         "tests/integration/persistence/test_migrations.py",
         "tests/integration/persistence/test_migrations_postgres.py",
-        "tests/integration/persistence/test_release_migration_postgres.py"
+        "tests/integration/persistence/test_release_migration_postgres.py",
+        "tests/unit_tests/persistence/test_database_decorator.py"
       ],
-      "notes": "S17 (L8 core.app TYPE_ONLY): pure type annotation import; file 24/25L (96.0%) exercised across full SQLite and PG migration suites."
+      "notes": "S17 (L8 core.app TYPE_ONLY): pure type annotation import; file 24/25L (96.0%) exercised across full SQLite and PG migration suites. R2-5D-1 mutation certification: declaration-only module yields 0 AST candidates; 4 statement-level decorator mutants all killed by test_database_decorator.py; 27 passed/21 skipped in 3 independent original runs."
     }
   },
   "src/langbot/pkg/persistence/legacy_migration.py": {
@@ -312,15 +313,16 @@
       "id": "S19",
       "count": 1,
       "coverage_tier": "sufficient",
-      "mutation_status": "not_run",
-      "refactor_admitted": false,
+      "mutation_status": "verified",
+      "refactor_admitted": true,
       "tests": [
         "tests/unit_tests/persistence/test_media_reference_text.py",
         "tests/unit_tests/persistence/test_resource_urls.py",
         "tests/integration/persistence/test_media_reference_postgres.py",
-        "tests/unit_tests/agent/test_run_ledger_store.py"
+        "tests/unit_tests/agent/test_run_ledger_store.py",
+        "tests/unit_tests/persistence/test_resource_url_boundary_gaps.py"
       ],
-      "notes": "S19 (L47 MediaReferenceText.process_bind_param): 11/11L (100%), 4/4B (100%), file 98.0%L/100%B with SQLite and PG behavioral assertions."
+      "notes": "S19 (L47 MediaReferenceText.process_bind_param): 11/11L (100%), 4/4B (100%), file 98.0%L/100%B with SQLite and PG behavioral assertions. R2-5D-1: 12 mutants -> 8 killed, 2 cache_ok flag mutants NO_NEW_TEST_JUSTIFIED, 2 MediaReferenceJSON guard mutants closed by test_resource_url_boundary_gaps.py; 136 passed/46 skipped in 3 independent original runs."
     }
   },
   "src/langbot/pkg/persistence/mgr.py": {
@@ -403,14 +405,15 @@
       "id": "S25",
       "count": 1,
       "coverage_tier": "sufficient",
-      "mutation_status": "not_run",
+      "mutation_status": "pending_gaps",
       "refactor_admitted": false,
       "tests": [
         "tests/unit_tests/persistence/test_resource_urls.py",
         "tests/integration/persistence/test_monitoring_postgres.py",
-        "tests/e2e/test_local_runner_fake_provider.py"
+        "tests/e2e/test_local_runner_fake_provider.py",
+        "tests/unit_tests/persistence/test_resource_url_boundary_gaps.py"
       ],
-      "notes": "S25 (L264 refresh_images): 91.0%L/80.5%B covering concurrency, deduplication, cancel lock release, TTL, rollback, and PG/E2E."
+      "notes": "S25 (L264 refresh_images): 91.0%L/80.5%B covering concurrency, deduplication, cancel lock release, TTL, rollback, and PG/E2E. R2-5D-1: 143 mutants -> 118 killed, 2 closed by test_resource_url_boundary_gaps.py (uninstall literal reads, canonical-chain termination), 13 NO_NEW_TEST_JUSTIFIED, 10 UNRESOLVED (PG-only branch/race mutants and concurrency timeouts; PostgreSQL unavailable on the 186 runtime). Admission withheld until the PG/concurrency gaps are executed."
     }
   }
 }
