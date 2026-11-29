@@ -15,7 +15,7 @@
   },
   {
     "id": "langbot-team/LangRAG",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LangRAG",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG"
