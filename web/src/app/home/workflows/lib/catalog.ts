@@ -41,15 +41,15 @@ export interface StepMeta {
   defaults: () => Record<string, unknown>;
 }
 
-const AI = 'bg-blue-50 text-blue-600 dark:bg-blue-950/40 dark:text-blue-300';
+const AI = 'bg-blue-50 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300';
 const LOGIC =
-  'bg-violet-50 text-violet-600 dark:bg-violet-950/40 dark:text-violet-300';
-const DATA = 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300';
+  'bg-violet-50 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300';
+const DATA = 'bg-zinc-100 text-zinc-600 dark:bg-zinc-400/15 dark:text-zinc-200';
 const ACTION =
-  'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-300';
-const NET = 'bg-sky-50 text-sky-600 dark:bg-sky-950/40 dark:text-sky-300';
+  'bg-emerald-50 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300';
+const NET = 'bg-sky-50 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300';
 const HANDOFF =
-  'bg-amber-50 text-amber-600 dark:bg-amber-950/40 dark:text-amber-300';
+  'bg-amber-50 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300';
 
 export const STEP_META: Record<WorkflowStepType, StepMeta> = {
   start: {

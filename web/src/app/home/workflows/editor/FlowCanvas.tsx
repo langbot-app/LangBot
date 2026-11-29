@@ -566,7 +566,7 @@ function Canvas() {
           <StartBar onFocus={focusStep} />
           <div
             ref={wrapper}
-            className="relative min-h-0 flex-1"
+            className="relative min-h-0 flex-1 bg-[var(--workflow-canvas)]"
             data-testid="workflow-canvas"
             onKeyDown={(event) => {
               const target = event.target as HTMLElement;
@@ -701,7 +701,7 @@ function Canvas() {
                 variant={BackgroundVariant.Dots}
                 gap={18}
                 size={1.4}
-                color="var(--border)"
+                color="var(--workflow-dot)"
               />
               {graph.nodes.length > 8 && !compact && (
                 <MiniMap
@@ -821,7 +821,7 @@ function Canvas() {
                 {t('workflows.canvas.legendFlow')}
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-5 border-t-2 border-blue-600" />
+                <span className="w-5 border-t-2 border-[color:var(--workflow-line-1)]" />
                 {t('workflows.canvas.legendData')}
               </span>
             </div>

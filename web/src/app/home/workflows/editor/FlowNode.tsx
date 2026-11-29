@@ -122,8 +122,9 @@ function FlowNodeView({ id }: NodeProps) {
           ...(isStart ? { borderColor: color, borderTopWidth: 3 } : {}),
         }}
         className={cn(
-          'group/node relative gap-0 rounded-xl py-0 text-left shadow-sm transition-shadow hover:shadow-md',
-          selected === id && 'border-primary ring-2 ring-primary/25',
+          'group/node relative gap-0 rounded-xl border-[color:var(--workflow-node-border)] bg-[var(--workflow-node)] py-0 text-left shadow-sm transition-shadow hover:shadow-md dark:shadow-md dark:shadow-black/40',
+          selected === id &&
+            'border-primary ring-2 ring-primary/25 dark:ring-primary/50',
           highlighted && 'ring-1 ring-violet-400/50',
           errors.length > 0 && 'border-destructive/60',
           run?.status === 'completed' && 'border-emerald-400',
@@ -194,7 +195,7 @@ function FlowNodeView({ id }: NodeProps) {
           )}
         </div>
         {(fields.length > 0 || outputs.keys.length > 0) && (
-          <div className="border-t py-1 text-xs">
+          <div className="border-t border-[color:var(--workflow-node-border)] py-1 text-xs">
             {fields.map((field) => {
               const value = readField(step.config, field);
               const nets = incoming(field);
@@ -304,7 +305,7 @@ function FlowNodeView({ id }: NodeProps) {
           </div>
         )}
         {branches ? (
-          <div className="flex items-center justify-around gap-1 border-t px-2 pt-1.5 pb-2.5">
+          <div className="flex items-center justify-around gap-1 border-t border-[color:var(--workflow-node-border)] px-2 pt-1.5 pb-2.5">
             {branches.map((branch) => {
               const free = !childAt(graph, { from: id, branch: branch.id });
               return (
@@ -318,7 +319,7 @@ function FlowNodeView({ id }: NodeProps) {
                       'block max-w-full truncate rounded-full font-normal',
                       branch.isElse
                         ? 'bg-muted text-muted-foreground'
-                        : 'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300',
+                        : 'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-200',
                       run?.branch === branch.id && 'border-emerald-400',
                     )}
                   >

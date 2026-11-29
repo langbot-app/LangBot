@@ -66,6 +66,11 @@ def sweep_app(monkeypatch):
 
     # Pipeline service
     ap.workflow_service.get_workflows = AsyncMock(return_value=[])
+    ap.workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1'})
+    ap.workflow_service.get_node_types = AsyncMock(return_value=[])
+    ap.workflow_service.get_operations = Mock(return_value=[])
+    ap.workflow_service.get_executions = AsyncMock(return_value={'executions': [], 'total': 0})
+    ap.workflow_service.get_execution = AsyncMock(return_value={'uuid': 'run-1', 'steps': []})
     ap.workflow_service.workflow_response = AsyncMock(return_value={'workflow': {'uuid': 'wf-1'}, 'issues': []})
     ap.pipeline_service.get_pipelines = AsyncMock(return_value=[])
     ap.pipeline_service.get_pipeline = AsyncMock(
@@ -274,6 +279,8 @@ MIN_READ_PARAMS = {
     'task.get': {'task_id': 1},
     'tool.get': {'tool_name': 'test_tool'},
     'workflow.get': {'workflow_uuid': 'wf-1'},
+    'workflow.execution.list': {'workflow_uuid': 'wf-1'},
+    'workflow.execution.get': {'workflow_uuid': 'wf-1', 'execution_uuid': 'run-1'},
 }
 
 
@@ -288,7 +295,7 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
         and not spec.side_effect
         and (spec.principals is None or PrincipalType.PROCESSOR in spec.principals)
     ]
-    assert len(read_op_ids) == 91
+    assert len(read_op_ids) == 94
 
     proc_ctx = await build_processor_request_context(
         sweep_app,

@@ -115,7 +115,7 @@ export function SequenceEdge({
             ? 'var(--color-emerald-400)'
             : selected
               ? 'var(--primary)'
-              : 'color-mix(in oklab, var(--muted-foreground) 60%, transparent)',
+              : 'color-mix(in oklab, var(--muted-foreground) 75%, transparent)',
         }}
       />
       {!readOnly && (
@@ -187,7 +187,7 @@ export function DataEdge({
       <path
         d={path}
         fill="none"
-        stroke="var(--background)"
+        stroke="var(--workflow-canvas)"
         strokeWidth={strong ? 4.5 : 0}
         pointerEvents="none"
       />
@@ -198,7 +198,7 @@ export function DataEdge({
         style={{
           stroke: color,
           strokeWidth: traced === net ? 2.5 : strong ? 2 : 1.5,
-          opacity: strong ? 1 : traced ? 0.1 : 0.3,
+          opacity: strong ? 1 : traced ? 0.1 : 'var(--workflow-line-idle)',
           transition: 'opacity 120ms',
         }}
       />
@@ -209,7 +209,9 @@ export function DataEdge({
           cy={joint.y}
           r={3.5}
           fill={color}
-          opacity={strong ? 1 : traced ? 0.1 : 0.3}
+          style={{
+            opacity: strong ? 1 : traced ? 0.1 : 'var(--workflow-line-idle)',
+          }}
           pointerEvents="none"
         />
       ))}
