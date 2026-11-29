@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from tools.entrypoints.regression_ci import suite_profile
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
-from tools.regression.regression_plugin_lifecycle import failed_generation_safe, wait_task, workers_stopped
+from tools.regression.regression_plugin_lifecycle import CASE_NAMES, failed_generation_safe, wait_task, workers_stopped
 from tools.entrypoints.regression_suite import validate
 
 
@@ -79,7 +79,8 @@ class PluginLifecycleTests(unittest.TestCase):
     def test_job_is_opt_in_and_does_not_expand_daily(self):
         profile, _ = suite_profile('plugin-lifecycle', 'run')
         validate(profile)
-        self.assertEqual(len(profile['cases']), 3)
+        self.assertEqual(len(profile['cases']), len(CASE_NAMES))
+        self.assertIn('plugin_upgrade_recovery', {case['name'] for case in profile['cases']})
         self.assertEqual(profile['resources'], [])
         self.assertNotIn('plugin-lifecycle', DEFAULT_GROUPS)
         for name in ('smoke', 'daily'):

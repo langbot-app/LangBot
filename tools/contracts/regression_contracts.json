@@ -288,12 +288,12 @@
     {"id": "delivery.callback_retry",
      "area": "delivery", "kind": "blackbox", "priority": "P1",
      "description": "Failed delivery callbacks retry according to policy without duplicate effects",
-     "bindings": []
+     "bindings": [{"profile": "scenarios", "case": "callback_retry_identity", "checks": ["callback_retry", "callback_followup", "callback_ledger", "callback_cleanup"]}]
     },
     {"id": "retrieval.update_delete",
      "area": "retrieval", "kind": "blackbox", "priority": "P1",
      "description": "Updated/deleted documents change retrieval results without stale leakage",
-     "bindings": []
+     "bindings": [{"profile": "scenarios", "case": "retrieval_delete_visibility", "checks": ["retrieval_initial", "retrieval_deleted", "retrieval_control", "document_cleanup"]}]
     },
     {"id": "plugins.command_dispatch",
      "area": "plugins", "kind": "blackbox", "priority": "P1",
@@ -309,7 +309,7 @@
     {"id": "plugins.upgrade_recovery",
      "area": "plugins", "kind": "blackbox", "priority": "P1",
      "description": "Plugin upgrade failure preserves a usable installation",
-     "bindings": []
+     "bindings": [{"profile": "plugin-lifecycle", "case": "plugin_upgrade_recovery", "checks": ["broken_upgrade_task", "broken_upgrade_error", "after_failed_upgrade_identity", "after_failed_upgrade_unique", "after_failed_upgrade_state", "after_failed_upgrade_old_workers_stopped", "plugin_cleanup"]}]
     },
     {"id": "plugins.upgrade_persistence",
      "area": "plugins", "kind": "blackbox", "priority": "P1",

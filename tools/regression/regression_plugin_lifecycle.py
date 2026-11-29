@@ -15,7 +15,7 @@ from tools.regression.evidence import checked
 from tools.regression.regression_local_cases import api, auth_headers, endpoint, require
 from tools.regression.resource_cleanup import cleanup, journal
 
-CASE_NAMES = ('plugin_upgrade', 'plugin_rejected_package', 'plugin_failed_activation')
+CASE_NAMES = ('plugin_upgrade', 'plugin_rejected_package', 'plugin_failed_activation', 'plugin_upgrade_recovery')
 FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures' / 'plugin_lifecycle'
 AUTHOR = 'regression-qa'
 
@@ -271,6 +271,9 @@ def run_case(suite, case, row):
             installed('0.0.1', 'after_reinstall')
             upload(suite, row, b'not a plugin zip', 'invalid_archive', expected='failed')
             installed('0.0.1', 'after_invalid_archive')
+        elif case['scenario'] == 'plugin_upgrade_recovery':
+            upload(suite, row, b'not a plugin zip', 'broken_upgrade', expected='failed')
+            installed('0.0.1', 'after_failed_upgrade')
         elif case['scenario'] == 'plugin_failed_activation':
             upload(suite, row, package(name, '0.0.2', broken=True), 'broken_v2', expected='failed')
             failed_generation_safe(suite, row, path, lambda: installed('0.0.1', 'automatic_restore_v1'))

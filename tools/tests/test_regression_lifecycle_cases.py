@@ -103,7 +103,12 @@ class LifecycleTest(unittest.TestCase):
                 self.assertEqual([item['finals'] for item in result['deliveries']], [1, 1])
                 self.assertEqual(
                     row['assertions'],
-                    {'callback_retry': 'passed', 'callback_followup': 'passed', 'callback_cleanup': 'passed'},
+                    {
+                        'callback_retry': 'passed',
+                        'callback_followup': 'passed',
+                        'callback_ledger': 'passed',
+                        'callback_cleanup': 'passed',
+                    },
                 )
             else:
                 with self.assertRaisesRegex(ValueError, 'signature|Retry changed'):
