@@ -3,9 +3,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+import langbot.pkg.pipeline.pipelinemgr  # noqa: F401
 from langbot.pkg.message_policy import schema
 from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
 from langbot.pkg.pipeline.cntfilter import entities as filter_entities
+from langbot.pkg.pipeline import plugin_diagnostics
+from langbot_plugin.api.entities.builtin.provider import message as provider_message
 from tests.factories import group_text_query, text_query
 
 
@@ -114,15 +117,125 @@ async def test_filter_outbound_blocks_and_records_policy_action():
         ),
     )
     runtime_instance.filter_chain = [blocked]
-    runtime_instance.record_output = AsyncMock()
 
-    verdict = await runtime_instance.filter_outbound(text_query('reply'), 'reply')
+    query = text_query('reply')
+    verdict = await runtime_instance.filter_outbound(query, 'reply')
 
     assert verdict.allowed is False
     assert verdict.user_notice == 'hidden'
-    runtime_instance.record_output.assert_awaited_once_with(
-        runtime_instance.record_output.await_args.args[0], [{'kind': 'outbound_block'}]
+
+
+@pytest.mark.asyncio
+async def test_record_output_observes_actions_and_records_ingress_event(monkeypatch):
+    monitoring = SimpleNamespace(record_policy_event=AsyncMock())
+    app = SimpleNamespace(logger=Mock(), monitoring_service=monitoring)
+    runtime_instance = MessagePolicyRuntime(app, schema.neutral_policy(), bot_uuid='bot-1', route_id='route-1')
+    query = text_query('reply')
+    object.__setattr__(query, '_policy_ingress_id', 'ingress-1')
+    object.__setattr__(query, '_policy_route', {'id': 'route-1', 'policy': {'safety': {'content-filter': {}}}})
+    observed = Mock()
+    monkeypatch.setattr('langbot.pkg.telemetry.message_policy.observe', observed)
+
+    await runtime_instance.record_output(query, [{'kind': 'delay', 'ms': 10}, {'kind': 'outbound_block'}])
+
+    assert observed.call_count == 3
+    monitoring.record_policy_event.assert_awaited_once_with(
+        query._execution_context,
+        'ingress-1',
+        {'type': 'output', 'actions': [{'kind': 'delay', 'ms': 10}, {'kind': 'outbound_block'}]},
     )
+
+
+@pytest.mark.asyncio
+async def test_record_output_logs_monitoring_failures(monkeypatch):
+    monitoring = SimpleNamespace(record_policy_event=AsyncMock(side_effect=RuntimeError('store down')))
+    app = SimpleNamespace(logger=Mock(), monitoring_service=monitoring)
+    runtime_instance = MessagePolicyRuntime(app, schema.neutral_policy())
+    query = text_query('reply')
+    object.__setattr__(query, '_policy_ingress_id', 'ingress-1')
+    monkeypatch.setattr('langbot.pkg.telemetry.message_policy.observe', Mock())
+
+    await runtime_instance.record_output(query, [{'kind': 'delay', 'ms': 10}])
+
+    app.logger.warning.assert_called_once()
+
+
+def _reply_query(*, streaming=False, final=False):
+    query = text_query('answer')
+    query.resp_message_chain = [query.message_chain]
+    query.resp_messages = (
+        [provider_message.MessageChunk(role='assistant', content='answer', all_content='answer', is_final=final)]
+        if streaming
+        else []
+    )
+    query.adapter.is_stream_output_supported = AsyncMock(return_value=streaming)
+    query.adapter.reply_message = AsyncMock()
+    query.adapter.reply_message_chunk = AsyncMock()
+    return query
+
+
+@pytest.mark.asyncio
+async def test_send_reply_non_streaming_failure_is_re_raised(monkeypatch):
+    runtime_instance = runtime()
+    runtime_instance.wait_force_delay = AsyncMock(return_value=0)
+    runtime_instance.finish_output = AsyncMock()
+    query = _reply_query()
+    query.adapter.reply_message.side_effect = RuntimeError('send failed')
+    monkeypatch.setattr(plugin_diagnostics, 'notify_response_delivery_failure', AsyncMock())
+    monkeypatch.setattr(plugin_diagnostics, 'clear_response_source', Mock())
+
+    with pytest.raises(RuntimeError, match='send failed'):
+        await runtime_instance.send_reply(query)
+
+
+@pytest.mark.asyncio
+async def test_send_reply_streaming_non_final_failure_continues(monkeypatch):
+    runtime_instance = runtime()
+    runtime_instance.wait_force_delay = AsyncMock(return_value=0)
+    runtime_instance.finish_output = AsyncMock()
+    query = _reply_query(streaming=True, final=False)
+    query.adapter.reply_message_chunk.side_effect = RuntimeError('chunk failed')
+    monkeypatch.setattr(plugin_diagnostics, 'notify_response_delivery_failure', AsyncMock())
+    monkeypatch.setattr(plugin_diagnostics, 'clear_response_source', Mock())
+
+    await runtime_instance.send_reply(query)
+
+    query.adapter.reply_message.assert_not_awaited()
+    runtime_instance.ap.logger.warning.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fallback_fails', [False, True])
+async def test_send_reply_final_stream_chunk_falls_back_to_non_streaming(monkeypatch, fallback_fails):
+    runtime_instance = runtime()
+    runtime_instance.wait_force_delay = AsyncMock(return_value=0)
+    runtime_instance.finish_output = AsyncMock()
+    query = _reply_query(streaming=True, final=True)
+    query.adapter.reply_message_chunk.side_effect = RuntimeError('chunk failed')
+    if fallback_fails:
+        query.adapter.reply_message.side_effect = RuntimeError('fallback failed')
+    monkeypatch.setattr(plugin_diagnostics, 'notify_response_delivery_failure', AsyncMock())
+    monkeypatch.setattr(plugin_diagnostics, 'clear_response_source', Mock())
+
+    await runtime_instance.send_reply(query)
+
+    query.adapter.reply_message.assert_awaited_once()
+    if fallback_fails:
+        assert runtime_instance.ap.logger.warning.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_initialize_long_text_rejects_unknown_strategy_and_falls_back_without_font():
+    runtime_instance = runtime()
+    runtime_instance.policy['output']['long-text-processing']['strategy'] = 'unknown'
+    with pytest.raises(ValueError, match='Long message processing strategy not found'):
+        await runtime_instance._initialize_long_text()
+
+    runtime_instance.policy['output']['long-text-processing'].update(
+        {'strategy': 'image', 'font-path': '/missing/font'}
+    )
+    await runtime_instance._initialize_long_text()
+    assert runtime_instance.policy['output']['long-text-processing']['strategy'] == 'forward'
 
 
 @pytest.mark.asyncio
