@@ -3,6 +3,7 @@
 import copy
 import sys
 from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
@@ -201,6 +202,17 @@ async def test_unsupported_atomic_boundary_not_advertised_ready(env, monkeypatch
     monkeypatch.setattr(env.pm, 'execute_async', AsyncMock(return_value=NS(all=lambda: [])))
     _, blocked = await env.svc._interaction_state(context(), 'one')
     assert blocked
+
+
+@pytest.mark.asyncio
+async def test_lock_rejects_unsupported_dialect_before_for_update(env, monkeypatch):
+    monkeypatch.setattr(env.pm, 'get_db_engine', lambda: NS(dialect=NS(name='mysql')))
+    session = AsyncMock()
+
+    with pytest.raises(env.m.MigrationError, match='runtime.pending_interaction'):
+        await env.svc._lock(context(), 'one', session)
+
+    session.execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio
