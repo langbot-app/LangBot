@@ -1797,7 +1797,7 @@ class TestAgentRunProxyActions:
         assert response.message == 'Failed to execute tool read: Path escapes the workspace boundary.'
         assert capsys.readouterr().err == ''
 
-        parsed = parse_service_logs(stream.getvalue().splitlines(), 'core')
+        parsed = list(parse_service_logs(stream.getvalue().splitlines(), 'core'))
         assert len(parsed) == 1
         assert parsed[0].level == 'WARNING'
         assert parsed[0].msg == 'Tool read rejected: Path escapes the workspace boundary.'
