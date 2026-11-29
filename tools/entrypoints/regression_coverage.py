@@ -15,6 +15,97 @@ CATALOG = Path(__file__).resolve().parents[1] / 'contracts' / 'regression_contra
 STATES = ('passed', 'failed', 'incomplete', 'skipped', 'not_run', 'missing_test')
 PRIORITIES = ('P0', 'P1', 'P2')
 DATABASE_BACKENDS = ('sqlite', 'postgresql')
+LIVE_MODES = ('real_adapter', 'real_embedding')
+_LOOPBACK_HOSTS = frozenset({'127.0.0.1', 'localhost', '::1', '0.0.0.0'})
+_FORBIDDEN_LIVE_ADAPTERS = frozenset({'http_bot', 'mock', 'mock_bot', 'fake'})
+_FORBIDDEN_LIVE_SECRET_FIELDS = frozenset({'api_key', 'api_keys', 'access_token', 'llm_api_key', 'secret', 'token'})
+
+
+def _is_valid_live_https_url(value):
+    if not isinstance(value, str) or not value.strip():
+        return False
+    parsed = urlsplit(value.strip())
+    return (
+        parsed.scheme == 'https'
+        and bool(parsed.hostname)
+        and parsed.hostname.lower() not in _LOOPBACK_HOSTS
+        and not parsed.username
+        and not parsed.password
+    )
+
+
+def _is_valid_live_model(value):
+    if not isinstance(value, str) or not value.strip():
+        return False
+    lowered = value.strip().lower()
+    return not (lowered.startswith('mock') or 'mock-' in lowered or lowered in {'fake', 'stub', 'dummy'})
+
+
+def _validate_live_profile(directory, profile):
+    live = profile.get('live')
+    if not isinstance(live, dict):
+        return set(), [f'{directory}: live profile missing live provenance metadata']
+    errors = []
+    if live.get('mock_llm_used') is not False:
+        errors.append(f'{directory}: live profile must explicitly record mock_llm_used=false')
+    modes = live.get('modes')
+    if (
+        not isinstance(modes, list)
+        or not modes
+        or any(mode not in LIVE_MODES for mode in modes)
+        or len(set(modes)) != len(modes)
+    ):
+        errors.append(f'{directory}: live profile must declare unique supported live modes')
+        return set(), errors
+    verified = set()
+    for mode in modes:
+        if mode == 'real_embedding':
+            meta = live.get('embedding')
+            if not isinstance(meta, dict):
+                errors.append(f'{directory}: live real_embedding provenance is missing')
+                continue
+            if _FORBIDDEN_LIVE_SECRET_FIELDS & set(meta):
+                errors.append(f'{directory}: live real_embedding provenance must not store raw secret fields')
+                continue
+            if meta.get('credentials_present') is not True:
+                errors.append(f'{directory}: live real_embedding requires credentials_present=true')
+                continue
+            if not _is_valid_live_https_url(meta.get('base_url')):
+                errors.append(f'{directory}: live real_embedding base_url must be an external https:// endpoint')
+                continue
+            if not _is_valid_live_model(meta.get('model')):
+                errors.append(f'{directory}: live real_embedding model cannot be a mock or synthetic model')
+                continue
+            verified.add(mode)
+        elif mode == 'real_adapter':
+            meta = live.get('adapter')
+            if not isinstance(meta, dict):
+                errors.append(f'{directory}: live real_adapter provenance is missing')
+                continue
+            if _FORBIDDEN_LIVE_SECRET_FIELDS & set(meta):
+                errors.append(f'{directory}: live real_adapter provenance must not store raw secret fields')
+                continue
+            if meta.get('credentials_present') is not True:
+                errors.append(f'{directory}: live real_adapter requires credentials_present=true')
+                continue
+            adapter = meta.get('adapter')
+            if (
+                not isinstance(adapter, str)
+                or not adapter.strip()
+                or adapter.strip().lower() in _FORBIDDEN_LIVE_ADAPTERS
+            ):
+                errors.append(f'{directory}: live real_adapter cannot use synthetic or mock adapter {adapter!r}')
+                continue
+            if not _is_valid_live_https_url(meta.get('llm_base_url')):
+                errors.append(f'{directory}: live real_adapter llm_base_url must be an external https:// endpoint')
+                continue
+            if not _is_valid_live_model(meta.get('llm_model')):
+                errors.append(f'{directory}: live real_adapter llm_model cannot be a mock or synthetic model')
+                continue
+            verified.add(mode)
+    if errors:
+        return set(), errors
+    return verified, []
 
 
 def _profile_database_backend(profile):
@@ -44,6 +135,7 @@ def load_catalog(path=CATALOG):
         for binding in item['bindings']:
             checks = binding.get('checks')
             backend = binding.get('database_backend')
+            live_mode = binding.get('live_mode')
             if (
                 not binding.get('profile')
                 or not binding.get('case')
@@ -52,6 +144,7 @@ def load_catalog(path=CATALOG):
                 or any(not isinstance(check, str) or not check.strip() for check in checks)
                 or len(set(checks)) != len(checks)
                 or (backend is not None and backend not in DATABASE_BACKENDS)
+                or (live_mode is not None and (live_mode not in LIVE_MODES or binding.get('profile') != 'live'))
             ):
                 raise ValueError('Coverage bindings require a profile, case and unique non-empty assertions')
     return catalog
@@ -111,6 +204,10 @@ def collect(directory, catalog_path=CATALOG):
         else [directory / phase['name'] / 'requests.jsonl' for phase in profile.get('phases', [])]
     )
     rows, errors = [], []
+    verified_live_modes = set()
+    if suite == 'live':
+        verified_live_modes, live_errors = _validate_live_profile(directory, profile)
+        errors.extend(live_errors)
     for path in sources:
         if not path.exists():
             errors.append(f'{path}: missing executed-case evidence')
@@ -133,7 +230,18 @@ def collect(directory, catalog_path=CATALOG):
                 raise ValueError('Malformed executed-case evidence')
             if not data:
                 errors.append(f'{path}: empty executed-case evidence')
-            rows.extend({**row, 'profile': suite, 'database_backend': backend, 'source': str(path)} for row in data)
+            for row in data:
+                normalized = {**row, 'profile': suite, 'database_backend': backend, 'source': str(path)}
+                if suite == 'live':
+                    claimed = row.get('live_mode')
+                    if claimed in verified_live_modes:
+                        normalized['live_mode'] = claimed
+                    else:
+                        normalized.pop('live_mode', None)
+                        errors.append(f'{path}: unverified live_mode {claimed!r} for case {row["case"]!r}')
+                else:
+                    normalized.pop('live_mode', None)
+                rows.append(normalized)
         except (ValueError, OSError) as exc:
             errors.append(f'{path}: {exc}')
     missing = {case['name'] for case in profile.get('cases', [])} - {row['case'] for row in rows}
@@ -340,6 +448,8 @@ def report(catalog, rows, errors=()):
                     'database_backend' in binding
                     and row.get('database_backend', 'sqlite') != binding['database_backend']
                 ):
+                    continue
+                if 'live_mode' in binding and row.get('live_mode') != binding['live_mode']:
                     continue
                 if 'group_index' in binding and row.get('group_index') != binding['group_index']:
                     continue

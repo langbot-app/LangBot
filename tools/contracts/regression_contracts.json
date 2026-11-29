@@ -394,12 +394,18 @@
     {"id": "platform.real_adapter",
      "area": "platform", "kind": "blackbox", "priority": "P2",
      "description": "An actual messaging-platform adapter receives and delivers the fixture",
-     "bindings": []
+     "bindings": [
+       {"profile": "live", "live_mode": "real_adapter", "case": "live_real_adapter", "checks": ["adapter_auth_rejected", "adapter_private_roundtrip", "adapter_group_roundtrip", "adapter_ledger_terminal", "adapter_cleanup"]}
+     ],
+     "routes": ["POST /api/v1/platform/bots", "GET /api/v1/platform/bots/<bot_uuid>", "DELETE /api/v1/platform/bots/<bot_uuid>"]
     },
     {"id": "retrieval.semantic_embedding",
      "area": "retrieval", "kind": "blackbox", "priority": "P2",
      "description": "A real embedding model retrieves relevant fixed documents",
-     "bindings": []
+     "bindings": [
+       {"profile": "live", "live_mode": "real_embedding", "case": "live_semantic_embedding", "checks": ["embedding_provider_verified", "semantic_documents_ingested", "semantic_recall_ranking", "distractor_filtered", "embedding_cleanup"]}
+     ],
+     "routes": ["POST /api/v1/provider/providers", "POST /api/v1/provider/models/embedding", "POST /api/v1/provider/models/embedding/<model_uuid>/test", "POST /api/v1/knowledge/bases", "POST /api/v1/knowledge/bases/<knowledge_base_uuid>/retrieve"]
     },
     {"id": "retrieval.delete_visibility", "area": "retrieval", "kind": "blackbox", "priority": "P1", "description": "Deleting one ingested document removes its retrieval results while preserving a second document", "bindings": [{"profile": "scenarios", "case": "retrieval_delete_visibility", "checks": ["retrieval_initial", "retrieval_deleted", "retrieval_control", "document_cleanup"]}]},
     {"id": "delivery.callback_retry_identity", "area": "delivery", "kind": "blackbox", "priority": "P1", "description": "A 5xx callback retry preserves body and delivery identity, completes delivery, and permits a subsequent message", "bindings": [{"profile": "scenarios", "case": "callback_retry_identity", "checks": ["callback_retry", "callback_followup", "callback_cleanup"]}]},
