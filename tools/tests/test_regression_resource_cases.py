@@ -211,6 +211,60 @@ class ResourceCasesTests(unittest.TestCase):
                 self.assertEqual(row['assertions']['document_cleanup'], 'passed')
                 self.assertEqual(list(self.root.glob('resource-documents-*')), [])
 
+    def test_replacement_requires_new_content_and_removes_obsolete_retrieval(self):
+        for stale_vectors in (False, True):
+            with self.subTest(stale_vectors=stale_vectors):
+                documents, row = [], {'after_id': 0}
+
+                def ingest(args):
+                    content = Path(args[args.index('--file') + 1]).read_text()
+                    index = len(documents)
+                    documents.append(
+                        {
+                            'uuid': f'file-{index}',
+                            'engine_document_id': f'engine-{index}',
+                            'status': 'completed',
+                            'content': content,
+                            'deleted': False,
+                        }
+                    )
+                    return {}
+
+                def request(suite, method, path, body=None, headers=None):
+                    if method == 'DELETE':
+                        target = next(document for document in documents if path.endswith('/' + document['uuid']))
+                        target['deleted'] = True
+                        return success()
+                    if method == 'GET':
+                        return success({'files': [document for document in documents if not document['deleted']]})
+                    return success(
+                        {
+                            'results': [
+                                {
+                                    'metadata': {'file_id': document['engine_document_id']},
+                                    'content': [{'type': 'text', 'text': document['content']}],
+                                }
+                                for document in documents
+                                if not document['deleted'] or stale_vectors
+                            ]
+                        }
+                    )
+
+                self.suite.call = ingest
+                with patch('tools.regression.regression_resource_cases.api', side_effect=request):
+                    case = {'scenario': 'retrieval_replaced', 'expect': 'REPLACED'}
+                    if stale_vectors:
+                        with self.assertRaisesRegex(ValueError, 'remains visible'):
+                            run_case(self.suite, case, row)
+                        self.assertEqual(row['assertions']['replacement_obsolete_absent'], 'failed')
+                    else:
+                        self.assertEqual(run_case(self.suite, case, row)['result'], 'REPLACED')
+                        self.assertEqual(row['assertions']['replacement_retrievable'], 'passed')
+                        self.assertEqual(row['assertions']['replacement_control'], 'passed')
+                self.assertTrue(all(document['deleted'] for document in documents))
+                self.assertEqual(row['assertions']['document_cleanup'], 'passed')
+                self.assertEqual(list(self.root.glob('resource-replacement-*')), [])
+
     def test_workspace_isolation_enforces_selector_config_key_pinning_and_artifact_boundaries(self):
         self.suite.env.clear()
         with (
