@@ -223,8 +223,12 @@ def run_case(suite, case, row):
                 for _message_id, session_id, _name in messages:
                     try:
                         completed(suite, row, session_id, row['after_id'])
-                    except (UnresolvedRun, TimeoutError) as exc:
-                        raise ValueError(f'Callback delivery did not produce one terminal AgentRun: {exc}') from exc
+                    except UnresolvedRun as exc:
+                        if str(exc).startswith('More than one AgentRun'):
+                            raise ValueError(
+                                f'Callback delivery produced duplicate AgentRuns: {exc}'
+                            ) from exc
+                        raise
 
             checked(row, 'callback_ledger', verify_ledger)
             return {'result': 'LANGBOT_CALLBACK_RETRY_OK', 'deliveries': deliveries}

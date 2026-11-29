@@ -293,7 +293,7 @@
     {"id": "retrieval.update_delete",
      "area": "retrieval", "kind": "blackbox", "priority": "P1",
      "description": "Updated/deleted documents change retrieval results without stale leakage",
-     "bindings": [{"profile": "scenarios", "case": "retrieval_delete_visibility", "checks": ["retrieval_initial", "retrieval_deleted", "retrieval_control", "document_cleanup"]}]
+     "bindings": [{"profile": "scenarios", "case": "retrieval_replaced", "checks": ["replacement_initial", "replacement_ingested", "replacement_retrievable", "replacement_obsolete_absent", "replacement_control", "document_cleanup"]}]
     },
     {"id": "plugins.command_dispatch",
      "area": "plugins", "kind": "blackbox", "priority": "P1",
@@ -330,7 +330,7 @@
     {"id": "plugins.observed_worker_cleanup",
      "area": "plugins", "kind": "graybox", "priority": "P1",
      "description": "Uninstall removes each fixture from the API and stops its observed worker process identities",
-     "bindings": [{"profile": "plugin-lifecycle", "case": "plugin_upgrade", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_rejected_package", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_failed_activation", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}],
+     "bindings": [{"profile": "plugin-lifecycle", "case": "plugin_upgrade", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_rejected_package", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_failed_activation", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_upgrade_recovery", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}],
      "routes": ["DELETE /api/v1/plugins/<author>/<plugin_name>"]
     },
     {"id": "agent.direct_execution",

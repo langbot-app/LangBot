@@ -19,6 +19,7 @@ CASE_NAMES = {
     'auth_revocation',
     'agent_direct_execution',
     'retrieval_delete_visibility',
+    'retrieval_replaced',
     'workspace_isolation',
     'artifact_storage_lifecycle',
     'runtime_connectivity_readiness',
@@ -36,6 +37,7 @@ def add_cases(profile):
         ('auth_revocation', 'auth', 'LANGBOT_AUTH_REVOCATION_OK'),
         ('agent_direct_execution', 'agent', 'LANGBOT_CHAT_OK'),
         ('retrieval_delete_visibility', 'retrieval', 'LANGBOT_DOCUMENT_DELETE_OK'),
+        ('retrieval_replaced', 'retrieval', 'LANGBOT_DOCUMENT_REPLACED_OK'),
         ('workspace_isolation', 'workspace', 'LANGBOT_WORKSPACE_ISOLATION_OK'),
         ('artifact_storage_lifecycle', 'storage', 'LANGBOT_ARTIFACT_STORAGE_OK'),
         ('runtime_connectivity_readiness', 'runtime', 'LANGBOT_RUNTIME_READY_OK'),
@@ -356,6 +358,141 @@ def retrieval_delete_visibility(suite, case, row):
             'result': case['expect'],
             'deleted_document_id': documents[0]['uuid'],
             'control_document_id': documents[1]['uuid'],
+        }
+    finally:
+        cleanup(suite, row, 'document_cleanup', cleanup_documents)
+
+
+def retrieval_replaced(suite, case, row):
+    kb_uuid = suite.variables['resource_knowledge_base']
+    path = f'/api/v1/knowledge/bases/{kb_uuid}'
+    before = {item['uuid'] for item in data(suite, 'GET', path + '/files')['files']}
+    owned = {'kind': 'knowledge-files', 'knowledge_base_uuid': kb_uuid, 'files': [], 'state': 'ingesting'}
+    row.setdefault('owned_resources', []).append(owned)
+    journal(suite, row)
+
+    def files():
+        return [item for item in data(suite, 'GET', path + '/files')['files'] if item['uuid'] not in before]
+
+    def cleanup_documents():
+        remaining = files()
+        owned['files'] = [{'uuid': item['uuid'], 'status': item['status']} for item in remaining]
+        journal(suite, row)
+        unresolved = [item['uuid'] for item in remaining if item['status'] in {'pending', 'processing', 'interrupted'}]
+        for item in remaining:
+            if item['uuid'] not in unresolved:
+                data(suite, 'DELETE', path + '/files/' + item['uuid'])
+        require(
+            not unresolved, 'Document ingestion outcome is unresolved; retain the owned knowledge base for inspection'
+        )
+        require(not files(), 'Owned documents remain visible after cleanup')
+        owned['state'] = 'deleted'
+
+    def retrieve(query):
+        found = data(suite, 'POST', path + '/retrieve', {'query': query, 'retrieval_settings': {'top_k': 10}})[
+            'results'
+        ]
+        require(
+            isinstance(found, list)
+            and all(
+                isinstance(item, dict)
+                and isinstance(item.get('metadata'), dict)
+                and isinstance(item.get('content'), list)
+                for item in found
+            ),
+            'Malformed retrieval response',
+        )
+        return found
+
+    def contains(found, document, marker):
+        return any(
+            item.get('metadata', {}).get('file_id') == document['engine_document_id']
+            and marker in json.dumps(item.get('content', []), ensure_ascii=False)
+            for item in found
+        )
+
+    def ingest(directory, filename, marker):
+        document = Path(directory) / filename
+        document.write_text(f'Lifecycle replacement fixture: {marker}.\n')
+        previous = {item['uuid'] for item in files()}
+        suite.call(
+            [
+                'knowledge-base',
+                'ingest',
+                kb_uuid,
+                '--file',
+                str(document),
+                '--parser-plugin-id',
+                'langbot-team/GeneralParsers',
+                '--wait',
+            ]
+        )
+        added = [item for item in files() if item['uuid'] not in previous]
+        require(
+            len(added) == 1 and added[0].get('status') == 'completed',
+            'Document ingestion did not create exactly one completed file',
+        )
+        owned['files'].append({'uuid': added[0]['uuid'], 'status': added[0]['status']})
+        journal(suite, row)
+        return added[0]
+
+    try:
+        old_marker = 'obsolete' + uuid4().hex
+        new_marker = 'replacement' + uuid4().hex
+        control_marker = 'retained' + uuid4().hex
+        with tempfile.TemporaryDirectory(prefix='resource-replacement-', dir=suite.output) as directory:
+            old = ingest(directory, 'document.txt', old_marker)
+            control = ingest(directory, 'control.txt', control_marker)
+            initial = retrieve(' '.join((old_marker, new_marker, control_marker)))
+            checked(
+                row,
+                'replacement_initial',
+                lambda: require(
+                    contains(initial, old, old_marker) and contains(initial, control, control_marker),
+                    'Original and control documents must be independently retrievable before replacement',
+                ),
+            )
+            data(suite, 'DELETE', path + '/files/' + old['uuid'])
+            replacement = checked(
+                row,
+                'replacement_ingested',
+                lambda: ingest(directory, 'document.txt', new_marker),
+            )
+        after = retrieve(' '.join((old_marker, new_marker, control_marker)))
+        checked(
+            row,
+            'replacement_retrievable',
+            lambda: require(
+                contains(after, replacement, new_marker),
+                'Replacement document is not retrievable after ingestion',
+            ),
+        )
+        checked(
+            row,
+            'replacement_obsolete_absent',
+            lambda: require(
+                all(
+                    item.get('metadata', {}).get('file_id') != old['engine_document_id']
+                    and old_marker not in json.dumps(item, ensure_ascii=False)
+                    for item in after
+                )
+                and old['uuid'] not in {item['uuid'] for item in files()},
+                'Replaced document remains visible in retrieval or the file list',
+            ),
+        )
+        checked(
+            row,
+            'replacement_control',
+            lambda: require(
+                contains(after, control, control_marker),
+                'Replacing one document removed the surviving control document',
+            ),
+        )
+        return {
+            'result': case['expect'],
+            'replaced_document_id': old['uuid'],
+            'replacement_document_id': replacement['uuid'],
+            'control_document_id': control['uuid'],
         }
     finally:
         cleanup(suite, row, 'document_cleanup', cleanup_documents)
@@ -865,6 +1002,7 @@ def run_case(suite, case, row):
         'auth_revocation': auth_revocation,
         'agent_direct_execution': agent_direct_execution,
         'retrieval_delete_visibility': retrieval_delete_visibility,
+        'retrieval_replaced': retrieval_replaced,
         'workspace_isolation': workspace_isolation,
         'artifact_storage_lifecycle': artifact_storage_lifecycle,
         'runtime_connectivity_readiness': runtime_connectivity_readiness,

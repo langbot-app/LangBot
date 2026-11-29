@@ -18,6 +18,8 @@ from tools.regression.resource_cleanup import cleanup, journal
 CASE_NAMES = ('plugin_upgrade', 'plugin_rejected_package', 'plugin_failed_activation', 'plugin_upgrade_recovery')
 FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures' / 'plugin_lifecycle'
 AUTHOR = 'regression-qa'
+PLUGIN_READY_TIMEOUT_SECONDS = 30.0
+PLUGIN_TASK_TIMEOUT_SECONDS = 90.0
 
 
 def add_cases(profile):
@@ -63,7 +65,9 @@ def package(name, version, *, broken=False):
 
 
 def wait_task(suite, row, task_id, expected, label):
-    deadline = time.monotonic() + suite.timeout(90)
+    # Plugin activation readiness is 30 seconds. Poll long enough to observe the
+    # failed task after activation and rollback have both settled.
+    deadline = time.monotonic() + suite.timeout(PLUGIN_TASK_TIMEOUT_SECONDS)
     require(isinstance(task_id, int), 'Plugin operation did not return a task ID')
     while True:
         task = request(suite, row, 'GET', f'/api/v1/system/tasks/{task_id}')
@@ -272,7 +276,7 @@ def run_case(suite, case, row):
             upload(suite, row, b'not a plugin zip', 'invalid_archive', expected='failed')
             installed('0.0.1', 'after_invalid_archive')
         elif case['scenario'] == 'plugin_upgrade_recovery':
-            upload(suite, row, b'not a plugin zip', 'broken_upgrade', expected='failed')
+            upload(suite, row, package(name, '0.0.2', broken=True), 'broken_upgrade', expected='failed')
             installed('0.0.1', 'after_failed_upgrade')
         elif case['scenario'] == 'plugin_failed_activation':
             upload(suite, row, package(name, '0.0.2', broken=True), 'broken_v2', expected='failed')
