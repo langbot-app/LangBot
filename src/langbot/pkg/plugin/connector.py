@@ -1141,10 +1141,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                     self._installation_failures.pop(installation_uuid, None)
 
             for installation_uuid, desired in desired_by_uuid.items():
-                if (
-                    self._known_desired_states.get(installation_uuid) == desired
-                    and installation_uuid not in self._installation_failures
-                ):
+                if self._known_desired_states.get(installation_uuid) == desired:
                     continue
                 setting = next(item for item in settings if item.installation_uuid == installation_uuid)
                 if setting.permission_declaration is None:
@@ -1157,11 +1154,12 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 try:
                     await self._apply_desired_state(desired)
                 except PluginInstallationFailedError:
-                    # The failure is retained per installation. Continue
-                    # restoring the remaining desired state in this Workspace.
+                    # The failure is retained per installation. Do not repeat the
+                    # same apply on every request: it can install dependencies for
+                    # minutes while holding the instance-wide state lock. A changed
+                    # desired state or a Runtime reconcile retries it.
                     if callable(invalidate_caches):
                         invalidate_caches(execution_context.workspace_uuid)
-                    continue
                 self._known_desired_states[installation_uuid] = desired
             if desired_by_uuid:
                 self._workspace_installations[execution_context.workspace_uuid] = set(desired_by_uuid)
