@@ -225,9 +225,7 @@ def run_case(suite, case, row):
                         completed(suite, row, session_id, row['after_id'])
                     except UnresolvedRun as exc:
                         if str(exc).startswith('More than one AgentRun'):
-                            raise ValueError(
-                                f'Callback delivery produced duplicate AgentRuns: {exc}'
-                            ) from exc
+                            raise ValueError(f'Callback delivery produced duplicate AgentRuns: {exc}') from exc
                         raise
 
             checked(row, 'callback_ledger', verify_ledger)
