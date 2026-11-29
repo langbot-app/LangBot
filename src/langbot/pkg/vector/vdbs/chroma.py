@@ -1,5 +1,7 @@
 from __future__ import annotations
 import asyncio
+import math
+import re
 from typing import Any
 from chromadb import PersistentClient
 from langbot.pkg.vector.vdb import (
@@ -14,6 +16,209 @@ import chromadb.errors
 
 # RRF smoothing constant (standard value from the literature)
 _RRF_K = 60
+_BM25_K1 = 1.2
+_BM25_B = 0.75
+_EXACT_PHRASE_BONUS = 1.5
+_LEXICAL_STOP_WORDS = frozenset(
+    {
+        'the',
+        'and',
+        'for',
+        'with',
+        'did',
+        'does',
+        'was',
+        'were',
+        'are',
+        'is',
+        'what',
+        'when',
+        'where',
+        'who',
+        'how',
+        'why',
+        'has',
+        'have',
+        'had',
+        'can',
+        'could',
+        'would',
+        'should',
+        'will',
+        'about',
+        'from',
+        'that',
+        'this',
+        'into',
+        'over',
+        'her',
+        'his',
+        'she',
+        'he',
+        'they',
+        'them',
+        'their',
+        'you',
+        'your',
+        'our',
+        'not',
+        'but',
+        'all',
+        'any',
+        'been',
+        'being',
+        'more',
+        'most',
+        'some',
+        'such',
+        'than',
+        'too',
+        'very',
+        'in',
+        'on',
+        'at',
+        'to',
+        'of',
+        'by',
+        'as',
+        'or',
+        'an',
+        'it',
+        'be',
+        'do',
+        'a',
+    }
+)
+_ASCII_TOKEN_RE = re.compile(r"[A-Za-z0-9_'-]+")
+_CJK_RUN_RE = re.compile(r'[\u4e00-\u9fff]+')
+
+
+def _normalize_ascii_token(raw: str) -> str:
+    token = raw.strip("'-_").casefold()
+    if token.endswith("'s") and len(token) > 2:
+        token = token[:-2]
+    return token
+
+
+def _extract_lexical_terms(query_text: str, max_terms: int = 12) -> list[str]:
+    """Extract normalized ASCII and CJK lexical terms, capped for safe $regex prefiltering."""
+    seen: dict[str, tuple[int, int, int]] = {}
+    order = 0
+
+    def _record(term: str, priority: int) -> None:
+        nonlocal order
+        if not term:
+            return
+        if term not in seen:
+            seen[term] = (priority, len(term), -order)
+            order += 1
+
+    for raw in _ASCII_TOKEN_RE.findall(query_text or ''):
+        token = _normalize_ascii_token(raw)
+        if len(token) < 2 or token in _LEXICAL_STOP_WORDS:
+            continue
+        is_distinctive = int(any(ch.isdigit() or ch in '-_' for ch in token) or len(token) >= 6)
+        _record(token, is_distinctive)
+
+    for run in _CJK_RUN_RE.findall(query_text or ''):
+        if len(run) == 1:
+            _record(run, 0)
+            continue
+        if 2 < len(run) <= 6:
+            _record(run, 1)
+        for pos in range(len(run) - 1):
+            _record(run[pos : pos + 2], 0)
+
+    if not seen:
+        stripped = (query_text or '').strip()
+        return [stripped] if stripped else []
+
+    ranked = sorted(seen.items(), key=lambda item: item[1], reverse=True)
+    return [term for term, _ in ranked[:max_terms]]
+
+
+def _bm25_rank_documents(
+    query_text: str,
+    terms: list[str],
+    ids: list[str],
+    documents: list[str | None],
+    metadatas: list[Any],
+    k: int,
+) -> tuple[list[str], list[Any], list[str | None], list[float]]:
+    """Score candidate documents with Okapi BM25 and return top-k sorted by 0..1 distances."""
+    n_docs = len(ids)
+    if n_docs == 0 or k <= 0 or not terms:
+        return [], [], [], []
+
+    normalized_query = ' '.join((query_text or '').casefold().split())
+    doc_lower_list: list[str] = []
+    doc_term_counts: list[dict[str, int]] = []
+    doc_lengths: list[int] = []
+    df_counts: dict[str, int] = {term: 0 for term in terms}
+
+    for doc in documents:
+        doc_lower = (doc or '').casefold()
+        doc_lower_list.append(doc_lower)
+        ascii_counts: dict[str, int] = {}
+        for raw in _ASCII_TOKEN_RE.findall(doc_lower):
+            token = _normalize_ascii_token(raw)
+            if token:
+                ascii_counts[token] = ascii_counts.get(token, 0) + 1
+        cjk_chars = sum(len(run) for run in _CJK_RUN_RE.findall(doc_lower))
+        doc_lengths.append(max(sum(ascii_counts.values()) + cjk_chars, 1))
+
+        counts: dict[str, int] = {}
+        for term in terms:
+            if term.isascii():
+                tf = ascii_counts.get(term, 0)
+            else:
+                tf = doc_lower.count(term)
+            if tf > 0:
+                counts[term] = tf
+                df_counts[term] += 1
+        doc_term_counts.append(counts)
+
+    avgdl = sum(doc_lengths) / n_docs if n_docs else 1.0
+    scored: list[tuple[float, int]] = []
+    for idx in range(n_docs):
+        counts = doc_term_counts[idx]
+        dl = doc_lengths[idx]
+        score = 0.0
+        for term in terms:
+            tf = counts.get(term, 0)
+            if tf <= 0:
+                continue
+            df = df_counts[term]
+            idf = math.log((n_docs - df + 0.5) / (df + 0.5) + 1.0)
+            norm_tf = (tf * (_BM25_K1 + 1.0)) / (tf + _BM25_K1 * (1.0 - _BM25_B + _BM25_B * (dl / avgdl)))
+            score += idf * norm_tf
+        if len(normalized_query) >= 2 and normalized_query in ' '.join(doc_lower_list[idx].split()):
+            score += _EXACT_PHRASE_BONUS
+        if score > 0.0:
+            scored.append((score, idx))
+
+    if not scored:
+        return [], [], [], []
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    top = scored[:k]
+    max_score = top[0][0]
+    min_score = top[-1][0]
+    score_range = max_score - min_score
+
+    out_ids: list[str] = []
+    out_metas: list[Any] = []
+    out_docs: list[str | None] = []
+    out_dists: list[float] = []
+    for score, idx in top:
+        out_ids.append(ids[idx])
+        out_metas.append(metadatas[idx] if idx < len(metadatas) else None)
+        out_docs.append(documents[idx] if idx < len(documents) else None)
+        if score_range > 0.0:
+            out_dists.append(1.0 - (score - min_score) / score_range)
+        else:
+            out_dists.append(0.0)
+    return out_ids, out_metas, out_docs, out_dists
 
 
 class ChromaVectorDatabase(VectorDatabase):
@@ -111,29 +316,61 @@ class ChromaVectorDatabase(VectorDatabase):
         query_text: str,
         filter: dict[str, Any] | None,
     ) -> dict[str, Any]:
-        if not query_text:
+        if not query_text or not query_text.strip() or k <= 0:
             return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
 
+        terms = _extract_lexical_terms(query_text)
+        if not terms:
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
+
+        # Chroma 1.5.x native Search() / SparseVectorIndexConfig is Chroma Cloud
+        # only (NotImplementedError on local PersistentClient). Local full-text
+        # therefore uses case-insensitive tokenized $regex prefiltering paired
+        # with in-process Okapi BM25 ranking.
+        pattern = '(?i)(?:' + '|'.join(re.escape(term) for term in terms) + ')'
+        candidate_limit = min(max(k * 50, 500), 2000)
         get_kwargs: dict[str, Any] = dict(
-            where_document={'$contains': query_text},
+            where_document={'$regex': pattern},
             include=['metadatas', 'documents'],
-            limit=k,
+            limit=candidate_limit,
         )
         if filter:
             get_kwargs['where'] = filter
-        results = await asyncio.to_thread(col.get, **get_kwargs)
 
-        # col.get returns flat lists; wrap into column-major format.
-        # Distances are all 0.0 because Chroma's local $contains is a boolean
-        # filter with no relevance scoring.  Chroma's BM25 sparse embedding
-        # function (ChromaBm25EmbeddingFunction) can generate scored sparse
-        # vectors, but sparse vector *indexing* is only available on Chroma
-        # Cloud, not locally.  For ranked results, use hybrid mode or apply a
-        # reranker in a downstream stage.
-        ids = results.get('ids', [])
-        metadatas = results.get('metadatas', []) or [None] * len(ids)
-        documents = results.get('documents', []) or [None] * len(ids)
-        distances = [0.0] * len(ids)
+        used_regex = True
+        try:
+            results = await asyncio.to_thread(col.get, **get_kwargs)
+        except Exception:
+            used_regex = False
+            fallback_kwargs: dict[str, Any] = dict(
+                where_document={'$contains': query_text},
+                include=['metadatas', 'documents'],
+                limit=k,
+            )
+            if filter:
+                fallback_kwargs['where'] = filter
+            results = await asyncio.to_thread(col.get, **fallback_kwargs)
+
+        raw_ids = results.get('ids', [])
+        raw_metas = results.get('metadatas', []) or [None] * len(raw_ids)
+        raw_docs = results.get('documents', []) or [None] * len(raw_ids)
+        if not raw_ids:
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
+
+        if used_regex:
+            ids, metadatas, documents, distances = _bm25_rank_documents(
+                query_text,
+                terms,
+                raw_ids,
+                raw_docs,
+                raw_metas,
+                k,
+            )
+        else:
+            ids = raw_ids[:k]
+            metadatas = raw_metas[: len(ids)]
+            documents = raw_docs[: len(ids)]
+            distances = [0.0] * len(ids)
 
         self.ap.logger.info(f"Chroma full-text search in '{collection}' returned {len(ids)} results.")
         return {'ids': [ids], 'metadatas': [metadatas], 'distances': [distances], 'documents': [documents]}
@@ -151,10 +388,19 @@ class ChromaVectorDatabase(VectorDatabase):
         # Fall back to pure vector search when no text is provided
         if not query_text:
             return await self._vector_search(col, collection, query_embedding, k, filter)
+        if k <= 0:
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
 
-        # Run vector search and full-text search in parallel
-        vector_task = self._vector_search(col, collection, query_embedding, k, filter)
-        text_task = self._full_text_search(col, collection, k, query_text, filter)
+        col_count = await asyncio.to_thread(col.count)
+        if col_count == 0:
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
+
+        # Over-fetch candidates in parallel so items ranked just outside top-k
+        # in one channel can still be promoted by RRF fusion.
+        vector_candidate_k = min(max(k * 3, 20), col_count)
+        text_candidate_k = max(k * 3, 20)
+        vector_task = self._vector_search(col, collection, query_embedding, vector_candidate_k, filter)
+        text_task = self._full_text_search(col, collection, text_candidate_k, query_text, filter)
         vector_results, text_results = await asyncio.gather(vector_task, text_task)
 
         vector_ids = vector_results.get('ids', [[]])[0]
