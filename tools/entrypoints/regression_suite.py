@@ -13,6 +13,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from tools.regression.http_bot import group_request, valid_group_settings
@@ -599,6 +600,15 @@ class Suite:
         self.secrets = [
             value for key, value in self.env.items() if ('API_KEY' in key or key == 'LANGBOT_QA_GROUP_SECRET') and value
         ]
+        database_urls = {
+            self.env.get('LANGBOT_REGRESSION_DATABASE_URL'),
+            profile.get('vars', {}).get('core_db_url'),
+        }
+        for database_url in database_urls - {None, ''}:
+            self.secrets.append(database_url)
+            password = urlsplit(database_url).password
+            if password:
+                self.secrets.append(unquote(password))
 
     def timeout(self, maximum):
         return self.execution.timeout(maximum) if self.execution else maximum
@@ -613,7 +623,10 @@ class Suite:
             private = self.output / '.private'
             private.mkdir(exist_ok=True, mode=0o700)
             path = private / name
-        path.write_text(json.dumps(value, ensure_ascii=False, indent=2))
+        serialized = json.dumps(value, ensure_ascii=False, indent=2)
+        for secret in self.secrets:
+            serialized = serialized.replace(secret, '[REDACTED]')
+        path.write_text(serialized)
         path.chmod(0o600)
         return str(path)
 

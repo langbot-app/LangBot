@@ -1,6 +1,9 @@
 """PostgreSQL configuration and read-only regression ledger coverage."""
 
+from datetime import date, datetime
+import json
 from pathlib import Path
+import sqlite3
 import sys
 from types import SimpleNamespace
 import tempfile
@@ -10,8 +13,10 @@ from unittest.mock import patch
 import yaml
 
 from tests.e2e.utils.config_factory import create_minimal_config, parse_postgresql_url
-from tools.entrypoints.regression_ci import validate_database_options
-from tools.regression.run_ledger import connect_readonly
+from tools.entrypoints.regression_ci import ledger_reference, validate_database_options
+from tools.entrypoints.regression_suite import Suite
+from tools.regression.regression_mixed import interval
+from tools.regression.run_ledger import DatabaseRow, connect_readonly
 
 
 class PostgreSQLConfigTests(unittest.TestCase):
@@ -30,7 +35,16 @@ class PostgreSQLConfigTests(unittest.TestCase):
         )
 
     def test_non_postgres_and_incomplete_dsns_fail_closed(self):
-        values = ('mysql://user:pass@host/db', 'postgresql://host', 'postgresql://user@/db', 'postgresql://user@host/')
+        values = (
+            'mysql://user:pass@host/db',
+            'postgresql://host',
+            'postgresql://user@/db',
+            'postgresql://user@host/',
+            'postgresql://user:pass@host:0/db',
+            'postgresql://user:pass@host/db/extra',
+            'postgresql://user:pass@host/db name',
+            'postgresql://user:pass@host/db?ssl=require&sslmode=disable',
+        )
         for value in values:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 parse_postgresql_url(value)
@@ -65,31 +79,111 @@ class PostgreSQLConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'cannot be used with PostgreSQL'):
             validate_database_options('postgresql://qa:secret@db/langbot', sqlite_timing='1')
 
+    def test_endurance_uses_explicit_database_url_for_in_process_checks(self):
+        database_url = 'postgresql://qa:secret@db/langbot'
+        self.assertEqual(ledger_reference(database_url, Path('empty.db')), database_url)
+        self.assertEqual(ledger_reference(None, Path('sqlite.db')), Path('sqlite.db'))
+
+    def test_suite_artifacts_redact_database_url_and_password(self):
+        database_url = 'postgresql://qa:p%40ss@db:5432/langbot'
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'suite'
+            output.mkdir()
+            suite = Suite(
+                {'cli': {'config': 'config.yaml'}, 'cases': [], 'vars': {}},
+                Path(directory) / 'profile.json',
+                output,
+                {'LANGBOT_REGRESSION_DATABASE_URL': database_url},
+            )
+            for name in ('profile.json', 'cases.json', 'summary.json'):
+                suite.write(name, {'core_db_url': database_url, 'password': 'p@ss'})
+                content = (output / name).read_text()
+                self.assertNotIn(database_url, content)
+                self.assertNotIn('p@ss', content)
+                self.assertIn('[REDACTED]', content)
+
+    def test_database_rows_normalize_timestamps_and_raise_key_error(self):
+        row = DatabaseRow(
+            {
+                'started_at': datetime(2026, 11, 29, 1, 2, 3),
+                'created_on': date(2026, 11, 29),
+            }
+        )
+        self.assertEqual(row['started_at'], '2026-11-29T01:02:03')
+        self.assertEqual(row['created_on'], '2026-11-29')
+        with self.assertRaises(KeyError):
+            row['missing']
+
     def test_postgres_ledger_queries_use_backend_neutral_rows(self):
+        calls = []
+
         class FakeConnection:
             async def fetch(self, query, *params):
                 self.query = query
                 self.params = params
                 return [
-                    {'run_id': 'run-1', 'status': 'completed', 'conversation_id': 'group-1'},
+                    {
+                        'run_id': 'run-1',
+                        'status': 'completed',
+                        'conversation_id': 'group-1',
+                        'started_at': datetime(2026, 11, 29, 1, 2, 3),
+                        'finished_at': datetime(2026, 11, 29, 1, 2, 4),
+                        'created_at': date(2026, 11, 29),
+                    },
                 ]
 
             async def close(self):
                 return None
 
-        async def fake_connect(**_kwargs):
+        async def fake_connect(**kwargs):
+            calls.append(kwargs)
             return FakeConnection()
 
         fake_asyncpg = SimpleNamespace(connect=fake_connect)
         with patch.dict(sys.modules, {'asyncpg': fake_asyncpg}):
-            with connect_readonly('postgresql://qa:secret@db/langbot') as connection:
-                connection.row_factory = object()
+            with connect_readonly('postgresql://qa:secret@db/langbot?sslmode=require') as connection:
+                connection.row_factory = sqlite3.Row
                 rows = connection.execute(
                     'SELECT run_id, status, conversation_id FROM agent_run WHERE id>?', (7,)
                 ).fetchall()
                 self.assertEqual(rows[0]['status'], 'completed')
                 self.assertEqual(rows[0][:2], ('run-1', 'completed'))
                 self.assertEqual(dict(rows[0])['run_id'], 'run-1')
+                self.assertEqual(interval(rows[0]['started_at'], rows[0]['finished_at']), (1795885323.0, 1795885324.0))
+                self.assertNotIn('datetime', json.dumps(dict(rows[0])))
+            self.assertEqual(calls[0]['ssl'], 'require')
+            self.assertEqual(calls[0]['host'], 'db')
+            self.assertEqual(calls[0]['port'], 5432)
+            self.assertEqual(calls[0]['user'], 'qa')
+            self.assertEqual(calls[0]['password'], 'secret')
+            self.assertEqual(calls[0]['database'], 'langbot')
+            self.assertNotIn('dsn', calls[0])
+
+    def test_postgresql_query_conversion_handles_braces_and_parameter_mismatch(self):
+        from tools.regression.run_ledger import PostgreSQLReadonlyConnection
+
+        self.assertEqual(
+            PostgreSQLReadonlyConnection._query("SELECT '{value}' WHERE id=?", (7,)),
+            "SELECT '{value}' WHERE id=$1",
+        )
+        with self.assertRaises(ValueError):
+            PostgreSQLReadonlyConnection._query('SELECT * FROM agent_run WHERE id=?', ())
+
+    def test_explicit_postgresql_url_precedes_environment_and_invalid_environment_fails_closed(self):
+        class FakeConnection:
+            async def close(self):
+                return None
+
+        async def fake_connect(**_kwargs):
+            return FakeConnection()
+
+        with patch.dict(sys.modules, {'asyncpg': SimpleNamespace(connect=fake_connect)}):
+            with patch.dict('os.environ', {'LANGBOT_REGRESSION_DATABASE_URL': 'mysql://qa:secret@db/langbot'}):
+                with connect_readonly('postgresql://qa:secret@db/langbot') as connection:
+                    self.assertIsNotNone(connection)
+        with patch.dict('os.environ', {'LANGBOT_REGRESSION_DATABASE_URL': 'mysql://qa:secret@db/langbot'}):
+            with self.assertRaisesRegex(ValueError, 'must use postgresql'):
+                connect_readonly(Path('missing.db'))
 
 
 if __name__ == '__main__':

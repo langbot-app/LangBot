@@ -3,13 +3,15 @@
 import asyncio
 from collections.abc import Mapping
 from contextlib import closing
+from datetime import date, datetime
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 
 class UnresolvedRun(RuntimeError):
@@ -38,12 +40,21 @@ class DatabaseRow(Mapping):
 
     def __init__(self, record):
         self._keys = tuple(record.keys())
-        self._values = tuple(record[key] for key in self._keys)
+        self._values = tuple(self._normalize(record[key]) for key in self._keys)
+
+    @staticmethod
+    def _normalize(value):
+        if isinstance(value, (datetime, date)):
+            return value.isoformat()
+        return value
 
     def __getitem__(self, key):
         if isinstance(key, (int, slice)):
             return self._values[key]
-        return self._values[self._keys.index(key)]
+        try:
+            return self._values[self._keys.index(key)]
+        except ValueError:
+            raise KeyError(key) from None
 
     def __iter__(self):
         return iter(self._keys)
@@ -53,16 +64,29 @@ class DatabaseRow(Mapping):
 
 
 class DatabaseCursor:
-    def __init__(self, records):
+    def __init__(self, records, row_factory=None):
         self._records = tuple(DatabaseRow(record) for record in records)
+        self.row_factory = row_factory
+        self.description = (
+            tuple((key, None, None, None, None, None, None) for key in self._records[0]._keys) if self._records else ()
+        )
+
+    def _row(self, record):
+        if self.row_factory is sqlite3.Row:
+            return record
+        if callable(self.row_factory):
+            return self.row_factory(self, record._values)
+        return record
 
     def fetchall(self):
-        return list(self._records)
+        return [self._row(record) for record in self._records]
 
     def fetchone(self):
-        return self._records[0] if self._records else None
+        return self._row(self._records[0]) if self._records else None
 
     def __iter__(self):
+        if callable(self.row_factory) and self.row_factory is not sqlite3.Row:
+            return iter(tuple(self._row(row) for row in self._records))
         return iter(tuple(row._values for row in self._records))
 
 
@@ -78,9 +102,16 @@ class PostgreSQLReadonlyConnection:
 
         def run_loop():
             asyncio.set_event_loop(self._loop)
-            self._loop.run_until_complete(self._open(dsn, timeout))
+            try:
+                self._loop.run_until_complete(self._open(dsn, timeout))
+            except Exception as exc:
+                if self._error is None:
+                    self._error = sqlite3.Error(f'PostgreSQL ledger connection failed: {exc}')
             self._ready.set()
-            self._loop.run_forever()
+            if self._error is None and not self._closed:
+                self._loop.run_forever()
+            if self._closed and not self._loop.is_closed():
+                self._loop.close()
 
         self._thread = threading.Thread(target=run_loop, name='regression-pg-ledger', daemon=True)
         self._thread.start()
@@ -96,14 +127,21 @@ class PostgreSQLReadonlyConnection:
         try:
             import asyncpg
 
-            parsed = urlsplit(dsn)
-            if parsed.scheme.lower() == 'postgresql+asyncpg':
-                dsn = 'postgresql://' + dsn.split('://', 1)[1]
-            self._connection = await asyncpg.connect(
-                dsn=dsn,
+            parsed = _parse_postgresql_reference(dsn)
+            connection = await asyncpg.connect(
+                host=parsed['host'],
+                port=parsed['port'],
+                user=parsed['user'],
+                password=parsed['password'],
+                database=parsed['database'],
                 timeout=timeout,
                 server_settings={'default_transaction_read_only': 'on'},
+                **({'ssl': parsed['ssl']} if parsed['ssl'] is not None else {}),
             )
+            if self._closed:
+                await connection.close()
+            else:
+                self._connection = connection
         except Exception as exc:
             self._error = sqlite3.Error(f'PostgreSQL ledger connection failed: {exc}')
 
@@ -111,7 +149,10 @@ class PostgreSQLReadonlyConnection:
     def _query(query, params):
         if query.strip().upper().startswith('PRAGMA '):
             return None
-        return query.replace('?', '{}').format(*('$' + str(index) for index in range(1, len(params) + 1)))
+        if query.count('?') != len(params):
+            raise ValueError('PostgreSQL ledger query parameter count does not match placeholders')
+        index = iter(range(1, len(params) + 1))
+        return re.sub(r'\?', lambda _match: '$' + str(next(index)), query)
 
     def execute(self, query, params=()):
         if self._closed:
@@ -119,10 +160,10 @@ class PostgreSQLReadonlyConnection:
         params = tuple(params)
         converted = self._query(query, params)
         if converted is None:
-            return DatabaseCursor(())
+            return DatabaseCursor((), self.row_factory)
         future = asyncio.run_coroutine_threadsafe(self._connection.fetch(converted, *params), self._loop)
         try:
-            return DatabaseCursor(future.result())
+            return DatabaseCursor(future.result(), self.row_factory)
         except Exception as exc:
             raise sqlite3.Error(f'PostgreSQL ledger query failed: {exc}') from exc
 
@@ -130,21 +171,63 @@ class PostgreSQLReadonlyConnection:
         if self._closed:
             return
         self._closed = True
-        if getattr(self, '_connection', None) is not None:
+        if getattr(self, '_connection', None) is not None and self._loop.is_running():
             future = asyncio.run_coroutine_threadsafe(self._connection.close(), self._loop)
             try:
                 future.result(timeout=5)
             except Exception:
                 pass
-        self._loop.call_soon_threadsafe(self._loop.stop)
-        self._thread.join(timeout=5)
-        self._loop.close()
+        if self._thread.is_alive():
+            try:
+                self._loop.call_soon_threadsafe(self._loop.stop)
+            except RuntimeError:
+                pass
+            self._thread.join(timeout=5)
+        if not self._thread.is_alive() and not self._loop.is_closed():
+            self._loop.close()
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_args):
         self.close()
+
+
+def _parse_postgresql_reference(value):
+    if not isinstance(value, str) or not value:
+        raise ValueError('PostgreSQL database URL must be a non-empty string')
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme.lower() not in {'postgresql', 'postgresql+asyncpg'}:
+            raise ValueError('database URL must use postgresql or postgresql+asyncpg')
+        if parsed.fragment:
+            raise ValueError('database URL contains an invalid fragment')
+        if not parsed.path.startswith('/') or parsed.path.count('/') != 1:
+            raise ValueError('database URL must contain exactly one database path segment')
+        host = parsed.hostname
+        user = unquote(parsed.username or '')
+        password = unquote(parsed.password or '')
+        database = unquote(parsed.path[1:])
+        port = 5432 if parsed.port is None else parsed.port
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        sslmode = query.get('sslmode', [None])[-1]
+        ssl = query.get('ssl', [None])[-1]
+        if sslmode is not None and ssl is not None and ssl != sslmode:
+            raise ValueError('database URL cannot specify conflicting ssl and sslmode options')
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f'Invalid PostgreSQL database URL: {exc}') from None
+    if not host or not user or not database or '/' in database or any(character.isspace() for character in database):
+        raise ValueError('PostgreSQL database URL must include host, user, and database')
+    if not 1 <= port <= 65535:
+        raise ValueError('PostgreSQL database URL port must be between 1 and 65535')
+    return {
+        'host': host,
+        'port': port,
+        'user': user,
+        'password': password,
+        'database': database,
+        'ssl': sslmode or ssl,
+    }
 
 
 def is_postgresql_reference(value):
@@ -156,7 +239,18 @@ def is_postgresql_reference(value):
 
 def connect_readonly(path, *, timeout=5):
     """Open a SQLite file or PostgreSQL DSN without permitting writes."""
-    reference = os.environ.get('LANGBOT_REGRESSION_DATABASE_URL') or path
+    explicit = str(path) if path is not None else ''
+    environment = os.environ.get('LANGBOT_REGRESSION_DATABASE_URL', '')
+    if '://' in explicit:
+        if not is_postgresql_reference(explicit):
+            raise ValueError('Explicit database URL must use postgresql or postgresql+asyncpg')
+        reference = explicit
+    elif environment:
+        if not is_postgresql_reference(environment):
+            raise ValueError('LANGBOT_REGRESSION_DATABASE_URL must use postgresql or postgresql+asyncpg')
+        reference = environment
+    else:
+        reference = path
     if is_postgresql_reference(reference):
         return PostgreSQLReadonlyConnection(str(reference), timeout=timeout)
     path = Path(path).resolve()

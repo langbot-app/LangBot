@@ -75,6 +75,11 @@ def validate_database_options(database_url, *, sqlite_queue=None, sqlite_timing=
         raise ValueError('LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE must be on or off')
 
 
+def ledger_reference(database_url, core_db_path):
+    """Select the live database for in-process verification."""
+    return database_url or core_db_path
+
+
 def suite_profile(name, run_id, groups=(), api_seed=1, load_settings=None, *, api_fixed_only=False):
     profile_path = ROOT / 'tools/profiles' / ('endurance.json' if name == 'endurance' else 'smoke.json')
     if name in ('scenarios', 'daily'):
@@ -661,11 +666,15 @@ def run(args):
             if args.mixload_profile is not None:
                 from tools.regression.profiled_mixload import verify_profiled_run
 
-                mixed = verify_profiled_run(root / 'gate/suite', core_db_path, provider_records, profile)
+                mixed = verify_profiled_run(
+                    root / 'gate/suite', ledger_reference(database_url, core_db_path), provider_records, profile
+                )
             else:
                 from tools.regression.regression_mixed import verify_mixed
 
-                mixed = verify_mixed(root / 'gate/suite', core_db_path, provider_records)
+                mixed = verify_mixed(
+                    root / 'gate/suite', ledger_reference(database_url, core_db_path), provider_records
+                )
             (root / 'gate/mixed.json').write_text(json.dumps(mixed, indent=2) + '\n')
             result['mixed'] = mixed
             result['passed'] = result['passed'] and mixed['passed']
