@@ -6,11 +6,132 @@ from unittest.mock import Mock, patch
 
 from tools.entrypoints.regression_ci import suite_profile
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
-from tools.regression.regression_plugin_lifecycle import failed_generation_safe, wait_task, workers_stopped
+from tools.regression.regression_plugin_lifecycle import (
+    CASE_NAMES,
+    PLUGIN_READY_TIMEOUT_SECONDS,
+    PLUGIN_TASK_TIMEOUT_SECONDS,
+    failed_generation_safe,
+    run_case,
+    wait_task,
+    workers_stopped,
+)
 from tools.entrypoints.regression_suite import validate
 
 
 class PluginLifecycleTests(unittest.TestCase):
+    def run_recovery_case(self, *, upgrade_version='0.0.1', state_config_marker=None, upload_error=None):
+        state = {'version': '0.0.1', 'pid': 101, 'deleted': False}
+        suite = SimpleNamespace(
+            variables={'workspace_uuid': 'workspace'},
+            env={'LANGBOT_QA_USER_TOKEN': 'private-token'},
+            secrets=[],
+            timeout=lambda seconds: seconds,
+            write=Mock(),
+        )
+        row = {}
+
+        def bind(path):
+            base = path.split('?', 1)[0]
+            prefix = '/api/v1/plugins/regression-qa/'
+            if base.startswith(prefix) and not base.endswith(('/page-api', '/config')):
+                state['path'] = base
+                state['name'] = base.rsplit('/', 1)[1]
+
+        def plugin_info():
+            return {
+                'enabled': True,
+                'status': 'initialized',
+                'manifest': {
+                    'manifest': {
+                        'metadata': {
+                            'author': 'regression-qa',
+                            'name': state['name'],
+                            'version': state['version'],
+                        }
+                    }
+                },
+            }
+
+        def fake_api(_suite, method, path, body=None, headers=None):
+            bind(path)
+            if method == 'GET' and path == state['path']:
+                if state['deleted']:
+                    return 404, {'code': -1}
+                return 200, {'code': 0, 'data': {'plugin': plugin_info()}}
+            raise AssertionError((method, path, body, headers))
+
+        def fake_request(_suite, _row, method, path, body=None, expected=200, headers=None, check_name=None):
+            bind(path)
+            if path == state['path'] and expected == 404:
+                return {}
+            if method == 'GET' and path == '/api/v1/plugins':
+                return {'plugins': [] if state['deleted'] else [plugin_info()]}
+            if method == 'POST' and path == state['path'] + '/page-api':
+                token = (body.get('body') or {}).get('token') or state['token']
+                return {
+                    'version': state['version'],
+                    'token': token,
+                    'config': {'marker': state_config_marker or token},
+                    'pid': state['pid'],
+                }
+            if method == 'PUT' and path == state['path'] + '/config':
+                state['token'] = body['marker']
+                return {}
+            if method == 'DELETE' and path == state['path'] + '?delete_data=true':
+                state['deleted'] = True
+                return {'task_id': 7}
+            if method == 'GET' and path == '/api/v1/system/tasks/7':
+                return {'id': 7, 'status': 'succeeded'}
+            raise AssertionError((method, path, body, expected, headers, check_name))
+
+        def fake_upload(_suite, _row, _content, label, *, expected='succeeded'):
+            row.setdefault('assertions', {})[label + '_upload'] = 'passed'
+            row['assertions'][label + '_task'] = 'passed'
+            if expected == 'failed':
+                row['assertions'][label + '_error'] = 'passed'
+            if label == 'broken_upgrade':
+                if upload_error:
+                    raise upload_error
+                state['version'] = upgrade_version
+                state['pid'] = 202
+            else:
+                state['version'] = '0.0.1'
+
+        def fake_cleanup(_suite, cleanup_row, assertion, action):
+            try:
+                action()
+            except Exception:
+                cleanup_row.setdefault('assertions', {})[assertion] = 'failed'
+                raise
+            cleanup_row.setdefault('assertions', {})[assertion] = 'passed'
+
+        state['name'] = 'fixture'
+        state['path'] = None
+        state['token'] = None
+        stopped = Mock()
+        with (
+            patch('tools.regression.regression_plugin_lifecycle.api', side_effect=fake_api),
+            patch('tools.regression.regression_plugin_lifecycle.request', side_effect=fake_request),
+            patch('tools.regression.regression_plugin_lifecycle.package', return_value=b'package'),
+            patch('tools.regression.regression_plugin_lifecycle.upload', side_effect=fake_upload),
+            patch('tools.regression.regression_plugin_lifecycle.cleanup', side_effect=fake_cleanup),
+            patch('tools.regression.regression_plugin_lifecycle.journal'),
+            patch('tools.regression.regression_plugin_lifecycle.workers_stopped', stopped),
+            patch(
+                'tools.regression.regression_plugin_lifecycle.process_identity',
+                side_effect=lambda pid: f'start-{pid}',
+            ),
+        ):
+            try:
+                outcome = run_case(
+                    suite,
+                    {'scenario': 'plugin_upgrade_recovery', 'expect': 'PLUGIN_LIFECYCLE_OK'},
+                    row,
+                )
+            except Exception as exc:
+                return None, row, stopped, exc
+        return outcome, row, stopped, None
+
     def test_failed_generation_cannot_pass_by_http_status_alone(self):
         path = '/api/v1/plugins/regression-qa/probe'
 
@@ -79,12 +200,51 @@ class PluginLifecycleTests(unittest.TestCase):
     def test_job_is_opt_in_and_does_not_expand_daily(self):
         profile, _ = suite_profile('plugin-lifecycle', 'run')
         validate(profile)
-        self.assertEqual(len(profile['cases']), 3)
+        self.assertEqual(len(profile['cases']), len(CASE_NAMES))
+        self.assertIn('plugin_upgrade_recovery', {case['name'] for case in profile['cases']})
         self.assertEqual(profile['resources'], [])
         self.assertNotIn('plugin-lifecycle', DEFAULT_GROUPS)
         for name in ('smoke', 'daily'):
             existing, _ = suite_profile(name, 'run')
             self.assertFalse(any(c.get('scenario', '').startswith('plugin_') for c in existing['cases']))
+
+    def test_upgrade_recovery_runs_real_failed_upgrade_and_checks_rollback_state(self):
+        outcome, row, stopped, error = self.run_recovery_case()
+        self.assertIsNone(error)
+        self.assertEqual(outcome['result'], 'PLUGIN_LIFECYCLE_OK')
+        for check_name in (
+            'broken_upgrade_task',
+            'broken_upgrade_error',
+            'after_failed_upgrade_identity',
+            'after_failed_upgrade_unique',
+            'after_failed_upgrade_state',
+            'after_failed_upgrade_old_workers_stopped',
+            'plugin_cleanup',
+        ):
+            self.assertEqual(row['assertions'][check_name], 'passed')
+        self.assertEqual(stopped.call_args_list[1].args[1], {'101': 'start-101'})
+
+    def test_upgrade_recovery_rejects_successful_or_corrupt_rollback_and_still_cleans(self):
+        for options, message in (
+            ({'upgrade_version': '0.0.2'}, 'Plugin generation differs'),
+            ({'state_config_marker': 'wrong'}, 'Plugin call lost version'),
+            ({'upload_error': ValueError('upgrade transport failed')}, 'upgrade transport failed'),
+        ):
+            with self.subTest(options=options):
+                outcome, row, _stopped, error = self.run_recovery_case(**options)
+                self.assertIsNone(outcome)
+                self.assertIsInstance(error, ValueError)
+                self.assertIn(message, str(error))
+                self.assertEqual(row['assertions']['plugin_cleanup'], 'passed')
+
+    def test_upgrade_task_budget_covers_plugin_ready_timeout(self):
+        self.assertGreaterEqual(PLUGIN_TASK_TIMEOUT_SECONDS, 2 * PLUGIN_READY_TIMEOUT_SECONDS)
+        observed = []
+        suite = SimpleNamespace(timeout=lambda seconds: observed.append(seconds) or 0)
+        with patch('tools.regression.regression_plugin_lifecycle.request', return_value={'id': 7, 'status': 'running'}):
+            with self.assertRaisesRegex(TimeoutError, 'did not finish'):
+                wait_task(suite, {}, 7, 'succeeded', 'broken_upgrade')
+        self.assertEqual(observed, [PLUGIN_TASK_TIMEOUT_SECONDS])
 
     def test_expected_failure_requires_a_failed_task_not_http_success(self):
         suite = SimpleNamespace(timeout=lambda seconds: seconds)

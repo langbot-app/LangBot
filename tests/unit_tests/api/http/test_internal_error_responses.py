@@ -11,6 +11,7 @@ from langbot.pkg.api.application.contracts import ApplicationAPIError, Applicati
 from langbot.pkg.api.application.plugin_permissions import fail
 from langbot.pkg.api.http.controller import group
 from langbot.pkg.api.http.controller.groups.webhooks import WebhookRouterGroup
+from langbot.pkg.plugin.errors import PluginRuntimeNotConnectedError
 from langbot.pkg.utils.bounded_executor import (
     BlockingWorkCapacityError,
     current_blocking_work_scope,
@@ -48,6 +49,16 @@ class _BlockingCapacityRouterGroup(group.RouterGroup):
         @self.route('', methods=['GET'], auth_type=group.AuthType.NONE)
         async def _():
             raise BlockingWorkCapacityError('Workspace blocking executor capacity reached')
+
+
+class _PluginRuntimeUnavailableRouterGroup(group.RouterGroup):
+    name = 'plugin-runtime-unavailable-test'
+    path = '/plugin-runtime-unavailable-test'
+
+    async def initialize(self) -> None:
+        @self.route('', methods=['GET'], auth_type=group.AuthType.NONE)
+        async def _():
+            raise PluginRuntimeNotConnectedError('Plugin runtime is not connected')
 
 
 class _DisabledPluginRouterGroup(group.RouterGroup):
@@ -145,6 +156,22 @@ async def test_blocking_work_capacity_maps_to_retryable_http_response():
         'code': 'blocking_work_capacity_exceeded',
         'msg': 'Workspace blocking executor capacity reached',
     }
+
+
+async def test_plugin_runtime_unavailable_maps_to_503_without_unhandled_error_log():
+    logger = Mock()
+    application = SimpleNamespace(logger=logger)
+    quart_app = quart.Quart(__name__)
+    await _PluginRuntimeUnavailableRouterGroup(application, quart_app).initialize()
+
+    response = await quart_app.test_client().get('/plugin-runtime-unavailable-test')
+
+    assert response.status_code == 503
+    assert await response.get_json() == {
+        'code': 'plugin_runtime_not_connected',
+        'msg': 'Plugin runtime is not connected',
+    }
+    logger.error.assert_not_called()
 
 
 async def test_application_api_client_errors_keep_their_status_instead_of_500():

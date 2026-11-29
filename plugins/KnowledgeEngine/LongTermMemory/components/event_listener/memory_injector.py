@@ -102,7 +102,12 @@ class MemoryInjector(EventListener):
                             if content.get("type") == "text" and content.get("text"):
                                 texts.append(f"[{i}] {content['text']}")
                     retrieved_episodes = [
-                        {"content": c["text"]}
+                        {
+                            "id": entry.get("id", ""),
+                            "content": c["text"],
+                            "raw_content": entry.get("metadata", {}).get("content", ""),
+                            "source_ref": entry.get("metadata", {}).get("source_ref", ""),
+                        }
                         for entry in entries
                         for c in entry.get("content", [])
                         if c.get("type") == "text" and c.get("text")

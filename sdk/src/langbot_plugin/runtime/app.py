@@ -290,12 +290,22 @@ class RuntimeApplication:
         if self._shutdown_complete:
             return
         self._closing = True
+        self.context.closing = True
 
         from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 
-        for handler in getattr(self.context.plugin_mgr, "plugin_handlers", ()):
-            if isinstance(handler.conn, StdioConnection):
-                handler.conn.expecting_eof = True
+        mark_stdio_connections = getattr(
+            self.context.plugin_mgr,
+            "mark_stdio_connections_expecting_eof",
+            None,
+        )
+        if mark_stdio_connections is not None:
+            mark_stdio_connections()
+
+        control_handler = getattr(self.context, "control_handler", None)
+        control_connection = getattr(control_handler, "conn", None)
+        if isinstance(control_connection, StdioConnection):
+            control_connection.expecting_eof = True
 
         async with self._control_handler_lock:
             control_handler = getattr(self.context, "control_handler", None)

@@ -218,7 +218,17 @@ def run_case(suite, case, row):
             for index, (message_id, session_id, name) in enumerate(messages):
                 records = [item for item in receipts if item.get('payload', {}).get('reply_to') == message_id]
                 deliveries.append(checked(row, name, lambda: verify_delivery(records, session_id, retried=index == 0)))
-                completed(suite, row, session_id, row['after_id'])
+
+            def verify_ledger():
+                for _message_id, session_id, _name in messages:
+                    try:
+                        completed(suite, row, session_id, row['after_id'])
+                    except UnresolvedRun as exc:
+                        if str(exc).startswith('More than one AgentRun'):
+                            raise ValueError(f'Callback delivery produced duplicate AgentRuns: {exc}') from exc
+                        raise
+
+            checked(row, 'callback_ledger', verify_ledger)
             return {'result': 'LANGBOT_CALLBACK_RETRY_OK', 'deliveries': deliveries}
         except BaseException as exc:
             primary_error = exc

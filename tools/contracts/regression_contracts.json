@@ -288,12 +288,12 @@
     {"id": "delivery.callback_retry",
      "area": "delivery", "kind": "blackbox", "priority": "P1",
      "description": "Failed delivery callbacks retry according to policy without duplicate effects",
-     "bindings": []
+     "bindings": [{"profile": "scenarios", "case": "callback_retry_identity", "checks": ["callback_retry", "callback_followup", "callback_ledger", "callback_cleanup"]}]
     },
     {"id": "retrieval.update_delete",
      "area": "retrieval", "kind": "blackbox", "priority": "P1",
      "description": "Updated/deleted documents change retrieval results without stale leakage",
-     "bindings": []
+     "bindings": [{"profile": "scenarios", "case": "retrieval_replaced", "checks": ["replacement_initial", "replacement_ingested", "replacement_retrievable", "replacement_obsolete_absent", "replacement_control", "document_cleanup"]}]
     },
     {"id": "plugins.command_dispatch",
      "area": "plugins", "kind": "blackbox", "priority": "P1",
@@ -309,7 +309,7 @@
     {"id": "plugins.upgrade_recovery",
      "area": "plugins", "kind": "blackbox", "priority": "P1",
      "description": "Plugin upgrade failure preserves a usable installation",
-     "bindings": []
+     "bindings": [{"profile": "plugin-lifecycle", "case": "plugin_upgrade_recovery", "checks": ["broken_upgrade_task", "broken_upgrade_error", "after_failed_upgrade_identity", "after_failed_upgrade_unique", "after_failed_upgrade_state", "after_failed_upgrade_old_workers_stopped", "plugin_cleanup"]}]
     },
     {"id": "plugins.upgrade_persistence",
      "area": "plugins", "kind": "blackbox", "priority": "P1",
@@ -330,7 +330,7 @@
     {"id": "plugins.observed_worker_cleanup",
      "area": "plugins", "kind": "graybox", "priority": "P1",
      "description": "Uninstall removes each fixture from the API and stops its observed worker process identities",
-     "bindings": [{"profile": "plugin-lifecycle", "case": "plugin_upgrade", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_rejected_package", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_failed_activation", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}],
+     "bindings": [{"profile": "plugin-lifecycle", "case": "plugin_upgrade", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_rejected_package", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_failed_activation", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_upgrade_recovery", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}],
      "routes": ["DELETE /api/v1/plugins/<author>/<plugin_name>"]
     },
     {"id": "agent.direct_execution",
@@ -383,17 +383,29 @@
     {"id": "persistence.postgres_parity",
      "area": "persistence", "kind": "blackbox", "priority": "P1",
      "description": "The same externally visible run contract holds on PostgreSQL",
-     "bindings": []
+     "require_all_bindings": true,
+     "bindings": [
+       {"profile": "endurance", "database_backend": "postgresql", "case": "chat", "checks": ["response"], "min_turn": 2},
+       {"profile": "endurance", "database_backend": "postgresql", "case": "box", "checks": ["response"], "min_turn": 2},
+       {"profile": "endurance", "database_backend": "postgresql", "case": "rag_chat", "checks": ["response"], "min_turn": 2},
+       {"profile": "state", "database_backend": "postgresql", "case": "durable_state_lifecycle", "checks": ["created_configuration", "initial_runtime_process_replaced", "after_runtime_configuration", "initial_core_process_replaced", "after_core_configuration", "updated_configuration", "updated_core_process_replaced", "persisted_update_configuration", "created_chat_history", "after_runtime_chat_history", "after_core_chat_history", "updated_chat_history", "persisted_update_chat_history", "created_monitoring_readback", "after_runtime_monitoring_readback", "historical_after_runtime_monitoring_readback", "after_core_monitoring_readback", "historical_after_core_monitoring_readback", "updated_monitoring_readback", "persisted_update_monitoring_readback", "historical_updated_after_core_monitoring_readback", "original_ingested", "control_ingested", "created_retrievable", "after_runtime_retrievable", "after_core_retrievable", "updated_retrievable", "updated_obsolete_absent", "persisted_update_retrievable", "persisted_update_obsolete_absent", "documents_deleted", "deleted_retrieval_empty"]}
+     ]
     },
     {"id": "platform.real_adapter",
      "area": "platform", "kind": "blackbox", "priority": "P2",
      "description": "An actual messaging-platform adapter receives and delivers the fixture",
-     "bindings": []
+     "bindings": [
+       {"profile": "live", "live_mode": "real_adapter", "case": "live_real_adapter", "checks": ["adapter_auth_rejected", "adapter_private_roundtrip", "adapter_group_roundtrip", "adapter_ledger_terminal", "adapter_cleanup"]}
+     ],
+     "routes": ["POST /api/v1/platform/bots", "GET /api/v1/platform/bots/<bot_uuid>", "DELETE /api/v1/platform/bots/<bot_uuid>"]
     },
     {"id": "retrieval.semantic_embedding",
      "area": "retrieval", "kind": "blackbox", "priority": "P2",
      "description": "A real embedding model retrieves relevant fixed documents",
-     "bindings": []
+     "bindings": [
+       {"profile": "live", "live_mode": "real_embedding", "case": "live_semantic_embedding", "checks": ["embedding_provider_verified", "semantic_documents_ingested", "semantic_recall_ranking", "distractor_filtered", "embedding_cleanup"]}
+     ],
+     "routes": ["POST /api/v1/provider/providers", "POST /api/v1/provider/models/embedding", "POST /api/v1/provider/models/embedding/<model_uuid>/test", "POST /api/v1/knowledge/bases", "POST /api/v1/knowledge/bases/<knowledge_base_uuid>/retrieve"]
     },
     {"id": "retrieval.delete_visibility", "area": "retrieval", "kind": "blackbox", "priority": "P1", "description": "Deleting one ingested document removes its retrieval results while preserving a second document", "bindings": [{"profile": "scenarios", "case": "retrieval_delete_visibility", "checks": ["retrieval_initial", "retrieval_deleted", "retrieval_control", "document_cleanup"]}]},
     {"id": "delivery.callback_retry_identity", "area": "delivery", "kind": "blackbox", "priority": "P1", "description": "A 5xx callback retry preserves body and delivery identity, completes delivery, and permits a subsequent message", "bindings": [{"profile": "scenarios", "case": "callback_retry_identity", "checks": ["callback_retry", "callback_followup", "callback_cleanup"]}]},

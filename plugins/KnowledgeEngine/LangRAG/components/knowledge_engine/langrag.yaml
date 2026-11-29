@@ -114,6 +114,23 @@ spec:
         operator: eq
         value: qa
   retrieval_schema:
+    - name: retrieval_preset
+      label:
+        en_US: Retrieval Preset
+        zh_Hans: 检索预设档位
+      description:
+        en_US: 'custom: use explicit settings below; balanced: auto hybrid search + context window; high_precision: balanced plus reranking when configured'
+        zh_Hans: 'custom：按下方细项配置；balanced：自动混合检索 + 上下文窗口；high_precision：在 balanced 基础上自动启用已配置的重排序'
+      type: select
+      required: false
+      default: custom
+      options:
+        - name: custom
+          label: { en_US: "Custom", zh_Hans: "自定义" }
+        - name: balanced
+          label: { en_US: "Balanced", zh_Hans: "均衡增强" }
+        - name: high_precision
+          label: { en_US: "High Precision", zh_Hans: "高精度" }
     - name: top_k
       label:
         en_US: Top K
@@ -126,12 +143,16 @@ spec:
         en_US: Search Type
         zh_Hans: 检索类型
       description:
-        en_US: 'Vector: semantic similarity; Full-text: keyword matching; Hybrid: combined'
-        zh_Hans: 'Vector：语义相似度；Full-text：关键词匹配；Hybrid：混合检索'
+        en_US: 'Auto: try hybrid then fall back to vector; Vector: semantic similarity; Full-text: keyword matching; Hybrid: combined'
+        zh_Hans: 'Auto：优先混合检索，不支持时回退向量；Vector：语义相似度；Full-text：关键词匹配；Hybrid：混合检索'
       type: select
       required: false
       default: vector
       options:
+        - name: auto
+          label:
+            en_US: Auto (Hybrid fallback to Vector)
+            zh_Hans: 自动（优先混合检索）
         - name: vector
           label:
             en_US: Vector
@@ -149,15 +170,15 @@ spec:
         en_US: Vector Search Weight
         zh_Hans: 向量搜索权重
       description:
-        en_US: 'Balance between vector and keyword search in hybrid mode (0.0 = keyword only, 1.0 = vector only)'
-        zh_Hans: '混合检索中向量搜索的权重（0.0 = 仅关键词，1.0 = 仅向量）'
+        en_US: 'Balance between vector and keyword search in hybrid/auto mode (0.0 = keyword only, 1.0 = vector only)'
+        zh_Hans: '混合/自动检索中向量搜索的权重（0.0 = 仅关键词，1.0 = 仅向量）'
       type: float
       required: false
       default: 0.7
       show_if:
         field: search_type
-        operator: eq
-        value: hybrid
+        operator: neq
+        value: full_text
     - name: query_rewrite
       label:
         en_US: Query Rewriting

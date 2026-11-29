@@ -1161,3 +1161,38 @@ async def test_local_install_interruption_is_recovered_by_next_workspace_sync():
     assert connector._load_workspace_settings.await_count == 1
     assert connector._apply_desired_state.await_count == 2
     assert binding.installation_uuid in connector._known_desired_states
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('known_before', [True, False])
+async def test_failed_installation_is_not_applied_again_on_every_request(known_before):
+    """A retry may install dependencies for minutes while holding the instance-wide state lock."""
+
+    binding = execution_binding('workspace-a')
+    setting = plugin_setting('01', 'a' * 64)
+    failure = {
+        'installation_uuid': setting.installation_uuid,
+        'state': 'failed',
+        'error_code': 'dependency_prepare_failed',
+        'message': 'Plugin dependency installer exited with code 1',
+    }
+    connector = shared_connector([[binding]], {'workspace-a': [setting]})
+    connector.handler = runtime_handler(failed_installations=[failure] if known_before else None)
+    connector.handler.apply_plugin_installation = AsyncMock(return_value=failure)
+    if known_before:
+        await connector.reconcile_projected_workspaces(
+            [ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)]
+        )
+
+    for index in range(3):
+        await connector._prepare_workspace_context(
+            ExecutionContext(
+                instance_uuid='instance-a',
+                workspace_uuid='workspace-a',
+                placement_generation=1,
+                query_uuid=f'query-{index}',
+            )
+        )
+
+    assert connector.handler.apply_plugin_installation.await_count == (0 if known_before else 1)
+    assert setting.installation_uuid in connector._installation_failures

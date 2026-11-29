@@ -962,6 +962,7 @@ class TestAgentRunProxyActions:
                 {'name': 'test/search', 'source': 'mcp', 'source_id': 'bound-mcp'},
                 {'name': 'langbot_mcp_read_resource', 'source': 'mcp', 'source_id': None},
                 {'name': 'exec', 'source': 'builtin', 'source_id': None},
+                {'name': 'read', 'source': 'builtin', 'source_id': None},
             ]
         )
         mock_app.tool_mgr.get_tool_detail = AsyncMock(
@@ -1740,6 +1741,67 @@ class TestAgentRunProxyActions:
         assert 'Failed to get tool detail for test/search' in parsed[1].msg
         assert 'RuntimeError: detail lookup failed' in parsed[1].msg
         assert any('Traceback (most recent call last):' in line for line in parsed[1].continuation)
+
+    @pytest.mark.asyncio
+    async def test_call_tool_logs_expected_rejection_without_traceback(self, app, capsys):
+        """CALL_TOOL keeps expected tool rejections at WARNING without a traceback."""
+        import io
+        import logging
+        from langbot_plugin.utils.log import ServiceFormatter
+        from langbot.pkg.agent.runner.session_registry import get_session_registry
+        from tools.regression.service_logs import records as parse_service_logs
+
+        stream = io.StringIO()
+        log_handler = logging.StreamHandler(stream)
+        log_handler.setFormatter(ServiceFormatter('CORE'))
+        logger = logging.Logger('test-tool-rejection-logging', level=logging.INFO)
+        logger.addHandler(log_handler)
+        app.logger = logger
+        app.tool_mgr.execute_func_call.side_effect = ValueError('Path escapes the workspace boundary.')
+
+        run_id = 'run_proxy_tool_rejection_logging'
+        app.query_pool.cached_queries[909] = self.query()
+        registry = get_session_registry()
+        await registry.unregister(run_id)
+        await registry.register(
+            workspace_id='workspace-a',
+            run_id=run_id,
+            runner_id='plugin:test/runner/default',
+            query_id=909,
+            plugin_identity='test/runner',
+            resources=make_agent_resources(
+                tools=[
+                    {
+                        'tool_name': 'read',
+                        'source': 'builtin',
+                        'source_id': None,
+                    }
+                ]
+            ),
+        )
+        runtime_handler = make_handler(app)
+
+        try:
+            response = await runtime_handler.actions[PluginToRuntimeAction.CALL_TOOL.value](
+                {
+                    'run_id': run_id,
+                    'caller_plugin_identity': 'test/runner',
+                    'tool_name': 'read',
+                    'parameters': {'path': '/outside'},
+                }
+            )
+        finally:
+            await registry.unregister(run_id)
+
+        assert response.code != 0
+        assert response.message == 'Failed to execute tool read: Path escapes the workspace boundary.'
+        assert capsys.readouterr().err == ''
+
+        parsed = list(parse_service_logs(stream.getvalue().splitlines(), 'core'))
+        assert len(parsed) == 1
+        assert parsed[0].level == 'WARN'
+        assert parsed[0].msg == 'Tool read rejected: Path escapes the workspace boundary.'
+        assert parsed[0].continuation == []
 
     @pytest.mark.asyncio
     async def test_call_tool_falls_back_to_host_execution_query(self, app):

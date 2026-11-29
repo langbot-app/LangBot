@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 import pydantic
 import sqlalchemy
+from langbot_plugin.box.errors import BoxValidationError
 
 from ..persistence.dialect import upsert_insert
 
@@ -2130,6 +2131,11 @@ class RuntimeConnectionHandler(handler.Handler):
                 if is_runner_call:
                     return handler.ActionResponse.success(data={'result': result})
                 return handler.ActionResponse.success(data={'tool_response': result})
+            except (ValueError, PermissionError, FileNotFoundError, NotADirectoryError, BoxValidationError) as e:
+                self.ap.logger.warning('Tool %s rejected: %s', tool_name, e)
+                return handler.ActionResponse.error(
+                    message=f'Failed to execute tool {tool_name}: {e}',
+                )
             except Exception as e:
                 self.ap.logger.exception('Failed to execute tool %s', tool_name)
                 return handler.ActionResponse.error(

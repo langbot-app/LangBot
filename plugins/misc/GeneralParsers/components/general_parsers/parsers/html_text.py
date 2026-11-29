@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 import logging
 from typing import Optional
@@ -7,10 +8,14 @@ from typing import Optional
 import markdown
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-from ..utils import decode_text, run_sync
+from ..utils import decode_text, escape_markdown_table_cell, run_sync
 from ..vision import ANALYZE_IMAGE_PROMPT, InvokeVision, sanitize_vision_text
 
 logger = logging.getLogger(__name__)
+
+_NOISE_TAGS = ('script', 'style', 'noscript', 'svg')
+_NOISE_TAG_SET = frozenset(_NOISE_TAGS)
+_VISION_CONCURRENCY = 5
 
 
 async def parse_txt(file_bytes: bytes, filename: str) -> str:
@@ -57,7 +62,7 @@ async def parse_html(
     def _sync():
         html_content = decode_text(file_bytes)
         soup = BeautifulSoup(html_content, 'html.parser')
-        for s in soup(['script', 'style']):
+        for s in soup(_NOISE_TAGS):
             s.decompose()
         vision_tasks, image_count = _prepare_inline_images(soup, enable_vision=invoke_vision is not None)
         container = soup.body if soup.body else soup
@@ -103,13 +108,22 @@ async def _apply_inline_image_vision(
     if invoke_vision is None:
         return full_text, {}
 
+    semaphore = asyncio.Semaphore(_VISION_CONCURRENCY)
+
+    async def _call_vision(task: dict) -> tuple[dict, str, bool]:
+        async with semaphore:
+            try:
+                raw_vision_text = await invoke_vision(task['image_b64'], ANALYZE_IMAGE_PROMPT)
+                return task, raw_vision_text, False
+            except Exception as e:
+                logger.warning(f'Inline image vision call failed: {e}')
+                return task, '', True
+
+    results = await asyncio.gather(*(_call_vision(task) for task in vision_tasks))
     described_count = 0
     failed_count = 0
-    for task in vision_tasks:
-        try:
-            raw_vision_text = await invoke_vision(task['image_b64'], ANALYZE_IMAGE_PROMPT)
-        except Exception as e:
-            logger.warning(f'Inline image vision call failed: {e}')
+    for task, raw_vision_text, failed in results:
+        if failed:
             failed_count += 1
             continue
         vision_text = sanitize_vision_text(raw_vision_text)
@@ -141,7 +155,7 @@ def _extract_structured_text(container) -> list[str]:
             return
 
         name = (node.name or '').lower()
-        if name in {'script', 'style'}:
+        if name in _NOISE_TAG_SET:
             return
 
         if name in {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}:
@@ -188,8 +202,8 @@ def _extract_table(table_element) -> str:
     headers = None
     rows = []
     for tr in table_element.find_all('tr'):
-        th_cells = [th.get_text(separator=' ', strip=True) for th in tr.find_all('th')]
-        td_cells = [td.get_text(separator=' ', strip=True) for td in tr.find_all('td')]
+        th_cells = [escape_markdown_table_cell(th.get_text(separator=' ', strip=True)) for th in tr.find_all('th')]
+        td_cells = [escape_markdown_table_cell(td.get_text(separator=' ', strip=True)) for td in tr.find_all('td')]
         if headers is None and th_cells:
             headers = th_cells + td_cells
             continue
