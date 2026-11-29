@@ -21,7 +21,7 @@ from langbot_plugin.api.entities.builtin.rag.models import (
     IngestionResult,
 )
 from langbot_plugin.api.entities.builtin.rag.enums import DocumentStatus
-from store.recall import matches_filters, select_memories
+from store.recall import matches_filters, resolve_relative_date_hints, select_memories
 from store.serialization import serialized_write
 from store.episode_provenance import normalize_provenance
 from store.consolidation import invalidate_derived
@@ -252,6 +252,17 @@ class LongTermMemoryEngine(KnowledgeEngine):
             recency_hint = self._recency_hint(meta.get("event_at") or timestamp)
             if recency_hint != "unknown":
                 hints.append(f"recency:{recency_hint}")
+            event_at = str(meta.get("event_at", "") or "")
+            if event_at:
+                hints.append(f"event_at:{event_at}")
+            hints.extend(
+                resolve_relative_date_hints(
+                    content,
+                    event_at=event_at,
+                    timestamp=timestamp,
+                    source=str(meta.get("source", "") or ""),
+                )
+            )
             if sender_id and str(meta.get("sender_id", "")) == sender_id:
                 hints.append("speaker:current")
             if self._has_update_signal(meta):
