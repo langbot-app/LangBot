@@ -13,6 +13,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from tools.regression.http_bot import group_request, valid_group_settings
@@ -101,6 +102,7 @@ def validate(profile, *, load_overrides=None):
         'verification',
         'resource_limits',
         'coverage_suite',
+        'database_backend',
         'execution',
         'performance_mode',
         'scenario_groups',
@@ -122,6 +124,8 @@ def validate(profile, *, load_overrides=None):
             phase.update(load_overrides)
     if 'coverage_suite' in profile and not re.fullmatch(r'[a-z][a-z0-9_-]*', str(profile['coverage_suite'])):
         raise ValueError('coverage_suite must be a stable suite identifier')
+    if 'database_backend' in profile and profile['database_backend'] not in {'sqlite', 'postgresql'}:
+        raise ValueError('database_backend must be sqlite or postgresql')
     if profile.get('performance_mode', 'gate') not in {'gate', 'observe'}:
         raise ValueError('performance_mode must be gate or observe')
     if 'scenario_groups' in profile:
@@ -521,12 +525,19 @@ def validate(profile, *, load_overrides=None):
         'pid_files',
         'containers',
         'box_data_root',
+        'service_logs',
     }:
-        raise ValueError('observe accepts health, pids, pid_files, containers, box_data_root')
+        raise ValueError('observe accepts health, pids, pid_files, containers, box_data_root, service_logs')
     if 'box_data_root' in observed and (
         not isinstance(observed['box_data_root'], str) or not observed['box_data_root']
     ):
         raise ValueError('observe.box_data_root must name the deployment Box data directory')
+    if 'service_logs' in observed:
+        if not isinstance(observed['service_logs'], dict) or any(
+            not isinstance(name, str) or not name or not isinstance(path, str) or not path
+            for name, path in observed['service_logs'].items()
+        ):
+            raise ValueError('observe.service_logs must map non-empty service names to paths')
     if not isinstance(observed.get('health'), dict) or not observed['health']:
         raise ValueError('observe.health must contain at least one health endpoint')
     for name, url in observed['health'].items():
@@ -592,6 +603,15 @@ class Suite:
         self.secrets = [
             value for key, value in self.env.items() if ('API_KEY' in key or key == 'LANGBOT_QA_GROUP_SECRET') and value
         ]
+        database_urls = {
+            self.env.get('LANGBOT_REGRESSION_DATABASE_URL'),
+            profile.get('vars', {}).get('core_db_url'),
+        }
+        for database_url in database_urls - {None, ''}:
+            self.secrets.append(database_url)
+            password = urlsplit(database_url).password
+            if password:
+                self.secrets.append(unquote(password))
 
     def timeout(self, maximum):
         return self.execution.timeout(maximum) if self.execution else maximum
@@ -606,7 +626,11 @@ class Suite:
             private = self.output / '.private'
             private.mkdir(exist_ok=True, mode=0o700)
             path = private / name
-        path.write_text(json.dumps(value, ensure_ascii=False, indent=2))
+        serialized = json.dumps(value, ensure_ascii=False, indent=2)
+        if name != 'request.json':
+            for secret in self.secrets:
+                serialized = serialized.replace(secret, '[REDACTED]')
+        path.write_text(serialized)
         path.chmod(0o600)
         return str(path)
 
@@ -900,6 +924,8 @@ class Suite:
             observe_args += ['--container', container]
         if observed.get('box_data_root'):
             observe_args += ['--box-data-root', self.path(observed['box_data_root'])]
+        for name, path in observed.get('service_logs', {}).items():
+            observe_args += ['--service-log', f'{name}={self.path(path)}']
         if verification := self.profile.get('verification'):
             observe_args += [
                 '--ledger-db',

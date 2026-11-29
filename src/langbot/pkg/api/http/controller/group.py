@@ -20,6 +20,7 @@ from ....workspace.errors import WorkspaceNotFoundError
 from ....cloud.entitlements import EntitlementUnavailableError
 from ....core.errors import TaskCapacityError
 from ....rag.errors import KnowledgeIngestionInProgressError
+from ....plugin.errors import PluginRuntimeNotConnectedError
 from ...application.contracts import ApplicationAPIException
 from ....provider.modelmgr.codex_errors import CodexProviderError
 from ....i18n import DEFAULT_LANGUAGE, language, language_scope, t, error_text
@@ -48,12 +49,13 @@ preregistered_groups: list[type[RouterGroup]] = []
 
 
 def group_class(name: str, path: str) -> typing.Callable[[typing.Type[RouterGroup]], typing.Type[RouterGroup]]:
-    """注册一个 RouterGroup"""
+    """Register a RouterGroup idempotently by (name, path)."""
 
     def decorator(cls: typing.Type[RouterGroup]) -> typing.Type[RouterGroup]:
         cls.name = name
         usage.GROUPS.add(name)
         cls.path = path
+        preregistered_groups[:] = [c for c in preregistered_groups if (c.name, c.path) != (name, path)]
         preregistered_groups.append(cls)
         return cls
 
@@ -320,6 +322,8 @@ class RouterGroup(abc.ABC):
                         return self.http_status(409, e.code, str(e))
                     if isinstance(e, TaskCapacityError):
                         return self.http_status(429, 'task_capacity_exceeded', str(e))
+                    if isinstance(e, PluginRuntimeNotConnectedError):
+                        return self.http_status(503, 'plugin_runtime_not_connected', str(e))
                     if isinstance(e, ApplicationAPIException) and 400 <= e.error.status_code < 500:
                         # Application operations carry their own client-facing
                         # status (e.g. a disabled plugin is 403 permission_denied).

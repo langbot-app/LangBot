@@ -37,24 +37,65 @@ class ReportCountsTests(unittest.TestCase):
         self.assertEqual(self.count('<testsuites/>')['tests'], 0)
 
 
-def _wait_for(path):
-    deadline = time.monotonic() + 10
+def _wait_for(path, *, timeout=10):
+    deadline = time.monotonic() + timeout
+    last_error = None
     while time.monotonic() < deadline:
         if path.exists():
-            return json.loads(path.read_text())
+            try:
+                return json.loads(path.read_text(encoding='utf-8'))
+            except (FileNotFoundError, json.JSONDecodeError) as exc:
+                last_error = exc
         time.sleep(0.02)
-    raise AssertionError('Scenario never started its detached child')
+    detail = f' (last error: {last_error})' if last_error is not None else ''
+    raise AssertionError(f'Scenario never started its detached child{detail}')
 
 
 def _tree_command(pid_file, *, exit_parent=False):
+    pid_path = Path(pid_file)
+    tmp_path = pid_path.with_name(pid_path.name + '.tmp')
     child = 'import os,signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(60)'
-    script = (
-        'import json,os,subprocess,sys,time; '
-        f'child=subprocess.Popen([sys.executable,"-c",{child!r}],start_new_session=True); '
-        f'open({str(pid_file)!r},"w").write(json.dumps([os.getpid(),child.pid])); '
-        + ('time.sleep(0.15)' if exit_parent else 'time.sleep(60)')
+    script = '\n'.join(
+        [
+            'import json, os, subprocess, sys, time',
+            f'child = subprocess.Popen([sys.executable, "-c", {child!r}], start_new_session=True)',
+            f'tmp = {str(tmp_path)!r}',
+            'with open(tmp, "w", encoding="utf-8") as handle:',
+            '    json.dump([os.getpid(), child.pid], handle)',
+            f'os.replace(tmp, {str(pid_path)!r})',
+            'time.sleep(0.15)' if exit_parent else 'time.sleep(60)',
+        ]
     )
     return [sys.executable, '-c', script]
+
+
+class PidFileAtomicWriteTests(unittest.TestCase):
+    def test_tree_command_atomically_replaces_pid_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / 'pids.json'
+            command = _tree_command(pid_file)
+            self.assertEqual(command[:2], [sys.executable, '-c'])
+            self.assertIn(f'os.replace(tmp, {str(pid_file)!r})', command[2])
+            self.assertIn(f'tmp = {str(pid_file.with_name("pids.json.tmp"))!r}', command[2])
+
+    def test_wait_for_retries_transient_partial_json_and_reads_atomic_replace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / 'pids.json'
+            pid_file.write_text('', encoding='utf-8')
+            tmp_file = pid_file.with_name('pids.json.tmp')
+            original_sleep = time.sleep
+            calls = {'count': 0}
+
+            def publish_on_retry(seconds):
+                calls['count'] += 1
+                if calls['count'] == 1:
+                    tmp_file.write_text('[101, 202]', encoding='utf-8')
+                    tmp_file.replace(pid_file)
+                original_sleep(0)
+
+            with patch('tools.tests.test_skill_artifact_soak.time.sleep', side_effect=publish_on_retry):
+                self.assertEqual(_wait_for(pid_file, timeout=1), [101, 202])
+            self.assertGreaterEqual(calls['count'], 1)
 
 
 def _assert_gone(pids):

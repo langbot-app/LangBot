@@ -47,6 +47,7 @@ class RuntimeContext:
         self.runtime_identity: RuntimeIdentity | None = None
         self.worker_policy: PluginWorkerPolicy | None = None
         self.runtime_profile: Literal["oss_dev", "shared"] | None = None
+        self.closing = False
         self._runtime_configuration_ready = asyncio.Event()
 
         # Compatibility fence for the still-global PluginManager. It is not

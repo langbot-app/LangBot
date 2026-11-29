@@ -1,0 +1,419 @@
+{
+  "src/langbot/pkg/agent/runner/event_log_store.py": {
+    "DIALECT_NAME_BRANCH": {
+      "id": "S03,S05",
+      "count": 2,
+      "coverage_tier": "partial",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/integration/persistence/test_runner_timestamps_postgres.py",
+        "tests/unit_tests/agent/test_event_log_transcript.py",
+        "tests/unit_tests/agent/test_run_recovery.py",
+        "tests/unit_tests/agent/test_steering_persistence.py"
+      ],
+      "notes": "Aggregates S03 (partial) and S05 (sufficient); conservative rollup is partial until PG _steering_field is covered.",
+      "items": [
+        {
+          "id": "S03",
+          "line": 57,
+          "symbol": "EventLogStore._steering_field",
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/agent/test_steering_persistence.py",
+            "tests/unit_tests/agent/test_event_log_transcript.py"
+          ],
+          "notes": "S03: SQLite branch covered (1/2B=50%), but PostgreSQL cast(...JSON)[\"steering\"] branch at L58 has 0 unit/integration tests."
+        },
+        {
+          "id": "S05",
+          "line": 149,
+          "symbol": "EventLogStore._append_in_transaction",
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/agent/test_event_log_transcript.py",
+            "tests/unit_tests/agent/test_steering_persistence.py",
+            "tests/unit_tests/agent/test_run_recovery.py",
+            "tests/integration/persistence/test_runner_timestamps_postgres.py"
+          ],
+          "notes": "S05: both SQLite and PostgreSQL insert + event_id conflict idempotency verified (12/12L 100%, 7/8B 87.5%)."
+        }
+      ]
+    },
+    "DIALECT_SQL_FUNC": {
+      "id": "S04",
+      "count": 1,
+      "coverage_tier": "partial",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/unit_tests/agent/test_steering_persistence.py",
+        "tests/unit_tests/agent/test_event_log_transcript.py"
+      ],
+      "notes": "S04 (L59 EventLogStore._steering_field): SQLite func.json_extract covered, but sibling PG branch L58 lacks parity assertions before dialect helper extraction."
+    },
+    "STORAGE_DIALECT_IMPORT": {
+      "id": "S01,S02",
+      "count": 2,
+      "coverage_tier": "partial",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/integration/persistence/test_runner_timestamps_postgres.py",
+        "tests/unit_tests/agent/test_event_log_transcript.py",
+        "tests/unit_tests/agent/test_orchestrator_integration.py",
+        "tests/unit_tests/agent/test_steering_persistence.py"
+      ],
+      "notes": "Aggregates S01 (partial, PG dialect import) and S02 (sufficient, SQLite dialect import).",
+      "items": [
+        {
+          "id": "S01",
+          "line": 12,
+          "symbol": "<module> (postgresql.insert)",
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/integration/persistence/test_runner_timestamps_postgres.py",
+            "tests/unit_tests/agent/test_event_log_transcript.py"
+          ],
+          "notes": "S01: PostgreSQL insert runs in postgres-contracts, but PG _steering_field path (L58) has 0 tests."
+        },
+        {
+          "id": "S02",
+          "line": 12,
+          "symbol": "<module> (sqlite.insert)",
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/agent/test_event_log_transcript.py",
+            "tests/unit_tests/agent/test_steering_persistence.py",
+            "tests/unit_tests/agent/test_orchestrator_integration.py"
+          ],
+          "notes": "S02: SQLite upsert, conflict idempotency, and steering persistence verified with real DB assertions (100%L/87.5%B)."
+        }
+      ]
+    }
+  },
+  "src/langbot/pkg/agent/runner/persistent_state_store.py": {
+    "DIALECT_NAME_BRANCH": {
+      "id": "S08",
+      "count": 1,
+      "coverage_tier": "partial",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/unit_tests/agent/test_state_store.py"
+      ],
+      "notes": "S08 (L105 PersistentStateStore._upsert_state_row): 7/15L (46.7%), 1/4B (25.0%); only SQLite branch tested, PG (L118) and fallback branches uncovered."
+    },
+    "STORAGE_DIALECT_IMPORT": {
+      "id": "S06,S07",
+      "count": 2,
+      "coverage_tier": "none",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/unit_tests/agent/test_state_api_auth.py",
+        "tests/unit_tests/agent/test_state_store.py"
+      ],
+      "notes": "Aggregates S06 (none, PG dialect import) and S07 (sufficient, SQLite dialect import).",
+      "items": [
+        {
+          "id": "S06",
+          "line": 16,
+          "symbol": "<module> (postgresql_insert)",
+          "coverage_tier": "none",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [],
+          "notes": "S06: PostgreSQL upsert branch at L118 has 0 unit tests, 0 PG integration tests, and 0 blackbox/daily evidence."
+        },
+        {
+          "id": "S07",
+          "line": 17,
+          "symbol": "<module> (sqlite_insert)",
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/agent/test_state_store.py",
+            "tests/unit_tests/agent/test_state_api_auth.py"
+          ],
+          "notes": "S07: SQLite upsert, concurrent first-write, binding isolation, and size limits verified with real SQLite tests (88.9%L/78.3%B)."
+        }
+      ]
+    }
+  },
+  "src/langbot/pkg/agent/runner/run_ledger_store.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S09",
+      "count": 1,
+      "coverage_tier": "sufficient",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/unit_tests/agent/test_run_ledger_store.py",
+        "tests/unit_tests/agent/test_run_recovery.py",
+        "tests/integration/persistence/test_sqlite_concurrency.py",
+        "tests/integration/persistence/test_runner_timestamps_postgres.py"
+      ],
+      "notes": "S09 (L15 write_admission): state machine, write locks, cancel rollback, and SQLite/PG compatibility verified (85.7%L/71.0%B)."
+    }
+  },
+  "src/langbot/pkg/api/http/controller/group.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S10",
+      "count": 1,
+      "coverage_tier": "sufficient",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/unit_tests/api/http/test_internal_error_responses.py"
+      ],
+      "notes": "S10 (L8 sqlalchemy.exc): _is_transient_auth_failure 5/5L (100%), 4/4B (100%) verifying transient DB 503 vs real auth 401."
+    }
+  },
+  "src/langbot/pkg/api/http/controller/groups/knowledge/migration.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S11",
+      "count": 1,
+      "coverage_tier": "partial",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/unit_tests/api/test_knowledge_migration_runtime_fence.py",
+        "tests/integration/persistence/test_migrations_postgres.py"
+      ],
+      "notes": "S11 (L8 sqlalchemy): core SQL migration logic tested, but the 3 HTTP route handlers (L429-520) and plugin retry/failure branches are uncovered."
+    }
+  },
+  "src/langbot/pkg/api/http/controller/groups/plugins.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S12",
+      "count": 1,
+      "coverage_tier": "partial",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/integration/api/test_plugins_security.py"
+      ],
+      "notes": "S12 (L15 sqlalchemy): integration tests hit /config redaction, but unit coverage of _get_stored_plugin_config (L157-164) is 0% and fallback branch lacks assertions."
+    }
+  },
+  "src/langbot/pkg/api/http/controller/groups/system.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S13",
+      "count": 1,
+      "coverage_tier": "partial",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/integration/api/test_fresh_oss_workspace_journey.py"
+      ],
+      "notes": "S13 (L4 sqlalchemy): OSS SQLite integration journey covers happy path, but unit coverage is 9.6%L/0%B and cloud_runtime tenant_uow/error branches are untested."
+    }
+  },
+  "src/langbot/pkg/api/http/service/monitoring.py": {
+    "DIALECT_NAME_BRANCH": {
+      "id": "S14",
+      "count": 1,
+      "coverage_tier": "sufficient",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/unit_tests/api/service/test_monitoring_sessions.py",
+        "tests/integration/api/test_monitoring.py",
+        "tests/integration/persistence/test_monitoring_postgres.py"
+      ],
+      "notes": "S14 (L188 MonitoringService._summary_writer): 1/1L (100%), verified on SQLite and PostgreSQL (including required session_summary suite)."
+    }
+  },
+  "src/langbot/pkg/api/http/service/pipeline_migration.py": {
+    "DIALECT_NAME_BRANCH": {
+      "id": "S15,S16",
+      "count": 2,
+      "coverage_tier": "partial",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/integration/persistence/test_pipeline_admission_postgres.py",
+        "tests/unit_tests/api/service/test_pipeline_migration.py",
+        "tests/unit_tests/api/service/test_pipeline_migration_pending_interactions.py"
+      ],
+      "notes": "Aggregates S15 (sufficient) and S16 (partial); needs characterization test for _lock unsupported-dialect error.",
+      "items": [
+        {
+          "id": "S15",
+          "line": 322,
+          "symbol": "PipelineMigrationService._interaction_state",
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/api/service/test_pipeline_migration_pending_interactions.py",
+            "tests/unit_tests/api/service/test_pipeline_migration.py",
+            "tests/integration/persistence/test_pipeline_admission_postgres.py"
+          ],
+          "notes": "S15: SQLite, PostgreSQL, and unsupported-dialect fail-closed branches all asserted (2/2B 100%)."
+        },
+        {
+          "id": "S16",
+          "line": 891,
+          "symbol": "PipelineMigrationService._lock",
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/api/service/test_pipeline_migration.py",
+            "tests/integration/persistence/test_pipeline_admission_postgres.py"
+          ],
+          "notes": "S16: supported SQLite/PG lock paths covered (3/4B 75%), but unsupported-dialect MigrationError branch at L892 is uncovered."
+        }
+      ]
+    }
+  },
+  "src/langbot/pkg/persistence/database.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S17",
+      "count": 1,
+      "coverage_tier": "sufficient",
+      "mutation_status": "verified",
+      "refactor_admitted": true,
+      "tests": [
+        "tests/integration/persistence/test_migrations.py",
+        "tests/integration/persistence/test_migrations_postgres.py",
+        "tests/integration/persistence/test_release_migration_postgres.py",
+        "tests/unit_tests/persistence/test_database_decorator.py"
+      ],
+      "notes": "S17 (L8 core.app TYPE_ONLY): pure type annotation import; file 24/25L (96.0%) exercised across full SQLite and PG migration suites. R2-5D-1 mutation certification: declaration-only module yields 0 AST candidates; 4 statement-level decorator mutants all killed by test_database_decorator.py; 27 passed/21 skipped in 3 independent original runs."
+    }
+  },
+  "src/langbot/pkg/persistence/legacy_migration.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S18",
+      "count": 1,
+      "coverage_tier": "partial",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/integration/skill/test_legacy_skill_migration.py",
+        "tests/integration/storage/test_legacy_storage_migration.py"
+      ],
+      "notes": "S18 (L17 api.application.context): integration tests cover main migration flow, but unit coverage is 0% and ExecutionContext rejection lacks unit tests."
+    }
+  },
+  "src/langbot/pkg/persistence/media.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S19",
+      "count": 1,
+      "coverage_tier": "sufficient",
+      "mutation_status": "verified",
+      "refactor_admitted": true,
+      "tests": [
+        "tests/unit_tests/persistence/test_media_reference_text.py",
+        "tests/unit_tests/persistence/test_resource_urls.py",
+        "tests/integration/persistence/test_media_reference_postgres.py",
+        "tests/unit_tests/agent/test_run_ledger_store.py",
+        "tests/unit_tests/persistence/test_resource_url_boundary_gaps.py"
+      ],
+      "notes": "S19 (L47 MediaReferenceText.process_bind_param): 11/11L (100%), 4/4B (100%), file 98.0%L/100%B with SQLite and PG behavioral assertions. R2-5D-1: 12 mutants -> 8 killed, 2 cache_ok flag mutants NO_NEW_TEST_JUSTIFIED, 2 MediaReferenceJSON guard mutants closed by test_resource_url_boundary_gaps.py; 136 passed/46 skipped in 3 independent original runs."
+    }
+  },
+  "src/langbot/pkg/persistence/mgr.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S20",
+      "count": 1,
+      "coverage_tier": "partial",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/integration/persistence/test_migrations.py",
+        "tests/integration/persistence/test_migrations_postgres.py",
+        "tests/unit_tests/persistence/test_tenant_uow.py",
+        "tests/unit_tests/persistence/test_tenant_uow_failed_commit.py"
+      ],
+      "notes": "S20 (L22 core.app TYPE_ONLY): import itself is type-only, but mgr.py unit coverage is only 30.7%L/11.4%B."
+    }
+  },
+  "src/langbot/pkg/persistence/release_migration.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S21,S22,S23,S24",
+      "count": 4,
+      "coverage_tier": "none",
+      "mutation_status": "not_run",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/integration/persistence/test_release_migration_postgres.py",
+        "tests/unit_tests/persistence/test_release_migration.py"
+      ],
+      "notes": "Aggregates S21 (partial) and S22-S24 (none, untested CLI entrypoint run_cloud_release_migration_from_config).",
+      "items": [
+        {
+          "id": "S21",
+          "line": 12,
+          "symbol": "<module> (SUPPORTED_PGVECTOR_DIMENSIONS)",
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/persistence/test_release_migration.py",
+            "tests/integration/persistence/test_release_migration_postgres.py"
+          ],
+          "notes": "S21: valid dimensions covered in unit and PG integration tests, but invalid allowed_dimensions rejection at L152 is uncovered."
+        },
+        {
+          "id": "S22",
+          "line": 13,
+          "symbol": "<module> (core_app)",
+          "coverage_tier": "none",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [],
+          "notes": "S22: runtime call site run_cloud_release_migration_from_config() at L186 has 0/5L (0%) coverage across all test suites."
+        },
+        {
+          "id": "S23",
+          "line": 14,
+          "symbol": "<module> (LoadConfigStage)",
+          "coverage_tier": "none",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [],
+          "notes": "S23: runtime call site run_cloud_release_migration_from_config() at L188 has 0/5L (0%) coverage across all test suites."
+        },
+        {
+          "id": "S24",
+          "line": 15,
+          "symbol": "<module> (SetupLoggerStage)",
+          "coverage_tier": "none",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [],
+          "notes": "S24: runtime call site run_cloud_release_migration_from_config() at L189 has 0/5L (0%) coverage across all test suites."
+        }
+      ]
+    }
+  },
+  "src/langbot/pkg/persistence/resource_urls.py": {
+    "LAYER_IMPORT_VIOLATION": {
+      "id": "S25",
+      "count": 1,
+      "coverage_tier": "sufficient",
+      "mutation_status": "pending_gaps",
+      "refactor_admitted": false,
+      "tests": [
+        "tests/unit_tests/persistence/test_resource_urls.py",
+        "tests/integration/persistence/test_monitoring_postgres.py",
+        "tests/e2e/test_local_runner_fake_provider.py",
+        "tests/unit_tests/persistence/test_resource_url_boundary_gaps.py"
+      ],
+      "notes": "S25 (L264 refresh_images): 91.0%L/80.5%B covering concurrency, deduplication, cancel lock release, TTL, rollback, and PG/E2E. R2-5D-1: 143 mutants -> 118 killed, 2 closed by test_resource_url_boundary_gaps.py (uninstall literal reads, canonical-chain termination), 13 NO_NEW_TEST_JUSTIFIED, 10 UNRESOLVED (PG-only branch/race mutants and concurrency timeouts; PostgreSQL unavailable on the 186 runtime). Admission withheld until the PG/concurrency gaps are executed."
+    }
+  }
+}

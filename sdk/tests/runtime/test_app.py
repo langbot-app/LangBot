@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import signal
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,6 +19,7 @@ from langbot_plugin.entities.io.context import (
     PluginWorkerPolicy,
     RuntimeIdentity,
 )
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 
 
 class FakePluginManager:
@@ -27,6 +29,7 @@ class FakePluginManager:
         self.context = context
         self.calls = []
         self.handlers = []
+        self.installation_controllers = []
         self.instances.append(self)
 
     async def ensure_all_plugins_dependencies_installed(self):
@@ -41,6 +44,13 @@ class FakePluginManager:
 
     async def shutdown_all_plugins(self):
         self.calls.append("shutdown_all")
+
+    def mark_stdio_connections_expecting_eof(self):
+        self.calls.append("mark_stdio")
+        for controller in self.installation_controllers:
+            connection = getattr(controller, "connection", None)
+            if connection is not None:
+                connection.expecting_eof = True
 
     def mark_control_connection_ready(self):
         self.calls.append("control_ready")
@@ -96,6 +106,14 @@ class FakeConnection:
         self.closed = False
 
     async def close(self):
+        self.closed = True
+
+
+class FakeStdioWriter:
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
         self.closed = True
 
 
@@ -538,7 +556,62 @@ async def test_runtime_application_shutdown_delegates_to_plugin_manager(monkeypa
 
     await app.shutdown()
 
-    assert FakePluginManager.instances[-1].calls == ["shutdown_all"]
+    assert FakePluginManager.instances[-1].calls == ["mark_stdio", "shutdown_all"]
+
+
+async def test_runtime_application_shutdown_fences_stdio_before_control_close(
+    monkeypatch,
+):
+    FakePluginManager.instances = []
+    monkeypatch.setattr(
+        runtime_app.plugin_mgr_cls,
+        "PluginManager",
+        FakePluginManager,
+    )
+    monkeypatch.setattr(
+        runtime_app.stdio_controller_server,
+        "StdioServerController",
+        FakeServerController,
+    )
+    monkeypatch.setattr(
+        runtime_app.ws_controller_server,
+        "WebSocketServerController",
+        FakeServerController,
+    )
+    app = runtime_app.RuntimeApplication(_args())
+    manager = FakePluginManager.instances[-1]
+    installation_connection = StdioConnection(
+        asyncio.StreamReader(),
+        FakeStdioWriter(),
+    )
+    manager.installation_controllers = [
+        SimpleNamespace(connection=installation_connection)
+    ]
+    control_connection = StdioConnection(
+        asyncio.StreamReader(),
+        FakeStdioWriter(),
+    )
+    observed_at_close = []
+
+    class RecordingControlHandler(FakeControlHandler):
+        async def close(self):
+            observed_at_close.append(
+                (
+                    app.context.closing,
+                    installation_connection.expecting_eof,
+                    control_connection.expecting_eof,
+                )
+            )
+            await super().close()
+
+    app.context.control_handler = RecordingControlHandler(
+        control_connection, app.context
+    )
+
+    await app.shutdown()
+
+    assert observed_at_close == [(True, True, True)]
+    assert manager.calls == ["mark_stdio", "shutdown_all"]
 
 
 def test_runtime_main_configures_logging_and_runs_application(monkeypatch):

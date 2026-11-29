@@ -10,14 +10,14 @@ import base64
 import contextlib
 import contextvars
 import copy
-import traceback
 import uuid
 from dataclasses import dataclass
 
 import pydantic
 import sqlalchemy
-import sqlalchemy.dialects.postgresql
-import sqlalchemy.dialects.sqlite
+from langbot_plugin.box.errors import BoxValidationError
+
+from ..persistence.dialect import upsert_insert
 
 from langbot_plugin.runtime.io import handler
 from langbot_plugin.runtime.io.connection import Connection
@@ -89,6 +89,7 @@ _HOST_RESERVED_QUERY_VAR_PREFIXES = (
 _HOST_RESERVED_QUERY_VAR_KEYS = frozenset(
     {
         '_activated_skills',
+        '_bot_command_settings',
         '_fallback_model_uuids',
         '_routed_by_rule',
         '_message_route_id',
@@ -1270,7 +1271,11 @@ class RuntimeConnectionHandler(handler.Handler):
                     data={},
                 )
             except Exception as e:
-                traceback.print_exc()
+                self.ap.logger.exception(
+                    'Failed to initialize plugin settings for %s/%s',
+                    plugin_author,
+                    plugin_name,
+                )
                 return handler.ActionResponse.error(
                     message=f'Failed to initialize plugin settings: {e}',
                 )
@@ -2126,8 +2131,13 @@ class RuntimeConnectionHandler(handler.Handler):
                 if is_runner_call:
                     return handler.ActionResponse.success(data={'result': result})
                 return handler.ActionResponse.success(data={'tool_response': result})
+            except (ValueError, PermissionError, FileNotFoundError, NotADirectoryError, BoxValidationError) as e:
+                self.ap.logger.warning('Tool %s rejected: %s', tool_name, e)
+                return handler.ActionResponse.error(
+                    message=f'Failed to execute tool {tool_name}: {e}',
+                )
             except Exception as e:
-                traceback.print_exc()
+                self.ap.logger.exception('Failed to execute tool %s', tool_name)
                 return handler.ActionResponse.error(
                     message=f'Failed to execute tool {tool_name}: {e}',
                 )
@@ -2192,7 +2202,7 @@ class RuntimeConnectionHandler(handler.Handler):
 
                 return handler.ActionResponse.success(data={'tool': tool_detail})
             except Exception as e:
-                traceback.print_exc()
+                self.ap.logger.exception('Failed to get tool detail for %s', tool_name)
                 return handler.ActionResponse.error(
                     message=f'Failed to get tool detail for {tool_name}: {e}',
                 )
@@ -2305,24 +2315,19 @@ class RuntimeConnectionHandler(handler.Handler):
                 )
                 return handler.ActionResponse.success(data={})
 
-            dialect_name = self.ap.persistence_mgr.get_db_engine().dialect.name
-            insert = {
-                'postgresql': sqlalchemy.dialects.postgresql.insert,
-                'sqlite': sqlalchemy.dialects.sqlite.insert,
-            }.get(dialect_name)
-            if insert is None:
-                return handler.ActionResponse.error(message=f'Unsupported storage database dialect: {dialect_name}')
+            try:
+                insert_statement = upsert_insert(self.ap.persistence_mgr, persistence_bstorage.BinaryStorage)
+            except ValueError as exc:
+                return handler.ActionResponse.error(message=str(exc))
             await self.ap.persistence_mgr.execute_async(
-                insert(persistence_bstorage.BinaryStorage)
-                .values(
+                insert_statement.values(
                     workspace_uuid=action_context.workspace_uuid,
                     unique_key=unique_key,
                     key=key,
                     owner_type=owner_type,
                     owner=owner,
                     value=value,
-                )
-                .on_conflict_do_update(
+                ).on_conflict_do_update(
                     index_elements=['workspace_uuid', 'unique_key'],
                     set_={'value': value},
                 )
