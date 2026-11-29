@@ -1799,7 +1799,7 @@ class TestAgentRunProxyActions:
 
         parsed = list(parse_service_logs(stream.getvalue().splitlines(), 'core'))
         assert len(parsed) == 1
-        assert parsed[0].level == 'WARNING'
+        assert parsed[0].level == 'WARN'
         assert parsed[0].msg == 'Tool read rejected: Path escapes the workspace boundary.'
         assert parsed[0].continuation == []
 
