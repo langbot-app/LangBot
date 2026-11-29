@@ -360,7 +360,7 @@ export function ExtractForm({ step, config, set }: FormProps) {
           }
           render={(row, index) => (
             <>
-              <div className="grid grid-cols-[1fr_96px] gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)_96px] gap-2">
                 <Input
                   value={str(row.key)}
                   placeholder={t('workflows.extract.keyPlaceholder')}
@@ -453,7 +453,7 @@ export function ConditionForm({ step, config, set }: FormProps) {
             });
           return (
             <>
-              <div className="grid grid-cols-[1fr_120px] gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
                 <Input
                   value={str(row.label)}
                   placeholder={t('workflows.branches.unnamed', {
@@ -593,7 +593,7 @@ export function RememberForm({ step, config, set }: FormProps) {
             const op = str(row.op) || 'set';
             return (
               <>
-                <div className="grid grid-cols-[1fr_120px] gap-2">
+                <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
                   <Input
                     value={str(row.key)}
                     placeholder={t('workflows.remember.keyPlaceholder')}
@@ -675,7 +675,7 @@ export function SendForm({ step, config, set }: FormProps) {
           ]}
         />
       </Field>
-      <div className="grid grid-cols-[120px_1fr] gap-2">
+      <div className="grid grid-cols-[120px_minmax(0,1fr)] gap-2">
         <Field label={t('workflows.send.targetType')}>
           <OptionSelect
             value={str(config.target_type) || 'group'}
@@ -717,7 +717,7 @@ export function HttpForm({ step, config, set }: FormProps) {
   const headers = rowsOf(config.headers);
   return (
     <>
-      <div className="grid grid-cols-[104px_1fr] gap-2">
+      <div className="grid grid-cols-[104px_minmax(0,1fr)] gap-2">
         <Field label={t('workflows.http.method')}>
           <OptionSelect
             value={method}

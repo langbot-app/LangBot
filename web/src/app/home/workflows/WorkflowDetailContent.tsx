@@ -68,6 +68,7 @@ import TemplateChooser from './editor/TemplateChooser';
 import RunHistory from './history/RunHistory';
 import { parseIssue } from './lib/issues';
 import { withPositions } from './lib/layout';
+import { adapterApis } from './lib/platform';
 
 const EMPTY_RESOURCES: EditorResources = {
   models: [],
@@ -183,13 +184,38 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const [templatesDismissed, setTemplatesDismissed] = useState(false);
   // Panes beside the canvas, each toggled by its own button.
   const [testOpen, setTestOpen] = useState(
-    () => localStorage.getItem(TEST_OPEN_KEY) === '1',
+    () =>
+      // On small screens the canvas comes first.
+      window.innerWidth >= 1024 && localStorage.getItem(TEST_OPEN_KEY) === '1',
   );
   const [detailsOpen, setDetailsOpen] = useState(false);
   const layoutRef = useRef<HTMLDivElement>(null);
+  // Phone layout whenever the editor itself is narrow, e.g. a tablet with the
+  // sidebar open. Matches the @3xl container queries.
+  const [box, setBox] = useState({ compact: false, short: false });
+  const observeLayout = useCallback((element: HTMLDivElement | null) => {
+    layoutRef.current = element;
+    if (!element) return;
+    const measure = () => {
+      const compact = element.clientWidth < 768;
+      const short = element.clientHeight < 320;
+      setBox((current) =>
+        current.compact === compact && current.short === short
+          ? current
+          : { compact, short },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      layoutRef.current = null;
+    };
+  }, []);
   const toggleTest = (open: boolean) => {
     setTestOpen(open);
-    localStorage.setItem(TEST_OPEN_KEY, open ? '1' : '0');
+    if (!box.compact) localStorage.setItem(TEST_OPEN_KEY, open ? '1' : '0');
     if (open && isNarrow(layoutRef.current)) setDetailsOpen(false);
   };
   const toggleDetails = useCallback((open: boolean) => {
@@ -283,7 +309,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                     {
                       label: extractI18nObject(adapter.label),
                       events: adapter.spec.supported_events ?? [],
-                      apis: adapter.spec.supported_apis ?? [],
+                      apis: adapterApis(adapter.spec.supported_apis),
                       specific: (adapter.spec.platform_specific_apis ?? []).map(
                         (item) => ({
                           action: item.action,
@@ -509,6 +535,8 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         lastRun,
         resources,
         readOnly: !canManage,
+        compact: box.compact,
+        short: box.short,
         undo,
         redo,
         canUndo: historySize.past > 0,
@@ -526,6 +554,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       lastRun,
       resources,
       canManage,
+      box,
       undo,
       redo,
       historySize,
@@ -544,6 +573,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   return (
     <EditorContext.Provider value={editor}>
       <ProcessorDetailWorkbench
+        canvas
         key={id}
         title={`${workflow.emoji || '🧭'} ${workflow.name}`}
         titleBadge={
@@ -603,16 +633,27 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                     <Copy className="size-4" />
                     {t('workflows.copy')}
                   </DropdownMenuItem>
+                  {box.compact && (
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onClick={() => setDeleteOpen(true)}
+                    >
+                      <Trash2 className="size-4" />
+                      {t('common.delete')}
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
-              <Button
-                type="button"
-                variant="destructive"
-                onClick={() => setDeleteOpen(true)}
-              >
-                <Trash2 className="size-4" />
-                {t('common.delete')}
-              </Button>
+              {!box.compact && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => setDeleteOpen(true)}
+                >
+                  <Trash2 className="size-4" />
+                  {t('common.delete')}
+                </Button>
+              )}
               <input
                 ref={importInput}
                 type="file"
@@ -649,90 +690,93 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         }
         configContent={
           <div
-            ref={layoutRef}
-            className="-m-4 flex h-[calc(100%+2rem)] min-w-0"
+            ref={observeLayout}
+            className="@container/editor -m-4 h-[calc(100%+2rem)] min-w-0"
           >
-            <form
-              id="workflow-form"
-              className="relative flex h-full min-w-0 flex-1 overflow-hidden"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void save();
-              }}
-              onKeyDown={(event) => {
-                if (
-                  event.key === 'Enter' &&
-                  (event.target as HTMLElement).tagName === 'INPUT'
-                ) {
+            <div className="flex h-full min-w-0 @max-3xl/editor:flex-col">
+              <form
+                id="workflow-form"
+                className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden @max-3xl/editor:flex-col @3xl/editor:h-full"
+                onSubmit={(event) => {
                   event.preventDefault();
-                }
-              }}
-            >
-              <div className="relative h-full min-w-0 flex-1">
-                <FlowCanvas />
-                {canManage &&
-                  !templatesDismissed &&
-                  graph?.nodes.length === 1 && (
-                    <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 flex justify-center">
-                      <TemplateChooser
-                        onDismiss={() => setTemplatesDismissed(true)}
+                  void save();
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === 'Enter' &&
+                    (event.target as HTMLElement).tagName === 'INPUT'
+                  ) {
+                    event.preventDefault();
+                  }
+                }}
+              >
+                <div className="relative min-h-0 min-w-0 flex-1 @3xl/editor:h-full">
+                  <FlowCanvas />
+                  {canManage &&
+                    !templatesDismissed &&
+                    !(box.compact && (detailsOpen || testOpen)) &&
+                    graph?.nodes.length === 1 && (
+                      <div className="pointer-events-none absolute inset-x-0 top-28 bottom-3 z-20 flex items-end justify-center @3xl/editor:bottom-8">
+                        <TemplateChooser
+                          onDismiss={() => setTemplatesDismissed(true)}
+                        />
+                      </div>
+                    )}
+                </div>
+                <SidePane
+                  open={detailsOpen}
+                  width={DETAILS_WIDTH}
+                  label={t('workflows.form.details')}
+                >
+                  {selected ? (
+                    <StepPanel id={selected} />
+                  ) : (
+                    <p className="p-6 text-center text-sm text-muted-foreground">
+                      {t('workflows.form.selectStep')}
+                    </p>
+                  )}
+                </SidePane>
+              </form>
+              {canRun && (
+                <SidePane
+                  open={testOpen}
+                  width={TEST_WIDTH}
+                  label={t('workflows.test.title')}
+                >
+                  <div className="flex h-full flex-col">
+                    <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3 text-sm font-medium">
+                      <FlaskConical className="size-4" />
+                      <span className="truncate">
+                        {t('workflows.test.title')}
+                      </span>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-6 text-muted-foreground"
+                            aria-label={t('workflows.test.description')}
+                          >
+                            <Info className="size-3.5" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent className="max-w-xs whitespace-normal">
+                          {t('workflows.test.description')}
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
+                    <div className="min-h-0 flex-1">
+                      <TestRunPanel
+                        workflowId={id}
+                        graph={graph!}
+                        onResult={applyRun}
                       />
                     </div>
-                  )}
-              </div>
-              <SidePane
-                open={detailsOpen}
-                width={DETAILS_WIDTH}
-                label={t('workflows.form.details')}
-              >
-                {selected ? (
-                  <StepPanel id={selected} />
-                ) : (
-                  <p className="p-6 text-center text-sm text-muted-foreground">
-                    {t('workflows.form.selectStep')}
-                  </p>
-                )}
-              </SidePane>
-            </form>
-            {canRun && (
-              <SidePane
-                open={testOpen}
-                width={TEST_WIDTH}
-                label={t('workflows.test.title')}
-              >
-                <div className="flex h-full flex-col">
-                  <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3 text-sm font-medium">
-                    <FlaskConical className="size-4" />
-                    <span className="truncate">
-                      {t('workflows.test.title')}
-                    </span>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-6 text-muted-foreground"
-                          aria-label={t('workflows.test.description')}
-                        >
-                          <Info className="size-3.5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent className="max-w-xs whitespace-normal">
-                        {t('workflows.test.description')}
-                      </TooltipContent>
-                    </Tooltip>
                   </div>
-                  <div className="min-h-0 flex-1">
-                    <TestRunPanel
-                      workflowId={id}
-                      graph={graph!}
-                      onResult={applyRun}
-                    />
-                  </div>
-                </div>
-              </SidePane>
-            )}
+                </SidePane>
+              )}
+            </div>
           </div>
         }
         monitoring={

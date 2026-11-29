@@ -172,7 +172,7 @@ export default function StepPanel({ id }: { id: string }) {
       </div>
       <fieldset
         disabled={readOnly}
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+        className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-4"
       >
         {isStart ? (
           <TriggerForm step={step} config={step.config} set={set} />

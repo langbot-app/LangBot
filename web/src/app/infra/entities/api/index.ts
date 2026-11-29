@@ -428,7 +428,7 @@ export interface Adapter {
     legacy?: boolean;
     help_links?: Record<string, string>;
     supported_events?: string[];
-    supported_apis?: string[];
+    supported_apis?: { required?: string[]; optional?: string[] };
     command_registration?: PlatformCommandCapability;
     platform_specific_apis?: { action: string; description?: I18nObject }[];
     config: IDynamicFormItemSchema[];

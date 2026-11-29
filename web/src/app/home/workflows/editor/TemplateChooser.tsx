@@ -42,14 +42,16 @@ export default function TemplateChooser({
   };
   return (
     <Card
-      className="pointer-events-auto w-[34rem] max-w-[calc(100%-2rem)] gap-4 py-5 shadow-lg"
+      className="pointer-events-auto max-h-full w-[34rem] max-w-[calc(100%-1.5rem)] gap-4 overflow-y-auto py-4 shadow-lg @3xl/editor:py-5"
       data-testid="workflow-template-chooser"
     >
       <CardHeader className="px-5">
         <CardTitle className="text-base">
           {t('workflows.presets.title')}
         </CardTitle>
-        <CardDescription>{t('workflows.presets.hint')}</CardDescription>
+        <CardDescription className="@max-3xl/editor:hidden">
+          {t('workflows.presets.hint')}
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2 px-5">
         {TEMPLATES.map(({ preset, icon: Icon }) => (

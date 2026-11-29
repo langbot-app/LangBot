@@ -215,7 +215,7 @@ export default function TemplateField({
         suppressContentEditableWarning
         data-testid="template-field"
         className={cn(
-          'w-full rounded-md border bg-transparent px-3 py-1.5 pr-9 text-sm leading-6 shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:border-ring',
+          'w-full rounded-md border bg-transparent px-3 py-1.5 pr-9 text-base leading-6 md:text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:border-ring',
           multiline
             ? 'min-h-24 whitespace-pre-wrap break-words'
             : 'min-h-9 overflow-x-auto whitespace-nowrap',
@@ -242,7 +242,7 @@ export default function TemplateField({
         }}
       />
       {empty && placeholder && (
-        <span className="pointer-events-none absolute top-1.5 left-3 text-sm leading-6 text-muted-foreground">
+        <span className="pointer-events-none absolute top-1.5 left-3 text-base leading-6 md:text-sm text-muted-foreground">
           {placeholder}
         </span>
       )}
@@ -252,7 +252,7 @@ export default function TemplateField({
             type="button"
             variant="ghost"
             size="icon"
-            className="absolute top-1 right-1 size-7 text-muted-foreground"
+            className="absolute top-1 right-1 size-7 bg-background text-muted-foreground"
             aria-label={t('workflows.variables.insert')}
             title={t('workflows.variables.insert')}
             onMouseDown={(event) => {
@@ -263,7 +263,10 @@ export default function TemplateField({
             <Braces className="size-4" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-80 p-0">
+        <PopoverContent
+          align="end"
+          className="w-80 max-w-[calc(100vw-2rem)] p-0"
+        >
           <VariableMenu groups={groups} onPick={insert} />
         </PopoverContent>
       </Popover>

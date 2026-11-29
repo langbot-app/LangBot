@@ -83,6 +83,11 @@ function toNodes(graph: WorkflowGraph, current: Node[]): Node[] {
   }));
 }
 
+/** Lower than this there is no room for the toolbar. */
+const LOW_CANVAS = 220;
+/** Readable on a phone. */
+const PHONE_ZOOM = 0.75;
+
 /** Below this the canvas is squeezed out and keeps its view. */
 const MIN_CANVAS = 200;
 /** Panes have finished sliding. */
@@ -120,7 +125,7 @@ function ToolButton({
           type="button"
           variant="ghost"
           size="icon"
-          className="size-7"
+          className="size-7 @max-3xl/editor:size-9"
           aria-label={label}
           disabled={disabled}
           onClick={onClick}
@@ -142,6 +147,7 @@ function Canvas() {
     select,
     lastRun,
     readOnly,
+    compact,
     resources,
     undo,
     redo,
@@ -155,6 +161,8 @@ function Canvas() {
   const [edgeId, setEdgeId] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+  // A pane below leaves too little height for the toolbar.
+  const [low, setLow] = useState(false);
   const [showAll, setShowAll] = useState(
     () => localStorage.getItem(SHOW_ALL_KEY) === '1',
   );
@@ -385,8 +393,18 @@ function Canvas() {
         y: 72 - only.position.y,
         zoom: 1,
       });
-    else void flow.fitView(FIT);
-  }, [measured, nodes, flow]);
+    else
+      void flow.fitView(FIT).then(() => {
+        const first = nodes.find((node) => node.id === startsOf(graph)[0]?.id);
+        if (!compact || !first || flow.getZoom() >= PHONE_ZOOM) return;
+        // The whole workflow would be unreadable: open on its first start.
+        void flow.setViewport({
+          x: box.width / 2 - (first.position.x + NODE_WIDTH / 2) * PHONE_ZOOM,
+          y: 72 - first.position.y * PHONE_ZOOM,
+          zoom: PHONE_ZOOM,
+        });
+      });
+  }, [measured, nodes, flow, graph, compact]);
 
   // Panes open beside the canvas: scale the view with it so the same part stays
   // visible. Panes slide, so this follows them frame by frame.
@@ -394,20 +412,22 @@ function Canvas() {
     const box = wrapper.current;
     if (!box) return;
     let last = box.clientWidth;
+    let lastHeight = box.clientHeight;
     const observer = new ResizeObserver(() => {
       const width = box.clientWidth;
-      if (width === last || width < MIN_CANVAS || last < MIN_CANVAS) {
-        if (width >= MIN_CANVAS) last = width;
-        return;
-      }
-      const ratio = width / last;
-      last = width;
-      if (!placed.current) return;
+      const height = box.clientHeight;
+      const ratio =
+        width >= MIN_CANVAS && last >= MIN_CANVAS ? width / last : 1;
+      const down = (height - lastHeight) / 2;
+      if (width >= MIN_CANVAS) last = width;
+      lastHeight = height;
+      setLow(height < LOW_CANVAS);
+      if (!placed.current || (ratio === 1 && !down)) return;
       const { x, y, zoom: scale } = flow.getViewport();
-      const middle = box.clientHeight / 2;
+      const middle = height / 2;
       void flow.setViewport({
         x: x * ratio,
-        y: middle - (middle - y) * ratio,
+        y: middle - (middle - (y + down)) * ratio,
         zoom: scale * ratio,
       });
     });
@@ -425,10 +445,16 @@ function Canvas() {
       const { x, y, zoom: scale } = flow.getViewport();
       const left = node.internals.positionAbsolute.x * scale + x;
       const right = left + (node.measured.width ?? NODE_WIDTH) * scale;
-      const shift = right > box.width - 24 ? box.width - 24 - right : 0;
-      if (shift)
+      const top = node.internals.positionAbsolute.y * scale + y;
+      const bottom = top + (node.measured.height ?? 120) * scale;
+      let dx = right > box.width - 24 ? box.width - 24 - right : 0;
+      if (left + dx < 24) dx = 24 - left;
+      let dy = bottom > box.height - 16 ? box.height - 16 - bottom : 0;
+      const above = box.height < LOW_CANVAS ? 14 : 68;
+      if (top + dy < above) dy = above - top;
+      if (dx || dy)
         void flow.setViewport(
-          { x: x + Math.max(shift, 24 - left), y, zoom: scale },
+          { x: x + dx, y: y + dy, zoom: scale },
           { duration: 200 },
         );
     }, SETTLE_MS);
@@ -439,15 +465,28 @@ function Canvas() {
     const [id] = [ids].flat();
     select(id);
     // Wait until a new step has been measured.
-    setTimeout(
-      () =>
-        void flow.fitView({
-          ...FIT,
-          nodes: [ids].flat().map((item) => ({ id: item })),
-          duration: 250,
-        }),
-      SETTLE_MS,
-    );
+    setTimeout(() => {
+      const box = wrapper.current?.getBoundingClientRect();
+      const node = flow.getInternalNode(id);
+      if (compact && box && node) {
+        // Fitting into what is left beside a pane would be unreadable.
+        const { x, y } = node.internals.positionAbsolute;
+        void flow.setViewport(
+          {
+            x: box.width / 2 - (x + NODE_WIDTH / 2) * PHONE_ZOOM,
+            y: (box.height < LOW_CANVAS ? 14 : 72) - y * PHONE_ZOOM,
+            zoom: PHONE_ZOOM,
+          },
+          { duration: 250 },
+        );
+        return;
+      }
+      void flow.fitView({
+        ...FIT,
+        nodes: [ids].flat().map((item) => ({ id: item })),
+        duration: 250,
+      });
+    }, SETTLE_MS);
   };
 
   return (
@@ -480,7 +519,12 @@ function Canvas() {
               nodeTypes={NODE_TYPES}
               edgeTypes={EDGE_TYPES}
               onNodesChange={onNodesChange}
-              onNodeClick={(_, node) => {
+              onNodeClick={(event, node) => {
+                // Tapping a port starts or ends a connection.
+                if (
+                  (event.target as HTMLElement).closest('.react-flow__handle')
+                )
+                  return;
                 setEdgeId(null);
                 select(node.id);
               }}
@@ -589,7 +633,7 @@ function Canvas() {
                 size={1.4}
                 color="var(--border)"
               />
-              {graph.nodes.length > 8 && (
+              {graph.nodes.length > 8 && !compact && (
                 <MiniMap
                   pannable
                   zoomable
@@ -601,22 +645,27 @@ function Canvas() {
                 />
               )}
             </ReactFlow>
-            <div className="absolute top-3 left-3 z-10 flex items-center gap-0.5 rounded-lg border bg-background p-1 shadow-sm">
-              <ToolButton
-                label={t('workflows.canvas.zoomOut')}
-                onClick={() => void flow.zoomOut({ duration: 150 })}
-              >
-                <Minus className="size-4" />
-              </ToolButton>
-              <span className="w-10 text-center text-xs text-muted-foreground tabular-nums">
-                {Math.round(zoom * 100)}%
-              </span>
-              <ToolButton
-                label={t('workflows.canvas.zoomIn')}
-                onClick={() => void flow.zoomIn({ duration: 150 })}
-              >
-                <Plus className="size-4" />
-              </ToolButton>
+            <div
+              hidden={low}
+              className="absolute top-3 left-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center [&[hidden]]:hidden gap-0.5 rounded-lg border bg-background p-1 shadow-sm"
+            >
+              <div className="flex items-center @max-3xl/editor:hidden">
+                <ToolButton
+                  label={t('workflows.canvas.zoomOut')}
+                  onClick={() => void flow.zoomOut({ duration: 150 })}
+                >
+                  <Minus className="size-4" />
+                </ToolButton>
+                <span className="w-10 text-center text-xs text-muted-foreground tabular-nums">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <ToolButton
+                  label={t('workflows.canvas.zoomIn')}
+                  onClick={() => void flow.zoomIn({ duration: 150 })}
+                >
+                  <Plus className="size-4" />
+                </ToolButton>
+              </div>
               <ToolButton
                 label={t('workflows.canvas.reset')}
                 onClick={() => void flow.fitView({ ...FIT, duration: 250 })}
@@ -652,15 +701,17 @@ function Canvas() {
                     <Toggle
                       size="sm"
                       pressed={showAll}
-                      className="h-7 gap-1.5 px-2 text-xs"
+                      className="h-7 gap-1.5 px-2 text-xs @max-3xl/editor:size-9"
                       aria-label={t('workflows.canvas.allLines')}
                       onPressedChange={(value) => {
                         setShowAll(value);
                         localStorage.setItem(SHOW_ALL_KEY, value ? '1' : '0');
                       }}
                     >
-                      <Spline className="size-3.5" />
-                      {t('workflows.canvas.allLines')}
+                      <Spline className="size-3.5 @max-3xl/editor:size-4" />
+                      <span className="@max-3xl/editor:hidden">
+                        {t('workflows.canvas.allLines')}
+                      </span>
                     </Toggle>
                   </span>
                 </TooltipTrigger>
@@ -673,11 +724,12 @@ function Canvas() {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-7 gap-1.5 px-2 text-xs"
+                  className="h-7 gap-1.5 px-2 text-xs @max-3xl/editor:size-9"
+                  aria-label={t('workflows.canvas.addStep')}
                   onClick={() => {
                     const box = wrapper.current!.getBoundingClientRect();
                     setPicker({
-                      x: 300,
+                      x: Math.min(300, box.width / 2),
                       y: 40,
                       position: flow.screenToFlowPosition({
                         x: box.left + box.width / 2 - NODE_WIDTH / 2,
@@ -686,12 +738,14 @@ function Canvas() {
                     });
                   }}
                 >
-                  <Plus className="size-3.5" />
-                  {t('workflows.canvas.addStep')}
+                  <Plus className="size-3.5 @max-3xl/editor:size-4" />
+                  <span className="@max-3xl/editor:hidden">
+                    {t('workflows.canvas.addStep')}
+                  </span>
                 </Button>
               )}
             </div>
-            <div className="pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground">
+            <div className="pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 @max-3xl/editor:hidden rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground">
               <span className="flex items-center gap-1.5">
                 <span className="w-5 border-t-2 border-muted-foreground/60" />
                 {t('workflows.canvas.legendFlow')}

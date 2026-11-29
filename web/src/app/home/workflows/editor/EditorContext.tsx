@@ -49,6 +49,10 @@ export interface EditorState {
   lastRun: Record<string, WorkflowStepRun>;
   resources: EditorResources;
   readOnly: boolean;
+  /** The editor is narrow: panes open below the canvas. */
+  compact: boolean;
+  /** Too low to show a pane and the canvas at once. */
+  short: boolean;
   timezone: string;
   setTimezone: (timezone: string) => void;
 }

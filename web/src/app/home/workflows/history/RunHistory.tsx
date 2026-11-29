@@ -18,6 +18,8 @@ const PAGE_SIZE = 20;
 export default function RunHistory({ workflowId }: { workflowId: string }) {
   const { t } = useTranslation();
   const [executions, setExecutions] = useState<WorkflowExecution[]>([]);
+  // Below the two-column width, the list and one run take turns.
+  const [reading, setReading] = useState(false);
   const [selected, setSelected] = useState<WorkflowExecution>();
   const [error, setError] = useState('');
   const [offset, setOffset] = useState(0);
@@ -76,7 +78,12 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
 
   return (
     <div className="grid h-full min-h-0 gap-4 lg:grid-cols-[minmax(260px,340px)_1fr]">
-      <div className="flex min-h-0 flex-col rounded-xl border">
+      <div
+        className={cn(
+          'flex min-h-0 flex-col rounded-xl border',
+          reading && 'max-lg:hidden',
+        )}
+      >
         <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
           <span className="text-sm font-medium">
             {t('workflows.run.total', { count: total })}
@@ -111,7 +118,10 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
                   'h-auto w-full justify-start gap-3 rounded-lg px-2.5 py-2 text-left font-normal whitespace-normal',
                   active && 'bg-muted',
                 )}
-                onClick={() => void select(execution.uuid)}
+                onClick={() => {
+                  setReading(true);
+                  void select(execution.uuid);
+                }}
               >
                 <StatusDot status={execution.status} />
                 <span className="min-w-0 flex-1">
@@ -159,7 +169,19 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
           </div>
         )}
       </div>
-      <div className="min-h-0 overflow-y-auto">
+      <div
+        className={cn('min-h-0 overflow-y-auto', !reading && 'max-lg:hidden')}
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="mb-2 lg:hidden"
+          onClick={() => setReading(false)}
+        >
+          <ChevronLeft className="size-4" />
+          {t('workflows.runsTab')}
+        </Button>
         {selected ? (
           <ExecutionDetail execution={selected} />
         ) : (

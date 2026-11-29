@@ -38,8 +38,10 @@ import {
 } from './variables';
 
 const FLOW_HANDLE =
-  '!size-3 !rounded-full !border-2 !border-muted-foreground/60 !bg-background hover:!border-primary';
-const PORT = '!size-2.5 !rounded-full !border-2 !bg-background';
+  '!size-3 !rounded-full !border-2 !border-muted-foreground/60 !bg-background hover:!border-primary after:absolute after:-inset-2.5';
+// The padding around the dot makes it reachable by finger.
+const PORT =
+  '!size-2.5 !rounded-full !border-2 !bg-background after:absolute after:-inset-1.5';
 
 function FlowNodeView({ id }: NodeProps) {
   const { t } = useTranslation();

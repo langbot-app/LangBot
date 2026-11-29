@@ -38,7 +38,7 @@ export default function AddStepButton({
           aria-label={t('workflows.canvas.addStep')}
           data-testid="add-step"
           className={cn(
-            'nodrag nopan size-6 rounded-full bg-background text-muted-foreground shadow-sm hover:border-primary hover:text-primary dark:bg-background',
+            'nodrag nopan size-6 rounded-full bg-background pointer-coarse:size-8 text-muted-foreground shadow-sm hover:border-primary hover:text-primary dark:bg-background',
             open && 'border-primary text-primary opacity-100!',
             className,
           )}
