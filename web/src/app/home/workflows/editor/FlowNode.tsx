@@ -18,6 +18,7 @@ import {
 import { cn } from '@/lib/utils';
 import { STEP_META, stepBranches } from '../lib/catalog';
 import { childAt, stepById } from '../lib/flow';
+import { netOf } from '../lib/nets';
 import { NODE_WIDTH } from '../lib/layout';
 import { inputFields, readField, visibleOutputs } from '../lib/ports';
 import { outputInfo } from '../lib/types';
@@ -51,7 +52,7 @@ const PORT =
 function FlowNodeView({ id }: NodeProps) {
   const { t } = useTranslation();
   const { graph, issues, lastRun, resources, selected, readOnly } = useEditor();
-  const { links, colorOf, focused } = useCanvas();
+  const { links, colorOf, focused, netColor, trace } = useCanvas();
   const [expanded, setExpanded] = useState(false);
   const refresh = useUpdateNodeInternals();
   const refLabel = useRefLabel(id);
@@ -94,12 +95,14 @@ function FlowNodeView({ id }: NodeProps) {
       ? t('workflows.canvas.ran', { duration: run.duration_ms ?? 0 }) +
         (run.branch ? ` · → ${branchName(run.branch)}` : '')
       : stepSummary(step, t, resources, refLabel);
-  const linked = (side: 'source' | 'target', name: string) =>
-    links.some((link) =>
-      side === 'source'
-        ? link.source === id && link.key === name
-        : link.target === id && link.field === name,
-    );
+  /** Variables coming into a field. */
+  const incoming = (field: string) => [
+    ...new Set(
+      links
+        .filter((link) => link.target === id && link.field === field)
+        .map(netOf),
+    ),
+  ];
   const highlighted =
     focused !== null &&
     links.some(
@@ -193,11 +196,14 @@ function FlowNodeView({ id }: NodeProps) {
           <div className="border-t py-1 text-xs">
             {fields.map((field) => {
               const value = readField(step.config, field);
+              const nets = incoming(field);
               return (
                 <div
                   key={field}
                   className="relative flex h-6 items-center gap-2 px-3"
                   data-testid={`in-${id}-${field}`}
+                  onMouseEnter={() => nets.length === 1 && trace(nets[0])}
+                  onMouseLeave={() => trace(null)}
                 >
                   <Handle
                     type="target"
@@ -206,14 +212,28 @@ function FlowNodeView({ id }: NodeProps) {
                     isConnectable={!readOnly}
                     className={PORT}
                     style={{
-                      borderColor: linked('target', field)
-                        ? '#8b5cf6'
-                        : 'var(--muted-foreground)',
+                      borderColor:
+                        nets.length === 1
+                          ? netColor(nets[0])
+                          : nets.length
+                            ? 'var(--foreground)'
+                            : 'var(--muted-foreground)',
                     }}
                   />
                   <span className="max-w-[45%] shrink-0 truncate">
                     {fieldLabel(step, field)}
                   </span>
+                  {nets.length > 0 && (
+                    <span className="flex shrink-0 gap-0.5">
+                      {nets.map((item) => (
+                        <span
+                          key={item}
+                          className="size-1.5 rounded-full"
+                          style={{ backgroundColor: netColor(item) }}
+                        />
+                      ))}
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1 truncate text-right text-muted-foreground">
                     {(/\.left$/.test(field)
                       ? conditionText(step, field, t, refLabel)
@@ -223,6 +243,8 @@ function FlowNodeView({ id }: NodeProps) {
               );
             })}
             {outputs.keys.map((key) => {
+              const net = netOf({ source: id, key });
+              const lineColor = netColor(net);
               const sample = formatSample(
                 branchValue(step, key, sampleOf(run?.outputs, step, key), t),
                 t,
@@ -232,6 +254,8 @@ function FlowNodeView({ id }: NodeProps) {
                   key={key}
                   className="relative flex h-6 items-center justify-end gap-2 px-3"
                   data-testid={`out-${id}-${key}`}
+                  onMouseEnter={() => lineColor && trace(net)}
+                  onMouseLeave={() => trace(null)}
                 >
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">
                     {sample || t('workflows.canvas.output')}
@@ -247,9 +271,8 @@ function FlowNodeView({ id }: NodeProps) {
                     isConnectable={!readOnly}
                     className={PORT}
                     style={{
-                      borderColor: linked('source', key)
-                        ? color
-                        : 'var(--muted-foreground)',
+                      borderColor: lineColor ?? 'var(--muted-foreground)',
+                      backgroundColor: lineColor ?? 'var(--background)',
                     }}
                   />
                 </div>

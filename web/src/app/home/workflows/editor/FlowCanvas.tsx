@@ -53,6 +53,7 @@ import {
   upstreamStarts,
   type Slot,
 } from '../lib/flow';
+import { netColors, netOf } from '../lib/nets';
 import { layout, NODE_WIDTH } from '../lib/layout';
 import {
   addReference,
@@ -63,10 +64,11 @@ import {
   type DataLink,
 } from '../lib/ports';
 import { fitCondition } from '../lib/types';
-import { CanvasContext, CardsContext } from './CanvasContext';
+import { CanvasContext, RoutesContext } from './CanvasContext';
 import { useEditor } from './EditorContext';
 import { DataEdge, SequenceEdge } from './FlowEdges';
 import FlowNode from './FlowNode';
+import { useRoutes } from './routes';
 import StartBar from './StartBar';
 import StepPicker from './StepPicker';
 
@@ -166,6 +168,7 @@ function Canvas() {
   const [nodes, setNodes] = useState<Node[]>(() => toNodes(graph, []));
   const [edgeId, setEdgeId] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  const [tracedPort, setTracedPort] = useState<string | null>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
   // A pane below leaves too little height for the toolbar.
   const [low, setLow] = useState(false);
@@ -226,10 +229,7 @@ function Canvas() {
           targetHandle: `in:${link.field}`,
           selected: edgeId === link.id,
           data: { link, hovered: hovered === link.id },
-          zIndex:
-            showAll || link.source === focused || link.target === focused
-              ? 1002
-              : 0,
+          zIndex: 0,
         })),
       ...graph.edges.map((edge) => {
         const id = `flow:${edge.from}:${edge.branch ?? ''}`;
@@ -250,7 +250,7 @@ function Canvas() {
         };
       }),
     ];
-  }, [graph, links, lastRun, edgeId, hovered, focused, showAll]);
+  }, [graph, links, lastRun, edgeId, hovered]);
 
   const addAt = useCallback(
     (
@@ -337,6 +337,11 @@ function Canvas() {
     [nodes],
   );
 
+  const routes = useRoutes(links, cards);
+  const netColor = useMemo(() => netColors(links), [links]);
+  const pointed = links.find((link) => link.id === (hovered ?? edgeId));
+  const traced = pointed ? netOf(pointed) : tracedPort;
+
   const context = useMemo(
     () => ({
       links,
@@ -347,8 +352,21 @@ function Canvas() {
         setGraph((current) => disconnect(current, slot)),
       removeLink,
       colorOf: (id: string) => colors.get(id) ?? '#8b5cf6',
+      netColor: (net: string) => netColor.get(net),
+      traced,
+      trace: setTracedPort,
     }),
-    [links, focused, showAll, addAt, setGraph, removeLink, colors],
+    [
+      links,
+      focused,
+      showAll,
+      addAt,
+      setGraph,
+      removeLink,
+      colors,
+      netColor,
+      traced,
+    ],
   );
 
   const isFlow = (handle?: string | null) =>
@@ -533,7 +551,7 @@ function Canvas() {
 
   return (
     <CanvasContext.Provider value={context}>
-      <CardsContext.Provider value={cards}>
+      <RoutesContext.Provider value={routes}>
         <div className="flex h-full min-h-0 flex-col">
           <StartBar onFocus={focusStep} />
           <div
@@ -793,7 +811,7 @@ function Canvas() {
                 {t('workflows.canvas.legendFlow')}
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-5 border-t-2 border-dashed border-violet-500" />
+                <span className="w-5 border-t-2 border-blue-600" />
                 {t('workflows.canvas.legendData')}
               </span>
             </div>
@@ -828,7 +846,7 @@ function Canvas() {
             </Popover>
           </div>
         </div>
-      </CardsContext.Provider>
+      </RoutesContext.Provider>
     </CanvasContext.Provider>
   );
 }

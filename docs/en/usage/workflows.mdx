@@ -17,8 +17,8 @@ A workflow is a processor next to Chats, Agents and plugin processors. When a me
 - Click **Add start** for a message, platform event, command, schedule or webhook. Choosing several events adds one start per event. An event or command can have only one start; when "Groups · all events" and "Member joined" both exist, the specific one wins.
 - **Solid lines** are the execution order: drag from the dot under a step to the dot above another. Dropping on an empty spot lets you pick a new step. You can also click **+** under a dot, or hover a line and click **+** to insert a step.
 - **Classify** and **Condition** have one dot per branch plus **Other**. Branches and flows may lead into the same step; the run continues from whichever path it took. Loops are not allowed.
-- **Dashed lines** show where variables come from, in the color of their start. Selecting a step highlights its lines; the toolbar can show **All variable lines**.
-- To use a variable, drag an output dot onto a field of another step, or click `{ }` inside the field. Click a dashed line and its cross to remove it. Gray values come from the last test run.
+- **Colored lines** show where variables come from. Each variable has its own color, also used by the dots beside field names and in the step details. A variable used in several places shares one line that splits at a dot. Point at a line or an output to see only that variable and its name. Selecting a step highlights its lines; the toolbar can show **All variable lines**.
+- To use a variable, drag an output dot onto a field of another step, or click `{ }` inside the field. Click a colored line and its cross to remove it. Gray values come from the last test run.
 - **Step details** and **Test run** at the top right open and close their panes; the canvas scales with the space left.
 - On a phone, pinch to zoom and drag to move; panes open below the canvas. Connect by dragging, or tap the first dot and then the second.
 - In steps shared by several flows, "Current trigger" reads whichever start fired.

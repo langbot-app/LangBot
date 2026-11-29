@@ -13,7 +13,7 @@ const ports = load('ports');
 const platform = load('platform');
 const types = load('types');
 const template = load('template');
-const { gutterRoute, roundedPath } = load('route');
+const { routeWires, roundedPath } = load('route');
 const { layout, withPositions, NODE_WIDTH } = load('layout');
 
 const start = (id, config) => ({ id, type: 'start', name: '', config });
@@ -181,33 +181,140 @@ test('layout places steps below their parents without overlaps', () => {
   assert.ok(Number.isFinite(extra.nodes.at(-1).position.x));
 });
 
-test('variable lines stay off the cards between two steps of a column', () => {
-  const cards = [0, 200, 400].map((top) => ({
-    left: 0,
-    right: 264,
-    top,
-    bottom: top + 120,
-  }));
-  const points = gutterRoute({ x: 264, y: 60 }, { x: 0, y: 460 }, 400);
-  for (let i = 1; i < points.length; i += 1) {
-    const [a, b] = [points[i - 1], points[i]];
+/** Cards of a column, and a wire between two of them. */
+const column = (tops, x = 0, height = 120) =>
+  tops.map((top) => ({ left: x, right: x + 264, top, bottom: top + height }));
+const wire = (id, net, from, y, to, targetY) => ({
+  id,
+  net,
+  source: { x: from.right, y },
+  target: { x: to.left, y: targetY },
+  targetTop: to.top,
+});
+
+/** Lines stay off the cards and apart; returns how often they cross. */
+function checkRoutes(wires, cards) {
+  const routes = routeWires(wires, cards);
+  const segments = wires.flatMap((item) => {
+    const { points } = routes.get(item.id);
+    assert.deepEqual(points[0], item.source);
+    assert.equal(points.at(-1).x, item.target.x);
+    assert.ok(Math.abs(points.at(-1).y - item.target.y) <= 4);
+    return points.slice(1).map((b, i) => ({
+      net: item.net,
+      a: points[i],
+      b,
+      // Variables of one field meet at its port.
+      end: i === points.length - 2,
+    }));
+  });
+  for (const { a, b } of segments)
     for (const card of cards)
       assert.ok(
         Math.max(a.x, b.x) <= card.left ||
           Math.min(a.x, b.x) >= card.right ||
           Math.max(a.y, b.y) <= card.top ||
           Math.min(a.y, b.y) >= card.bottom,
-        `segment ${i} crosses the card at ${card.top}`,
+        `a line crosses the card at ${card.left},${card.top}`,
       );
-  }
-  assert.match(roundedPath(points), /^M264,60 L.* L0,460$/);
+  let crossings = 0;
+  for (const [index, one] of segments.entries())
+    for (const two of segments.slice(index + 1)) {
+      if (one.net === two.net || (one.end && two.end)) continue;
+      const flat = (s) => s.a.y === s.b.y;
+      const range = (s, axis) => [
+        Math.min(s.a[axis], s.b[axis]),
+        Math.max(s.a[axis], s.b[axis]),
+      ];
+      if (flat(one) === flat(two)) {
+        const [across, along] = flat(one) ? ['y', 'x'] : ['x', 'y'];
+        const [from, to] = range(one, along);
+        const [start, end] = range(two, along);
+        if (Math.min(to, end) > Math.max(from, start))
+          assert.ok(
+            Math.abs(one.a[across] - two.a[across]) >= 5,
+            `${one.net} and ${two.net} share a stretch`,
+          );
+        continue;
+      }
+      const [h, v] = flat(one) ? [one, two] : [two, one];
+      const [left, right] = range(h, 'x');
+      const [top, bottom] = range(v, 'y');
+      if (v.a.x > left && v.a.x < right && h.a.y > top && h.a.y < bottom)
+        crossings += 1;
+    }
+  return { routes, crossings };
+}
 
-  // A card beside the column is passed on its far side.
+test('variables never share a stretch and go around the cards', () => {
+  const cards = column([0, 200, 400, 600]);
+  const [first, second, third, last] = cards;
+  const { routes, crossings } = checkRoutes(
+    [
+      wire('a', 'text', first, 60, second, 270),
+      wire('b', 'text', first, 60, third, 470),
+      wire('c', 'body', second, 300, third, 470),
+      wire('d', 'reply', third, 500, last, 670),
+    ],
+    cards,
+  );
+  assert.equal(crossings, 0);
+  // Both uses of one variable leave by the same trunk and split at a dot.
+  assert.equal(routes.get('a').points[1].x, routes.get('b').points[1].x);
+  assert.deepEqual(routes.get('b').joints, [routes.get('a').points[2]]);
+  assert.notEqual(routes.get('b').points[1].x, routes.get('c').points[1].x);
+  assert.match(roundedPath(routes.get('a').points), /^M264,60 L.* L0,270$/);
+});
+
+test('several variables into several fields of one card stay apart', () => {
+  const cards = column([0, 200]);
+  const [from, to] = cards;
+  const { crossings } = checkRoutes(
+    [
+      wire('a', 'one', from, 40, to, 250),
+      wire('b', 'two', from, 64, to, 250),
+      wire('c', 'three', from, 88, to, 274),
+      wire('d', 'one', from, 40, to, 298),
+    ],
+    cards,
+  );
+  assert.ok(crossings <= 3, `${crossings} crossings`);
+});
+
+test('neighbouring columns keep their lines apart', () => {
+  const left = column([0, 200, 400]);
+  const right = column([200, 400], 320);
+  checkRoutes(
+    [
+      wire('a', 'one', left[0], 40, left[1], 250),
+      wire('b', 'one', left[0], 40, right[0], 250),
+      wire('c', 'two', left[1], 300, left[2], 450),
+      wire('d', 'three', right[0], 300, right[1], 450),
+      wire('e', 'two', left[1], 300, right[1], 474),
+    ],
+    [...left, ...right],
+  );
+});
+
+test('a blocked trunk makes a detour between two rows', () => {
+  const [below, last] = column([200, 400], 120);
+  const [from] = column([0], -60);
+  const beside = { left: 330, right: 594, top: 0, bottom: 120 };
+  const { routes } = checkRoutes(
+    [wire('a', 'x', from, 60, below, 260), wire('b', 'x', from, 60, last, 460)],
+    [from, beside, below, last],
+  );
+  assert.ok(routes.get('b').points.length > 6);
+});
+
+test('a card beside the column is passed on its far side', () => {
+  const cards = column([0, 400]);
   const beside = { left: 250, right: 514, top: 200, bottom: 320 };
-  const around = gutterRoute({ x: 264, y: 60 }, { x: 0, y: 460 }, 400, 0, [
-    beside,
-  ]);
-  assert.ok(around[1].x > beside.right);
+  const { routes } = checkRoutes(
+    [wire('a', 'x', cards[0], 60, cards[1], 460)],
+    [...cards, beside],
+  );
+  assert.ok(routes.get('a').points[1].x > beside.right);
 });
 
 test('adapter APIs come from the manifest shape', () => {
