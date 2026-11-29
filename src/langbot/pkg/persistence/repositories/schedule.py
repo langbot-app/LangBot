@@ -1,0 +1,518 @@
+"""Database-independent scheduled-task repository.
+
+All database-specific write admission and upsert details stay in this module.
+Callers receive domain records and never need to inspect the active dialect.
+"""
+
+from __future__ import annotations
+
+import datetime
+import inspect
+import typing
+import uuid
+
+import sqlalchemy as sa
+
+from ...entity.persistence.schedule import (
+    ScheduledTask,
+    ScheduledTaskDispatchIndex,
+    ScheduledTaskRun,
+    ScheduledTaskRunTarget,
+    ScheduledWorkspaceCounter,
+)
+from ..datetime_utils import as_naive_utc
+from ..dialect import upsert_insert
+from ..tenant_uow import TenantUnitOfWork
+
+
+TERMINAL_RUN_STATUSES = frozenset({'completed', 'failed', 'skipped', 'misfired', 'cancelled', 'interrupted'})
+FAILURE_BUCKETS = frozenset({'temporary_unavailable', 'permanent_invalid', 'permission_denied', 'delivery_unknown'})
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
+def _as_dict(value: typing.Any) -> dict[str, typing.Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    if value is None:
+        return {}
+    raise TypeError('scheduled task values must be a mapping')
+
+
+class SchedulerRepository:
+    """CRUD, dispatch indexing, CAS claiming and run completion in one API."""
+
+    def __init__(self, persistence: typing.Any, *, after_commit: typing.Callable[..., typing.Any] | None = None):
+        self.persistence = persistence
+        self.engine = (
+            persistence.get_db_engine() if callable(getattr(persistence, 'get_db_engine', None)) else persistence
+        )
+        self._after_commit: list[typing.Callable[..., typing.Any]] = []
+        if after_commit is not None:
+            self._after_commit.append(after_commit)
+
+    def register_after_commit(self, callback: typing.Callable[..., typing.Any]) -> None:
+        self._after_commit.append(callback)
+
+    async def _notify(self, task: ScheduledTask | None) -> None:
+        if task is None or task.next_run_at is None:
+            return
+        if task.next_run_at - _now() > datetime.timedelta(seconds=180):
+            return
+        for callback in self._after_commit:
+            result = callback(task)
+            if inspect.isawaitable(result):
+                await result
+
+    def _write_uow(self, workspace_uuid: str):
+        if callable(getattr(self.persistence, 'tenant_write_uow', None)):
+            return self.persistence.tenant_write_uow(workspace_uuid, operation='schedule')
+        return TenantUnitOfWork(self.engine, workspace_uuid)
+
+    def _read_uow(self, workspace_uuid: str):
+        if callable(getattr(self.persistence, 'tenant_uow', None)):
+            return self.persistence.tenant_uow(workspace_uuid)
+        return TenantUnitOfWork(self.engine, workspace_uuid)
+
+    @staticmethod
+    def _normalize_values(values: dict[str, typing.Any]) -> dict[str, typing.Any]:
+        for key in (
+            'run_at',
+            'next_run_at',
+            'last_run_at',
+            'circuit_open_until',
+            'created_at',
+            'updated_at',
+            'archived_at',
+        ):
+            if key in values:
+                values[key] = as_naive_utc(values[key])
+        return values
+
+    @staticmethod
+    def _dispatch_enabled(task: ScheduledTask) -> bool:
+        return bool(
+            task.enabled and task.status == 'active' and not task.manual_paused and task.next_run_at is not None
+        )
+
+    async def _sync_dispatch(self, uow: TenantUnitOfWork, task: ScheduledTask) -> None:
+        enabled = self._dispatch_enabled(task)
+        statement = upsert_insert(self.engine, ScheduledTaskDispatchIndex).values(
+            task_uuid=task.uuid,
+            workspace_uuid=task.workspace_uuid,
+            enabled=enabled,
+            next_run_at=as_naive_utc(task.next_run_at),
+            schedule_version=task.schedule_version,
+            updated_at=_now(),
+        )
+        statement = statement.on_conflict_do_update(
+            index_elements=[ScheduledTaskDispatchIndex.task_uuid],
+            set_={
+                'workspace_uuid': statement.excluded.workspace_uuid,
+                'enabled': statement.excluded.enabled,
+                'next_run_at': statement.excluded.next_run_at,
+                'schedule_version': statement.excluded.schedule_version,
+                'updated_at': statement.excluded.updated_at,
+            },
+        )
+        await uow.execute(statement)
+
+    async def create_task(
+        self, workspace_uuid: str, values: typing.Mapping[str, typing.Any] | None = None, **kwargs: typing.Any
+    ) -> ScheduledTask:
+        data = _as_dict(values)
+        data.update(kwargs)
+        data['workspace_uuid'] = workspace_uuid
+        data.setdefault('uuid', str(uuid.uuid4()))
+        data.setdefault('owner_type', 'user')
+        data.setdefault('description', '')
+        data.setdefault('enabled', True)
+        data.setdefault('manual_paused', False)
+        data.setdefault('status', 'active')
+        data.setdefault('timezone', 'UTC')
+        data.setdefault('jitter_seconds', 0)
+        data.setdefault('misfire_policy', 'skip')
+        data.setdefault('concurrency_policy', 'forbid')
+        data.setdefault('timeout_seconds', 300)
+        data.setdefault('retry_policy_json', {'max_attempts': 0})
+        data.setdefault('circuit_state', 'closed')
+        data.setdefault('consecutive_failures', 0)
+        data.setdefault('schedule_version', 1)
+        data.setdefault('recent_runs_json', [])
+        self._normalize_values(data)
+        async with self._write_uow(workspace_uuid) as uow:
+            task = ScheduledTask(**data)
+            uow.session.add(task)
+            await uow.flush()
+            await self._sync_dispatch(uow, task)
+        await self._notify(task)
+        return task
+
+    async def get_task(self, workspace_uuid: str, task_uuid: str) -> ScheduledTask | None:
+        async with self._read_uow(workspace_uuid) as uow:
+            return (
+                await uow.execute(sa.select(ScheduledTask).where(ScheduledTask.uuid == task_uuid))
+            ).scalar_one_or_none()
+
+    async def list_tasks(self, workspace_uuid: str, *, include_archived: bool = False) -> list[ScheduledTask]:
+        async with self._read_uow(workspace_uuid) as uow:
+            statement = sa.select(ScheduledTask).where(ScheduledTask.workspace_uuid == workspace_uuid)
+            if not include_archived:
+                statement = statement.where(ScheduledTask.status != 'archived')
+            return list((await uow.execute(statement.order_by(ScheduledTask.updated_at.desc()))).scalars())
+
+    async def update_task(
+        self,
+        workspace_uuid: str,
+        task_uuid: str,
+        values: typing.Mapping[str, typing.Any] | None = None,
+        **kwargs: typing.Any,
+    ) -> ScheduledTask | None:
+        changes = _as_dict(values)
+        changes.update(kwargs)
+        changes.pop('workspace_uuid', None)
+        self._normalize_values(changes)
+        async with self._write_uow(workspace_uuid) as uow:
+            task = (
+                await uow.execute(sa.select(ScheduledTask).where(ScheduledTask.uuid == task_uuid).with_for_update())
+            ).scalar_one_or_none()
+            if task is None:
+                return None
+            for key, value in changes.items():
+                if key in {'uuid', 'created_at'}:
+                    continue
+                setattr(task, key, value)
+            task.schedule_version += 1
+            task.updated_at = _now()
+            await uow.flush()
+            await self._sync_dispatch(uow, task)
+        await self._notify(task)
+        return task
+
+    async def pause_task(self, workspace_uuid: str, task_uuid: str) -> ScheduledTask | None:
+        return await self.update_task(workspace_uuid, task_uuid, manual_paused=True, status='paused')
+
+    async def resume_task(self, workspace_uuid: str, task_uuid: str) -> ScheduledTask | None:
+        return await self.update_task(workspace_uuid, task_uuid, manual_paused=False, status='active')
+
+    async def archive_task(
+        self, workspace_uuid: str, task_uuid: str, *, reason: str = 'user_archived'
+    ) -> ScheduledTask | None:
+        return await self.update_task(
+            workspace_uuid, task_uuid, status='archived', archive_reason=reason, archived_at=_now()
+        )
+
+    async def delete_task(self, workspace_uuid: str, task_uuid: str) -> bool:
+        async with self._write_uow(workspace_uuid) as uow:
+            await uow.execute(
+                sa.delete(ScheduledTaskDispatchIndex).where(ScheduledTaskDispatchIndex.task_uuid == task_uuid)
+            )
+            result = await uow.execute(sa.delete(ScheduledTask).where(ScheduledTask.uuid == task_uuid))
+        return bool(result.rowcount)
+
+    async def horizon_scan(self, horizon_utc: datetime.datetime, *, limit: int = 1000) -> list[dict[str, typing.Any]]:
+        horizon_utc = as_naive_utc(horizon_utc)
+        async with self.engine.connect() as connection:
+            result = await connection.execute(
+                sa.select(ScheduledTaskDispatchIndex)
+                .where(
+                    ScheduledTaskDispatchIndex.enabled.is_(True), ScheduledTaskDispatchIndex.next_run_at <= horizon_utc
+                )
+                .order_by(ScheduledTaskDispatchIndex.next_run_at)
+                .limit(limit)
+            )
+            return [dict(row) for row in result.mappings().all()]
+
+    async def _counter(self, uow: TenantUnitOfWork, workspace_uuid: str) -> ScheduledWorkspaceCounter:
+        counter = (
+            await uow.execute(
+                sa.select(ScheduledWorkspaceCounter)
+                .where(ScheduledWorkspaceCounter.workspace_uuid == workspace_uuid)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if counter is None:
+            statement = (
+                upsert_insert(self.engine, ScheduledWorkspaceCounter)
+                .values(workspace_uuid=workspace_uuid, running_count=0, updated_at=_now())
+                .on_conflict_do_nothing(index_elements=[ScheduledWorkspaceCounter.workspace_uuid])
+            )
+            await uow.execute(statement)
+            counter = (
+                await uow.execute(
+                    sa.select(ScheduledWorkspaceCounter)
+                    .where(ScheduledWorkspaceCounter.workspace_uuid == workspace_uuid)
+                    .with_for_update()
+                )
+            ).scalar_one()
+        return counter
+
+    @staticmethod
+    def _next_due(task: ScheduledTask, due: datetime.datetime) -> datetime.datetime | None:
+        if task.remaining_runs is not None and task.remaining_runs <= 1:
+            return None
+        if task.schedule_type == 'interval' and task.interval_seconds:
+            return due + datetime.timedelta(seconds=task.interval_seconds)
+        if task.schedule_type == 'once':
+            return None
+        # Cron parsing belongs to the scheduler kernel. Keep the repository's
+        # ledger safe when a caller has not supplied the calculated next value.
+        return due + datetime.timedelta(minutes=1)
+
+    @staticmethod
+    def _summary(run: ScheduledTaskRun) -> dict[str, typing.Any]:
+        return {
+            'run_uuid': run.uuid,
+            'status': run.status,
+            'scheduled_for': run.scheduled_for.isoformat(),
+            'finished_at': run.finished_at.isoformat() if run.finished_at else None,
+        }
+
+    @staticmethod
+    def _push_summary(task: ScheduledTask, summary: dict[str, typing.Any]) -> None:
+        history = list(task.recent_runs_json or [])
+        history = [item for item in history if item.get('run_uuid') != summary.get('run_uuid')]
+        task.recent_runs_json = [*history, summary][-5:]
+
+    async def _insert_skipped(
+        self,
+        uow: TenantUnitOfWork,
+        task: ScheduledTask,
+        due: datetime.datetime,
+        occurrence_key: str,
+        reason: str,
+        now: datetime.datetime,
+    ) -> ScheduledTaskRun:
+        next_due = self._next_due(task, due)
+        run = ScheduledTaskRun(
+            uuid=str(uuid.uuid4()),
+            workspace_uuid=task.workspace_uuid,
+            task_uuid=task.uuid,
+            occurrence_key=occurrence_key,
+            trigger_source='schedule',
+            scheduled_for=due,
+            status='skipped',
+            status_reason=reason,
+            error_bucket='skipped',
+            attempt=1,
+            created_at=now,
+            finished_at=now,
+        )
+        uow.session.add(run)
+        task.next_run_at = next_due
+        task.schedule_version += 1
+        task.updated_at = now
+        task.last_run_at = due
+        task.last_run_status = 'skipped'
+        self._push_summary(task, self._summary(run))
+        await uow.flush()
+        await self._sync_dispatch(uow, task)
+        return run
+
+    async def claim_due(
+        self,
+        workspace_uuid: str,
+        task_uuid: str,
+        schedule_version: int,
+        due_utc: datetime.datetime,
+        *,
+        execution_owner_id: str | None = None,
+        max_concurrent_runs: int = 5,
+        occurrence_key: str | None = None,
+        now: datetime.datetime | None = None,
+    ) -> ScheduledTaskRun | None:
+        due_utc = as_naive_utc(due_utc)
+        now = as_naive_utc(now or _now())
+        occurrence_key = occurrence_key or f'sched:{due_utc.isoformat()}'
+        execution_owner_id = execution_owner_id or str(uuid.uuid4())
+        async with self._write_uow(workspace_uuid) as uow:
+            task = (
+                await uow.execute(
+                    sa.select(ScheduledTask)
+                    .where(
+                        ScheduledTask.workspace_uuid == workspace_uuid,
+                        ScheduledTask.uuid == task_uuid,
+                        ScheduledTask.enabled.is_(True),
+                        ScheduledTask.status == 'active',
+                        ScheduledTask.manual_paused.is_(False),
+                        ScheduledTask.schedule_version == schedule_version,
+                        ScheduledTask.next_run_at == due_utc,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if task is None:
+                return None
+            existing_run = (
+                await uow.execute(
+                    sa.select(ScheduledTaskRun).where(
+                        ScheduledTaskRun.task_uuid == task_uuid,
+                        ScheduledTaskRun.occurrence_key == occurrence_key,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_run is not None:
+                return existing_run
+            if task.circuit_state == 'open' and task.circuit_open_until and task.circuit_open_until > now:
+                return await self._insert_skipped(uow, task, due_utc, occurrence_key, 'circuit_open', now)
+            if task.concurrency_policy == 'forbid':
+                active = (
+                    await uow.execute(
+                        sa.select(sa.func.count())
+                        .select_from(ScheduledTaskRun)
+                        .where(ScheduledTaskRun.task_uuid == task.uuid, ScheduledTaskRun.status == 'running')
+                    )
+                ).scalar_one()
+                if active:
+                    return await self._insert_skipped(uow, task, due_utc, occurrence_key, 'task_concurrency_limit', now)
+            counter = await self._counter(uow, workspace_uuid)
+            if counter.running_count >= max(1, max_concurrent_runs):
+                return await self._insert_skipped(
+                    uow, task, due_utc, occurrence_key, 'workspace_concurrency_limit', now
+                )
+            next_due = self._next_due(task, due_utc)
+            run = ScheduledTaskRun(
+                uuid=str(uuid.uuid4()),
+                workspace_uuid=workspace_uuid,
+                task_uuid=task.uuid,
+                occurrence_key=occurrence_key,
+                trigger_source='schedule',
+                scheduled_for=due_utc,
+                started_at=now,
+                status='running',
+                attempt=1,
+                execution_owner_id=execution_owner_id,
+                execution_lease_expires_at=now + datetime.timedelta(seconds=120),
+                created_at=now,
+            )
+            counter.running_count += 1
+            counter.updated_at = now
+            task.next_run_at = next_due
+            if task.remaining_runs is not None:
+                task.remaining_runs = max(task.remaining_runs - 1, 0)
+            task.schedule_version += 1
+            task.updated_at = now
+            task.last_run_at = due_utc
+            task.last_run_status = 'running'
+            self._push_summary(task, self._summary(run))
+            uow.session.add(run)
+            await uow.flush()
+            await self._sync_dispatch(uow, task)
+        await self._notify(task)
+        return run
+
+    claim = claim_due
+
+    async def complete_run(
+        self,
+        workspace_uuid: str,
+        run_uuid: str,
+        status: str,
+        *,
+        error_bucket: str | None = None,
+        status_reason: str | None = None,
+        result_summary: str | None = None,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        finished_at: datetime.datetime | None = None,
+    ) -> ScheduledTaskRun | None:
+        if status not in TERMINAL_RUN_STATUSES:
+            raise ValueError(f'unsupported terminal scheduled run status: {status}')
+        finished_at = as_naive_utc(finished_at or _now())
+        async with self._write_uow(workspace_uuid) as uow:
+            run = (
+                await uow.execute(
+                    sa.select(ScheduledTaskRun)
+                    .where(ScheduledTaskRun.workspace_uuid == workspace_uuid, ScheduledTaskRun.uuid == run_uuid)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if run is None:
+                return None
+            was_running = run.status == 'running'
+            run.status = status
+            run.error_bucket = error_bucket
+            run.status_reason = status_reason
+            run.result_summary = result_summary
+            run.error_code = error_code
+            run.error_message = error_message
+            run.finished_at = finished_at
+            if was_running:
+                counter = await self._counter(uow, workspace_uuid)
+                counter.running_count = max(counter.running_count - 1, 0)
+                counter.updated_at = finished_at
+            task = (
+                await uow.execute(sa.select(ScheduledTask).where(ScheduledTask.uuid == run.task_uuid).with_for_update())
+            ).scalar_one_or_none()
+            if task is not None:
+                task.last_run_status = status
+                task.last_run_at = run.scheduled_for
+                if error_bucket in FAILURE_BUCKETS:
+                    task.consecutive_failures += 1
+                    if task.consecutive_failures >= 5:
+                        task.circuit_state = 'open'
+                        task.circuit_open_until = finished_at + datetime.timedelta(minutes=5)
+                elif status not in {'skipped', 'misfired'}:
+                    task.consecutive_failures = 0
+                    task.circuit_state = 'closed'
+                    task.circuit_open_until = None
+                self._push_summary(task, self._summary(run))
+                task.updated_at = finished_at
+                await self._sync_dispatch(uow, task)
+            await uow.flush()
+        return run
+
+    async def record_target(
+        self, workspace_uuid: str, run_uuid: str, target_index: int, **values: typing.Any
+    ) -> ScheduledTaskRunTarget:
+        self._normalize_values(values)
+        async with self._write_uow(workspace_uuid) as uow:
+            target = (
+                await uow.execute(
+                    sa.select(ScheduledTaskRunTarget)
+                    .where(
+                        ScheduledTaskRunTarget.workspace_uuid == workspace_uuid,
+                        ScheduledTaskRunTarget.run_uuid == run_uuid,
+                        ScheduledTaskRunTarget.target_index == target_index,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if target is None:
+                target = ScheduledTaskRunTarget(
+                    uuid=str(uuid.uuid4()), workspace_uuid=workspace_uuid, run_uuid=run_uuid, target_index=target_index
+                )
+                uow.session.add(target)
+            for key, value in values.items():
+                if key not in {'uuid', 'workspace_uuid', 'run_uuid', 'target_index'}:
+                    setattr(target, key, value)
+            await uow.flush()
+            return target
+
+    async def cleanup_terminal_runs(
+        self, workspace_uuid: str, cutoff: datetime.datetime, *, batch_size: int = 1000
+    ) -> int:
+        cutoff = as_naive_utc(cutoff)
+        async with self._write_uow(workspace_uuid) as uow:
+            ids = (
+                (
+                    await uow.execute(
+                        sa.select(ScheduledTaskRun.uuid)
+                        .where(
+                            ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                            ScheduledTaskRun.status.in_(TERMINAL_RUN_STATUSES),
+                            ScheduledTaskRun.finished_at < cutoff,
+                        )
+                        .order_by(ScheduledTaskRun.finished_at)
+                        .limit(batch_size)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not ids:
+                return 0
+            result = await uow.execute(sa.delete(ScheduledTaskRun).where(ScheduledTaskRun.uuid.in_(ids)))
+            return int(result.rowcount or 0)

@@ -32,6 +32,7 @@ import sqlalchemy as sa
 from ..entity.persistence.agent_run import AgentRun
 from ..entity.persistence.execution_lease import ExecutionLeaseScope
 from ..entity.persistence.monitoring import MonitoringMessage, MonitoringError
+from ..entity.persistence.schedule import ScheduledTask, ScheduledTaskRun, ScheduledWorkspaceCounter
 from ..persistence.dialect import upsert_insert
 from ..persistence.tenant_uow import TenantUnitOfWork
 from .inflight import inflight_hub
@@ -129,7 +130,22 @@ async def _reconcile_workspace(
     for model, statuses, scope, identity in (
         (AgentRun, ['running'], AgentRun.workspace_id, AgentRun.run_id),
         (MonitoringMessage, ['pending'], MonitoringMessage.workspace_uuid, MonitoringMessage.id),
+        (ScheduledTaskRun, ['running'], ScheduledTaskRun.workspace_uuid, ScheduledTaskRun.uuid),
     ):
+        # Avoid opening an extra tenant transaction for installations that have
+        # no scheduled-run ledger rows yet. This also keeps lease maintenance
+        # proportional to live work during the migration rollout.
+        if model is ScheduledTaskRun and persistence_mgr is None:
+            async with engine.connect() as connection:
+                has_rows = (
+                    await connection.execute(
+                        sa.select(ScheduledTaskRun.uuid)
+                        .where(ScheduledTaskRun.workspace_uuid == workspace_uuid, ScheduledTaskRun.status == 'running')
+                        .limit(1)
+                    )
+                ).first()
+            if has_rows is None:
+                continue
         conditions = [model.status.in_(statuses), scope == workspace_uuid]
         if model is AgentRun:
             conditions.extend([AgentRun.queue_name.is_(None), AgentRun.claimed_by_runtime_id.is_(None)])
@@ -197,6 +213,56 @@ async def _reconcile_workspace(
                                 },
                             )
                         )
+            elif model is ScheduledTaskRun:
+                runs = (
+                    (await uow.execute(sa.select(model.__table__).where(model.uuid.in_([row[0] for row in rows]))))
+                    .mappings()
+                    .all()
+                )
+                for run in runs:
+                    result = await uow.execute(
+                        sa.update(model)
+                        .where(*expired, model.uuid == run['uuid'])
+                        .values(
+                            status='interrupted',
+                            status_reason='host_lease_expired',
+                            finished_at=now,
+                        )
+                    )
+                    if not result.rowcount:
+                        continue
+                    changed += result.rowcount
+                    counter = (
+                        await uow.execute(
+                            sa.select(ScheduledWorkspaceCounter)
+                            .where(ScheduledWorkspaceCounter.workspace_uuid == workspace_uuid)
+                            .with_for_update()
+                        )
+                    ).scalar_one_or_none()
+                    if counter is not None:
+                        counter.running_count = max(counter.running_count - 1, 0)
+                        counter.updated_at = now
+                    task = (
+                        await uow.execute(
+                            sa.select(ScheduledTask).where(ScheduledTask.uuid == run['task_uuid']).with_for_update()
+                        )
+                    ).scalar_one_or_none()
+                    if task is not None:
+                        history = [
+                            item for item in (task.recent_runs_json or []) if item.get('run_uuid') != run['uuid']
+                        ]
+                        history.append(
+                            {
+                                'run_uuid': run['uuid'],
+                                'status': 'interrupted',
+                                'scheduled_for': run['scheduled_for'].isoformat(),
+                                'finished_at': now.isoformat(),
+                            }
+                        )
+                        task.recent_runs_json = history[-5:]
+                        task.last_run_at = run['scheduled_for']
+                        task.last_run_status = 'interrupted'
+                        task.updated_at = now
             else:
                 result = await uow.execute(
                     sa.update(model)

@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import traceback
 import os
+import datetime
 from typing import TYPE_CHECKING
 
 from ..platform import botmgr as im_mgr
@@ -43,6 +44,7 @@ from ..api.http.service import maintenance as maintenance_service
 from ..discover import engine as discover_engine
 from ..storage import mgr as storagemgr
 from ..utils import bounded_executor, event_loop_monitor, gc_maintenance, logcache
+from ..persistence.repositories.schedule import SchedulerRepository
 from . import taskmgr
 from . import entities as core_entities
 from ..rag.knowledge import kbmgr as rag_mgr
@@ -511,6 +513,8 @@ class Application:
             )
 
             maintenance_intervals: dict[str, float] = {}
+            if self.persistence_mgr is not None:
+                maintenance_intervals['scheduled_runs'] = monitoring_interval_seconds
             if monitoring_enabled:
                 maintenance_intervals['monitoring'] = monitoring_interval_seconds
             if storage_enabled:
@@ -574,6 +578,26 @@ class Application:
                                     except Exception as exc:
                                         self.logger.warning(
                                             f'Monitoring auto-cleanup failed for '
+                                            f'Workspace {context.workspace_uuid}: {exc}'
+                                        )
+                                if 'scheduled_runs' in due:
+                                    try:
+                                        removed = await SchedulerRepository(self.persistence_mgr).cleanup_terminal_runs(
+                                            context.workspace_uuid,
+                                            datetime.datetime.now(datetime.timezone.utc)
+                                            - datetime.timedelta(days=retention_days),
+                                            batch_size=delete_batch_size,
+                                        )
+                                        if removed:
+                                            self.logger.info(
+                                                f'Scheduled task run cleanup for Workspace {context.workspace_uuid}: '
+                                                f'removed {removed} terminal records'
+                                            )
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Scheduled task run cleanup failed for '
                                             f'Workspace {context.workspace_uuid}: {exc}'
                                         )
                                 if 'storage' in due:

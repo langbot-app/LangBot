@@ -97,6 +97,10 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     # Created by 0013 rather than ORM metadata; it is still part of the same
     # business-database RLS contract and permits no discovery policies.
     'langbot_vectors': 'workspace_uuid',
+    'scheduled_tasks': 'workspace_uuid',
+    'scheduled_task_runs': 'workspace_uuid',
+    'scheduled_task_run_targets': 'workspace_uuid',
+    'scheduled_workspace_counters': 'workspace_uuid',
 }
 
 DIRECTORY_PROJECTION_TABLE_COLUMNS: dict[str, str] = {
