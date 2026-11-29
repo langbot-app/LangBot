@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from hashlib import file_digest
 from html import escape
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -560,6 +561,10 @@ def run(args):
             budget = 120 + sum(
                 phase['duration_seconds'] + phase.get('cooldown_seconds', 0) for phase in profile['phases']
             )
+        if args.thread_drift_allowance is not None:
+            for metrics in profile.get('resource_limits', {}).get('targets', {}).values():
+                metrics['threads'] = args.thread_drift_allowance
+            validate(profile)
         for url in profile['observe']['health'].values():
             ready(url, processes)
         preparation = root / 'preparation'
@@ -746,6 +751,11 @@ def main():
     )
     parser.add_argument('--budget-seconds', type=int, help='Endurance execution guard, excluding service preparation')
     parser.add_argument(
+        '--thread-drift-allowance',
+        type=float,
+        help='Optional retained thread allowance for explicit endurance runs; defaults to the profile',
+    )
+    parser.add_argument(
         '--box-backend',
         choices=('docker', 'host'),
         default='docker',
@@ -785,6 +795,11 @@ def main():
         parser.error('--load-profile and --budget-seconds require --suite endurance')
     if args.budget_seconds is not None and args.budget_seconds <= 0:
         parser.error('--budget-seconds must be positive')
+    if args.thread_drift_allowance is not None:
+        if args.suite != 'endurance':
+            parser.error('--thread-drift-allowance requires --suite endurance')
+        if not math.isfinite(args.thread_drift_allowance) or args.thread_drift_allowance < 0:
+            parser.error('--thread-drift-allowance must be finite and nonnegative')
     args.load_settings = None
     if args.load_profile is not None:
         try:
