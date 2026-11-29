@@ -11,7 +11,14 @@ from unittest.mock import patch
 
 import yaml
 
-from tools.entrypoints.regression_ci import SUITE_BUDGETS, _remove_box_container, main, mixed_scenarios, suite_profile
+from tools.entrypoints.regression_ci import (
+    SUITE_BUDGETS,
+    _remove_box_container,
+    apply_thread_drift_allowance,
+    main,
+    mixed_scenarios,
+    suite_profile,
+)
 from tools.entrypoints.regression_coverage import load_catalog
 from tools.entrypoints.regression_suite import validate
 
@@ -148,6 +155,7 @@ class CIProfileTest(unittest.TestCase):
                 ['--suite', 'smoke', '--thread-drift-allowance', '16'],
                 ['--suite', 'endurance', '--thread-drift-allowance', '-1'],
                 ['--suite', 'endurance', '--thread-drift-allowance', 'nan'],
+                ['--suite', 'endurance', '--thread-drift-allowance', 'inf'],
             ):
                 with (
                     self.subTest(extra=extra),
@@ -159,6 +167,12 @@ class CIProfileTest(unittest.TestCase):
                     main()
                 self.assertEqual(result.exception.code, 2)
                 run.assert_not_called()
+
+    def test_thread_drift_allowance_updates_every_resource_target(self):
+        profile, _ = suite_profile('endurance', 'thread-targets')
+        apply_thread_drift_allowance(profile, 16)
+        for target in ('core', 'runtime', 'box'):
+            self.assertEqual(profile['resource_limits']['targets'][target]['threads'], 16)
 
     def test_local_groups_are_explicit_and_smoke_rejects_them(self):
         profile, _ = suite_profile('daily', 'test-run', ['resources'])

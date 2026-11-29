@@ -81,11 +81,15 @@ jobs:
             mixed) ;;
             *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
           esac
+          case "$BACKEND" in
+            sqlite|postgres) ;;
+            *) echo "Unknown backend: $BACKEND" >&2; exit 2 ;;
+          esac
           case "$DURATION_MINUTES" in
             ''|*[!0-9]*) echo 'duration_minutes must be an integer >= 65' >&2; exit 2 ;;
           esac
-          if (( DURATION_MINUTES < 65 )); then
-            echo 'duration_minutes must be >= 65' >&2
+          if (( 10#$DURATION_MINUTES < 65 || 10#$DURATION_MINUTES > 120 )); then
+            echo 'duration_minutes must be between 65 and 120' >&2
             exit 2
           fi
           if [[ "$MIXLOAD_PROFILE" != tools/profiles/mixload-soak-4h.json ]]; then
@@ -100,6 +104,8 @@ jobs:
           from pathlib import Path
 
           duration = int(os.environ['DURATION_MINUTES'])
+          if duration < 65 or duration > 120:
+              raise SystemExit('duration_minutes must be between 65 and 120')
           source = Path(os.environ['MIXLOAD_PROFILE'])
           profile = json.loads(source.read_text(encoding='utf-8'))
           phases = profile.get('phases', [])
@@ -113,6 +119,8 @@ jobs:
           PY
           printf '%s\n' "$WORKLOAD" > .qa/long-soak/workload.txt
           printf '%s\n' "$DURATION_MINUTES" > .qa/long-soak/duration-minutes.txt
+      - name: Prepare sandbox image
+        run: docker pull python:3.12-alpine
       - name: Run long real-clock soak
         id: execute
         env:
@@ -122,6 +130,7 @@ jobs:
           if [[ "$BACKEND" == postgres ]]; then
             db_args+=(--database-url "$DATABASE_URL")
           fi
+          budget_seconds=$((10#$DURATION_MINUTES * 60 + 600))
           set +e
           uv run --no-sync python -m tools.entrypoints.regression_ci \
             --suite endurance \
@@ -129,6 +138,7 @@ jobs:
             --plugins plugins \
             --mixload-profile .qa/long-soak/mixload-profile.json \
             --thread-drift-allowance 16 \
+            --budget-seconds "$budget_seconds" \
             --output .qa/long-soak/run \
             "${db_args[@]}"
           rc=$?
@@ -150,49 +160,7 @@ jobs:
       - name: Assert long-soak health and resource evidence
         if: always()
         run: |
-          python3 - <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          root = Path('.qa/long-soak/run')
-          errors = []
-          gate_path = root / 'gate/gate.json'
-          suite_path = root / 'gate/suite/summary.json'
-          if not gate_path.is_file() or not suite_path.is_file():
-              errors.append('missing gate or suite verdict')
-          else:
-              gate = json.loads(gate_path.read_text())
-              suite = json.loads(suite_path.read_text())
-              if gate.get('passed') is not True or suite.get('passed') is not True:
-                  errors.append('functional, contract, or resource gate failed')
-              for summary_path in sorted((root / 'gate/suite').glob('*/summary.json')):
-                  summary = json.loads(summary_path.read_text())
-                  if summary.get('health_samples', 0) <= 0 or summary.get('health_failures', 0) != 0:
-                      errors.append(f'{summary_path}: incomplete health sampling')
-                  if summary.get('observation_failures', 0) or summary.get('sampling_errors'):
-                      errors.append(f'{summary_path}: resource sampling failed')
-                  if summary.get('requests', 0) <= 0 or summary.get('requests') != summary.get('successful_requests'):
-                      errors.append(f'{summary_path}: request error rate is non-zero or no requests ran')
-                  if summary.get('group_failures'):
-                      errors.append(f'{summary_path}: group contract failures present')
-                  ledger = summary.get('ledger_closeout')
-                  if not isinstance(ledger, dict) or ledger.get('matched') is not True:
-                      errors.append(f'{summary_path}: ledger closeout did not match')
-                  resources = summary.get('resources', {})
-                  targets = resources.get('targets', {}) if isinstance(resources, dict) else {}
-                  for target in ('core', 'runtime', 'box'):
-                      metrics = targets.get(target, {})
-                      for metric in ('rss_bytes', 'open_fds', 'threads'):
-                          if metric not in metrics:
-                              errors.append(f'{summary_path}: missing {target}/{metric} resource evidence')
-                  if resources.get('errors'):
-                      errors.extend(f'{summary_path}: {error}' for error in resources['errors'])
-          if errors:
-              print('\n'.join(errors), file=sys.stderr)
-              raise SystemExit(1)
-          print('Long-soak health, request, ledger, and RSS/FD/thread drift evidence passed.')
-          PY
+          uv run --no-sync python -m tools.entrypoints.long_soak --run .qa/long-soak/run
       - name: Scan service logs strictly
         if: always()
         run: |
@@ -236,6 +204,7 @@ jobs:
             .qa/long-soak/step-exit.txt
             .qa/long-soak/mixload-profile.json
             .qa/long-soak/run/gate/gate.json
+            .qa/long-soak/run/gate/mixed.json
             .qa/long-soak/run/gate/run-manifest.json
             .qa/long-soak/run/gate/trace-index.json
             .qa/long-soak/run/gate/observations.jsonl
@@ -244,6 +213,7 @@ jobs:
             .qa/long-soak/run/gate/resources.jsonl
             .qa/long-soak/run/gate/suite.log
             .qa/long-soak/run/gate/suite/summary.json
+            .qa/long-soak/run/gate/suite/*.log
             .qa/long-soak/run/gate/suite/*/summary.json
             .qa/long-soak/run/gate/suite/*/requests.jsonl
             .qa/long-soak/run/gate/suite/*/resources.jsonl
@@ -256,6 +226,7 @@ jobs:
             .qa/long-soak/run/*.log
             .qa/long-soak/run/*.log.wf*
             .qa/long-soak/run/log-anomalies.*
+            .qa/long-soak/run/cleanup-errors.json
             .qa/long-soak/run/*-requests.jsonl
           if-no-files-found: warn
           retention-days: 30

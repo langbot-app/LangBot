@@ -1,10 +1,14 @@
 """Pin the opt-in long real-clock soak workflow contract."""
 
+import copy
+import json
 from pathlib import Path
+import tempfile
 import unittest
 
 import yaml
 
+from tools.entrypoints.long_soak import main, validate_long_soak_evidence
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / '.github/workflows/long-soak.yml'
@@ -28,7 +32,9 @@ class LongSoakWorkflowTests(unittest.TestCase):
     def test_dispatch_inputs_require_a_real_clock_window_and_select_backend(self):
         inputs = self.dispatch['inputs']
         self.assertEqual(inputs['duration_minutes']['default'], '70')
-        self.assertIn('65', self.steps['Prepare long-soak profile']['run'])
+        prepare = self.steps['Prepare long-soak profile']['run']
+        self.assertIn('10#$DURATION_MINUTES', prepare)
+        self.assertIn('between 65 and 120', prepare)
         self.assertEqual(inputs['backend']['type'], 'choice')
         self.assertEqual(inputs['backend']['options'], ['sqlite', 'postgres'])
         self.assertEqual(inputs['backend']['default'], 'sqlite')
@@ -42,13 +48,14 @@ class LongSoakWorkflowTests(unittest.TestCase):
         self.assertIn('--database-url "$DATABASE_URL"', run)
         self.assertIn('--mixload-profile .qa/long-soak/mixload-profile.json', run)
         self.assertIn('--thread-drift-allowance 16', run)
+        self.assertIn('--budget-seconds "$budget_seconds"', run)
         self.assertIn('BACKEND', self.job['env'])
+        self.assertIn('docker pull python:3.12-alpine', self.steps['Prepare sandbox image']['run'])
 
     def test_health_resource_and_strict_log_gates_are_mandatory(self):
         assertion = self.steps['Assert long-soak health and resource evidence']
         self.assertEqual(assertion['if'], 'always()')
-        for metric in ('rss_bytes', 'open_fds', 'threads'):
-            self.assertIn(metric, assertion['run'])
+        self.assertIn('tools.entrypoints.long_soak', assertion['run'])
         scan = self.steps['Scan service logs strictly']
         self.assertEqual(scan['if'], 'always()')
         self.assertIn('tools.entrypoints.log_scan', scan['run'])
@@ -60,7 +67,76 @@ class LongSoakWorkflowTests(unittest.TestCase):
         artifact = self.steps['Preserve long-soak evidence']
         self.assertEqual(artifact['if'], 'always()')
         self.assertEqual(artifact['with']['retention-days'], 30)
+        paths = artifact['with']['path']
+        self.assertIn('.qa/long-soak/run/gate/mixed.json', paths)
+        self.assertIn('.qa/long-soak/run/gate/suite/*.log', paths)
+        self.assertIn('.qa/long-soak/run/cleanup-errors.json', paths)
         self.assertIn('GITHUB_STEP_SUMMARY', self.steps['Publish long-soak report']['run'])
+
+
+class LongSoakEvidenceTests(unittest.TestCase):
+    def _phase(self):
+        metrics = {'baseline_median': 1, 'cooldown_median': 1, 'growth': 0, 'allowance': 1}
+        return {
+            'name': 'long-soak',
+            'duration_requested_seconds': 3900,
+            'health_samples': 5,
+            'health_failures': 0,
+            'observation_failures': 0,
+            'sampling_errors': [],
+            'requests': 10,
+            'successful_requests': 10,
+            'group_failures': [],
+            'ledger_closeout': {'matched': True},
+            'resources': {
+                'errors': [],
+                'incomplete': [],
+                'targets': {
+                    target: {metric: copy.deepcopy(metrics) for metric in ('rss_bytes', 'open_fds', 'threads')}
+                    for target in ('core', 'runtime', 'box')
+                },
+            },
+        }
+
+    def _write_run(self, root, phase):
+        (root / 'gate/suite').mkdir(parents=True)
+        (root / 'gate/gate.json').write_text(json.dumps({'passed': True}), encoding='utf-8')
+        (root / 'gate/suite/summary.json').write_text(
+            json.dumps({'passed': True, 'phases': [phase]}), encoding='utf-8'
+        )
+
+    def test_assertion_script_accepts_the_real_suite_schema(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self._write_run(root, self._phase())
+            self.assertEqual(validate_long_soak_evidence(root), [])
+            self.assertEqual(main(['--run', str(root)]), 0)
+
+    def test_assertion_script_rejects_missing_phase_resources(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            phase = self._phase()
+            del phase['resources']['targets']['core']['rss_bytes']
+            self._write_run(root, phase)
+            errors = validate_long_soak_evidence(root)
+            self.assertTrue(any('core/rss_bytes' in error for error in errors))
+            self.assertEqual(main(['--run', str(root)]), 1)
+
+    def test_assertion_script_rejects_short_or_empty_runs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            phase = self._phase()
+            phase['duration_requested_seconds'] = 60
+            self._write_run(root, phase)
+            errors = validate_long_soak_evidence(root)
+            self.assertTrue(any('duration_requested_seconds' in error for error in errors))
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'gate/suite').mkdir(parents=True)
+            (root / 'gate/gate.json').write_text(json.dumps({'passed': True}), encoding='utf-8')
+            (root / 'gate/suite/summary.json').write_text(json.dumps({'passed': True, 'phases': []}), encoding='utf-8')
+            self.assertTrue(validate_long_soak_evidence(root))
 
 
 if __name__ == '__main__':

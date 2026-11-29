@@ -81,6 +81,15 @@ def ledger_reference(database_url, core_db_path):
     return database_url or core_db_path
 
 
+def apply_thread_drift_allowance(profile, allowance):
+    """Add an explicit thread-growth allowance to every observed service target."""
+    if allowance is None:
+        return profile
+    for metrics in profile.get('resource_limits', {}).get('targets', {}).values():
+        metrics['threads'] = allowance
+    return profile
+
+
 def suite_profile(name, run_id, groups=(), api_seed=1, load_settings=None, *, api_fixed_only=False):
     profile_path = ROOT / 'tools/profiles' / ('endurance.json' if name == 'endurance' else 'smoke.json')
     if name in ('scenarios', 'daily'):
@@ -562,8 +571,7 @@ def run(args):
                 phase['duration_seconds'] + phase.get('cooldown_seconds', 0) for phase in profile['phases']
             )
         if args.thread_drift_allowance is not None:
-            for metrics in profile.get('resource_limits', {}).get('targets', {}).values():
-                metrics['threads'] = args.thread_drift_allowance
+            apply_thread_drift_allowance(profile, args.thread_drift_allowance)
             validate(profile)
         for url in profile['observe']['health'].values():
             ready(url, processes)
