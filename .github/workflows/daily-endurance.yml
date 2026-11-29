@@ -306,7 +306,8 @@ jobs:
             set +e
             uv run --no-sync python -m tools.entrypoints.log_scan \
               --input "${present_logs[@]}" \
-              --allowlist "$allowlist" --output "$run_dir"
+              --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+              --output "$run_dir"
             lane_rc=$?
             set -e
             if [ -f "$run_dir/log-anomalies.md" ]; then
@@ -342,6 +343,7 @@ jobs:
             .qa/daily/*/run/gate/suite.log
             .qa/daily/*/run/gate/suite/summary.json
             .qa/daily/*/run/gate/suite/cases.json
+            .qa/daily/*/run/gate/suite/expected-log-anomalies.json
             .qa/daily/*/run/gate/suite/health.json
             .qa/daily/*/run/gate/suite/cleanup-checks.json
             .qa/daily/*/run/gate/suite/resources.jsonl
@@ -481,7 +483,8 @@ jobs:
             set +e
             uv run --no-sync python -m tools.entrypoints.log_scan \
               --input "${present_logs[@]}" \
-              --allowlist "$allowlist" --output "$run_dir"
+              --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+              --output "$run_dir"
             suite_rc=$?
             set -e
             if [ -f "$run_dir/log-anomalies.md" ]; then
@@ -514,6 +517,7 @@ jobs:
             .qa/daily-state-isolation/*/run/gate/suite.log
             .qa/daily-state-isolation/*/run/gate/suite/summary.json
             .qa/daily-state-isolation/*/run/gate/suite/cases.json
+            .qa/daily-state-isolation/*/run/gate/suite/expected-log-anomalies.json
             .qa/daily-state-isolation/*/run/gate/suite/health.json
             .qa/daily-state-isolation/*/run/gate/suite/cleanup-checks.json
             .qa/daily-state-isolation/*/run/gate/suite/resources.jsonl
@@ -681,7 +685,8 @@ jobs:
             set +e
             uv run --no-sync python -m tools.entrypoints.log_scan \
               --input "${present_logs[@]}" \
-              --allowlist "$allowlist" --output "$run_dir"
+              --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+              --output "$run_dir"
             lane_rc=$?
             set -e
             if [ -f "$run_dir/log-anomalies.md" ]; then
@@ -715,6 +720,7 @@ jobs:
             .qa/daily-pg/*/run/gate/suite.log
             .qa/daily-pg/*/run/gate/suite/summary.json
             .qa/daily-pg/*/run/gate/suite/cases.json
+            .qa/daily-pg/*/run/gate/suite/expected-log-anomalies.json
             .qa/daily-pg/*/run/gate/suite/health.json
             .qa/daily-pg/*/run/gate/suite/cleanup-checks.json
             .qa/daily-pg/*/run/gate/suite/resources.jsonl

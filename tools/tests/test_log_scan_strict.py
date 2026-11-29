@@ -269,6 +269,114 @@ class LogScanHardGateTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertIn('log_scan: PASS', out)
 
+    def test_missing_expected_anomalies_file_is_an_empty_rule_list(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'core.log'
+            log_file.write_text(ERROR_LINE + '\n', encoding='utf-8')
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(root / 'missing.json'),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['expected_anomalies'], [])
+
+    def test_expected_anomaly_is_limited_by_identity_count_and_time_window(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'core.log'
+            log_file.write_text(ERROR_LINE + '\n', encoding='utf-8')
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            expected = root / 'expected.json'
+            expected.write_text(
+                json.dumps(
+                    [
+                        {
+                            'pattern': 'core|CORE.PIPELINE|query|RuntimeError|RuntimeError: unhandled failure',
+                            'max_count': 1,
+                            'case': 'bounded-error',
+                            'reason': 'The test deliberately emits this error.',
+                            'not_before': '2026-11-28T14:15:00+00:00',
+                            'not_after': '2026-11-28T14:16:00+00:00',
+                        }
+                    ]
+                ),
+                encoding='utf-8',
+            )
+            rc, out, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn('log_scan: PASS', out)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['expected_anomalies'][0]['matched_count'], 1)
+            self.assertEqual(report['anomalies'], [])
+            self.assertIn('bounded-error', (root / 'out/log-anomalies.md').read_text(encoding='utf-8'))
+
+            expected.write_text(
+                expected.read_text(encoding='utf-8')
+                .replace('14:15:00+00:00', 'TEMP_TIMESTAMP')
+                .replace('14:16:00+00:00', '14:17:00+00:00')
+                .replace('TEMP_TIMESTAMP', '14:16:00+00:00'),
+                encoding='utf-8',
+            )
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'outside'),
+                ]
+            )
+            self.assertEqual(rc, 1)
+
+            log_file.write_text(ERROR_LINE + '\n' + ERROR_LINE + '\n', encoding='utf-8')
+            expected.write_text(
+                expected.read_text(encoding='utf-8')
+                .replace('14:16:00+00:00', 'TEMP_TIMESTAMP')
+                .replace('14:17:00+00:00', '14:16:00+00:00')
+                .replace('TEMP_TIMESTAMP', '14:15:00+00:00'),
+                encoding='utf-8',
+            )
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'over-count'),
+                ]
+            )
+            self.assertEqual(rc, 1)
+
     def test_checked_in_allowlist_is_valid_and_guards_persistence_negative_case(self):
         allowlist_path = ROOT / 'tools/log_scan_allowlist.yaml'
         rules = yaml.safe_load(allowlist_path.read_text(encoding='utf-8'))

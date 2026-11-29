@@ -1,7 +1,84 @@
 """Record assertion evidence and interpret shared CLI/HTTP response contracts."""
 
 import base64
+from datetime import datetime, timezone
 import json
+
+
+def _timestamp(value, field):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        timestamp = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            timestamp = datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
+        except ValueError as exc:
+            raise ValueError(f'{field} must be an ISO-8601 timestamp') from exc
+    else:
+        raise ValueError(f'{field} must be a non-empty UTC timestamp')
+    if timestamp.tzinfo is None:
+        raise ValueError(f'{field} must include a UTC offset')
+    return timestamp.astimezone(timezone.utc).isoformat()
+
+
+def declare_expected_log_anomaly(
+    suite,
+    row,
+    *,
+    pattern,
+    max_count,
+    reason,
+    case=None,
+    not_before=None,
+    not_after=None,
+):
+    """Persist one bounded expected log rule and attach it to its case row."""
+    if not isinstance(pattern, str) or not pattern.strip():
+        raise ValueError('expected anomaly pattern must be non-empty')
+    pattern = pattern.strip()
+    scope = pattern.partition('|')[0]
+    if not scope or scope in {'*', '?'} or pattern in {'*', '?'}:
+        raise ValueError('expected anomaly pattern must be resource-scoped')
+    if isinstance(max_count, bool) or not isinstance(max_count, int) or max_count <= 0:
+        raise ValueError('expected anomaly max_count must be a positive integer')
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError('expected anomaly reason must be non-empty')
+    rule = {
+        'pattern': pattern,
+        'max_count': max_count,
+        'case': case or row.get('case', ''),
+        'reason': reason.strip(),
+    }
+    if not isinstance(rule['case'], str):
+        raise ValueError('expected anomaly case must be a string')
+    if not rule['case'].strip():
+        rule['case'] = row.get('case', '')
+    if not isinstance(rule['case'], str):
+        raise ValueError('expected anomaly case must be a string')
+    if not rule['case'].strip():
+        raise ValueError('expected anomaly case must be non-empty')
+    before = _timestamp(not_before, 'expected anomaly not_before')
+    after = _timestamp(not_after, 'expected anomaly not_after')
+    if before is not None:
+        rule['not_before'] = before
+    if after is not None:
+        rule['not_after'] = after
+    if before is not None and after is not None and before > after:
+        raise ValueError('expected anomaly not_before is after not_after')
+
+    rules = getattr(suite, '_expected_log_anomalies', None)
+    if rules is None:
+        path = getattr(suite, 'output', None)
+        path = path / 'expected-log-anomalies.json' if path is not None else None
+        rules = json.loads(path.read_text(encoding='utf-8')) if path is not None and path.is_file() else []
+    if not isinstance(rules, list):
+        raise ValueError('expected-log-anomalies.json must contain a list')
+    rules.append(rule)
+    suite._expected_log_anomalies = rules
+    suite.write('expected-log-anomalies.json', rules)
+    row.setdefault('expected_log_anomalies', []).append(rule)
+    return rule
 
 
 def checked(row, name, action):
