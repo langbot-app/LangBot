@@ -23,10 +23,6 @@ class ToolExecutionContext:
     query: pipeline_query.Query | None = None
     run_session: typing.Mapping[str, typing.Any] | None = None
     event: typing.Any | None = None
-    platform_tool_names: list[str] | None = None
-    platform_operations: list[str] = dataclasses.field(default_factory=lambda: ['detail', 'call'])
-    platform_interaction_enabled: bool = True
-    platform_capabilities: dict[str, typing.Any] = dataclasses.field(default_factory=dict)
 
 
 preregistered_loaders: list[typing.Type[ToolLoader]] = []

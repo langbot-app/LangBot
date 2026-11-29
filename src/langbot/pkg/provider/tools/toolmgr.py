@@ -67,6 +67,30 @@ class ToolManager:
             run_session=getattr(query, '_agent_run_session', None),
         )
 
+    async def get_platform_tool_resources(
+        self,
+        execution_context: typing.Any,
+        event: typing.Any,
+        selected_names: list[str],
+        operations: list[str],
+        interaction_enabled: bool = True,
+    ) -> tuple[list[dict[str, typing.Any]], dict[str, typing.Any]]:
+        """Project one Run/Event platform tool grant through the platform loader."""
+        platform_loader = getattr(self, 'platform_tool_loader', None)
+        if platform_loader is None:
+            return [], {}
+        from langbot.pkg.provider.tools.loaders.platform import PlatformToolRequest
+
+        return await platform_loader.get_platform_tool_resources(
+            PlatformToolRequest(
+                execution_context=execution_context,
+                event=event,
+                selected_names=selected_names,
+                operations=operations,
+                interaction_enabled=interaction_enabled,
+            )
+        )
+
     async def _bind_plugin_workspace(self, context: TenantContext) -> None:
         """Select the tenant before any plugin catalog lookup.
 

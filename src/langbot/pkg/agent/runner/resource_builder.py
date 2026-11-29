@@ -19,7 +19,6 @@ from . import config_schema
 from .host_models import AgentEventEnvelope, AgentBinding
 from .resource_policy import ResourcePolicyProjector
 from ...provider.tools.loaders.mcp import MCP_TOOL_LIST_RESOURCES, MCP_TOOL_READ_RESOURCE
-from ...provider.tools.loader import ToolExecutionContext
 from ...provider.tools.toolmgr import ToolSourceRef
 
 
@@ -81,17 +80,22 @@ class AgentResourceBuilder:
             and getattr(descriptor.capabilities, 'interactions', False)
             and 'request' in (getattr(manifest_perms, 'interactions', []) or [])
         )
-        platform_context = ToolExecutionContext(
-            execution_context=execution_context,
-            event=event,
-            platform_tool_names=selected_platform_tools,
-            platform_operations=(
-                [operation for operation in ('detail', 'call') if operation in set(manifest_perms.tools)]
-                if runner_uses_host_tools
-                else []
-            ),
-            platform_interaction_enabled=platform_interaction_enabled,
+        platform_operations = (
+            [operation for operation in ('detail', 'call') if operation in set(manifest_perms.tools)]
+            if runner_uses_host_tools
+            else []
         )
+        get_platform_resources = getattr(getattr(self.ap, 'tool_mgr', None), 'get_platform_tool_resources', None)
+        if callable(get_platform_resources):
+            platform_catalog, platform_capabilities = await get_platform_resources(
+                execution_context,
+                event,
+                selected_platform_tools,
+                platform_operations,
+                platform_interaction_enabled,
+            )
+        else:
+            platform_catalog, platform_capabilities = [], {}
 
         # Build each resource category
         models = await self._build_models_from_binding(
@@ -108,19 +112,8 @@ class AgentResourceBuilder:
             descriptor,
             runner_config,
             tool_catalog,
-            tool_context=platform_context,
+            platform_tool_catalog=platform_catalog,
         )
-        platform_capabilities = platform_context.platform_capabilities
-        if not platform_capabilities:
-            platform_capabilities = dict(event.delivery.platform_capabilities or {})
-            platform_capabilities.update(
-                {
-                    'authorized_tools': [],
-                    'unavailable_tools': [
-                        {'name': name, 'reason': 'runner_call_permission_missing'} for name in selected_platform_tools
-                    ],
-                }
-            )
         knowledge_bases = await self._build_knowledge_bases_from_binding(
             execution_context,
             manifest_perms,
@@ -234,7 +227,7 @@ class AgentResourceBuilder:
         descriptor: RunnerDescriptor,
         runner_config: dict[str, typing.Any],
         tool_catalog: typing.Iterable[dict[str, typing.Any]] | None = None,
-        tool_context: ToolExecutionContext | None = None,
+        platform_tool_catalog: typing.Iterable[dict[str, typing.Any]] | None = None,
     ) -> list[ToolResource]:
         """Build tools list from binding."""
         tools: list[ToolResource] = []
@@ -247,26 +240,19 @@ class AgentResourceBuilder:
 
         allowed_names = resource_policy.allowed_tool_names
         allowed_sources = resource_policy.allowed_tool_sources
-        platform_names = list(tool_context.platform_tool_names or []) if tool_context is not None else []
-        catalog_by_name = {item['name']: item for item in (tool_catalog or ())}
-        catalog_context = tool_context if platform_names else execution_context
+        catalog_by_name = {item['name']: item for item in [*(tool_catalog or ()), *(platform_tool_catalog or ())]}
+        platform_names = [item['name'] for item in (platform_tool_catalog or ())]
         if resource_policy.allow_all_tools or allowed_sources is None:
             get_catalog = getattr(getattr(self.ap, 'tool_mgr', None), 'get_resolved_tool_catalog', None)
             if get_catalog is None:
                 return tools
             try:
                 catalog = await get_catalog(
-                    catalog_context,
+                    execution_context,
                     include_skill_authoring=True,
                     include_mcp_resource_tools=True,
                 )
-                if platform_names and not any(item.get('source') == 'platform' for item in catalog):
-                    platform_loader = getattr(self.ap.tool_mgr, 'platform_tool_loader', None)
-                    if getattr(type(platform_loader), '__name__', '') != 'PlatformToolLoader':
-                        from ...provider.tools.loaders.platform import PlatformToolLoader
-
-                        platform_loader = PlatformToolLoader(self.ap)
-                    catalog.extend(await platform_loader.get_tool_catalog(tool_context))
+                catalog.extend(platform_tool_catalog or ())
             except Exception as e:
                 self.ap.logger.warning(f'Failed to resolve visible Host tools: {e}')
                 return tools
@@ -280,24 +266,15 @@ class AgentResourceBuilder:
                 item['name']: ref for item in catalog if (ref := self._catalog_source_ref(item)) is not None
             }
         elif platform_names:
-            get_catalog = getattr(getattr(self.ap, 'tool_mgr', None), 'get_resolved_tool_catalog', None)
-            if get_catalog is not None:
-                platform_catalog = await get_catalog(
-                    catalog_context,
-                    include_skill_authoring=False,
-                    include_mcp_resource_tools=False,
-                )
-                platform_catalog = [item for item in platform_catalog if item.get('source') == 'platform']
-                catalog_by_name.update({item['name']: item for item in platform_catalog})
-                if allowed_sources is None:
-                    allowed_sources = {}
-                allowed_sources.update(
-                    {
-                        item['name']: ref
-                        for item in platform_catalog
-                        if (ref := self._catalog_source_ref(item)) is not None
-                    }
-                )
+            if allowed_sources is None:
+                allowed_sources = {}
+            allowed_sources.update(
+                {
+                    item['name']: ref
+                    for item in platform_tool_catalog or ()
+                    if (ref := self._catalog_source_ref(item)) is not None
+                }
+            )
             allowed_names = list(dict.fromkeys([*(allowed_names or []), *platform_names]))
 
         if runner_config.get('mcp-resource-agent-read-enabled', True) is not True:

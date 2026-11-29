@@ -324,7 +324,7 @@ def _validate_frozen_tool_source_identity(
                     MCP_TOOL_READ_RESOURCE,
                 }:
                     source_ref = {'source': source, 'source_id': source_id}
-            elif source in {'platform'} and source_id == tool_name:
+            elif source == 'platform' and source_id == tool_name:
                 source_ref = {'source': source, 'source_id': source_id}
 
     if source_ref is not None:
