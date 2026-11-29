@@ -7,6 +7,7 @@ export type PasswordEnrollment = {
     pub_x25519: string; pub_ed25519: string; preferred_auth: 'local' | 'space' };
   deviceId: string; deviceKid: string; deviceKeys: DeviceKeys; expiresAt: number;
   workspaces: readonly FirstAuthorizedWorkspace[];
+  signedDeviceReceipt?: true;
 };
 
 function decodePublicKey(value: unknown): boolean {
@@ -51,6 +52,7 @@ export function readEnrollment(data: any, input: { origin: string; instanceId: s
     || !decodePublicKey(data.pub_x25519) || !decodePublicKey(data.pub_ed25519)
     || !Number.isSafeInteger(data.expires_at) || data.expires_at <= Date.now() / 1000
     || !Array.isArray(data.workspaces) || !data.workspaces.length
+    || (data.device_enroll !== undefined && data.device_enroll !== 1)
     || (input.kind === 'cloud' && (method !== 'space' || data.workspaces.length !== 1))
     || !data.workspaces.every((item: any) => item && typeof item.uuid === 'string'
       && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.uuid)
@@ -61,6 +63,7 @@ export function readEnrollment(data: any, input: { origin: string; instanceId: s
       pub_ed25519: data.pub_ed25519, preferred_auth: method },
     deviceId: data.device_id, deviceKid, deviceKeys, expiresAt: data.expires_at,
     workspaces: data.workspaces,
+    ...(data.device_enroll === 1 ? { signedDeviceReceipt: true } : {}),
   };
 }
 

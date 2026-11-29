@@ -19,10 +19,12 @@ async function enroll(link, deviceKid) {
   const x = await crypto.subtle.generateKey('X25519', true, ['deriveBits']);
   const ed = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
   const raw = async key => Buffer.from(await crypto.subtle.exportKey('raw', key)).toString('base64');
+  const deviceKeys = { x25519_pub: await raw(x.publicKey), ed25519_pub: await raw(ed.publicKey) };
   const device = await post(`/api/v1/harness/bindings/${harnessId}/devices`, {
-    enrollment_token, device_kid: deviceKid, x25519_pub: await raw(x.publicKey), ed25519_pub: await raw(ed.publicKey),
+    enrollment_token, device_kid: deviceKid, ...deviceKeys,
   });
   assert.equal(device.status, 200);
+  const { data: { device_id: deviceId } } = await device.json();
   const connect = async (identity, intercept) => {
     const keys = {
     expectedKid: identity.kid,
@@ -40,7 +42,8 @@ async function enroll(link, deviceKid) {
     };
     return { keys, rpc: new Hts1HttpRpcTransport({ baseUrl: origin, kid: identity.kid, harnessId, deviceKid }, keys) };
   };
-  return { ...await connect(pin), connect, pin, harnessId, deviceKid };
+  return { ...await connect(pin), connect, pin, harnessId, deviceKid,
+    receipt: { instanceUuid: pin.instance_uuid, deviceId, workspaceUuid: workspace, ...deviceKeys } };
 }
 
 const exchange = (rpc, body) => rpc.request({ path: '/oauth/token', method: 'POST', body });
@@ -196,7 +199,8 @@ if (scenario !== 'oauth') {
   } finally { stale.socket.close(); }
   process.exit(0);
 }
-const { rpc: first } = await enroll(links[0], 'device-one');
+const { rpc: first, receipt } = await enroll(links[0], 'device-one');
+await assert.rejects(first.enrollDevice(browserAccountToken, receipt), /device_enrollment_failed/);
 assert.deepEqual(await login(first, workspace, 'incorrect'), { status: 401, body: { code: 'invalid_grant' } });
 const signedIn = await login(first, workspace);
 assert.equal(signedIn.status, 200);
@@ -207,8 +211,12 @@ const oldToken = signedIn.body.refresh_token;
 const repeatedEnvelope = await post('/api/v1/harness/rpc', lastEnvelope);
 assert.equal(repeatedEnvelope.status, 400);
 assert.deepEqual(await repeatedEnvelope.json(), { code: 'invalid_hs2' });
+await first.enrollDevice(signedIn.body.access_token, receipt);
+await assert.rejects(first.enrollDevice(signedIn.body.access_token, { ...receipt, workspaceUuid: 'shared' }), /device_enrollment_failed/);
+await assert.rejects(first.enrollDevice(signedIn.body.access_token, { ...receipt, deviceId: 'wrong-device' }), /invalid_device_receipt/);
 
-const { rpc: other } = await enroll(links[1], 'device-two');
+const { rpc: other, receipt: otherReceipt } = await enroll(links[1], 'device-two');
+await assert.rejects(other.enrollDevice(signedIn.body.access_token, otherReceipt), /device_enrollment_failed/);
 assert.deepEqual(await refresh(other, oldToken), { status: 401, body: { code: 'invalid_grant' } });
 const list = (rpc, token) => rpc.request({ path: '/api/v1/harness/workspaces', method: 'GET', auth: { kind: 'oauth', token } });
 // Space's Core browser callback issues this same account-token format. A
@@ -234,6 +242,7 @@ const rotated = await refresh(first, oldToken);
 assert.equal(rotated.status, 200);
 assert.ok(rotated.body.refresh_token && rotated.body.refresh_token !== oldToken);
 assert.deepEqual(await refresh(first, oldToken), { status: 401, body: { code: 'refresh_token_reuse' } });
+await assert.rejects(first.enrollDevice(signedIn.body.access_token, receipt), /device_enrollment_failed/);
 assert.deepEqual(await refresh(first, rotated.body.refresh_token), { status: 401, body: { code: 'invalid_grant' } });
 for (const body of [{ grant_type: 'password', username: email, password },
   { grant_type: 'refresh_token', refresh_token: oldToken }]) {

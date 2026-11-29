@@ -89,6 +89,11 @@ export function DirectBinding({ instances, keys, save, cancel, cloudOrigin }: {
         () => operation.current === op ? op.signal : undefined, true);
       session = new WorkspaceOAuthSession(rpc, binding.base_url, binding.harness_id, deviceId, workspace);
       await session.signInWithFirstWorkspace(workspace, op.signal);
+      if (pending.signedDeviceReceipt) {
+        await rpc.enrollDevice(await session.accessToken(), { instanceUuid: binding.instance_uuid,
+          deviceId, workspaceUuid: workspace, ...deviceKeys.publicKeys });
+      }
+      op.signal.throwIfAborted();
       await keys.save(binding, deviceKid, deviceId, deviceKeys);
       savedKeys = pending;
       const { preferred_auth: _, ...identity } = binding;

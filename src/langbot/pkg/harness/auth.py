@@ -50,7 +50,7 @@ async def _oauth_context(
         row = (
             (
                 await conn.execute(
-                    sa.select(HarnessOAuthGrant.__table__, HarnessBinding.issuer_workspace_uuid)
+                    sa.select(HarnessOAuthGrant.__table__, HarnessBinding.space_workspace_uuid)
                     .join(HarnessBinding, HarnessBinding.id == HarnessOAuthGrant.binding_id)
                     .join(HarnessDevice, HarnessDevice.id == HarnessOAuthGrant.device_id)
                     .where(
@@ -63,6 +63,7 @@ async def _oauth_context(
                         HarnessBinding.instance_uuid == constants.instance_id,
                         HarnessBinding.revoked_at.is_(None),
                         HarnessDevice.revoked_at.is_(None),
+                        HarnessDevice.binding_id == HarnessBinding.id,
                         HarnessDevice.account_uuid == claims['sub'],
                     )
                 )
@@ -77,7 +78,7 @@ async def _oauth_context(
         raise ValueError('account_not_found')
     is_cloud = getattr(getattr(ap, 'deployment', None), 'mode', None) == 'cloud'
     if is_cloud and (
-        row['issuer_workspace_uuid'] != claims['ws']
+        row['space_workspace_uuid'] != claims['ws']
         or account.source != AccountSource.CLOUD_PROJECTION.value
         or account.space_account_uuid != account.uuid
     ):

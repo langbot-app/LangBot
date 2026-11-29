@@ -95,6 +95,21 @@ export class Hts1HttpRpcTransport {
     return this.call('instance.key_rotation.get', {});
   }
 
+  async enrollDevice(accessToken: string, expected: {
+    instanceUuid: string; deviceId: string; workspaceUuid: string; x25519_pub: string; ed25519_pub: string;
+  }): Promise<void> {
+    const reply = await this.call('device.enroll', { access_token: accessToken, workspace_uuid: expected.workspaceUuid });
+    if (reply.status !== 200) throw new Error('device_enrollment_failed');
+    const receipt = reply.body as { metadata?: unknown; signature?: unknown } | null;
+    const metadata = ['HTS1-device-enroll-v1', expected.instanceUuid, this.pin.kid, this.pin.harnessId,
+      expected.deviceId, this.pin.deviceKid, expected.x25519_pub, expected.ed25519_pub, expected.workspaceUuid];
+    if (!Array.isArray(receipt?.metadata) || receipt.metadata.length !== metadata.length
+      || metadata.some((value, index) => value !== (receipt.metadata as unknown[])[index])
+      || typeof receipt.signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(receipt.signature)
+      || !await crypto.subtle.verify('Ed25519', this.options.serverSigningKey, fromBase64(receipt.signature),
+        encoder.encode(JSON.stringify(metadata)))) throw new Error('invalid_device_receipt');
+  }
+
   async acknowledgeKeyRotation(rotationId: string) {
     return this.call('instance.key_rotation.ack', { rotation_id: rotationId, new_kid: this.pin.kid });
   }

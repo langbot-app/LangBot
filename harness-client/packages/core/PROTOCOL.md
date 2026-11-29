@@ -172,6 +172,34 @@ refresh token.
   from the caller, but it is carried only inside the encrypted params; the
   server must enforce the grant's Workspace and scope before dispatch.
 
+### Signed device enrollment receipt
+
+`device.enroll` is a post-authorization HTS1 RPC with exactly
+`{ access_token, workspace_uuid }`. Bootstrap still supplies the registered
+static public keys before HS1/HS2. HS2 proves possession; the access token must
+then resolve to a live Harness grant for that exact binding, device and selected
+workspace, with effective `workspace.view`. Unclaimed devices, ordinary browser
+account tokens and grants for different devices or workspaces cannot obtain a
+receipt. The call does not create devices, issue tokens or add scopes.
+
+The encrypted result is `{ metadata, signature }`. `metadata` is the ordered
+array `["HTS1-device-enroll-v1", instance_uuid, pinned_kid, harness_id, device_id,
+device_kid, x25519_pub, ed25519_pub, workspace_uuid]`. `signature` is padded
+standard Base64 of the Ed25519 signature over the UTF-8 JSON array (no whitespace
+between values), using the instance signing key of this HTS1 channel. Client
+compares every value with its local expectation and verifies under its pin.
+The receipt is not a credential, an offline membership assertion, or a lookup key.
+Direct enrollment responses advertise `device_enroll: 1`; clients that see it
+require a valid receipt before saving the local binding. Older Core responses
+without that field retain the existing encrypted first-workspace flow.
+
+The receiving instance resolves `(harness_id, device_kid)` only through its own
+non-revoked device and consumed, non-revoked enrollment record; claimed devices
+also require an active binding. Unclaimed direct devices are eligible only while
+their pending enrollment is live. Link-based password/TOTP/handoff retain their
+existing bootstrap policy. The selector identifies keys only; it does not
+authorize account actions. The HTS1 handshake and existing vectors are unchanged.
+
 Each `id` is unique per client call. A repeated RPC envelope or consumed HS1
 challenge is rejected; clients must not retry a request by replaying its HS2
 or frame. A user retry starts a new handshake. The OAuth method layer must

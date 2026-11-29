@@ -119,6 +119,7 @@ async def test_authentication_failures_map_to_distinct_codes(tmp_path, error, ex
     service.ap = ap
     service.engine = engine
     service.instance_uuid = 'instance-1'
+    service.cloud = False
     try:
         async with engine.begin() as conn:
             await conn.run_sync(HarnessDevice.__table__.create)

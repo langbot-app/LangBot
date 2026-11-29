@@ -133,7 +133,7 @@ class HarnessRpc:
         device = await factory.client_key_lookup(harness_id, device_kid)
         if device is None or device['id'] != challenge.device_id:
             raise RpcError('invalid_device', 404)
-        _, server_static, _ = await self._identity(factory, kid)
+        _, server_static, server_signing = await self._identity(factory, kid)
         frame = payload.get('frame')
         header = {'v': 1, 'kid': kid, 'kind': 'rpc', 'seq': '0'}
         if (
@@ -172,7 +172,10 @@ class HarnessRpc:
             raise RpcError(str(exc), 410) from None
         reply = {'v': 1, 'id': request['id']}
         try:
-            result = await self._dispatch(harness_id, device['id'], request, kid=kid)
+            if request.get('method') == 'device.enroll':
+                result = await self._enroll(harness_id, device, request.get('params'), kid, server_signing)
+            else:
+                result = await self._dispatch(harness_id, device['id'], request, kid=kid)
             reply.update(ok=True, result=result)
         except HandoffRequired as exc:
             reply.update(ok=False, error={'code': 'interaction_required', 'details': exc.details})
@@ -193,6 +196,34 @@ class HarnessRpc:
         except RotationError as exc:
             raise RpcError(str(exc), 410) from None
         return {'frame': {**header, 'box': base64.b64encode(seal(h2c, 0, encoded)).decode()}}
+
+    async def _enroll(self, harness_id, device, params, kid, signing):
+        if not isinstance(params, dict) or set(params) != {'access_token', 'workspace_uuid'}:
+            raise RpcError('invalid_request')
+        token, workspace = params['access_token'], params['workspace_uuid']
+        if (
+            not isinstance(token, str)
+            or not 0 < len(token) <= 8192
+            or not isinstance(workspace, str)
+            or not 0 < len(workspace) <= 36
+        ):
+            raise RpcError('invalid_request')
+        context, _ = await _oauth_context(self.ap, token, workspace, device_id=device['id'], binding_id=harness_id)
+        if 'workspace.view' not in context.workspace.permissions:
+            raise RpcError('insufficient_scope')
+        metadata = [
+            'HTS1-device-enroll-v1',
+            context.instance_uuid,
+            kid,
+            harness_id,
+            device['id'],
+            device['device_kid'],
+            device['x25519_pub'],
+            device['ed25519_pub'],
+            context.workspace_uuid,
+        ]
+        signed = json.dumps(metadata, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        return {'metadata': metadata, 'signature': base64.b64encode(signing.sign(signed)).decode('ascii')}
 
     async def _dispatch(self, harness_id, device_id, request, *, kid=None):
         method, params = request.get('method'), request.get('params')

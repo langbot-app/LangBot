@@ -466,7 +466,19 @@ async def test_cloud_space_grant_requires_the_bound_projected_membership(tmp_pat
         tokens = await select()
         with pytest.raises(ValueError):
             await select()
+        # Management ownership is neither an access-token nor a refresh selector.
+        issuer = str(uuid.uuid4())
+        async with engine.begin() as conn:
+            await conn.execute(
+                sa.update(HarnessBinding)
+                .where(HarnessBinding.id == binding)
+                .values(
+                    issuer_workspace_uuid=issuer,
+                )
+            )
         assert (await _oauth_context(ap, tokens['access_token'], workspace.uuid))[0].account_uuid == account.uuid
+        with pytest.raises(ValueError, match='workspace_forbidden'):
+            await _oauth_context(ap, tokens['access_token'], issuer)
 
         async def refresh(token):
             return await oauth.refresh_grant(token, binding_id=binding, device_id=device['id'])
@@ -480,6 +492,9 @@ async def test_cloud_space_grant_requires_the_bound_projected_membership(tmp_pat
         member.account_status = 'disabled'
         with pytest.raises(ValueError, match='workspace_forbidden'):
             await refresh(rotated['refresh_token'])
+        async with engine.begin() as conn:
+            await conn.execute(sa.update(HarnessBinding).where(HarnessBinding.id == binding).values(revoked_at=1))
+        assert await oauth.lookup_device(binding, payload['device_kid']) is None
     finally:
         await engine.dispose()
 

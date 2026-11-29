@@ -152,6 +152,7 @@ class HarnessOAuthService:
                     token_hash=_hash(f'consumed:{binding_id}'),
                     instance_uuid=self.instance_uuid,
                     issuer_workspace_uuid=workspaces[0]['uuid'],
+                    space_workspace_uuid=cloud_workspace,
                     created_by_account_uuid=account_uuid,
                     kid=key['kid'],
                     preferred_auth=_CLOUD_SPACE if cloud_workspace else (_DIRECT_SPACE if space_subject else _DIRECT),
@@ -179,6 +180,7 @@ class HarnessOAuthService:
             'pub_ed25519': key['ed25519_pub'],
             'device_id': device_id,
             'device_kid': payload['device_kid'],
+            'device_enroll': 1,
             'expires_at': expires_at,
             'workspaces': workspaces,
         }
@@ -203,7 +205,7 @@ class HarnessOAuthService:
                     .where(
                         HarnessRegistrationLink.id == binding_id,
                         HarnessRegistrationLink.instance_uuid == self.instance_uuid,
-                        HarnessRegistrationLink.issuer_workspace_uuid == workspace_uuid,
+                        HarnessRegistrationLink.space_workspace_uuid == workspace_uuid,
                         HarnessRegistrationLink.preferred_auth == _CLOUD_SPACE,
                         HarnessRegistrationLink.revoked_at.is_(None),
                         HarnessRegistrationLink.expires_at > int(time.time()),
@@ -243,7 +245,7 @@ class HarnessOAuthService:
             )
             if link is None:
                 raise ValueError('invalid_grant')
-            if self.cloud and link['issuer_workspace_uuid'] != workspace_uuid:
+            if self.cloud and link['space_workspace_uuid'] != workspace_uuid:
                 raise ValueError('workspace_forbidden')
             device = (
                 (
@@ -304,7 +306,7 @@ class HarnessOAuthService:
             # For direct enrollment the selected workspace owns management.
             tokens = await self.finish_password_grant(
                 conn,
-                {**link, 'issuer_workspace_uuid': workspace_uuid},
+                link if self.cloud else {**link, 'issuer_workspace_uuid': workspace_uuid},
                 device,
                 account_uuid,
                 workspace_uuid,
@@ -419,6 +421,11 @@ class HarnessOAuthService:
         return {'device_id': device_id, 'device_kid': payload['device_kid']}
 
     async def lookup_device(self, binding_id: str, device_kid: str) -> dict | None:
+        """Resolve HTS1 keys in this instance; a key match is not account authorization."""
+        binding = sa.select(HarnessBinding.id).where(
+            HarnessBinding.id == HarnessDevice.binding_id,
+            HarnessBinding.instance_uuid == self.instance_uuid,
+        )
         async with self.engine.connect() as conn:
             row = (
                 (
@@ -433,17 +440,31 @@ class HarnessOAuthService:
                                     HarnessRegistrationLink.instance_uuid == self.instance_uuid,
                                     HarnessRegistrationLink.consumed_at.is_not(None),
                                     HarnessRegistrationLink.revoked_at.is_(None),
-                                    sa.or_(
-                                        sa.and_(
-                                            *(
-                                                HarnessRegistrationLink.preferred_auth.is_distinct_from(m)
-                                                for m in _DIRECT_METHODS
-                                            )
-                                        ),
-                                        HarnessRegistrationLink.expires_at > int(time.time()),
-                                        HarnessDevice.account_uuid.is_not(None),
-                                    ),
                                 )
+                            ),
+                            sa.or_(
+                                sa.and_(
+                                    HarnessDevice.account_uuid.is_not(None),
+                                    sa.exists(binding.where(HarnessBinding.revoked_at.is_(None))),
+                                ),
+                                sa.and_(
+                                    HarnessDevice.account_uuid.is_(None),
+                                    ~sa.exists(binding),
+                                    sa.exists(
+                                        sa.select(HarnessRegistrationLink.id).where(
+                                            HarnessRegistrationLink.id == HarnessDevice.binding_id,
+                                            sa.or_(
+                                                HarnessRegistrationLink.expires_at > int(time.time()),
+                                                sa.and_(
+                                                    *(
+                                                        HarnessRegistrationLink.preferred_auth.is_distinct_from(m)
+                                                        for m in _DIRECT_METHODS
+                                                    )
+                                                ),
+                                            ),
+                                        )
+                                    ),
+                                ),
                             ),
                         )
                     )
@@ -587,6 +608,7 @@ class HarnessOAuthService:
                 id=binding_id,
                 instance_uuid=self.instance_uuid,
                 issuer_workspace_uuid=link['issuer_workspace_uuid'],
+                space_workspace_uuid=link['space_workspace_uuid'] if self.cloud else None,
                 created_at=now,
             )
         )
@@ -667,25 +689,29 @@ class HarnessOAuthService:
                 )
                 reused = True
             else:
-                bound_workspace = await conn.scalar(
-                    sa.select(HarnessBinding.issuer_workspace_uuid).where(
-                        HarnessBinding.id == row['binding_id'],
-                        HarnessBinding.instance_uuid == self.instance_uuid,
-                        HarnessBinding.revoked_at.is_(None),
+                binding = (
+                    await conn.execute(
+                        sa.select(HarnessBinding.space_workspace_uuid).where(
+                            HarnessBinding.id == row['binding_id'],
+                            HarnessBinding.instance_uuid == self.instance_uuid,
+                            HarnessBinding.revoked_at.is_(None),
+                        )
                     )
-                )
+                ).one_or_none()
                 device = await conn.scalar(
                     sa.select(HarnessDevice.id).where(
                         HarnessDevice.id == row['device_id'],
+                        HarnessDevice.binding_id == row['binding_id'],
+                        HarnessDevice.account_uuid == row['account_uuid'],
                         HarnessDevice.revoked_at.is_(None),
                     )
                 )
-                if bound_workspace is None or device is None:
+                if binding is None or device is None:
                     raise ValueError('invalid_grant')
                 if self.cloud:
-                    if bound_workspace != row['workspace_uuid']:
+                    if binding.space_workspace_uuid != row['workspace_uuid']:
                         raise ValueError('workspace_forbidden')
-                    await require_cloud_directory_membership(self.ap, row['account_uuid'], bound_workspace)
+                    await require_cloud_directory_membership(self.ap, row['account_uuid'], row['workspace_uuid'])
                 account = await self.ap.user_service.get_user_by_uuid(row['account_uuid'])
                 if (
                     account is None

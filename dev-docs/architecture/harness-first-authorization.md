@@ -24,7 +24,10 @@
    account and workspace membership, then atomically activates the device
    and issues the regular workspace-scoped Harness tokens. A concurrent or
    later duplicate selection fails. An expired enrollment requires a fresh
-   login. Use ordinary Harness refresh and workspace switching after activation.
+   login. On Core advertising `device_enroll: 1`, the client verifies a signed
+   device receipt in a second encrypted RPC before storing local keys and the
+   binding; see `harness-client/packages/core/PROTOCOL.md`. Use ordinary Harness
+   refresh and workspace switching after activation.
 
 The legacy registration-link route is separate. Neither a registration-link
 token nor a WebUI access token is a Harness grant. Protect the password endpoint
@@ -89,6 +92,13 @@ bearer remains server-side. No Space repository change is required for the
 personal Workspace flow.
 
 ### Team Workspace authorization gap
+
+Core stores the Space-approved workspace in `space_workspace_uuid` for the
+pending enrollment and finalized binding. `issuer_workspace_uuid` controls
+management ownership. Cloud checks the Space workspace against the grant on
+access and refresh; self-hosted grants follow live account membership, not the
+issuer. Migration `0068_harness_space_workspace` backfills only historical
+Cloud Space enrollments and their matching bindings.
 
 At Space revision `a135f289`, `GET /api/v1/cloud/v2/workspaces` lists
 memberships but does not authorize Harness. `POST /api/v1/cloud/v2/workspaces/:workspace_uuid/launch`
