@@ -380,6 +380,301 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/run-api-contracts
 
+  state-isolation-contracts:
+    name: Daily state, isolation, CLI, and plugin-lifecycle contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Prepare sandbox image
+        run: docker pull python:3.12-alpine
+      - name: Run daily state, isolation, CLI, and plugin-lifecycle suites
+        id: execute
+        env:
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+        run: |
+          suites=(state isolation cli plugin-lifecycle)
+          mkdir -p .qa/daily-state-isolation
+          printf '%s\n' "${suites[@]}" > .qa/daily-state-isolation/suites.txt
+          rc=0
+          for suite in "${suites[@]}"; do
+            mkdir -p ".qa/daily-state-isolation/$suite"
+            printf '%s\n' "$suite" > ".qa/daily-state-isolation/$suite/daily-workload.txt"
+            set +e
+            uv run --no-sync python -m tools.entrypoints.regression_ci \
+              --suite "$suite" --lbctl "$LBCTL_BIN" --plugins plugins \
+              --output ".qa/daily-state-isolation/$suite/run"
+            suite_rc=$?
+            set -e
+            if (( suite_rc == 0 )); then
+              printf 'success\n' > ".qa/daily-state-isolation/$suite/step-outcome.txt"
+            else
+              printf 'failure\n' > ".qa/daily-state-isolation/$suite/step-outcome.txt"
+              rc=$suite_rc
+            fi
+          done
+          exit "$rc"
+      - name: Publish observations
+        if: always()
+        env:
+          RUN_OUTCOME: ${{ steps.execute.outcome }}
+        run: |
+          suites=(state isolation cli plugin-lifecycle)
+          status=0
+          for suite in "${suites[@]}"; do
+            outcome="$RUN_OUTCOME"
+            if [ -f ".qa/daily-state-isolation/$suite/step-outcome.txt" ]; then
+              outcome="$(tr -d '\r\n' < ".qa/daily-state-isolation/$suite/step-outcome.txt")"
+            fi
+            printf '\n### Daily %s workload\n\n' "$suite" >> "$GITHUB_STEP_SUMMARY"
+            set +e
+            python -m tools.entrypoints.regression_report daily ".qa/daily-state-isolation/$suite/run" \
+              --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
+            suite_rc=$?
+            set -e
+            if (( suite_rc != 0 )); then status=$suite_rc; fi
+          done
+          exit "$status"
+      - name: Scan service logs
+        if: always()
+        run: |
+          shopt -s nullglob
+          suites=(state isolation cli plugin-lifecycle)
+          status=0
+          for suite in "${suites[@]}"; do
+            run_dir=".qa/daily-state-isolation/$suite/run"
+            for file in "$run_dir/.private/data/logs/"*.log.wf*; do cp "$file" "$run_dir/"; done
+            logs=("$run_dir/core.log" "$run_dir/runtime.log" "$run_dir/box.log")
+            present_logs=()
+            suite_missing=0
+            for log in "${logs[@]}"; do
+              if [ -s "$log" ]; then
+                present_logs+=("$log")
+              else
+                echo "Expected non-empty service log missing for $suite: $log" >&2
+                suite_missing=1
+              fi
+            done
+            if (( ${#present_logs[@]} == 0 )); then
+              status=1
+              continue
+            fi
+            allowlist="tools/log_scan_allowlist.yaml"
+            if [[ "$suite" == state ]]; then
+              allowlist="tools/log_scan_fault_allowlist.yaml"
+            fi
+            set +e
+            uv run --no-sync python -m tools.entrypoints.log_scan \
+              --input "${present_logs[@]}" \
+              --allowlist "$allowlist" --output "$run_dir"
+            suite_rc=$?
+            set -e
+            if [ -f "$run_dir/log-anomalies.md" ]; then
+              printf '\n### Service logs (%s)\n\n' "$suite" >> "$GITHUB_STEP_SUMMARY"
+              cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if (( suite_rc != 0 )); then
+              status=$suite_rc
+            elif (( suite_missing != 0 )); then
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Preserve state, isolation, CLI, and plugin-lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/daily-state-isolation/suites.txt
+            .qa/daily-state-isolation/*/daily-workload.txt
+            .qa/daily-state-isolation/*/step-outcome.txt
+            .qa/daily-state-isolation/*/run/gate/gate.json
+            .qa/daily-state-isolation/*/run/gate/run-manifest.json
+            .qa/daily-state-isolation/*/run/gate/trace-index.json
+            .qa/daily-state-isolation/*/run/gate/observations.jsonl
+            .qa/daily-state-isolation/*/run/gate/actions.jsonl
+            .qa/daily-state-isolation/*/run/gate/**/actions.jsonl
+            .qa/daily-state-isolation/*/run/gate/resources.jsonl
+            .qa/daily-state-isolation/*/run/gate/suite.log
+            .qa/daily-state-isolation/*/run/gate/suite/summary.json
+            .qa/daily-state-isolation/*/run/gate/suite/cases.json
+            .qa/daily-state-isolation/*/run/gate/suite/health.json
+            .qa/daily-state-isolation/*/run/gate/suite/cleanup-checks.json
+            .qa/daily-state-isolation/*/run/gate/suite/resources.jsonl
+            .qa/daily-state-isolation/*/run/gate/suite/profile.json
+            .qa/daily-state-isolation/*/run/gate/suite/coverage.json
+            .qa/daily-state-isolation/*/run/gate/suite/coverage.md
+            .qa/daily-state-isolation/*/run/plugins/manifest.json
+            .qa/daily-state-isolation/*/run/plugins/*-build.log
+            .qa/daily-state-isolation/*/run/*.log
+            .qa/daily-state-isolation/*/run/*.log.wf*
+            .qa/daily-state-isolation/*/run/log-anomalies.*
+            .qa/daily-state-isolation/*/run/*-requests.jsonl
+          if-no-files-found: warn
+          retention-days: 30
+
+  coverage:
+    name: Daily blackbox contract coverage dashboard
+    if: always()
+    needs:
+      - endurance
+      - api-contracts
+      - state-isolation-contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WORKLOAD: ${{ github.event_name == 'schedule' && 'all' || inputs.workload }}
+      RESTART_SERVICES: ${{ github.event_name == 'schedule' || inputs.restart_services }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download daily endurance artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/daily
+      - name: Download daily API artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-api-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/api
+      - name: Download daily state and isolation artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/state-isolation
+      - name: Aggregate unified daily blackbox coverage dashboard
+        run: |
+          resolve_suite_root() {
+            for candidate in "$@"; do
+              if [ -f "$candidate/gate/suite/profile.json" ]; then
+                printf '%s\n' "$candidate"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          endurance_lanes=()
+          case "$WORKLOAD" in
+            all|both) endurance_lanes=(mixed contracts faults) ;;
+            mixed|contracts|faults) endurance_lanes=("$WORKLOAD") ;;
+            *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
+          esac
+
+          run_args=()
+          http_log_args=()
+          missing_suites=()
+
+          for lane in "${endurance_lanes[@]}"; do
+            if run_dir="$(resolve_suite_root \
+              ".qa/artifacts/daily/daily/$lane/run" \
+              ".qa/artifacts/daily/$lane/run" \
+              ".qa/artifacts/daily/.qa/daily/$lane/run")"; then
+              run_args+=(--run "$run_dir/gate/suite")
+              if [ -f "$run_dir/restart-checks/profile.json" ]; then
+                run_args+=(--run "$run_dir/restart-checks")
+              elif [[ "$lane" == faults && "$RESTART_SERVICES" == true ]]; then
+                missing_suites+=("faults/restart-checks")
+              fi
+              if [ -f "$run_dir/core.log" ]; then
+                http_log_args+=(--http-log "$run_dir/core.log")
+              fi
+            else
+              missing_suites+=("$lane")
+            fi
+          done
+
+          if api_dir="$(resolve_suite_root \
+            ".qa/artifacts/api" \
+            ".qa/artifacts/api/api" \
+            ".qa/artifacts/api/.qa/api")"; then
+            run_args+=(--run "$api_dir/gate/suite")
+            if [ -f "$api_dir/core.log" ]; then
+              http_log_args+=(--http-log "$api_dir/core.log")
+            fi
+          else
+            missing_suites+=(api)
+          fi
+
+          for suite in state isolation cli plugin-lifecycle; do
+            if run_dir="$(resolve_suite_root \
+              ".qa/artifacts/state-isolation/$suite/run" \
+              ".qa/artifacts/state-isolation/daily-state-isolation/$suite/run" \
+              ".qa/artifacts/state-isolation/.qa/daily-state-isolation/$suite/run")"; then
+              run_args+=(--run "$run_dir/gate/suite")
+              if [ -f "$run_dir/restart-checks/profile.json" ]; then
+                run_args+=(--run "$run_dir/restart-checks")
+              fi
+              if [ -f "$run_dir/core.log" ]; then
+                http_log_args+=(--http-log "$run_dir/core.log")
+              fi
+            else
+              missing_suites+=("$suite")
+            fi
+          done
+
+          if (( ${#run_args[@]} == 0 )); then
+            echo "No suite coverage evidence produced for workload=$WORKLOAD" >&2
+            exit 1
+          fi
+
+          priority_args=()
+          if [[ ( "$WORKLOAD" == all || "$WORKLOAD" == both ) && "$RESTART_SERVICES" == true ]]; then
+            priority_args=(--require-priority P0)
+          fi
+
+          set +e
+          python -m tools.entrypoints.regression_coverage \
+            "${run_args[@]}" "${http_log_args[@]}" "${priority_args[@]}" \
+            --output .qa/daily-coverage
+          status=$?
+          set -e
+
+          if [ -f .qa/daily-coverage/coverage.md ]; then
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+            cat .qa/daily-coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if (( ${#missing_suites[@]} > 0 )); then
+            echo "Missing suite coverage evidence for suite(s): ${missing_suites[*]}" >&2
+            exit 1
+          fi
+          exit "$status"
+      - name: Preserve unified blackbox coverage dashboard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/daily-coverage/coverage.json
+            .qa/daily-coverage/coverage.md
+          if-no-files-found: warn
+          retention-days: 30
+
   dify-cloud:
     name: Daily Dify Cloud Agent regression
     if: github.event_name == 'schedule' || inputs.require_live_dify
@@ -556,6 +851,8 @@ jobs:
       - plugin-catalog
       - endurance
       - api-contracts
+      - state-isolation-contracts
+      - coverage
       - dify-cloud
       - n8n-latest
       - persistence-runtime
@@ -575,7 +872,7 @@ jobs:
           matrix = {'core-matrix', 'sdk-matrix', 'sdk-box', 'lint', 'dependency-contracts',
                     'migrations', 'frontend', 'packaging', 'plugin-runner',
                     'plugin-knowledgeengine', 'plugin-misc', 'plugin-catalog'}
-          required = {'endurance', 'api-contracts', 'persistence-runtime', 'n8n-latest'}
+          required = {'endurance', 'api-contracts', 'state-isolation-contracts', 'coverage', 'persistence-runtime', 'n8n-latest'}
           if full_matrix:
               required |= matrix
           if live_dify:
