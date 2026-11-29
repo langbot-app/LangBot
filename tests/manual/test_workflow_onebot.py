@@ -22,7 +22,7 @@ from tests.e2e.test_local_runner_fake_provider import (  # noqa: F401
 )
 from tests.unit_tests.platform.onebot_mock import OneBotMock
 
-# Not part of the required local_agent suite: it needs a globally routable address.
+# Opt-in: needs LANGBOT_TEST_PUBLIC_IP, a globally routable address of this machine.
 pytestmark = [pytest.mark.e2e]
 
 
