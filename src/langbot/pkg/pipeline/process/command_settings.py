@@ -15,11 +15,12 @@ async def get_bot_command_settings(ap: typing.Any, query: pipeline_query.Query) 
     variables = getattr(query, 'variables', None)
     if isinstance(variables, dict):
         cached = variables.get(_CACHE_KEY)
-        if isinstance(cached, tuple) and len(cached) == 2:
+        if isinstance(cached, list) and len(cached) == 2:
             return cached[0], list(cached[1])
     result = await _resolve_bot_command_settings(ap, query)
     if isinstance(variables, dict):
-        variables[_CACHE_KEY] = (result[0], tuple(result[1]))
+        # Query variables are returned to plugins as strict JSON, which rejects tuples.
+        variables[_CACHE_KEY] = [result[0], list(result[1])]
     return result
 
 

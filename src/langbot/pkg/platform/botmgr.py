@@ -3391,7 +3391,9 @@ class PlatformManager:
         if isinstance(bot_entity, sqlalchemy.Row):
             bot_entity = persistence_bot.Bot(**bot_entity._mapping)
         elif isinstance(bot_entity, dict):
-            bot_entity = persistence_bot.Bot(**bot_entity)
+            # Service dictionaries also carry derived fields such as platform_command_registration.
+            columns = persistence_bot.Bot.__table__.columns.keys()
+            bot_entity = persistence_bot.Bot(**{key: value for key, value in bot_entity.items() if key in columns})
 
         execution_context = self._normalize_execution_context(context, bot_uuid=bot_entity.uuid)
         await require_workspace_platform(self.ap, execution_context.workspace_uuid, bot_entity.adapter)

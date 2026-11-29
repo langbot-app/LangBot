@@ -2163,7 +2163,12 @@ class MCPLoader(loader.ToolLoader):
             if query_key is not None:
                 self._task_sessions_by_query.pop(query_key, None)
             if token is not None:
-                _task_mcp_sessions.reset(token)
+                try:
+                    _task_mcp_sessions.reset(token)
+                except ValueError:
+                    # A cancelled run can be finalized in another Context, where this
+                    # binding does not exist. Owned sessions must still be closed.
+                    pass
             for session in owned:
                 try:
                     await session.shutdown()
