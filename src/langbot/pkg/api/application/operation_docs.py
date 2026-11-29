@@ -1325,6 +1325,14 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='write',
         exposure='assistant',
     ),
+    'plugin.webhooks': OperationDoc(
+        domain='plugin',
+        label={'zh_Hans': '插件 Webhook 地址', 'en_US': 'Plugin Webhooks'},
+        summary='List the public webhook URLs of a plugin.',
+        description="List the public URLs of an installed plugin's Webhook components, for configuring external systems. The URLs need no login; the plugin verifies callers. Prerequisites: Call plugin.list to obtain author and plugin_name.",
+        risk='read',
+        exposure='all',
+    ),
     'provider.codex.cancel': OperationDoc(
         domain='provider',
         label={'zh_Hans': '取消Codex授权', 'en_US': 'Cancel Codex Authorization'},

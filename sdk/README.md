@@ -56,7 +56,7 @@ lbp --help
 | Command | Purpose |
 | --- | --- |
 | `lbp init <name>` | Scaffold a new plugin project |
-| `lbp comp <Type>` | Generate a component (Command / Tool / EventListener / KnowledgeEngine / Parser / Page) |
+| `lbp comp <Type>` | Generate a component (Command / Tool / EventListener / KnowledgeEngine / Parser / Page / Webhook) |
 | `lbp run` | Run / remote-debug a plugin against a running LangBot |
 | `lbp build` | Package the plugin into a distributable zip |
 | `lbp publish` | Publish to the LangBot Plugin Market |
@@ -76,6 +76,7 @@ Plugins extend LangBot through six component types, scaffolded with
 - **KnowledgeEngine** — custom knowledge-base retrieval for RAG
 - **Parser** — custom message / content parsing
 - **Page** — custom web page embedded in the LangBot admin panel
+- **Webhook** — public HTTP URL that receives pushes from external systems
 
 ## Runner Runtime
 

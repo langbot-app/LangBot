@@ -58,7 +58,9 @@ def test_component_type_registry_contains_expected_public_component_kinds():
         "Runner",
         "Parser",
         "Page",
+        "Webhook",
     }
+    assert by_name["Webhook"].target_dir == "components/webhooks"
     assert by_name["Tool"].target_dir == "components/tools"
     assert "{tool_name}.py" in by_name["Tool"].template_files
     assert by_name["Page"].target_dir == "components/pages"

@@ -408,6 +408,7 @@ PluginGithubReleasesArguments = TypedDict('PluginGithubReleasesArguments', {
 })
 
 PluginInstallMarketplaceArguments = TypedDict('PluginInstallMarketplaceArguments', {
+    'allow_incompatible': NotRequired[bool],
     'auto_confirm_permissions': NotRequired[bool],
     'plugin_author': str,
     'plugin_name': str,
@@ -754,6 +755,15 @@ PluginReadmeArguments = TypedDict('PluginReadmeArguments', {
 
 PluginReadmeOutput = TypedDict('PluginReadmeOutput', {
     'readme': str,
+})
+
+PluginWebhooksArguments = TypedDict('PluginWebhooksArguments', {
+    'author': str,
+    'plugin_name': str,
+})
+
+PluginWebhooksOutput = TypedDict('PluginWebhooksOutput', {
+    'webhooks': builtins.list[dict[str, JSONValue]],
 })
 
 ProviderCreateArguments = TypedDict('ProviderCreateArguments', {
@@ -1280,9 +1290,9 @@ class PluginInstallDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
 
-    async def marketplace(self, *, auto_confirm_permissions: bool = False, plugin_author: str, plugin_name: str, plugin_version: Union[str, None] = None) -> OperationResult[PluginInstallMarketplaceOutput]:
-        'plugin.install.marketplace: Download and install a plugin package from the LangBot Plugin Marketplace. Prerequisites: Call plugin.marketplace.search to find plugin_author and plugin_name. Returns task_id; poll task.get for progress. A new installation stays disabled until a member confirms its permissions. auto_confirm_permissions defaults to false; when true, only an account or support administrator with every declared permission can confirm and activate it. API keys, plugins and Agents cannot grant permissions, and plugins and Agents cannot replace an installed plugin. Side effect: Installs executable code.\nParameters (Python -> wire): auto_confirm_permissions -> auto_confirm_permissions, plugin_author -> plugin_author, plugin_name -> plugin_name, plugin_version -> plugin_version.'
-        arguments: PluginInstallMarketplaceArguments = {'auto_confirm_permissions': auto_confirm_permissions, 'plugin_author': plugin_author, 'plugin_name': plugin_name, 'plugin_version': plugin_version}
+    async def marketplace(self, *, allow_incompatible: bool = False, auto_confirm_permissions: bool = False, plugin_author: str, plugin_name: str, plugin_version: Union[str, None] = None) -> OperationResult[PluginInstallMarketplaceOutput]:
+        'plugin.install.marketplace: Use allow_incompatible only when explicitly requested by the user. Download and install a plugin package from the LangBot Plugin Marketplace. Prerequisites: Call plugin.marketplace.search to find plugin_author and plugin_name. Returns task_id; poll task.get for progress. A new installation stays disabled until a member confirms its permissions. auto_confirm_permissions defaults to false; when true, only an account or support administrator with every declared permission can confirm and activate it. API keys, plugins and Agents cannot grant permissions, and plugins and Agents cannot replace an installed plugin. Side effect: Installs executable code.\nParameters (Python -> wire): allow_incompatible -> allow_incompatible, auto_confirm_permissions -> auto_confirm_permissions, plugin_author -> plugin_author, plugin_name -> plugin_name, plugin_version -> plugin_version.'
+        arguments: PluginInstallMarketplaceArguments = {'allow_incompatible': allow_incompatible, 'auto_confirm_permissions': auto_confirm_permissions, 'plugin_author': plugin_author, 'plugin_name': plugin_name, 'plugin_version': plugin_version}
         return cast(OperationResult[PluginInstallMarketplaceOutput], await self._workspace.call('plugin.install.marketplace', **arguments))
 
 class PluginMarketplaceDomain:
@@ -1574,10 +1584,10 @@ class PipelineDomain:
         arguments: PipelineCopyArguments = {'pipeline_uuid': pipeline_uuid}
         return cast(OperationResult[str], await self._workspace.call('pipeline.copy', **arguments))
 
-    async def create(self, *, pipeline_data: dict[str, JSONValue], runner_id: Union[str, None] = None) -> OperationResult[str]:
+    async def create(self, *, pipeline_data: dict[str, JSONValue], runner_id: Union[str, None] = None) -> OperationResult[Union[str, dict[str, JSONValue]]]:
         'pipeline.create: Create and configure a new message processing pipeline. Provide pipeline_data containing nodes and flow definition. Side effect: Creates a new pipeline entity.\nParameters (Python -> wire): pipeline_data -> pipeline_data, runner_id -> runner_id.'
         arguments: PipelineCreateArguments = {'pipeline_data': pipeline_data, 'runner_id': runner_id}
-        return cast(OperationResult[str], await self._workspace.call('pipeline.create', **arguments))
+        return cast(OperationResult[Union[str, dict[str, JSONValue]]], await self._workspace.call('pipeline.create', **arguments))
 
     async def defaults(self, *, runner_id: Union[str, None] = None) -> OperationResult[dict[str, JSONValue]]:
         'pipeline.defaults: Retrieve default pipeline templates and starter configuration presets for creating standard processing workflows.\nParameters (Python -> wire): runner_id -> runner_id.'
@@ -1608,10 +1618,10 @@ class PipelineDomain:
         arguments: PipelineRunArguments = {'pipeline_uuid': pipeline_uuid, 'text': text, 'timeout': timeout}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('pipeline.run', **arguments))
 
-    async def update(self, *, pipeline_data: dict[str, JSONValue], pipeline_uuid: str) -> OperationResult[None]:
+    async def update(self, *, pipeline_data: dict[str, JSONValue], pipeline_uuid: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
         'pipeline.update: Modify pipeline settings or name. Call pipeline.get first: config merges top-level sections, preserving omitted sections and replacing each supplied section in full. Supplied sections must be objects. The merged configuration is validated and runtime initialization is checked before persistence. Side effect: Updates pipeline definition.\nParameters (Python -> wire): pipeline_data -> pipeline_data, pipeline_uuid -> pipeline_uuid.'
         arguments: PipelineUpdateArguments = {'pipeline_data': pipeline_data, 'pipeline_uuid': pipeline_uuid}
-        return cast(OperationResult[None], await self._workspace.call('pipeline.update', **arguments))
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('pipeline.update', **arguments))
 
 class PluginDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -1643,6 +1653,11 @@ class PluginDomain:
         'plugin.readme: Fetch the README documentation of an installed plugin in the requested language. Prerequisites: Call plugin.list to obtain author and plugin_name.\nParameters (Python -> wire): author -> author, language -> language, plugin_name -> plugin_name.'
         arguments: PluginReadmeArguments = {'author': author, 'language': language, 'plugin_name': plugin_name}
         return cast(OperationResult[PluginReadmeOutput], await self._workspace.call('plugin.readme', **arguments))
+
+    async def webhooks(self, *, author: str, plugin_name: str) -> OperationResult[PluginWebhooksOutput]:
+        "plugin.webhooks: List the public URLs of an installed plugin's Webhook components, for configuring external systems. The URLs need no login; the plugin verifies callers. Prerequisites: Call plugin.list to obtain author and plugin_name.\nParameters (Python -> wire): author -> author, plugin_name -> plugin_name."
+        arguments: PluginWebhooksArguments = {'author': author, 'plugin_name': plugin_name}
+        return cast(OperationResult[PluginWebhooksOutput], await self._workspace.call('plugin.webhooks', **arguments))
 
 class ProviderDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
