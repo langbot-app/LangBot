@@ -961,3 +961,45 @@ async def test_attachment_only_completion_removes_thinking_placeholder():
     )
     adapter.bot.delete_message.assert_awaited_once_with(chat_id=123, message_id=999)
     assert 'stream' not in adapter.msg_stream_id
+
+
+class _LimitedBot:
+    """Reject texts over the sendMessage limit with the error Telegram returns."""
+
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, **args):
+        if len(args['text'].encode('utf-16-le')) // 2 > 4096:
+            raise telegram.error.BadRequest('Message is too long')
+        self.sent.append(args)
+        return SimpleNamespace(message_id=len(self.sent))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('unit', ['a line of text\n', 'x', '😀'])
+async def test_text_over_the_telegram_limit_is_split_without_losing_content(unit):
+    adapter = make_adapter()
+    bot = _LimitedBot()
+    object.__setattr__(adapter, 'bot', bot)
+    text = unit * (9000 // len(unit))
+
+    result = await adapter._send_to_target(
+        '123', platform_message.MessageChain([platform_message.Plain(text=text)]), reply_to_message_id=7
+    )
+
+    assert ''.join(args['text'] for args in bot.sent) == text
+    assert len(bot.sent) > 1
+    assert [args.get('reply_to_message_id') for args in bot.sent] == [7] + [None] * (len(bot.sent) - 1)
+    assert result.raw['message_ids'] == list(range(1, len(bot.sent) + 1))
+
+
+@pytest.mark.asyncio
+async def test_other_bad_requests_are_not_split():
+    adapter = make_adapter()
+    bot = SimpleNamespace(send_message=AsyncMock(side_effect=telegram.error.BadRequest('Chat not found')))
+    object.__setattr__(adapter, 'bot', bot)
+
+    with pytest.raises(telegram.error.BadRequest, match='Chat not found'):
+        await adapter._send_text({'chat_id': 1}, 'hello')
+    bot.send_message.assert_awaited_once()
