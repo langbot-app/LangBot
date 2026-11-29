@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
+from langbot_plugin.api.definition.components.manifest import ComponentManifest
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.entities.io.context import InstallationBinding
 from langbot_plugin.api.entities.builtin.provider.session import LauncherTypes
@@ -67,15 +68,178 @@ async def test_marketplace_skill_install_preserves_workspace_and_zip_boundary(mo
 @pytest.mark.asyncio
 async def test_list_tools_delegates_to_each_bound_runtime_scope():
     connector = _connector()
-    connector._operation_bindings = AsyncMock(return_value=[_BINDING])
+    second_binding = _BINDING.model_copy(
+        update={'installation_uuid': '00000000-0000-4000-8000-000000000002', 'artifact_digest': 'b' * 64}
+    )
+    connector._operation_bindings = AsyncMock(return_value=[_BINDING, second_binding])
+    duplicate = ComponentManifest(
+        owner='author/plugin',
+        manifest={'kind': 'Tool', 'metadata': {'name': 'echo', 'label': {'en_US': 'Echo'}}, 'spec': {}},
+        rel_path='components/echo.yaml',
+    ).model_dump()
+    first_only = ComponentManifest(
+        owner='author/plugin',
+        manifest={'kind': 'Tool', 'metadata': {'name': 'first', 'label': {'en_US': 'First'}}, 'spec': {}},
+        rel_path='components/first.yaml',
+    ).model_dump()
+    second_only = ComponentManifest(
+        owner='other/plugin',
+        manifest={'kind': 'Tool', 'metadata': {'name': 'second', 'label': {'en_US': 'Second'}}, 'spec': {}},
+        rel_path='components/second.yaml',
+    ).model_dump()
+    scopes = []
+
+    def installation_scope(binding):
+        scopes.append(binding)
+        return nullcontext()
+
     runtime = SimpleNamespace(
-        list_tools=AsyncMock(return_value=[]),
-        installation_scope=lambda _binding: nullcontext(),
+        list_tools=AsyncMock(side_effect=[[duplicate, first_only], [duplicate, second_only]]),
+        installation_scope=installation_scope,
     )
     connector.handler = runtime
 
-    assert await connector.list_tools() == []
-    runtime.list_tools.assert_awaited_once_with(include_plugins=None)
+    tools = await connector.list_tools()
+
+    assert [(tool.owner, tool.metadata.name) for tool in tools] == [
+        ('author/plugin', 'echo'),
+        ('author/plugin', 'first'),
+        ('other/plugin', 'second'),
+    ]
+    assert scopes == [_BINDING, second_binding]
+    runtime.list_tools.assert_has_awaits([call(include_plugins=None), call(include_plugins=None)])
+
+
+@pytest.mark.asyncio
+async def test_handler_list_tools_filters_plugin_mcp_and_sandbox_grants(monkeypatch: pytest.MonkeyPatch):
+    from langbot.pkg.plugin.handler import RuntimeConnectionHandler
+
+    plugin_tool = ComponentManifest(
+        owner='author/plugin',
+        manifest={'kind': 'Tool', 'metadata': {'name': 'echo', 'label': {'en_US': 'Echo'}}, 'spec': {}},
+        rel_path='components/echo.yaml',
+    )
+    connector = SimpleNamespace(
+        require_workspace_context=AsyncMock(),
+        list_tools=AsyncMock(return_value=[plugin_tool]),
+    )
+    tool_mgr = SimpleNamespace(
+        get_resolved_tool_catalog=AsyncMock(
+            return_value=[
+                {'name': 'mcp-search', 'source': 'mcp'},
+                {'name': 'sandbox-shell', 'source': 'builtin'},
+                {'name': 'skill-search', 'source': 'skill'},
+                {'name': 'hidden', 'source': 'plugin'},
+            ]
+        )
+    )
+    app = SimpleNamespace(
+        logger=Mock(),
+        persistence_mgr=SimpleNamespace(),
+        plugin_connector=connector,
+        tool_mgr=tool_mgr,
+    )
+    runtime_handler = RuntimeConnectionHandler(Mock(), AsyncMock(), app)
+    runtime_handler._current_action_context.set(_BINDING)
+    monkeypatch.setattr(
+        'langbot.pkg.api.application.plugin_permissions.load_installation',
+        AsyncMock(return_value=SimpleNamespace()),
+    )
+    monkeypatch.setattr(
+        'langbot.pkg.api.application.plugin_permissions.effective_grants',
+        Mock(return_value={'capabilities': {'plugin_tools', 'mcp', 'sandbox'}}),
+    )
+
+    response = await runtime_handler._raw_actions[PluginToRuntimeAction.LIST_TOOLS.value]({})
+
+    assert response.code == 0
+    assert [item.get('name') for item in response.data['tools']] == [
+        'echo',
+        'mcp-search',
+        'sandbox-shell',
+        'skill-search',
+    ]
+    connector.require_workspace_context.assert_awaited_once_with(_CONTEXT)
+    tool_mgr.get_resolved_tool_catalog.assert_awaited_once_with(
+        _CONTEXT,
+        include_mcp_resource_tools=True,
+    )
+
+    monkeypatch.setattr(
+        'langbot.pkg.api.application.plugin_permissions.effective_grants',
+        Mock(return_value={'capabilities': {'mcp', 'sandbox'}}),
+    )
+    response_without_plugin_grant = await runtime_handler._raw_actions[PluginToRuntimeAction.LIST_TOOLS.value]({})
+    assert [item.get('name') for item in response_without_plugin_grant.data['tools']] == [
+        'mcp-search',
+        'sandbox-shell',
+        'skill-search',
+    ]
+    connector.list_tools.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_handler_secured_internal_stream_fences_identity_authorization_and_audit(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from langbot.pkg.api.application.contracts import ApplicationAPIError, ApplicationAPIException
+    from langbot.pkg.plugin import handler as handler_module
+    from langbot.pkg.plugin.handler import RuntimeConnectionHandler
+
+    active_binding = SimpleNamespace(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)
+    app = SimpleNamespace(
+        logger=Mock(),
+        persistence_mgr=SimpleNamespace(),
+        workspace_service=SimpleNamespace(get_execution_binding=AsyncMock(return_value=active_binding)),
+    )
+    runtime_handler = RuntimeConnectionHandler(Mock(), AsyncMock(), app)
+    runtime_handler.register_installation_binding(_BINDING, plugin_author='author', plugin_name='plugin')
+    runtime_handler._current_action_context.set(_BINDING)
+    seen_payloads = []
+
+    async def raw_stream(data):
+        seen_payloads.append(data)
+        yield handler_module.handler.ActionResponse.success({'chunk': data['value']})
+
+    runtime_handler.actions['custom_stream'] = raw_stream
+    runtime_handler._secure_plugin_actions()
+    action = runtime_handler.actions['custom_stream']
+
+    spoofed = [item async for item in action({'value': 1, 'caller_plugin_identity': 'evil/plugin'})]
+    assert len(spoofed) == 1
+    assert spoofed[0].code == 1
+    assert 'does not match' in spoofed[0].message
+    assert seen_payloads == []
+
+    @asynccontextmanager
+    async def audit_scope(*_args, **_kwargs):
+        class Audit:
+            def __init__(self):
+                self.observed = []
+
+            def observe(self, response):
+                self.observed.append(response)
+
+        audit = Audit()
+        audits.append(audit)
+        yield audit
+
+    audits = []
+    authorize = AsyncMock(side_effect=ApplicationAPIException(ApplicationAPIError('permission_denied', 'denied', 403)))
+    monkeypatch.setattr('langbot.pkg.api.application.plugin_permissions.authorize_action', authorize)
+    monkeypatch.setattr('langbot.pkg.api.application.plugin_audit.audit_action', audit_scope)
+    denied = [item async for item in action({'value': 2})]
+    assert denied[0].code == 1
+    assert denied[0].message == 'denied'
+    assert seen_payloads == []
+
+    authorize.side_effect = None
+    authorize.return_value = None
+    allowed = [item async for item in action({'value': 3, 'workspace_uuid': 'spoofed'})]
+    assert [item.data for item in allowed] == [{'chunk': 3}]
+    assert seen_payloads == [{'value': 3, 'caller_plugin_identity': 'author/plugin'}]
+    assert audits[0].observed == []
+    assert audits[1].observed == allowed
 
 
 @pytest.mark.asyncio
@@ -92,7 +256,15 @@ async def test_call_tool_fences_workspace_before_runtime_delegation():
     result = await connector.call_tool('echo', {'value': 1}, _session(), 7, query_uuid='query-a')
 
     assert result == {'content': 'ok'}
-    connector.require_workspace_context.assert_awaited_once()
+    connector.require_workspace_context.assert_awaited_once_with(
+        ExecutionContext(
+            instance_uuid='instance-a',
+            workspace_uuid='workspace-a',
+            placement_generation=1,
+            bot_uuid='bot-a',
+            query_uuid='query-a',
+        )
+    )
     runtime.call_tool.assert_awaited_once_with(
         'echo', {'value': 1}, {'workspace_uuid': 'workspace-a'}, 7, query_uuid='query-a', include_plugins=None
     )
@@ -175,6 +347,10 @@ async def test_history_search_refreshes_image_metadata_inside_run_scope(monkeypa
 
     host = ActionHost()
     agent_pull_actions.register(host)
+    missing = await host.actions[PluginToRuntimeAction.HISTORY_SEARCH.value]({})
+    assert missing.code == 1
+    assert missing.message == 'run_id is required'
+
     session = {'authorization': {'conversation_id': 'conversation-a'}}
     items = [{'id': 'message-a', 'content': [{'type': 'image', 'url': 'stale'}]}]
     monkeypatch.setattr(agent_pull_actions, '_validate_agent_run_session', AsyncMock(return_value=(session, None)))
@@ -187,6 +363,12 @@ async def test_history_search_refreshes_image_metadata_inside_run_scope(monkeypa
     refresh = AsyncMock()
     monkeypatch.setattr(agent_pull_actions, 'refresh_history_items', refresh)
 
+    monkeypatch.setattr(agent_pull_actions, '_resolve_run_conversation', Mock(return_value=(None, None)))
+    empty = await host.actions[PluginToRuntimeAction.HISTORY_SEARCH.value]({'run_id': 'run-a'})
+    assert empty.code == 0
+    assert empty.data['items'] == []
+
+    monkeypatch.setattr(agent_pull_actions, '_resolve_run_conversation', Mock(return_value=('conversation-a', None)))
     response = await host.actions[PluginToRuntimeAction.HISTORY_SEARCH.value]({'run_id': 'run-a', 'query': 'image'})
 
     assert response.code == 0
