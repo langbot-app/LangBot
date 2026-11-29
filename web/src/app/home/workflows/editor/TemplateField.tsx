@@ -8,6 +8,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import { ClearButton } from '@/components/ui/clearable-input';
 import { parseTemplate, refToken } from '../lib/template';
 import {
   formatSample,
@@ -16,6 +17,7 @@ import {
   type VariableGroup,
 } from './variables';
 import { STEP_META } from '../lib/catalog';
+import { TypeIcon } from './values';
 
 const CHIP =
   'mx-0.5 inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 align-baseline text-xs leading-5 text-blue-700 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300';
@@ -91,9 +93,12 @@ export function VariableMenu({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onPick(option.path)}
               >
-                <span className="truncate">{option.label}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <TypeIcon type={option.info.type} />
+                  <span className="truncate">{option.label}</span>
+                </span>
                 <span className="max-w-[45%] truncate text-xs text-muted-foreground">
-                  {formatSample(option.sample)}
+                  {formatSample(option.sample, t)}
                 </span>
               </Button>
             ))}
@@ -204,6 +209,15 @@ export default function TemplateField({
     range.current = after.cloneRange();
   };
 
+  const clear = () => {
+    const root = ref.current;
+    if (!root) return;
+    root.innerHTML = '';
+    range.current = null;
+    emit();
+    root.focus();
+  };
+
   return (
     <div className={cn('relative', className)}>
       <div
@@ -215,10 +229,11 @@ export default function TemplateField({
         suppressContentEditableWarning
         data-testid="template-field"
         className={cn(
-          'w-full rounded-md border bg-transparent px-3 py-1.5 pr-9 text-base leading-6 md:text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:border-ring',
+          'w-full rounded-md border bg-transparent px-3 py-1.5 text-base leading-6 md:text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:border-ring',
           multiline
             ? 'min-h-24 whitespace-pre-wrap break-words'
             : 'min-h-9 overflow-x-auto whitespace-nowrap',
+          empty ? 'pr-9' : 'pr-16 pointer-coarse:pr-[4.75rem]',
           invalid && 'border-destructive',
         )}
         onInput={emit}
@@ -245,6 +260,12 @@ export default function TemplateField({
         <span className="pointer-events-none absolute top-1.5 left-3 text-base leading-6 md:text-sm text-muted-foreground">
           {placeholder}
         </span>
+      )}
+      {!empty && (
+        <ClearButton
+          className="absolute top-1.5 right-9 bg-background pointer-coarse:top-0.5"
+          onClick={clear}
+        />
       )}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>

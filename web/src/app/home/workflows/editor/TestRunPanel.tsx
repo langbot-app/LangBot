@@ -9,8 +9,10 @@ import {
   Send,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import {
+  ClearableInput,
+  ClearableTextarea,
+} from '@/components/ui/clearable-input';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { backendClient } from '@/app/infra/http';
@@ -29,7 +31,8 @@ import {
 import { OptionSelect } from './fields';
 import { useEditor } from './EditorContext';
 import { startsOf, triggerOf, upstreamStarts } from '../lib/flow';
-import { useStepTitle } from './summary';
+import { startColor } from '../lib/ports';
+import { startIcon, useStepTitle } from './summary';
 
 interface Turn {
   text: string;
@@ -274,10 +277,19 @@ export default function TestRunPanel({
               onChange={setStartId}
               ariaLabel={t('workflows.test.startFrom')}
               className="h-8 min-w-0 flex-1 text-xs"
-              options={starts.map((step) => ({
-                value: step.id,
-                label: title(step),
-              }))}
+              options={starts.map((step) => {
+                const Icon = startIcon(step);
+                return {
+                  value: step.id,
+                  label: title(step),
+                  icon: (
+                    <Icon
+                      className="size-3.5"
+                      style={{ color: startColor(graph, step.id) }}
+                    />
+                  ),
+                };
+              })}
             />
           ) : (
             <span className="truncate text-xs text-muted-foreground">
@@ -340,7 +352,7 @@ export default function TestRunPanel({
           </div>
         )}
         {kind === 'webhook' && (
-          <Textarea
+          <ClearableTextarea
             rows={5}
             spellCheck={false}
             className="font-mono text-xs"
@@ -357,7 +369,7 @@ export default function TestRunPanel({
               void send();
             }}
           >
-            <Input
+            <ClearableInput
               value={text}
               onChange={(event) => setText(event.target.value)}
               placeholder={t('workflows.test.placeholder')}

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ClearableInput } from '@/components/ui/clearable-input';
 import { Switch } from '@/components/ui/switch';
 import {
   Collapsible,
@@ -10,17 +11,28 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
-import type { WorkflowStep } from '@/app/infra/entities/api';
+import type { Agent, WorkflowStep } from '@/app/infra/entities/api';
 import { outputKeys } from '../lib/ports';
+import { cleanName, singleRef } from '../lib/template';
+import {
+  conditionOps,
+  fitRule,
+  isUnary,
+  outputInfo,
+  templateInfo,
+  type Choice,
+} from '../lib/types';
 import { useEditor } from './EditorContext';
 import {
+  BotSelect,
   Field,
-  GroupedSelect,
   ModelSelect,
   OptionSelect,
+  ProcessorSelect,
   useFieldError,
 } from './fields';
 import TemplateField from './TemplateField';
+import { TypeIcon, TypeLabel } from './values';
 import { useOutputLabel } from './variables';
 
 type Config = Record<string, unknown>;
@@ -111,6 +123,33 @@ export function RowList({
   );
 }
 
+export function ChoiceSelect({
+  choices,
+  value,
+  onChange,
+  className,
+}: {
+  choices: Choice[];
+  value: string;
+  onChange: (value: string) => void;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <OptionSelect
+      className={className}
+      value={value}
+      placeholder={t('workflows.form.choose')}
+      ariaLabel={t('workflows.form.choose')}
+      onChange={onChange}
+      options={choices.map((choice) => ({
+        value: choice.value,
+        label: choice.label ? t(choice.label) : choice.value,
+      }))}
+    />
+  );
+}
+
 export function OnError({ config, set }: Omit<FormProps, 'step'>) {
   const { t } = useTranslation();
   return (
@@ -180,7 +219,7 @@ export function LlmForm({ step, config, set }: FormProps) {
       <Advanced>
         <div className="grid grid-cols-2 gap-3">
           <Field label={t('workflows.llm.temperature')}>
-            <Input
+            <ClearableInput
               type="number"
               step="0.1"
               min={0}
@@ -202,7 +241,7 @@ export function LlmForm({ step, config, set }: FormProps) {
             />
           </Field>
           <Field label={t('workflows.llm.maxTokens')}>
-            <Input
+            <ClearableInput
               type="number"
               min={1}
               value={
@@ -277,14 +316,14 @@ export function ClassifyForm({ step, config, set }: FormProps) {
           }
           render={(row, index) => (
             <>
-              <Input
+              <ClearableInput
                 value={str(row.label)}
                 placeholder={t('workflows.classify.labelPlaceholder')}
                 onChange={(event) =>
                   update(index, { label: event.target.value })
                 }
               />
-              <Input
+              <ClearableInput
                 value={str(row.description)}
                 placeholder={t('workflows.classify.descriptionPlaceholder')}
                 onChange={(event) =>
@@ -361,13 +400,11 @@ export function ExtractForm({ step, config, set }: FormProps) {
           render={(row, index) => (
             <>
               <div className="grid grid-cols-[minmax(0,1fr)_96px] gap-2">
-                <Input
+                <ClearableInput
                   value={str(row.key)}
                   placeholder={t('workflows.extract.keyPlaceholder')}
                   onChange={(event) =>
-                    update(index, {
-                      key: event.target.value.replace(/[^\w一-鿿]/g, ''),
-                    })
+                    update(index, { key: cleanName(event.target.value) })
                   }
                 />
                 <OptionSelect
@@ -379,7 +416,7 @@ export function ExtractForm({ step, config, set }: FormProps) {
                   }))}
                 />
               </div>
-              <Input
+              <ClearableInput
                 value={str(row.description)}
                 placeholder={t('workflows.extract.descriptionPlaceholder')}
                 onChange={(event) =>
@@ -394,19 +431,93 @@ export function ExtractForm({ step, config, set }: FormProps) {
   );
 }
 
-const OPS = [
-  'contains',
-  'not_contains',
-  'equals',
-  'not_equals',
-  'starts_with',
-  'ends_with',
-  'is_empty',
-  'not_empty',
-  'gt',
-  'lt',
-  'regex',
-];
+function ConditionRule({
+  step,
+  rule,
+  onChange,
+  onRemove,
+}: {
+  step: WorkflowStep;
+  rule: Row;
+  onChange: (rule: Row) => void;
+  onRemove?: () => void;
+}) {
+  const { t } = useTranslation();
+  const { graph } = useEditor();
+  const info = templateInfo(graph, step.id, rule.left);
+  const op = str(rule.op) || 'contains';
+  const ops = conditionOps(info);
+  const reference = singleRef(rule.left) !== null;
+  return (
+    <div
+      className="space-y-1.5 rounded-md bg-muted/40 p-2"
+      data-testid="condition-rule"
+    >
+      <TemplateField
+        stepId={step.id}
+        value={str(rule.left)}
+        onChange={(left) =>
+          onChange(
+            left
+              ? fitRule(templateInfo(graph, step.id, left), { ...rule, left })
+              : { ...rule, left },
+          )
+        }
+        placeholder={t('workflows.condition.left')}
+        ariaLabel={t('workflows.condition.left')}
+      />
+      <div className="flex items-center gap-1.5">
+        {reference && <TypeLabel type={info.type} />}
+        <OptionSelect
+          className={isUnary(op) ? 'min-w-0 flex-1' : 'w-32 shrink-0'}
+          ariaLabel={t('workflows.condition.how')}
+          value={op}
+          onChange={(value) => onChange({ ...rule, op: value })}
+          options={(ops.includes(op) ? ops : [...ops, op]).map((value) => ({
+            value,
+            label: t(`workflows.condition.op.${value}`),
+          }))}
+        />
+        {!isUnary(op) && !info.choices && (
+          <TemplateField
+            className="min-w-0 flex-1"
+            stepId={step.id}
+            value={str(rule.right)}
+            onChange={(right) => onChange({ ...rule, right })}
+            placeholder={t(
+              info.type === 'number' || NUMERIC.has(op)
+                ? 'workflows.condition.rightNumber'
+                : 'workflows.condition.right',
+            )}
+            ariaLabel={t('workflows.condition.right')}
+          />
+        )}
+        {!isUnary(op) && info.choices && (
+          <ChoiceSelect
+            className="min-w-0 flex-1"
+            choices={info.choices}
+            value={str(rule.right)}
+            onChange={(right) => onChange({ ...rule, right })}
+          />
+        )}
+        {onRemove && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-9 shrink-0 text-muted-foreground"
+            aria-label={t('workflows.form.deleteRow')}
+            onClick={onRemove}
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const NUMERIC = new Set(['gt', 'gte', 'lt', 'lte', 'count_gte', 'count_lte']);
 
 export function ConditionForm({ step, config, set }: FormProps) {
   const { t } = useTranslation();
@@ -445,16 +556,10 @@ export function ConditionForm({ step, config, set }: FormProps) {
         }
         render={(row, index) => {
           const rules = rowsOf(row.rules);
-          const updateRule = (ruleIndex: number, patch: Row) =>
-            updateCase(index, {
-              rules: rules.map((rule, i) =>
-                i === ruleIndex ? { ...rule, ...patch } : rule,
-              ),
-            });
           return (
             <>
               <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
-                <Input
+                <ClearableInput
                   value={str(row.label)}
                   placeholder={t('workflows.branches.unnamed', {
                     index: index + 1,
@@ -472,64 +577,28 @@ export function ConditionForm({ step, config, set }: FormProps) {
                   ]}
                 />
               </div>
-              {rules.map((rule, ruleIndex) => {
-                const op = str(rule.op) || 'contains';
-                const unary = op === 'is_empty' || op === 'not_empty';
-                return (
-                  <div
-                    key={ruleIndex}
-                    className="space-y-1.5 rounded-md bg-muted/40 p-2"
-                  >
-                    <TemplateField
-                      stepId={step.id}
-                      value={str(rule.left)}
-                      onChange={(value) =>
-                        updateRule(ruleIndex, { left: value })
-                      }
-                      placeholder={t('workflows.condition.left')}
-                    />
-                    <div className="flex gap-1.5">
-                      <OptionSelect
-                        className="w-32 shrink-0"
-                        value={op}
-                        onChange={(value) =>
-                          updateRule(ruleIndex, { op: value })
-                        }
-                        options={OPS.map((value) => ({
-                          value,
-                          label: t(`workflows.condition.op.${value}`),
-                        }))}
-                      />
-                      {!unary && (
-                        <TemplateField
-                          className="min-w-0 flex-1"
-                          stepId={step.id}
-                          value={str(rule.right)}
-                          onChange={(value) =>
-                            updateRule(ruleIndex, { right: value })
-                          }
-                          placeholder={t('workflows.condition.right')}
-                        />
-                      )}
-                      {rules.length > 1 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-9 shrink-0 text-muted-foreground"
-                          onClick={() =>
-                            updateCase(index, {
-                              rules: rules.filter((_, i) => i !== ruleIndex),
-                            })
-                          }
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              {rules.map((rule, ruleIndex) => (
+                <ConditionRule
+                  key={ruleIndex}
+                  step={step}
+                  rule={rule}
+                  onChange={(next) =>
+                    updateCase(index, {
+                      rules: rules.map((item, i) =>
+                        i === ruleIndex ? next : item,
+                      ),
+                    })
+                  }
+                  onRemove={
+                    rules.length > 1
+                      ? () =>
+                          updateCase(index, {
+                            rules: rules.filter((_, i) => i !== ruleIndex),
+                          })
+                      : undefined
+                  }
+                />
+              ))}
               <Button
                 type="button"
                 variant="ghost"
@@ -594,7 +663,7 @@ export function RememberForm({ step, config, set }: FormProps) {
             return (
               <>
                 <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
-                  <Input
+                  <ClearableInput
                     value={str(row.key)}
                     placeholder={t('workflows.remember.keyPlaceholder')}
                     onChange={(event) =>
@@ -656,23 +725,14 @@ export function ReplyForm({ step, config, set }: FormProps) {
 
 export function SendForm({ step, config, set }: FormProps) {
   const { t } = useTranslation();
-  const { resources } = useEditor();
   const error = useFieldError(step.id);
   return (
     <>
       <Field label={t('workflows.send.bot')} hint={t('workflows.send.botHint')}>
-        <OptionSelect
-          value={str(config.bot_uuid) || '_current'}
-          onChange={(value) =>
-            set({ bot_uuid: value === '_current' ? undefined : value })
-          }
-          options={[
-            { value: '_current', label: t('workflows.send.currentBot') },
-            ...resources.bots.map((bot) => ({
-              value: bot.uuid,
-              label: bot.name,
-            })),
-          ]}
+        <BotSelect
+          current
+          value={str(config.bot_uuid)}
+          onChange={(next) => set({ bot_uuid: next })}
         />
       </Field>
       <div className="grid grid-cols-[120px_minmax(0,1fr)] gap-2">
@@ -759,7 +819,7 @@ export function HttpForm({ step, config, set }: FormProps) {
           <div className="space-y-2">
             {headers.map((header, index) => (
               <div key={index} className="flex gap-1.5">
-                <Input
+                <ClearableInput
                   className="w-36 shrink-0"
                   value={str(header.key)}
                   placeholder="Authorization"
@@ -827,6 +887,13 @@ export function HttpForm({ step, config, set }: FormProps) {
   );
 }
 
+const processor = (type: string, item: Agent) => ({
+  value: `${type}:${item.uuid}`,
+  kind: item.kind,
+  name: item.name,
+  emoji: item.emoji,
+});
+
 export function HandoffForm({ step, config, set }: FormProps) {
   const { t } = useTranslation();
   const { resources, workflowId } = useEditor();
@@ -841,7 +908,7 @@ export function HandoffForm({ step, config, set }: FormProps) {
         hint={t('workflows.handoff.targetHint')}
         error={error('target_uuid')}
       >
-        <GroupedSelect
+        <ProcessorSelect
           value={value}
           invalid={Boolean(error('target_uuid'))}
           placeholder={t('workflows.handoff.pick')}
@@ -851,30 +918,26 @@ export function HandoffForm({ step, config, set }: FormProps) {
           }}
           groups={[
             {
-              label: t('workflows.handoff.chat'),
-              options: resources.processors
+              heading: t('workflows.handoff.chat'),
+              items: resources.processors
                 .filter((item) => item.kind === 'pipeline' && item.uuid)
-                .map((item) => ({
-                  value: `chat:${item.uuid}`,
-                  label: `${item.emoji ?? ''} ${item.name}`.trim(),
-                })),
+                .map((item) => processor('chat', item)),
             },
             {
-              label: t('workflows.handoff.agent'),
-              options: resources.processors
+              heading: t('workflows.handoff.agent'),
+              items: resources.processors
                 .filter((item) => item.kind === 'agent' && item.uuid)
-                .map((item) => ({
-                  value: `agent:${item.uuid}`,
-                  label: `${item.emoji ?? ''} ${item.name}`.trim(),
-                })),
+                .map((item) => processor('agent', item)),
             },
             {
-              label: t('workflows.handoff.workflow'),
-              options: resources.workflows
+              heading: t('workflows.handoff.workflow'),
+              items: resources.workflows
                 .filter((item) => item.uuid !== workflowId)
                 .map((item) => ({
                   value: `workflow:${item.uuid}`,
-                  label: `${item.emoji ?? ''} ${item.name}`.trim(),
+                  kind: 'workflow' as const,
+                  name: item.name,
+                  emoji: item.emoji,
                 })),
             },
           ]}
@@ -898,6 +961,7 @@ export function HandoffForm({ step, config, set }: FormProps) {
 
 export function OutputsPreview({ step }: { step: WorkflowStep }) {
   const { t } = useTranslation();
+  const { graph } = useEditor();
   const outputLabel = useOutputLabel();
   const outputs = outputKeys(step);
   if (!outputs.length) return null;
@@ -908,8 +972,12 @@ export function OutputsPreview({ step }: { step: WorkflowStep }) {
         {outputs.map((key) => (
           <span
             key={key}
-            className="rounded-md border border-blue-200 bg-blue-50 px-1.5 text-xs leading-5 text-blue-700 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300"
+            className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 text-xs leading-5 text-blue-700 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300"
           >
+            <TypeIcon
+              type={outputInfo(graph, step, key).type}
+              className="mr-1 text-current opacity-70"
+            />
             {outputLabel(key)}
           </span>
         ))}

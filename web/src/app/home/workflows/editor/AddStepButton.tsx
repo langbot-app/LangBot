@@ -47,7 +47,12 @@ export default function AddStepButton({
           <Plus className="size-3.5" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto p-0" side="right" align="start">
+      <PopoverContent
+        onClick={(event) => event.stopPropagation()}
+        className="w-auto p-0"
+        side="right"
+        align="start"
+      >
         <StepPicker
           available={resources.availableTypes}
           allowTerminal={!occupied}

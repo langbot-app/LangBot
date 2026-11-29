@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { ClearableInput } from '@/components/ui/clearable-input';
 import { Switch } from '@/components/ui/switch';
 import type { AgentPlatformTool } from '@/app/infra/entities/api';
 import { extractI18nObject } from '@/i18n/I18nProvider';
@@ -15,7 +15,13 @@ import {
 } from '../lib/platform';
 import { triggerOf, upstreamStarts } from '../lib/flow';
 import { useEditor } from './EditorContext';
-import { Field, GroupedSelect, OptionSelect, useFieldError } from './fields';
+import {
+  BotSelect,
+  Field,
+  GroupedSelect,
+  OptionSelect,
+  useFieldError,
+} from './fields';
 import { Advanced, OnError, str, type FormProps } from './forms';
 import TemplateField from './TemplateField';
 
@@ -283,18 +289,10 @@ export function PlatformForm({ step, config, set }: FormProps) {
           label={t('workflows.send.bot')}
           hint={t('workflows.send.botHint')}
         >
-          <OptionSelect
-            value={str(config.bot_uuid) || '_current'}
-            onChange={(next) =>
-              set({ bot_uuid: next === '_current' ? undefined : next })
-            }
-            options={[
-              { value: '_current', label: t('workflows.send.currentBot') },
-              ...resources.bots.map((bot) => ({
-                value: bot.uuid,
-                label: bot.name,
-              })),
-            ]}
+          <BotSelect
+            current
+            value={str(config.bot_uuid)}
+            onChange={(next) => set({ bot_uuid: next })}
           />
         </Field>
       )}
@@ -440,7 +438,7 @@ function CustomAction({
           label={t('workflows.platform.rawAction')}
           hint={t('workflows.platform.rawActionHint')}
         >
-          <Input
+          <ClearableInput
             className="font-mono"
             value={str(params.action)}
             placeholder="set_group_card"
@@ -457,7 +455,7 @@ function CustomAction({
         <div className="space-y-2">
           {rows.map((row, index) => (
             <div key={index} className="flex items-start gap-2">
-              <Input
+              <ClearableInput
                 className="w-32 shrink-0 font-mono text-xs"
                 value={row.key}
                 placeholder="user_id"

@@ -19,6 +19,9 @@ import {
 import { STEP_META, stepBranches } from '../lib/catalog';
 import { describeError } from '../lib/issues';
 import { EditorContext } from '../editor/EditorContext';
+import { useFieldLabel } from '../editor/summary';
+import { ValueList } from '../editor/values';
+import { branchValue, useOutputLabel } from '../editor/variables';
 
 const STATUS_STYLE: Record<string, string> = {
   completed:
@@ -82,23 +85,11 @@ export function triggerLabel(trigger: string, t: (key: string) => string) {
   return t(`workflows.run.trigger.${trigger}`);
 }
 
-function JsonBlock({ title, value }: { title: string; value: unknown }) {
-  const empty =
-    value == null ||
-    (typeof value === 'object' && Object.keys(value as object).length === 0);
-  return (
-    <div className="min-w-0 space-y-1.5">
-      <p className="text-xs font-medium text-muted-foreground">{title}</p>
-      <pre className="max-h-64 overflow-auto rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed whitespace-pre-wrap break-all">
-        {empty ? '—' : JSON.stringify(value, null, 2)}
-      </pre>
-    </div>
-  );
-}
-
 function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
   const { t } = useTranslation();
   const editor = useContext(EditorContext);
+  const fieldLabel = useFieldLabel();
+  const outputLabel = useOutputLabel();
   const definition = editor?.graph.nodes.find(
     (node) => node.id === step.node_id,
   );
@@ -162,13 +153,18 @@ function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
               </p>
             )}
             <div className="grid gap-3 md:grid-cols-2">
-              <JsonBlock
+              <ValueList
                 title={t('workflows.form.runInputs')}
-                value={step.inputs}
+                values={step.inputs}
+                label={(key) =>
+                  definition ? fieldLabel(definition, key) : key
+                }
               />
-              <JsonBlock
+              <ValueList
                 title={t('workflows.form.runOutputs')}
-                value={step.outputs}
+                values={step.outputs}
+                show={(key, value) => branchValue(definition, key, value, t)}
+                label={outputLabel}
               />
             </div>
           </div>

@@ -26,6 +26,8 @@ from ....workflow.triggers import (
 )
 from ....workflow.memory import RunMemory
 from ....workflow.runtime import WorkflowRuntime
+from ....workflow.values import YES_NO
+from ....i18n.workspace import get_workspace_language
 from ....entity.persistence.model import ASRModel, LLMModel, TTSModel
 from ....storage.media import MediaCache
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
@@ -455,6 +457,7 @@ class WorkflowService:
                     issues=issues,
                     start=start,
                     now=datetime.now(ZoneInfo(workflow['timezone'])),
+                    words=YES_NO[await get_workspace_language(self.ap, workspace)],
                 )
                 for step in steps:
                     await db(

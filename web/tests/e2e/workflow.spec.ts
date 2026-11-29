@@ -330,6 +330,93 @@ test('each pane has one toggle and the canvas scales with the space left', async
   same(await shares(), closed);
 });
 
+test('a yes/no variable is compared as yes or no', async ({ page }) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, {
+    nodes: [
+      step('msg', 'start', { type: 'message' }),
+      step(
+        'cond',
+        'condition',
+        {
+          cases: [
+            {
+              id: 'a',
+              label: '',
+              match: 'all',
+              rules: [{ left: '{{ msg.text }}', op: 'contains', right: 'x' }],
+            },
+          ],
+        },
+        0,
+        420,
+      ),
+      step('welcome', 'reply', { text: 'Hi' }, 0, 700),
+    ],
+    edges: [
+      { from: 'msg', to: 'cond' },
+      { from: 'cond', to: 'welcome', branch: 'a' },
+    ],
+  });
+  await openEditor(page);
+  const start = page.getByTestId('step-msg');
+  await start.getByRole('button', { name: /more/i }).locator('svg').click();
+  const port = page.getByTestId('out-msg-is_group');
+  await expect(port.getByRole('img', { name: 'Yes/No' })).toBeVisible();
+  await dragTo(
+    page,
+    port.locator('.react-flow__handle'),
+    page
+      .getByTestId('step-cond')
+      .locator('[data-handleid="in:cases.0.rules.0.left"]'),
+  );
+  const rule = page.getByTestId('condition-rule');
+  await expect(rule).toContainText('Yes/No');
+  await expect(rule.getByRole('combobox')).toHaveText('is yes');
+  await expect(rule.getByTestId('template-field')).toHaveCount(1);
+  await rule.getByRole('combobox').click();
+  await expect(page.getByRole('option')).toHaveText(['is yes', 'is no']);
+  await page.getByRole('option', { name: 'is no' }).click();
+  await expect(page.getByTestId('step-cond')).toContainText('is no');
+  // One click empties a field.
+  await rule.getByRole('button', { name: 'Clear' }).click();
+  await expect(rule.getByTestId('template-field').first()).toHaveText('');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        (
+          calls.saved?.graph.nodes.find((node) => node.id === 'cond')?.config
+            .cases as { rules: object[] }[]
+        )?.[0].rules[0],
+    )
+    .toEqual({ left: '{{ msg.is_group }}', op: 'is_false', right: '' });
+});
+
+test('the selected step has quick actions beside it', async ({ page }) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const actions = page.getByTestId('step-actions');
+  await expect(actions).toHaveCount(0);
+  await page.getByTestId('step-answer').click({ position: { x: 100, y: 20 } });
+  await page.waitForTimeout(700);
+  const card = (await page.getByTestId('step-answer').boundingBox())!;
+  const bar = (await actions.boundingBox())!;
+  expect(bar.x).toBeGreaterThanOrEqual(card.x + card.width);
+  await actions.getByRole('button', { name: 'Duplicate' }).click();
+  await expect(page.getByTestId('step-reply_1')).toBeVisible();
+  await expect(page.locator('.react-flow__edge-sequence')).toHaveCount(2);
+  await actions.getByRole('button', { name: 'Delete step' }).click();
+  await expect(page.getByTestId('step-reply_1')).toHaveCount(0);
+  await page.getByTestId('step-answer').click({ position: { x: 100, y: 20 } });
+  await actions.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(page.locator('.react-flow__edge-sequence')).toHaveCount(1);
+  await actions.getByRole('button', { name: 'Test this flow' }).click();
+  await expect(page.getByTestId('test-run')).toBeVisible();
+});
+
 test.describe('on a phone', () => {
   test.use({
     viewport: { width: 390, height: 780 },

@@ -1,6 +1,13 @@
 import { useState, type ReactNode } from 'react';
-import { Input } from '@/components/ui/input';
 import { useTranslation } from 'react-i18next';
+import { Bot, ChevronsUpDown } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { ClearableInput } from '@/components/ui/clearable-input';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -12,6 +19,21 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import type { KnowledgeBase, LLMModel } from '@/app/infra/entities/api';
+import { systemInfo } from '@/app/infra/http';
+import {
+  BotOption,
+  KnowledgeBaseOption,
+  ModelOption,
+  ProcessorOption,
+} from '@/app/home/components/entity-select/EntityOptions';
+import ProcessorCommand, {
+  type ProcessorGroup,
+} from '@/app/home/components/entity-select/ProcessorCommand';
+import { sortModelsByCatalog } from '@/app/home/components/model-availability/sort-models';
+import { useLangBotModelAvailability } from '@/app/home/components/model-availability/useLangBotModelAvailability';
+import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '@/app/home/components/models-dialog/types';
+import { extractI18nObject } from '@/i18n/I18nProvider';
 import { useEditor } from './EditorContext';
 
 export function Field({
@@ -62,6 +84,11 @@ export function useFieldError(stepId: string) {
   };
 }
 
+/** The select reports '' when its options change under it; nobody picked that. */
+const picked = (onChange: (value: string) => void) => (value: string) => {
+  if (value) onChange(value);
+};
+
 export function ModelSelect({
   value,
   onChange,
@@ -75,12 +102,14 @@ export function ModelSelect({
 }) {
   const { t } = useTranslation();
   const { resources } = useEditor();
-  const models =
-    kind === 'tts'
-      ? resources.ttsModels
-      : kind === 'asr'
-        ? resources.asrModels
-        : resources.models;
+  const { metadata, loaded } = useLangBotModelAvailability(
+    !systemInfo.disable_models_service,
+  );
+  const models = {
+    llm: resources.models,
+    tts: resources.ttsModels,
+    asr: resources.asrModels,
+  }[kind];
   if (!models.length) {
     return (
       <p className="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
@@ -88,22 +117,197 @@ export function ModelSelect({
       </p>
     );
   }
+  const providers = new Map<string, LLMModel[]>();
+  for (const model of models) {
+    const name = model.provider?.name || model.provider?.requester || '—';
+    providers.set(name, [...(providers.get(name) ?? []), model]);
+  }
   return (
-    <Select value={value || undefined} onValueChange={onChange}>
+    <Select value={value || undefined} onValueChange={picked(onChange)}>
       <SelectTrigger
-        className={cn('w-full', invalid && 'border-destructive')}
+        className={cn(
+          'w-full min-w-0 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1',
+          invalid && 'border-destructive',
+        )}
         aria-label={t('workflows.form.model')}
       >
         <SelectValue placeholder={t('workflows.form.pickModel')} />
       </SelectTrigger>
+      <SelectContent className="max-w-[calc(100vw-2rem)]">
+        {[...providers].map(([name, group]) => {
+          const requester = group[0].provider?.requester;
+          return (
+            <SelectGroup key={name}>
+              <SelectLabel>{name}</SelectLabel>
+              {(requester === LANGBOT_MODELS_PROVIDER_REQUESTER
+                ? sortModelsByCatalog(group, metadata)
+                : group
+              ).map((model) => (
+                <SelectItem
+                  key={model.uuid}
+                  value={model.uuid}
+                  className="*:[span]:last:min-w-0 *:[span]:last:flex-1"
+                >
+                  <ModelOption
+                    model={model}
+                    metadata={metadata}
+                    loaded={loaded}
+                    icon
+                  />
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          );
+        })}
+      </SelectContent>
+    </Select>
+  );
+}
+
+const CURRENT_BOT = '_current';
+
+/** Bots with their platform icons; `current` offers the bot that is running. */
+export function BotSelect({
+  value,
+  onChange,
+  current = false,
+}: {
+  value: string;
+  onChange: (value: string | undefined) => void;
+  current?: boolean;
+}) {
+  const { t } = useTranslation();
+  const { resources } = useEditor();
+  return (
+    <Select
+      value={value || (current ? CURRENT_BOT : undefined)}
+      onValueChange={(next) =>
+        next && onChange(next === CURRENT_BOT ? undefined : next)
+      }
+    >
+      <SelectTrigger
+        className="w-full"
+        aria-label={t('workflows.triggers.bot')}
+      >
+        <SelectValue placeholder={t('bots.selectBot')} />
+      </SelectTrigger>
       <SelectContent>
-        {models.map((model) => (
-          <SelectItem key={model.uuid} value={model.uuid!}>
-            {model.name}
+        {current && (
+          <SelectItem value={CURRENT_BOT}>
+            <span className="flex min-w-0 items-center gap-2">
+              <Bot className="size-4 shrink-0 text-muted-foreground" />
+              <span className="truncate">{t('workflows.send.currentBot')}</span>
+            </span>
+          </SelectItem>
+        )}
+        {resources.bots.map((bot) => (
+          <SelectItem key={bot.uuid} value={bot.uuid}>
+            <BotOption bot={bot} />
           </SelectItem>
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+export function KnowledgeBaseSelect({
+  value,
+  onChange,
+  invalid,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  invalid?: boolean;
+}) {
+  const { t } = useTranslation();
+  const { resources } = useEditor();
+  const engines = new Map<string, KnowledgeBase[]>();
+  for (const base of resources.knowledgeBases) {
+    const name = base.knowledge_engine?.name
+      ? extractI18nObject(base.knowledge_engine.name)
+      : t('knowledge.unknownEngine');
+    if (base.uuid) engines.set(name, [...(engines.get(name) ?? []), base]);
+  }
+  return (
+    <Select value={value || undefined} onValueChange={picked(onChange)}>
+      <SelectTrigger
+        className={cn('w-full', invalid && 'border-destructive')}
+        aria-label={t('workflows.knowledge.base')}
+      >
+        <SelectValue placeholder={t('knowledge.selectKnowledgeBase')} />
+      </SelectTrigger>
+      <SelectContent>
+        {[...engines].map(([name, bases]) => (
+          <SelectGroup key={name}>
+            <SelectLabel>{name}</SelectLabel>
+            {bases.map((base) => (
+              <SelectItem key={base.uuid} value={base.uuid!}>
+                <KnowledgeBaseOption base={base} />
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** Processors and workflows, searchable, with their icons. */
+export function ProcessorSelect({
+  value,
+  groups,
+  onChange,
+  placeholder,
+  invalid,
+}: {
+  value: string;
+  groups: ProcessorGroup[];
+  onChange: (value: string) => void;
+  placeholder: string;
+  invalid?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const current = groups
+    .flatMap((group) => group.items)
+    .find((item) => item.value === value);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-expanded={open}
+          aria-label={placeholder}
+          className={cn(
+            'w-full min-w-0 justify-between px-3 font-normal',
+            invalid && 'border-destructive',
+          )}
+        >
+          {current ? (
+            <ProcessorOption {...current} />
+          ) : (
+            <span className="truncate text-muted-foreground">
+              {placeholder}
+            </span>
+          )}
+          <ChevronsUpDown className="size-3.5 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        className="w-(--radix-popover-trigger-width) min-w-60 p-0"
+        align="start"
+      >
+        <ProcessorCommand
+          groups={groups}
+          value={value}
+          onSelect={(next) => {
+            setOpen(false);
+            onChange(next);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -113,22 +317,31 @@ export function OptionSelect({
   onChange,
   ariaLabel,
   className,
+  placeholder,
 }: {
   value: string;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; icon?: ReactNode }[];
   onChange: (value: string) => void;
   ariaLabel?: string;
   className?: string;
+  placeholder?: string;
 }) {
   return (
-    <Select value={value} onValueChange={onChange}>
+    <Select value={value} onValueChange={picked(onChange)}>
       <SelectTrigger className={cn('w-full', className)} aria-label={ariaLabel}>
-        <SelectValue />
+        <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value}>
-            {option.label}
+            {option.icon ? (
+              <span className="flex min-w-0 items-center gap-2">
+                {option.icon}
+                <span className="truncate">{option.label}</span>
+              </span>
+            ) : (
+              option.label
+            )}
           </SelectItem>
         ))}
       </SelectContent>
@@ -150,7 +363,7 @@ export function GroupedSelect({
   invalid?: boolean;
 }) {
   return (
-    <Select value={value || undefined} onValueChange={onChange}>
+    <Select value={value || undefined} onValueChange={picked(onChange)}>
       <SelectTrigger className={cn('w-full', invalid && 'border-destructive')}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
@@ -196,7 +409,7 @@ export function ListInput({
     onChange(items);
   };
   return (
-    <Input
+    <ClearableInput
       className={className}
       value={text}
       placeholder={placeholder}

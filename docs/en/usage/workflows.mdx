@@ -23,6 +23,7 @@ A workflow is a processor next to Chats, Agents and plugin processors. When a me
 - On a phone, pinch to zoom and drag to move; panes open below the canvas. Connect by dragging, or tap the first dot and then the second.
 - In steps shared by several flows, "Current trigger" reads whichever start fired.
 - The toolbar has undo, redo, **Tidy up** and zoom. Steps with problems are red; a step no start leads to never runs. A yellow mark means a variable comes from a step that some paths skip, so it is empty there.
+- A selected step shows quick actions beside it: add the next step, test this flow, edit, duplicate, disconnect and delete. The cross in a field empties it.
 
 ## Triggers
 
@@ -46,6 +47,8 @@ Click a start to set its trigger:
 | AI | Knowledge search | Find related passages in a knowledge base |
 | AI | Text to speech / Speech to text | Produce a voice message, or transcribe one |
 | Logic & data | Condition | Branch on rules (contains, equals, greater than, regex…) without expressions |
+| Logic & data | Constant | A named text, number or yes/no for later steps. Use the same name in different branches and one later step gets whichever ran |
+| Logic & data | Convert | Turn one value into another: replace by table, fill in when empty, replace text, split or join lists, arithmetic, rounding, current time… |
 | Logic & data | Random | Pick one, a random number, or the same pick per person per day (daily fortune) |
 | Logic & data | Remember | Set, add, append or remove values for this run, each user, each group or the whole workflow: sign-ins, daily limits, leaderboards |
 | Logic & data | Chat history | Recent messages of this conversation or group, e.g. for summaries |
@@ -57,6 +60,26 @@ Click a start to set its trigger:
 | Actions | Hand off | Let a Chat, Agent or another workflow take the message and reply; nothing can follow it |
 
 **Model reply**, **HTTP request** and **Platform action** can continue with an empty result on failure (under "More settings").
+
+## Kinds of data
+
+A small icon beside each result tells whether it is **text**, a **number**, **yes/no**, a **list**, **details** or a **voice**. Some results, such as an HTTP response, are only **known once it runs**.
+
+Conditions offer the comparisons that fit:
+
+- Yes/no values are simply "is yes" or "is no", numbers compare by size, and lists by what or how much they hold.
+- Values with few possibilities, such as the chat type or a category, are picked from a list.
+- Dragging a variable onto a condition replaces what it compares, and the comparison follows.
+
+A yes/no inserted into text reads as "Yes" or "No" in the Workspace's message language. HTTP requests and platform actions still receive `true` or `false`.
+
+## Example: one reply for group and private chats
+
+1. After **Message received**, add a **Condition** and choose "Is group chat" is yes.
+2. Add a **Constant** to each branch, with "group" and "private". The second one takes the same name by itself.
+3. Connect both constants to one **Reply** and insert the variable after "Hi, ".
+
+To swap a single word, no branch is needed: **Convert** with "Replace by table" turns yes into "group" and anything else into "private".
 
 ## Test runs and run history
 

@@ -4,6 +4,7 @@ import { Copy, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ClearableInput } from '@/components/ui/clearable-input';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -11,7 +12,14 @@ import type { WorkflowStep } from '@/app/infra/entities/api';
 import { cronTime, scheduleMode } from '../lib/schedule';
 import { useEditor } from './EditorContext';
 import { useEventChoices } from './events';
-import { Field, GroupedSelect, ListInput, OptionSelect } from './fields';
+import { BotOption } from '@/app/home/components/entity-select/EntityOptions';
+import {
+  BotSelect,
+  Field,
+  GroupedSelect,
+  ListInput,
+  OptionSelect,
+} from './fields';
 
 type Row = Record<string, unknown>;
 
@@ -35,17 +43,7 @@ function BotPicker({
       </p>
     );
   }
-  return (
-    <OptionSelect
-      value={value}
-      onChange={onChange}
-      ariaLabel={t('workflows.triggers.bot')}
-      options={resources.bots.map((bot) => ({
-        value: bot.uuid,
-        label: bot.name,
-      }))}
-    />
-  );
+  return <BotSelect value={value} onChange={(next) => onChange(next ?? '')} />;
 }
 
 function CommandFields({
@@ -68,8 +66,8 @@ function CommandFields({
         <Field label={t('workflows.triggers.command.name')}>
           <div className="flex items-center rounded-md border pl-2.5 focus-within:ring-[3px] focus-within:ring-ring/50">
             <span className="text-sm text-muted-foreground">/</span>
-            <Input
-              className="border-0 pl-0.5 shadow-none focus-visible:ring-0"
+            <ClearableInput
+              inputClassName="border-0 pl-0.5 shadow-none focus-visible:ring-0"
               value={str(trigger.name)}
               placeholder={t('workflows.triggers.command.namePlaceholder')}
               onChange={(event) =>
@@ -94,8 +92,8 @@ function CommandFields({
         <div className="space-y-1.5">
           {args.map((arg, index) => (
             <div key={index} className="flex items-center gap-2">
-              <Input
-                className="h-8"
+              <ClearableInput
+                inputClassName="h-8"
                 value={str(arg.name)}
                 placeholder={t('workflows.triggers.command.argPlaceholder')}
                 onChange={(event) =>
@@ -151,7 +149,7 @@ function CommandFields({
         </div>
       </Field>
       <Field label={t('workflows.triggers.command.description')}>
-        <Input
+        <ClearableInput
           value={str(trigger.description)}
           placeholder={t('workflows.triggers.command.descriptionPlaceholder')}
           onChange={(event) => update({ description: event.target.value })}
@@ -185,7 +183,7 @@ function CommandFields({
                     })
                   }
                 />
-                {bot.name}
+                <BotOption bot={bot} />
               </Label>
             ))}
         </div>
@@ -293,7 +291,7 @@ function ScheduleFields({
             </div>
           )}
           {mode === 'cron' && (
-            <Input
+            <ClearableInput
               className="w-40 font-mono"
               value={cron}
               placeholder="0 8 * * 1-5"
@@ -333,7 +331,7 @@ function ScheduleFields({
                   { value: 'person', label: t('workflows.send.person') },
                 ]}
               />
-              <Input
+              <ClearableInput
                 value={str(target.id)}
                 placeholder={t('workflows.send.targetId')}
                 onChange={(event) =>
@@ -453,7 +451,11 @@ function WebhookFields({
       >
         {url ? (
           <div className="flex gap-1.5">
-            <Input readOnly value={url} className="font-mono text-xs" />
+            <ClearableInput
+              readOnly
+              value={url}
+              className="font-mono text-xs"
+            />
             <Button
               type="button"
               variant="outline"

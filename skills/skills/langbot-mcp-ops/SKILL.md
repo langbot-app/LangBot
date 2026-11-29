@@ -117,7 +117,10 @@ A graph has one `start` node per trigger, and the start's `config` is the trigge
 `{type: webhook, bot_uuid}` (the secret is generated on save and kept when you send it back redacted; POST JSON to
 `/api/v1/workflows/hooks/<bot_uuid>/<workflow_uuid>/<secret>`). Each start leads into its own flow; flows and
 branches may share later steps but never form a loop, and a slot leads to one step. Reference a step as
-`{{ step_id.key }}`, or `{{ trigger.key }}` in steps several starts lead to. `workflow.triggers` is derived from the
+`{{ step_id.key }}`, or `{{ trigger.key }}` in steps several starts lead to.
+A lone reference keeps its type in conditions: use `is_true`/`is_false` for booleans, `gt`/`gte`/`lt`/`lte` for numbers.
+`{type: set, config: {items: [{key, type: text|number|boolean, value}]}}` names a value read as `{{ memory.run.<key> }}`;
+use one key in several branches to feed one later step. `transform` converts one value (`mode: map|default|replace|…`). `workflow.triggers` is derived from the
 starts; do not set it. Test a command by sending `/name args`.
 
 Slack quick setup: create a disabled `slack-omni` bot draft first, then use

@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+import operator
 
 import aiohttp
 import regex
@@ -10,15 +11,30 @@ from langbot_plugin.api.entities.builtin.platform.message import At, Image, Mess
 from langbot_plugin.api.entities.builtin.provider.message import Message
 
 from ..utils.outbound_url import assert_safe_outbound_url
+from .values import convert, is_empty, number, same, transform, yes_no
+from .values import text as as_text
+
+NUMBER_OPS = {'gt': operator.gt, 'gte': operator.ge, 'lt': operator.lt, 'lte': operator.le}
 
 
 def matches(rule, diagnostics, location):
-    left, right, op = rule['left'], rule.get('right', ''), rule['op']
-    if op in ('gt', 'lt'):
-        try:
-            return float(left) > float(right) if op == 'gt' else float(left) < float(right)
-        except ValueError:
-            return False
+    value, other, op = rule.get('left'), rule.get('right', ''), rule['op']
+    if op in NUMBER_OPS:
+        a, b = number(value), number(other)
+        return a is not None and b is not None and NUMBER_OPS[op](a, b)
+    if op in ('count_gte', 'count_lte'):
+        size = 0 if is_empty(value) else len(value) if isinstance(value, (list, dict, str)) else 1
+        limit = number(other)
+        return limit is not None and (size >= limit if op == 'count_gte' else size <= limit)
+    if op in ('is_true', 'is_false'):
+        return yes_no(value) is (op == 'is_true')
+    if op in ('is_empty', 'not_empty'):
+        return is_empty(value) == (op == 'is_empty')
+    if op in ('equals', 'not_equals'):
+        return same(value, other) == (op == 'equals')
+    if op in ('contains', 'not_contains') and isinstance(value, (list, dict)):
+        return any(same(item, other) for item in value) == (op == 'contains')
+    left, right = as_text(value), as_text(other)
     if op == 'regex':
         if len(left) > 10_000:
             diagnostics.append(f'{location}: regex input exceeds 10000 characters')
@@ -31,14 +47,10 @@ def matches(rule, diagnostics, location):
             diagnostics.append(f'{location}: invalid regex: {exc}')
         return False
     return {
-        'equals': left == right,
-        'not_equals': left != right,
         'contains': right in left,
         'not_contains': right not in left,
         'starts_with': left.startswith(right),
         'ends_with': left.endswith(right),
-        'is_empty': not left,
-        'not_empty': bool(left),
     }[op]
 
 
@@ -76,7 +88,7 @@ async def model_text(ap, runtime, config, conversation):
     return ''.join(part if isinstance(part, str) else getattr(part, 'text', '') for part in answer.content or [])
 
 
-async def run_step(kind, config, message, *, ap, runtime, memory, save_memory, history, now=None):
+async def run_step(kind, config, message, *, ap, runtime, memory, save_memory, history, now=None, words=None):
     from . import operations
 
     if kind == 'random':
@@ -141,6 +153,15 @@ async def run_step(kind, config, message, *, ap, runtime, memory, save_memory, h
                 label = case.get('label') or branch
                 break
         return {'matched': label, **({'error': '; '.join(diagnostics)} if diagnostics else {})}, branch
+    if kind == 'set':
+        # Named values of this run: branches that set the same name share it.
+        items = [
+            {'key': item['key'], 'value': convert(item.get('type', 'text'), item.get('value'), words)}
+            for item in config['items']
+        ]
+        return await save_memory('run', items), None
+    if kind == 'transform':
+        return {'value': transform(config, now, words)}, None
     if kind == 'remember':
         values = await save_memory(config.get('scope', 'run'), config['items'])
         return {'value': values}, None

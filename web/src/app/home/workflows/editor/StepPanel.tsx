@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { ClearableInput } from '@/components/ui/clearable-input';
 import { cn } from '@/lib/utils';
 import { STEP_META } from '../lib/catalog';
 import {
@@ -37,9 +37,12 @@ import {
   TtsForm,
 } from './forms-more';
 import { PlatformForm } from './PlatformForm';
-import { startIcon, useStepTitle } from './summary';
+import { SetForm, TransformForm } from './forms-values';
+import { startIcon, useFieldLabel, useStepTitle } from './summary';
 import TriggerForm from './TriggerForm';
+import { ValueList } from './values';
 import VariableSources from './VariableSources';
+import { branchValue, useOutputLabel } from './variables';
 
 const FORMS: Partial<Record<string, (props: FormProps) => React.ReactNode>> = {
   llm: LlmForm,
@@ -47,6 +50,8 @@ const FORMS: Partial<Record<string, (props: FormProps) => React.ReactNode>> = {
   extract: ExtractForm,
   condition: ConditionForm,
   remember: RememberForm,
+  set: SetForm,
+  transform: TransformForm,
   reply: ReplyForm,
   send: SendForm,
   http: HttpForm,
@@ -60,25 +65,12 @@ const FORMS: Partial<Record<string, (props: FormProps) => React.ReactNode>> = {
   platform: PlatformForm,
 };
 
-function RunValues({ title, value }: { title: string; value: unknown }) {
-  const empty =
-    value == null ||
-    (typeof value === 'object' && Object.keys(value as object).length === 0);
-  if (empty) return null;
-  return (
-    <div className="space-y-1">
-      <p className="text-xs text-muted-foreground">{title}</p>
-      <pre className="max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 text-xs whitespace-pre-wrap break-all">
-        {JSON.stringify(value, null, 2)}
-      </pre>
-    </div>
-  );
-}
-
 export default function StepPanel({ id }: { id: string }) {
   const { t } = useTranslation();
   const { graph, setGraph, select, lastRun, readOnly } = useEditor();
   const title = useStepTitle();
+  const fieldLabel = useFieldLabel();
+  const outputLabel = useOutputLabel();
   const step = stepById(graph, id);
   if (!step) return null;
   const meta = STEP_META[step.type];
@@ -138,12 +130,14 @@ export default function StepPanel({ id }: { id: string }) {
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <Input
+          <ClearableInput
             aria-label={t('workflows.form.stepName')}
             value={step.name}
             placeholder={title({ ...step, name: '' })}
             disabled={readOnly}
-            className="h-8 border-transparent px-1 text-sm font-semibold shadow-none hover:border-input focus-visible:border-ring"
+            // Beside the delete button, so only while typing.
+            className="[&:not(:focus-within)_button]:hidden"
+            inputClassName="h-8 border-transparent px-1 text-sm font-semibold shadow-none hover:border-input focus-visible:border-ring"
             onChange={(event) =>
               setGraph(
                 (current) =>
@@ -198,13 +192,18 @@ export default function StepPanel({ id }: { id: string }) {
                 {run.error}
               </p>
             )}
-            <RunValues
-              title={t('workflows.form.runInputs')}
-              value={run.inputs}
-            />
-            <RunValues
+            {!isStart && (
+              <ValueList
+                title={t('workflows.form.runInputs')}
+                values={run.inputs}
+                label={(key) => fieldLabel(step, key)}
+              />
+            )}
+            <ValueList
               title={t('workflows.form.runOutputs')}
-              value={run.outputs}
+              values={run.outputs}
+              show={(key, value) => branchValue(step, key, value, t)}
+              label={outputLabel}
             />
           </div>
         )}
