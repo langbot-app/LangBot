@@ -23,6 +23,38 @@ uv run --no-sync python -m tools.entrypoints.regression_job validate --profile t
 uv run --no-sync python -m tools.entrypoints.regression_suite validate --profile tools/profiles/groups.json
 ```
 
+Compare two captured 186 golden-baseline directories without rerunning the workload:
+
+```sh
+uv run --no-sync python -m tools.entrypoints.baseline_compare BEFORE AFTER \
+  --output baseline-comparison.md
+```
+
+The command accepts either the flat layout (`gate/`,
+`core-cold-startup-memory.json`, `gc-baseline-*.json`) or a standard 186
+golden-baseline root / `artifacts/` layout (falling back in deterministic order
+to `artifacts/mixload-pressure/gate`, `mixload-pressure/gate`,
+`artifacts/core-cold-start/core-cold-startup-memory.json`,
+`core-cold-start/core-cold-startup-memory.json`, and
+`artifacts/gc-baseline-*.json`). It reads `gate/mixed.json`, `gate/gate.json`,
+`gate/run-manifest.json`, `gate/suite/summary.json`, each phase's
+`gate/suite/<phase>/summary.json`, `gate/resources.jsonl`,
+`gc-baseline-*.json`, and `core-cold-startup-memory.json` (preferring
+`steady_state.core`, then `first_ready.core`, before falling back to legacy flat
+keys). By default, all three core sections (`mixload`, `cold`, `gc`) are
+required on both `BEFORE` and `AFTER` — missing any required section returns
+`INCOMPLETE` (exit code `1`). Pass `--sections` (for example `--sections gc` or
+`--sections mixload,gc`) to explicitly run a partial comparison. Phase delivery
+and throughput are aligned by phase name, latency by phase and case, and
+resource peaks by process name. It prints and optionally writes a Markdown
+summary with `PASS`, `REGRESSION`, or `INCOMPLETE`. Missing artifacts remain
+`MISSING`; they are never interpreted as zero. The defaults allow 10%
+delivery-rate loss, P95 growth, throughput loss, RSS growth, cold-start PSS
+growth, and CPU growth, plus 15% GC scan growth. Override them with
+`--delivery-drop`, `--p95-increase`, `--throughput-drop`, `--rss-increase`,
+`--pss-increase`, `--cpu-increase`, or `--gc-scan-increase`. A non-`PASS`
+verdict returns a nonzero exit code.
+
 The directory boundaries are intentional:
 
 - `entrypoints/` contains executable orchestration and reporting commands.
@@ -96,6 +128,36 @@ synthetic, and this endpoint does not evaluate answer quality or embedding model
 dimensions (default 384). It tests the embedding protocol and RAG plumbing;
 token hashes do not establish semantic retrieval quality.
 
+## GC baseline
+
+`entrypoints/gc_baseline.py` measures GC pressure so a performance claim can be
+re-run instead of trusted. It reports the GC-tracked object count, full-generation
+scan cost, top tracked types and function modules, and the share of scan cost
+attributable to the pre-existing heap via `gc.freeze()`. Only scalars are kept
+between phases; holding references would shift the counters being measured.
+
+```sh
+uv run --no-sync python -m tools.entrypoints.gc_baseline measure --profile load-complete --samples 5 --json > before.json
+uv run --no-sync python -m tools.entrypoints.gc_baseline compare before.json after.json
+```
+
+`--profile` loads a named module set from `profiles/gc-baseline.json`, and
+`--load` appends individual modules (repeatable). Without either, the run only sees interpreter
+boilerplate. Profiles differ by an order of magnitude — `bare` ~10k, `core` ~240k,
+`load-complete` ~730k on Linux/3.12 — so quote the profile next to any number and
+do not compare a `core` run against the ~1.04M figure in #2852.
+`--saveall` additionally names unreachable-object types, but it
+changes collector behavior, so its timing is reported apart; a freshly imported,
+cycle-free heap legitimately reports zero there.
+
+Compare two outputs on the same host rather than gating a single run: RSS, CPU and
+machine differ per host, and `compare` warns when profile, preloaded modules, or
+platform differ. This tool measures controlled offline heap scans rather than live
+request-window natural GC frequency (`gc.callbacks` under real traffic), and
+`gc.freeze()` is diagnostic only (not a production setting). GC pauses are also
+not the only latency source — overlap with a request does not prove that request's
+time came from GC.
+
 ## Normal traffic and resource collection
 
 `entrypoints/regression_traffic.py` executes a JSON list of normal `lbctl` cases at a selected
@@ -149,7 +211,11 @@ Load phases can set `arrival_mode: "open-loop"` and a positive `queue_capacity`
 (default 128). Arrivals follow a fixed schedule throughout `duration_seconds`,
 even when responses slow down. A bounded client queue retains waiting arrivals;
 workers still bound in-flight requests, and each group still executes one turn
-at a time. Omit `arrival_mode` to keep the existing paced behavior.
+at a time. Use `drain_all: true`, `queue_capacity: 0`, and a `sender_workers`
+value up to 256 when the sender must drain every scheduled arrival after the
+load window. The summary records sender workers, queue mode, and drain settings
+so this mode can separate sender admission from service failures. Omit
+`arrival_mode` to keep the existing paced behavior.
 `max_requests` is available only in paced mode.
 
 Every planned arrival is recorded in `arrivals.jsonl` with an `arrival_id`,
@@ -540,7 +606,9 @@ uv run --no-sync python -m tools.entrypoints.regression_gate \
 
 `gate.json` records the budget, measured duration, verdict and process resource
 peaks. `resources.jsonl` samples configured process trees every second (RSS,
-cumulative CPU time, threads and file descriptors); suite artifacts contain
+cumulative CPU time, threads, file descriptors and procfs read/write counters)
+and records a `system` snapshot with cgroup memory/CPU-throttling/IO counters,
+host memory totals and CPU/memory/IO PSI when the deployment exposes them; suite artifacts contain
 per-case timings and business evidence. These are diagnostics, not calibrated
 performance-regression thresholds. Docker sandbox resource sampling remains in
 the longer load runner. A timeout kills the local Suite/CLI process group without

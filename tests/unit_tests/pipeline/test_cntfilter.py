@@ -24,6 +24,8 @@ from tests.factories import (
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 
+from .outer_stage_harness import bind_policy
+
 
 def get_cntfilter_module():
     """Lazy import to avoid circular import issues."""
@@ -80,53 +82,138 @@ def make_pipeline_config(**overrides):
     return base_config
 
 
-class TestContentFilterStageInit:
-    """Tests for ContentFilterStage initialization."""
+class TestContentFilterChain:
+    """The filters a message policy compiles from its content-filter settings."""
 
     @pytest.mark.asyncio
-    async def test_initialize_basic_filters(self):
-        """Initialize should load required filters."""
-        cntfilter = get_cntfilter_module()
-
+    async def test_basic_filters(self):
+        """Ignore rules are always part of the chain."""
         app = FakeApp()
-        stage = cntfilter.ContentFilterStage(app)
+        query = text_query('hello')
 
-        pipeline_config = make_pipeline_config()
+        policy = await bind_policy(app, query, make_pipeline_config())
 
-        await stage.initialize(pipeline_config)
-
-        assert [filter_impl.name for filter_impl in stage.filter_chain] == ['content-ignore']
+        assert [filter_impl.name for filter_impl in policy.filter_chain] == ['content-ignore']
 
     @pytest.mark.asyncio
-    async def test_initialize_with_sensitive_words(self):
-        """Initialize with sensitive words should load ban-word-filter."""
-        cntfilter = get_cntfilter_module()
-
+    async def test_sensitive_words_add_the_ban_word_filter(self):
+        """Checking sensitive words adds ban-word-filter to the chain."""
         app = FakeApp()
-        # Mock sensitive_meta for ban-word-filter
         app.sensitive_meta = Mock()
         app.sensitive_meta.data = {
             'words': [],
             'mask': '*',
             'mask_word': '',
         }
+        query = text_query('hello')
 
-        stage = cntfilter.ContentFilterStage(app)
+        policy = await bind_policy(
+            app,
+            query,
+            make_pipeline_config(
+                safety={
+                    'content-filter': {
+                        'check-sensitive-words': True,
+                    }
+                }
+            ),
+        )
 
-        pipeline_config = make_pipeline_config(
+        assert [filter_impl.name for filter_impl in policy.filter_chain] == [
+            'content-ignore',
+            'ban-word-filter',
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ('keep_names', 'check_sensitive_words', 'expected_missing'),
+        [
+            ((), False, 'content-ignore'),
+            (('content-ignore',), True, 'ban-word-filter'),
+            ((), True, 'content-ignore, ban-word-filter'),
+        ],
+    )
+    async def test_missing_required_filter_raises(
+        self,
+        monkeypatch,
+        keep_names,
+        check_sensitive_words,
+        expected_missing,
+    ):
+        """Missing a required content filter must fail fast instead of failing open."""
+        get_cntfilter_module()
+        filter_model = get_filter_module()
+        monkeypatch.setattr(
+            filter_model,
+            'preregistered_filters',
+            [cls for cls in filter_model.preregistered_filters if cls.name in keep_names],
+        )
+
+        app = FakeApp()
+        query = text_query('hello')
+        config = make_pipeline_config(
             safety={
                 'content-filter': {
-                    'check-sensitive-words': True,
+                    'check-sensitive-words': check_sensitive_words,
                 }
             }
         )
 
+        with pytest.raises(ValueError, match=f'Content filter not found: {expected_missing}'):
+            await bind_policy(app, query, config)
+
+    @pytest.mark.asyncio
+    async def test_ignore_rule_runs_before_ban_word_filter_regardless_of_registration_order(self, monkeypatch):
+        """content-ignore always precedes ban-word-filter so ignored messages drop silently."""
+        cntfilter = get_cntfilter_module()
+        entities = get_entities_module()
+        filter_model = get_filter_module()
+
+        by_name = {cls.name: cls for cls in filter_model.preregistered_filters}
+        monkeypatch.setattr(
+            filter_model,
+            'preregistered_filters',
+            [by_name['ban-word-filter'], by_name['content-ignore']],
+        )
+
+        app = FakeApp()
+        app.sensitive_meta = Mock()
+        app.sensitive_meta.data = {
+            'words': ['badword'],
+            'mask': '*',
+            'mask_word': '',
+        }
+        stage = cntfilter.ContentFilterStage(app)
+        pipeline_config = make_pipeline_config(
+            safety={
+                'content-filter': {
+                    'check-sensitive-words': True,
+                    'scope': 'both',
+                }
+            },
+            trigger={
+                'ignore-rules': {
+                    'prefix': ['/ignore'],
+                    'regexp': [],
+                }
+            },
+        )
         await stage.initialize(pipeline_config)
 
-        assert {filter_impl.name for filter_impl in stage.filter_chain} == {
-            'ban-word-filter',
+        query = text_query('/ignore badword')
+        query.pipeline_config = pipeline_config
+        policy = await bind_policy(app, query)
+
+        assert [filter_impl.name for filter_impl in policy.filter_chain] == [
             'content-ignore',
-        }
+            'ban-word-filter',
+        ]
+
+        result = await stage.process(query, 'PreContentFilterStage')
+
+        assert result.result_type == entities.ResultType.INTERRUPT
+        assert result.user_notice == ''
+        assert query.variables['_policy_filter_item'] == 'trigger.ignore-rules'
 
 
 class TestPreContentFilter:
@@ -147,6 +234,7 @@ class TestPreContentFilter:
 
         query = text_query('hello world')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         result = await stage.process(query, 'PreContentFilterStage')
 
@@ -170,6 +258,7 @@ class TestPreContentFilter:
         query = text_query('')
         query.message_chain = platform_message.MessageChain([])
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         result = await stage.process(query, 'PreContentFilterStage')
 
@@ -191,6 +280,7 @@ class TestPreContentFilter:
 
         query = text_query('   ')  # Only whitespace
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         result = await stage.process(query, 'PreContentFilterStage')
 
@@ -213,6 +303,7 @@ class TestPreContentFilter:
         # Image message (non-text)
         query = image_query()
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         result = await stage.process(query, 'PreContentFilterStage')
 
@@ -240,6 +331,7 @@ class TestPreContentFilter:
 
         query = text_query('hello world')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         result = await stage.process(query, 'PreContentFilterStage')
 
@@ -272,6 +364,7 @@ class TestContentIgnoreFilter:
 
         query = text_query('/help me')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         result = await stage.process(query, 'PreContentFilterStage')
 
@@ -300,6 +393,7 @@ class TestContentIgnoreFilter:
 
         query = text_query('http://example.com')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         result = await stage.process(query, 'PreContentFilterStage')
 
@@ -328,6 +422,7 @@ class TestContentIgnoreFilter:
 
         query = text_query('normal message')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         result = await stage.process(query, 'PreContentFilterStage')
 
@@ -349,6 +444,7 @@ class TestContentIgnoreFilter:
 
         query = text_query('/help me')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         result = await stage.process(query, 'PreContentFilterStage')
 
@@ -374,6 +470,7 @@ class TestPostContentFilter:
 
         query = text_query('hello')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
         # Add a response message
         query.resp_messages = [provider_message.Message(role='assistant', content='Hello back!')]
 
@@ -402,6 +499,7 @@ class TestPostContentFilter:
 
         query = text_query('hello')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
         query.resp_messages = [provider_message.Message(role='assistant', content='Response')]
 
         result = await stage.process(query, 'PostContentFilterStage')
@@ -424,6 +522,7 @@ class TestPostContentFilter:
 
         query = text_query('hello')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
         # Non-string content - use model_construct to bypass validation
         # The actual content type could be a list of ContentElement objects
         non_string_msg = provider_message.Message.model_construct(
@@ -452,6 +551,7 @@ class TestPostContentFilter:
 
         query = text_query('hello')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
         query.resp_messages = [provider_message.Message(role='assistant', content='')]
 
         result = await stage.process(query, 'PostContentFilterStage')
@@ -476,6 +576,7 @@ class TestContentFilterStageInvalidName:
 
         query = text_query('hello')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         with pytest.raises(ValueError, match='未知的 stage_inst_name'):
             await stage.process(query, 'UnknownStage')
@@ -506,6 +607,7 @@ class TestContentIgnoreFilterDirect:
 
         query = text_query('normal message without prefix')
         query.pipeline_config = pipeline_config
+        await bind_policy(app, query)
 
         result = await stage.process(query, 'PreContentFilterStage')
 

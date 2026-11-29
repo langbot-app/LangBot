@@ -162,3 +162,38 @@ async def test_public_mcp_config_cannot_override_host_sandbox_selection(field):
     session = await loader.load_mcp_server(context, config)
     assert session.sandbox_backend is None
     assert session.sandbox_e2b_config is None and session.sandbox_limits is None
+
+
+@pytest.mark.asyncio
+async def test_scope_finalized_in_another_context_still_closes_its_sessions(monkeypatch):
+    import contextvars
+
+    context = ExecutionContext(
+        instance_uuid='instance', workspace_uuid='workspace', placement_generation=1, query_uuid='task'
+    )
+    ap = SimpleNamespace(
+        logger=Mock(),
+        instance_config=SimpleNamespace(data={}),
+        box_service=SimpleNamespace(enabled=True, backend_supports_managed_processes=AsyncMock(return_value=True)),
+    )
+    loader = MCPLoader(ap)
+    base = RuntimeMCPSession('server', {'uuid': 'server-id', 'mode': 'stdio'}, True, ap, context)
+    base.sandbox_backend = 'docker'
+    loader._register_session(context, 'server', base)
+    stopped = []
+
+    async def start(self):
+        pass
+
+    async def shutdown(self):
+        stopped.append(self)
+
+    monkeypatch.setattr(RuntimeMCPSession, 'start', start)
+    monkeypatch.setattr(RuntimeMCPSession, 'shutdown', shutdown)
+
+    scope = loader.task_sandbox_scope(context, 'e2b')
+    loop = asyncio.get_running_loop()
+    sessions = await loop.create_task(scope.__aenter__(), context=contextvars.Context())
+    await loop.create_task(scope.__aexit__(None, None, None), context=contextvars.Context())
+
+    assert stopped == sessions

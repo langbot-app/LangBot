@@ -10,8 +10,10 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sqlite3
+import sys
 import threading
 import time
 import urllib.error
@@ -19,7 +21,13 @@ import uuid
 
 from tools.regression.evidence import check_attachment, check_fields, check_response, checked
 from tools.regression.http_bot import group_request, valid_group_settings
-from tools.regression.observations import read_endpoint_snapshot, read_process_snapshot
+from tools.regression.observations import read_endpoint_snapshot, read_process_snapshot, read_system_snapshot
+from tools.regression.observability_contract import (
+    ActionWriter,
+    _interrupt_reason_for_exception,
+    write_manifest,
+    write_trace_index,
+)
 from tools.regression.run_ledger import (
     UnresolvedRun,
     check_run,
@@ -252,8 +260,17 @@ def main():
     parser.add_argument('--duration', type=float, default=600)
     parser.add_argument('--rps', type=float, default=2)
     parser.add_argument('--workers', type=int, default=4)
+    parser.add_argument('--sender-workers', type=int, help='Open-loop sender workers, up to 256')
     parser.add_argument('--arrival-mode', choices=('paced', 'open-loop'), default='paced')
-    parser.add_argument('--queue-capacity', type=int, default=128, help='Maximum waiting arrivals in open-loop mode')
+    parser.add_argument(
+        '--queue-capacity', type=int, default=128, help='Maximum waiting arrivals, zero is unbounded in drain mode'
+    )
+    parser.add_argument(
+        '--drain-all',
+        action='store_true',
+        help='Dispatch and drain all scheduled open-loop arrivals after the load window',
+    )
+    parser.add_argument('--drain-timeout', type=float, default=300, help='Maximum pending-queue drain time in seconds')
     parser.add_argument(
         '--max-requests',
         type=int,
@@ -278,6 +295,13 @@ def main():
     parser.add_argument('--container', action='append', default=[])
     parser.add_argument('--box-data-root', type=Path, help='Dynamically sample Box containers mounted under this root')
     parser.add_argument(
+        '--service-log',
+        action='append',
+        default=[],
+        metavar='[NAME=]PATH',
+        help='Service log file to hash in run-manifest.json and index timings in trace-index.json',
+    )
+    parser.add_argument(
         '--shared-case-sequence', action='store_true', help='Share the weighted case sequence across workers'
     )
     args = parser.parse_args()
@@ -287,6 +311,7 @@ def main():
         or args.rps <= 0
         or not 1 <= args.workers <= 32
         or args.cooldown < 0
+        or args.drain_timeout <= 0
     ):
         parser.error('duration/rps must be positive, workers 1..32, cooldown nonnegative')
     if not 0 <= args.groups <= 4096 or not 1 <= args.members_per_group <= 1000:
@@ -297,8 +322,16 @@ def main():
         parser.error('open-loop groups require group mode')
     if args.max_requests is not None and args.max_requests < 1:
         parser.error('max-requests must be positive')
-    if args.queue_capacity < 1:
-        parser.error('queue-capacity must be positive')
+    if args.queue_capacity < 0:
+        parser.error('queue-capacity must be nonnegative')
+    if args.queue_capacity == 0 and not args.drain_all:
+        parser.error('queue-capacity zero requires --drain-all')
+    if args.sender_workers is not None and not 1 <= args.sender_workers <= 256:
+        parser.error('sender-workers must be 1..256')
+    if args.drain_all and args.arrival_mode != 'open-loop':
+        parser.error('--drain-all requires --arrival-mode open-loop')
+    if args.drain_all and args.queue_capacity and args.queue_capacity < 1:
+        parser.error('queue-capacity must be zero or positive')
     if args.arrival_mode == 'open-loop' and args.max_requests is not None:
         parser.error('open-loop uses duration and rps to fix arrival count; max-requests is not supported')
     cases = json.loads(args.cases.read_text())
@@ -334,8 +367,21 @@ def main():
     if not math.isfinite(args.verification_timeout) or args.verification_timeout <= 0:
         parser.error('verification timeout must be positive')
     args.output.mkdir(parents=True, exist_ok=False)
+    action_writer = ActionWriter(args.output / 'actions.jsonl') if args.arrival_mode == 'open-loop' else None
+    if action_writer is not None:
+        (args.output / 'arrivals.jsonl').touch()
+    sender_workers = args.sender_workers or args.workers
+    queue_capacity = None if args.drain_all and args.queue_capacity == 0 else args.queue_capacity
     pids = {name: int(pid) for name, pid in (value.split('=', 1) for value in args.pid)}
     endpoints = dict(value.split('=', 1) for value in args.health)
+    service_logs = []
+    for item in args.service_log:
+        name, sep, raw_path = item.partition('=')
+        if sep and name and raw_path:
+            service_logs.append((Path(raw_path), name))
+        else:
+            log_path = Path(item)
+            service_logs.append((log_path, log_path.stem))
     rows = []
     verified_ids = set()
     conversations = set()
@@ -460,6 +506,11 @@ def main():
                     'targets': {},
                     'health': {},
                 }
+                # Keep host/cgroup evidence beside per-process samples so a
+                # load result can distinguish service pressure from client
+                # backpressure. Missing procfs/cgroup files are represented by
+                # empty sections rather than fabricated zeros.
+                row['system'] = read_system_snapshot()
                 for name, pid in pids.items():
                     try:
                         row['targets'][name] = read_process_snapshot(pid)
@@ -572,6 +623,10 @@ def main():
                 queue_seconds=max(0, row['elapsed'] - arrival['scheduled_elapsed']),
                 arrival_seconds=max(0, completed - arrival['scheduled_elapsed']),
             )
+            if 'action_id' in arrival:
+                row['action_id'] = arrival['action_id']
+            if 'trace_id' in arrival:
+                row['trace_id'] = arrival['trace_id']
         with group_condition:
             rows.append(row)
             with (args.output / 'requests.jsonl').open('a') as stream:
@@ -701,12 +756,16 @@ def main():
                 queue_seconds=row['queue_seconds'],
                 arrival_seconds=row['arrival_seconds'],
             )
+            run = row.get('run')
+            if isinstance(run, dict) and isinstance(run.get('run_id'), str) and run['run_id']:
+                record['run_id'] = run['run_id']
         else:
             record['settled_elapsed'] = time.monotonic() - started
             record['reason'] = {
                 'dropped': 'client waiting queue full',
                 'blocked': 'group has a failed or unknown previous request',
                 'expired': 'observation aborted' if stop.is_set() else 'load deadline reached before dispatch',
+                'interrupted': 'drain timeout or interruption before action completed',
             }[outcome]
         with (args.output / 'arrivals.jsonl').open('a') as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + '\n')
@@ -718,6 +777,18 @@ def main():
         deadline = started + args.duration
     sampler = threading.Thread(target=sampling_guard)
     sampler.start()
+    previous_sigterm = None
+    received_sigterm = False
+    interrupt_reason = None
+    interrupt_error = None
+    if action_writer is not None and threading.current_thread() is threading.main_thread():
+
+        def _handle_sigterm(_signum, _frame):
+            nonlocal received_sigterm
+            received_sigterm = True
+            raise KeyboardInterrupt('received SIGTERM')
+
+        previous_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         if args.arrival_mode == 'open-loop':
             from tools.regression.arrival_schedule import run_open_loop
@@ -727,14 +798,22 @@ def main():
                 started=started,
                 duration=args.duration,
                 rps=args.rps,
-                workers=args.workers,
-                queue_capacity=args.queue_capacity,
+                workers=sender_workers,
+                queue_capacity=queue_capacity,
                 execute=execute_arrival,
                 key_for=lambda index: index % len(groups) if groups else None,
                 blocked=lambda key: groups[key]['failed'] if key is not None else False,
                 settle=settle_arrival,
                 stop=stop,
+                drain_all=args.drain_all,
+                drain_timeout=args.drain_timeout,
+                action_writer=action_writer,
+                action_name='regression_arrival',
             )
+            if arrivals.get('interrupted'):
+                interrupt_reason = 'timeout'
+            if action_writer is not None:
+                action_writer.close()
         else:
             with ThreadPoolExecutor(max_workers=args.workers) as pool:
                 list(pool.map(group_worker if args.groups else worker, range(args.workers)))
@@ -745,14 +824,55 @@ def main():
         load_elapsed = time.monotonic() - started
         phase[0] = 'cooldown'
         stop.wait(args.cooldown)
+    except BaseException as exc:
+        interrupt_error = exc
+        interrupt_reason = _interrupt_reason_for_exception(exc)
+        if action_writer is not None:
+            action_writer.interrupt_active(reason=interrupt_reason, error=exc)
+        raise
     finally:
+        if previous_sigterm is not None:
+            signal.signal(signal.SIGTERM, previous_sigterm)
         stop.set()
         sampler.join()
+        if action_writer is not None and interrupt_error is not None:
+            trace_index = args.output / 'trace-index.json'
+            index_artifacts = [
+                path
+                for path in (
+                    args.output / 'actions.jsonl',
+                    args.output / 'arrivals.jsonl',
+                    args.output / 'requests.jsonl',
+                )
+                if path.exists()
+            ]
+            write_trace_index(
+                trace_index,
+                index_artifacts,
+                run_id=args.output.name,
+                service_logs=service_logs,
+            )
+            write_manifest(
+                args.output / 'run-manifest.json',
+                run_id=args.output.name,
+                expected_sources=['regression_arrival'],
+                observed_sources=action_writer.sources,
+                artifacts=[*index_artifacts, trace_index],
+                trace_index=trace_index,
+                service_logs=service_logs,
+                interrupted_reason=interrupt_reason,
+            )
+            if received_sigterm:
+                sys.stdout.flush()
+                sys.stderr.flush()
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                os.kill(os.getpid(), signal.SIGTERM)
     summary = {
         'duration_requested_seconds': args.duration,
         'load_elapsed_seconds': load_elapsed,
         'target_rps': args.rps,
         'workers': args.workers,
+        'sender_workers': sender_workers,
         'cooldown_seconds': args.cooldown,
         'requests': len(rows),
         'request_limit': args.max_requests,
@@ -784,7 +904,11 @@ def main():
             delivery_ratio=len(rows) / arrivals['scheduled'],
             arrival_mode=args.arrival_mode,
             arrivals=arrivals,
-            load_model='fixed arrivals; bounded client queue; serialized groups; arrival latency includes verification',
+            load_model=(
+                'fixed arrivals; full sender drain; serialized groups; arrival latency includes verification'
+                if args.drain_all
+                else 'fixed arrivals; bounded client queue; serialized groups; arrival latency includes verification'
+            ),
         )
     if args.open_loop_groups:
         admitted = Counter(row['case'] for row in rows)
@@ -812,9 +936,9 @@ def main():
     summary['health_samples'] = len(samples)
     summary['health_failures'] = sum(
         any('error' in target for target in [*sample['targets'].values(), *sample['health'].values()])
-        or bool(sample.get('container_error'))
         for sample in samples
     )
+    summary['observation_failures'] = sum(bool(sample.get('container_error')) for sample in samples)
     summary['sampling_errors'] = sampling_errors
     if args.groups:
         for index, group in enumerate(groups):
@@ -867,6 +991,30 @@ def main():
                 arrival_latency_population='all dispatched outcomes, including verification',
             )
     (args.output / 'summary.json').write_text(json.dumps(summary, indent=2))
+    if action_writer is not None:
+        trace_index = args.output / 'trace-index.json'
+        write_trace_index(
+            trace_index,
+            [args.output / 'actions.jsonl', args.output / 'arrivals.jsonl', args.output / 'requests.jsonl'],
+            run_id=args.output.name,
+            service_logs=service_logs,
+        )
+        write_manifest(
+            args.output / 'run-manifest.json',
+            run_id=args.output.name,
+            expected_sources=['regression_arrival'],
+            observed_sources=action_writer.sources,
+            artifacts=[
+                args.output / 'actions.jsonl',
+                args.output / 'arrivals.jsonl',
+                args.output / 'requests.jsonl',
+                args.output / 'summary.json',
+                trace_index,
+            ],
+            trace_index=trace_index,
+            service_logs=service_logs,
+            interrupted_reason=interrupt_reason,
+        )
     print(json.dumps(summary, indent=2), flush=True)
     if (
         not rows
@@ -880,7 +1028,10 @@ def main():
         or sampling_errors
         or (
             arrivals is not None
-            and (not arrivals['conserved'] or any(arrivals[name] for name in ('dropped', 'expired', 'blocked')))
+            and (
+                not arrivals['conserved']
+                or any(arrivals[name] for name in ('dropped', 'expired', 'blocked', 'interrupted'))
+            )
         )
         or summary.get('group_failures')
         or (args.ledger_db and not summary['ledger_closeout']['matched'])

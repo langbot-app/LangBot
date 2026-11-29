@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import yaml
 
-from tools.entrypoints.regression_ci import SUITE_BUDGETS, main, mixed_scenarios, suite_profile
+from tools.entrypoints.regression_ci import SUITE_BUDGETS, _remove_box_container, main, mixed_scenarios, suite_profile
 from tools.entrypoints.regression_suite import validate
 
 
@@ -27,6 +27,12 @@ class PipelinePermissionProfileTests(unittest.TestCase):
 
 
 class CIProfileTest(unittest.TestCase):
+    def test_box_cleanup_is_bounded(self):
+        with patch('tools.entrypoints.regression_ci.subprocess.run') as cleanup_run:
+            cleanup_run.side_effect = subprocess.TimeoutExpired(['docker', 'rm', '-f', 'box'], 15)
+            self.assertEqual(_remove_box_container('box'), 'timed out removing container')
+            self.assertEqual(cleanup_run.call_count, 2)
+
     def test_endurance_load_settings_preserve_business_resources_and_oracles(self):
         original, _ = suite_profile('endurance', 'original')
         settings = {
@@ -333,6 +339,63 @@ class DailySummaryTest(unittest.TestCase):
                 if not passed:
                     self.assertIn('FAIL / incomplete', text)
 
+    def test_manifest_incompleteness_and_interrupted_actions_fail_report(self):
+        for manifest, expected in (
+            ({}, 'missing'),
+            (
+                {'completeness': 'incomplete', 'trace_index': {'unindexed_records': 2, 'global_observations': 1}},
+                'incomplete',
+            ),
+            ({'completeness': 'interrupted'}, 'interrupted'),
+            (
+                {
+                    'completeness': 'complete',
+                    'actions': {'interrupted': 1},
+                    'trace_index': {'unindexed_records': 0, 'global_observations': 3},
+                },
+                'interrupted action',
+            ),
+        ):
+            with self.subTest(manifest=manifest), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'gate/suite').mkdir(parents=True)
+                (root / 'gate/gate.json').write_text(json.dumps({'passed': True}))
+                (root / 'gate/suite/summary.json').write_text(json.dumps({'passed': True}))
+                (root / 'gate/run-manifest.json').write_text(json.dumps(manifest))
+                result = run_report('core-smoke', root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('manifest completeness:', result.stdout)
+                self.assertIn('unindexed_records:', result.stdout)
+                self.assertIn('global_observations:', result.stdout)
+                self.assertIn(expected, result.stdout)
+
+    def test_manifest_with_null_nested_fields_fails_without_crashing(self):
+        for manifest, expected in (
+            ({'completeness': 'complete', 'actions': None}, 'actions` must be an object'),
+            ({'completeness': 'complete', 'trace_index': None}, 'trace_index` must be an object'),
+            ({'completeness': 'complete', 'actions': []}, 'actions` must be an object'),
+        ):
+            with self.subTest(manifest=manifest), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'gate/suite').mkdir(parents=True)
+                (root / 'gate/gate.json').write_text(json.dumps({'passed': True}))
+                (root / 'gate/suite/summary.json').write_text(json.dumps({'passed': True}))
+                (root / 'gate/run-manifest.json').write_text(json.dumps(manifest))
+                result = run_report('core-smoke', root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(expected, result.stdout)
+
+    def test_manifest_failure_blocks_daily_incomplete_downgrade(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'gate/suite').mkdir(parents=True)
+            (root / 'gate/gate.json').write_text(json.dumps({'passed': True}))
+            (root / 'gate/suite/summary.json').write_text(json.dumps({'passed': False, 'outcome': 'INCOMPLETE'}))
+            (root / 'gate/run-manifest.json').write_text(json.dumps({'completeness': 'interrupted'}))
+            result = run_report('daily', root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('Daily regression: FAIL / incomplete', result.stdout)
+
     def test_report_rejects_a_different_recorded_suite(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -377,25 +440,36 @@ class DailySummaryTest(unittest.TestCase):
 
 
 class MixedScheduleTest(unittest.TestCase):
-    def commands(self):
+    def workflow(self):
         path = Path(__file__).resolve().parents[2] / '.github/workflows/daily-endurance.yml'
-        steps = yaml.safe_load(path.read_text())['jobs']['endurance']['steps']
+        return yaml.safe_load(path.read_text())
+
+    def commands(self):
+        steps = self.workflow()['jobs']['endurance']['steps']
         return {step.get('name'): step.get('run') for step in steps}
 
-    def test_one_owned_deployment_selects_mixed_or_finite_contracts(self):
-        command = self.commands()['Run daily mixed load or explicit manual contracts']
-        for event, requested, suite in [
-            ('schedule', 'mixed', 'endurance'),
-            ('workflow_dispatch', 'mixed', 'endurance'),
-            ('workflow_dispatch', 'contracts', 'scenarios'),
+    def test_daily_schedule_and_dispatch_run_both_mixed_and_scenarios_without_collision(self):
+        workflow = self.workflow()
+        workload_input = workflow[True]['workflow_dispatch']['inputs']['workload']
+        self.assertEqual(workload_input['default'], 'both')
+        self.assertEqual(workload_input['options'], ['both', 'mixed', 'contracts'])
+        job_env = workflow['jobs']['endurance']['env']
+        self.assertEqual(job_env['WORKLOAD'], "${{ github.event_name == 'schedule' && 'both' || inputs.workload }}")
+
+        command = self.commands()['Run daily mixed load and scenario contracts']
+        for event, requested, expected_suites in [
+            ('schedule', 'both', ['endurance', 'scenarios']),
+            ('workflow_dispatch', 'both', ['endurance', 'scenarios']),
+            ('workflow_dispatch', 'mixed', ['endurance']),
+            ('workflow_dispatch', 'contracts', ['scenarios']),
         ]:
             with self.subTest(event=event, requested=requested), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 bindir = root / 'bin'
                 bindir.mkdir()
-                path = bindir / 'uv'
-                path.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$TEST_ARGS"\n')
-                path.chmod(0o700)
+                uv_stub = bindir / 'uv'
+                uv_stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\n')
+                uv_stub.chmod(0o700)
                 subprocess.run(
                     ['bash', '-e', '-c', command],
                     cwd=root,
@@ -406,21 +480,128 @@ class MixedScheduleTest(unittest.TestCase):
                         'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
                         'GITHUB_EVENT_NAME': event,
                         'WORKLOAD': requested,
-                        'TEST_ARGS': str(root / 'args'),
+                        'TEST_CALLS': str(root / 'calls.txt'),
+                        'LBCTL_BIN': '/usr/local/bin/lbctl',
                         'SCENARIO_GROUPS': 'faults lifecycle',
                         'EXTRA_PLUGINS': 'misc/EssentialCommands',
                         'RESTART_SERVICES': 'true',
                     },
                 )
-                args = (root / 'args').read_text().splitlines()
-                self.assertEqual(args.count('tools.entrypoints.regression_ci'), 1)
-                self.assertEqual(args[args.index('--suite') + 1], suite)
-                self.assertEqual('--scenario-groups' in args, suite == 'scenarios')
-                self.assertEqual('--restart-services' in args, suite == 'scenarios')
-                self.assertEqual(
-                    (root / '.qa/daily-workload.txt').read_text().strip(),
-                    'mixed' if suite == 'endurance' else 'contracts',
-                )
+                calls = [line.split() for line in (root / 'calls.txt').read_text().splitlines()]
+                self.assertEqual(len(calls), len(expected_suites))
+                suites = [args[args.index('--suite') + 1] for args in calls]
+                outputs = [args[args.index('--output') + 1] for args in calls]
+                self.assertEqual(suites, expected_suites)
+                self.assertEqual(len(set(outputs)), len(outputs))
+                self.assertEqual((root / '.qa/daily-workload.txt').read_text().strip(), requested)
+                if 'endurance' in expected_suites:
+                    mixed_call = calls[suites.index('endurance')]
+                    self.assertEqual(mixed_call[mixed_call.index('--output') + 1], '.qa/daily/mixed/run')
+                    self.assertNotIn('--scenario-groups', mixed_call)
+                    self.assertEqual((root / '.qa/daily/mixed/daily-workload.txt').read_text().strip(), 'mixed')
+                    self.assertEqual((root / '.qa/daily/mixed/step-outcome.txt').read_text().strip(), 'success')
+                if 'scenarios' in expected_suites:
+                    scenarios_call = calls[suites.index('scenarios')]
+                    self.assertEqual(scenarios_call[scenarios_call.index('--output') + 1], '.qa/daily/scenarios/run')
+                    self.assertIn('--scenario-groups', scenarios_call)
+                    self.assertIn('--restart-services', scenarios_call)
+                    self.assertEqual((root / '.qa/daily/scenarios/daily-workload.txt').read_text().strip(), 'contracts')
+                    self.assertEqual((root / '.qa/daily/scenarios/step-outcome.txt').read_text().strip(), 'success')
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_stub = bindir / 'uv'
+            uv_stub.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\ncase "$*" in *endurance*) exit 1 ;; esac\n'
+            )
+            uv_stub.chmod(0o700)
+            result = subprocess.run(
+                ['bash', '-e', '-c', command],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'WORKLOAD': 'both',
+                    'TEST_CALLS': str(root / 'calls.txt'),
+                    'LBCTL_BIN': '/usr/local/bin/lbctl',
+                    'SCENARIO_GROUPS': 'faults',
+                    'EXTRA_PLUGINS': 'misc/EssentialCommands',
+                    'RESTART_SERVICES': 'true',
+                },
+            )
+            self.assertEqual(result.returncode, 1)
+            calls = (root / 'calls.txt').read_text().splitlines()
+            self.assertEqual(len(calls), 2)
+            self.assertEqual((root / '.qa/daily/mixed/step-outcome.txt').read_text().strip(), 'failure')
+            self.assertEqual((root / '.qa/daily/scenarios/step-outcome.txt').read_text().strip(), 'success')
+
+    def test_daily_coverage_dashboard_publishes_p0_p1_p2_progress_and_rejects_missing_lane(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        command = self.commands()['Publish blackbox contract coverage dashboard']
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            python_link = bindir / 'python'
+            python_link.symlink_to(sys.executable)
+
+            mixed_suite = root / '.qa/daily/mixed/run/gate/suite'
+            (mixed_suite / 'steady').mkdir(parents=True)
+            (mixed_suite / 'profile.json').write_text(
+                json.dumps({'coverage_suite': 'endurance', 'phases': [{'name': 'steady'}], 'cases': [{'name': 'chat'}]})
+            )
+            (mixed_suite / 'steady/requests.jsonl').write_text(
+                json.dumps({'case': 'chat', 'status': 'passed', 'turn': 2, 'assertions': {'response': 'passed'}}) + '\n'
+            )
+            (root / '.qa/daily/mixed/run/core.log').write_text(
+                '[2026-11-28 00:00:00+00:00] INFO  [CORE.HTTP] access (logging.py:1) [1][t][ws=w][y] '
+                '127.0.0.1:1 GET /api/v1/plugins 1.1 200 1 1\n'
+            )
+
+            scenarios_suite = root / '.qa/daily/scenarios/run/gate/suite'
+            scenarios_suite.mkdir(parents=True)
+            (scenarios_suite / 'profile.json').write_text(
+                json.dumps({'coverage_suite': 'scenarios', 'smoke': {}, 'cases': [{'name': 'identity'}]})
+            )
+            (scenarios_suite / 'cases.json').write_text(
+                json.dumps([{'case': 'identity', 'status': 'passed', 'assertions': {'response': 'passed'}}])
+            )
+            (root / '.qa/daily/scenarios/run/core.log').write_text(
+                '[2026-11-28 00:00:00+00:00] INFO  [CORE.HTTP] access (logging.py:1) [1][t][ws=w][y] '
+                '127.0.0.1:1 GET /api/v1/plugins 1.1 200 1 1\n'
+            )
+
+            summary = root / 'summary.md'
+            env = {
+                **os.environ,
+                'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                'PYTHONPATH': str(repo_root),
+                'WORKLOAD': 'both',
+                'GITHUB_STEP_SUMMARY': str(summary),
+            }
+            result = subprocess.run(['bash', '-e', '-c', command], cwd=root, capture_output=True, text=True, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary_text = summary.read_text()
+            self.assertIn('## Blackbox progress by priority', summary_text)
+            self.assertIn('| P0 |', summary_text)
+            self.assertIn('| P1 |', summary_text)
+            self.assertIn('| P2 |', summary_text)
+            self.assertTrue((root / '.qa/daily/coverage/coverage.json').is_file())
+
+            (scenarios_suite / 'profile.json').unlink()
+            missing_result = subprocess.run(
+                ['bash', '-e', '-c', command],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(missing_result.returncode, 1)
+            self.assertIn('Missing suite coverage evidence for lane(s): scenarios', missing_result.stderr)
 
     def test_mixed_summary_requires_its_independent_execution_evidence(self):
         for mixed in (None, {'passed': False, 'outcome': 'INCOMPLETE'}, {'passed': True, 'outcome': 'PASS'}):
