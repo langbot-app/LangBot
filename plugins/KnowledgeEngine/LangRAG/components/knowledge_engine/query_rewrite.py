@@ -64,6 +64,20 @@ def _uses_vector(search_type) -> bool:
     return getattr(search_type, "value", search_type) != "full_text"
 
 
+async def _vector_search_with_fallback(plugin, search_type, **kwargs) -> list[dict]:
+    """Run vector_search, supporting ``auto`` (hybrid with vector fallback)."""
+    raw_mode = getattr(search_type, "value", search_type)
+    if raw_mode != "auto":
+        return await plugin.vector_search(search_type=search_type, **kwargs)
+    try:
+        return await plugin.vector_search(search_type="hybrid", **kwargs)
+    except Exception:
+        logger.info(
+            "LangRAG auto hybrid search unavailable in query_rewrite; falling back to vector search"
+        )
+        return await plugin.vector_search(search_type="vector", **kwargs)
+
+
 def _text_log_ref(text: str | None) -> str:
     """Return a privacy-preserving text reference for logs."""
     return f"hash={hash_text(text)}, length={len(text or '')}"
@@ -146,12 +160,13 @@ async def retrieve_with_rewrite(
         return await _timed_call(
             stage_durations,
             "rewrite_vector_search",
-            lambda: plugin.vector_search(
+            lambda: _vector_search_with_fallback(
+                plugin,
+                search_type,
                 collection_id=collection_id,
                 query_vector=query_vector,
                 top_k=fetch_k,
                 filters=filters,
-                search_type=search_type,
                 query_text=query,
                 vector_weight=vector_weight,
             ),
@@ -198,12 +213,13 @@ async def _retrieve_hyde(
     results = await _timed_call(
         stage_durations,
         "rewrite_vector_search",
-        lambda: plugin.vector_search(
+        lambda: _vector_search_with_fallback(
+            plugin,
+            search_type,
             collection_id=collection_id,
             query_vector=query_vector,
             top_k=fetch_k,
             filters=filters,
-            search_type=search_type,
             query_text=hypothetical_doc,
             vector_weight=vector_weight,
         ),
@@ -265,12 +281,13 @@ async def _retrieve_multi_query(
         results = await _timed_call(
             stage_durations,
             "rewrite_vector_search",
-            lambda search_query=search_query, vec=vec: plugin.vector_search(
+            lambda search_query=search_query, vec=vec: _vector_search_with_fallback(
+                plugin,
+                search_type,
                 collection_id=collection_id,
                 query_vector=vec,
                 top_k=fetch_k,
                 filters=filters,
-                search_type=search_type,
                 query_text=search_query,
                 vector_weight=vector_weight,
             ),
@@ -344,12 +361,13 @@ async def _retrieve_step_back(
         results = await _timed_call(
             stage_durations,
             "rewrite_vector_search",
-            lambda search_query=search_query, vec=vec: plugin.vector_search(
+            lambda search_query=search_query, vec=vec: _vector_search_with_fallback(
+                plugin,
+                search_type,
                 collection_id=collection_id,
                 query_vector=vec,
                 top_k=fetch_k,
                 filters=filters,
-                search_type=search_type,
                 query_text=search_query,
                 vector_weight=vector_weight,
             ),
