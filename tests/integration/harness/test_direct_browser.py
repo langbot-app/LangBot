@@ -6,6 +6,7 @@ import os
 import secrets
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.controller.groups.harness import HarnessRouterGroup
 from langbot.pkg.api.http.controller.main import HTTPController
+from langbot.pkg.entity.persistence.agent import Agent
 from langbot.pkg.entity.persistence.harness_instance_key import HarnessInstanceKey, HarnessKeyAck
 from langbot.pkg.entity.persistence.harness_oauth import HarnessDevice, HarnessOAuthGrant
 from langbot.pkg.entity.persistence.harness_registration import HarnessBinding, HarnessRegistrationLink
@@ -25,13 +27,15 @@ from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecuti
 from langbot.pkg.harness import wiring
 from langbot.pkg.harness.binding import HarnessBindings
 from langbot.pkg.harness.space import HarnessSpace
+from langbot.pkg.platform.adapters.harness.adapter import HarnessAdapter
 from langbot.pkg.utils import constants
+from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
 
 from test_http_rpc import application, https_config
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize('scenario', ['bind', 'revoked', 'password-with-space', 'space-fixture', 'no-auth'])
+@pytest.mark.parametrize('scenario', ['bind', 'first-chat', 'revoked', 'password-with-space', 'space-fixture', 'no-auth'])
 async def test_direct_browser(tmp_path, monkeypatch, scenario):
     required = ['HARNESS_WEB_DIST', 'HARNESS_BROWSER_NSSDB', 'HARNESS_CERTUTIL']
     if not all(os.getenv(name) for name in required):
@@ -87,8 +91,28 @@ async def test_direct_browser(tmp_path, monkeypatch, scenario):
 
         monkeypatch.setattr(HarnessSpace, '_exchange', exchange)
     workspace = await ap.workspace_service.get_singleton_workspace()
+    dispatches = []
+    if scenario == 'first-chat':
+        async with engine.begin() as conn:
+            await conn.run_sync(Agent.__table__.create)
+            await conn.execute(
+                sa.insert(Agent).values(uuid='first-chat-agent', name='Fixture Agent', workspace_uuid=workspace.uuid)
+            )
+        adapter = HarnessAdapter.model_construct(config={}, logger=ap.logger, listeners={})
+
+        async def dispatch(event, processor):
+            dispatches.append((processor, str(event.message_chain)))
+            await adapter.reply_message(event, MessageChain([Plain(text='pong from the Harness chat fixture')]))
+
+        async def ensure_bot(ctx, processor):
+            assert (ctx.workspace_uuid, ctx.account_uuid, processor) == (workspace.uuid, account.uuid, 'first-chat-agent')
+            return SimpleNamespace(enable=True, adapter=adapter, dispatch_harness_message=dispatch)
+
+        ap.bot_service = SimpleNamespace(ensure_harness_processor_bot=ensure_bot)
     await wiring.install(ap)
     controller = HTTPController(ap)
+    if scenario == 'first-chat':
+        controller.register_harness_route()
     await HarnessRouterGroup(ap, controller.quart_app).initialize()
     app = controller.quart_app
     probe = secrets.token_urlsafe(32)
@@ -129,6 +153,8 @@ async def test_direct_browser(tmp_path, monkeypatch, scenario):
             stdout, stderr = await process.communicate()
         assert process.returncode == 0, stderr.decode()
         print(stdout.decode(), end='')
+        if scenario == 'first-chat':
+            assert dispatches == [('first-chat-agent', 'ping from Harness Web')]
         async with engine.connect() as conn:
             for model in [HarnessBinding, HarnessOAuthGrant]:
                 assert await conn.scalar(sa.select(sa.func.count()).select_from(model)) == int(

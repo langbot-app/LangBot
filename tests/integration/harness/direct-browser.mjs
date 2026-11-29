@@ -77,6 +77,24 @@ async function run() {
     await page.getByRole('button', { name: 'Refresh session' }).click();
     await page.getByText('Encrypted session refreshed and ready.', { exact: true }).waitFor();
     await screenshot(`${scenario}-bound`);
+    if (scenario === 'first-chat') {
+      const sockets = [];
+      page.on('websocket', socket => sockets.push(new URL(socket.url())));
+      await page.getByRole('button', { name: 'Workspace & processor' }).click();
+      const processor = page.getByLabel('Processor', { exact: true });
+      await processor.getByRole('option', { name: 'Fixture Agent', exact: true }).waitFor({ state: 'attached' });
+      assert.deepEqual(await processor.locator('option').evaluateAll(options => options.map(option => option.value)), ['', 'first-chat-agent']);
+      await processor.selectOption('first-chat-agent');
+      await page.getByLabel('Message', { exact: true }).fill('ping from Harness Web');
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      const transcript = page.getByRole('list', { name: 'Chat transcript' });
+      const reply = transcript.getByText('pong from the Harness chat fixture', { exact: true });
+      await reply.waitFor({ timeout: 8000 });
+      assert.equal(await transcript.getByRole('listitem').count(), 2);
+      assert.ok(sockets.some(url => url.protocol === 'wss:' && url.host === new URL(origin).host && url.pathname === '/api/v1/harness/ws'));
+      console.log(`direct-browser first-chat: ${await reply.textContent()}`);
+      await screenshot('first-chat-reply');
+    }
   }
   console.log(`direct-browser ${scenario}: verified HTTPS, listed authorized workspace, encrypted selection ${scenario === 'revoked' ? 'denied' : 'succeeded'}`);
 }
