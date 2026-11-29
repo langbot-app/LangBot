@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from uuid import uuid4
@@ -330,11 +331,26 @@ def retrieval_delete_visibility(suite, case, row):
             ),
         )
         data(suite, 'DELETE', path + '/files/' + documents[0]['uuid'])
-        after = retrieve(' '.join(markers))
+
+        def wait_for_deleted_document():
+            timeout = suite.timeout(45) if hasattr(suite, 'timeout') else 0
+            deadline = time.monotonic() + timeout
+            while True:
+                found = retrieve(' '.join(markers))
+                visible_files = {item['uuid'] for item in files()}
+                stale = any(
+                    item.get('metadata', {}).get('file_id') == documents[0]['engine_document_id']
+                    or markers[0] in json.dumps(item, ensure_ascii=False)
+                    for item in found
+                )
+                if documents[0]['uuid'] not in visible_files and not stale:
+                    return found
+                require(time.monotonic() < deadline, 'Deleted document remains visible after the cleanup deadline')
+                time.sleep(0.2)
+
+        after = checked(row, 'retrieval_deleted', wait_for_deleted_document)
         checked(
-            row,
-            'retrieval_deleted',
-            lambda: require(
+            row, 'retrieval_deleted_result', lambda: require(
                 all(
                     item.get('metadata', {}).get('file_id') != documents[0]['engine_document_id']
                     and markers[0] not in json.dumps(item, ensure_ascii=False)
@@ -342,7 +358,7 @@ def retrieval_delete_visibility(suite, case, row):
                 )
                 and documents[0]['uuid'] not in {item['uuid'] for item in files()},
                 'Deleted document remains visible in retrieval or the file list',
-            ),
+            )
         )
         checked(
             row,

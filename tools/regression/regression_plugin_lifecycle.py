@@ -273,9 +273,10 @@ def run_case(suite, case, row):
             installed('0.0.1', 'after_invalid_archive')
         elif case['scenario'] == 'plugin_failed_activation':
             upload(suite, row, package(name, '0.0.2', broken=True), 'broken_v2', expected='failed')
-            failed_generation_safe(suite, row, path, lambda: installed('0.0.1', 'automatic_restore_v1'))
-            upload(suite, row, first, 'restore_v1')
-            installed('0.0.1', 'restored_v1')
+            # A failed upgrade must leave the previously usable generation in
+            # place. Calling it before any reinstall catches half-applied
+            # upgrades that only look recoverable after manual repair.
+            installed('0.0.1', 'after_failed_upgrade')
             upload(suite, row, package(name, '0.0.3'), 'recovered_v3')
             installed('0.0.3', 'v3')
         else:

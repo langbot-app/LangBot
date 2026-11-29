@@ -378,6 +378,51 @@ class Routes:
             with self.assertRaises(ValueError):
                 load_catalog(path)
 
+    def test_p1_blackbox_gaps_bind_real_end_to_end_assertions(self):
+        contracts = {item['id']: item for item in load_catalog()['contracts']}
+        self.assertEqual(
+            contracts['delivery.callback_retry']['bindings'],
+            [
+                {
+                    'profile': 'scenarios',
+                    'case': 'callback_retry_identity',
+                    'checks': ['callback_retry', 'callback_followup', 'callback_cleanup'],
+                }
+            ],
+        )
+        self.assertEqual(
+            contracts['retrieval.update_delete']['bindings'],
+            [
+                {
+                    'profile': 'scenarios',
+                    'case': 'retrieval_delete_visibility',
+                    'checks': [
+                        'retrieval_initial',
+                        'retrieval_deleted',
+                        'retrieval_deleted_result',
+                        'retrieval_control',
+                        'document_cleanup',
+                    ],
+                }
+            ],
+        )
+        self.assertEqual(
+            contracts['plugins.upgrade_recovery']['bindings'],
+            [
+                {
+                    'profile': 'plugin-lifecycle',
+                    'case': 'plugin_failed_activation',
+                    'checks': [
+                        'broken_v2_task',
+                        'after_failed_upgrade_identity',
+                        'after_failed_upgrade_state',
+                        'v3_state',
+                        'plugin_cleanup',
+                    ],
+                }
+            ],
+        )
+
     def test_catalog_validation_rejects_hollow_checks_and_covers_high_risk_p0_areas(self):
         c = load_catalog()
         for invalid_checks in ([], [''], ['  '], ['response', 'response']):

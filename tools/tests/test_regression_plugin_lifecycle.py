@@ -80,6 +80,10 @@ class PluginLifecycleTests(unittest.TestCase):
         profile, _ = suite_profile('plugin-lifecycle', 'run')
         validate(profile)
         self.assertEqual(len(profile['cases']), 3)
+        self.assertEqual(
+            {case['name'] for case in profile['cases']},
+            {'plugin_upgrade', 'plugin_rejected_package', 'plugin_failed_activation'},
+        )
         self.assertEqual(profile['resources'], [])
         self.assertNotIn('plugin-lifecycle', DEFAULT_GROUPS)
         for name in ('smoke', 'daily'):
