@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import event_waiting
 from ..cloud.plan_policy import require_workspace_platform
 
 from ..i18n import language_scope, t
@@ -125,6 +126,7 @@ class RuntimeBot:
         self.logger = logger
         self._shutdown_lock = asyncio.Lock()
         self._shutdown_complete = False
+        self._waiting_events: set[asyncio.Task] = set()
         self._platform_command_sync_lock = asyncio.Lock()
 
     async def assert_execution_active(self) -> None:
@@ -2393,6 +2395,31 @@ class RuntimeBot:
             },
         }
 
+    async def _reply_to_workflow_event(self, runtime, chain, quote):
+        """Answer an event the way Agents do: some platforms need the event's own credential."""
+        from ..agent.runner.platform_tools import execute_platform_tool
+
+        session = runtime.platform_session
+        context = session['authorization']['platform_context']
+        target = context['delivery']['reply_target']
+        text = ''.join(part.text for part in chain if isinstance(part, platform_message.Plain))
+        if quote and target.get('message_id'):
+            chain = platform_message.MessageChain(
+                [
+                    platform_message.Quote(
+                        id=target['message_id'],
+                        group_id=target.get('group_id'),
+                        sender_id=(context.get('actor') or {}).get('actor_id'),
+                        target_id=target.get('target_id'),
+                        origin=platform_message.MessageChain([]),
+                    ),
+                    *chain,
+                ]
+            )
+        await execute_platform_tool(
+            self.ap, self.execution_context, session, 'event_reply', {'text': text or '[message]'}, message_chain=chain
+        )
+
     async def _record_workflow_conversation(self, event, workflow, message, kind, chat, runtime):
         """Put what was said into the message records, like a Chat does."""
         from ..persistence.session_summary_contract import build_monitoring_session_id
@@ -2454,6 +2481,7 @@ class RuntimeBot:
             child.depth = runtime.depth + 1
             for name in ('platform_session', 'envelope', 'call', 'dispatch'):
                 setattr(child, name, getattr(runtime, name))
+            child.pause, child.idle = runtime.pause, runtime.idle
             child.delivery = runtime.delivery if deliver else None
             child.call = lambda *args: self._call_from_workflow(child, event, adapter, binding, *args, dispatch)
             message = runtime.message.model_copy(update={'message_content': text})
@@ -2583,7 +2611,7 @@ class RuntimeBot:
                 if not is_message:
                     if not reply_type or not reply_id:
                         raise ValueError('This event has no reply destination')
-                    await adapter.send_message(reply_type, reply_id, chain)
+                    await self._reply_to_workflow_event(runtime, chain, quote)
                     return
                 if query is None:
                     await adapter.reply_message(event.to_legacy_event(), chain, quote_origin=quote)
@@ -2609,6 +2637,9 @@ class RuntimeBot:
                 bot_uuid=self.bot_entity.uuid,
                 context=self._workflow_platform_context(event, adapter),
             )
+            target = runtime.platform_session['authorization']['platform_context']['delivery']['reply_target']
+            if not target.get('target_id'):
+                target.update(target_type=reply_type, target_id=reply_id)
 
             async def dispatch(handoff):
                 if not is_message:
@@ -2682,10 +2713,23 @@ class RuntimeBot:
             runtime.message = message_context
             try:
                 with trace_mod.scope(route_ref=self._route_ref(binding)):
-                    indicator = (
-                        contextlib.nullcontext() if listening else processing_indicator(adapter, reply_type, reply_id)
-                    )
+                    indicator = contextlib.AsyncExitStack()
+
+                    async def show_processing():
+                        if not listening:
+                            await indicator.enter_async_context(processing_indicator(adapter, reply_type, reply_id))
+
+                    @contextlib.asynccontextmanager
+                    async def idle():
+                        # The bot is not busy while it waits for someone, and takes other events.
+                        await indicator.aclose()
+                        event_waiting.release()
+                        yield
+                        await show_processing()
+
+                    runtime.idle = idle
                     async with indicator:
+                        await show_processing()
                         await self.ap.workflow_service.execute_workflow(
                             self.execution_context,
                             target_uuid,
@@ -2935,6 +2979,14 @@ class RuntimeBot:
 
             return wrapped
 
+        def event_listener(listener):
+            scoped = tenant_scoped_listener(listener)
+
+            async def handle(*args, **kwargs):
+                return await event_waiting.handle(lambda: scoped(*args, **kwargs), self._waiting_events)
+
+            return handle
+
         def websocket_pipeline_uuid(event, adapter):
             if adapter.__class__.__name__ != 'WebSocketAdapter':
                 return None
@@ -2975,11 +3027,11 @@ class RuntimeBot:
         if 'message.received' not in supported_events:
             self.adapter.register_listener(
                 platform_events.FriendMessage,
-                tenant_scoped_listener(on_friend_message),
+                event_listener(on_friend_message),
             )
             self.adapter.register_listener(
                 platform_events.GroupMessage,
-                tenant_scoped_listener(on_group_message),
+                event_listener(on_group_message),
             )
 
         # Register feedback listener (only effective on adapters that support it)
@@ -3030,7 +3082,7 @@ class RuntimeBot:
 
         self.adapter.register_listener(
             platform_events.EBAEvent,
-            tenant_scoped_listener(on_eba_event),
+            event_listener(on_eba_event),
         )
         if isinstance(self.adapter, PlatformCommandRegistrar):
 
@@ -3106,6 +3158,8 @@ class RuntimeBot:
 
             wrapper = self.task_wrapper
             self.task_wrapper = None
+            for task in tuple(self._waiting_events):
+                task.cancel()
             try:
                 await asyncio.wait_for(self.adapter.kill(), timeout=15)
             finally:

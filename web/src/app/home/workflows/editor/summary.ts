@@ -217,6 +217,8 @@ export function stepSummary(
     }
     case 'tool':
       return String(config.tool || '') || t('workflows.tool.choose');
+    case 'ask':
+      return plainTemplate(config.text, label) || t('workflows.summary.empty');
     case 'operation': {
       const operation = resources.operations.find(
         (item) => item.id === config.operation,

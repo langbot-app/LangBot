@@ -43,6 +43,10 @@ export function useOutputLabel() {
         return `${t(`workflows.remember.scope.${scope}`)} · ${name.join('.')}`;
       }
       if (key.startsWith('args.')) return key.slice(5);
+      if (key.startsWith('result.')) {
+        const fieldKey = `workflows.resultFields.${key.slice(7).replace(/\./g, '_')}`;
+        return i18n.exists(fieldKey) ? t(fieldKey) : key.slice(7);
+      }
       return label(key);
     },
     [t, i18n],

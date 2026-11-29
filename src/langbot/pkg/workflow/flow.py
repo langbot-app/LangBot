@@ -79,7 +79,7 @@ async def execute_flow(
         'settings': {item['key']: settings_value(item) for item in graph.get('settings') or []},
     }
     try:
-        async with asyncio.timeout(RUN_SECONDS):
+        async with asyncio.timeout(RUN_SECONDS) as budget:
             while current is not None:
                 node = nodes[current]
                 kind = node['type']
@@ -124,6 +124,9 @@ async def execute_flow(
                             as_json=kind == 'http',
                         )
                     step['inputs'] = inputs
+                    if kind == 'ask':
+                        # Waiting for a person does not use up the time of the run.
+                        budget.reschedule(None)
                     attempts = 1 + (min(3, int(config.get('retry') or 0)) if kind in RETRYABLE else 0)
                     for attempt in range(attempts):
                         try:
@@ -155,6 +158,8 @@ async def execute_flow(
                     outputs = {**failed_outputs(kind, inputs), 'error': step['error']}
                     branch = 'else' if CATALOG[kind]['branches'] != 'none' else None
                 finally:
+                    if kind == 'ask' and not budget.expired():
+                        budget.reschedule(asyncio.get_running_loop().time() + RUN_SECONDS)
                     step['finished_at'] = datetime.now()
                 step.update(outputs=outputs, branch=branch)
                 if kind in ('condition', 'http'):

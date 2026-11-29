@@ -8,7 +8,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
-import type { Slot } from '../lib/flow';
+import { upstreamStarts, type Slot } from '../lib/flow';
 import { useCanvas } from './CanvasContext';
 import { useEditor } from './EditorContext';
 import StepPicker from './StepPicker';
@@ -24,7 +24,7 @@ export default function AddStepButton({
   className?: string;
 }) {
   const { t } = useTranslation();
-  const { resources, readOnly } = useEditor();
+  const { graph, resources, readOnly } = useEditor();
   const { addAt } = useCanvas();
   const [open, setOpen] = useState(false);
   if (readOnly) return null;
@@ -56,9 +56,10 @@ export default function AddStepButton({
         <StepPicker
           available={resources.availableTypes}
           allowTerminal={!occupied}
-          onPick={(type) => {
+          starts={upstreamStarts(graph, slot.from)}
+          onPick={(type, preset) => {
             setOpen(false);
-            addAt(slot, type);
+            addAt(slot, type, preset);
           }}
         />
       </PopoverContent>

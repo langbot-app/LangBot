@@ -4730,6 +4730,7 @@ const zhHans = {
       call: '调用处理器',
       tool: '使用工具',
       operation: 'LangBot 操作',
+      ask: '询问用户',
     },
     stepDesc: {
       start: '这条流程什么时候运行',
@@ -4755,6 +4756,7 @@ const zhHans = {
       call: '用已有的 Agent、聊天或工作流，然后继续',
       tool: '插件或 MCP 提供的工具',
       operation: '查看或修改机器人、聊天、知识库、存储等',
+      ask: '发按钮或表单，等用户回答再继续',
     },
     picker: {
       search: '搜索步骤',
@@ -4827,6 +4829,8 @@ const zhHans = {
       message_id: '消息 ID',
       error: '失败原因',
       count: '数量',
+      answer: '回答',
+      answered: '是否回答',
     },
     issues: {
       start_missing: '缺少开始步骤',
@@ -4850,6 +4854,7 @@ const zhHans = {
       setting_invalid: '有一项工作流设置的名字不可用',
       setting_duplicate: '有两项工作流设置同名',
       operation_not_found: '这个操作不可用',
+      event_action_mismatch: '这条流程的事件没有这个操作',
     },
     form: {
       model: '模型',
@@ -5002,6 +5007,7 @@ const zhHans = {
       imageHint: '图片地址或前面步骤的图片',
       voice: '附带语音',
       voiceHint: '通常是「文字转语音」的结果',
+      quote: '引用原消息',
     },
     send: {
       bot: '用哪个机器人发',
@@ -5617,6 +5623,46 @@ const zhHans = {
         workspace: '整个工作空间和插件',
         workflow: '只有这个工作流',
       },
+    },
+    eventActions: {
+      title: '这个事件可用的操作',
+      hint: '直接作用于这次事件，不用填 ID',
+      before: '新步骤会接在起点后面',
+    },
+    resultFields: {
+      id: 'ID',
+      nickname: '昵称',
+      name: '群名称',
+      member_count: '人数',
+      user_id: '用户 ID',
+      user_nickname: '昵称',
+      display_name: '群昵称',
+      role: '身份',
+    },
+    ask: {
+      text: '问题',
+      mode: '怎么回答',
+      modes: {
+        choice: '点按钮',
+        form: '填表单',
+      },
+      options: '按钮',
+      optionsHint: '每个按钮对应一条分支',
+      optionPlaceholder: '按钮文字',
+      add: '添加按钮',
+      fields: '要填的内容',
+      fieldsHint: '平台不支持表单时，会逐项询问',
+      submitted: '已提交',
+      responders: '谁可以回答',
+      who: {
+        actor: '触发的人',
+        any: '会话里的任何人',
+      },
+      timeout: '最多等待',
+      timeoutHint: '没等到回答就走「其他」分支',
+      minutes: '{{count}} 分钟',
+      hours: '{{count}} 小时',
+      note: '平台没有按钮时会发文字，让用户回复。重启 LangBot 会中断等待。试运行默认选第一个按钮。',
     },
   },
   workspaceOperations: {

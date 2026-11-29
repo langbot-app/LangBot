@@ -5092,6 +5092,7 @@ const esES = {
       call: 'Llamar a un procesador',
       tool: 'Usar una herramienta',
       operation: 'Usar LangBot',
+      ask: 'Preguntar',
     },
     stepDesc: {
       start: 'Cuándo se ejecuta este flujo',
@@ -5118,6 +5119,7 @@ const esES = {
       tool: 'Una herramienta de un plugin o MCP',
       operation:
         'Consulta o cambia bots, chats, bases de conocimiento, almacenamiento…',
+      ask: 'Botones o formulario; continúa con la respuesta',
     },
     picker: {
       search: 'Buscar pasos',
@@ -5191,6 +5193,8 @@ const esES = {
       message_id: 'ID del mensaje',
       error: 'Qué falló',
       count: 'Cantidad',
+      answer: 'Respuesta',
+      answered: 'Hubo respuesta',
     },
     issues: {
       start_missing: 'Falta el inicio',
@@ -5215,6 +5219,7 @@ const esES = {
       setting_invalid: 'Un ajuste no tiene un nombre válido',
       setting_duplicate: 'Dos ajustes tienen el mismo nombre',
       operation_not_found: 'La operación no está disponible',
+      event_action_mismatch: 'El evento de este flujo no ofrece esta acción',
     },
     form: {
       model: 'Modelo',
@@ -5369,6 +5374,7 @@ const esES = {
       imageHint: 'URL de imagen o una imagen anterior',
       voice: 'Adjuntar voz',
       voiceHint: 'Normalmente el resultado de Texto a voz',
+      quote: 'Citar el mensaje original',
     },
     send: {
       bot: 'Enviar con',
@@ -5987,6 +5993,46 @@ const esES = {
         workspace: 'Todo el espacio y sus plugins',
         workflow: 'Solo este flujo',
       },
+    },
+    eventActions: {
+      title: 'Lo que ofrece este evento',
+      hint: 'Actúan sobre este evento, sin indicar ID',
+      before: 'Los pasos nuevos van justo tras el inicio',
+    },
+    resultFields: {
+      id: 'ID',
+      nickname: 'Apodo',
+      name: 'Nombre del grupo',
+      member_count: 'Miembros',
+      user_id: 'ID de usuario',
+      user_nickname: 'Apodo',
+      display_name: 'Nombre en el grupo',
+      role: 'Rol',
+    },
+    ask: {
+      text: 'Pregunta',
+      mode: 'Cómo responder',
+      modes: {
+        choice: 'Elegir un botón',
+        form: 'Rellenar un formulario',
+      },
+      options: 'Botones',
+      optionsHint: 'Cada botón es una rama',
+      optionPlaceholder: 'Texto del botón',
+      add: 'Añadir botón',
+      fields: 'Qué rellenar',
+      fieldsHint: 'Sin formularios, se pregunta uno por uno',
+      submitted: 'Enviado',
+      responders: 'Quién responde',
+      who: {
+        actor: 'Quien lo activó',
+        any: 'Cualquiera del chat',
+      },
+      timeout: 'Esperar',
+      timeoutHint: 'Sin respuesta sigue por «Otro»',
+      minutes: '{{count}} min',
+      hours: '{{count}} h',
+      note: 'Sin botones se pregunta con texto. Reiniciar LangBot termina la espera. Las pruebas eligen el primer botón.',
     },
   },
   sensitiveTools: {

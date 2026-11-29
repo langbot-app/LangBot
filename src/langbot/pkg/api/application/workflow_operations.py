@@ -296,6 +296,34 @@ async def call_platform_api(ap, context, data):
     return capabilities.plain(result)
 
 
+@shared(
+    'request_interaction',
+    input_type=_input(
+        'ExecutionWorkflowInteractionInput',
+        text=(Text, ...),
+        actions=(list[Object], []),
+        fields=(list[Object], []),
+        timeout=(Annotated[float, Field(gt=0, le=86400, strict=False)], 600),
+        responders=(Literal['actor', 'any'], 'actor'),
+        step_id=(str, ''),
+    ),
+    output_type=_output('ExecutionWorkflowInteractionOutput', answered=(bool, ...)),
+)
+async def request_interaction(ap, context, data):
+    from ...workflow import interaction
+
+    return await interaction.ask(
+        ap,
+        context.runtime,
+        text=data.text,
+        actions=data.actions,
+        fields=data.fields,
+        seconds=data.timeout,
+        responders=data.responders,
+        step_id=data.step_id or 'ask',
+    )
+
+
 # Tools, code and the outside
 
 

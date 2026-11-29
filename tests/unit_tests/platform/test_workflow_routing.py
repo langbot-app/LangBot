@@ -117,6 +117,47 @@ async def test_workflow_rejects_non_message_event():
     bot.ap.workflow_service.execute_workflow.assert_not_awaited()
 
 
+def use_running_bot(bot, *apis):
+    bot.adapter.get_supported_apis = lambda: list(apis)
+    bot.ap.platform_mgr = SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=bot))
+    bot.ap.telemetry = None
+    bot.ap.monitoring_service = None
+
+
+async def test_workflow_replies_with_the_credential_of_the_event():
+    # e.g. a WeCom welcome message, which an ordinary send cannot deliver.
+    bot, binding = workflow_bot({'triggers': [{'type': 'event', 'events': ['wecombot.enter_chat']}]})
+    event = events.PlatformSpecificEvent(
+        action='enter_chat', data={'target_type': 'person', 'target_id': 'u1', 'req_id': 'r1'}
+    )
+    event.type = 'wecombot.enter_chat'
+    use_running_bot(bot, 'send_message')
+    bot.adapter.reply_to_event = AsyncMock()
+
+    async def execute(context, target, *, runtime, **kwargs):
+        await runtime.reply(message.MessageChain([message.Plain(text='welcome')]))
+
+    bot.ap.workflow_service.execute_workflow.side_effect = execute
+    await bot._dispatch_eba_event_to_processor(event, bot.adapter, binding)
+    call = bot.adapter.reply_to_event.await_args.kwargs
+    assert call['context']['event_type'] == 'wecombot.enter_chat'
+    assert (call['target_type'], call['target_id'], str(call['message'])) == ('person', 'u1', 'welcome')
+    bot.adapter.send_message.assert_not_awaited()
+
+
+async def test_workflow_answers_the_person_of_a_friend_event():
+    bot, binding = workflow_bot({'triggers': [{'type': 'event', 'events': ['friend.added']}]})
+    event = events.FriendAddedEvent(user={'id': 'u7'})
+    use_running_bot(bot, 'send_message')
+
+    async def execute(context, target, *, runtime, **kwargs):
+        await runtime.reply(message.MessageChain([message.Plain(text='hi')]))
+
+    bot.ap.workflow_service.execute_workflow.side_effect = execute
+    await bot._dispatch_eba_event_to_processor(event, bot.adapter, binding)
+    assert bot.adapter.send_message.await_args.kwargs['target_id'] == 'u7'
+
+
 async def test_workflow_member_joined_sends_to_event_group():
     bot, binding = workflow_bot({'triggers': [{'type': 'event', 'events': ['group.member_joined']}]})
     event = events.MemberJoinedEvent(group={'id': 'group-1'}, member={'id': 'u'})
@@ -126,9 +167,11 @@ async def test_workflow_member_joined_sends_to_event_group():
         assert message_context.group_id == 'group-1'
         await runtime.reply(message.MessageChain([message.Plain(text='welcome')]))
 
+    use_running_bot(bot, 'send_message')
     bot.ap.workflow_service.execute_workflow.side_effect = execute
     await bot._dispatch_eba_event_to_processor(event, bot.adapter, binding)
-    assert bot.adapter.send_message.await_args.args[:2] == ('group', 'group-1')
+    sent = bot.adapter.send_message.await_args.kwargs
+    assert (sent['target_type'], sent['target_id']) == ('group', 'group-1')
 
 
 @pytest.mark.asyncio

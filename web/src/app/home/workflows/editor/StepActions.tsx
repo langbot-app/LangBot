@@ -22,6 +22,7 @@ import {
   isolateStep,
   removeSteps,
   startsOf,
+  upstreamStarts,
 } from '../lib/flow';
 import { NODE_WIDTH } from '../lib/layout';
 import { useCanvas, useRouteMap } from './CanvasContext';
@@ -139,9 +140,10 @@ export default function StepActions({ step }: { step: WorkflowStep }) {
               <StepPicker
                 available={resources.availableTypes}
                 allowTerminal={!childAt(graph, { from: step.id })}
-                onPick={(type) => {
+                starts={upstreamStarts(graph, step.id)}
+                onPick={(type, preset) => {
                   setPicking(false);
-                  addAt({ from: step.id }, type);
+                  addAt({ from: step.id }, type, preset);
                 }}
               />
             </PopoverContent>

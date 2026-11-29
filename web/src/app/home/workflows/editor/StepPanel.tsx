@@ -39,6 +39,8 @@ import {
 } from './forms-more';
 import { PlatformForm } from './PlatformForm';
 import { AgentForm, CallForm, ToolForm } from './forms-agent';
+import AskForm from './AskForm';
+import EventActions from './EventActions';
 import OperationForm from './OperationForm';
 import { SetForm, TransformForm } from './forms-values';
 import { startIcon, useFieldLabel, useStepTitle } from './summary';
@@ -52,6 +54,7 @@ const FORMS: Partial<Record<string, (props: FormProps) => React.ReactNode>> = {
   call: CallForm,
   tool: ToolForm,
   operation: OperationForm,
+  ask: AskForm,
   llm: LlmForm,
   classify: ClassifyForm,
   extract: ExtractForm,
@@ -179,7 +182,10 @@ export default function StepPanel({ id }: { id: string }) {
         className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-4"
       >
         {isStart ? (
-          <TriggerForm step={step} config={step.config} set={set} />
+          <>
+            <TriggerForm step={step} config={step.config} set={set} />
+            {!readOnly && <EventActions step={step} />}
+          </>
         ) : Form ? (
           <>
             <Form step={step} config={step.config} set={set} />

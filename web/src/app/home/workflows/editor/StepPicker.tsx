@@ -5,24 +5,31 @@ import { Search } from 'lucide-react';
 import { ClearableInput } from '@/components/ui/clearable-input';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
-import type { WorkflowStepType } from '@/app/infra/entities/api';
+import type { WorkflowStep, WorkflowStepType } from '@/app/infra/entities/api';
 import {
   EDITABLE_TYPES,
   PICKER_ORDER,
   STEP_META,
   type StepCategory,
 } from '../lib/catalog';
+import { actionLabel, useEventActions } from './useEventActions';
 
 const CATEGORIES: StepCategory[] = ['ai', 'logic', 'action'];
 
 export default function StepPicker({
   available,
   allowTerminal,
+  starts,
   onPick,
 }: {
   available: Set<string> | null;
   allowTerminal: boolean;
-  onPick: (type: WorkflowStepType) => void;
+  /** Starts leading here; what their events offer comes first. */
+  starts: WorkflowStep[];
+  onPick: (
+    type: WorkflowStepType,
+    preset?: { name: string; config: Record<string, unknown> },
+  ) => void;
 }) {
   const { t } = useTranslation();
   const mobile = useIsMobile();
@@ -36,6 +43,15 @@ export default function StepPicker({
       (!needle ||
         t(`workflows.steps.${type}`).toLowerCase().includes(needle) ||
         t(`workflows.stepDesc.${type}`).toLowerCase().includes(needle)),
+  );
+  const actions = useEventActions()(starts).filter(
+    (action) =>
+      // Replying and asking are steps below already.
+      action.type === 'platform' &&
+      (!available || available.has('platform')) &&
+      (!needle ||
+        actionLabel(action, t).toLowerCase().includes(needle) ||
+        action.tool.name.includes(needle)),
   );
   return (
     <div
@@ -53,6 +69,43 @@ export default function StepPicker({
           inputClassName="pl-8"
         />
       </div>
+      {actions.length > 0 && (
+        <div data-testid="picker-event">
+          <p className="px-2 pt-2 pb-1 text-xs text-muted-foreground">
+            {t('workflows.eventActions.title')}
+          </p>
+          <div className="flex flex-wrap gap-1.5 px-2 pb-1">
+            {actions.map((action) => {
+              const Icon = STEP_META.platform.icon;
+              const label = actionLabel(action, t);
+              return (
+                <Button
+                  key={action.tool.name}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid={`pick-${action.tool.name}`}
+                  title={
+                    action.unsupported
+                      ? t('workflows.platform.unsupported')
+                      : undefined
+                  }
+                  className={cn(
+                    'h-8 gap-1.5 px-2.5 text-xs font-normal',
+                    action.unsupported && 'text-muted-foreground opacity-60',
+                  )}
+                  onClick={() =>
+                    onPick(action.type, { name: label, config: action.config })
+                  }
+                >
+                  <Icon className="size-3.5" />
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {CATEGORIES.map((category) => {
         const items = types.filter(
           (type) => STEP_META[type].category === category,
@@ -99,7 +152,7 @@ export default function StepPicker({
           </div>
         );
       })}
-      {!types.length && (
+      {!types.length && !actions.length && (
         <p className="p-3 text-center text-muted-foreground">
           {t('workflows.picker.empty')}
         </p>

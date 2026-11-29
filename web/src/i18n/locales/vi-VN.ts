@@ -4987,6 +4987,7 @@ const viVN = {
       call: 'Gọi bộ xử lý',
       tool: 'Dùng công cụ',
       operation: 'Thao tác LangBot',
+      ask: 'Hỏi người dùng',
     },
     stepDesc: {
       start: 'Khi nào luồng này chạy',
@@ -5012,6 +5013,7 @@ const viVN = {
       call: 'Dùng Agent, Chat hoặc quy trình có sẵn rồi tiếp tục',
       tool: 'Công cụ từ plugin hoặc MCP',
       operation: 'Xem hoặc sửa bot, chat, kho tri thức, lưu trữ…',
+      ask: 'Nút hoặc biểu mẫu, chờ trả lời rồi tiếp tục',
     },
     picker: {
       search: 'Tìm bước',
@@ -5084,6 +5086,8 @@ const viVN = {
       message_id: 'ID tin nhắn',
       error: 'Lý do thất bại',
       count: 'Số lượng',
+      answer: 'Câu trả lời',
+      answered: 'Đã trả lời',
     },
     issues: {
       start_missing: 'Thiếu bước bắt đầu',
@@ -5107,6 +5111,7 @@ const viVN = {
       setting_invalid: 'Một thiết lập có tên không hợp lệ',
       setting_duplicate: 'Hai thiết lập trùng tên',
       operation_not_found: 'Thao tác này không khả dụng',
+      event_action_mismatch: 'Sự kiện của luồng này không có thao tác này',
     },
     form: {
       model: 'Mô hình',
@@ -5260,6 +5265,7 @@ const viVN = {
       imageHint: 'URL ảnh hoặc ảnh từ bước trước',
       voice: 'Đính kèm giọng nói',
       voiceHint: 'Thường là kết quả bước chuyển văn bản thành giọng',
+      quote: 'Trích dẫn tin gốc',
     },
     send: {
       bot: 'Gửi bằng',
@@ -5875,6 +5881,46 @@ const viVN = {
         workspace: 'Cả không gian và plugin',
         workflow: 'Chỉ quy trình này',
       },
+    },
+    eventActions: {
+      title: 'Thao tác của sự kiện này',
+      hint: 'Tác động lên chính sự kiện này, không cần ID',
+      before: 'Bước mới nằm ngay sau điểm bắt đầu',
+    },
+    resultFields: {
+      id: 'ID',
+      nickname: 'Biệt danh',
+      name: 'Tên nhóm',
+      member_count: 'Số thành viên',
+      user_id: 'ID người dùng',
+      user_nickname: 'Biệt danh',
+      display_name: 'Tên trong nhóm',
+      role: 'Vai trò',
+    },
+    ask: {
+      text: 'Câu hỏi',
+      mode: 'Cách trả lời',
+      modes: {
+        choice: 'Chọn nút',
+        form: 'Điền biểu mẫu',
+      },
+      options: 'Nút',
+      optionsHint: 'Mỗi nút là một nhánh',
+      optionPlaceholder: 'Chữ trên nút',
+      add: 'Thêm nút',
+      fields: 'Nội dung cần điền',
+      fieldsHint: 'Nếu không có biểu mẫu sẽ hỏi từng mục',
+      submitted: 'Đã gửi',
+      responders: 'Ai được trả lời',
+      who: {
+        actor: 'Người kích hoạt',
+        any: 'Bất kỳ ai trong cuộc trò chuyện',
+      },
+      timeout: 'Chờ',
+      timeoutHint: 'Không trả lời thì đi nhánh "Khác"',
+      minutes: '{{count}} phút',
+      hours: '{{count}} giờ',
+      note: 'Không có nút thì hỏi bằng chữ. Khởi động lại LangBot sẽ dừng chờ. Chạy thử chọn nút đầu tiên.',
     },
   },
   sensitiveTools: {

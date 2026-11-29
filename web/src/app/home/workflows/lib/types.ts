@@ -67,8 +67,9 @@ const OUTPUTS: Record<string, Record<string, ValueInfo>> = {
   tts: { voice: { type: 'voice' } },
   reply: { sent: { type: 'boolean' } },
   send: { sent: { type: 'boolean' } },
+  ask: { answered: { type: 'boolean' } },
   http: { status: { type: 'number' }, json: ANY },
-  platform: { result: ANY },
+  platform: { result: ANY, 'result.member_count': { type: 'number' } },
   tool: { result: ANY },
   operation: { result: ANY },
 };
@@ -131,6 +132,19 @@ export function outputInfo(
           { value: 'else', label: 'workflows.branches.else' },
         ],
       };
+    case 'ask':
+      if (key === 'answer')
+        return {
+          type: 'text',
+          choices: rows(config.options)
+            .map((row) => ({ value: String(row.label ?? '') }))
+            .filter((item) => item.value),
+        };
+      if (key !== 'answered') {
+        const field = rows(config.fields).find((row) => row.key === key);
+        return field ? fieldInfo(field) : TEXT;
+      }
+      return OUTPUTS.ask.answered;
     case 'agent':
     case 'extract': {
       const field = rows(config.fields).find((row) => row.key === key);

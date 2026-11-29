@@ -5033,6 +5033,7 @@ const jaJP = {
       call: 'プロセッサーを呼び出す',
       tool: 'ツールを使う',
       operation: 'LangBot を操作',
+      ask: '質問する',
     },
     stepDesc: {
       start: 'この流れが実行される条件',
@@ -5058,6 +5059,7 @@ const jaJP = {
       call: '既存の Agent・チャット・ワークフローを使い、続ける',
       tool: 'プラグインや MCP のツール',
       operation: 'ボット・チャット・ナレッジ・ストレージなどの参照や変更',
+      ask: 'ボタンやフォームを送り、回答を待って続行',
     },
     picker: {
       search: '手順を検索',
@@ -5132,6 +5134,8 @@ const jaJP = {
       message_id: 'メッセージ ID',
       error: '失敗の理由',
       count: '件数',
+      answer: '回答',
+      answered: '回答があったか',
     },
     issues: {
       start_missing: '開始の手順がありません',
@@ -5156,6 +5160,7 @@ const jaJP = {
       setting_invalid: '名前が無効な設定があります',
       setting_duplicate: '同じ名前の設定があります',
       operation_not_found: 'この操作は利用できません',
+      event_action_mismatch: 'この流れのイベントではこの操作は使えません',
     },
     form: {
       model: 'モデル',
@@ -5310,6 +5315,7 @@ const jaJP = {
       imageHint: '画像URLまたは前の手順の画像',
       voice: '音声を添付',
       voiceHint: '通常は「音声合成」の結果',
+      quote: '元のメッセージを引用',
     },
     send: {
       bot: '送信するボット',
@@ -5926,6 +5932,46 @@ const jaJP = {
         workspace: 'ワークスペース全体とプラグイン',
         workflow: 'このワークフローのみ',
       },
+    },
+    eventActions: {
+      title: 'このイベントでできること',
+      hint: 'このイベント自体に作用し、ID の入力は不要です',
+      before: '新しい手順は開始の直後に入ります',
+    },
+    resultFields: {
+      id: 'ID',
+      nickname: 'ニックネーム',
+      name: 'グループ名',
+      member_count: '人数',
+      user_id: 'ユーザー ID',
+      user_nickname: 'ニックネーム',
+      display_name: 'グループ内の名前',
+      role: '役割',
+    },
+    ask: {
+      text: '質問',
+      mode: '回答方法',
+      modes: {
+        choice: 'ボタンを選ぶ',
+        form: 'フォームに入力',
+      },
+      options: 'ボタン',
+      optionsHint: 'ボタンごとに分岐します',
+      optionPlaceholder: 'ボタンの文字',
+      add: 'ボタンを追加',
+      fields: '入力項目',
+      fieldsHint: 'フォーム非対応では一つずつ質問します',
+      submitted: '送信済み',
+      responders: '回答できる人',
+      who: {
+        actor: 'きっかけの人',
+        any: 'チャットの誰でも',
+      },
+      timeout: '待ち時間',
+      timeoutHint: '回答がなければ「その他」へ進みます',
+      minutes: '{{count}} 分',
+      hours: '{{count}} 時間',
+      note: 'ボタン非対応では文字で質問します。LangBot の再起動で待機は終了します。テスト実行では最初のボタンを選びます。',
     },
   },
   sensitiveTools: {

@@ -828,6 +828,14 @@ export function ReplyForm({ step, config, set }: FormProps) {
         invalid={Boolean(error('content') ?? error('text'))}
         ariaLabel={t('workflows.reply.text')}
       />
+      <div className="flex items-center justify-between gap-3 pt-1">
+        <span className="text-sm">{t('workflows.reply.quote')}</span>
+        <Switch
+          checked={config.quote === true}
+          aria-label={t('workflows.reply.quote')}
+          onCheckedChange={(checked) => set({ quote: checked || undefined })}
+        />
+      </div>
     </Field>
   );
 }

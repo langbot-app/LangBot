@@ -124,7 +124,8 @@ use one key in several branches to feed one later step. `transform` converts one
 `{type: agent, config: {agent: {runner: {id}, runner_config: {<id>: {...}}, allowed_tools: []}, input, deliver: collect|reply, use_history, fields?}}`
 runs an Agent; `call` (`target_type: agent|chat|workflow|event_processor`, `target_uuid`, `deliver`) uses an existing processor;
 `tool` (`tool`, `source`, `source_id`, `params`) uses a plugin or MCP tool. `graph.settings: [{key, type, value}]` are read as
-`{{ settings.<key> }}`; secrets come back as `***` and are kept when sent back. `{type: operation, config: {operation, params}}` uses
+`{{ settings.<key> }}`; secrets come back as `***` and are kept when sent back. `{type: ask, config: {text, mode: choice|form, options: [{id, label}], fields, timeout}}` asks
+the user and branches by option id, or `else` without an answer. `{type: operation, config: {operation, params}}` uses
 an operation listed by `get_workflow_options`; adding a workspace operation needs a member (API keys cannot grant it). Any step may set `on_error: continue`.
 Test runs simulate tools and non-GET requests unless `simulate: false`. `workflow.triggers` is derived from the
 starts; do not set it. Test a command by sending `/name args`.

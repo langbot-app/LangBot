@@ -287,7 +287,12 @@ async def run_step(
         chain = MessageChain(parts)
         parts = chain.model_dump(mode='json')
         if kind == 'reply':
-            await access.invoke(ap, runtime, 'reply_message', {'message_chain': parts})
+            await access.invoke(
+                ap,
+                runtime,
+                'reply_message',
+                {'message_chain': parts, 'quote_origin': config.get('quote') is True},
+            )
         else:
             await access.invoke(
                 ap,
@@ -301,6 +306,38 @@ async def run_step(
                 },
             )
         return {'sent': True}, None
+    if kind == 'ask':
+        from .interaction import form_fields
+
+        form = config.get('mode') == 'form'
+        options = [item for item in config.get('options') or [] if item.get('label')]
+        result = await access.invoke(
+            ap,
+            runtime,
+            'request_interaction',
+            {
+                'text': str(config['text']),
+                'actions': []
+                if form
+                else [
+                    {'id': item['id'], 'label': item['label'], 'style': item.get('style') or 'default'}
+                    for item in options
+                ],
+                'fields': form_fields(config.get('fields')) if form else [],
+                'timeout': 60 * min(1440, max(1, float(config.get('timeout') or 10))),
+                'responders': 'any' if config.get('responders') == 'any' else 'actor',
+                'step_id': step_id,
+            },
+            message=message,
+        )
+        if not result['answered']:
+            return {'answer': '', 'answered': False}, 'else'
+        if form:
+            return {'answer': '', 'answered': True, **result['values']}, options[0]['id'] if options else 'else'
+        chosen = next((item for item in options if item['id'] == result['action_id']), None)
+        if chosen is None:
+            raise ValueError('The answer is not one of the choices')
+        return {'answer': chosen['label'], 'answered': True}, chosen['id']
     if kind == 'http':
         if getattr(runtime, 'simulate', False) and config.get('method', 'GET') != 'GET':
             # A test run reads from the outside but changes nothing there.
