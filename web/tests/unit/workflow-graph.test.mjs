@@ -10,6 +10,7 @@ const load = (name) =>
   );
 const flow = load('flow');
 const ports = load('ports');
+const platform = load('platform');
 const { gutterRoute, roundedPath } = load('route');
 const { layout, withPositions, NODE_WIDTH } = load('layout');
 
@@ -204,4 +205,15 @@ test('variable lines stay off the cards between two steps of a column', () => {
     beside,
   ]);
   assert.ok(around[1].x > beside.right);
+});
+
+test('adapter APIs come from the manifest shape', () => {
+  assert.deepEqual(
+    platform.adapterApis({
+      required: ['send_message'],
+      optional: ['mute_member'],
+    }),
+    ['send_message', 'mute_member'],
+  );
+  assert.deepEqual(platform.adapterApis(undefined), []);
 });

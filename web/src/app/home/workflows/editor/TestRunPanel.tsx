@@ -266,7 +266,7 @@ export default function TestRunPanel({
         )}
         <div ref={bottom} />
       </div>
-      <div className="space-y-2 border-t p-3">
+      <div className="flex max-h-[85%] shrink-0 flex-col gap-2 border-t p-3 @max-3xl/editor:p-2">
         <div className="flex items-center justify-between gap-2">
           {starts.length > 1 ? (
             <OptionSelect
@@ -319,7 +319,7 @@ export default function TestRunPanel({
           </ToggleGroup>
         )}
         {kind === 'event' && (
-          <div className="max-h-72 space-y-2 overflow-y-auto">
+          <div className="min-h-0 max-h-72 shrink space-y-2 overflow-y-auto">
             {events.length > 1 && (
               <OptionSelect
                 value={currentEvent}
@@ -375,7 +375,7 @@ export default function TestRunPanel({
         ) : (
           <Button
             type="button"
-            className="w-full"
+            className="w-full shrink-0"
             disabled={running || !ready}
             onClick={() => void send()}
           >
@@ -383,7 +383,7 @@ export default function TestRunPanel({
             {t('workflows.test.sendEvent')}
           </Button>
         )}
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-muted-foreground @max-3xl/editor:hidden">
           {t('workflows.test.mockHint')}
         </p>
       </div>

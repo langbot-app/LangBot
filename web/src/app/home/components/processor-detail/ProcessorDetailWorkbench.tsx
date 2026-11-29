@@ -43,6 +43,8 @@ interface ProcessorDetailWorkbenchProps {
   configTitle: string;
   configIcon?: ReactNode;
   configContent?: ReactNode;
+  /** The config card is a canvas: it fills the page, phones included. */
+  canvas?: boolean;
   /** Controls shown at the right end of the config card header. */
   configActions?: ReactNode;
   configTabs?: {
@@ -84,6 +86,7 @@ export default function ProcessorDetailWorkbench({
   configTitle,
   configIcon,
   configContent,
+  canvas = false,
   configActions,
   configTabs,
   debugTitle,
@@ -107,7 +110,10 @@ export default function ProcessorDetailWorkbench({
       role="region"
       aria-label={configTitle}
       data-guide={`${saveFormId}-config`}
-      className="h-full min-h-[36rem] min-w-0 gap-0 overflow-hidden py-0 lg:min-h-0"
+      className={cn(
+        'h-full min-w-0 gap-0 overflow-hidden py-0 lg:min-h-0',
+        canvas ? 'min-h-80' : 'min-h-[36rem]',
+      )}
     >
       <CardHeader className="flex h-12 shrink-0 flex-row items-center gap-2 border-b px-4 font-medium [.border-b]:pb-0">
         {configTabs ? (
@@ -130,7 +136,12 @@ export default function ProcessorDetailWorkbench({
           </>
         )}
         {isDirty && (
-          <span className="ml-auto flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+          <span
+            className={cn(
+              'ml-auto flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400',
+              canvas && '@max-3xl/page:hidden',
+            )}
+          >
             <span className="size-1.5 rounded-full bg-amber-500" />
             {unsavedLabel}
           </span>
@@ -139,7 +150,7 @@ export default function ProcessorDetailWorkbench({
           <div
             className={cn(
               'flex shrink-0 items-center gap-2',
-              !isDirty && 'ml-auto',
+              !isDirty ? 'ml-auto' : canvas && '@max-3xl/page:ml-auto',
             )}
           >
             {configActions}
@@ -178,10 +189,24 @@ export default function ProcessorDetailWorkbench({
         );
         onViewChange?.(view);
       }}
-      className="flex h-full min-h-0 min-w-0 flex-col gap-0"
+      className={cn(
+        'flex h-full min-h-0 min-w-0 flex-col gap-0',
+        canvas && '@container/page',
+      )}
     >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div
+        className={cn(
+          'flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4',
+          canvas &&
+            '@max-3xl/page:justify-start @max-3xl/page:gap-2 @max-3xl/page:pb-2',
+        )}
+      >
+        <div
+          className={cn(
+            'flex min-w-0 flex-wrap items-center gap-2',
+            canvas && '@max-3xl/page:contents',
+          )}
+        >
           <h1 className="truncate text-xl font-semibold">{title}</h1>
           {titleBadge}
           {titleAction}
@@ -189,7 +214,7 @@ export default function ProcessorDetailWorkbench({
           {monitoring && (
             <TabsList
               aria-label={`${monitoring.workbenchLabel} / ${monitoring.label}`}
-              className="ml-1"
+              className={cn('ml-1', canvas && '@max-3xl/page:ml-0')}
             >
               <TabsTrigger value="workbench" className="gap-1.5 px-3">
                 <Settings className="size-4" />
@@ -255,7 +280,12 @@ export default function ProcessorDetailWorkbench({
             </Tooltip>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div
+          className={cn(
+            'flex items-center gap-2',
+            canvas && '@max-3xl/page:ml-auto',
+          )}
+        >
           {canSave && (view ?? activeView) === 'workbench' && (
             <Button
               type="submit"
@@ -294,12 +324,13 @@ export default function ProcessorDetailWorkbench({
         className={cn(
           'mt-0 min-h-0 flex-1 overflow-y-auto lg:overflow-hidden data-[state=inactive]:hidden',
           // A lone canvas fills the width; nothing scrolls here on desktop.
-          !hasDebug && 'lg:[scrollbar-gutter:auto]!',
+          canvas && '[scrollbar-gutter:auto]!',
         )}
       >
         <div
           className={cn(
             'grid min-h-0 gap-3 lg:h-full',
+            canvas && 'h-full',
             hasDebug
               ? 'lg:grid-cols-[minmax(20rem,0.72fr)_minmax(0,1.28fr)]'
               : 'grid-cols-1',

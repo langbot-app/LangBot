@@ -225,3 +225,10 @@ export interface AdapterCapabilities {
   apis: string[];
   specific: { action: string; description?: string }[];
 }
+
+/** APIs an adapter manifest declares. */
+export function adapterApis(
+  declared: { required?: string[]; optional?: string[] } | undefined,
+): string[] {
+  return [...(declared?.required ?? []), ...(declared?.optional ?? [])];
+}

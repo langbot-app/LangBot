@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { useTranslation } from 'react-i18next';
 import { Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 import type { WorkflowStepType } from '@/app/infra/entities/api';
 import {
@@ -24,6 +25,7 @@ export default function StepPicker({
   onPick: (type: WorkflowStepType) => void;
 }) {
   const { t } = useTranslation();
+  const mobile = useIsMobile();
   const [query, setQuery] = useState('');
   const needle = query.trim().toLowerCase();
   const types = PICKER_ORDER.filter(
@@ -36,11 +38,15 @@ export default function StepPicker({
         t(`workflows.stepDesc.${type}`).toLowerCase().includes(needle)),
   );
   return (
-    <div className="w-[460px] p-2 text-sm" data-testid="step-picker">
+    <div
+      className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-[min(460px,calc(100vw-2rem))] overflow-y-auto p-2 text-sm"
+      data-testid="step-picker"
+    >
       <div className="relative mb-1">
         <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
         <Input
-          autoFocus
+          // On a phone the keyboard would cover the list.
+          autoFocus={!mobile}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={t('workflows.picker.search')}
@@ -57,7 +63,7 @@ export default function StepPicker({
             <p className="px-2 pt-2 pb-1 text-xs text-muted-foreground">
               {t(`workflows.picker.${category}`)}
             </p>
-            <div className="grid grid-cols-2 gap-0.5">
+            <div className="grid gap-0.5 sm:grid-cols-2">
               {items.map((type) => {
                 const meta = STEP_META[type];
                 const Icon = meta.icon;

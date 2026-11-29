@@ -67,10 +67,10 @@ export default function StartBar({
   ).filter((kind) => kind !== 'message' || !hasMessage);
   return (
     <div
-      className="flex min-h-11 shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-1.5 text-xs"
+      className="flex min-h-11 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-3 py-1.5 text-xs [scrollbar-width:none] @3xl/editor:flex-wrap"
       data-testid="start-bar"
     >
-      <span className="mr-1 text-muted-foreground">
+      <span className="mr-1 shrink-0 text-muted-foreground @max-3xl/editor:hidden">
         {t('workflows.starts.handles')}
       </span>
       {starts.map((step) => {
@@ -87,7 +87,7 @@ export default function StartBar({
             size="sm"
             data-testid={`start-chip-${step.id}`}
             className={cn(
-              'h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal',
+              'h-7 shrink-0 gap-1.5 rounded-full px-2.5 text-xs font-normal @max-3xl/editor:h-8',
               selected === step.id && 'border-primary',
               broken && 'border-destructive/60 text-destructive',
             )}
@@ -105,7 +105,7 @@ export default function StartBar({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 gap-1 rounded-full px-2.5 text-xs"
+              className="h-7 shrink-0 gap-1 rounded-full px-2.5 text-xs @max-3xl/editor:h-8"
               data-testid="add-start"
             >
               <Plus className="size-3.5" />

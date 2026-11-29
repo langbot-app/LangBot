@@ -61,7 +61,7 @@ function RemoveButton({
       size="icon"
       aria-label={label}
       title={label}
-      className="size-6 rounded-full bg-background text-muted-foreground shadow-sm hover:border-destructive hover:text-destructive dark:bg-background"
+      className="size-6 rounded-full bg-background pointer-coarse:size-8 text-muted-foreground shadow-sm hover:border-destructive hover:text-destructive dark:bg-background"
       onClick={(event) => {
         event.stopPropagation();
         onClick();

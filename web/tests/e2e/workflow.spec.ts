@@ -329,3 +329,60 @@ test('each pane has one toggle and the canvas scales with the space left', async
   await expect(details).toHaveAttribute('aria-pressed', 'false');
   same(await shares(), closed);
 });
+
+test.describe('on a phone', () => {
+  test.use({
+    viewport: { width: 390, height: 780 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test('panes open below the canvas and ports connect by tapping', async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, { authenticated: true });
+    await mockWorkflow(page, twoFlows());
+    await openEditor(page);
+    const canvas = page.getByTestId('workflow-canvas');
+    const details = page.getByRole('button', { name: 'Step details' });
+    const testRun = page.getByRole('button', { name: 'Test run', exact: true });
+    const overflow = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+    const full = (await canvas.boundingBox())!;
+
+    // Tapping a port connects instead of opening the step.
+    const lines = page.locator('.react-flow__edge-data');
+    await expect(lines).toHaveCount(1);
+    await page
+      .getByTestId('step-msg')
+      .locator('[data-handleid="out:sender_id"]')
+      .tap();
+    await expect(details).toHaveAttribute('aria-pressed', 'false');
+    await page
+      .getByTestId('step-answer')
+      .locator('[data-handleid="in:text"]')
+      .tap();
+    await expect(lines).toHaveCount(2);
+
+    await expect(details).toHaveAttribute('aria-pressed', 'true');
+    await page.waitForTimeout(700);
+    const above = (await canvas.boundingBox())!;
+    const panel = (await page.getByTestId('step-panel').boundingBox())!;
+    expect(above.width).toBeCloseTo(full.width, 0);
+    expect(panel.y).toBeGreaterThanOrEqual(above.y + above.height - 1);
+    const card = (await page.getByTestId('step-answer').boundingBox())!;
+    expect(card.y).toBeGreaterThanOrEqual(above.y);
+    expect(card.y).toBeLessThan(above.y + above.height);
+
+    // One pane at a time.
+    await testRun.tap();
+    await expect(testRun).toHaveAttribute('aria-pressed', 'true');
+    await expect(details).toHaveAttribute('aria-pressed', 'false');
+    await testRun.tap();
+    await page.waitForTimeout(400);
+    expect((await canvas.boundingBox())!.height).toBeCloseTo(full.height, 0);
+    expect(await overflow()).toBeLessThanOrEqual(0);
+  });
+});

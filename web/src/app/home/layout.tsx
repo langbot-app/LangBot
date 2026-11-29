@@ -270,8 +270,10 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                 {detailEntityName && (
                   <>
                     <BreadcrumbSeparator />
-                    <BreadcrumbItem>
-                      <BreadcrumbPage>{detailEntityName}</BreadcrumbPage>
+                    <BreadcrumbItem className="min-w-0">
+                      <BreadcrumbPage className="block max-w-[38vw] truncate md:max-w-none">
+                        {detailEntityName}
+                      </BreadcrumbPage>
                     </BreadcrumbItem>
                   </>
                 )}
