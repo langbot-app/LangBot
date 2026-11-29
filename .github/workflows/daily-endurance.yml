@@ -529,6 +529,213 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  postgres-endurance:
+    name: Daily PostgreSQL mixed load and durable state
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      # Disposable loopback-only CI service credentials, never external accounts.
+      PG_USER: postgres
+      PG_PASSWORD: langbot_daily_pg
+      PG_MIXED_DB: langbot_daily_pg_mixed
+      PG_STATE_DB: langbot_daily_pg_state
+    services:
+      postgres:
+        # Release migration 0013 installs the pgvector extension in the shared
+        # business database; Daily PG endurance exercises the same image.
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: langbot_daily_pg
+          POSTGRES_DB: langbot_daily_pg_mixed
+          TZ: UTC
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd="pg_isready -U postgres -d langbot_daily_pg_mixed"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Prepare sandbox image
+        run: docker pull python:3.12-alpine
+      - name: Prepare isolated PostgreSQL databases
+        run: |
+          docker exec -e PGPASSWORD="$PG_PASSWORD" "${{ job.services.postgres.id }}" \
+            psql -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE ${PG_STATE_DB};"
+          max_conns="$(docker exec -e PGPASSWORD="$PG_PASSWORD" "${{ job.services.postgres.id }}" \
+            psql -U "$PG_USER" -d postgres -At -c 'SHOW max_connections;')"
+          echo "PostgreSQL max_connections=${max_conns}"
+          if (( max_conns < 100 )); then
+            echo "PostgreSQL max_connections (${max_conns}) is below the 100-connection safety floor" >&2
+            exit 1
+          fi
+      - name: Run daily PostgreSQL mixed load and durable state suites
+        id: execute
+        env:
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+        run: |
+          lanes=(mixed state)
+          mkdir -p .qa/daily-pg
+          printf '%s\n' "${lanes[@]}" > .qa/daily-pg/suites.txt
+          rc=0
+
+          mkdir -p .qa/daily-pg/mixed
+          printf 'mixed\n' > .qa/daily-pg/mixed/daily-workload.txt
+          set +e
+          uv run --no-sync python -m tools.entrypoints.regression_ci \
+            --suite endurance \
+            --database-url "postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_MIXED_DB}" \
+            --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily-pg/mixed/run
+          mixed_rc=$?
+          set -e
+          if (( mixed_rc == 0 )); then
+            printf 'success\n' > .qa/daily-pg/mixed/step-outcome.txt
+          else
+            printf 'failure\n' > .qa/daily-pg/mixed/step-outcome.txt
+            rc=$mixed_rc
+          fi
+
+          mkdir -p .qa/daily-pg/state
+          printf 'state\n' > .qa/daily-pg/state/daily-workload.txt
+          set +e
+          uv run --no-sync python -m tools.entrypoints.regression_ci \
+            --suite state \
+            --database-url "postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_STATE_DB}" \
+            --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily-pg/state/run
+          state_rc=$?
+          set -e
+          if (( state_rc == 0 )); then
+            printf 'success\n' > .qa/daily-pg/state/step-outcome.txt
+          else
+            printf 'failure\n' > .qa/daily-pg/state/step-outcome.txt
+            rc=$state_rc
+          fi
+
+          exit "$rc"
+      - name: Publish observations
+        if: always()
+        env:
+          RUN_OUTCOME: ${{ steps.execute.outcome }}
+        run: |
+          lanes=(mixed state)
+          status=0
+          for lane in "${lanes[@]}"; do
+            outcome="$RUN_OUTCOME"
+            if [ -f ".qa/daily-pg/$lane/step-outcome.txt" ]; then
+              outcome="$(tr -d '\r\n' < ".qa/daily-pg/$lane/step-outcome.txt")"
+            fi
+            printf '\n### Daily PostgreSQL %s workload\n\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
+            set +e
+            python -m tools.entrypoints.regression_report daily ".qa/daily-pg/$lane/run" \
+              --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
+            lane_rc=$?
+            set -e
+            if (( lane_rc != 0 )); then status=$lane_rc; fi
+          done
+          exit "$status"
+      - name: Scan service logs
+        if: always()
+        run: |
+          shopt -s nullglob
+          lanes=(mixed state)
+          status=0
+          for lane in "${lanes[@]}"; do
+            run_dir=".qa/daily-pg/$lane/run"
+            for file in "$run_dir/.private/data/logs/"*.log.wf*; do cp "$file" "$run_dir/"; done
+            logs=("$run_dir/core.log" "$run_dir/runtime.log" "$run_dir/box.log")
+            present_logs=()
+            lane_missing=0
+            for log in "${logs[@]}"; do
+              if [ -s "$log" ]; then
+                present_logs+=("$log")
+              else
+                echo "Expected non-empty service log missing for pg-$lane: $log" >&2
+                lane_missing=1
+              fi
+            done
+            if (( ${#present_logs[@]} == 0 )); then
+              status=1
+              continue
+            fi
+            allowlist="tools/log_scan_allowlist.yaml"
+            if [[ "$lane" == state ]]; then
+              allowlist="tools/log_scan_fault_allowlist.yaml"
+            fi
+            set +e
+            uv run --no-sync python -m tools.entrypoints.log_scan \
+              --input "${present_logs[@]}" \
+              --allowlist "$allowlist" --output "$run_dir"
+            lane_rc=$?
+            set -e
+            if [ -f "$run_dir/log-anomalies.md" ]; then
+              printf '\n### Service logs (pg-%s)\n\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
+              cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if (( lane_rc != 0 )); then
+              status=$lane_rc
+            elif (( lane_missing != 0 )); then
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Preserve PostgreSQL endurance and durable state evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-pg-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/daily-pg/suites.txt
+            .qa/daily-pg/*/daily-workload.txt
+            .qa/daily-pg/*/step-outcome.txt
+            .qa/daily-pg/*/run/gate/mixed.json
+            .qa/daily-pg/*/run/gate/gate.json
+            .qa/daily-pg/*/run/gate/run-manifest.json
+            .qa/daily-pg/*/run/gate/trace-index.json
+            .qa/daily-pg/*/run/gate/observations.jsonl
+            .qa/daily-pg/*/run/gate/actions.jsonl
+            .qa/daily-pg/*/run/gate/**/actions.jsonl
+            .qa/daily-pg/*/run/gate/resources.jsonl
+            .qa/daily-pg/*/run/gate/suite.log
+            .qa/daily-pg/*/run/gate/suite/summary.json
+            .qa/daily-pg/*/run/gate/suite/cases.json
+            .qa/daily-pg/*/run/gate/suite/health.json
+            .qa/daily-pg/*/run/gate/suite/cleanup-checks.json
+            .qa/daily-pg/*/run/gate/suite/resources.jsonl
+            .qa/daily-pg/*/run/gate/suite/*/summary.json
+            .qa/daily-pg/*/run/gate/suite/*/requests.jsonl
+            .qa/daily-pg/*/run/gate/suite/*/resources.jsonl
+            .qa/daily-pg/*/run/gate/suite/profile.json
+            .qa/daily-pg/*/run/gate/suite/workload.json
+            .qa/daily-pg/*/run/gate/suite/cycles.json
+            .qa/daily-pg/*/run/gate/suite/execution.json
+            .qa/daily-pg/*/run/gate/suite/coverage.json
+            .qa/daily-pg/*/run/gate/suite/coverage.md
+            .qa/daily-pg/*/run/plugins/manifest.json
+            .qa/daily-pg/*/run/plugins/*-build.log
+            .qa/daily-pg/*/run/*.log
+            .qa/daily-pg/*/run/*.log.wf*
+            .qa/daily-pg/*/run/log-anomalies.*
+            .qa/daily-pg/*/run/*-requests.jsonl
+          if-no-files-found: warn
+          retention-days: 30
+
   coverage:
     name: Daily blackbox contract coverage dashboard
     if: always()
@@ -536,6 +743,7 @@ jobs:
       - endurance
       - api-contracts
       - state-isolation-contracts
+      - postgres-endurance
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -566,6 +774,12 @@ jobs:
         with:
           name: daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}
           path: .qa/artifacts/state-isolation
+      - name: Download daily PostgreSQL artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-pg-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/pg
       - name: Aggregate unified daily blackbox coverage dashboard
         run: |
           resolve_suite_root() {
@@ -634,6 +848,20 @@ jobs:
               fi
             else
               missing_suites+=("$suite")
+            fi
+          done
+
+          for lane in mixed state; do
+            if run_dir="$(resolve_suite_root \
+              ".qa/artifacts/pg/$lane/run" \
+              ".qa/artifacts/pg/daily-pg/$lane/run" \
+              ".qa/artifacts/pg/.qa/daily-pg/$lane/run")"; then
+              run_args+=(--run "$run_dir/gate/suite")
+              if [ -f "$run_dir/core.log" ]; then
+                http_log_args+=(--http-log "$run_dir/core.log")
+              fi
+            else
+              missing_suites+=("pg-$lane")
             fi
           done
 
@@ -852,6 +1080,7 @@ jobs:
       - endurance
       - api-contracts
       - state-isolation-contracts
+      - postgres-endurance
       - coverage
       - dify-cloud
       - n8n-latest
@@ -872,7 +1101,15 @@ jobs:
           matrix = {'core-matrix', 'sdk-matrix', 'sdk-box', 'lint', 'dependency-contracts',
                     'migrations', 'frontend', 'packaging', 'plugin-runner',
                     'plugin-knowledgeengine', 'plugin-misc', 'plugin-catalog'}
-          required = {'endurance', 'api-contracts', 'state-isolation-contracts', 'coverage', 'persistence-runtime', 'n8n-latest'}
+          required = {
+              'endurance',
+              'api-contracts',
+              'state-isolation-contracts',
+              'postgres-endurance',
+              'coverage',
+              'persistence-runtime',
+              'n8n-latest',
+          }
           if full_matrix:
               required |= matrix
           if live_dify:

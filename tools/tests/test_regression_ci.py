@@ -787,6 +787,8 @@ class MixedScheduleTest(unittest.TestCase):
             (True, False, manual, 0),
             (False, False, workload_only, 0),
             (False, False, {**workload_only, 'persistence-runtime': 'skipped'}, 1),
+            (False, False, {**workload_only, 'postgres-endurance': 'skipped'}, 1),
+            (False, False, {**workload_only, 'postgres-endurance': 'failure'}, 1),
             (True, True, {name: state for name, state in daily.items() if name != 'migrations'}, 1),
             *[(True, True, {**daily, 'migrations': state}, 1) for state in ('failure', 'skipped', 'cancelled')],
         ]
@@ -996,7 +998,10 @@ class MixedScheduleTest(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[2]
         jobs = self.workflow()['jobs']
         coverage_job = jobs['coverage']
-        self.assertEqual(coverage_job['needs'], ['endurance', 'api-contracts', 'state-isolation-contracts'])
+        self.assertEqual(
+            coverage_job['needs'],
+            ['endurance', 'api-contracts', 'state-isolation-contracts', 'postgres-endurance'],
+        )
         steps = {step.get('name'): step for step in coverage_job['steps']}
         self.assertEqual(
             steps['Download daily endurance artifacts']['with']['name'],
@@ -1009,6 +1014,10 @@ class MixedScheduleTest(unittest.TestCase):
         self.assertEqual(
             steps['Download daily state and isolation artifacts']['with']['name'],
             'daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+        self.assertEqual(
+            steps['Download daily PostgreSQL artifacts']['with']['name'],
+            'daily-pg-${{ github.run_id }}-${{ github.run_attempt }}',
         )
         self.assertEqual(
             steps['Preserve unified blackbox coverage dashboard']['with']['name'],
@@ -1067,17 +1076,27 @@ class MixedScheduleTest(unittest.TestCase):
             (bindir / 'python').symlink_to(sys.executable)
 
             suite_specs = [
-                (root / '.qa/artifacts/daily/daily/mixed/run', 'endurance', ()),
-                (root / '.qa/artifacts/daily/daily/contracts/run', 'scenarios', ['resources', 'lifecycle', 'plugins']),
-                (root / '.qa/artifacts/daily/daily/faults/run', 'scenarios', ['faults']),
-                (root / '.qa/artifacts/api', 'api', ()),
-                (root / '.qa/artifacts/state-isolation/state/run', 'state', ()),
-                (root / '.qa/artifacts/state-isolation/isolation/run', 'isolation', ()),
-                (root / '.qa/artifacts/state-isolation/cli/run', 'cli', ()),
-                (root / '.qa/artifacts/state-isolation/plugin-lifecycle/run', 'plugin-lifecycle', ()),
+                (root / '.qa/artifacts/daily/daily/mixed/run', 'endurance', (), 'sqlite'),
+                (
+                    root / '.qa/artifacts/daily/daily/contracts/run',
+                    'scenarios',
+                    ['resources', 'lifecycle', 'plugins'],
+                    'sqlite',
+                ),
+                (root / '.qa/artifacts/daily/daily/faults/run', 'scenarios', ['faults'], 'sqlite'),
+                (root / '.qa/artifacts/api', 'api', (), 'sqlite'),
+                (root / '.qa/artifacts/state-isolation/state/run', 'state', (), 'sqlite'),
+                (root / '.qa/artifacts/state-isolation/isolation/run', 'isolation', (), 'sqlite'),
+                (root / '.qa/artifacts/state-isolation/cli/run', 'cli', (), 'sqlite'),
+                (root / '.qa/artifacts/state-isolation/plugin-lifecycle/run', 'plugin-lifecycle', (), 'sqlite'),
+                (root / '.qa/artifacts/pg/mixed/run', 'endurance', (), 'postgresql'),
+                (root / '.qa/artifacts/pg/state/run', 'state', (), 'postgresql'),
             ]
-            for run_root, sname, groups in suite_specs:
+            for run_root, sname, groups, backend in suite_specs:
                 prof, _ = suite_profile(sname, 'test-run', groups=groups, api_seed=1, api_fixed_only=False)
+                prof['database_backend'] = backend
+                if backend == 'postgresql':
+                    prof['vars']['core_db_url'] = '[REDACTED]'
                 suite_dir = run_root / 'gate/suite'
                 suite_dir.mkdir(parents=True)
                 (suite_dir / 'profile.json').write_text(json.dumps(prof))
@@ -1098,6 +1117,7 @@ class MixedScheduleTest(unittest.TestCase):
                 json.dumps(
                     {
                         'coverage_suite': 'scenarios',
+                        'database_backend': 'sqlite',
                         'smoke': {},
                         'cases': [{'name': name} for name in restart_cases],
                     }
@@ -1123,10 +1143,14 @@ class MixedScheduleTest(unittest.TestCase):
             self.assertEqual(coverage['priorities']['P0']['total'], 48)
             self.assertEqual(coverage['priorities']['P0']['passed'], 48)
             self.assertEqual(coverage['priorities']['P0']['status']['not_run'], 0)
+            self.assertEqual(coverage['priorities']['P1']['status']['missing_test'], 0)
+            self.assertEqual(coverage['priorities']['P1']['status']['not_run'], 0)
             self.assertTrue(coverage['priority_gate']['passed'])
             self.assertEqual(coverage['priority_gate']['passed_count'], 48)
             self.assertEqual(coverage['kinds']['blackbox']['status']['not_run'], 0)
-            for area, expected_passed in (('api', 8), ('cli', 3), ('state', 4), ('isolation', 5), ('persistence', 4)):
+            contracts_by_id = {item['id']: item['status'] for item in coverage['contracts']}
+            self.assertEqual(contracts_by_id['persistence.postgres_parity'], 'passed')
+            for area, expected_passed in (('api', 8), ('cli', 3), ('state', 4), ('isolation', 5), ('persistence', 5)):
                 self.assertEqual(coverage['areas'][area]['passed'], expected_passed)
                 self.assertEqual(coverage['areas'][area]['status']['not_run'], 0)
             summary_text = summary.read_text()
@@ -1143,6 +1167,21 @@ class MixedScheduleTest(unittest.TestCase):
             self.assertIn('Missing suite coverage evidence for suite(s): api', missing_api.stderr)
             api_profile.write_text(saved_api_profile)
 
+            for pg_lane in ('mixed', 'state'):
+                with self.subTest(missing_pg_lane=pg_lane):
+                    pg_profile = root / f'.qa/artifacts/pg/{pg_lane}/run/gate/suite/profile.json'
+                    saved_pg_profile = pg_profile.read_text()
+                    pg_profile.unlink()
+                    missing_pg = subprocess.run(
+                        ['bash', '-e', '-c', aggregate_cmd], cwd=root, capture_output=True, text=True, env=env
+                    )
+                    self.assertEqual(missing_pg.returncode, 1)
+                    self.assertIn(f'Missing suite coverage evidence for suite(s): pg-{pg_lane}', missing_pg.stderr)
+                    partial_coverage = json.loads((root / '.qa/daily-coverage/coverage.json').read_text())
+                    partial_contracts = {item['id']: item['status'] for item in partial_coverage['contracts']}
+                    self.assertEqual(partial_contracts['persistence.postgres_parity'], 'incomplete')
+                    pg_profile.write_text(saved_pg_profile)
+
             restart_profile = restart_dir / 'profile.json'
             restart_profile.unlink()
             missing_restart = subprocess.run(
@@ -1150,6 +1189,174 @@ class MixedScheduleTest(unittest.TestCase):
             )
             self.assertEqual(missing_restart.returncode, 1)
             self.assertIn('Missing suite coverage evidence for suite(s): faults/restart-checks', missing_restart.stderr)
+
+    def test_postgres_endurance_job_uses_pgvector_isolated_dbs_strict_log_scan_and_excludes_pr_ci(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        workflow = self.workflow()
+        self.assertEqual(set(workflow[True].keys()), {'schedule', 'workflow_dispatch'})
+        for pr_workflow in ('.github/workflows/run-tests.yml', '.github/workflows/core-smoke.yml'):
+            text = (repo_root / pr_workflow).read_text(encoding='utf-8')
+            self.assertNotIn('--database-url', text)
+            self.assertNotIn('daily-pg', text)
+
+        job = workflow['jobs']['postgres-endurance']
+        self.assertNotIn('if', job)
+        self.assertNotIn('needs', job)
+        self.assertEqual(job['timeout-minutes'], 60)
+        self.assertEqual(job['env']['SPACE__DISABLE_TELEMETRY'], 'true')
+        pg_service = job['services']['postgres']
+        self.assertEqual(pg_service['image'], 'pgvector/pgvector:pg16')
+        self.assertEqual(pg_service['ports'], ['127.0.0.1:5432:5432'])
+        self.assertIn('pg_isready', pg_service['options'])
+        self.assertTrue(pg_service['env'].get('POSTGRES_DB'))
+
+        steps = {step.get('name'): step for step in job['steps']}
+        prepare_cmd = steps['Prepare isolated PostgreSQL databases']['run']
+        self.assertIn('CREATE DATABASE', prepare_cmd)
+        self.assertIn('SHOW max_connections', prepare_cmd)
+
+        upload = steps['Preserve PostgreSQL endurance and durable state evidence']
+        self.assertEqual(upload['with']['name'], 'daily-pg-${{ github.run_id }}-${{ github.run_attempt }}')
+        self.assertNotIn('.private', upload['with']['path'])
+
+        execute_cmd = steps['Run daily PostgreSQL mixed load and durable state suites']['run']
+        base_env = {
+            **os.environ,
+            'LBCTL_BIN': '/usr/local/bin/lbctl',
+            'PG_USER': job['env']['PG_USER'],
+            'PG_PASSWORD': job['env']['PG_PASSWORD'],
+            'PG_MIXED_DB': job['env']['PG_MIXED_DB'],
+            'PG_STATE_DB': job['env']['PG_STATE_DB'],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_stub = bindir / 'uv'
+            uv_stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\n')
+            uv_stub.chmod(0o700)
+            subprocess.run(
+                ['bash', '-e', '-c', execute_cmd],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                env={
+                    **base_env,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'TEST_CALLS': str(root / 'calls.txt'),
+                },
+            )
+            calls = [line.split() for line in (root / 'calls.txt').read_text().splitlines()]
+            self.assertEqual(len(calls), 2)
+            self.assertEqual([args[args.index('--suite') + 1] for args in calls], ['endurance', 'state'])
+            db_urls = [args[args.index('--database-url') + 1] for args in calls]
+            self.assertEqual(len(set(db_urls)), 2)
+            self.assertTrue(db_urls[0].endswith('/' + job['env']['PG_MIXED_DB']))
+            self.assertTrue(db_urls[1].endswith('/' + job['env']['PG_STATE_DB']))
+            self.assertEqual(
+                [args[args.index('--output') + 1] for args in calls],
+                ['.qa/daily-pg/mixed/run', '.qa/daily-pg/state/run'],
+            )
+            self.assertEqual((root / '.qa/daily-pg/mixed/daily-workload.txt').read_text().strip(), 'mixed')
+            self.assertEqual((root / '.qa/daily-pg/state/daily-workload.txt').read_text().strip(), 'state')
+            self.assertEqual((root / '.qa/daily-pg/mixed/step-outcome.txt').read_text().strip(), 'success')
+            self.assertEqual((root / '.qa/daily-pg/state/step-outcome.txt').read_text().strip(), 'success')
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_stub = bindir / 'uv'
+            uv_stub.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\ncase "$*" in *"--suite endurance"*) exit 1 ;; esac\n'
+            )
+            uv_stub.chmod(0o700)
+            failed = subprocess.run(
+                ['bash', '-e', '-c', execute_cmd],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env={
+                    **base_env,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'TEST_CALLS': str(root / 'calls.txt'),
+                },
+            )
+            self.assertEqual(failed.returncode, 1)
+            self.assertEqual(len((root / 'calls.txt').read_text().splitlines()), 2)
+            self.assertEqual((root / '.qa/daily-pg/mixed/step-outcome.txt').read_text().strip(), 'failure')
+            self.assertEqual((root / '.qa/daily-pg/state/step-outcome.txt').read_text().strip(), 'success')
+
+        scan_step = steps['Scan service logs']
+        self.assertFalse(scan_step.get('continue-on-error', False))
+        self.assertIn('tools/log_scan_allowlist.yaml', scan_step['run'])
+        self.assertIn('tools/log_scan_fault_allowlist.yaml', scan_step['run'])
+
+        info_line = (
+            '[2026-11-29 00:00:00.000000+00:00] INFO  [CORE.HTTP] access (logging.py:89) '
+            '[1][MainThread/Task-1][ws=test][Y-abc] 127.0.0.1:1 GET /api/v1/plugins 1.1 200 10 1'
+        )
+        restart_disconnect_line = (
+            '[2026-11-29 00:00:01.000000+00:00] ERROR [CORE.API] handler_error (group.py:340) '
+            '[1][MainThread/Task-2][ws=test][Y-abc] Unhandled HTTP error '
+            'request_id=503ee655-c098-49e6-8f98-11106cff29ea method=GET path=/api/v1/plugins '
+            'langbot.pkg.plugin.errors.PluginRuntimeNotConnectedError: Plugin runtime is not connected'
+        )
+        unallowlisted_error = (
+            '[2026-11-29 00:00:02.000000+00:00] ERROR [CORE.APP] boom (app.py:1) '
+            '[1][MainThread/Task-3][ws=test][Y-abc] Unexpected unallowlisted failure'
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_wrapper = bindir / 'uv'
+            uv_wrapper.write_text(
+                f'#!/bin/sh\nif [ "$1" = "run" ] && [ "$2" = "--no-sync" ] && [ "$3" = "python" ]; then\n'
+                f'  shift 3\n  exec "{sys.executable}" "$@"\nfi\nexit 2\n',
+                encoding='utf-8',
+            )
+            uv_wrapper.chmod(0o700)
+            (root / 'tools').symlink_to(repo_root / 'tools')
+            for lane in ('mixed', 'state'):
+                run_dir = root / '.qa/daily-pg' / lane / 'run'
+                run_dir.mkdir(parents=True)
+                for log_name in ('core.log', 'runtime.log', 'box.log'):
+                    (run_dir / log_name).write_text(info_line + '\n', encoding='utf-8')
+            (root / '.qa/daily-pg/state/run/core.log').write_text(
+                info_line + '\n' + restart_disconnect_line + '\n', encoding='utf-8'
+            )
+            summary = root / 'summary.md'
+            env = {
+                **os.environ,
+                'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                'PYTHONPATH': str(repo_root),
+                'GITHUB_STEP_SUMMARY': str(summary),
+            }
+            ok_proc = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
+
+            # Non-fault mixed PG lane must enforce strict 0-blocking allowlist.
+            (root / '.qa/daily-pg/mixed/run/core.log').write_text(
+                info_line + '\n' + restart_disconnect_line + '\n', encoding='utf-8'
+            )
+            mixed_fail = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(mixed_fail.returncode, 1)
+            (root / '.qa/daily-pg/mixed/run/core.log').write_text(info_line + '\n', encoding='utf-8')
+
+            # Unallowlisted errors on state PG lane must also fail closed.
+            (root / '.qa/daily-pg/state/run/core.log').write_text(
+                info_line + '\n' + unallowlisted_error + '\n', encoding='utf-8'
+            )
+            state_fail = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(state_fail.returncode, 1)
 
 
 if __name__ == '__main__':

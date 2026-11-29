@@ -613,6 +613,115 @@ class Routes:
             )
             self.assertFalse(check_required_priorities(bad_report, ('P0',))['passed'])
 
+    def test_postgres_parity_contract_rejects_sqlite_spoofing_and_requires_all_pg_bindings(self):
+        c = load_catalog()
+        p1_blackbox = [item for item in c['contracts'] if item['kind'] == 'blackbox' and item['priority'] == 'P1']
+        self.assertEqual([item['id'] for item in p1_blackbox if not item['bindings']], [])
+
+        parity = next(item for item in c['contracts'] if item['id'] == 'persistence.postgres_parity')
+        self.assertEqual(parity['priority'], 'P1')
+        self.assertEqual(parity['kind'], 'blackbox')
+        self.assertTrue(parity.get('require_all_bindings'))
+        self.assertTrue(parity['bindings'])
+        self.assertTrue(all(binding.get('database_backend') == 'postgresql' for binding in parity['bindings']))
+        self.assertEqual({binding['profile'] for binding in parity['bindings']}, {'endurance', 'state'})
+
+        state_binding = next(binding for binding in parity['bindings'] if binding['profile'] == 'state')
+        state_checks = dict.fromkeys(state_binding['checks'], 'passed')
+        endurance_cases = [
+            {'case': name, 'status': 'ok', 'turn': 2, 'assertions': {'response': 'passed'}}
+            for name in ('chat', 'box', 'rag_chat')
+        ]
+        state_cases = [{'case': 'durable_state_lifecycle', 'status': 'passed', 'assertions': state_checks}]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def write_endurance_run(name, *, backend=None, core_db_url=None, cases=None):
+                run_dir = root / name
+                (run_dir / 'mixed-normal').mkdir(parents=True)
+                profile = {
+                    'coverage_suite': 'endurance',
+                    'phases': [{'name': 'mixed-normal'}],
+                    'cases': [{'name': 'chat'}, {'name': 'box'}, {'name': 'rag_chat'}],
+                }
+                if backend is not None:
+                    profile['database_backend'] = backend
+                if core_db_url is not None:
+                    profile['vars'] = {'core_db_url': core_db_url}
+                (run_dir / 'profile.json').write_text(json.dumps(profile))
+                payload = endurance_cases if cases is None else cases
+                (run_dir / 'mixed-normal/requests.jsonl').write_text(
+                    '\n'.join(json.dumps(item) for item in payload) + '\n'
+                )
+                return run_dir
+
+            def write_state_run(name, *, backend=None, core_db_url=None, cases=None):
+                run_dir = root / name
+                run_dir.mkdir(parents=True)
+                profile = {
+                    'coverage_suite': 'state',
+                    'smoke': {},
+                    'cases': [{'name': 'durable_state_lifecycle'}],
+                }
+                if backend is not None:
+                    profile['database_backend'] = backend
+                if core_db_url is not None:
+                    profile['vars'] = {'core_db_url': core_db_url}
+                (run_dir / 'profile.json').write_text(json.dumps(profile))
+                payload = state_cases if cases is None else cases
+                (run_dir / 'cases.json').write_text(json.dumps(payload))
+                return run_dir
+
+            sqlite_mixed = write_endurance_run('sqlite-mixed', backend='sqlite')
+            sqlite_state = write_state_run('sqlite-state', backend='sqlite')
+            pg_mixed = write_endurance_run('pg-mixed', backend='postgresql', core_db_url='[REDACTED]')
+            pg_state = write_state_run('pg-state', backend='postgresql', core_db_url='[REDACTED]')
+            pg_inferred = write_state_run('pg-inferred', core_db_url='[REDACTED]')
+
+            def status_of(runs):
+                out = write_report(runs, root / 'out')
+                self.assertEqual(out['evidence_errors'], [])
+                return next(item['status'] for item in out['contracts'] if item['id'] == 'persistence.postgres_parity')
+
+            # SQLite-only runs must never spoof PostgreSQL parity.
+            self.assertEqual(status_of([sqlite_mixed, sqlite_state]), 'not_run')
+            # Partial PG evidence (only one suite) must stay incomplete, not passed.
+            self.assertEqual(status_of([sqlite_mixed, sqlite_state, pg_mixed]), 'incomplete')
+            self.assertEqual(status_of([sqlite_mixed, sqlite_state, pg_state]), 'incomplete')
+            # Complete PG mixed + state evidence passes parity (explicit or inferred from redacted core_db_url).
+            self.assertEqual(status_of([sqlite_mixed, sqlite_state, pg_mixed, pg_state]), 'passed')
+            self.assertEqual(status_of([pg_mixed, pg_inferred]), 'passed')
+
+            # A failed PG assertion must fail parity even when SQLite passed or the peer PG suite is absent.
+            pg_failed_mixed = write_endurance_run(
+                'pg-failed-mixed',
+                backend='postgresql',
+                cases=[
+                    {'case': 'chat', 'status': 'ok', 'turn': 2, 'assertions': {'response': 'passed'}},
+                    {'case': 'box', 'status': 'failed', 'turn': 2, 'assertions': {'response': 'failed'}},
+                    {'case': 'rag_chat', 'status': 'ok', 'turn': 2, 'assertions': {'response': 'passed'}},
+                ],
+            )
+            self.assertEqual(status_of([sqlite_mixed, sqlite_state, pg_failed_mixed]), 'failed')
+            self.assertEqual(status_of([sqlite_mixed, sqlite_state, pg_failed_mixed, pg_state]), 'failed')
+
+            # Invalid catalog/profile database_backend and non-boolean require_all_bindings must fail closed.
+            bad_backend_profile = write_state_run('bad-backend', backend='mysql')
+            with self.assertRaises(ValueError):
+                collect(bad_backend_profile)
+
+            for mutation in (
+                lambda broken: broken['contracts'][0]['bindings'][0].update(database_backend='mysql'),
+                lambda broken: broken['contracts'][0].update(require_all_bindings='yes'),
+            ):
+                broken = copy.deepcopy(catalog())
+                mutation(broken)
+                bad_catalog = root / 'bad-catalog.json'
+                bad_catalog.write_text(json.dumps(broken))
+                with self.assertRaises(ValueError):
+                    load_catalog(bad_catalog)
+
 
 if __name__ == '__main__':
     unittest.main()
