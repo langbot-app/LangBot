@@ -88,6 +88,8 @@ function isExtensionsRoute(pathname: string): boolean {
 }
 
 const HOME_CONTENT_MAX_WIDTH = 'max-w-[1360px]';
+// Canvas pages use the whole screen instead of the reading width.
+const FULL_WIDTH_ROUTES = ['/home/workflows'];
 
 export default function HomeLayout({
   children,
@@ -294,7 +296,9 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
 
         <main className="min-h-0 min-w-0 flex-1 overflow-hidden px-4 pb-4 pt-0">
           <div
-            className={`mx-auto h-full w-full min-w-0 ${HOME_CONTENT_MAX_WIDTH}`}
+            className={`mx-auto h-full w-full min-w-0 ${
+              FULL_WIDTH_ROUTES.includes(pathname) ? '' : HOME_CONTENT_MAX_WIDTH
+            }`}
           >
             {/* Keep the shell (sidebar/header) visible while a lazily loaded
                 page chunk is still downloading. */}
