@@ -4,17 +4,10 @@ import type { DataLink } from './ports';
 export const netOf = (link: Pick<DataLink, 'source' | 'key'>) =>
   `${link.source}:${link.key}`;
 
-/** Apart from the green of a run and the grey of the execution order. */
-const COLORS = [
-  '#2563eb',
-  '#ea580c',
-  '#9333ea',
-  '#0891b2',
-  '#db2777',
-  '#ca8a04',
-  '#dc2626',
-  '#4f46e5',
-];
+/** Apart from the green of a run and the grey of the execution order; themed in global.css. */
+const COLORS = [1, 2, 3, 4, 5, 6, 7, 8].map(
+  (index) => `var(--workflow-line-${index})`,
+);
 
 /** A colour per variable. Ones used by the same steps never look alike. */
 export function netColors(links: DataLink[]): Map<string, string> {
