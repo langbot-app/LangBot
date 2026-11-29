@@ -37,7 +37,7 @@ async def _help(bot, event, settings, is_admin):
         if can_run(settings.get('plugin_permissions', {}).get(f'{owner}/{name}', 'everyone'), is_admin):
             localized = descriptions(manifest)
             lines.append(f'{prefix}{name} — {localized.get(language.get()) or localized.get("en_US", name)}')
-    service = getattr(bot.ap, 'workflow_service', None)
+    service = getattr(getattr(bot, 'ap', None), 'workflow_service', None)
     if service is not None:
         for workflow in await service.command_workflows(bot.execution_context):
             for trigger in workflow.get('triggers') or []:
