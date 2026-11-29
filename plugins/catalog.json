@@ -183,7 +183,7 @@
   },
   {
     "id": "RockChinQ/GitHubKit",
-    "version": "0.2.3",
+    "version": "0.2.4",
     "category": "misc",
     "path": "misc/GitHubKit",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GitHubKit"
