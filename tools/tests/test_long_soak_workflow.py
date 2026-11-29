@@ -101,9 +101,7 @@ class LongSoakEvidenceTests(unittest.TestCase):
     def _write_run(self, root, phase):
         (root / 'gate/suite').mkdir(parents=True)
         (root / 'gate/gate.json').write_text(json.dumps({'passed': True}), encoding='utf-8')
-        (root / 'gate/suite/summary.json').write_text(
-            json.dumps({'passed': True, 'phases': [phase]}), encoding='utf-8'
-        )
+        (root / 'gate/suite/summary.json').write_text(json.dumps({'passed': True, 'phases': [phase]}), encoding='utf-8')
 
     def test_assertion_script_accepts_the_real_suite_schema(self):
         with tempfile.TemporaryDirectory() as folder:
