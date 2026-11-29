@@ -27,7 +27,7 @@ from pkg.messages import (
     build_user_message,
     get_effective_prompt_config,
 )
-from pkg.rag import RagChunk, format_rag_chunks, retrieve_rag_chunks
+from pkg.rag import RagChunk, format_rag_chunks, prune_redundant_memory_records, retrieve_rag_chunks
 
 DEFAULT_HISTORY_FETCH_LIMIT = 50
 DEFAULT_CONTEXT_WINDOW_TOKENS = 200_000
@@ -494,6 +494,7 @@ class ContextAssembler:
         history_messages, history_cursors = await self._get_history_messages(checkpoint)
 
         prompt_messages = build_prompt_messages(await self._get_prompt_config())
+        prompt_messages = prune_redundant_memory_records(prompt_messages, rag_chunks)
         system_instructions = []
         if self.ctx.config.get("date-grounding", True) is not False:
             # Runtime clock, not the event timestamp: replayed events may be old.
