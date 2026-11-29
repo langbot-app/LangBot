@@ -330,6 +330,7 @@ class RuntimePipeline:
                     result.user_notice,
                     before_send=before_send,
                     reply_options=reply_options,
+                    is_final=True if result.result_type == pipeline_entities.ResultType.INTERRUPT else None,
                 )
             finally:
                 invalidate_execution_binding_lease()

@@ -1,3 +1,4 @@
+import { ActivitySettings } from './ActivitySettings';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Control } from 'react-hook-form';
@@ -260,7 +261,10 @@ export default function ChatConfigEditor({
   const writeOutputMisc = (next: Values) =>
     onStage('output', 'misc', next, true);
   const replyItems = useMemo(
-    () => (outputMisc?.config ?? []).filter((item) => item.type === 'boolean'),
+    () =>
+      (outputMisc?.config ?? []).filter(
+        (item) => item.type === 'boolean' && !item.name.startsWith('activity-'),
+      ),
     [outputMisc],
   );
   const hintItems = useMemo(
@@ -469,7 +473,12 @@ export default function ChatConfigEditor({
             {replyItems.length > 0 && (
               <Watch<Values> control={control} name="output.misc">
                 {(misc) => {
-                  const on = replyItems.filter((item) => misc?.[item.name]);
+                  const on = (outputMisc?.config ?? []).filter(
+                    (item) =>
+                      (item.name === 'remove-think' ||
+                        item.name === 'activity-enabled') &&
+                      misc?.[item.name],
+                  );
                   return (
                     <SettingRow
                       id="reply"
@@ -487,6 +496,11 @@ export default function ChatConfigEditor({
                       <p className="text-xs text-muted-foreground">
                         {t('pipelines.outputMovedToPolicy')}
                       </p>
+                      <ActivitySettings
+                        items={outputMisc?.config ?? []}
+                        values={misc ?? {}}
+                        onChange={writeOutputMisc}
+                      />
                       <SubsetForm
                         items={replyItems}
                         read={readOutputMisc}
