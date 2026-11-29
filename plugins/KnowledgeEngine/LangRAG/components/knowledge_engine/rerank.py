@@ -12,7 +12,7 @@ from components.observability.telemetry import hash_text
 logger = logging.getLogger(__name__)
 
 # Maximum characters per candidate passage sent to the LLM.
-_PASSAGE_TRUNCATE = 300
+_PASSAGE_TRUNCATE = 800
 
 RERANK_PROMPT = """\
 Given a query and candidate passages, rank the passages by relevance to the query.

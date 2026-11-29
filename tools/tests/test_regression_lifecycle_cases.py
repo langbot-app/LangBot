@@ -17,7 +17,7 @@ import tools.regression.regression_lifecycle_cases as lifecycle
 
 
 class LifecycleTest(unittest.TestCase):
-    def exercise(self, corruption=None):
+    def exercise(self, corruption=None, completed_error=None, return_details=False):
         suite = SimpleNamespace(
             variables={'chat_pipeline': 'fixture-pipeline'}, secrets=[], timeout=lambda limit: limit
         )
@@ -95,21 +95,46 @@ class LifecycleTest(unittest.TestCase):
         with (
             patch.object(lifecycle, 'api', side_effect=api),
             patch.object(lifecycle, 'CallbackReceiver', side_effect=receiver),
-            patch.object(lifecycle, 'completed'),
+            patch.object(lifecycle, 'completed', side_effect=completed_error) as completed_mock,
         ):
-            if corruption is None:
+            if completed_error is not None:
+                expected_error = (
+                    self.assertRaisesRegex(ValueError, 'duplicate terminal')
+                    if isinstance(completed_error, ValueError)
+                    else self.assertRaises(type(completed_error))
+                )
+                with expected_error:
+                    lifecycle.run_case(suite, case, row)
+                if isinstance(completed_error, ValueError):
+                    self.assertEqual(row['assertions']['callback_ledger'], 'failed')
+                else:
+                    self.assertNotIn('callback_ledger', row['assertions'])
+                self.assertEqual(row['assertions']['callback_cleanup'], 'passed')
+            elif corruption is None:
                 result = lifecycle.run_case(suite, case, row)
                 self.assertEqual(result['result'], 'LANGBOT_CALLBACK_RETRY_OK')
                 self.assertEqual([item['finals'] for item in result['deliveries']], [1, 1])
                 self.assertEqual(
                     row['assertions'],
-                    {'callback_retry': 'passed', 'callback_followup': 'passed', 'callback_cleanup': 'passed'},
+                    {
+                        'callback_retry': 'passed',
+                        'callback_followup': 'passed',
+                        'callback_ledger': 'passed',
+                        'callback_cleanup': 'passed',
+                    },
                 )
             else:
                 with self.assertRaisesRegex(ValueError, 'signature|Retry changed'):
                     lifecycle.run_case(suite, case, row)
                 self.assertEqual(row['assertions']['callback_retry'], 'failed')
                 self.assertEqual(row['assertions']['callback_cleanup'], 'passed')
+            if completed_error is None and corruption is None:
+                self.assertEqual(completed_mock.call_count, 2)
+                for completed_call in completed_mock.call_args_list:
+                    self.assertIs(completed_call.args[0], suite)
+                    self.assertIs(completed_call.args[1], row)
+                    self.assertTrue(completed_call.args[2].startswith('qa-callback-'))
+                    self.assertEqual(completed_call.args[3], 0)
         for worker in workers:
             worker.join(timeout=2)
             self.assertFalse(worker.is_alive())
@@ -118,12 +143,31 @@ class LifecycleTest(unittest.TestCase):
         self.assertFalse(receivers[0].thread.is_alive())
         with socket.socket() as client:
             self.assertNotEqual(client.connect_ex(receivers[0].server.server_address), 0)
+        if return_details:
+            return receivers[0].records, row, completed_mock
         return receivers[0].records
 
     def test_retry_followup_and_cleanup_use_actual_http_receipts(self):
         receipts = self.exercise()
         self.assertEqual([item['status'] for item in receipts], [503, 200, 200])
         self.assertEqual(receipts[0]['body'], receipts[1]['body'])
+
+    def test_ledger_failure_is_recorded_and_cleanup_still_runs(self):
+        _receipts, row, completed_mock = self.exercise(
+            completed_error=ValueError('duplicate terminal'), return_details=True
+        )
+        self.assertEqual(completed_mock.call_count, 1)
+        self.assertEqual(row['assertions']['callback_ledger'], 'failed')
+        self.assertEqual(row['assertions']['callback_cleanup'], 'passed')
+
+    def test_ledger_observation_timeout_remains_unclassified_and_cleanup_runs(self):
+        _receipts, row, completed_mock = self.exercise(
+            completed_error=lifecycle.UnresolvedRun('No unique terminal AgentRun before the observation deadline'),
+            return_details=True,
+        )
+        self.assertEqual(completed_mock.call_count, 1)
+        self.assertNotIn('callback_ledger', row['assertions'])
+        self.assertEqual(row['assertions']['callback_cleanup'], 'passed')
 
     def test_retry_after_headers_waits_for_the_first_flushed_receipt(self):
         receiver = lifecycle.CallbackReceiver('test-secret')

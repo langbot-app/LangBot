@@ -13,6 +13,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from tools.regression.http_bot import group_request, valid_group_settings
@@ -101,6 +102,7 @@ def validate(profile, *, load_overrides=None):
         'verification',
         'resource_limits',
         'coverage_suite',
+        'database_backend',
         'execution',
         'performance_mode',
         'scenario_groups',
@@ -122,6 +124,8 @@ def validate(profile, *, load_overrides=None):
             phase.update(load_overrides)
     if 'coverage_suite' in profile and not re.fullmatch(r'[a-z][a-z0-9_-]*', str(profile['coverage_suite'])):
         raise ValueError('coverage_suite must be a stable suite identifier')
+    if 'database_backend' in profile and profile['database_backend'] not in {'sqlite', 'postgresql'}:
+        raise ValueError('database_backend must be sqlite or postgresql')
     if profile.get('performance_mode', 'gate') not in {'gate', 'observe'}:
         raise ValueError('performance_mode must be gate or observe')
     if 'scenario_groups' in profile:
@@ -599,6 +603,15 @@ class Suite:
         self.secrets = [
             value for key, value in self.env.items() if ('API_KEY' in key or key == 'LANGBOT_QA_GROUP_SECRET') and value
         ]
+        database_urls = {
+            self.env.get('LANGBOT_REGRESSION_DATABASE_URL'),
+            profile.get('vars', {}).get('core_db_url'),
+        }
+        for database_url in database_urls - {None, ''}:
+            self.secrets.append(database_url)
+            password = urlsplit(database_url).password
+            if password:
+                self.secrets.append(unquote(password))
 
     def timeout(self, maximum):
         return self.execution.timeout(maximum) if self.execution else maximum
@@ -613,7 +626,11 @@ class Suite:
             private = self.output / '.private'
             private.mkdir(exist_ok=True, mode=0o700)
             path = private / name
-        path.write_text(json.dumps(value, ensure_ascii=False, indent=2))
+        serialized = json.dumps(value, ensure_ascii=False, indent=2)
+        if name != 'request.json':
+            for secret in self.secrets:
+                serialized = serialized.replace(secret, '[REDACTED]')
+        path.write_text(serialized)
         path.chmod(0o600)
         return str(path)
 

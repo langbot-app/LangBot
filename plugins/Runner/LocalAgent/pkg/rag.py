@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import typing
 from dataclasses import dataclass, field, replace
 
+from langbot_plugin.api.entities.builtin.provider.message import Message
 from langbot_plugin.api.proxies.runner import PermissionDeniedError, RunnerAPIProxy
 
 logger = logging.getLogger(__name__)
+
+_MEMORY_BLOCK_RE = re.compile(r"(.*?<memory-records>\n?)(.*?)(\n?</memory-records>.*)", re.DOTALL)
+_MEMORY_TEXT_RE = re.compile(r"<mem>(.*?)</mem>", re.DOTALL)
+_MEMORY_INDEX_PREFIX_RE = re.compile(r"^\[\d+\]\s*")
 
 
 @dataclass(frozen=True)
@@ -86,6 +92,8 @@ async def retrieve_rag_chunks(
     if not chunks:
         return []
 
+    chunks = deduplicate_rag_chunks(chunks)
+
     if rerank_model_id:
         try:
             scores = await api.invoke_rerank(
@@ -105,6 +113,79 @@ async def retrieve_rag_chunks(
 
     max_chunks = rerank_top_k if rerank_model_id else top_k
     return chunks[: max(1, max_chunks)]
+
+
+def _normalize_whitespace_lower(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def deduplicate_rag_chunks(chunks: list[RagChunk]) -> list[RagChunk]:
+    """Drop duplicate chunks with identical normalized content across knowledge bases."""
+    seen: set[str] = set()
+    unique: list[RagChunk] = []
+    for chunk in chunks:
+        key = _normalize_whitespace_lower(chunk.content)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        unique.append(chunk)
+    return unique
+
+
+def prune_redundant_memory_records(
+    prompt_messages: list[Message],
+    rag_chunks: list[RagChunk],
+) -> list[Message]:
+    """Remove LTM records whose <mem> quote already appears verbatim in RAG chunks.
+
+    Records with deterministic date hints or explicit update signals are kept so
+    temporal grounding and newer corrections are never lost.
+    """
+    if not prompt_messages or not rag_chunks:
+        return prompt_messages
+
+    normalized_rag = [text for chunk in rag_chunks if (text := _normalize_whitespace_lower(chunk.content))]
+    if not normalized_rag:
+        return prompt_messages
+
+    updated_messages: list[Message] = []
+    for msg in prompt_messages:
+        if getattr(msg, "role", None) != "system" or not isinstance(getattr(msg, "content", None), str):
+            updated_messages.append(msg)
+            continue
+        match = _MEMORY_BLOCK_RE.match(msg.content)
+        if not match:
+            updated_messages.append(msg)
+            continue
+
+        prefix, body, suffix = match.groups()
+        raw_records = [entry.strip() for entry in body.strip().split("\n\n") if entry.strip()]
+        kept: list[str] = []
+        for entry in raw_records:
+            mem_match = _MEMORY_TEXT_RE.search(entry)
+            if mem_match:
+                header = entry[: mem_match.start()]
+                norm_mem = _normalize_whitespace_lower(mem_match.group(1))
+                has_special_hint = "date_hint:" in header or "signal:update" in header
+                if (
+                    len(norm_mem) >= 24
+                    and not has_special_hint
+                    and any(norm_mem in rag_text for rag_text in normalized_rag)
+                ):
+                    continue
+            kept.append(_MEMORY_INDEX_PREFIX_RE.sub("", entry, count=1))
+
+        if not kept:
+            continue
+
+        renumbered = "\n\n".join(f"[{idx}] {entry}" for idx, entry in enumerate(kept, start=1))
+        new_content = f"{prefix}{renumbered}{suffix}"
+        if hasattr(msg, "model_copy"):
+            updated_messages.append(msg.model_copy(update={"content": new_content}))
+        else:
+            updated_messages.append(Message(role=msg.role, content=new_content))
+
+    return updated_messages
 
 
 def format_rag_chunks(chunks: list[RagChunk]) -> str:
