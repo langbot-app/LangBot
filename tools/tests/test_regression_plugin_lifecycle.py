@@ -84,7 +84,7 @@ class PluginLifecycleTests(unittest.TestCase):
                 return {'id': 7, 'status': 'succeeded'}
             raise AssertionError((method, path, body, expected, headers, check_name))
 
-        def fake_upload(_suite, _row, _content, label, *, expected='succeeded'):
+        def fake_upload(_suite, _row, _content, label, *, expected='succeeded', permissions_path=None):
             row.setdefault('assertions', {})[label + '_upload'] = 'passed'
             row['assertions'][label + '_task'] = 'passed'
             if expected == 'failed':
@@ -283,6 +283,67 @@ class PluginLifecycleTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(TimeoutError, 'did not finish'):
                 wait_task(suite, {}, 7, 'succeeded', 'install')
+
+    def test_completed_install_confirms_pending_permissions(self):
+        suite = SimpleNamespace(timeout=lambda seconds: seconds)
+        row = {}
+        task = {'id': 7, 'status': 'succeeded', 'pending_permission_confirmation': True}
+        permission_state = {
+            'permissions': [
+                {'category': 'workspace_operations', 'id': 'stats.basic'},
+                {'category': 'capabilities', 'id': 'bot.message.send'},
+            ]
+        }
+        confirmed = {'enabled': True, 'pending_confirmation': False}
+        with patch(
+            'tools.regression.regression_plugin_lifecycle.request',
+            side_effect=[task, permission_state, confirmed],
+        ) as request_mock:
+            wait_task(
+                suite,
+                row,
+                7,
+                'succeeded',
+                'install_v1',
+                permissions_path='/api/v1/plugins/regression-qa/probe/permissions',
+            )
+        self.assertEqual(
+            request_mock.call_args_list[1].args[2:4], ('GET', '/api/v1/plugins/regression-qa/probe/permissions')
+        )
+        self.assertEqual(
+            request_mock.call_args_list[2].args[2:4], ('PUT', '/api/v1/plugins/regression-qa/probe/permissions')
+        )
+        self.assertEqual(
+            request_mock.call_args_list[2].args[4],
+            {
+                'workspace_operations': ['stats.basic'],
+                'capabilities': ['bot.message.send'],
+                'confirm': True,
+            },
+        )
+        self.assertEqual(row['assertions']['permission_confirmation'], 'passed')
+
+    def test_pending_permission_error_propagates_for_cleanup(self):
+        suite = SimpleNamespace(timeout=lambda seconds: seconds)
+        row = {}
+        with (
+            patch(
+                'tools.regression.regression_plugin_lifecycle.request',
+                side_effect=[
+                    {'id': 7, 'status': 'succeeded', 'pending_permission_confirmation': True},
+                    ValueError('permission confirmation failed'),
+                ],
+            ),
+            self.assertRaisesRegex(ValueError, 'permission confirmation failed'),
+        ):
+            wait_task(
+                suite,
+                row,
+                7,
+                'succeeded',
+                'install_v1',
+                permissions_path='/api/v1/plugins/regression-qa/probe/permissions',
+            )
 
 
 if __name__ == '__main__':
