@@ -14,8 +14,14 @@ from ....entity.persistence.bot import Bot
 from ....entity.persistence.agent import Agent
 from ....entity.persistence.pipeline import LegacyPipeline
 from ....workflow.graph import CATALOG, validate
-from ....workflow.tree import execute_tree
-from ....workflow.triggers import event_patterns, validate_triggers
+from ....workflow.flow import blocking_issue, execute_flow
+from ....workflow.triggers import (
+    derive_triggers,
+    event_patterns,
+    start_for_event,
+    upgrade_graph,
+    validate_triggers,
+)
 from ....workflow.memory import RunMemory
 from ....workflow.runtime import WorkflowRuntime
 from ....entity.persistence.model import ASRModel, LLMModel, TTSModel
@@ -26,7 +32,20 @@ BASIC_STEPS = tuple(CATALOG)
 
 
 def initial_graph():
-    return {'nodes': [{'id': 'start', 'type': 'start', 'name': 'Start', 'config': {}}], 'edges': []}
+    return {'nodes': [{'id': 'start', 'type': 'start', 'name': 'Start', 'config': {'type': 'message'}}], 'edges': []}
+
+
+def without_secrets(graph):
+    """A graph copy whose webhook starts get their own secret when saved."""
+    return {
+        **graph,
+        'nodes': [
+            {**node, 'config': {key: value for key, value in node['config'].items() if key != 'secret'}}
+            if isinstance(node, dict) and node.get('type') == 'start' and isinstance(node.get('config'), dict)
+            else node
+            for node in graph.get('nodes', [])
+        ],
+    }
 
 
 def payload(value):
@@ -84,7 +103,7 @@ class WorkflowService:
         for row in rows.all():
             triggers = row.triggers if isinstance(row.triggers, list) else []
             if any(isinstance(item, dict) and item.get('type') == kind for item in triggers):
-                workflows.append(self.ap.persistence_mgr.serialize_model(model, row, masked_columns=['workspace_uuid']))
+                workflows.append(self._serialize(row))
         return workflows
 
     async def command_workflows(self, context) -> list[dict]:
@@ -96,11 +115,17 @@ class WorkflowService:
             scope_statement(sqlalchemy.select(model).where(model.uuid == workflow_uuid), model, context)
         )
         row = result.first()
-        return (
-            None
-            if row is None
-            else self.ap.persistence_mgr.serialize_model(model, row, masked_columns=['workspace_uuid'])
+        return None if row is None else self._serialize(row)
+
+    def _serialize(self, row):
+        workflow = self.ap.persistence_mgr.serialize_model(
+            persistence_workflow.Workflow, row, masked_columns=['workspace_uuid']
         )
+        graph = upgrade_graph(workflow['graph'], workflow.get('triggers'))
+        if graph is not workflow['graph']:
+            # Saved before starts carried their trigger.
+            workflow.update(graph=graph, triggers=derive_triggers(graph))
+        return workflow
 
     async def create_workflow(self, context: TenantContext, workflow_data: dict) -> str:
         workspace_uuid = require_workspace_uuid(context)
@@ -112,8 +137,9 @@ class WorkflowService:
             raise ValueError(f'Maximum number of workflows ({max_workflows}) reached')
 
         workflow_uuid = str(uuid.uuid4())
-        values = self.definition_values(workflow_data)
-        values.setdefault('graph', initial_graph())
+        data = dict(workflow_data)
+        data.setdefault('graph', {**initial_graph(), 'nodes': [{**initial_graph()['nodes'][0], 'config': {}}]})
+        values = self.definition_values(data)
         values.setdefault('name', 'New Workflow')
         values.setdefault('emoji', '🔄')
         await self.ap.persistence_mgr.execute_async(
@@ -133,7 +159,13 @@ class WorkflowService:
         if 'graph' in values and not isinstance(values['graph'], dict):
             raise ValueError('graph must be an object')
         if 'triggers' in values:
+            # Shorthand for a graph whose single start has no trigger yet.
+            if 'graph' not in values:
+                raise ValueError('Set triggers on the start steps of the graph')
             validate_triggers(values['triggers'])
+        if 'graph' in values:
+            graph = upgrade_graph(values['graph'], values.get('triggers'))
+            values.update(graph=graph, triggers=derive_triggers(graph))
         if 'timezone' in values:
             try:
                 ZoneInfo(values['timezone'])
@@ -194,8 +226,7 @@ class WorkflowService:
                 'description': original.get('description', ''),
                 'emoji': original.get('emoji'),
                 'is_enabled': False,
-                'graph': original['graph'],
-                'triggers': original['triggers'],
+                'graph': without_secrets(original['graph']),
                 'timezone': original['timezone'],
             },
         )
@@ -305,12 +336,14 @@ class WorkflowService:
         graph=None,
         trigger_data=None,
         user_id=None,
+        start=None,
     ):
         workspace = require_workspace_uuid(execution_context)
         workflow = await self.get_workflow(execution_context, workflow_uuid)
         if workflow is None:
             raise ValueError('Workflow not found')
-        graph = workflow['graph'] if graph is None else graph
+        graph = workflow['graph'] if graph is None else upgrade_graph(graph)
+        triggers = derive_triggers(graph)
         execution_uuid = str(uuid.uuid4())
         runtime = runtime or WorkflowRuntime(execution_context)
         runtime.session_id = session_id
@@ -333,8 +366,8 @@ class WorkflowService:
             trigger='event' if event_data else trigger_type if trigger_type not in ('test', 'workflow') else 'message',
             bot_uuid=execution_context.bot_uuid or '',
             args=(trigger_data or {}).get('args', {}) if trigger_type in ('command', 'test') else {},
-            payload=(trigger_data or {}).get('payload', {}) if trigger_type == 'webhook' else {},
-            target=(trigger_data or {}).get('target', {}) if trigger_type == 'schedule' else {},
+            payload=(trigger_data or {}).get('payload', {}) if trigger_type in ('webhook', 'test') else {},
+            target=(trigger_data or {}).get('target', {}) if trigger_type in ('schedule', 'test') else {},
             event=event_data,
             event_type=event_data.get('type', ''),
             images=[],
@@ -365,10 +398,11 @@ class WorkflowService:
         error = None
         try:
             issues = await self.validate_graph(execution_context, graph)
-            rejected = next((issue for issue in issues if issue['severity'] == 'error'), None)
-            if rejected:
-                error = ': '.join(str(rejected[key]) for key in ('node_id', 'field', 'code') if rejected.get(key))
-            else:
+            start = start or self._start_of(graph, triggers, trigger_type, message['event_type'])
+            if start is not None and start not in {node.get('id') for node in graph['nodes']}:
+                raise ValueError('Start step not found')
+            error = blocking_issue(graph, issues, start)
+            if not error:
                 memory = RunMemory(
                     self.ap.persistence_mgr,
                     workspace,
@@ -379,7 +413,7 @@ class WorkflowService:
                     test=runtime.test,
                 )
                 await memory.load()
-                steps, error = await execute_tree(
+                steps, error = await execute_flow(
                     graph,
                     message,
                     ap=self.ap,
@@ -395,6 +429,7 @@ class WorkflowService:
                     models=None,
                     targets=None,
                     issues=issues,
+                    start=start,
                     now=datetime.now(ZoneInfo(workflow['timezone'])),
                 )
                 for step in steps:
@@ -445,6 +480,21 @@ class WorkflowService:
         if error:
             raise WorkflowExecutionFailedError(execution_uuid, error)
         return execution_uuid, runtime
+
+    @staticmethod
+    def _start_of(graph, triggers, trigger_type, event_type):
+        start = start_for_event(triggers, event_type or 'message.received')
+        if start is not None:
+            return start
+        nodes = [
+            node['id'] for node in graph.get('nodes', []) if isinstance(node, dict) and node.get('type') == 'start'
+        ]
+        if trigger_type in ('test', 'workflow') and len(nodes) == 1:
+            return nodes[0]
+        if len(nodes) <= 1:
+            # An unusable single start is reported by validation.
+            return None
+        raise ValueError('This workflow has no start for this event')
 
     async def get_node_types(self):
         return [

@@ -5047,6 +5047,22 @@ const enUS = {
       zoomIn: 'Zoom in',
       zoomOut: 'Zoom out',
       reset: 'Reset view',
+      output: 'output',
+      moreOutputs: '{{count}} more',
+      lessOutputs: 'Show less',
+      removeEdge: 'Remove connection',
+      removeLink: 'Remove this variable',
+      complexLink:
+        'This variable is part of a template expression. Edit it in the field.',
+      notUpstream:
+        'Only steps that run before this one can be used. Connect the execution order first.',
+      tidy: 'Tidy up',
+      undo: 'Undo',
+      redo: 'Redo',
+      allLines: 'All variable lines',
+      allLinesHint: 'Off: only the lines of the selected step stand out.',
+      legendFlow: 'Execution order',
+      legendData: 'Variable source',
     },
     branches: {
       else: 'Other',
@@ -5100,10 +5116,16 @@ const enUS = {
       required_missing: 'A required setting is empty',
       model_not_found: 'The selected model no longer exists',
       target_not_found: 'The selected processor no longer exists',
-      unreachable: 'This step is never reached',
+      unreachable: 'Not connected to a start, so it never runs',
       empty_category: 'Every category needs a name',
       template_invalid: 'The text has a template error',
       box_unavailable: 'The sandbox is not enabled on this instance',
+      cycle: 'These steps form a loop',
+      invalid_graph: 'The connections here are not valid',
+      duplicate_start: 'Another start already handles this',
+      trigger_invalid: 'Finish setting up this start',
+      ref_maybe_empty:
+        'Uses a step that some paths skip; the variable is empty then',
     },
     form: {
       model: 'Model',
@@ -5125,6 +5147,7 @@ const enUS = {
       runOutputs: 'Output',
       unsupported: 'This step cannot be edited here yet.',
       noModelsSpeech: 'No speech models yet. Add one under Models first.',
+      inputHint: "The text to analyze, usually the user's message",
     },
     start: {
       messageTitle: 'Runs when a bot route picks this workflow',
@@ -5261,6 +5284,7 @@ const enUS = {
       hint: 'Results of earlier steps · gray values come from the last test run',
       none: 'No earlier results yet. Add steps above this one first.',
       memory: 'Memory',
+      sources: 'Variable sources',
     },
     test: {
       title: 'Test run',
@@ -5285,6 +5309,7 @@ const enUS = {
       sendEvent: 'Simulate event',
       mockHint:
         'Platform actions are simulated here, like in Agent debugging: nothing is sent to a real platform.',
+      startFrom: 'Start from',
     },
     run: {
       status: {
@@ -5343,7 +5368,7 @@ const enUS = {
         http: 'Look it up',
         llm: 'Write the reply',
         prompt:
-          "Answer the user's question using the data below.\nQuestion: {{ start.text }}\nData: {{ http_1.body }}",
+          "Answer the user's question using the data below.\nQuestion: {{ trigger.text }}\nData: {{ http_1.body }}",
       },
     },
     knowledge: {
@@ -5594,6 +5619,32 @@ const enUS = {
       feedback_content: 'Feedback',
       action: 'Platform event name',
       data: 'Event data',
+    },
+    starts: {
+      handles: 'Handles',
+      add: 'Add start',
+      addCount: 'Add {{count}} start(s)',
+      current: 'Current trigger',
+      event: 'Event',
+      eventTitle: 'Choose events',
+      eventHint: 'Each event becomes a start with its own flow.',
+      unsupported: 'None of your current bots send this event',
+      wholeGroup: '{{name}} · all events',
+    },
+    ports: {
+      prompt: 'Prompt',
+      instruction: 'Instruction',
+      input: 'Input text',
+      query: 'Query',
+      text: 'Text',
+      voice: 'Voice',
+      image: 'Image',
+      url: 'URL',
+      body: 'Body',
+      headers: 'Header',
+      target_id: 'Chat ID',
+      value: 'Value',
+      seed: 'Same result for',
     },
   },
   workspaceOperations: {

@@ -1248,6 +1248,13 @@ export interface WorkflowStep {
   type: WorkflowStepType;
   name: string;
   config: Record<string, unknown>;
+  /** Place on the canvas. */
+  position?: WorkflowPosition;
+}
+
+export interface WorkflowPosition {
+  x: number;
+  y: number;
 }
 
 export interface WorkflowEdge {
@@ -1360,6 +1367,10 @@ export interface WorkflowTestRequest {
   triggers?: WorkflowTrigger[];
   /** Simulate a platform event instead of a message. */
   event?: { type: string; data: Record<string, unknown> };
+  /** Run from this start step. */
+  start?: string;
+  /** Request body for a webhook start. */
+  payload?: Record<string, unknown>;
 }
 
 export interface ApiRespWorkflowTest {

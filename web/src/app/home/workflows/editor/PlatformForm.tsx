@@ -13,6 +13,7 @@ import {
   STANDARD_EVENTS,
   type ApiParam,
 } from '../lib/platform';
+import { triggerOf, upstreamStarts } from '../lib/flow';
 import { useEditor } from './EditorContext';
 import { Field, GroupedSelect, OptionSelect, useFieldError } from './fields';
 import { Advanced, OnError, str, type FormProps } from './forms';
@@ -115,7 +116,7 @@ function matches(patterns: string[], toolPatterns: string[]) {
 
 export function PlatformForm({ step, config, set }: FormProps) {
   const { t } = useTranslation();
-  const { resources, triggers } = useEditor();
+  const { resources, graph } = useEditor();
   const error = useFieldError(step.id);
   const action = str(config.action);
   const params = (config.params as Params) ?? {};
@@ -123,7 +124,8 @@ export function PlatformForm({ step, config, set }: FormProps) {
     (tool) => !STEP_ONLY.has(tool.name),
   );
   const tool = tools.find((item) => item.name === action);
-  const events = triggerEvents(triggers);
+  // Only the flows this step belongs to matter.
+  const events = triggerEvents(upstreamStarts(graph, step.id).map(triggerOf));
   const eventTools = tools.filter(
     (item) =>
       item.scope === 'event' &&
@@ -358,11 +360,11 @@ function ParamInput({
     return (
       <Field label={label}>
         <OptionSelect
-          value={str(value) || '{{ start.chat_type }}'}
+          value={str(value) || '{{ trigger.chat_type }}'}
           onChange={onChange}
           options={[
             {
-              value: '{{ start.chat_type }}',
+              value: '{{ trigger.chat_type }}',
               label: t('workflows.platform.currentChat'),
             },
             ...options.map((item) => ({

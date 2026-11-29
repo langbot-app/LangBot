@@ -62,8 +62,9 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
       'message_id',
       'platform',
       'images',
+      'voice',
     ],
-    defaults: () => ({}),
+    defaults: () => ({ type: 'message' }),
   },
   llm: {
     type: 'llm',
@@ -73,7 +74,7 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
     outputs: ['text'],
     defaults: () => ({
       model_uuid: '',
-      prompt: '{{ start.text }}',
+      prompt: '{{ trigger.text }}',
       use_history: true,
       on_error: 'stop',
     }),
@@ -87,6 +88,7 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
     branching: 'categories',
     defaults: () => ({
       model_uuid: '',
+      input: '{{ trigger.text }}',
       categories: [{ id: 'c1', label: '', description: '' }],
     }),
   },
@@ -98,6 +100,7 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
     outputs: ['ok'],
     defaults: () => ({
       model_uuid: '',
+      input: '{{ trigger.text }}',
       fields: [{ key: '', description: '', type: 'text' }],
     }),
   },
@@ -107,7 +110,7 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
     icon: BookOpen,
     tone: AI,
     outputs: ['text', 'chunks'],
-    defaults: () => ({ kb_uuid: '', query: '{{ start.text }}', top_k: 5 }),
+    defaults: () => ({ kb_uuid: '', query: '{{ trigger.text }}', top_k: 5 }),
   },
   tts: {
     type: 'tts',
@@ -123,7 +126,7 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
     icon: Mic,
     tone: AI,
     outputs: ['text'],
-    defaults: () => ({ model_uuid: '', voice: '{{ start.voice }}' }),
+    defaults: () => ({ model_uuid: '', voice: '{{ trigger.voice }}' }),
   },
   condition: {
     type: 'condition',
@@ -138,7 +141,7 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
           id: 'case1',
           label: '',
           match: 'all',
-          rules: [{ left: '{{ start.text }}', op: 'contains', right: '' }],
+          rules: [{ left: '{{ trigger.text }}', op: 'contains', right: '' }],
         },
       ],
     }),

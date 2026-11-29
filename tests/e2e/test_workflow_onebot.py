@@ -68,7 +68,7 @@ def test_workflow_classification_wire(request):
                 assert data['code'] == 0, data
                 return data['data']
 
-            from tests.unit_tests.workflow.test_tree import node
+            from tests.unit_tests.workflow.test_flow import node
 
             account = {'user': 'workflow@example.com', 'password': 'isolated-test-password'}
             await api('POST', 'user/init', account)
@@ -102,7 +102,7 @@ def test_workflow_classification_wire(request):
             created = await api('POST', 'workflows', {'name': 'Order classifier', 'graph': graph})
             assert not created['issues'], created['issues']
             workflow = created['workflow']['uuid']
-            from tests.unit_tests.workflow.test_tree import path
+            from tests.unit_tests.workflow.test_flow import path
 
             agent = (
                 await api(

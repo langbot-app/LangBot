@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CircleAlert,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { backendClient } from '@/app/infra/http';
@@ -27,6 +28,8 @@ import {
 } from '@/app/home/agents/components/debug-event-data';
 import { OptionSelect } from './fields';
 import { useEditor } from './EditorContext';
+import { startsOf, triggerOf, upstreamStarts } from '../lib/flow';
+import { useStepTitle } from './summary';
 
 interface Turn {
   text: string;
@@ -44,85 +47,117 @@ export default function TestRunPanel({
   onResult: (result: ApiRespWorkflowTest | null) => void;
 }) {
   const { t } = useTranslation();
-  const { triggers } = useEditor();
+  const { selected } = useEditor();
+  const title = useStepTitle();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState('');
   const [sessionType, setSessionType] = useState<'person' | 'group'>('person');
   const [running, setRunning] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
-  // Events the start step listens to, so a test can simulate one like a bot would.
-  const testEvents = useMemo(() => {
-    const patterns = triggers.flatMap((trigger) =>
-      trigger.type === 'event' ? ((trigger.events as string[]) ?? []) : [],
-    );
-    return [
-      ...new Set(
-        patterns.flatMap((pattern) =>
-          pattern === '*'
-            ? STANDARD_EVENTS
-            : pattern.endsWith('.*')
-              ? STANDARD_EVENTS.filter((event) =>
-                  event.startsWith(pattern.slice(0, -1)),
-                )
-              : [pattern],
-        ),
+  const starts = startsOf(graph);
+  const [startId, setStartId] = useState('');
+  const start = starts.find((step) => step.id === startId) ?? starts[0];
+  const trigger = start && triggerOf(start);
+  const kind = trigger?.type ?? 'message';
+  // Follow the flow being edited.
+  useEffect(() => {
+    const flow = selected ? upstreamStarts(graph, selected) : [];
+    if (flow.length && !flow.some((step) => step.id === startId))
+      setStartId(flow[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
+
+  const patterns =
+    kind === 'event' ? ((trigger?.events as string[]) ?? []) : [];
+  const events = [
+    ...new Set(
+      patterns.flatMap((pattern) =>
+        pattern.includes('*')
+          ? STANDARD_EVENTS.filter(
+              (event) =>
+                pattern === '*' || event.startsWith(pattern.slice(0, -1)),
+            )
+          : [pattern],
       ),
-    ];
-  }, [triggers]);
-  const [mode, setMode] = useState<'message' | 'event'>('message');
+    ),
+  ];
   const [eventType, setEventType] = useState('');
   const [eventText, setEventText] = useState('{}');
-  const sample = (type: string) =>
-    JSON.stringify(
-      createDebugEventData(
-        type,
-        {
-          user: t('agents.debugData.sampleUser'),
-          message: t('agents.debugData.sampleMessage'),
-          feedback: t('agents.debugData.sampleFeedback'),
-        },
-        true,
-      ),
-      null,
-      2,
-    );
+  const [payloadText, setPayloadText] = useState('{}');
+  const currentEvent = events.includes(eventType)
+    ? eventType
+    : (events[0] ?? '');
   const pickEvent = (type: string) => {
     setEventType(type);
-    setEventText(sample(type));
+    setEventText(
+      JSON.stringify(
+        createDebugEventData(
+          type,
+          {
+            user: t('agents.debugData.sampleUser'),
+            message: t('agents.debugData.sampleMessage'),
+            feedback: t('agents.debugData.sampleFeedback'),
+          },
+          true,
+        ),
+        null,
+        2,
+      ),
+    );
   };
-  const eventMode = mode === 'event' && testEvents.length > 0;
-  const currentEvent = testEvents.includes(eventType)
-    ? eventType
-    : (testEvents[0] ?? '');
   useEffect(() => {
-    if (testEvents.length && !testEvents.includes(eventType))
-      pickEvent(testEvents[0]);
+    if (currentEvent && currentEvent !== eventType) pickEvent(currentEvent);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [testEvents]);
+  }, [currentEvent]);
+  const command = kind === 'command' ? `/${String(trigger?.name ?? '')}` : '';
+  useEffect(() => {
+    if (command) setText(`${command} `);
+  }, [command, startId]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [turns, running]);
 
+  const chat = kind === 'message' || kind === 'command';
+  const eventData = kind === 'event' ? parseDebugEventData(eventText) : null;
+  const payload = kind === 'webhook' ? parseDebugEventData(payloadText) : null;
+  const ready =
+    !!start &&
+    (chat
+      ? Boolean(text.trim())
+      : kind === 'event'
+        ? Boolean(eventData && currentEvent)
+        : kind === 'webhook'
+          ? Boolean(payload)
+          : true);
+
   const send = async () => {
-    const eventData = eventMode ? parseDebugEventData(eventText) : null;
-    const message = eventMode ? '' : text.trim();
-    if ((!message && !eventData) || running) return;
-    if (!eventMode) setText('');
+    if (!ready || running) return;
+    const message = chat ? text.trim() : '';
+    if (chat) setText(command ? `${command} ` : '');
     setRunning(true);
     setTurns((current) => [
       ...current,
-      { text: eventMode ? eventPatternLabel(currentEvent, t) : message },
+      {
+        text:
+          kind === 'event'
+            ? eventPatternLabel(currentEvent, t)
+            : message || title(start),
+      },
     ]);
     try {
       const result = await backendClient.testWorkflow(workflowId, {
         text: message,
         session_type: sessionType,
         graph,
-        triggers,
+        // Like on a bot, a message naming a command runs that command.
+        ...(kind === 'message' && message.startsWith('/')
+          ? {}
+          : { start: start.id }),
         ...(eventData
           ? { event: { type: currentEvent, data: eventData } }
           : {}),
+        ...(payload ? { payload } : {}),
       });
       onResult(result);
       setTurns((current) =>
@@ -232,51 +267,29 @@ export default function TestRunPanel({
         <div ref={bottom} />
       </div>
       <div className="space-y-2 border-t p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {testEvents.length > 0 && (
-              <ToggleGroup
-                type="single"
-                size="sm"
-                variant="outline"
-                value={mode}
-                onValueChange={(value) =>
-                  value && setMode(value as 'message' | 'event')
-                }
-              >
-                <ToggleGroupItem value="message" className="px-3 text-xs">
-                  {t('workflows.test.message')}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="event" className="px-3 text-xs">
-                  {t('workflows.test.event')}
-                </ToggleGroupItem>
-              </ToggleGroup>
-            )}
-            {!eventMode && (
-              <ToggleGroup
-                type="single"
-                size="sm"
-                variant="outline"
-                value={sessionType}
-                onValueChange={(value) =>
-                  value && setSessionType(value as 'person' | 'group')
-                }
-              >
-                <ToggleGroupItem value="person" className="px-3 text-xs">
-                  {t('workflows.test.person')}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="group" className="px-3 text-xs">
-                  {t('workflows.test.group')}
-                </ToggleGroupItem>
-              </ToggleGroup>
-            )}
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          {starts.length > 1 ? (
+            <OptionSelect
+              value={start?.id ?? ''}
+              onChange={setStartId}
+              ariaLabel={t('workflows.test.startFrom')}
+              className="h-8 min-w-0 flex-1 text-xs"
+              options={starts.map((step) => ({
+                value: step.id,
+                label: title(step),
+              }))}
+            />
+          ) : (
+            <span className="truncate text-xs text-muted-foreground">
+              {start && title(start)}
+            </span>
+          )}
           {turns.length > 0 && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 text-xs text-muted-foreground"
+              className="h-7 shrink-0 text-xs text-muted-foreground"
               onClick={() => {
                 setTurns([]);
                 onResult(null);
@@ -287,59 +300,92 @@ export default function TestRunPanel({
             </Button>
           )}
         </div>
-        {eventMode && (
+        {chat && (
+          <ToggleGroup
+            type="single"
+            size="sm"
+            variant="outline"
+            value={sessionType}
+            onValueChange={(value) =>
+              value && setSessionType(value as 'person' | 'group')
+            }
+          >
+            <ToggleGroupItem value="person" className="px-3 text-xs">
+              {t('workflows.test.person')}
+            </ToggleGroupItem>
+            <ToggleGroupItem value="group" className="px-3 text-xs">
+              {t('workflows.test.group')}
+            </ToggleGroupItem>
+          </ToggleGroup>
+        )}
+        {kind === 'event' && (
           <div className="max-h-72 space-y-2 overflow-y-auto">
-            <OptionSelect
-              value={currentEvent}
-              onChange={pickEvent}
-              ariaLabel={t('workflows.test.eventType')}
-              options={testEvents.map((event) => ({
-                value: event,
-                label: eventPatternLabel(event, t),
-              }))}
-            />
+            {events.length > 1 && (
+              <OptionSelect
+                value={currentEvent}
+                onChange={pickEvent}
+                ariaLabel={t('workflows.test.eventType')}
+                options={events.map((event) => ({
+                  value: event,
+                  label: eventPatternLabel(event, t),
+                }))}
+              />
+            )}
             <AgentEventDataEditor
               eventType={currentEvent}
               value={eventText}
               onChange={setEventText}
               processor
             />
-            <Button
-              type="button"
-              className="w-full"
-              disabled={running || !parseDebugEventData(eventText)}
-              onClick={() => void send()}
-            >
-              <Send className="size-4" />
-              {t('workflows.test.sendEvent')}
-            </Button>
-            <p className="text-xs text-muted-foreground">
-              {t('workflows.test.mockHint')}
-            </p>
           </div>
         )}
-        <form
-          className={cn('flex gap-2', eventMode && 'hidden')}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void send();
-          }}
-        >
-          <Input
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder={t('workflows.test.placeholder')}
-            aria-label={t('workflows.test.placeholder')}
+        {kind === 'webhook' && (
+          <Textarea
+            rows={5}
+            spellCheck={false}
+            className="font-mono text-xs"
+            aria-label={t('workflows.outputs.payload')}
+            value={payloadText}
+            onChange={(event) => setPayloadText(event.target.value)}
           />
+        )}
+        {chat ? (
+          <form
+            className="flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void send();
+            }}
+          >
+            <Input
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder={t('workflows.test.placeholder')}
+              aria-label={t('workflows.test.placeholder')}
+            />
+            <Button
+              type="submit"
+              size="icon"
+              disabled={running || !ready}
+              aria-label={t('workflows.test.send')}
+            >
+              <Send className="size-4" />
+            </Button>
+          </form>
+        ) : (
           <Button
-            type="submit"
-            size="icon"
-            disabled={running || !text.trim()}
-            aria-label={t('workflows.test.send')}
+            type="button"
+            className="w-full"
+            disabled={running || !ready}
+            onClick={() => void send()}
           >
             <Send className="size-4" />
+            {t('workflows.test.sendEvent')}
           </Button>
-        </form>
+        )}
+        <p className="text-xs text-muted-foreground">
+          {t('workflows.test.mockHint')}
+        </p>
       </div>
     </div>
   );

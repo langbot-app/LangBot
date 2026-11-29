@@ -1,5 +1,10 @@
-"""Workflow triggers: what starts a run besides a bot message route."""
+"""Workflow triggers: what starts a run besides a bot message route.
 
+Each ``start`` step of a graph carries one trigger as its config. The
+``triggers`` column is derived from them and adds the ``start`` step id.
+"""
+
+import copy
 import re
 import secrets
 
@@ -187,3 +192,129 @@ def validate_triggers(triggers):
                 trigger['secret'] = secrets.token_urlsafe(24)
             continue
         raise ValueError('Unsupported workflow trigger')
+
+
+REF_BLOCK = re.compile(r'\{\{.*?\}\}|\{%.*?%\}', re.S)
+
+
+def _starts(graph):
+    nodes = graph.get('nodes') if isinstance(graph, dict) else None
+    return [
+        node
+        for node in (nodes if isinstance(nodes, list) else [])
+        if isinstance(node, dict) and node.get('type') == 'start' and isinstance(node.get('config'), dict)
+    ]
+
+
+def start_error(config):
+    """Why a start cannot fire yet, or None."""
+    try:
+        validate_triggers([dict(config)])
+    except (ValueError, TypeError, AttributeError) as exc:
+        return str(exc) or 'Invalid trigger'
+    return None
+
+
+def _claims(config):
+    """What a start listens to; two starts must not listen to the same thing."""
+    kind = config.get('type')
+    if kind == 'message':
+        return [('event', 'message.received')]
+    if kind == 'event':
+        return [('event', event) for event in config.get('events') or []]
+    if kind == 'command':
+        return [('command', name) for name in (config.get('name'), *(config.get('aliases') or [])) if name]
+    return []
+
+
+def start_conflicts(nodes):
+    """Ids of starts that repeat an event or command of an earlier start."""
+    taken, conflicts = set(), []
+    for node in nodes:
+        if start_error(node['config']):
+            continue
+        claims = set(_claims(node['config']))
+        if claims & taken:
+            conflicts.append(node['id'])
+        taken |= claims
+    return conflicts
+
+
+def derive_triggers(graph):
+    """Triggers of every usable start; webhook starts receive their secret here."""
+    starts = [node for node in _starts(graph) if isinstance(node.get('id'), str)]
+    conflicts = set(start_conflicts(starts))
+    triggers = []
+    for node in starts:
+        if node['id'] in conflicts or start_error(node['config']):
+            continue
+        validate_triggers([node['config']])
+        triggers.append({**node['config'], 'start': node['id']})
+    return triggers
+
+
+def upgrade_graph(graph, triggers=None):
+    """Give a graph with one unconfigured start a start per trigger, all leading to its first step."""
+    starts = _starts(graph)
+    if len(starts) != 1 or starts[0]['config'].get('type'):
+        return graph
+    expanded = []
+    for trigger in triggers if isinstance(triggers, list) and triggers else [{'type': 'message'}]:
+        trigger = {key: value for key, value in trigger.items() if key != 'start'}
+        if trigger.get('type') == 'event' and isinstance(trigger.get('events'), list):
+            expanded.extend({**trigger, 'events': [event]} for event in trigger['events'])
+        else:
+            expanded.append(trigger)
+    graph = copy.deepcopy(graph)
+    first = _starts(graph)[0]
+    ids = {node.get('id') for node in graph['nodes'] if isinstance(node, dict)}
+    first['config'] = expanded[0]
+    outgoing = [
+        edge for edge in graph.get('edges') or [] if isinstance(edge, dict) and edge.get('from') == first.get('id')
+    ]
+    if len(expanded) > 1:
+        # Shared steps read whichever start fired.
+        pattern = re.compile(rf'(?<![\w.]){re.escape(str(first.get("id")))}(?=[.\[])')
+
+        def rewrite(value):
+            if isinstance(value, str):
+                return REF_BLOCK.sub(lambda match: pattern.sub('trigger', match.group(0)), value)
+            if isinstance(value, list):
+                return [rewrite(item) for item in value]
+            if isinstance(value, dict):
+                return {key: rewrite(item) for key, item in value.items()}
+            return value
+
+        for node in graph['nodes']:
+            if isinstance(node, dict) and node.get('type') != 'start' and isinstance(node.get('config'), dict):
+                code = node['config'].get('code') if node.get('type') == 'code' else None
+                node['config'] = rewrite(node['config'])
+                if code is not None:
+                    node['config']['code'] = code
+        first['name'] = ''
+    index = 1
+    for trigger in expanded[1:]:
+        index += 1
+        while f'start_{index}' in ids:
+            index += 1
+        ident = f'start_{index}'
+        ids.add(ident)
+        graph['nodes'].append({'id': ident, 'type': 'start', 'name': '', 'config': trigger})
+        graph['edges'].extend({**edge, 'from': ident} for edge in outgoing)
+    return graph
+
+
+def start_for_event(triggers, event_type):
+    """The start that handles an event; the most specific pattern wins."""
+    best = None
+    for trigger in triggers or []:
+        if trigger.get('type') == 'message':
+            patterns = ['message.received'] if event_type == 'message.received' else []
+        elif trigger.get('type') == 'event':
+            patterns = [pattern for pattern in trigger.get('events') or [] if _covers(pattern, event_type)]
+        else:
+            continue
+        for pattern in patterns:
+            if best is None or len(pattern) > best[0]:
+                best = (len(pattern), trigger.get('start'))
+    return best[1] if best else None

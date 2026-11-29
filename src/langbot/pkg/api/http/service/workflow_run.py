@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
 
@@ -7,6 +8,7 @@ from ..authz import Permission, require_permission
 from ..context import ExecutionContext, RequestContext
 from ....workflow.entities import MessageContext
 from ....workflow.runtime import WorkflowRuntime
+from ....workflow.triggers import derive_triggers, parse_command_args, upgrade_graph
 from .workflow import WorkflowExecutionFailedError
 
 
@@ -20,15 +22,25 @@ async def run_workflow(
     graph: dict | None = None,
     triggers: list | None = None,
     event: dict | None = None,
+    start: str | None = None,
+    payload: dict | None = None,
 ) -> dict:
     require_permission(context, Permission.RUNTIME_OPERATE)
     if graph is not None:
         require_permission(context, Permission.RESOURCE_MANAGE)
         if not isinstance(graph, dict):
             raise ValueError('graph must be an object')
-    if event is not None:
+    if start is not None and not isinstance(start, str):
+        raise ValueError('start must be the id of a start step')
+    if payload is not None and (not isinstance(payload, dict) or len(json.dumps(payload)) > 256 * 1024):
+        raise ValueError('payload must be an object under 256 KB')
+    if event is not None or start is not None:
         message = message or ''
-    if not isinstance(message, str) or (event is None and not message.strip()) or len(message) > 100_000:
+    if (
+        not isinstance(message, str)
+        or (event is None and start is None and not message.strip())
+        or len(message) > 100_000
+    ):
         raise ValueError('message must contain 1..100000 characters')
     if session_type not in ('person', 'group'):
         raise ValueError('session_type must be person or group')
@@ -98,7 +110,19 @@ async def run_workflow(
         return forward
 
     runtime.dispatch = dispatcher(runtime, message)
-    args = None if event is not None else await _command_args(ap, execution_context, workflow_uuid, message, triggers)
+    definition = {}
+    if graph is not None:
+        graph = definition = upgrade_graph(graph, triggers)
+    elif start is not None or message.strip().startswith('/'):
+        workflow = await ap.workflow_service.get_workflow(execution_context, workflow_uuid)
+        definition = (workflow or {}).get('graph') or {}
+    declared = derive_triggers(definition)
+    chosen = next((trigger for trigger in declared if trigger['start'] == start), None)
+    args = None
+    if event is None:
+        command, args = _command_args(declared, message, start)
+        start = command or start
+    target = (chosen or {}).get('targets') or []
     error = None
     try:
         execution_uuid, runtime = await ap.workflow_service.execute_workflow(
@@ -110,7 +134,10 @@ async def run_workflow(
                 'message': message,
                 **({'args': args} if args is not None else {}),
                 **({'event': event_data} if event_data is not None else {}),
+                **({'payload': payload} if payload is not None else {}),
+                **({'target': target[0]} if target else {}),
             },
+            start=start,
             message_context=message_context,
             session_id=session_id,
             user_id='manual',
@@ -130,23 +157,18 @@ async def run_workflow(
     }
 
 
-async def _command_args(ap, execution_context, workflow_uuid, message, triggers):
-    """Parse `/name args` like the bot would when the text calls one of this workflow's commands."""
-    from ....workflow.triggers import parse_command_args
-
+def _command_args(triggers, message, start=None):
+    """Parse `/name args` like the bot would; returns the command's start and its arguments."""
     body = message.strip()
     if not body.startswith('/'):
-        return None
-    if triggers is None:
-        workflow = await ap.workflow_service.get_workflow(execution_context, workflow_uuid)
-        triggers = (workflow or {}).get('triggers') or []
+        return None, None
     name, _, rest = body[1:].partition(' ')
-    for trigger in triggers if isinstance(triggers, list) else []:
-        if not isinstance(trigger, dict) or trigger.get('type') != 'command':
+    for trigger in triggers:
+        if trigger['type'] != 'command' or (start and trigger['start'] != start):
             continue
-        if name in (trigger.get('name'), *(trigger.get('aliases') or [])):
-            return parse_command_args(trigger, rest.strip())[0]
-    return None
+        if name in (trigger['name'], *(trigger.get('aliases') or [])):
+            return trigger['start'], parse_command_args(trigger, rest.strip())[0]
+    return None, None
 
 
 def _mock_session(platform_context):
@@ -168,8 +190,6 @@ def _mock_session(platform_context):
 
 def _test_event(event, message, session_id):
     """Build a simulated platform event the way a bot would deliver it."""
-    import json
-
     from langbot_plugin.api.entities.builtin.platform import events as platform_events
     from ....platform.botmgr import RuntimeBot
 

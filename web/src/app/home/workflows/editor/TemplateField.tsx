@@ -134,7 +134,7 @@ export default function TemplateField({
   const [open, setOpen] = useState(false);
   const [empty, setEmpty] = useState(!value);
   const groups = useVariableGroups(stepId);
-  const label = useRefLabel();
+  const label = useRefLabel(stepId);
 
   const chipHtml = (path: string) => {
     const info = label(path);

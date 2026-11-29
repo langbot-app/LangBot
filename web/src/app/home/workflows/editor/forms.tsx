@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
 import { ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,7 +11,7 @@ import {
 } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
 import type { WorkflowStep } from '@/app/infra/entities/api';
-import { stepOutputs } from '../lib/catalog';
+import { outputKeys } from '../lib/ports';
 import { useEditor } from './EditorContext';
 import {
   Field,
@@ -125,23 +124,6 @@ export function OnError({ config, set }: Omit<FormProps, 'step'>) {
         ]}
       />
     </Field>
-  );
-}
-
-export function StartForm() {
-  const { t } = useTranslation();
-  return (
-    <div className="space-y-4 text-sm">
-      <div className="rounded-lg border bg-muted/30 p-3">
-        <p className="font-medium">{t('workflows.start.messageTitle')}</p>
-        <p className="mt-1 text-muted-foreground">
-          {t('workflows.start.messageHint')}
-        </p>
-        <Button asChild variant="link" className="mt-1 h-auto p-0">
-          <Link to="/home/bots">{t('workflows.start.openBots')}</Link>
-        </Button>
-      </div>
-    </div>
   );
 }
 
@@ -264,6 +246,17 @@ export function ClassifyForm({ step, config, set }: FormProps) {
         />
       </Field>
       <Field
+        label={t('workflows.ports.input')}
+        hint={t('workflows.form.inputHint')}
+      >
+        <TemplateField
+          stepId={step.id}
+          value={str(config.input)}
+          onChange={(value) => set({ input: value })}
+          ariaLabel={t('workflows.ports.input')}
+        />
+      </Field>
+      <Field
         label={t('workflows.classify.categories')}
         hint={t('workflows.classify.categoriesHint')}
         error={error('categories')}
@@ -336,6 +329,17 @@ export function ExtractForm({ step, config, set }: FormProps) {
           value={str(config.model_uuid)}
           onChange={(value) => set({ model_uuid: value })}
           invalid={Boolean(error('model_uuid'))}
+        />
+      </Field>
+      <Field
+        label={t('workflows.ports.input')}
+        hint={t('workflows.form.inputHint')}
+      >
+        <TemplateField
+          stepId={step.id}
+          value={str(config.input)}
+          onChange={(value) => set({ input: value })}
+          ariaLabel={t('workflows.ports.input')}
         />
       </Field>
       <Field
@@ -430,7 +434,7 @@ export function ConditionForm({ step, config, set }: FormProps) {
                 label: '',
                 match: 'all',
                 rules: [
-                  { left: '{{ start.text }}', op: 'contains', right: '' },
+                  { left: '{{ trigger.text }}', op: 'contains', right: '' },
                 ],
               },
             ],
@@ -895,7 +899,7 @@ export function HandoffForm({ step, config, set }: FormProps) {
 export function OutputsPreview({ step }: { step: WorkflowStep }) {
   const { t } = useTranslation();
   const outputLabel = useOutputLabel();
-  const outputs = stepOutputs(step);
+  const outputs = outputKeys(step);
   if (!outputs.length) return null;
   return (
     <div className="space-y-1.5 border-t pt-4">

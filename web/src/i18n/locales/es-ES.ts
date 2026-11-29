@@ -5119,6 +5119,21 @@ const esES = {
       zoomIn: 'Acercar',
       zoomOut: 'Alejar',
       reset: 'Restablecer vista',
+      output: 'salida',
+      moreOutputs: '{{count}} más',
+      lessOutputs: 'Mostrar menos',
+      removeEdge: 'Quitar conexión',
+      removeLink: 'Quitar esta variable',
+      complexLink: 'Esta variable está en una expresión; edítala en el campo.',
+      notUpstream:
+        'Solo se pueden usar pasos anteriores; conecta antes el orden.',
+      tidy: 'Ordenar',
+      undo: 'Deshacer',
+      redo: 'Rehacer',
+      allLines: 'Todas las líneas',
+      allLinesHint: 'Desactivado: solo destacan las del paso seleccionado.',
+      legendFlow: 'Orden',
+      legendData: 'Origen de variable',
     },
     branches: {
       else: 'Otro',
@@ -5172,10 +5187,16 @@ const esES = {
       required_missing: 'Falta un ajuste obligatorio',
       model_not_found: 'El modelo ya no existe',
       target_not_found: 'El procesador ya no existe',
-      unreachable: 'Este paso nunca se alcanza',
+      unreachable: 'Sin conexión a un inicio: no se ejecuta',
       empty_category: 'Cada categoría necesita un nombre',
       template_invalid: 'El texto tiene un error de plantilla',
       box_unavailable: 'El sandbox no está habilitado',
+      cycle: 'Estos pasos forman un bucle',
+      invalid_graph: 'Las conexiones no son válidas',
+      duplicate_start: 'Otro inicio ya lo gestiona',
+      trigger_invalid: 'Termina de configurar este inicio',
+      ref_maybe_empty:
+        'Usa un paso que algunas rutas omiten; entonces estará vacía',
     },
     form: {
       model: 'Modelo',
@@ -5197,6 +5218,7 @@ const esES = {
       runOutputs: 'Salida',
       unsupported: 'Este paso aún no se puede editar aquí.',
       noModelsSpeech: 'Aún no hay modelos de voz. Añade uno en Modelos.',
+      inputHint: 'El texto a analizar, normalmente el mensaje',
     },
     start: {
       messageTitle: 'Se ejecuta cuando una ruta del bot elige este flujo',
@@ -5331,6 +5353,7 @@ const esES = {
       hint: 'Resultados anteriores · en gris, la última prueba',
       none: 'Aún no hay resultados. Añade pasos antes.',
       memory: 'Memoria',
+      sources: 'Origen de las variables',
     },
     test: {
       title: 'Prueba',
@@ -5355,6 +5378,7 @@ const esES = {
       sendEvent: 'Simular evento',
       mockHint:
         'Las acciones de plataforma se simulan, como al depurar un Agent.',
+      startFrom: 'Empezar desde',
     },
     run: {
       status: {
@@ -5413,7 +5437,7 @@ const esES = {
         http: 'Consultar',
         llm: 'Redactar respuesta',
         prompt:
-          'Responde con estos datos.\nPregunta: {{ start.text }}\nDatos: {{ http_1.body }}',
+          'Responde con estos datos.\nPregunta: {{ trigger.text }}\nDatos: {{ http_1.body }}',
       },
     },
     knowledge: {
@@ -5661,6 +5685,32 @@ const esES = {
       feedback_content: 'Comentario',
       action: 'Nombre del evento',
       data: 'Datos del evento',
+    },
+    starts: {
+      handles: 'Gestiona',
+      add: 'Añadir inicio',
+      addCount: 'Añadir {{count}} inicio(s)',
+      current: 'Disparador actual',
+      event: 'Evento',
+      eventTitle: 'Elige eventos',
+      eventHint: 'Cada evento será un inicio con su propio flujo.',
+      unsupported: 'Ninguno de tus bots actuales envía este evento',
+      wholeGroup: '{{name}} · todos los eventos',
+    },
+    ports: {
+      prompt: 'Prompt',
+      instruction: 'Instrucción',
+      input: 'Texto de entrada',
+      query: 'Consulta',
+      text: 'Texto',
+      voice: 'Voz',
+      image: 'Imagen',
+      url: 'URL',
+      body: 'Cuerpo',
+      headers: 'Cabecera',
+      target_id: 'ID del chat',
+      value: 'Valor',
+      seed: 'Mismo resultado para',
     },
   },
   sensitiveTools: {

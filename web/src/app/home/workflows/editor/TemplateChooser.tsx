@@ -9,6 +9,8 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { presetGraph, type WorkflowPreset } from '../lib/presets';
+import { startsOf } from '../lib/flow';
+import { layout } from '../lib/layout';
 import { useEditor } from './EditorContext';
 
 const TEMPLATES: { preset: WorkflowPreset; icon: typeof Split }[] = [
@@ -26,7 +28,16 @@ export default function TemplateChooser({
   const { t } = useTranslation();
   const { setGraph, select } = useEditor();
   const apply = (preset: WorkflowPreset) => {
-    setGraph(() => presetGraph(preset, t));
+    setGraph((current) => {
+      const next = presetGraph(preset, t);
+      const start = startsOf(current)[0];
+      return layout({
+        ...next,
+        nodes: next.nodes.map((node) =>
+          node.type === 'start' && start ? { ...start, id: node.id } : node,
+        ),
+      });
+    });
     select(null);
   };
   return (

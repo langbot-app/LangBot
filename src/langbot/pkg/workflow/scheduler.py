@@ -68,11 +68,13 @@ class WorkflowScheduler:
                     self._fired.add(key)
                     for target in trigger.get('targets') or []:
                         started.append(
-                            asyncio.create_task(self._fire(bot, workflow, target, slot), name='workflow-schedule')
+                            asyncio.create_task(
+                                self._fire(bot, workflow, trigger, target, slot), name='workflow-schedule'
+                            )
                         )
         return started
 
-    async def _fire(self, bot, workflow, target, slot):
+    async def _fire(self, bot, workflow, trigger, target, slot):
         try:
             await bot._run_event_delivery(
                 bot.run_triggered_workflow,
@@ -80,6 +82,7 @@ class WorkflowScheduler:
                 'schedule',
                 {'target': target, 'scheduled_at': slot},
                 target=target,
+                start=trigger.get('start'),
             )
         except Exception as exc:
             self.ap.logger.warning(

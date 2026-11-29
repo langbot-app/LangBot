@@ -3,24 +3,36 @@
 import asyncio
 from datetime import datetime
 
-from .graph import render, validate
+from .graph import reachable, render, validate
 from .steps import run_step
 
 
-async def execute_tree(
-    graph, message, *, ap, runtime, memory, save_memory, history, models, targets, issues=None, now=None
+def blocking_issue(graph, issues, start=None):
+    """The first error on the path of ``start``; problems in other flows do not block it."""
+    errors = [issue for issue in issues if issue['severity'] == 'error']
+    if start is not None and not any('node_id' not in issue for issue in errors):
+        path = reachable(graph, [start])
+        errors = [issue for issue in errors if issue['node_id'] in path]
+    if not errors:
+        return None
+    return ': '.join(str(errors[0][key]) for key in ('node_id', 'field', 'code') if errors[0].get(key))
+
+
+async def execute_flow(
+    graph, message, *, ap, runtime, memory, save_memory, history, models, targets, issues=None, now=None, start=None
 ):
     if issues is None:
         issues = validate(graph, models=models, targets=targets)
     steps = []
-    for issue in issues:
-        if issue['severity'] == 'error':
-            return steps, ': '.join(str(issue[key]) for key in ('node_id', 'field', 'code') if key in issue)
+    rejected = blocking_issue(graph, issues, start)
+    if rejected:
+        return steps, rejected
 
     nodes = {node['id']: node for node in graph['nodes']}
     edges = {(edge['from'], edge.get('branch')): edge['to'] for edge in graph['edges']}
-    current = next(node['id'] for node in nodes.values() if node['type'] == 'start')
-    results = {}
+    current = start or next(node['id'] for node in nodes.values() if node['type'] == 'start')
+    # Steps shared by several flows read the start that fired as `trigger`.
+    results = {'trigger': message}
     try:
         async with asyncio.timeout(300):
             while current is not None:
@@ -42,7 +54,10 @@ async def execute_tree(
                 inputs = {}
                 try:
                     config = node['config']
-                    if kind == 'code':
+                    if kind == 'start':
+                        # Trigger settings are not run input and may hold a webhook secret.
+                        inputs = {}
+                    elif kind == 'code':
                         inputs = {
                             **render(
                                 {key: value for key, value in config.items() if key != 'code'}, results, memory, now

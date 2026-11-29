@@ -45,15 +45,22 @@ class WorkflowsRouterGroup(group.RouterGroup):
                 workflow = await self.ap.workflow_service.get_workflow(bot.execution_context, workflow_uuid)
                 if not workflow or not workflow.get('is_enabled', True):
                     return None
-                if not any(
-                    trigger.get('type') == 'webhook'
-                    and trigger.get('bot_uuid') == bot_uuid
-                    and hmac.compare_digest(str(trigger.get('secret', '')), secret)
-                    for trigger in workflow.get('triggers') or []
-                ):
+                trigger = next(
+                    (
+                        trigger
+                        for trigger in workflow.get('triggers') or []
+                        if trigger.get('type') == 'webhook'
+                        and trigger.get('bot_uuid') == bot_uuid
+                        and hmac.compare_digest(str(trigger.get('secret', '')), secret)
+                    ),
+                    None,
+                )
+                if trigger is None:
                     return None
                 try:
-                    execution_uuid, _ = await bot.run_triggered_workflow(workflow, 'webhook', {'payload': payload})
+                    execution_uuid, _ = await bot.run_triggered_workflow(
+                        workflow, 'webhook', {'payload': payload}, start=trigger.get('start')
+                    )
                     return {'execution_uuid': execution_uuid, 'status': 'completed'}
                 except WorkflowExecutionFailedError as exc:
                     return {'execution_uuid': exc.execution_id, 'status': 'failed', 'error': exc.message}
@@ -222,6 +229,8 @@ class WorkflowsRouterGroup(group.RouterGroup):
                         triggers=payload.get('triggers'),
                         session_type=payload.get('session_type', 'person'),
                         event=payload.get('event'),
+                        start=payload.get('start'),
+                        payload=payload.get('payload'),
                     ),
                 )
             except ValueError as exc:

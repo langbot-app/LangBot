@@ -206,15 +206,15 @@ export const API_PARAMS: Record<string, ApiParam[]> = Object.assign(
 
 /** Defaults that point at the triggering message or event. */
 export const PARAM_DEFAULTS: Record<string, unknown> = {
-  group_id: '{{ start.group_id }}',
-  user_id: '{{ start.sender_id }}',
-  chat_type: '{{ start.chat_type }}',
-  chat_id: '{{ start.chat_id }}',
-  from_chat_type: '{{ start.chat_type }}',
-  from_chat_id: '{{ start.chat_id }}',
+  group_id: '{{ trigger.group_id }}',
+  user_id: '{{ trigger.sender_id }}',
+  chat_type: '{{ trigger.chat_type }}',
+  chat_id: '{{ trigger.chat_id }}',
+  from_chat_type: '{{ trigger.chat_type }}',
+  from_chat_id: '{{ trigger.chat_id }}',
   to_chat_type: 'group',
-  message_id: '{{ start.message_id }}',
-  request_id: '{{ start.event.request_id }}',
+  message_id: '{{ trigger.message_id }}',
+  request_id: '{{ trigger.event.request_id }}',
   approve: true,
   duration: '600',
 };

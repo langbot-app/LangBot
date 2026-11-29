@@ -204,7 +204,7 @@ async def smoke(base_url, api_key, screenshot=None):
 
 
 async def create_event_workflow(request):
-    from tests.unit_tests.workflow.test_tree import node, path
+    from tests.unit_tests.workflow.test_flow import node, path
 
     trigger = {'type': 'event', 'events': ['group.member_joined']}
     graph = path(
@@ -221,7 +221,7 @@ async def create_event_workflow(request):
 
 async def create_friend_workflow(request):
     """friend.* (a wildcard route) → accept through the event action, then greet the requester."""
-    from tests.unit_tests.workflow.test_tree import node, path
+    from tests.unit_tests.workflow.test_flow import node, path
 
     graph = path(
         node('start'),
@@ -292,7 +292,7 @@ async def event_smoke(request, peer, workflow_uuid):
     assert code['available'] == box_enabled, code
     code_run = None
     if box_enabled:
-        from tests.unit_tests.workflow.test_tree import node, path
+        from tests.unit_tests.workflow.test_flow import node, path
 
         code_graph = path(
             node('start'),

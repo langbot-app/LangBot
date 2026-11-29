@@ -1,27 +1,18 @@
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { cn } from '@/lib/utils';
 import { STEP_META } from '../lib/catalog';
 import {
   pruneBranches,
-  removalImpact,
-  removeStep,
+  removeSteps,
+  startsOf,
   stepById,
   updateStep,
-} from '../lib/tree';
+  withContent,
+} from '../lib/flow';
+import { startColor } from '../lib/ports';
 import { useEditor } from './EditorContext';
 import {
   ClassifyForm,
@@ -46,7 +37,9 @@ import {
   TtsForm,
 } from './forms-more';
 import { PlatformForm } from './PlatformForm';
-import TriggersEditor from './TriggersEditor';
+import { startIcon, useStepTitle } from './summary';
+import TriggerForm from './TriggerForm';
+import VariableSources from './VariableSources';
 
 const FORMS: Partial<Record<string, (props: FormProps) => React.ReactNode>> = {
   llm: LlmForm,
@@ -85,11 +78,13 @@ function RunValues({ title, value }: { title: string; value: unknown }) {
 export default function StepPanel({ id }: { id: string }) {
   const { t } = useTranslation();
   const { graph, setGraph, select, lastRun, readOnly } = useEditor();
-  const [confirm, setConfirm] = useState(false);
+  const title = useStepTitle();
   const step = stepById(graph, id);
   if (!step) return null;
   const meta = STEP_META[step.type];
-  const Icon = meta?.icon;
+  const isStart = step.type === 'start';
+  const Icon = isStart ? startIcon(step) : meta?.icon;
+  const color = startColor(graph, id);
   const Form = FORMS[step.type];
   const run = lastRun[id];
 
@@ -97,20 +92,12 @@ export default function StepPanel({ id }: { id: string }) {
     setGraph((current) => {
       const target = stepById(current, id);
       if (!target) return current;
-      const config = { ...target.config, ...patch };
-      if (
-        (target.type === 'reply' || target.type === 'send') &&
-        !('content' in patch) &&
-        (config.image || config.voice)
-      ) {
-        // Text edits keep the attached image/voice in the sent message.
-        config.content = [
-          ...(config.text ? [{ type: 'text', text: config.text }] : []),
-          ...(config.image ? [{ type: 'image', ref: config.image }] : []),
-          ...(config.voice ? [{ type: 'voice', ref: config.voice }] : []),
-        ];
-      }
-      if (config.content === undefined) delete config.content;
+      let config: Record<string, unknown> = { ...target.config, ...patch };
+      if (target.type === 'start')
+        config = Object.fromEntries(
+          Object.entries(config).filter(([, value]) => value !== undefined),
+        );
+      config = withContent(target, config);
       let next = updateStep(current, id, { config });
       const branching = STEP_META[target.type]?.branching;
       if (branching && branching in patch) {
@@ -122,9 +109,8 @@ export default function StepPanel({ id }: { id: string }) {
       return next;
     });
 
-  const impact = removalImpact(graph, id).length;
   const remove = () => {
-    setGraph((current) => removeStep(current, id));
+    setGraph((current) => removeSteps(current, [id]));
     select(null);
   };
 
@@ -139,8 +125,11 @@ export default function StepPanel({ id }: { id: string }) {
           <span
             className={cn(
               'mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg',
-              meta.tone,
+              !isStart && meta.tone,
             )}
+            style={
+              isStart ? { color, backgroundColor: `${color}1f` } : undefined
+            }
           >
             <Icon className="size-4" />
           </span>
@@ -149,6 +138,7 @@ export default function StepPanel({ id }: { id: string }) {
           <Input
             aria-label={t('workflows.form.stepName')}
             value={step.name}
+            placeholder={title({ ...step, name: '' })}
             disabled={readOnly}
             className="h-8 border-transparent px-1 text-sm font-semibold shadow-none hover:border-input focus-visible:border-ring"
             onChange={(event) =>
@@ -162,14 +152,14 @@ export default function StepPanel({ id }: { id: string }) {
             {t(`workflows.stepDesc.${step.type}`)}
           </p>
         </div>
-        {step.type !== 'start' && !readOnly && (
+        {!readOnly && !(isStart && startsOf(graph).length === 1) && (
           <Button
             type="button"
             variant="ghost"
             size="icon"
             className="size-8 text-muted-foreground hover:text-destructive"
             aria-label={t('workflows.form.deleteStep')}
-            onClick={() => (impact ? setConfirm(true) : remove())}
+            onClick={remove}
           >
             <Trash2 className="size-4" />
           </Button>
@@ -189,8 +179,8 @@ export default function StepPanel({ id }: { id: string }) {
         disabled={readOnly}
         className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
       >
-        {step.type === 'start' ? (
-          <TriggersEditor />
+        {isStart ? (
+          <TriggerForm step={step} config={step.config} set={set} />
         ) : Form ? (
           <>
             <Form step={step} config={step.config} set={set} />
@@ -203,6 +193,7 @@ export default function StepPanel({ id }: { id: string }) {
             {t('workflows.form.unsupported')}
           </p>
         )}
+        <VariableSources step={step} />
         <OutputsPreview step={step} />
         {run && (
           <div className="space-y-2 border-t pt-4">
@@ -223,24 +214,6 @@ export default function StepPanel({ id }: { id: string }) {
           </div>
         )}
       </fieldset>
-      <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('workflows.form.deleteStep')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('workflows.form.deleteBranchesConfirm', { count: impact })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={remove}>
-              {t('common.delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </aside>
   );
 }

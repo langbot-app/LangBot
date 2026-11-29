@@ -16,8 +16,8 @@ export function presetGraph(preset: WorkflowPreset, t: T): WorkflowGraph {
   const start = {
     id: 'start',
     type: 'start' as const,
-    name: t('workflows.steps.start'),
-    config: {},
+    name: '',
+    config: { type: 'message' },
   };
   switch (preset) {
     case 'intent':
@@ -30,6 +30,7 @@ export function presetGraph(preset: WorkflowPreset, t: T): WorkflowGraph {
             name: t('workflows.presets.intent.classify'),
             config: {
               model_uuid: '',
+              input: '{{ trigger.text }}',
               categories: [
                 {
                   id: 'c1',
@@ -45,7 +46,7 @@ export function presetGraph(preset: WorkflowPreset, t: T): WorkflowGraph {
             name: t('workflows.steps.llm'),
             config: {
               model_uuid: '',
-              prompt: '{{ start.text }}',
+              prompt: '{{ trigger.text }}',
               use_history: true,
               on_error: 'stop',
             },
@@ -86,7 +87,7 @@ export function presetGraph(preset: WorkflowPreset, t: T): WorkflowGraph {
                   match: 'any',
                   rules: [
                     {
-                      left: '{{ start.text }}',
+                      left: '{{ trigger.text }}',
                       op: 'contains',
                       right: t('workflows.presets.keyword.keyword'),
                     },
@@ -117,7 +118,7 @@ export function presetGraph(preset: WorkflowPreset, t: T): WorkflowGraph {
             name: t('workflows.presets.api.http'),
             config: {
               method: 'GET',
-              url: 'https://example.com/api?q={{ start.text }}',
+              url: 'https://example.com/api?q={{ trigger.text }}',
               headers: [],
               body: '',
               timeout: 15,

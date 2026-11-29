@@ -5010,7 +5010,7 @@ const jaJP = {
     issueCountHint:
       '問題のある手順はキャンバス上で赤く表示されます。修正すると実行できます。',
     steps: {
-      start: '開始',
+      start: '起点',
       llm: 'モデル応答',
       classify: '分類',
       extract: '情報抽出',
@@ -5060,6 +5060,22 @@ const jaJP = {
       zoomIn: '拡大',
       zoomOut: '縮小',
       reset: '表示をリセット',
+      output: '出力',
+      moreOutputs: '他 {{count}} 件',
+      lessOutputs: '閉じる',
+      removeEdge: '接続を外す',
+      removeLink: 'この変数を外す',
+      complexLink:
+        'この変数はテンプレート式の一部です。項目で編集してください。',
+      notUpstream:
+        '先に実行される手順だけ使えます。まず実行順をつないでください。',
+      tidy: '整列',
+      undo: '元に戻す',
+      redo: 'やり直す',
+      allLines: 'すべての変数線',
+      allLinesHint: 'オフのときは選択中の手順の線だけ目立たせます。',
+      legendFlow: '実行順',
+      legendData: '変数の出どころ',
     },
     branches: {
       else: 'その他',
@@ -5113,10 +5129,16 @@ const jaJP = {
       required_missing: '必須項目が空です',
       model_not_found: '選択したモデルは存在しません',
       target_not_found: '選択した処理先は存在しません',
-      unreachable: 'この手順は実行されません',
+      unreachable: '起点につながっていないため実行されません',
       empty_category: '各分類に名前が必要です',
       template_invalid: 'テンプレートの書き方に誤りがあります',
       box_unavailable: 'このインスタンスではサンドボックスが無効です',
+      cycle: '手順がループしています',
+      invalid_graph: '接続が正しくありません',
+      duplicate_start: '別の起点がすでに処理します',
+      trigger_invalid: 'この起点の設定を完了してください',
+      ref_maybe_empty:
+        '一部の経路では実行されない手順を参照しています（その場合は空）',
     },
     form: {
       model: 'モデル',
@@ -5139,6 +5161,7 @@ const jaJP = {
       unsupported: 'この手順はまだここで編集できません。',
       noModelsSpeech:
         '音声モデルがありません。先にモデル設定で追加してください。',
+      inputHint: '分析するテキスト。通常はユーザーのメッセージ',
     },
     start: {
       messageTitle: 'ボットのルートがこのワークフローを選ぶと実行',
@@ -5272,6 +5295,7 @@ const jaJP = {
       hint: '前の手順の結果・灰色は前回テストの値',
       none: 'まだ使える結果がありません。先に上に手順を追加してください。',
       memory: '記憶',
+      sources: '変数の出どころ',
     },
     test: {
       title: 'テスト実行',
@@ -5296,6 +5320,7 @@ const jaJP = {
       sendEvent: 'イベントを試す',
       mockHint:
         'プラットフォーム操作は Agent のデバッグと同じく模擬実行され、実際には呼び出されません。',
+      startFrom: '開始する起点',
     },
     run: {
       status: {
@@ -5353,7 +5378,7 @@ const jaJP = {
         http: '照会',
         llm: '返信を作成',
         prompt:
-          '次のデータを使ってユーザーの質問に答えてください。\n質問：{{ start.text }}\nデータ：{{ http_1.body }}',
+          '次のデータを使ってユーザーの質問に答えてください。\n質問：{{ trigger.text }}\nデータ：{{ http_1.body }}',
       },
     },
     knowledge: {
@@ -5601,6 +5626,32 @@ const jaJP = {
       feedback_content: 'フィードバック',
       action: 'プラットフォームのイベント名',
       data: 'イベントデータ',
+    },
+    starts: {
+      handles: '処理するイベント',
+      add: '起点を追加',
+      addCount: '起点を {{count}} 個追加',
+      current: '今回のトリガー',
+      event: 'イベント',
+      eventTitle: 'イベントを選択',
+      eventHint: 'イベントごとに起点ができ、それぞれの流れをつなげます。',
+      unsupported: '今のボットからはこのイベントは届きません',
+      wholeGroup: '{{name}} · すべてのイベント',
+    },
+    ports: {
+      prompt: 'プロンプト',
+      instruction: '補足',
+      input: '入力テキスト',
+      query: '検索語',
+      text: 'テキスト',
+      voice: '音声',
+      image: '画像',
+      url: 'URL',
+      body: '本文',
+      headers: 'ヘッダー',
+      target_id: '会話 ID',
+      value: '値',
+      seed: '同じ結果の基準',
     },
   },
   sensitiveTools: {

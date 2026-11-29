@@ -1,13 +1,108 @@
+import { useCallback } from 'react';
 import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import {
+  AlarmClock,
+  MessageCircle,
+  Radio,
+  SquareTerminal,
+  Webhook,
+  type LucideIcon,
+} from 'lucide-react';
 import type { WorkflowStep, WorkflowTrigger } from '@/app/infra/entities/api';
-import { triggerSummary } from './TriggersEditor';
+import {
+  eventGroupLabel,
+  eventPatternLabel,
+} from '@/app/home/components/event-patterns/event-pattern-groups';
+import { triggerOf } from '../lib/flow';
+import { scheduleSummary } from '../lib/schedule';
 import { parseTemplate } from '../lib/template';
 import type { EditorResources } from './EditorContext';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 
 type Label = (path: string) => { text: string };
 
-function plainTemplate(value: unknown, label: Label) {
+export const TRIGGER_ICONS: Record<WorkflowTrigger['type'], LucideIcon> = {
+  message: MessageCircle,
+  command: SquareTerminal,
+  schedule: AlarmClock,
+  event: Radio,
+  webhook: Webhook,
+};
+
+export const startIcon = (step: WorkflowStep): LucideIcon =>
+  TRIGGER_ICONS[triggerOf(step).type] ?? MessageCircle;
+
+/** What a start listens to, e.g. "Member joined" or "/weather". */
+export function triggerTitle(trigger: WorkflowTrigger, t: TFunction): string {
+  switch (trigger.type) {
+    case 'event': {
+      const events = (trigger.events as string[]) ?? [];
+      return (
+        events
+          .map((event) =>
+            event.endsWith('.*')
+              ? t('workflows.starts.wholeGroup', {
+                  name: eventGroupLabel(event.slice(0, -2), t),
+                })
+              : eventPatternLabel(event, t),
+          )
+          .join('、') || t('workflows.triggers.kinds.event')
+      );
+    }
+    case 'command':
+      return `/${trigger.name || '…'}`;
+    case 'schedule':
+      return scheduleSummary(trigger, t);
+    default:
+      return t(`workflows.triggers.kinds.${trigger.type ?? 'message'}`);
+  }
+}
+
+export function useStepTitle() {
+  const { t } = useTranslation();
+  return useCallback(
+    (step: WorkflowStep) =>
+      step.name ||
+      (step.type === 'start'
+        ? triggerTitle(triggerOf(step), t)
+        : t(`workflows.steps.${step.type}`)),
+    [t],
+  );
+}
+
+/** Name of a template field, given its config path. */
+export function useFieldLabel() {
+  const { t, i18n } = useTranslation();
+  return useCallback(
+    (step: WorkflowStep, path: string) => {
+      const [head, index, , rule] = path.split('.');
+      if (head === 'cases') {
+        const cases = (step.config.cases as { rules?: unknown[] }[]) ?? [];
+        const name = t('workflows.branches.unnamed', {
+          index: Number(index) + 1,
+        });
+        return (cases[Number(index)]?.rules?.length ?? 0) > 1
+          ? `${name}-${Number(rule) + 1}`
+          : name;
+      }
+      if (head === 'items' && index !== undefined) {
+        const items = (step.config.items as { key?: string }[]) ?? [];
+        return items[Number(index)]?.key || t('workflows.ports.value');
+      }
+      const last = path.split('.').pop()!;
+      for (const key of [
+        `workflows.ports.${head}`,
+        `workflows.platform.params.${last}`,
+      ])
+        if (i18n.exists(key)) return t(key);
+      return last;
+    },
+    [t, i18n],
+  );
+}
+
+export function plainTemplate(value: unknown, label: Label) {
   if (typeof value !== 'string') return '';
   return parseTemplate(value)
     .map((segment) =>
@@ -26,7 +121,6 @@ export function stepSummary(
   t: TFunction,
   resources: EditorResources,
   label: Label,
-  triggers: WorkflowTrigger[] = [],
 ): string {
   const config = step.config;
   const model = () =>
@@ -36,9 +130,7 @@ export function stepSummary(
     Array.isArray(config[key]) ? (config[key] as unknown[]).length : 0;
   switch (step.type) {
     case 'start':
-      return triggers.length
-        ? triggers.map((trigger) => triggerSummary(trigger, t)).join(' · ')
-        : t('workflows.summary.start');
+      return t(`workflows.triggers.kinds.${triggerOf(step).type ?? 'message'}`);
     case 'llm':
       return model();
     case 'classify':

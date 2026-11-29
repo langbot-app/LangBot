@@ -50,15 +50,15 @@ import type {
   WorkflowGraph,
   WorkflowIssue,
   WorkflowStepRun,
-  WorkflowTrigger,
 } from '@/app/infra/entities/api';
 import { EditorContext, type EditorResources } from './editor/EditorContext';
-import StepCanvas from './editor/StepCanvas';
+import FlowCanvas from './editor/FlowCanvas';
 import StepPanel from './editor/StepPanel';
 import TestRunPanel from './editor/TestRunPanel';
 import TemplateChooser from './editor/TemplateChooser';
 import RunHistory from './history/RunHistory';
 import { parseIssue } from './lib/issues';
+import { withPositions } from './lib/layout';
 
 const EMPTY_RESOURCES: EditorResources = {
   models: [],
@@ -73,17 +73,40 @@ const EMPTY_RESOURCES: EditorResources = {
   availableTypes: null,
 };
 
-function snapshot(value: {
-  graph: WorkflowGraph;
-  triggers?: WorkflowTrigger[];
-  timezone?: string;
-}) {
-  return JSON.stringify([
-    value.graph,
-    value.triggers ?? [{ type: 'message' }],
-    value.timezone || 'UTC',
-  ]);
+function snapshot(value: { graph: WorkflowGraph; timezone?: string }) {
+  return JSON.stringify([value.graph, value.timezone || 'UTC']);
 }
+
+/** Bring a stored or imported graph into the shape the canvas edits. */
+function normalize(graph: WorkflowGraph): WorkflowGraph {
+  return withPositions({
+    ...graph,
+    nodes: graph.nodes.map((node) =>
+      (node.type === 'classify' || node.type === 'extract') &&
+      node.config.input === undefined
+        ? { ...node, config: { ...node.config, input: '{{ trigger.text }}' } }
+        : node.type === 'start' && !node.config.type
+          ? { ...node, config: { ...node.config, type: 'message' } }
+          : node,
+    ),
+  });
+}
+
+/** Webhook addresses belong to one workflow; exports leave the secret out. */
+function shareable(graph: WorkflowGraph): WorkflowGraph {
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => {
+      if (node.type !== 'start') return node;
+      const { secret: _secret, ...config } = node.config;
+      return { ...node, config };
+    }),
+  };
+}
+
+const HISTORY = 60;
+/** Edits closer together than this undo as one. */
+const MERGE_MS = 700;
 
 function errorText(error: unknown) {
   return (
@@ -106,7 +129,13 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const [workflow, setWorkflow] = useState<Workflow | null>(null);
   const [graph, setGraphState] = useState<WorkflowGraph | null>(null);
   const [saved, setSaved] = useState('');
-  const [triggers, setTriggersState] = useState<WorkflowTrigger[]>([]);
+  const graphRef = useRef<WorkflowGraph | null>(null);
+  const history = useRef<{
+    past: WorkflowGraph[];
+    future: WorkflowGraph[];
+    at: number;
+  }>({ past: [], future: [], at: 0 });
+  const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
   const [timezone, setTimezone] = useState('UTC');
   const [issues, setIssues] = useState<WorkflowIssue[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -127,28 +156,37 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
 
+  const replaceGraph = useCallback((next: WorkflowGraph | null) => {
+    graphRef.current = next;
+    history.current = { past: [], future: [], at: 0 };
+    setHistorySize({ past: 0, future: 0 });
+    setGraphState(next);
+  }, []);
+
   const load = useCallback(async () => {
     try {
       const response = await backendClient.getWorkflow(id);
       setWorkflow(response.workflow);
-      setGraphState(response.workflow.graph);
-      setTriggersState(response.workflow.triggers ?? [{ type: 'message' }]);
+      const loaded = normalize(response.workflow.graph);
+      replaceGraph(loaded);
       setTimezone(response.workflow.timezone || 'UTC');
-      setSaved(snapshot(response.workflow));
+      setSaved(
+        snapshot({ graph: loaded, timezone: response.workflow.timezone }),
+      );
       setIssues(response.issues ?? []);
     } catch (error) {
       toast.error(`${t('workflows.loadError')} ${errorText(error)}`);
     }
-  }, [id, t]);
+  }, [id, t, replaceGraph]);
 
   useEffect(() => {
     setWorkflow(null);
     setTemplatesDismissed(false);
-    setGraphState(null);
+    replaceGraph(null);
     setSelected(null);
     setLastRun({});
     void load();
-  }, [load]);
+  }, [load, replaceGraph]);
 
   useEffect(() => {
     let alive = true;
@@ -229,19 +267,53 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
     return () => setDetailEntityName(null);
   }, [workflow, setDetailEntityName]);
 
-  const dirty =
-    graph !== null && snapshot({ graph, triggers, timezone }) !== saved;
-  const setTriggers = useCallback(
-    (update: (current: WorkflowTrigger[]) => WorkflowTrigger[]) =>
-      setTriggersState((current) => update(current)),
-    [],
-  );
+  const dirty = graph !== null && snapshot({ graph, timezone }) !== saved;
+
+  const showGraph = useCallback((next: WorkflowGraph) => {
+    graphRef.current = next;
+    setGraphState(next);
+    const { past, future } = history.current;
+    setHistorySize({ past: past.length, future: future.length });
+  }, []);
 
   const setGraph = useCallback(
-    (update: (current: WorkflowGraph) => WorkflowGraph) =>
-      setGraphState((current) => (current ? update(current) : current)),
-    [],
+    (update: (current: WorkflowGraph) => WorkflowGraph) => {
+      const current = graphRef.current;
+      if (!current) return;
+      const next = update(current);
+      if (next === current) return;
+      const log = history.current;
+      const now = Date.now();
+      const structural =
+        next.nodes.length !== current.nodes.length ||
+        next.edges !== current.edges;
+      if (structural || now - log.at > MERGE_MS || !log.past.length)
+        log.past = [...log.past, current].slice(-HISTORY);
+      log.at = structural ? 0 : now;
+      log.future = [];
+      showGraph(next);
+    },
+    [showGraph],
   );
+
+  const travel = useCallback(
+    (from: 'past' | 'future', to: 'past' | 'future') => {
+      const log = history.current;
+      const current = graphRef.current;
+      const next = log[from].at(-1);
+      if (!current || !next) return;
+      log[from] = log[from].slice(0, -1);
+      log[to] = [...log[to], current];
+      log.at = 0;
+      showGraph(next);
+      setSelected((id) =>
+        id && next.nodes.some((node) => node.id === id) ? id : null,
+      );
+    },
+    [showGraph],
+  );
+  const undo = useCallback(() => travel('past', 'future'), [travel]);
+  const redo = useCallback(() => travel('future', 'past'), [travel]);
 
   const save = async () => {
     if (!graph || saving) return;
@@ -249,13 +321,14 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
     try {
       const response = await backendClient.updateWorkflow(id, {
         graph,
-        triggers,
         timezone,
       });
       setWorkflow(response.workflow);
-      setTriggersState(response.workflow.triggers ?? triggers);
-      setSaved(snapshot(response.workflow));
-      setGraphState(response.workflow.graph);
+      const stored = normalize(response.workflow.graph);
+      setSaved(
+        snapshot({ graph: stored, timezone: response.workflow.timezone }),
+      );
+      showGraph(stored);
       setIssues(response.issues ?? []);
       const errors = (response.issues ?? []).filter(
         (issue) => issue.severity === 'error',
@@ -292,7 +365,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
             name: workflow.name,
             description: workflow.description ?? '',
             emoji: workflow.emoji ?? '',
-            graph,
+            graph: shareable(graph),
           },
           null,
           2,
@@ -315,7 +388,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       if (!Array.isArray(next?.nodes) || !Array.isArray(next?.edges)) {
         throw new Error('invalid');
       }
-      setGraphState(next);
+      setGraph(() => normalize(next));
       setSelected(null);
       toast.success(t('workflows.importSuccess'));
     } catch {
@@ -381,8 +454,10 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         lastRun,
         resources,
         readOnly: !canManage,
-        triggers,
-        setTriggers,
+        undo,
+        redo,
+        canUndo: historySize.past > 0,
+        canRedo: historySize.future > 0,
         timezone,
         setTimezone,
       },
@@ -395,8 +470,9 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       lastRun,
       resources,
       canManage,
-      triggers,
-      setTriggers,
+      undo,
+      redo,
+      historySize,
       timezone,
     ],
   );
@@ -528,11 +604,11 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                 }
               }}
             >
-              <StepCanvas />
+              <FlowCanvas />
               {canManage &&
                 !templatesDismissed &&
                 graph?.nodes.length === 1 && (
-                  <div className="pointer-events-none absolute inset-x-0 top-52 z-10 flex justify-center">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 flex justify-center">
                     <TemplateChooser
                       onDismiss={() => setTemplatesDismissed(true)}
                     />

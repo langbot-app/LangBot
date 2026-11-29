@@ -2304,10 +2304,15 @@ class RuntimeBot:
             if item:
                 return await self._record_policy_drop(event, binding, item)
             return await self._dispatch_eba_workflow(
-                event, adapter, binding, query=query, node=node or None, command={'args': args}
+                event,
+                adapter,
+                binding,
+                query=query,
+                node=node or None,
+                command={'args': args, 'start': trigger.get('start')},
             )
 
-    async def run_triggered_workflow(self, workflow, trigger_type, data, target=None):
+    async def run_triggered_workflow(self, workflow, trigger_type, data, target=None, start=None):
         """Run a schedule or webhook trigger through this bot; replies go to ``target``."""
         from ..workflow.entities import MessageContext
         from ..workflow.operations import platform_session
@@ -2354,6 +2359,7 @@ class RuntimeBot:
             message_context=message_context,
             session_id=f'{target["type"]}_{target["id"]}' if target else trigger_type,
             runtime=runtime,
+            start=start,
         )
 
     def _workflow_platform_context(self, event, adapter) -> dict[str, typing.Any]:
@@ -2508,6 +2514,7 @@ class RuntimeBot:
                             session_id=f'{reply_type}_{reply_id}',
                             user_id=message_context.sender_id,
                             runtime=runtime,
+                            start=command.get('start') if command else None,
                         )
             except WorkflowExecutionFailedError as exc:
                 failure_code, reason = 'runner_failed', str(exc)

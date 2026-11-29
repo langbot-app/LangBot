@@ -4,10 +4,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from langbot.pkg.workflow.graph import render, validate
-from langbot.pkg.workflow.tree import execute_tree
+from langbot.pkg.workflow.flow import execute_flow
 
 
 def node(kind, **config):
+    if kind == 'start':
+        config = config or {'type': 'message'}
     return dict(id=kind, name=kind, type=kind, config=config)
 
 
@@ -27,7 +29,7 @@ def test_templates():
     ('graph', 'code'),
     [
         (path(), 'start_missing'),
-        (path(node('start'), node('start')), 'not_tree'),
+        (path(node('start'), node('start')), 'invalid_graph'),
         (
             path(node('start'), node('handoff', target_type='chat', target_uuid='p'), node('reply', text='ok')),
             'handoff_has_next',
@@ -68,7 +70,7 @@ async def test_memory_and_branch():
 
     store = RunMemory(None, 'workspace', 'workflow', 'qq', 'user', None)
     runtime = SimpleNamespace(reply=AsyncMock(return_value=None))
-    steps, error = await execute_tree(
+    steps, error = await execute_flow(
         graph,
         {'text': 'hi'},
         ap=None,
@@ -88,7 +90,7 @@ async def test_memory_and_branch():
 
 @pytest.mark.asyncio
 async def test_invalid_graph_never_starts():
-    steps, error = await execute_tree(
+    steps, error = await execute_flow(
         path(node('start'), node('reply')),
         {},
         ap=None,
@@ -137,7 +139,7 @@ async def test_model_failure(policy):
         node('reply', text='result:{{llm.text}}'),
     )
     runtime = SimpleNamespace(reply=AsyncMock(return_value=None), execution_context=object())
-    steps, error = await execute_tree(
+    steps, error = await execute_flow(
         graph,
         {'text': 'hello'},
         ap=app,
@@ -244,7 +246,7 @@ async def test_http_non_2xx_keeps_status(monkeypatch, policy):
         node('reply', text='{{http.status}}'),
     )
     runtime = SimpleNamespace(reply=AsyncMock(return_value=None))
-    steps, error = await execute_tree(
+    steps, error = await execute_flow(
         graph,
         {'text': 'hi'},
         ap=None,
@@ -262,3 +264,105 @@ async def test_http_non_2xx_keeps_status(monkeypatch, policy):
     else:
         assert error == 'http: HTTP 404 Not Found'
         assert len(steps) == 2
+
+
+def start(ident, **config):
+    return {'id': ident, 'name': ident, 'type': 'start', 'config': config}
+
+
+def step(ident, kind='reply', **config):
+    return {'id': ident, 'name': ident, 'type': kind, 'config': config or {'text': ident}}
+
+
+def two_flows():
+    """A message flow and a join flow that end in one shared reply."""
+    return {
+        'nodes': [
+            start('msg', type='message'),
+            start('join', type='event', events=['group.member_joined']),
+            step('draw', 'random', mode='pick', items=['hello']),
+            step('shared', text='{{ trigger.sender_name }}|{{ draw.value }}|{{ msg.text }}'),
+        ],
+        'edges': [
+            {'from': 'msg', 'to': 'draw'},
+            {'from': 'draw', 'to': 'shared'},
+            {'from': 'join', 'to': 'shared'},
+        ],
+    }
+
+
+async def run_flow(graph, ident, message):
+    runtime = SimpleNamespace(reply=AsyncMock(return_value=None))
+    return await execute_flow(
+        graph,
+        message,
+        ap=None,
+        runtime=runtime,
+        memory={},
+        save_memory=None,
+        history=[],
+        models=set(),
+        targets=set(),
+        start=ident,
+    )
+
+
+async def test_each_start_runs_its_own_flow_into_shared_steps():
+    issues = validate(two_flows())
+    assert {issue['code'] for issue in issues} == {'ref_maybe_empty'}
+    assert all(issue['severity'] == 'warning' for issue in issues)
+    steps, error = await run_flow(two_flows(), 'msg', {'sender_name': 'Ann', 'text': 'hi'})
+    assert error is None
+    assert [item['node_id'] for item in steps] == ['msg', 'draw', 'shared']
+    assert steps[-1]['inputs']['text'] == 'Ann|hello|hi'
+    steps, error = await run_flow(two_flows(), 'join', {'sender_name': 'Bob'})
+    assert error is None
+    assert [item['node_id'] for item in steps] == ['join', 'shared']
+    assert steps[-1]['inputs']['text'] == 'Bob||'
+
+
+async def test_problems_in_another_flow_do_not_block_a_run():
+    graph = two_flows()
+    graph['nodes'][2]['config'] = {}
+    steps, error = await run_flow(graph, 'join', {})
+    assert error is None and len(steps) == 2
+    steps, error = await run_flow(graph, 'msg', {})
+    assert not steps and 'required_missing' in error
+
+
+def test_cycles_fan_out_and_repeated_starts_are_rejected():
+    graph = two_flows()
+    graph['edges'].append({'from': 'shared', 'to': 'draw'})
+    assert 'cycle' in {issue['code'] for issue in validate(graph)}
+    graph = two_flows()
+    graph['edges'].append({'from': 'msg', 'to': 'shared'})
+    assert 'invalid_graph' in {issue['code'] for issue in validate(graph)}
+    graph = two_flows()
+    graph['nodes'].append(start('again', type='message'))
+    assert {'code': 'duplicate_start', 'severity': 'error', 'node_id': 'again'} in validate(graph)
+
+
+def test_floating_drafts_only_warn():
+    graph = two_flows()
+    graph['nodes'].append(step('draft', 'http'))
+    graph['nodes'][-1]['config'] = {'url': ''}
+    entries = [issue for issue in validate(graph) if issue.get('node_id') == 'draft']
+    assert entries and all(issue['severity'] == 'warning' for issue in entries)
+
+
+def test_branches_may_merge_and_variables_of_one_branch_may_be_empty():
+    graph = {
+        'nodes': [
+            start('msg', type='message'),
+            step('cond', 'condition', cases=[{'id': 'a', 'rules': [{'left': '1', 'op': 'equals', 'right': '1'}]}]),
+            step('draw', 'random', mode='pick', items=['x']),
+            step('end', text='{{ draw.value }}{{ msg.text }}'),
+        ],
+        'edges': [
+            {'from': 'msg', 'to': 'cond'},
+            {'from': 'cond', 'branch': 'a', 'to': 'draw'},
+            {'from': 'cond', 'branch': 'else', 'to': 'end'},
+            {'from': 'draw', 'to': 'end'},
+        ],
+    }
+    assert [(issue['code'], issue['severity']) for issue in validate(graph)] == [('ref_maybe_empty', 'warning')]

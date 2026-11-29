@@ -1,138 +1,23 @@
-import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import {
-  AlarmClock,
-  Copy,
-  MessageCircle,
-  Plus,
-  Radio,
-  SquareTerminal,
-  Trash2,
-  Webhook,
-} from 'lucide-react';
+import { Copy, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import type { WorkflowTrigger } from '@/app/infra/entities/api';
-import {
-  eventGroupLabel,
-  eventPatternDescription,
-  eventPatternLabel,
-} from '@/app/home/components/event-patterns/event-pattern-groups';
-import { EVENT_GROUPS, adapterEvents } from '../lib/platform';
+import type { WorkflowStep } from '@/app/infra/entities/api';
+import { cronTime, scheduleMode } from '../lib/schedule';
 import { useEditor } from './EditorContext';
-import { Field, ListInput, OptionSelect } from './fields';
+import { useEventChoices } from './events';
+import { Field, GroupedSelect, ListInput, OptionSelect } from './fields';
 
-type Kind = WorkflowTrigger['type'];
 type Row = Record<string, unknown>;
 
-const ICONS: Record<Kind, typeof MessageCircle> = {
-  message: MessageCircle,
-  command: SquareTerminal,
-  schedule: AlarmClock,
-  event: Radio,
-  webhook: Webhook,
-};
-
-const SINGLE: Kind[] = ['message', 'event'];
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0];
 
 const str = (value: unknown) => (typeof value === 'string' ? value : '');
-
-type ScheduleMode = 'daily' | 'weekly' | 'interval' | 'cron';
-
-function scheduleMode(trigger: Row): ScheduleMode {
-  if (trigger.every) return 'interval';
-  const cron = str(trigger.cron);
-  if (/^\d{1,2} \d{1,2} \* \* \*$/.test(cron)) return 'daily';
-  if (/^\d{1,2} \d{1,2} \* \* \d$/.test(cron)) return 'weekly';
-  return 'cron';
-}
-
-function cronTime(cron: string) {
-  const [minute = '0', hour = '8'] = cron.split(' ');
-  return `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
-}
-
-/** Short description of a trigger for the start step's summary line. */
-export function triggerSummary(
-  trigger: WorkflowTrigger,
-  t: (key: string, options?: Record<string, unknown>) => string,
-): string {
-  switch (trigger.type) {
-    case 'command':
-      return `/${str(trigger.name) || '…'}`;
-    case 'schedule': {
-      const mode = scheduleMode(trigger);
-      const cron = str(trigger.cron);
-      if (mode === 'interval')
-        return t('workflows.triggers.summary.every', { count: trigger.every });
-      if (mode === 'daily')
-        return t('workflows.triggers.summary.daily', { time: cronTime(cron) });
-      if (mode === 'weekly')
-        return t('workflows.triggers.summary.weekly', {
-          day: t(`workflows.triggers.weekdays.${cron.split(' ')[4]}`),
-          time: cronTime(cron),
-        });
-      return cron;
-    }
-    case 'event':
-      return t('workflows.triggers.summary.event', {
-        count: ((trigger.events as string[]) ?? []).length,
-      });
-    default:
-      return t(`workflows.triggers.kinds.${trigger.type}`);
-  }
-}
-
-function Card({
-  kind,
-  onRemove,
-  children,
-}: {
-  kind: Kind;
-  onRemove?: () => void;
-  children: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const Icon = ICONS[kind];
-  return (
-    <div
-      className="space-y-3 rounded-lg border p-3"
-      data-testid={`trigger-${kind}`}
-    >
-      <div className="flex items-center gap-2">
-        <Icon className="size-4 text-muted-foreground" />
-        <span className="text-sm font-medium">
-          {t(`workflows.triggers.kinds.${kind}`)}
-        </span>
-        {onRemove && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="ml-auto size-7 text-muted-foreground"
-            aria-label={t('common.delete')}
-            onClick={onRemove}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
-        )}
-      </div>
-      {children}
-    </div>
-  );
-}
 
 function BotPicker({
   value,
@@ -500,115 +385,30 @@ function EventFields({
   update: (patch: Row) => void;
 }) {
   const { t } = useTranslation();
-  const { resources } = useEditor();
+  const groups = useEventChoices();
   const events = (trigger.events as string[]) ?? [];
-  // Which of the workspace's bots can emit an event; empty when there are none.
-  const botAdapters = [...new Set(resources.bots.map((bot) => bot.adapter))];
-  // Adapter names of your bots that emit an event; null when unknown (no bots).
-  const supporters = (event: string) =>
-    botAdapters.length
-      ? botAdapters
-          .filter((name) => resources.adapters[name]?.events.includes(event))
-          .map((name) => resources.adapters[name]?.label ?? name)
-      : null;
-  let anyUnsupported = false;
-  const toggle = (pattern: string, checked: boolean) =>
-    update({
-      events: checked
-        ? [
-            ...events.filter(
-              (item) =>
-                !pattern.endsWith('.*') ||
-                !item.startsWith(pattern.slice(0, -1)),
-            ),
-            pattern,
-          ]
-        : events.filter((item) => item !== pattern),
-    });
-  const specific = adapterEvents(resources.adapters);
-  const groups = [
-    ...EVENT_GROUPS,
-    ...(specific.length
-      ? [{ namespace: '_adapter', events: specific.map((item) => item.event) }]
-      : []),
-  ];
+  const current = groups
+    .flatMap((group) => group.events)
+    .find((event) => event.value === events[0]);
   return (
     <>
-      <div className="space-y-3">
-        {groups.map((group) => {
-          const wildcard = `${group.namespace}.*`;
-          const whole =
-            group.namespace !== '_adapter' && events.includes(wildcard);
-          return (
-            <div key={group.namespace} className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {group.namespace === '_adapter'
-                    ? t('workflows.triggers.event.adapterGroup')
-                    : eventGroupLabel(group.namespace, t)}
-                </span>
-                {group.namespace !== '_adapter' && group.events.length > 1 && (
-                  <Label className="font-normal flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Checkbox
-                      checked={whole}
-                      onCheckedChange={(checked) =>
-                        toggle(wildcard, checked === true)
-                      }
-                    />
-                    {t('workflows.triggers.event.all')}
-                  </Label>
-                )}
-              </div>
-              {group.events.map((event) => {
-                const names =
-                  group.namespace === '_adapter'
-                    ? (specific
-                        .find((item) => item.event === event)
-                        ?.adapters.map(
-                          (name) => resources.adapters[name]?.label ?? name,
-                        ) ?? [])
-                    : supporters(event);
-                const unsupported = names !== null && names.length === 0;
-                if (unsupported) anyUnsupported = true;
-                const note = names?.join(' · ');
-                return (
-                  <Label
-                    key={event}
-                    className="flex items-start gap-2 text-sm leading-normal font-normal"
-                    title={eventPatternDescription(event, t)}
-                  >
-                    <Checkbox
-                      className="mt-0.5"
-                      checked={whole || events.includes(event)}
-                      disabled={whole}
-                      onCheckedChange={(checked) =>
-                        toggle(event, checked === true)
-                      }
-                    />
-                    <span
-                      className={
-                        unsupported
-                          ? 'min-w-0 text-muted-foreground'
-                          : 'min-w-0'
-                      }
-                    >
-                      {eventPatternLabel(event, t)}
-                      {note && (
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {note}
-                        </span>
-                      )}
-                    </span>
-                  </Label>
-                );
-              })}
-            </div>
-          );
-        })}
-      </div>
-      {anyUnsupported && (
+      <Field label={t('workflows.starts.event')}>
+        <GroupedSelect
+          value={events[0] ?? ''}
+          groups={groups.map((group) => ({
+            label: group.label,
+            options: group.events,
+          }))}
+          onChange={(event) => update({ events: [event] })}
+          placeholder={t('workflows.starts.eventTitle')}
+        />
+      </Field>
+      {current && (
         <p className="text-xs text-muted-foreground">
-          {t('workflows.triggers.event.unsupported')}
+          {current.unsupported
+            ? t('workflows.starts.unsupported')
+            : current.note &&
+              t('workflows.platform.supportedBy', { names: current.note })}
         </p>
       )}
       <p className="text-xs text-muted-foreground">
@@ -677,141 +477,47 @@ function WebhookFields({
   );
 }
 
-export default function TriggersEditor() {
+/** Settings of one start. */
+export default function TriggerForm({
+  step,
+  config,
+  set,
+}: {
+  step: WorkflowStep;
+  config: Row;
+  set: (patch: Row) => void;
+}) {
   const { t } = useTranslation();
-  const { triggers, setTriggers, setTimezone, timezone, readOnly } =
-    useEditor();
-  const update = (index: number, patch: Row) =>
-    setTriggers((current) =>
-      current.map((item, i) => {
-        if (i !== index) return item;
-        const next: Row = { ...item, ...patch };
-        for (const key of Object.keys(next)) {
-          if (next[key] === undefined) delete next[key];
-        }
-        return next as WorkflowTrigger;
-      }),
-    );
-  const add = (kind: Kind) => {
-    const defaults: Record<Kind, WorkflowTrigger> = {
-      message: { type: 'message' },
-      command: {
-        type: 'command',
-        name: '',
-        aliases: [],
-        args: [],
-        bots: 'all',
-      },
-      schedule: {
-        type: 'schedule',
-        cron: '0 8 * * *',
-        bot_uuid: '',
-        targets: [{ type: 'group', id: '' }],
-      },
-      event: { type: 'event', events: ['group.member_joined'] },
-      webhook: { type: 'webhook', bot_uuid: '' },
-    };
-    if (kind === 'schedule' && timezone === 'UTC') {
-      setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
-    }
-    setTriggers((current) => [...current, defaults[kind]]);
-  };
-  const available = (
-    ['message', 'command', 'schedule', 'event', 'webhook'] as Kind[]
-  ).filter(
-    (kind) =>
-      !SINGLE.includes(kind) || !triggers.some((item) => item.type === kind),
+  const { issues } = useEditor();
+  const problems = issues.filter(
+    (issue) => issue.node_id === step.id && issue.severity === 'error',
   );
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        {t('workflows.triggers.intro')}
-      </p>
-      {triggers.map((trigger, index) => (
-        <Card
-          key={index}
-          kind={trigger.type}
-          onRemove={
-            readOnly || triggers.length === 1
-              ? undefined
-              : () =>
-                  setTriggers((current) =>
-                    current.filter((_, i) => i !== index),
-                  )
-          }
-        >
-          {trigger.type === 'message' && (
-            <>
-              <p className="text-xs text-muted-foreground">
-                {t('workflows.start.messageHint')}
-              </p>
-              <Button asChild variant="link" className="h-auto p-0 text-xs">
-                <Link to="/home/bots">{t('workflows.start.openBots')}</Link>
-              </Button>
-            </>
-          )}
-          {trigger.type === 'command' && (
-            <CommandFields
-              trigger={trigger}
-              update={(patch) => update(index, patch)}
-            />
-          )}
-          {trigger.type === 'schedule' && (
-            <ScheduleFields
-              trigger={trigger}
-              update={(patch) => update(index, patch)}
-            />
-          )}
-          {trigger.type === 'event' && (
-            <EventFields
-              trigger={trigger}
-              update={(patch) => update(index, patch)}
-            />
-          )}
-          {trigger.type === 'webhook' && (
-            <WebhookFields
-              trigger={trigger}
-              update={(patch) => update(index, patch)}
-            />
-          )}
-        </Card>
+    <div className="space-y-4" data-testid={`trigger-${config.type}`}>
+      {problems.map((issue) => (
+        <p key={issue.code} className="text-xs text-destructive">
+          {t(`workflows.issues.${issue.code}`, { defaultValue: issue.code })}
+        </p>
       ))}
-      {!readOnly && available.length > 0 && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="w-full border-dashed"
-            >
-              <Plus className="size-4" />
-              {t('workflows.triggers.add')}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-72">
-            {available.map((kind) => {
-              const Icon = ICONS[kind];
-              return (
-                <DropdownMenuItem
-                  key={kind}
-                  onClick={() => add(kind)}
-                  className="items-start gap-2.5 py-2"
-                >
-                  <Icon className="mt-0.5 size-4" />
-                  <span>
-                    <span className="block text-sm">
-                      {t(`workflows.triggers.kinds.${kind}`)}
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      {t(`workflows.triggers.descriptions.${kind}`)}
-                    </span>
-                  </span>
-                </DropdownMenuItem>
-              );
-            })}
-          </DropdownMenuContent>
-        </DropdownMenu>
+      {config.type === 'message' && (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {t('workflows.start.messageHint')}
+          </p>
+          <Button asChild variant="link" className="h-auto p-0 text-xs">
+            <Link to="/home/bots">{t('workflows.start.openBots')}</Link>
+          </Button>
+        </>
+      )}
+      {config.type === 'command' && (
+        <CommandFields trigger={config} update={set} />
+      )}
+      {config.type === 'schedule' && (
+        <ScheduleFields trigger={config} update={set} />
+      )}
+      {config.type === 'event' && <EventFields trigger={config} update={set} />}
+      {config.type === 'webhook' && (
+        <WebhookFields trigger={config} update={set} />
       )}
     </div>
   );

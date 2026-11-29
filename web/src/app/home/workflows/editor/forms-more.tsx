@@ -79,7 +79,7 @@ export function RandomForm({ step, config, set }: FormProps) {
             set({
               mode: value,
               ...(value === 'seeded_pick' && !config.seed
-                ? { seed: '{{ start.sender_id }}' }
+                ? { seed: '{{ trigger.sender_id }}' }
                 : {}),
               ...(value === 'number' && config.min === undefined
                 ? { min: 1, max: 100 }

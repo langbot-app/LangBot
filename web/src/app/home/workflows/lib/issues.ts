@@ -1,3 +1,6 @@
+import type { TFunction } from 'i18next';
+import { triggerOf } from './flow';
+import { triggerTitle } from '../editor/summary';
 import type { WorkflowGraph, WorkflowIssue } from '@/app/infra/entities/api';
 
 const ISSUE = /^([\w-]+)(?:: ([^:]+))?: ([a-z_]+)$/;
@@ -23,7 +26,10 @@ export function describeError(
   if (!issue) return error ?? '';
   const step = graph.nodes.find((node) => node.id === issue.node_id);
   const name = step
-    ? step.name || t(`workflows.steps.${step.type}`)
+    ? step.name ||
+      (step.type === 'start'
+        ? triggerTitle(triggerOf(step), t as TFunction)
+        : t(`workflows.steps.${step.type}`))
     : issue.node_id;
   return `「${name}」${t(`workflows.issues.${issue.code}`, { defaultValue: issue.code })}`;
 }

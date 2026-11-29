@@ -1,4 +1,8 @@
-"""Workflow step catalog, template substitution and draft validation."""
+"""Workflow step catalog, template substitution and draft validation.
+
+A graph holds one ``start`` step per trigger. Each start leads into its own
+flow; flows and branches may share later steps, but never form a cycle.
+"""
 
 from collections import defaultdict
 
@@ -6,6 +10,7 @@ import regex
 from jinja2 import TemplateError
 
 from .templates import references, render as render
+from .triggers import start_conflicts, start_error
 
 
 def _step(category, outputs='', config='', branches='none', terminal=False):
@@ -20,8 +25,8 @@ CATALOG = {
         'trigger text sender_id sender_name is_group group_id chat_type chat_id message_id platform bot_uuid images voice args event event_type payload target',
     ),
     'llm': _step('ai', 'text error', 'model_uuid prompt use_history use_images temperature max_tokens on_error'),
-    'classify': _step('ai', 'category', 'model_uuid instruction categories', 'categories'),
-    'extract': _step('ai', 'ok', 'model_uuid fields'),
+    'classify': _step('ai', 'category', 'model_uuid input instruction categories', 'categories'),
+    'extract': _step('ai', 'ok', 'model_uuid input fields'),
     'knowledge': _step('ai', 'text chunks', 'kb_uuid query top_k'),
     'random': _step('logic', 'value', 'mode items weights min max seed'),
     'code': _step('logic', '', 'language code inputs outputs'),
@@ -46,6 +51,20 @@ def _strings(value, path='config'):
             yield from _strings(item, f'{path}.{key}')
 
 
+def reachable(graph, sources):
+    """Step ids a run starting at ``sources`` can visit, including the sources."""
+    following = defaultdict(list)
+    for edge in graph['edges']:
+        following[edge['from']].append(edge['to'])
+    seen, queue = set(), list(sources)
+    while queue:
+        ident = queue.pop()
+        if ident not in seen:
+            seen.add(ident)
+            queue.extend(following[ident])
+    return seen
+
+
 def validate(graph, *, models=None, targets=None):
     """Validate a draft; resource catalogs, when supplied, must be workspace scoped."""
     issues = []
@@ -60,7 +79,7 @@ def validate(graph, *, models=None, targets=None):
             issues.append(entry)
 
     if not isinstance(graph, dict) or not all(isinstance(graph.get(key), list) for key in ('nodes', 'edges')):
-        issue('not_tree')
+        issue('invalid_graph')
         return issues
     nodes = {}
     outputs = {}
@@ -72,8 +91,8 @@ def validate(graph, *, models=None, targets=None):
             continue
         ident = node['id']
         kind = node.get('type')
-        if ident in nodes or ident in ('memory', 'now', '_render_budget'):
-            issue('not_tree', ident)
+        if ident in nodes or ident in ('memory', 'now', 'trigger', '_render_budget'):
+            issue('invalid_graph', ident)
             continue
         if not isinstance(kind, str) or kind not in CATALOG or not isinstance(node.get('config'), dict):
             issue('required_missing', ident, 'type' if not isinstance(kind, str) or kind not in CATALOG else 'config')
@@ -91,6 +110,8 @@ def validate(graph, *, models=None, targets=None):
                 issue('unsupported_type', ident, 'language')
         if kind == 'start':
             starts.append(ident)
+            if start_error(config):
+                issue('trigger_invalid', ident)
         required = {
             'llm': ('model_uuid', 'prompt'),
             'extract': ('model_uuid', 'fields'),
@@ -161,15 +182,18 @@ def validate(graph, *, models=None, targets=None):
                         outputs[ident].add(row['key'])
                     else:
                         issue('required_missing', ident, key)
-    if len(starts) != 1:
-        issue('not_tree' if starts else 'start_missing')
-    parents = {}
+    if not starts:
+        issue('start_missing')
+    for ident in start_conflicts([nodes[ident] for ident in starts]):
+        issue('duplicate_start', ident)
     outgoing = defaultdict(dict)
+    parents = defaultdict(set)
+    valid_edges = []
     for edge in graph['edges']:
         if not isinstance(edge, dict) or not all(
             isinstance(edge.get(key), str) and edge[key] in nodes for key in ('from', 'to')
         ):
-            issue('not_tree')
+            issue('invalid_graph')
             continue
         source, dest, branch = edge['from'], edge['to'], edge.get('branch')
         if nodes[source]['type'] == 'handoff':
@@ -179,23 +203,42 @@ def validate(graph, *, models=None, targets=None):
             continue
         if branch not in branches.get(source, {None}):
             issue('branch_unknown', source)
-        if branch in outgoing[source] or dest in parents or dest in starts:
-            issue('not_tree', dest)
+        if branch in outgoing[source] or dest in starts:
+            issue('invalid_graph', dest)
+            continue
         outgoing[source][branch] = dest
-        parents[dest] = source
-    for ident, node in nodes.items():
-        ancestors = set()
-        current = ident
-        while current in parents:
-            current = parents[current]
-            if current in ancestors:
-                issue('not_tree', ident)
-                break
-            ancestors.add(current)
-        if ident not in starts and not ancestors.intersection(starts):
+        parents[dest].add(source)
+        valid_edges.append({'from': source, 'to': dest})
+    edges = {'edges': valid_edges}
+    runnable = reachable(edges, starts)
+    ancestors = {}
+    for ident in nodes:
+        seen, queue = set(), list(parents[ident])
+        while queue:
+            current = queue.pop()
+            if current not in seen:
+                seen.add(current)
+                queue.extend(parents[current])
+        ancestors[ident] = seen
+        if ident in seen:
+            issue('cycle', ident)
+        if ident not in runnable:
             issue('unreachable', ident, severity='warning')
-            if ident not in parents:
-                issue('not_tree', ident)
+    trigger_outputs = set(CATALOG['start']['outputs'])
+    always = {}
+
+    def may_be_empty(source, ident):
+        # Some path reaches the step without running the referenced one.
+        if source not in always:
+            always[source] = reachable(
+                {'edges': [edge for edge in valid_edges if source not in (edge['from'], edge['to'])]},
+                [start for start in starts if start != source],
+            )
+        return ident in always[source]
+
+    for ident, node in nodes.items():
+        if node['type'] == 'start':
+            continue
         for path, text in _strings(node['config']):
             if node['type'] == 'code' and path == 'config.code':
                 continue
@@ -207,9 +250,20 @@ def validate(graph, *, models=None, targets=None):
                 issue('template_invalid', ident, path)
                 continue
             for source in names:
-                if source not in ancestors:
+                if source == 'trigger':
+                    continue
+                if source not in ancestors[ident]:
                     issue('ref_not_upstream', ident, path)
+                elif may_be_empty(source, ident):
+                    issue('ref_maybe_empty', ident, path, severity='warning')
             for source, key in refs:
-                if source in ancestors and key not in outputs[source]:
+                known = (
+                    trigger_outputs if source == 'trigger' else outputs[source] if source in ancestors[ident] else None
+                )
+                if known is not None and key not in known:
                     issue('ref_unknown_key', ident, path, severity='warning' if key is None else 'error')
+    # A step no start leads to never runs, so its problems never block a run.
+    for entry in issues:
+        if entry.get('node_id') in nodes and entry['node_id'] not in runnable and entry['code'] != 'cycle':
+            entry['severity'] = 'warning'
     return issues

@@ -326,3 +326,80 @@ def test_event_only_workflows_never_take_received_messages():
     assert not accepts_route(everything, 'message.received')
     assert accepts_route(everything, 'message.deleted')
     assert accepts_route({'triggers': [{'type': 'message'}]}, 'message.received')
+
+
+def test_graphs_saved_with_separate_triggers_get_one_start_per_trigger():
+    from langbot.pkg.workflow.triggers import derive_triggers, start_for_event, upgrade_graph
+
+    graph = {
+        'nodes': [
+            {'id': 'start', 'type': 'start', 'name': 'Start', 'config': {}},
+            {
+                'id': 'r',
+                'type': 'reply',
+                'name': 'r',
+                'config': {'text': '{{ start.text }} start.text {{ restart.x }}'},
+            },
+            {
+                'id': 'c',
+                'type': 'code',
+                'name': 'c',
+                'config': {'code': 'x = "{{ start.text }}"', 'inputs': {'a': '{{ start.text }}'}},
+            },
+        ],
+        'edges': [{'from': 'start', 'to': 'r'}],
+    }
+    single = upgrade_graph(graph)
+    assert single['nodes'][0]['config'] == {'type': 'message'} and single['nodes'][1] == graph['nodes'][1]
+    assert graph['nodes'][0]['config'] == {}
+    many = upgrade_graph(
+        graph,
+        [
+            {'type': 'message'},
+            {'type': 'event', 'events': ['group.*', 'group.member_joined']},
+            {'type': 'command', 'name': 'go'},
+            {'type': 'webhook', 'bot_uuid': 'b'},
+        ],
+    )
+    starts = [node['id'] for node in many['nodes'] if node['type'] == 'start']
+    assert starts == ['start', 'start_2', 'start_3', 'start_4', 'start_5']
+    assert {(edge['from'], edge['to']) for edge in many['edges']} == {(ident, 'r') for ident in starts}
+    assert many['nodes'][1]['config']['text'] == '{{ trigger.text }} start.text {{ restart.x }}'
+    assert many['nodes'][2]['config']['code'] == 'x = "{{ start.text }}"'
+    assert many['nodes'][2]['config']['inputs'] == {'a': '{{ trigger.text }}'}
+    assert upgrade_graph(many) is many
+    triggers = derive_triggers(many)
+    assert [item['start'] for item in triggers] == starts
+    assert len(triggers[-1]['secret']) > 16 and many['nodes'][-1]['config']['secret'] == triggers[-1]['secret']
+    assert start_for_event(triggers, 'message.received') == 'start'
+    assert start_for_event(triggers, 'group.member_joined') == 'start_3'
+    assert start_for_event(triggers, 'group.member_left') == 'start_2'
+    assert start_for_event(triggers, 'friend.added') is None
+
+
+def test_unfinished_and_repeated_starts_do_not_fire():
+    from langbot.pkg.workflow.triggers import derive_triggers
+
+    def start(ident, **config):
+        return {'id': ident, 'type': 'start', 'name': '', 'config': config}
+
+    graph = {
+        'nodes': [
+            start('a', type='command', name='go', aliases=['run']),
+            start('b', type='command', name='run'),
+            start('c', type='schedule', cron='0 8 * * *'),
+            start('d', type='event', events=[]),
+            start('e', type='message'),
+        ],
+        'edges': [],
+    }
+    assert [item['start'] for item in derive_triggers(graph)] == ['a', 'e']
+
+
+def test_test_runs_pick_the_command_start():
+    from langbot.pkg.api.http.service.workflow_run import _command_args
+
+    triggers = [{'type': 'command', 'name': 'weather', 'args': [{'name': 'city'}], 'start': 's2'}]
+    assert _command_args(triggers, '/weather Paris') == ('s2', {'city': 'Paris'})
+    assert _command_args(triggers, '/weather Paris', 'other') == (None, None)
+    assert _command_args(triggers, 'weather') == (None, None)

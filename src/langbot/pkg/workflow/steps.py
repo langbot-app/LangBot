@@ -103,6 +103,7 @@ async def run_step(kind, config, message, *, ap, runtime, memory, save_memory, h
         conversation.append({'role': 'user', 'content': content})
         return {'text': await model_text(ap, runtime, config, conversation)}, None
     if kind in ('classify', 'extract'):
+        text = config.get('input') or message['text']
         if kind == 'classify':
             prompt = (
                 'Return only the matching category ID, or else. Categories: '
@@ -113,7 +114,7 @@ async def run_step(kind, config, message, *, ap, runtime, memory, save_memory, h
         else:
             prompt = 'Return a JSON object with these typed fields: ' + json.dumps(config['fields'], ensure_ascii=False)
         response = await model_text(
-            ap, runtime, config, [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': message['text']}]
+            ap, runtime, config, [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': text}]
         )
         if kind == 'classify':
             for category in config['categories']:

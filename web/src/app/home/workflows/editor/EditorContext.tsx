@@ -11,7 +11,6 @@ import type {
   WorkflowIssue,
   WorkflowStepRun,
   WorkflowSummary,
-  WorkflowTrigger,
 } from '@/app/infra/entities/api';
 
 export interface EditorResources {
@@ -32,8 +31,13 @@ export interface EditorResources {
 
 export interface EditorState {
   workflowId: string;
+  /** Starts hold the triggers; the server derives the trigger list on save. */
   graph: WorkflowGraph;
   setGraph: (update: (graph: WorkflowGraph) => WorkflowGraph) => void;
+  undo: () => void;
+  redo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
   selected: string | null;
   select: (id: string | null) => void;
   issues: WorkflowIssue[];
@@ -41,11 +45,6 @@ export interface EditorState {
   lastRun: Record<string, WorkflowStepRun>;
   resources: EditorResources;
   readOnly: boolean;
-  /** Triggers live on the workflow, edited from the start step. */
-  triggers: WorkflowTrigger[];
-  setTriggers: (
-    update: (triggers: WorkflowTrigger[]) => WorkflowTrigger[],
-  ) => void;
   timezone: string;
   setTimezone: (timezone: string) => void;
 }
