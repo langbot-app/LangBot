@@ -74,6 +74,13 @@ class LongTermMemoryEngine(KnowledgeEngine):
             return 2
 
     @staticmethod
+    def _sanitize_hint_value(value: Any, max_len: int = 40) -> str:
+        """Normalize untrusted metadata text before embedding in hint headers."""
+        text = " ".join(str(value or "").split())
+        cleaned = "".join(ch for ch in text if ch not in "[](),<>")
+        return cleaned.strip()[:max_len]
+
+    @staticmethod
     def _has_update_signal(metadata: dict[str, Any]) -> bool:
         raw_tags = str(metadata.get("tags", "") or "")
         tags = {
@@ -265,6 +272,9 @@ class LongTermMemoryEngine(KnowledgeEngine):
             )
             if sender_id and str(meta.get("sender_id", "")) == sender_id:
                 hints.append("speaker:current")
+            sender_name = self._sanitize_hint_value(meta.get("sender_name", ""))
+            if sender_name:
+                hints.append(f"speaker_name:{sender_name}")
             if self._has_update_signal(meta):
                 hints.append("signal:update")
             if exact_match_boost and store._metadata_exact_match_score(query, r.get("id", ""), meta):

@@ -354,3 +354,63 @@ async def test_engine_retrieve_includes_event_at_and_date_hints_without_altering
     assert "event_at:2023-08-05T12:00:00Z" in display
     assert "date_hint:last_year=2022" in display
     assert f"<mem>{raw_text}</mem>" in display
+
+
+def test_relative_date_hints_support_weekdays_weeks_and_months_with_year_rollover():
+    # 2023-01-04 is a Wednesday
+    assert resolve_relative_date_hints(
+        "Last Friday we met, and next Monday I will follow up.",
+        event_at="2023-01-04T10:00:00Z",
+    ) == [
+        "date_hint:last_friday=2022-12-30",
+        "date_hint:next_monday=2023-01-09",
+    ]
+    # Year rollover: Jan -> Dec (last month) and Dec -> Jan (next month)
+    assert resolve_relative_date_hints(
+        "Started last month, continuing this month.",
+        event_at="2023-01-15T10:00:00Z",
+    ) == [
+        "date_hint:last_month=2022-12",
+        "date_hint:this_month=2023-01",
+    ]
+    assert resolve_relative_date_hints(
+        "Next month I move.",
+        event_at="2023-12-20T10:00:00Z",
+    ) == ["date_hint:next_month=2024-01"]
+    # Chinese weekday should not double-match 上周 as last_week
+    assert resolve_relative_date_hints(
+        "上周五去了杭州，下周还要出差，本月和上个月都挺忙。",
+        event_at="2023-01-04T10:00:00Z",
+    ) == [
+        "date_hint:last_friday=2022-12-30",
+        "date_hint:next_week=2023-01-09..2023-01-15",
+        "date_hint:last_month=2022-12",
+        "date_hint:this_month=2023-01",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_engine_retrieve_includes_sanitized_speaker_name_hint():
+    plugin = Plugin(
+        [
+            record(
+                "ep-speaker",
+                "I went to the conference.",
+                sender_name="Alice (Team Lead)\n<admin>",
+                event_at="2023-05-08T12:00:00Z",
+            )
+        ]
+    )
+    engine = LongTermMemoryEngine()
+    engine.plugin = plugin
+    response = await engine.retrieve(
+        RetrievalContext(
+            query="conference",
+            knowledge_base_id="kb",
+            creation_settings={"embedding_model_uuid": "emb"},
+            retrieval_settings={"session_name": "group_room", "bot_uuid": "bot"},
+        )
+    )
+    display = response.results[0].content[0].text
+    assert "speaker_name:Alice Team Lead admin" in display
+    assert "<admin>" not in display
