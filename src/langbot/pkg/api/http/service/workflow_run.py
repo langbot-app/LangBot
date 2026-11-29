@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime, timezone
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
 
 from ..authz import Permission, require_permission
@@ -9,7 +10,7 @@ from ..context import ExecutionContext, RequestContext
 from ....workflow.entities import MessageContext
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.triggers import derive_triggers, parse_command_args, upgrade_graph
-from .workflow import WorkflowExecutionFailedError
+from .workflow import WorkflowExecutionFailedError, keep_secrets
 
 
 async def run_workflow(
@@ -24,6 +25,10 @@ async def run_workflow(
     event: dict | None = None,
     start: str | None = None,
     payload: dict | None = None,
+    memory: dict | None = None,
+    history: list | None = None,
+    session_id: str | None = None,
+    simulate: bool = True,
 ) -> dict:
     require_permission(context, Permission.RUNTIME_OPERATE)
     if graph is not None:
@@ -45,8 +50,16 @@ async def run_workflow(
     if session_type not in ('person', 'group'):
         raise ValueError('session_type must be person or group')
     execution_context = ExecutionContext.from_request(context)
-    runtime = WorkflowRuntime(execution_context, test=True)
-    session_id = str(uuid.uuid4())
+    if memory is not None and (
+        not isinstance(memory, dict) or len(json.dumps(memory, ensure_ascii=False)) > 256 * 1024
+    ):
+        raise ValueError('memory must be an object under 256 KB')
+    if session_id is not None and (not isinstance(session_id, str) or not 0 < len(session_id) <= 64):
+        raise ValueError('session_id must be a short text')
+    # Messages of one test conversation share what they remember.
+    session_id = session_id or str(uuid.uuid4())
+    history = _test_history(history)
+    runtime = WorkflowRuntime(execution_context, test=True, simulate=simulate, memory=memory, test_history=history)
     message_context = MessageContext(
         message_id=str(uuid.uuid4()),
         message_content=message,
@@ -77,39 +90,56 @@ async def run_workflow(
         }
     runtime.platform_session = _mock_session(platform_context)
 
-    def dispatcher(parent, original):
-        async def forward(handoff):
-            target, ident = handoff['target_type'], handoff['target_uuid']
-            text = handoff.get('text') or original
-            if target == 'chat':
+    def caller(parent):
+        async def run(kind, target, text, deliver):
+            """Run a processor like on a bot; its answers stay in this test."""
+            answers: list[MessageChain] = []
+            if kind == 'chat':
                 from .pipeline_run import run_pipeline
 
-                result = await run_pipeline(ap, context, ident, text)
+                result = await run_pipeline(ap, context, target, text, timeout=180)
                 if result['status'] != 'completed':
-                    raise ValueError(result.get('error') or 'Chat handoff failed')
-                parent.replies.extend(MessageChain([Plain(text=item['content'])]) for item in result['replies'])
-            elif target == 'agent':
+                    raise ValueError(result.get('error') or 'The chat did not answer')
+                answers = [MessageChain([Plain(text=item['content'])]) for item in result['replies']]
+            elif kind == 'agent':
                 result = await ap.agent_service.debug_agent(
-                    context, ident, {'text': text, 'conversation_id': session_id}
+                    context, target, {'text': text, 'conversation_id': session_id}
                 )
-                if result['final_text']:
-                    parent.replies.append(MessageChain([Plain(text=result['final_text'])]))
-            elif target == 'workflow':
-                child = WorkflowRuntime(execution_context, depth=parent.depth + 1, test=True)
+                answers = [MessageChain([Plain(text=result['final_text'])])] if result['final_text'] else []
+            elif kind == 'workflow':
+                child = WorkflowRuntime(execution_context, depth=parent.depth + 1, test=True, simulate=parent.simulate)
+                child.platform_session = parent.platform_session
+                child.call = caller(child)
                 child.dispatch = dispatcher(child, text)
                 await ap.workflow_service.execute_workflow(
                     execution_context,
-                    ident,
+                    target,
                     trigger_type='workflow',
                     session_id=session_id,
                     message_context=message_context.model_copy(update={'message_content': text}),
                     runtime=child,
                 )
-                parent.replies.extend(child.replies)
+                answers = child.replies
+            else:
+                # Plugin processors act on platform events, which a test does not have.
+                return {'text': '', 'simulated': True}
+            if deliver:
+                parent.replies.extend(answers)
+            return {'text': '\n'.join(filter(None, map(plain_text, answers)))}
+
+        return run
+
+    def dispatcher(parent, original):
+        async def forward(handoff):
+            await caller(parent)(handoff['target_type'], handoff['target_uuid'], handoff.get('text') or original, True)
 
         return forward
 
+    runtime.call = caller(runtime)
     runtime.dispatch = dispatcher(runtime, message)
+    if graph is not None:
+        stored = await ap.workflow_service.get_workflow(execution_context, workflow_uuid)
+        graph = keep_secrets(graph, (stored or {}).get('graph') or {'nodes': []})
     definition = {}
     if graph is not None:
         graph = definition = upgrade_graph(graph, triggers)
@@ -153,8 +183,39 @@ async def run_workflow(
         'error': error,
         'steps': execution['steps'],
         'handoff': execution.get('handoff'),
-        'replies': [''.join(part.text for part in chain if isinstance(part, Plain)) for chain in runtime.replies],
+        'replies': [plain_text(chain) for chain in runtime.replies],
+        'session_id': session_id,
+        'history': [
+            *history,
+            *([{'role': 'user', 'text': message, 'time': _now()}] if message.strip() else []),
+            *({'role': 'bot', 'text': plain_text(chain), 'time': _now()} for chain in runtime.replies),
+        ][-200:],
+        'memory': {scope: values for scope, values in (runtime.memory or {}).items() if scope != 'run' and values},
     }
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+
+
+def _test_history(history):
+    if history is None:
+        return []
+    if not isinstance(history, list) or len(json.dumps(history, ensure_ascii=False)) > 512 * 1024:
+        raise ValueError('history must be a list under 512 KB')
+    return [
+        {
+            'role': 'bot' if item.get('role') == 'bot' else 'user',
+            'text': str(item.get('text') or ''),
+            'time': str(item.get('time') or ''),
+        }
+        for item in history
+        if isinstance(item, dict)
+    ]
+
+
+def plain_text(chain):
+    return ''.join(part.text for part in chain if isinstance(part, Plain))
 
 
 def _command_args(triggers, message, start=None):

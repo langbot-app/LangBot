@@ -5011,7 +5011,7 @@ const jaJP = {
       '問題のある手順はキャンバス上で赤く表示されます。修正すると実行できます。',
     steps: {
       start: '起点',
-      llm: 'モデル応答',
+      llm: 'モデルを一度呼ぶ',
       classify: '分類',
       extract: '情報抽出',
       knowledge: 'ナレッジ検索',
@@ -5029,10 +5029,13 @@ const jaJP = {
       handoff: '処理を引き継ぐ',
       set: '定数',
       transform: '変換',
+      agent: 'Agent',
+      call: 'プロセッサーを呼び出す',
+      tool: 'ツールを使う',
     },
     stepDesc: {
       start: 'この流れが実行される条件',
-      llm: 'プロンプトから文章を生成（画像も可）',
+      llm: 'プロンプト一つに回答一つ、ツールなし',
       classify: 'ユーザーの意図で分岐',
       extract: '注文番号などの項目を取り出す',
       knowledge: 'ナレッジベースから関連内容を探す',
@@ -5050,6 +5053,9 @@ const jaJP = {
       handoff: 'チャット・Agent・別のワークフローに任せる',
       set: 'テキスト・数値・はい/いいえを用意して後の手順で使う',
       transform: '値を別の値に変える',
+      agent: '考え、ツールと知識を使って答える',
+      call: '既存の Agent・チャット・ワークフローを使い、続ける',
+      tool: 'プラグインや MCP のツール',
     },
     picker: {
       search: '手順を検索',
@@ -5122,6 +5128,8 @@ const jaJP = {
       chat_type: '会話の種類',
       chat_id: '会話 ID',
       message_id: 'メッセージ ID',
+      error: '失敗の理由',
+      count: '件数',
     },
     issues: {
       start_missing: '開始の手順がありません',
@@ -5143,6 +5151,8 @@ const jaJP = {
       trigger_invalid: 'この起点の設定を完了してください',
       ref_maybe_empty:
         '一部の経路では実行されない手順を参照しています（その場合は空）',
+      setting_invalid: '名前が無効な設定があります',
+      setting_duplicate: '同じ名前の設定があります',
     },
     form: {
       model: 'モデル',
@@ -5171,6 +5181,10 @@ const jaJP = {
       choose: '選択',
       resize: 'ドラッグで幅を調整',
       deleteRow: '削除',
+      failure: '失敗したとき',
+      retry: '自動再試行',
+      retryTimes: '{{count}} 回',
+      onErrorHint: '結果は空になり、「失敗の理由」で確認できます',
     },
     start: {
       messageTitle: 'ボットのルートがこのワークフローを選ぶと実行',
@@ -5209,6 +5223,12 @@ const jaJP = {
         number: '数値',
         boolean: 'はい/いいえ',
       },
+      instruction: '判断の基準',
+      instructionHint: '任意：ルール・採点基準・例',
+      required: '必須',
+      optionsPlaceholder: '選択肢（カンマ区切り）',
+      min: '最小',
+      max: '最大',
     },
     condition: {
       cases: 'ケース',
@@ -5248,12 +5268,16 @@ const jaJP = {
         user: 'ユーザーごと',
         group: 'グループごと',
         workflow: 'ワークフロー全体',
+        session: 'このチャット',
+        bot_user: 'このボットの各ユーザー',
       },
       scopeHint: {
         run: 'この実行の間だけ有効',
         user: '送信者ごとに保存（チェックイン・回数制限など）',
         group: 'グループごとに保存（ランキングなど）',
         workflow: 'すべての実行で共有（前回の送信内容など）',
+        session: 'このボットのこのチャットで保持',
+        bot_user: 'ボットごとに別々に保持',
       },
       items: '記憶する値',
       itemsHint:
@@ -5266,6 +5290,14 @@ const jaJP = {
         increment: '加算',
         append: 'リストに追加',
         remove: '削除',
+        delete: '忘れる',
+      },
+      expires: '保持期間',
+      expiresHint: '過ぎると記憶していない扱いになります',
+      expiresAfter: {
+        never: 'ずっと',
+        day: 'その日の終わり',
+        hours: '時間数',
       },
     },
     reply: {
@@ -5338,6 +5370,8 @@ const jaJP = {
       mockHint:
         'プラットフォーム操作は Agent のデバッグと同じく模擬実行され、実際には呼び出されません。',
       startFrom: '開始する起点',
+      live: 'リクエストやツールを実際に実行',
+      liveHint: '実際に実行され、送信や変更が起こることがあります',
     },
     run: {
       status: {
@@ -5396,6 +5430,7 @@ const jaJP = {
         llm: '返信を作成',
         prompt:
           '次のデータを使ってユーザーの質問に答えてください。\n質問：{{ trigger.text }}\nデータ：{{ http_1.body }}',
+        instructions: '渡されたデータだけを使って質問に答えてください。',
       },
     },
     knowledge: {
@@ -5684,6 +5719,8 @@ const jaJP = {
       empty: '空',
       items: '{{count}} 件',
       fields: '{{count}} 項目',
+      choiceOf: '選択肢から',
+      secret: 'シークレット',
     },
     set: {
       items: '値',
@@ -5736,6 +5773,7 @@ const jaJP = {
         item: 'リストから一つ取る',
         count: '数を数える',
         date: '現在の日時',
+        find: '文章から取り出す',
       },
       modeHint: {
         map: '例：グループ「はい」→「グループ」、それ以外→「個人」',
@@ -5753,6 +5791,22 @@ const jaJP = {
         item: '1番目、2番目…または最後',
         count: 'リストの件数、またはテキストの文字数',
         date: 'ワークフローのタイムゾーン',
+        find: '電話番号・メール・リンクをモデルなしで取り出す',
+      },
+      kind: '探すもの',
+      kinds: {
+        phone: '電話番号',
+        email: 'メール',
+        url: 'リンク',
+        number: '数値',
+        date: '日付',
+        custom: 'カスタム',
+      },
+      pattern: 'パターン',
+      howMany: '個数',
+      many: {
+        first: '最初の一つ',
+        all: 'すべて',
       },
     },
     actions: {
@@ -5763,6 +5817,66 @@ const jaJP = {
       hideDetails: '詳細を隠す',
       duplicate: '複製',
       disconnect: '接続を外す',
+    },
+    agent: {
+      input: '渡す内容',
+      runner: '実行方法',
+      noRunner: '実行方法を選択',
+      tools: '使えるツール',
+      toolsHint: 'ツールはプラグイン・MCP・スキルから',
+      chooseTools: '選ぶ',
+      noTools: 'ツールなし',
+      history: 'このチャットを覚える',
+      historyHint: '以前の会話を参照。判定や整理だけならオフに',
+      deliver: '回答の扱い',
+      deliverTo: {
+        collect: '後の手順だけで使う',
+        reply: 'そのまま送る',
+      },
+      deliverHint: {
+        collect: '自動では送られません。書き換えや追記してから返信できます',
+        reply: 'ストリーミングのまま。後の手順でも使えます',
+      },
+      fields: '項目で答える',
+      fieldsHint: '任意。各項目を後の手順で使え、回答は送られません',
+      more: 'Agent のその他の設定',
+    },
+    call: {
+      target: 'どれを使うか',
+      targetHint: '終わると流れが続きます',
+      text: '渡す内容',
+      textHint: '空なら元のメッセージを渡します',
+      plugin: 'プラグインプロセッサー',
+      pluginHint: 'この流れを始めたイベントを処理し、回答は返しません',
+    },
+    tool: {
+      tool: 'ツール',
+      toolHint: 'プラグインや MCP を追加すると増えます',
+      choose: 'ツールを選択',
+      missing: '{{name}} は利用できません',
+      search: 'ツールを検索',
+      none: 'ツールがありません',
+      arrayHint: '1 行に 1 つ',
+    },
+    settings: {
+      title: 'ワークフロー設定',
+      description:
+        '文言・しきい値・宛先など、よく変えるものをここに。手順では「変数を挿入」で使います',
+      add: '項目を追加',
+      defaultKey: '設定',
+      valuePlaceholder: '値',
+      listPlaceholder: '1 行に 1 つ',
+      secretPlaceholder: '保存後は表示されません',
+    },
+    listeners: {
+      title: '並行して動くワークフロー',
+      description:
+        '返信するプロセッサーと同時に同じイベントを受け取り、影響し合いません。通知・記録・翻訳などに',
+      add: 'ワークフローを追加',
+      missing: 'ワークフローがありません',
+      edit: '{{name}} を編集',
+      enable: '{{name}} の有効・無効',
+      remove: '{{name}} を外す',
     },
   },
   sensitiveTools: {

@@ -178,7 +178,7 @@ export function addStep(
         : node,
     );
   }
-  return { id, graph: { nodes, edges } };
+  return { id, graph: { ...graph, nodes, edges } };
 }
 
 export function addStarts(
@@ -234,6 +234,7 @@ export function removeSteps(
         ? outgoing[0]?.to
         : undefined;
     next = {
+      ...next,
       nodes: next.nodes.filter((node) => node.id !== id),
       edges: next.edges.flatMap((edge) => {
         if (edge.from === id) return [];

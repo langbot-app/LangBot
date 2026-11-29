@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import type { PipelineConfigTab } from '@/app/infra/entities/pipeline';
 import type { AdapterCapabilities } from '../lib/platform';
 import type {
   Agent,
@@ -6,6 +7,7 @@ import type {
   ASRModel,
   KnowledgeBase,
   LLMModel,
+  PluginTool,
   TTSModel,
   WorkflowGraph,
   WorkflowIssue,
@@ -25,6 +27,10 @@ export interface EditorResources {
   adapters: Record<string, AdapterCapabilities>;
   /** Event and platform actions shared with Agents. */
   platformTools: AgentPlatformTool[];
+  /** Tools of plugins, MCP servers and LangBot itself. */
+  tools: PluginTool[];
+  /** How Agents can run, and what each way asks for. */
+  runners: PipelineConfigTab | null;
   /** Step types the server can run; others are hidden from the picker. */
   availableTypes: Set<string> | null;
 }

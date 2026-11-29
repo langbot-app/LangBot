@@ -4708,7 +4708,7 @@ const zhHans = {
     issueCountHint: '有问题的步骤在画布上标红了，修复后工作流才能运行。',
     steps: {
       start: '起点',
-      llm: '模型回复',
+      llm: '单次模型调用',
       classify: '问题分类',
       extract: '提取信息',
       knowledge: '知识库检索',
@@ -4726,10 +4726,13 @@ const zhHans = {
       handoff: '交给处理器',
       set: '常量',
       transform: '转换',
+      agent: 'Agent',
+      call: '调用处理器',
+      tool: '使用工具',
     },
     stepDesc: {
       start: '这条流程什么时候运行',
-      llm: '按提示词生成文字，可以看图',
+      llm: '一段提示词，一个回答，不用工具',
       classify: '按用户意图走不同分支',
       extract: '从消息里取出订单号等字段',
       knowledge: '从知识库找相关内容',
@@ -4747,6 +4750,9 @@ const zhHans = {
       handoff: '让聊天、Agent 或其他工作流接手',
       set: '写好一段文本、数字或是/否，给后面的步骤用',
       transform: '把一个内容变成另一个',
+      agent: '会思考、能用工具和知识库，再给出回答',
+      call: '用已有的 Agent、聊天或工作流，然后继续',
+      tool: '插件或 MCP 提供的工具',
     },
     picker: {
       search: '搜索步骤',
@@ -4817,6 +4823,8 @@ const zhHans = {
       chat_type: '会话类型',
       chat_id: '会话 ID',
       message_id: '消息 ID',
+      error: '失败原因',
+      count: '数量',
     },
     issues: {
       start_missing: '缺少开始步骤',
@@ -4837,6 +4845,8 @@ const zhHans = {
       duplicate_start: '已经有起点处理它了',
       trigger_invalid: '这个起点还没设置完整',
       ref_maybe_empty: '引用的步骤在部分路径上不会运行，那时变量为空',
+      setting_invalid: '有一项工作流设置的名字不可用',
+      setting_duplicate: '有两项工作流设置同名',
     },
     form: {
       model: '模型',
@@ -4864,6 +4874,10 @@ const zhHans = {
       choose: '请选择',
       resize: '拖动调整宽度',
       deleteRow: '删除',
+      failure: '失败时怎么办',
+      retry: '自动重试',
+      retryTimes: '{{count}} 次',
+      onErrorHint: '这时结果为空，可以用「失败原因」判断',
     },
     start: {
       messageTitle: '机器人路由选中这个工作流时运行',
@@ -4901,6 +4915,12 @@ const zhHans = {
         number: '数字',
         boolean: '是/否',
       },
+      instruction: '判断标准',
+      instructionHint: '选填：规则、打分标准、例子',
+      required: '必须有',
+      optionsPlaceholder: '选项，用逗号分隔',
+      min: '最小',
+      max: '最大',
     },
     condition: {
       cases: '情况',
@@ -4940,12 +4960,16 @@ const zhHans = {
         user: '每个用户',
         group: '每个群',
         workflow: '整个工作流',
+        session: '这个会话',
+        bot_user: '这个机器人的每个用户',
       },
       scopeHint: {
         run: '只在这次运行里有效',
         user: '按发消息的人分别保存，适合签到、次数限制',
         group: '按群分别保存，适合排行榜',
         workflow: '所有运行共享，适合记录上次推送的内容',
+        session: '在这个机器人的这个会话里一直记得',
+        bot_user: '不同机器人分开记',
       },
       items: '要记住的内容',
       itemsHint:
@@ -4958,6 +4982,14 @@ const zhHans = {
         increment: '加上',
         append: '追加到列表',
         remove: '删除',
+        delete: '忘掉',
+      },
+      expires: '记多久',
+      expiresHint: '过了之后就当没记过',
+      expiresAfter: {
+        never: '一直记着',
+        day: '到当天结束',
+        hours: '若干小时',
       },
     },
     reply: {
@@ -5029,6 +5061,8 @@ const zhHans = {
       mockHint:
         '平台操作在这里是模拟执行的（和 Agent 调试一样），不会真的调用平台。',
       startFrom: '从哪个起点开始',
+      live: '真的发送请求、使用工具',
+      liveHint: '会真的执行，可能发出或改动内容',
     },
     run: {
       status: {
@@ -5087,6 +5121,7 @@ const zhHans = {
         llm: '整理回复',
         prompt:
           '根据下面的数据回答用户的问题。\n问题：{{ trigger.text }}\n数据：{{ http_1.body }}',
+        instructions: '只根据给你的数据回答问题。',
       },
     },
     knowledge: {
@@ -5374,6 +5409,8 @@ const zhHans = {
       empty: '空',
       items: '{{count}} 项',
       fields: '{{count}} 项信息',
+      choiceOf: '从选项里选',
+      secret: '密钥',
     },
     set: {
       items: '内容',
@@ -5426,6 +5463,7 @@ const zhHans = {
         item: '取列表里的一项',
         count: '数一数有多少',
         date: '当前时间',
+        find: '从文字里取出',
       },
       modeHint: {
         map: '例如：是否群聊为「是」→「群聊」，其他情况→「私聊」',
@@ -5443,6 +5481,22 @@ const zhHans = {
         item: '第一个、第二个……或最后一个',
         count: '列表有几项，或文本有几个字',
         date: '按工作流的时区',
+        find: '取出电话、邮箱、网址等，不用问模型',
+      },
+      kind: '找什么',
+      kinds: {
+        phone: '电话号码',
+        email: '邮箱',
+        url: '网址',
+        number: '数字',
+        date: '日期',
+        custom: '自定义规则',
+      },
+      pattern: '规则（正则）',
+      howMany: '要几个',
+      many: {
+        first: '第一个',
+        all: '全部',
       },
     },
     actions: {
@@ -5453,6 +5507,67 @@ const zhHans = {
       hideDetails: '收起详情',
       duplicate: '复制一个',
       disconnect: '断开连线',
+    },
+    agent: {
+      input: '交给它的内容',
+      runner: '运行方式',
+      noRunner: '还没选运行方式',
+      tools: '可以用的工具',
+      toolsHint: '工具来自插件、MCP 和技能',
+      chooseTools: '选择',
+      noTools: '没有选工具',
+      history: '记得这个会话',
+      historyHint: '能看到之前聊了什么；只做判断、整理时可以关掉',
+      deliver: '它的回答',
+      deliverTo: {
+        collect: '只给后面的步骤用',
+        reply: '直接回给用户',
+      },
+      deliverHint: {
+        collect: '不会自己发出去，可以改写、拼接后再回复',
+        reply: '保留流式输出，后面的步骤仍能用到',
+      },
+      fields: '按字段回答',
+      fieldsHint:
+        '选填。填了之后，后面的步骤能分别拿到每一项，回答不会发给用户',
+      more: 'Agent 的更多设置',
+    },
+    call: {
+      target: '用哪一个',
+      targetHint: '它处理完，流程会继续往下走',
+      text: '交给它的内容',
+      textHint: '留空则交给它原消息',
+      plugin: '插件处理器',
+      pluginHint: '它直接处理触发这条流程的事件，没有回答可以取用',
+    },
+    tool: {
+      tool: '工具',
+      toolHint: '安装插件或添加 MCP 就会有更多工具',
+      choose: '选择工具',
+      missing: '{{name}} 已不可用',
+      search: '搜索工具',
+      none: '还没有工具',
+      arrayHint: '每行一项',
+    },
+    settings: {
+      title: '工作流设置',
+      description:
+        '把常改的内容放在这里，例如话术、分数线、收件人；步骤里用「插入变量」取用',
+      add: '添加一项',
+      defaultKey: '设置',
+      valuePlaceholder: '内容',
+      listPlaceholder: '每行一项',
+      secretPlaceholder: '保存后不再显示',
+    },
+    listeners: {
+      title: '旁听的工作流',
+      description:
+        '和负责回复的处理器同时收到同样的事件，互不影响；适合提醒、记录、翻译等',
+      add: '添加工作流',
+      missing: '工作流不存在',
+      edit: '编辑 {{name}}',
+      enable: '启用或停用 {{name}}',
+      remove: '移除 {{name}}',
     },
   },
   workspaceOperations: {

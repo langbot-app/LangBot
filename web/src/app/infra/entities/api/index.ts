@@ -525,6 +525,8 @@ export interface PlatformCommandSync {
 
 export interface PluginProcessorBinding {
   processor_uuid: string;
+  /** A workflow that listens along; plugin processors leave this out. */
+  kind?: 'workflow';
   enabled: boolean;
 }
 
@@ -1226,6 +1228,9 @@ export interface ApiRespToolDetail {
 // ============ Workflow Types ============
 export type WorkflowStepType =
   | 'start'
+  | 'agent'
+  | 'call'
+  | 'tool'
   | 'llm'
   | 'classify'
   | 'extract'
@@ -1265,9 +1270,22 @@ export interface WorkflowEdge {
   branch?: string;
 }
 
+export type WorkflowSettingType =
+  'text' | 'number' | 'boolean' | 'choice' | 'list' | 'secret';
+
+/** A value steps read as `settings.<key>`; people change it without opening steps. */
+export interface WorkflowSetting {
+  key: string;
+  label: string;
+  type: WorkflowSettingType;
+  value: string;
+  options?: string;
+}
+
 export interface WorkflowGraph {
   nodes: WorkflowStep[];
   edges: WorkflowEdge[];
+  settings?: WorkflowSetting[];
 }
 
 export interface WorkflowTrigger {
@@ -1373,9 +1391,24 @@ export interface WorkflowTestRequest {
   start?: string;
   /** Request body for a webhook start. */
   payload?: Record<string, unknown>;
+  /** Continue a test conversation with what it remembered. */
+  session_id?: string;
+  memory?: Record<string, Record<string, unknown>>;
+  history?: WorkflowTestMessage[];
+  /** Requests and tools only pretend to run (default). */
+  simulate?: boolean;
+}
+
+export interface WorkflowTestMessage {
+  role: 'user' | 'bot';
+  text: string;
+  time: string;
 }
 
 export interface ApiRespWorkflowTest {
+  session_id?: string;
+  history?: WorkflowTestMessage[];
+  memory?: Record<string, Record<string, unknown>>;
   execution_uuid: string;
   status: WorkflowExecution['status'];
   error?: string | null;

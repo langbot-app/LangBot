@@ -22,7 +22,7 @@ import {
   OptionSelect,
   useFieldError,
 } from './fields';
-import { Advanced, OnError, PairRow, str, type FormProps } from './forms';
+import { PairRow, str, type FormProps } from './forms';
 import TemplateField from './TemplateField';
 
 /** Messages go out through the reply/send steps so the bot's output policy applies. */
@@ -313,9 +313,6 @@ export function PlatformForm({ step, config, set }: FormProps) {
           onChange={(next) => set({ params: next })}
         />
       )}
-      <Advanced>
-        <OnError config={config} set={set} />
-      </Advanced>
     </>
   );
 }

@@ -12,7 +12,12 @@ export const WORKFLOW_PRESETS: WorkflowPreset[] = [
 type T = (key: string) => string;
 
 /** Starter graphs offered when a workflow is created. */
-export function presetGraph(preset: WorkflowPreset, t: T): WorkflowGraph {
+export function presetGraph(
+  preset: WorkflowPreset,
+  t: T,
+  agent: Record<string, unknown> = { runner: { id: '' }, runner_config: {} },
+  instruct: (text: string) => Record<string, unknown> = () => agent,
+): WorkflowGraph {
   const start = {
     id: 'start',
     type: 'start' as const,
@@ -41,21 +46,22 @@ export function presetGraph(preset: WorkflowPreset, t: T): WorkflowGraph {
             },
           },
           {
-            id: 'llm_1',
-            type: 'llm',
-            name: t('workflows.steps.llm'),
+            id: 'agent_1',
+            type: 'agent',
+            name: t('workflows.steps.agent'),
             config: {
-              model_uuid: '',
-              prompt: '{{ trigger.text }}',
+              agent,
+              input: '{{ trigger.text }}',
+              deliver: 'collect',
               use_history: true,
-              on_error: 'stop',
+              fields: [],
             },
           },
           {
             id: 'reply_1',
             type: 'reply',
             name: t('workflows.steps.reply'),
-            config: { text: '{{ llm_1.text }}' },
+            config: { text: '{{ agent_1.text }}' },
           },
           {
             id: 'reply_2',
@@ -66,8 +72,8 @@ export function presetGraph(preset: WorkflowPreset, t: T): WorkflowGraph {
         ],
         edges: [
           { from: 'start', to: 'classify_1' },
-          { from: 'classify_1', branch: 'c1', to: 'llm_1' },
-          { from: 'llm_1', to: 'reply_1' },
+          { from: 'classify_1', branch: 'c1', to: 'agent_1' },
+          { from: 'agent_1', to: 'reply_1' },
           { from: 'classify_1', branch: 'else', to: 'reply_2' },
         ],
       };
@@ -126,27 +132,28 @@ export function presetGraph(preset: WorkflowPreset, t: T): WorkflowGraph {
             },
           },
           {
-            id: 'llm_1',
-            type: 'llm',
+            id: 'agent_1',
+            type: 'agent',
             name: t('workflows.presets.api.llm'),
             config: {
-              model_uuid: '',
-              prompt: t('workflows.presets.api.prompt'),
+              agent: instruct(t('workflows.presets.api.instructions')),
+              input: t('workflows.presets.api.prompt'),
+              deliver: 'collect',
               use_history: false,
-              on_error: 'stop',
+              fields: [],
             },
           },
           {
             id: 'reply_1',
             type: 'reply',
             name: t('workflows.steps.reply'),
-            config: { text: '{{ llm_1.text }}' },
+            config: { text: '{{ agent_1.text }}' },
           },
         ],
         edges: [
           { from: 'start', to: 'http_1' },
-          { from: 'http_1', to: 'llm_1' },
-          { from: 'llm_1', to: 'reply_1' },
+          { from: 'http_1', to: 'agent_1' },
+          { from: 'agent_1', to: 'reply_1' },
         ],
       };
     default:

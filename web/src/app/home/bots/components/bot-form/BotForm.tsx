@@ -43,6 +43,7 @@ import {
   Search,
   Route,
   Puzzle,
+  Waypoints,
   ShieldCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -52,6 +53,7 @@ import { useSearchParams } from 'react-router-dom';
 import EventRoutingHelp from './EventRoutingHelp';
 import LegacyAdapterHelp from './LegacyAdapterHelp';
 import PluginProcessorBindings from './PluginProcessorBindings';
+import WorkflowListeners, { isListener } from './WorkflowListeners';
 import RoutingLayer from './RoutingLayer';
 import BotPluginsPanel from './BotPluginsPanel';
 import BotMessagePolicyPanel from './BotMessagePolicyPanel';
@@ -190,7 +192,13 @@ const getFormSchema = (t: (key: string) => string) =>
     adapter_config: z.record(z.string(), z.any()),
     enable: z.boolean().optional(),
     plugin_processors: z
-      .array(z.object({ processor_uuid: z.string(), enabled: z.boolean() }))
+      .array(
+        z.object({
+          processor_uuid: z.string(),
+          enabled: z.boolean(),
+          kind: z.literal('workflow').optional(),
+        }),
+      )
       .optional(),
     command_settings: z
       .object({
@@ -910,7 +918,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     form.setValue('event_bindings', bindings, { shouldDirty: true });
   const setBotPolicy = (policy: MessagePolicy) =>
     form.setValue('message_policy', policy, { shouldDirty: true });
-  const pluginProcessorCount = (form.watch('plugin_processors') ?? []).length;
+  const subscriptions = form.watch('plugin_processors') ?? [];
+  const listenerCount = subscriptions.filter(isListener).length;
+  const pluginProcessorCount = subscriptions.length - listenerCount;
 
   if (loadFailed)
     return (
@@ -1592,15 +1602,34 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                           supportedEvents={
                             adapterSupportedEvents[currentAdapter] || []
                           }
-                          value={form.watch('plugin_processors') ?? []}
+                          value={subscriptions.filter(
+                            (item) => !isListener(item),
+                          )}
                           onChange={(value) =>
-                            form.setValue('plugin_processors', value, {
-                              shouldDirty: true,
-                            })
+                            form.setValue(
+                              'plugin_processors',
+                              [...value, ...subscriptions.filter(isListener)],
+                              { shouldDirty: true },
+                            )
                           }
                           agents={agentNameList}
                           onCreated={(agent) =>
                             setAgentNameList((items) => [...items, agent])
+                          }
+                        />
+                      </RoutingLayer>
+                      <RoutingLayer
+                        icon={Waypoints}
+                        title={t('workflows.listeners.title')}
+                        description={t('workflows.listeners.description')}
+                        count={listenerCount}
+                      >
+                        <WorkflowListeners
+                          value={subscriptions}
+                          onChange={(value) =>
+                            form.setValue('plugin_processors', value, {
+                              shouldDirty: true,
+                            })
                           }
                         />
                       </RoutingLayer>

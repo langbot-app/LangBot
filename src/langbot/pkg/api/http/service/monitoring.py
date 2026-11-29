@@ -12,6 +12,7 @@ from ....core import app
 from ....persistence.dialect import time_bucket, upsert_insert
 from ....entity.persistence import agent as persistence_agent
 from ....entity.persistence import monitoring as persistence_monitoring
+from ....entity.persistence import workflow as persistence_workflow
 from ....entity.persistence import agent_run as persistence_agent_run
 from ....entity.persistence import agent_interaction as persistence_agent_interaction
 from ....entity.persistence.pipeline import LegacyPipeline
@@ -388,6 +389,24 @@ class MonitoringService(ExecutionDetailsMixin):
                 persistence_monitoring.MonitoringFeedback,
                 persistence_monitoring.MonitoringFeedback.timestamp,
                 persistence_monitoring.MonitoringFeedback.id,
+            ),
+            (
+                'workflow_execution_steps',
+                persistence_workflow.WorkflowExecutionStep,
+                persistence_workflow.WorkflowExecutionStep.started_at,
+                persistence_workflow.WorkflowExecutionStep.id,
+            ),
+            (
+                'workflow_executions',
+                persistence_workflow.WorkflowExecution,
+                persistence_workflow.WorkflowExecution.started_at,
+                persistence_workflow.WorkflowExecution.uuid,
+            ),
+            (
+                'workflow_memory',
+                persistence_workflow.WorkflowMemory,
+                persistence_workflow.WorkflowMemory.expires_at,
+                persistence_workflow.WorkflowMemory.id,
             ),
         ]
 

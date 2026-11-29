@@ -11,6 +11,8 @@ from langbot_plugin.api.entities.builtin.platform.message import At, Image, Mess
 from langbot_plugin.api.entities.builtin.provider.message import Message
 
 from ..utils.outbound_url import assert_safe_outbound_url
+from . import structured
+from .memory import expiry
 from .values import convert, is_empty, number, same, transform, yes_no
 from .values import text as as_text
 
@@ -88,9 +90,13 @@ async def model_text(ap, runtime, config, conversation):
     return ''.join(part if isinstance(part, str) else getattr(part, 'text', '') for part in answer.content or [])
 
 
-async def run_step(kind, config, message, *, ap, runtime, memory, save_memory, history, now=None, words=None):
-    from . import operations
+async def run_step(
+    kind, config, message, *, ap, runtime, memory, save_memory, history, now=None, words=None, step_id=''
+):
+    from . import agents, operations
 
+    if kind in ('agent', 'call', 'tool'):
+        return await getattr(agents, kind)(step_id, config, message, ap, runtime), None
     if kind == 'random':
         return {'value': operations.draw(config, now)}, None
     if kind in ('code', 'knowledge', 'history', 'tts', 'asr', 'platform'):
@@ -124,25 +130,19 @@ async def run_step(kind, config, message, *, ap, runtime, memory, save_memory, h
                 + config.get('instruction', '')
             )
         else:
-            prompt = 'Return a JSON object with these typed fields: ' + json.dumps(config['fields'], ensure_ascii=False)
+            prompt = structured.instructions(config['fields'])
+            if config.get('instruction'):
+                prompt = f'{config["instruction"]}\n\n{prompt}'
         response = await model_text(
             ap, runtime, config, [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': text}]
         )
-        if kind == 'classify':
-            for category in config['categories']:
-                if response.strip() in (category['id'], category['label']):
-                    return {'category': category['label']}, category['id']
-            return {'category': 'else'}, 'else'
-        try:
-            values = json.loads(response)
-        except ValueError:
-            values = {}
-        result = {}
-        for field in config['fields']:
-            value = values.get(field['key']) if isinstance(values, dict) else None
-            expected = {'text': (str,), 'boolean': (bool,), 'number': (int, float)}[field['type']]
-            result[field['key']] = value if type(value) in expected else None
-        return {**result, 'ok': all(value is not None for value in result.values())}, None
+        if kind == 'extract':
+            return structured.parse(response, config['fields']), None
+        answer = response.strip().strip('`"\'').strip().casefold()
+        for category in config['categories']:
+            if answer in (category['id'].casefold(), category['label'].strip().casefold()):
+                return {'category': category['label']}, category['id']
+        return {'category': 'else'}, 'else'
     if kind == 'condition':
         diagnostics = []
         branch = label = 'else'
@@ -163,7 +163,7 @@ async def run_step(kind, config, message, *, ap, runtime, memory, save_memory, h
     if kind == 'transform':
         return {'value': transform(config, now, words)}, None
     if kind == 'remember':
-        values = await save_memory(config.get('scope', 'run'), config['items'])
+        values = await save_memory(config.get('scope', 'run'), config['items'], expiry(config.get('expires'), now))
         return {'value': values}, None
     if kind in ('reply', 'send'):
         parts = []
@@ -205,6 +205,9 @@ async def run_step(kind, config, message, *, ap, runtime, memory, save_memory, h
                 await runtime.send(config['target_type'], config['target_id'], chain)
         return {'sent': True}, None
     if kind == 'http':
+        if getattr(runtime, 'simulate', False) and config.get('method', 'GET') != 'GET':
+            # A test run reads from the outside but changes nothing there.
+            return {'status': 200, 'body': '', 'json': None, 'simulated': True}, None
         return await request(config), None
     if kind == 'handoff':
         runtime.handoff = dict(config)

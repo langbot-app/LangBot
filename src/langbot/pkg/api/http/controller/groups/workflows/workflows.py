@@ -7,6 +7,7 @@ import quart
 from ....authz import Permission, has_permission
 from ....service.secrets import redact_secrets
 from ....context import RequestContext
+from ....service.workflow import public_workflow
 from ....service.workflow_run import run_workflow
 from ... import group
 
@@ -14,6 +15,7 @@ from ... import group
 @group.group_class('workflows', '/api/v1/workflows')
 class WorkflowsRouterGroup(group.RouterGroup):
     def _read_response(self, context: RequestContext, *, data: dict) -> str:
+        data = public_workflow(data)
         if not has_permission(context, Permission.RESOURCE_MANAGE):
             data = redact_secrets(data)
         return self.success(data=data)
@@ -93,8 +95,9 @@ class WorkflowsRouterGroup(group.RouterGroup):
                 workflow_uuid = await self.ap.workflow_service.create_workflow(
                     request_context, await quart.request.json
                 )
-                return self.success(
-                    data=await self.ap.workflow_service.workflow_response(request_context, workflow_uuid)
+                return self._read_response(
+                    request_context,
+                    data=await self.ap.workflow_service.workflow_response(request_context, workflow_uuid),
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
@@ -143,8 +146,9 @@ class WorkflowsRouterGroup(group.RouterGroup):
         async def _(workflow_uuid: str, request_context: RequestContext) -> str:
             try:
                 await self.ap.workflow_service.update_workflow(request_context, workflow_uuid, await quart.request.json)
-                return self.success(
-                    data=await self.ap.workflow_service.workflow_response(request_context, workflow_uuid)
+                return self._read_response(
+                    request_context,
+                    data=await self.ap.workflow_service.workflow_response(request_context, workflow_uuid),
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
@@ -170,10 +174,11 @@ class WorkflowsRouterGroup(group.RouterGroup):
         )
         async def _(workflow_uuid: str, request_context: RequestContext) -> str:
             try:
-                return self.success(
+                return self._read_response(
+                    request_context,
                     data=await self.ap.workflow_service.workflow_response(
                         request_context, await self.ap.workflow_service.copy_workflow(request_context, workflow_uuid)
-                    )
+                    ),
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
@@ -231,6 +236,10 @@ class WorkflowsRouterGroup(group.RouterGroup):
                         event=payload.get('event'),
                         start=payload.get('start'),
                         payload=payload.get('payload'),
+                        memory=payload.get('memory'),
+                        history=payload.get('history'),
+                        session_id=payload.get('session_id'),
+                        simulate=payload.get('simulate', True) is not False,
                     ),
                 )
             except ValueError as exc:

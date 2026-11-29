@@ -12,8 +12,10 @@ from jinja2 import TemplateError
 
 from .templates import references, render as render
 from .triggers import start_conflicts, start_error
+from .values import number, yes_no
 
 
+RESERVED = {'memory', 'now', 'trigger', 'settings', '_render_budget', '_words', '_json'}
 RUN_VALUE = re.compile(r'\bmemory\.run\.(\w+)')
 
 
@@ -28,20 +30,25 @@ CATALOG = {
         'logic',
         'trigger text sender_id sender_name is_group group_id chat_type chat_id message_id platform bot_uuid images voice args event event_type payload target',
     ),
+    'agent': _step('ai', 'text', 'agent input deliver use_history fields on_error retry'),
+    'tool': _step('action', 'text result', 'tool source source_id params on_error retry'),
+    'call': _step('ai', 'text', 'target_type target_uuid text deliver on_error'),
     'llm': _step('ai', 'text error', 'model_uuid prompt use_history use_images temperature max_tokens on_error'),
     'classify': _step('ai', 'category', 'model_uuid input instruction categories', 'categories'),
-    'extract': _step('ai', 'ok', 'model_uuid input fields'),
+    'extract': _step('ai', 'ok', 'model_uuid input instruction fields'),
     'knowledge': _step('ai', 'text chunks', 'kb_uuid query top_k'),
     'random': _step('logic', 'value', 'mode items weights min max seed'),
     'code': _step('logic', '', 'language code inputs outputs'),
-    'history': _step('logic', 'messages text', 'scope limit since_hours'),
+    'history': _step('logic', 'messages text count', 'scope limit since_hours'),
     'tts': _step('ai', 'voice', 'model_uuid text voice'),
     'asr': _step('ai', 'text', 'model_uuid voice'),
     'platform': _step('action', 'result error', 'bot_uuid action params on_error'),
     'condition': _step('logic', 'matched error', 'cases', 'cases'),
-    'remember': _step('logic', 'value', 'scope items'),
+    'remember': _step('logic', 'value', 'scope items expires'),
     'set': _step('logic', '', 'items'),
-    'transform': _step('logic', 'value', 'mode input rows fallback find with separator position digits op by format'),
+    'transform': _step(
+        'logic', 'value', 'mode input rows fallback find with separator position digits op by format kind pattern all'
+    ),
     'reply': _step('action', 'sent', 'content'),
     'send': _step('action', 'sent', 'bot_uuid target_type target_id content'),
     'http': _step('action', 'status body json error', 'method url headers body timeout on_error'),
@@ -55,6 +62,22 @@ def _strings(value, path='config'):
     elif isinstance(value, (list, dict)):
         for key, item in enumerate(value) if isinstance(value, list) else value.items():
             yield from _strings(item, f'{path}.{key}')
+
+
+SETTING_TYPES = ('text', 'number', 'boolean', 'choice', 'list', 'secret')
+
+
+def settings_value(item):
+    """A workflow setting as its steps read it."""
+    kind, value = item.get('type', 'text'), item.get('value')
+    if kind == 'number':
+        return number(value)
+    if kind == 'boolean':
+        return yes_no(value)
+    if kind == 'list':
+        items = value if isinstance(value, list) else str(value or '').splitlines()
+        return [str(part).strip() for part in items if str(part).strip()]
+    return '' if value is None else str(value)
 
 
 def reachable(graph, sources):
@@ -97,7 +120,7 @@ def validate(graph, *, models=None, targets=None):
             continue
         ident = node['id']
         kind = node.get('type')
-        if ident in nodes or ident in ('memory', 'now', 'trigger', '_render_budget', '_words', '_json'):
+        if ident in nodes or ident in RESERVED:
             issue('invalid_graph', ident)
             continue
         if not isinstance(kind, str) or kind not in CATALOG or not isinstance(node.get('config'), dict):
@@ -120,6 +143,9 @@ def validate(graph, *, models=None, targets=None):
                 issue('trigger_invalid', ident)
         required = {
             'llm': ('model_uuid', 'prompt'),
+            'agent': ('agent',),
+            'tool': ('tool',),
+            'call': ('target_type', 'target_uuid'),
             'extract': ('model_uuid', 'fields'),
             'classify': ('model_uuid',),
             'http': ('url',),
@@ -181,8 +207,14 @@ def validate(graph, *, models=None, targets=None):
                         issue('empty_category' if kind == 'classify' else 'branch_unknown', ident, group)
                     else:
                         branches[ident].add(key)
-        if kind in ('extract', 'remember', 'set'):
-            key = 'fields' if kind == 'extract' else 'items'
+        if config.get('on_error') == 'continue':
+            outputs[ident].add('error')
+        if kind == 'agent' and not (((config.get('agent') or {}).get('runner') or {}).get('id')):
+            issue('required_missing', ident, 'agent')
+        if kind == 'agent' and config.get('fields'):
+            outputs[ident].add('ok')
+        if kind in ('extract', 'remember', 'set', 'agent'):
+            key = 'fields' if kind in ('extract', 'agent') else 'items'
             rows = config.get(key)
             if isinstance(rows, list):
                 for row in rows:
@@ -233,6 +265,13 @@ def validate(graph, *, models=None, targets=None):
         if ident not in runnable:
             issue('unreachable', ident, severity='warning')
     trigger_outputs = set(CATALOG['start']['outputs'])
+    settings = {item.get('key') for item in graph.get('settings') or [] if isinstance(item, dict)}
+    for item in graph.get('settings') or []:
+        key = item.get('key') if isinstance(item, dict) else None
+        if not isinstance(key, str) or not key.isidentifier() or item.get('type', 'text') not in SETTING_TYPES:
+            issue('setting_invalid', field='settings')
+        elif sum(1 for other in graph['settings'] if isinstance(other, dict) and other.get('key') == key) > 1:
+            issue('setting_duplicate', field='settings')
     always = {}
 
     def may_be_empty(source, ident):
@@ -276,7 +315,7 @@ def validate(graph, *, models=None, targets=None):
                 if key in setters and may_be_unset(key, ident):
                     issue('ref_maybe_empty', ident, path, severity='warning')
             for source in names:
-                if source == 'trigger':
+                if source in ('trigger', 'settings'):
                     continue
                 if source not in ancestors[ident]:
                     issue('ref_not_upstream', ident, path)
@@ -284,7 +323,13 @@ def validate(graph, *, models=None, targets=None):
                     issue('ref_maybe_empty', ident, path, severity='warning')
             for source, key in refs:
                 known = (
-                    trigger_outputs if source == 'trigger' else outputs[source] if source in ancestors[ident] else None
+                    trigger_outputs
+                    if source == 'trigger'
+                    else settings
+                    if source == 'settings'
+                    else outputs[source]
+                    if source in ancestors[ident]
+                    else None
                 )
                 if known is not None and key not in known:
                     issue('ref_unknown_key', ident, path, severity='warning' if key is None else 'error')

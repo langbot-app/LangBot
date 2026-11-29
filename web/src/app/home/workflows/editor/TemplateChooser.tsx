@@ -9,9 +9,11 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { presetGraph, type WorkflowPreset } from '../lib/presets';
+import { withInstructions } from '../lib/agent';
 import { startsOf } from '../lib/flow';
 import { layout } from '../lib/layout';
 import { useEditor } from './EditorContext';
+import { useDefaultAgent } from './useDefaultAgent';
 
 const TEMPLATES: { preset: WorkflowPreset; icon: typeof Split }[] = [
   { preset: 'intent', icon: Split },
@@ -26,10 +28,14 @@ export default function TemplateChooser({
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
-  const { setGraph, select } = useEditor();
+  const { setGraph, select, resources } = useEditor();
+  const newAgent = useDefaultAgent();
   const apply = (preset: WorkflowPreset) => {
     setGraph((current) => {
-      const next = presetGraph(preset, t);
+      const agent = newAgent();
+      const next = presetGraph(preset, t, agent, (text) =>
+        withInstructions(agent, resources.runners, text),
+      );
       const start = startsOf(current)[0];
       return layout({
         ...next,

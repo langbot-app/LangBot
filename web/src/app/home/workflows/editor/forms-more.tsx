@@ -194,12 +194,12 @@ export function HistoryForm({ config, set }: FormProps) {
           <Input
             type="number"
             min={1}
-            max={200}
+            max={1000}
             value={num(config.limit, '50')}
             onChange={(event) =>
               set({
                 limit: Math.min(
-                  200,
+                  1000,
                   Math.max(1, Number(event.target.value) || 50),
                 ),
               })

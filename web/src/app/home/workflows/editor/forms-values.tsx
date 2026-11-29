@@ -155,7 +155,7 @@ function freshName(taken: string[], base: string) {
 
 const MODES = {
   common: ['map', 'default'],
-  text: ['replace', 'trim', 'upper', 'lower', 'split', 'parse_json'],
+  text: ['find', 'replace', 'trim', 'upper', 'lower', 'split', 'parse_json'],
   number: ['calc', 'round', 'number'],
   list: ['join', 'item', 'count'],
   time: ['date'],
@@ -169,6 +169,7 @@ const DATE_FORMATS = [
 ];
 
 const STARTING: Record<string, Record<string, unknown>> = {
+  find: { kind: 'phone' },
   map: { rows: [{ from: '', to: '' }] },
   calc: { op: 'add', by: '1' },
   round: { digits: '0' },
@@ -288,6 +289,40 @@ export function TransformForm({ step, config, set }: FormProps) {
       )}
       {mode === 'map' &&
         text('fallback', 'otherwise', t('workflows.transform.keep'))}
+      {mode === 'find' && (
+        <>
+          <Field label={t('workflows.transform.kind')}>
+            <OptionSelect
+              value={str(config.kind) || 'phone'}
+              ariaLabel={t('workflows.transform.kind')}
+              onChange={(kind) => set({ kind })}
+              options={[
+                'phone',
+                'email',
+                'url',
+                'number',
+                'date',
+                'custom',
+              ].map((value) => ({
+                value,
+                label: t(`workflows.transform.kinds.${value}`),
+              }))}
+            />
+          </Field>
+          {config.kind === 'custom' && text('pattern', 'pattern', '\\d{6}')}
+          <Field label={t('workflows.transform.howMany')}>
+            <OptionSelect
+              value={config.all === true ? 'all' : 'first'}
+              ariaLabel={t('workflows.transform.howMany')}
+              onChange={(value) => set({ all: value === 'all' })}
+              options={['first', 'all'].map((value) => ({
+                value,
+                label: t(`workflows.transform.many.${value}`),
+              }))}
+            />
+          </Field>
+        </>
+      )}
       {mode === 'default' && text('fallback', 'fallback')}
       {mode === 'replace' && text('find', 'find')}
       {mode === 'replace' &&

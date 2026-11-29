@@ -13,12 +13,15 @@ import {
   ClearableInput,
   ClearableTextarea,
 } from '@/components/ui/clearable-input';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { backendClient } from '@/app/infra/http';
 import type {
   ApiRespWorkflowTest,
   WorkflowGraph,
+  WorkflowTestMessage,
 } from '@/app/infra/entities/api';
 import { describeError } from '../lib/issues';
 import { STANDARD_EVENTS } from '../lib/platform';
@@ -56,6 +59,13 @@ export default function TestRunPanel({
   const [text, setText] = useState('');
   const [sessionType, setSessionType] = useState<'person' | 'group'>('person');
   const [running, setRunning] = useState(false);
+  // What earlier messages of this test conversation remembered.
+  const conversation = useRef<{
+    session_id?: string;
+    memory?: Record<string, Record<string, unknown>>;
+    history?: WorkflowTestMessage[];
+  }>({});
+  const [live, setLive] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
   const starts = startsOf(graph);
   const [startId, setStartId] = useState('');
@@ -161,7 +171,14 @@ export default function TestRunPanel({
           ? { event: { type: currentEvent, data: eventData } }
           : {}),
         ...(payload ? { payload } : {}),
+        ...conversation.current,
+        simulate: !live,
       });
+      conversation.current = {
+        session_id: result.session_id,
+        memory: result.memory,
+        history: result.history,
+      };
       onResult(result);
       setTurns((current) =>
         current.map((turn, index) =>
@@ -304,6 +321,7 @@ export default function TestRunPanel({
               className="h-7 shrink-0 text-xs text-muted-foreground"
               onClick={() => {
                 setTurns([]);
+                conversation.current = {};
                 onResult(null);
               }}
             >
@@ -395,6 +413,14 @@ export default function TestRunPanel({
             {t('workflows.test.sendEvent')}
           </Button>
         )}
+        <Label className="flex items-center gap-2 text-xs font-normal text-muted-foreground">
+          <Switch
+            checked={live}
+            onCheckedChange={setLive}
+            aria-label={t('workflows.test.live')}
+          />
+          {t(live ? 'workflows.test.liveHint' : 'workflows.test.live')}
+        </Label>
         <p className="text-xs text-muted-foreground @max-3xl/editor:hidden">
           {t('workflows.test.mockHint')}
         </p>
