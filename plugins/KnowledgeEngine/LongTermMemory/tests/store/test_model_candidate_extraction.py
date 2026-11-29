@@ -249,3 +249,27 @@ async def test_full_version_statement_keeps_its_negation_and_decimal():
         plugin, "model", text, "2026-11-02T00:00:00Z", "alice", 3
     )
     assert result[0]["payload"]["content"] == quote
+
+
+@pytest.mark.asyncio
+async def test_camelcase_aliases_are_normalized_and_conflicts_rejected():
+    plugin = ModelPlugin(
+        json.dumps([
+            {"candidateType": "l1_profile", "field": "preferences", "evidenceQuote": QUOTE},
+        ])
+    )
+    selected = await extract_candidates(
+        plugin, "model", TEXT, "2026-11-02T00:00:00Z", "alice", 3
+    )
+    assert selected[0]["candidate_type"] == "l1_profile"
+    assert selected[0]["payload"]["value"] == QUOTE
+
+    conflict_plugin = ModelPlugin(
+        json.dumps([
+            {"candidate_type": "l2_episode", "candidateType": "l2_episode", "evidence_quote": QUOTE},
+        ])
+    )
+    with pytest.raises(ValueError, match="unsupported fields"):
+        await extract_candidates(
+            conflict_plugin, "model", TEXT, "2026-11-02T00:00:00Z", "alice", 3
+        )
