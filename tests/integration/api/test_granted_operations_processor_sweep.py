@@ -55,6 +55,8 @@ def sweep_app(monkeypatch):
         mcp_service=Mock(),
         skill_service=Mock(),
         monitoring_service=Mock(),
+        asr_models_service=Mock(),
+        tts_models_service=Mock(),
         platform_mgr=Mock(),
         plugin_connector=Mock(),
         tool_mgr=Mock(),
@@ -90,6 +92,8 @@ def sweep_app(monkeypatch):
     ap.embedding_models_service.get_embedding_models = AsyncMock(return_value=[])
     ap.embedding_models_service.get_embedding_models_by_provider = AsyncMock(return_value=[])
     ap.embedding_models_service.get_embedding_model = AsyncMock(return_value={'uuid': 'em-1'})
+    ap.asr_models_service.get_asr_models = AsyncMock(return_value=[])
+    ap.tts_models_service.get_tts_models = AsyncMock(return_value=[])
 
     # Rerank model service
     ap.rerank_models_service.get_rerank_models = AsyncMock(return_value=[])
@@ -112,6 +116,7 @@ def sweep_app(monkeypatch):
     ap.bot_service.list_event_logs = AsyncMock(return_value=([], 0))
     ap.bot_service.preview_group_filter_migration = AsyncMock(return_value={})
     ap.bot_service.list_event_route_statuses = AsyncMock(return_value={})
+    ap.bot_service.get_plugin_registrations = AsyncMock(return_value={})
     ap.bot_service.get_runtime_bot_info = AsyncMock(return_value={})
     ap.bot_service.dry_run_event_route = AsyncMock(return_value={})
     ap.bot_service.create_bot = AsyncMock(return_value='b-1')
@@ -202,12 +207,14 @@ def sweep_app(monkeypatch):
         return_value={'debug_url': 'http://test', 'plugin_debug_key': 'k', 'expires_at': '2026-01-01'}
     )
     ap.plugin_connector.list_plugin_webhooks = AsyncMock(return_value=[])
+    ap.plugin_connector.list_commands = AsyncMock(return_value=[])
     ap.plugin_connector.get_plugin_logs = AsyncMock(return_value={'logs': []})
 
     # Background tasks
     ap.task_mgr = SimpleNamespace(
         get_task_by_id=Mock(return_value=SimpleNamespace(to_public_dict=lambda: {'id': 1, 'status': 'running'}))
     )
+    ap.ver_mgr = SimpleNamespace(get_current_version=lambda: 'test')
 
     # Tool and model managers
     ap.tool_mgr.get_resolved_tool_catalog = AsyncMock(return_value=[{'name': 'test_tool'}])
@@ -227,6 +234,7 @@ MIN_READ_PARAMS = {
     'bot.admins.list': {'bot_uuid': 'b-1'},
     'bot.get': {'bot_uuid': 'b-1'},
     'bot.group_filter.preview': {'bot_uuid': 'b-1'},
+    'bot.plugin.registrations.list': {'bot_uuid': 'b-1'},
     'bot.logs': {'bot_uuid': 'b-1', 'from_index': 0, 'max_count': 10},
     'bot.routes.preview': {'bot_uuid': 'b-1', 'event_type': 'message'},
     'bot.routes.status': {'bot_uuid': 'b-1'},
@@ -244,10 +252,12 @@ MIN_READ_PARAMS = {
     'mcp.server.runtime': {'server_name': 'srv-1'},
     'model.embedding.get': {'model_uuid': 'em-1'},
     'model.embedding.list_by_provider': {'provider_uuid': 'pr-1'},
+    'model.asr.list': {},
     'model.llm.get': {'model_uuid': 'm-1'},
     'model.llm.list_by_provider': {'provider_uuid': 'pr-1'},
     'model.rerank.get': {'model_uuid': 'rm-1'},
     'model.rerank.list_by_provider': {'provider_uuid': 'pr-1'},
+    'model.tts.list': {},
     'monitoring.execution.detail': {'source': 'agent', 'execution_id': 'exec-1'},
     'monitoring.message.detail': {'message_id': 'msg-1'},
     'monitoring.session.analysis': {'session_id': 'sess-1'},
@@ -286,7 +296,7 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
         and not spec.side_effect
         and (spec.principals is None or PrincipalType.PROCESSOR in spec.principals)
     ]
-    assert len(read_op_ids) == 90
+    assert len(read_op_ids) == 95
 
     proc_ctx = await build_processor_request_context(
         sweep_app,

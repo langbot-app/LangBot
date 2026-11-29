@@ -193,9 +193,7 @@ def register_operation_tools(server) -> None:
         spec = server.application_api.operation(exposure.operation_id)
         doc = get_operation_doc(exposure.operation_id, side_effect=spec.side_effect)
         description = exposure.description or doc.description or doc.summary
-        server.tool(name=exposure.tool_name, description=description, structured_output=False)(
-            _operation_function(server, exposure, spec)
-        )
+        server.tool(name=exposure.tool_name, description=description)(_operation_function(server, exposure, spec))
 
 
 async def execute_artifact_adapter(server, operation_id: str, payload: dict):

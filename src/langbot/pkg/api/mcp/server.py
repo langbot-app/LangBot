@@ -71,7 +71,6 @@ class LangBotMCPServer:
         @self.tool(
             name='create_artifact',
             description='Upload a bounded caller-owned file as base64. The returned reference does not grant access.',
-            structured_output=False,
         )
         async def create_artifact(
             filename: str,
@@ -95,7 +94,6 @@ class LangBotMCPServer:
         @self.tool(
             name='read_artifact',
             description='Read exact bytes from an owned Artifact as base64 within the requested byte limit.',
-            structured_output=False,
         )
         async def read_artifact(artifact_id: str, max_bytes: int = MAX_ARTIFACT_BYTES) -> str:
             result = await self.execute_operation('artifact.read', {'artifact_id': artifact_id, 'max_bytes': max_bytes})
