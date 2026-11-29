@@ -68,6 +68,8 @@ def test_agent_resources_with_workspace_operations():
             WorkspaceOperationResource(
                 id="bot.list",
                 domain="bot",
+                domain_label={"zh_Hans": "机器人", "en_US": "Bot"},
+                domain_summary="Manage chat bots.",
                 summary="List all bots",
                 risk="read",
             )
@@ -76,6 +78,8 @@ def test_agent_resources_with_workspace_operations():
     assert len(res.workspace_operations) == 1
     assert res.workspace_operations[0].id == "bot.list"
     assert res.workspace_operations[0].risk == "read"
+    assert res.workspace_operations[0].domain_label["en_US"] == "Bot"
+    assert res.workspace_operations[0].domain_summary == "Manage chat bots."
 
 
 def test_agent_resources_without_workspace_operations_backward_compat():
