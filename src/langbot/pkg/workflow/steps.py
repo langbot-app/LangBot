@@ -8,14 +8,25 @@ import operator
 import aiohttp
 import regex
 from langbot_plugin.api.entities.builtin.platform.message import At, Image, MessageChain, Plain, Voice
-from langbot_plugin.api.entities.builtin.provider.message import Message
 
 from ..utils.outbound_url import assert_safe_outbound_url
-from . import structured
+from . import access, structured
 from .memory import expiry
 from .values import convert, is_empty, number, same, transform, yes_no
 from .values import text as as_text
 
+API_STEPS = {
+    'agent',
+    'call',
+    'tool',
+    'operation',
+    'code',
+    'knowledge',
+    'history',
+    'tts',
+    'asr',
+    'platform',
+}
 NUMBER_OPS = {'gt': operator.gt, 'gte': operator.ge, 'lt': operator.lt, 'lte': operator.le}
 
 
@@ -76,31 +87,116 @@ async def request(config):
 
 
 async def model_text(ap, runtime, config, conversation):
-    model = await ap.model_mgr.get_model_by_uuid(runtime.execution_context, config['model_uuid'])
-    answer = await model.provider.invoke_llm(
-        query=None,
-        execution_context=runtime.execution_context,
-        model=model,
-        messages=[Message(**message) for message in conversation],
-        funcs=None,
-        extra_args={key: config[key] for key in ('temperature', 'max_tokens') if config.get(key) is not None},
+    result = await access.invoke(
+        ap,
+        runtime,
+        'invoke_llm',
+        {
+            'llm_model_uuid': config['model_uuid'],
+            'messages': conversation,
+            'extra_args': {key: config[key] for key in ('temperature', 'max_tokens') if config.get(key) is not None},
+        },
     )
-    if isinstance(answer.content, str):
-        return answer.content
-    return ''.join(part if isinstance(part, str) else getattr(part, 'text', '') for part in answer.content or [])
+    content = result['message'].get('content')
+    if isinstance(content, str):
+        return content
+    return ''.join(part if isinstance(part, str) else str((part or {}).get('text') or '') for part in content or [])
+
+
+async def via_api(kind, step_id, config, message, ap, runtime):
+    """Steps that are one operation of the Execution API."""
+
+    async def api(action, payload):
+        return await access.invoke(ap, runtime, action, payload, message=message)
+
+    if kind == 'agent':
+        fields = [field for field in config.get('fields') or [] if isinstance(field, dict)]
+        text = config.get('input') or message.get('text') or ''
+        if not text.strip():
+            raise ValueError('There is nothing to ask the Agent')
+        if fields:
+            text += '\n\n' + structured.instructions(fields)
+        result = await api(
+            'run_agent',
+            {
+                'agent': config.get('agent') or {},
+                'text': text,
+                # Structured answers are data for later steps, not something to send.
+                'deliver': config.get('deliver') == 'reply' and not fields,
+                'use_history': config.get('use_history', True),
+                'step_id': step_id,
+            },
+        )
+        return {'text': result['text'], **(structured.parse(result['text'], fields) if fields else {})}
+    if kind == 'call':
+        return await api(
+            'run_processor',
+            {
+                'target_type': config['target_type'],
+                'target_uuid': config['target_uuid'],
+                'text': config.get('text') or message.get('text') or '',
+                'deliver': config.get('deliver', 'reply') == 'reply',
+                'step_id': step_id,
+            },
+        )
+    if kind in ('tool', 'operation'):
+        from . import agents
+
+        return await getattr(agents, kind)(step_id, config, message, ap, runtime)
+    if kind == 'code':
+        return (await api('run_code', {'code': config['code'], 'inputs': config.get('inputs') or {}}))['result']
+    if kind == 'knowledge':
+        limit = int(config.get('top_k', 5))
+        if limit < 1:
+            raise ValueError('top_k must be positive')
+        found = await api(
+            'retrieve_knowledge', {'kb_id': config['kb_uuid'], 'query_text': config['query'], 'top_k': limit}
+        )
+        chunks = [
+            {
+                'id': entry['id'],
+                'text': '\n'.join(
+                    part['text'] for part in entry['content'] if part.get('type') == 'text' and part.get('text')
+                ),
+            }
+            for entry in found['results'][:limit]
+        ]
+        return {'chunks': chunks, 'text': '\n'.join(chunk['text'] for chunk in chunks)}
+    if kind == 'history':
+        payload = {'scope': config.get('scope') or 'conversation', 'limit': int(config.get('limit', 200))}
+        if 'since_hours' in config:
+            payload['since_hours'] = float(config['since_hours'])
+        return await api('conversation_messages', payload)
+    if kind == 'tts':
+        text = str(config.get('text') or '').strip()
+        if not text:
+            raise ValueError('Nothing to read aloud')
+        return await api(
+            'invoke_tts', {'tts_model_uuid': config['model_uuid'], 'text': text, 'voice': config.get('voice') or ''}
+        )
+    if kind == 'asr':
+        if not config.get('voice') or not isinstance(config['voice'], str):
+            raise ValueError('Expected a voice or image from an earlier step')
+        return await api('invoke_asr', {'asr_model_uuid': config['model_uuid'], 'voice': config['voice']})
+    return await api(
+        'call_platform_api',
+        {
+            'bot_uuid': config.get('bot_uuid') or '',
+            'action': config['action'],
+            'params': dict(config.get('params') or {}),
+        },
+    )
 
 
 async def run_step(
     kind, config, message, *, ap, runtime, memory, save_memory, history, now=None, words=None, step_id=''
 ):
-    from . import agents, operations
+    from . import operations
 
-    if kind in ('agent', 'call', 'tool'):
-        return await getattr(agents, kind)(step_id, config, message, ap, runtime), None
+    if kind in API_STEPS:
+        return await via_api(kind, step_id, config, message, ap, runtime), None
     if kind == 'random':
         return {'value': operations.draw(config, now)}, None
-    if kind in ('code', 'knowledge', 'history', 'tts', 'asr', 'platform'):
-        return await getattr(operations, kind)(config, ap, runtime), None
     if kind == 'start':
         return message, None
     if kind == 'llm':
@@ -189,26 +285,40 @@ async def run_step(
                 case _:
                     raise ValueError('Unknown workflow message part')
         chain = MessageChain(parts)
+        parts = chain.model_dump(mode='json')
         if kind == 'reply':
-            reason = await runtime.reply(chain)
-            if reason:
-                raise ValueError(reason)
+            await access.invoke(ap, runtime, 'reply_message', {'message_chain': parts})
         else:
-            if runtime.target_sender is None:
-                raise ValueError('This workflow test has no sending bot')
-            if config.get('bot_uuid') and config['bot_uuid'] != runtime.execution_context.bot_uuid:
-                bot = await ap.platform_mgr.get_bot_by_uuid(runtime.execution_context, config['bot_uuid'])
-                if bot is None:
-                    raise ValueError('Target bot is not running')
-                await bot.adapter.send_message(config['target_type'], config['target_id'], chain)
-            else:
-                await runtime.send(config['target_type'], config['target_id'], chain)
+            await access.invoke(
+                ap,
+                runtime,
+                'send_message',
+                {
+                    'bot_uuid': config.get('bot_uuid') or '',
+                    'target_type': config['target_type'],
+                    'target_id': str(config['target_id']),
+                    'message_chain': parts,
+                },
+            )
         return {'sent': True}, None
     if kind == 'http':
         if getattr(runtime, 'simulate', False) and config.get('method', 'GET') != 'GET':
             # A test run reads from the outside but changes nothing there.
             return {'status': 200, 'body': '', 'json': None, 'simulated': True}, None
-        return await request(config), None
+        return (
+            await access.invoke(
+                ap,
+                runtime,
+                'http_request',
+                {
+                    'url': config['url'],
+                    'method': config.get('method') or 'GET',
+                    'headers': config.get('headers') or [],
+                    'body': config.get('body'),
+                    'timeout': min(30, max(1, float(config.get('timeout') or 30))),
+                },
+            )
+        ), None
     if kind == 'handoff':
         runtime.handoff = dict(config)
         return {}, None

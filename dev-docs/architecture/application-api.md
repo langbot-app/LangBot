@@ -135,6 +135,14 @@ legacy plugin path by omitting it. Plugin-only operations remain explicit and
 cannot be called with a run-bound context. Stream isolation also prevents one
 consumer's context from escaping into another consumer's task.
 
+### Workflow runs
+
+A running workflow is the third trusted caller, next to an installation and a run: `WorkflowExecutionContext`, built by
+Core from the stored definition. `ExecutionAPI.workflow_catalog()` lists its operations. Shared ids run the same code as
+plugin actions (`capabilities.py`); scope `workflow` operations are absent from `catalog()`, so the SDK contract is
+unchanged. Storage owner `workspace` is the plugins' workspace storage; `workflow` is private to one definition. State
+operations read and write workflow memory. `call_application_operation` is limited to the operations in the saved graph.
+
 ## Scope and adoption
 
 This foundation covers the Workspace and execution business capabilities listed

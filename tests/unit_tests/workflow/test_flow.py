@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from langbot_plugin.api.entities.builtin.provider.message import Message
 
 from langbot.pkg.workflow.graph import render, validate
 from langbot.pkg.workflow.flow import execute_flow
@@ -110,7 +111,7 @@ async def test_classification(answer, branch):
     from langbot.pkg.workflow.steps import run_step
 
     model = SimpleNamespace(
-        provider=SimpleNamespace(invoke_llm=AsyncMock(return_value=SimpleNamespace(content=answer)))
+        provider=SimpleNamespace(invoke_llm=AsyncMock(return_value=Message(role='assistant', content=answer)))
     )
     app = SimpleNamespace(model_mgr=SimpleNamespace(get_model_by_uuid=AsyncMock(return_value=model)))
     output, selected = await run_step(
@@ -118,7 +119,7 @@ async def test_classification(answer, branch):
         {'model_uuid': 'm', 'categories': [{'id': 'c1', 'label': 'Refund'}]},
         {'text': 'message'},
         ap=app,
-        runtime=SimpleNamespace(execution_context=object()),
+        runtime=SimpleNamespace(execution_context=SimpleNamespace(workspace_uuid='w')),
         memory={},
         save_memory=None,
         history=[],
@@ -138,7 +139,7 @@ async def test_model_failure(policy):
         node('llm', model_uuid='m', prompt='hello', on_error=policy),
         node('reply', text='result:{{llm.text}}'),
     )
-    runtime = SimpleNamespace(reply=AsyncMock(return_value=None), execution_context=object())
+    runtime = SimpleNamespace(reply=AsyncMock(return_value=None), execution_context=SimpleNamespace(workspace_uuid='w'))
     steps, error = await execute_flow(
         graph,
         {'text': 'hello'},
@@ -151,11 +152,11 @@ async def test_model_failure(policy):
         targets=set(),
     )
     if policy == 'stop':
-        assert error == 'llm: Model unavailable'
+        assert error == 'llm: LLM model with llm_model_uuid m not found'
         runtime.reply.assert_not_awaited()
     else:
         assert error is None
-        assert steps[1]['outputs'] == {'text': '', 'error': 'Model unavailable'}
+        assert steps[1]['outputs'] == {'text': '', 'error': 'LLM model with llm_model_uuid m not found'}
         assert steps[-1]['inputs']['text'] == 'result:'
 
 
@@ -172,7 +173,7 @@ async def test_http_keeps_outbound_policy():
 async def test_llm_passes_images_only_when_enabled(use_images):
     from langbot.pkg.workflow.steps import run_step
 
-    invoke = AsyncMock(return_value=SimpleNamespace(content='done'))
+    invoke = AsyncMock(return_value=Message(role='assistant', content='done'))
     model = SimpleNamespace(provider=SimpleNamespace(invoke_llm=invoke))
     media = SimpleNamespace(get_media=AsyncMock(return_value=(b'png', 'image/png')))
     app = SimpleNamespace(
@@ -184,7 +185,7 @@ async def test_llm_passes_images_only_when_enabled(use_images):
         {'model_uuid': 'm', 'use_images': use_images, 'prompt': 'describe'},
         {'images': ['/api/v1/files/media/cached.png']},
         ap=app,
-        runtime=SimpleNamespace(execution_context=object()),
+        runtime=SimpleNamespace(execution_context=SimpleNamespace(workspace_uuid='w')),
         memory={},
         save_memory=None,
         history=[],

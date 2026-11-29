@@ -39,6 +39,7 @@ import {
 } from './forms-more';
 import { PlatformForm } from './PlatformForm';
 import { AgentForm, CallForm, ToolForm } from './forms-agent';
+import OperationForm from './OperationForm';
 import { SetForm, TransformForm } from './forms-values';
 import { startIcon, useFieldLabel, useStepTitle } from './summary';
 import TriggerForm from './TriggerForm';
@@ -50,6 +51,7 @@ const FORMS: Partial<Record<string, (props: FormProps) => React.ReactNode>> = {
   agent: AgentForm,
   call: CallForm,
   tool: ToolForm,
+  operation: OperationForm,
   llm: LlmForm,
   classify: ClassifyForm,
   extract: ExtractForm,

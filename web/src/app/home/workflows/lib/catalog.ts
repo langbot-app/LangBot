@@ -16,6 +16,7 @@ import {
   ScanText,
   Send,
   Shield,
+  Settings2,
   Sparkles,
   Split,
   Type,
@@ -105,6 +106,14 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
     tone: NET,
     outputs: ['text', 'result'],
     defaults: () => ({ tool: '', params: {} }),
+  },
+  operation: {
+    type: 'operation',
+    category: 'action',
+    icon: Settings2,
+    tone: NET,
+    outputs: ['text', 'result'],
+    defaults: () => ({ operation: '', params: {} }),
   },
   llm: {
     type: 'llm',
@@ -297,6 +306,7 @@ export const EDITABLE_TYPES = new Set<WorkflowStepType>([
   'agent',
   'call',
   'tool',
+  'operation',
   'llm',
   'classify',
   'extract',
@@ -339,6 +349,7 @@ export const PICKER_ORDER: WorkflowStepType[] = [
   'tool',
   'http',
   'platform',
+  'operation',
 ];
 
 type Row = Record<string, unknown>;

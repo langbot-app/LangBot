@@ -25,6 +25,7 @@ import { outputInfo } from '../lib/types';
 import AddStepButton from './AddStepButton';
 import { useCanvas } from './CanvasContext';
 import { useEditor } from './EditorContext';
+import { paramText } from './params';
 import StepActions from './StepActions';
 import {
   conditionText,
@@ -237,7 +238,8 @@ function FlowNodeView({ id }: NodeProps) {
                   <span className="min-w-0 flex-1 truncate text-right text-muted-foreground">
                     {(/\.left$/.test(field)
                       ? conditionText(step, field, t, refLabel)
-                      : plainTemplate(value, refLabel)) || '—'}
+                      : (paramText(field, value, resources, t) ??
+                        plainTemplate(value, refLabel))) || '—'}
                   </span>
                 </div>
               );

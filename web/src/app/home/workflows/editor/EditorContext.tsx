@@ -10,6 +10,7 @@ import type {
   PluginTool,
   TTSModel,
   WorkflowGraph,
+  WorkflowOperation,
   WorkflowIssue,
   WorkflowStepRun,
   WorkflowSummary,
@@ -29,6 +30,8 @@ export interface EditorResources {
   platformTools: AgentPlatformTool[];
   /** Tools of plugins, MCP servers and LangBot itself. */
   tools: PluginTool[];
+  /** LangBot's own operations a step may use. */
+  operations: WorkflowOperation[];
   /** How Agents can run, and what each way asks for. */
   runners: PipelineConfigTab | null;
   /** Step types the server can run; others are hidden from the picker. */

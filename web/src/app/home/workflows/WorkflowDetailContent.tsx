@@ -73,6 +73,7 @@ import { adapterApis } from './lib/platform';
 
 const EMPTY_RESOURCES: EditorResources = {
   tools: [],
+  operations: [],
   runners: null,
   models: [],
   ttsModels: [],
@@ -373,6 +374,8 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
             types.status === 'fulfilled'
               ? (types.value.platform_tools ?? [])
               : [],
+          operations:
+            types.status === 'fulfilled' ? (types.value.operations ?? []) : [],
           tools:
             metadata.status === 'fulfilled'
               ? (metadata.value.host_tools ?? [])

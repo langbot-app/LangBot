@@ -73,6 +73,7 @@ import {
   GetPipelineMetadataResponseData,
   GetAgentMetadataResponseData,
   AgentPlatformTool,
+  WorkflowOperation,
   WorkspaceOperationItem,
   DomainMeta,
   AsyncTask,
@@ -2974,6 +2975,7 @@ export class BackendClient extends BaseHttpClient {
   public getWorkflowNodeTypes(): Promise<{
     node_types: { type: string; available?: boolean; reason?: string }[];
     platform_tools?: AgentPlatformTool[];
+    operations?: WorkflowOperation[];
   }> {
     return this.get('/api/v1/workflows/_/node-types');
   }

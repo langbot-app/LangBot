@@ -60,6 +60,7 @@ Click a start to set its trigger:
 | Actions | HTTP request | Call an HTTP service and get the status, body and JSON. Internal addresses are blocked |
 | Actions | Platform action | The same platform actions Agents use. "This message or event" needs no IDs: recall this message, mute or remove this member, accept or reject this friend request or group invite, look up the sender or this group. Every other standard platform API (messages, groups, moderation, users and friends, files) runs on the IDs you fill in, and adapter-specific actions are available too. The picker shows which of your bots support an action; the step fails where the platform lacks it |
 | Actions | Use a tool | Call a tool of a plugin or MCP server; its parameters follow the tool. Sending email or writing spreadsheets comes from plugins and MCP servers |
+| Actions | Use LangBot | Look up or change LangBot itself: bots, Chats, Agents, knowledge bases, monitoring, storage and more, with the same operations plugins and Agents use. Adding such a step takes the permission of its operation; workspace storage is shared with plugins |
 
 Every step can go on when it fails, under "If it fails": its results are empty and "What went wrong" tells why. Steps that only read or compute can also be tried again up to 3 times.
 

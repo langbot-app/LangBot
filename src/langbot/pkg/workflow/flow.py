@@ -15,6 +15,7 @@ NATIVE = {
     'remember': ('items',),
     'code': ('inputs',),
     'tool': ('params',),
+    'operation': ('params',),
 }
 # These read or compute, so trying again cannot do anything twice.
 RETRYABLE = {'llm', 'agent', 'classify', 'extract', 'knowledge', 'tts', 'asr', 'code', 'history', 'http', 'tool'}
@@ -32,7 +33,7 @@ def failed_outputs(kind, config):
 
 
 # Read by programs, so yes and no stay true and false.
-MACHINE = ('http', 'code', 'platform', 'condition', 'tool')
+MACHINE = ('http', 'code', 'platform', 'condition', 'tool', 'operation')
 
 
 def blocking_issue(graph, issues, start=None):

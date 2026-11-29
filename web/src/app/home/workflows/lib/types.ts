@@ -70,6 +70,7 @@ const OUTPUTS: Record<string, Record<string, ValueInfo>> = {
   http: { status: { type: 'number' }, json: ANY },
   platform: { result: ANY },
   tool: { result: ANY },
+  operation: { result: ANY },
 };
 
 /** What each conversion makes. */

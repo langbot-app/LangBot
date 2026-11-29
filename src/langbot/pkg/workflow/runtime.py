@@ -40,6 +40,15 @@ class WorkflowRuntime:
     session_id: str = ''
     user_id: str = ''
     workflow_uuid: str = ''
+    run_id: str = ''
+    api: typing.Callable[[str, dict, dict], typing.Awaitable[dict]] | None = None
+    """Invoke one operation of the Execution API as this run."""
+    step_operations: typing.Callable[[], list[dict]] | None = None
+    """Operations the "use LangBot" step may choose from."""
+    operations: frozenset[str] = frozenset()
+    """Workspace operations the saved definition may use."""
+    state: typing.Any = None
+    """The memory of this run, behind the state operations."""
     handoff: dict | None = None
     test: bool = False
     simulate: bool = False

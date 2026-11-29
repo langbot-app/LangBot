@@ -25,7 +25,7 @@ from ..agent.runner.host_models import (
 )
 from ..agent.runner.platform_tools import resolve_agent_platform_tool_names
 from ..agent.runner.resource_policy import ResourcePolicyProjector
-from . import structured
+from . import access
 from .operations import STEP_ONLY_TOOLS
 
 MAX_DEPTH = 8
@@ -152,58 +152,33 @@ async def run_agent(ap, runtime, message, *, config, text, deliver, use_history,
     return answer
 
 
-async def agent(step_id, config, message, ap, runtime):
-    fields = [field for field in config.get('fields') or [] if isinstance(field, dict)]
-    text = config.get('input') or message.get('text') or ''
-    if not text.strip():
-        raise ValueError('There is nothing to ask the Agent')
-    if fields:
-        text += '\n\n' + structured.instructions(fields)
-    answer = await run_agent(
-        ap,
-        runtime,
-        message,
-        config=config.get('agent'),
-        text=text,
-        # Structured answers are data for later steps, not something to send.
-        deliver=config.get('deliver') == 'reply' and not fields,
-        use_history=config.get('use_history', True),
-        step_id=f'{runtime.workflow_uuid}:{step_id}',
-        # It lives in the workflow only, so no Agent of the Workspace owns the run.
-        processor_id=None,
-    )
-    return {'text': answer, **(structured.parse(answer, fields) if fields else {})}
-
-
-async def call(step_id, config, message, ap, runtime):
-    """Run an existing processor and continue with its answer."""
-    kind, target = config['target_type'], config['target_uuid']
-    text = config.get('text') or message.get('text') or ''
-    deliver = config.get('deliver', 'reply') == 'reply'
-    if kind == 'agent':
-        entity = await ap.agent_service.get_agent(runtime.execution_context, target)
+async def run_processor(ap, context, data) -> dict:
+    """Run an existing processor and return what it answered."""
+    runtime = context.runtime
+    if data.target_type == 'agent':
+        entity = await ap.agent_service.get_agent(runtime.execution_context, data.target_uuid)
         if not entity or entity.get('kind') != 'agent':
             raise ValueError('The Agent was not found')
-        if not text.strip():
+        if not data.text.strip():
             raise ValueError('There is nothing to ask the Agent')
         return {
             'text': await run_agent(
                 ap,
                 runtime,
-                message,
+                context.message,
                 config=entity.get('config'),
-                text=text,
-                deliver=deliver,
+                text=data.text,
+                deliver=data.deliver,
                 use_history=True,
-                step_id=f'{runtime.workflow_uuid}:{step_id}',
-                processor_id=target,
+                step_id=f'{context.workflow_uuid}:{data.step_id}',
+                processor_id=data.target_uuid,
             )
         }
     if runtime.call is None:
         raise ValueError('This processor cannot be called here')
     if runtime.depth >= MAX_DEPTH:
         raise ValueError(f'Processors call each other more than {MAX_DEPTH} levels deep')
-    return await runtime.call(kind, target, text, deliver)
+    return await runtime.call(data.target_type, data.target_uuid, data.text, data.deliver)
 
 
 def _value(item) -> typing.Any:
@@ -233,6 +208,16 @@ def tool_output(result) -> dict:
     return {'text': text, 'result': value}
 
 
+def field_type(field) -> str | None:
+    """The type a schema field takes; optional ones list it next to null."""
+    field = field if isinstance(field, dict) else {}
+    kinds = [
+        field.get('type'),
+        *(option.get('type') for option in field.get('anyOf') or [] if isinstance(option, dict)),
+    ]
+    return next((kind for kind in kinds if isinstance(kind, str) and kind != 'null'), None)
+
+
 def tool_parameters(schema, raw) -> dict:
     """Turn rendered text into what the tool's schema asks for; empty optional values are left out."""
     from .values import number, yes_no
@@ -241,7 +226,7 @@ def tool_parameters(schema, raw) -> dict:
     required = set(schema.get('required') or [])
     parameters = {}
     for name, value in raw.items():
-        kind = ((schema.get('properties') or {}).get(name) or {}).get('type')
+        kind = field_type((schema.get('properties') or {}).get(name))
         if value in (None, ''):
             if name in required:
                 raise ValueError(f'{name} is required')
@@ -271,13 +256,28 @@ def tool_parameters(schema, raw) -> dict:
     return parameters
 
 
-async def tool(step_id, config, message, ap, runtime):
-    """Call one tool of a plugin or MCP server."""
+async def call_tool(ap, context, data) -> dict:
+    """Run one tool of a plugin or MCP server for a workflow."""
     from ..agent.runner.execution_context import build_execution_query
 
-    name, source = config['tool'], config.get('source')
-    source_id = config.get('source_id') or None
-    catalog = await ap.tool_mgr.get_tool_catalog(runtime.execution_context)
+    runtime = context.runtime
+    item = await find_tool(ap, context.execution, data.tool_name, data.source, data.source_id)
+    envelope = _envelope(runtime, context.message, context.message.get('text') or '')
+    envelope.event_id = f'workflow:{context.workflow_uuid}:{data.step_id}:{uuid.uuid4()}'
+    envelope.workspace_id = context.execution.workspace_uuid
+    query = build_execution_query(envelope, [], context.execution)
+    object.__setattr__(query, '_execution_context', context.execution)
+    result = await ap.tool_mgr.execute_func_call(
+        data.tool_name,
+        data.parameters,
+        query,
+        source_ref={'source': item['source'], 'source_id': item.get('source_id')},
+    )
+    return {'result': _value(result)}
+
+
+async def find_tool(ap, execution, name, source=None, source_id=None) -> dict:
+    catalog = await ap.tool_mgr.get_tool_catalog(execution)
     item = next(
         (
             entry
@@ -290,15 +290,56 @@ async def tool(step_id, config, message, ap, runtime):
     )
     if item is None:
         raise ValueError('The tool is not available; check its plugin or MCP server')
+    return item
+
+
+async def tool(step_id, config, message, ap, runtime):
+    """The step that uses one tool."""
+    name, source, source_id = config['tool'], config.get('source') or None, config.get('source_id') or None
+    item = await find_tool(ap, runtime.execution_context, name, source, source_id)
     parameters = tool_parameters(item.get('parameters'), dict(config.get('params') or {}))
     if runtime.simulate:
         return {'text': '', 'result': None, 'simulated': True}
-    envelope = _envelope(runtime, message, message.get('text') or '')
-    envelope.event_id = f'workflow:{runtime.workflow_uuid}:{step_id}:{uuid.uuid4()}'
-    envelope.workspace_id = runtime.execution_context.workspace_uuid
-    query = build_execution_query(envelope, [], runtime.execution_context)
-    object.__setattr__(query, '_execution_context', runtime.execution_context)
-    result = await ap.tool_mgr.execute_func_call(
-        name, parameters, query, source_ref={'source': item['source'], 'source_id': item.get('source_id')}
+    answer = await access.invoke(
+        ap,
+        runtime,
+        'call_tool',
+        {
+            'tool_name': name,
+            'parameters': parameters,
+            'source': source,
+            'source_id': source_id,
+            'step_id': step_id,
+        },
+        message=message,
     )
-    return tool_output(result)
+    return tool_output(answer['result'])
+
+
+async def operation(step_id, config, message, ap, runtime):
+    """The step that uses one operation of LangBot itself."""
+    name, raw = config['operation'], dict(config.get('params') or {})
+    spec = next((item for item in runtime.step_operations() if item['id'] == name), None)
+    if spec is None:
+        raise ValueError(f'The operation {name} is not available')
+    parameters = tool_parameters(spec['input_schema'], raw)
+    if spec['side_effect'] and runtime.simulate:
+        return {'text': '', 'result': None, 'simulated': True}
+    if name.startswith('execution.'):
+        result = await access.invoke(ap, runtime, name.removeprefix('execution.'), parameters, message=message)
+        # One value is easier to use than an object around it.
+        for key in ('value', 'values', 'keys', 'items', 'results', 'vectors', 'bots', 'bot'):
+            if key in result:
+                result = result[key]
+                break
+        return tool_output(result)
+    answer = await access.invoke(
+        ap,
+        runtime,
+        'call_application_operation',
+        {'operation_id': name, 'arguments': parameters},
+        message=message,
+    )
+    if not answer['ok']:
+        raise ValueError((answer.get('error') or {}).get('message') or f'{name} failed')
+    return tool_output(answer['result'])

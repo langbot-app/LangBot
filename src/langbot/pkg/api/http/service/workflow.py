@@ -26,7 +26,10 @@ from ....workflow.triggers import (
     upgrade_graph,
     validate_triggers,
 )
+from ....workflow import access
 from ....workflow.memory import RunMemory
+from ...application.workflow_catalog import step_operations
+from ...application.workflow_operations import bind
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.values import YES_NO
 from ....i18n.workspace import get_workspace_language
@@ -219,6 +222,7 @@ class WorkflowService:
         data = dict(workflow_data)
         data.setdefault('graph', {**initial_graph(), 'nodes': [{**initial_graph()['nodes'][0], 'config': {}}]})
         values = self.definition_values(data)
+        self.check_grants(context, None, values.get('graph'))
         values.setdefault('name', 'New Workflow')
         values.setdefault('emoji', '🔄')
         await self.ap.persistence_mgr.execute_async(
@@ -262,6 +266,8 @@ class WorkflowService:
             # A graph read with masked secrets keeps its webhook address when sent back.
             workflow_data = {**workflow_data, 'graph': keep_secrets(workflow_data['graph'], stored['graph'])}
         values = self.definition_values(workflow_data)
+        if 'graph' in values:
+            self.check_grants(context, stored['graph'], values['graph'])
         if values:
             model = persistence_workflow.Workflow
             await self.ap.persistence_mgr.execute_async(
@@ -269,6 +275,14 @@ class WorkflowService:
                     **values
                 )
             )
+
+    def check_grants(self, context, stored, graph):
+        """Adding a Workspace operation to a workflow takes the permission that operation needs."""
+        from ...application.tool_grants import validate_grant_change
+
+        wanted = access.workspace_operations(graph)
+        if wanted:
+            validate_grant_change(self.ap, context, access.workspace_operations(stored), wanted)
 
     async def delete_workflow(self, context: TenantContext, workflow_uuid: str) -> None:
         result = await self.ap.persistence_mgr.execute_async(scope_statement(sqlalchemy.select(Bot), Bot, context))
@@ -350,11 +364,23 @@ class WorkflowService:
             )
             targets.update(('event_processor', ident) for ident in events.scalars())
         issues = validate(graph, models=model_ids, targets=targets)
+        available = {item['id'] for item in step_operations(self.ap)} if 'operation' in kinds else set()
         for node in nodes:
             if node.get('type') == 'code' and not self._box_available():
                 issues.append(
                     {'node_id': node.get('id'), 'field': 'type', 'code': 'box_unavailable', 'severity': 'error'}
                 )
+            if node.get('type') == 'operation' and isinstance(node.get('config'), dict):
+                name = node['config'].get('operation')
+                if name and name not in available:
+                    issues.append(
+                        {
+                            'node_id': node.get('id'),
+                            'field': 'operation',
+                            'code': 'operation_not_found',
+                            'severity': 'error',
+                        }
+                    )
             if node.get('type') not in BASIC_STEPS:
                 issues.append(
                     {'node_id': node.get('id'), 'field': 'type', 'code': 'unsupported_type', 'severity': 'error'}
@@ -454,6 +480,9 @@ class WorkflowService:
         runtime.session_id = session_id
         runtime.user_id = str(user_id or '')
         runtime.workflow_uuid = workflow_uuid
+        runtime.run_id = execution_uuid
+        runtime.operations = access.workspace_operations(graph)
+        bind(self.ap, runtime)
         message = {
             key: getattr(message_context, key)
             for key in ('sender_id', 'sender_name', 'group_id', 'platform', 'is_group')
@@ -524,13 +553,28 @@ class WorkflowService:
                 )
                 await memory.load()
                 runtime.memory = memory.values
+                runtime.state = memory
+
+                async def save_memory(scope, items, expires_at=None):
+                    result = await access.invoke(
+                        self.ap,
+                        runtime,
+                        'state_update',
+                        {
+                            'scope': scope,
+                            'items': items,
+                            'expires_at': expires_at.isoformat() if expires_at else None,
+                        },
+                    )
+                    return result['values']
+
                 steps, error = await execute_flow(
                     graph,
                     message,
                     ap=self.ap,
                     runtime=runtime,
                     memory=memory.values,
-                    save_memory=memory.write,
+                    save_memory=save_memory,
                     history=await self._recent_history(execution_context, workflow_uuid, session_id)
                     if not runtime.test
                     and any(
@@ -612,6 +656,9 @@ class WorkflowService:
             # An unusable single start is reported by validation.
             return None
         raise ValueError('This workflow has no start for this event')
+
+    def get_operations(self, context=None):
+        return step_operations(self.ap, context)
 
     async def get_node_types(self):
         return [

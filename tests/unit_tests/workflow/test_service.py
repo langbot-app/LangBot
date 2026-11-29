@@ -30,15 +30,19 @@ async def test_manual_run_requires_runtime_permission():
         await run_workflow(SimpleNamespace(), request_context(permissions=frozenset()), 'workflow', 'hello')
 
 
-def test_workflow_read_masks_node_secrets_for_viewers():
-    from langbot.pkg.api.http.controller.groups.workflows.workflows import WorkflowsRouterGroup
+async def test_workflow_read_masks_node_secrets_for_viewers():
+    from langbot.pkg.api.application.service_operations import WorkflowGetInput, _workflow_result
 
-    router = object.__new__(WorkflowsRouterGroup)
-    router.success = lambda *, data: data
     payload = {'workflow': {'nodes': [{'config': {'headers': {'Authorization': 'test-secret'}}}]}}
-    result = router._read_response(request_context(permissions=frozenset({'resource.view'})), data=payload)
+    viewer = request_context(permissions=frozenset({'resource.view'}))
+    result = _workflow_result(viewer, WorkflowGetInput(workflow_uuid='w'), payload)
     assert result['workflow']['nodes'][0]['config']['headers']['Authorization'] == '***'
     assert payload['workflow']['nodes'][0]['config']['headers']['Authorization'] == 'test-secret'
+    asked = WorkflowGetInput(workflow_uuid='w', include_secret=True)
+    with pytest.raises(PermissionDeniedError):
+        _workflow_result(viewer, asked, payload)
+    editor = request_context(permissions=frozenset({'resource.manage'}))
+    assert _workflow_result(editor, asked, payload) == payload
 
 
 @pytest.mark.parametrize('target', ['chat', 'agent', 'workflow'])
