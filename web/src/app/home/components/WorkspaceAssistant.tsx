@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  useId,
-  Fragment,
-  type ReactNode,
-} from 'react';
+import { useEffect, useRef, useState, useId, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Plus,
@@ -15,6 +8,7 @@ import {
   Square,
   CircleAlert,
   QrCode,
+  Check,
 } from 'lucide-react';
 import QrCodeLoginDialog, {
   QrLoginPlatform,
@@ -54,6 +48,15 @@ import {
 } from '@/components/ui/select';
 import DynamicFormItemComponent from './dynamic-form/DynamicFormItemComponent';
 import { DynamicFormItemType } from '@/app/infra/entities/form/dynamic';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { extractI18nObject } from '@/i18n/I18nProvider';
+import type { I18nObject } from '@/app/infra/entities/common';
+import {
+  CallArguments,
+  WorkflowPreview,
+  type WorkflowPreviewData,
+} from './AssistantApproval';
+import { announceWorkflowSaved, onAskAssistant } from './assistant-bridge';
 import AssistantToolResult, { AssistantTool } from './AssistantToolResult';
 import { LANGBOT_MODELS_PROVIDER_REQUESTER } from './models-dialog/types';
 
@@ -96,69 +99,6 @@ type Conversation = {
     tool?: Omit<AssistantTool, 'result'>;
   };
 };
-
-function HumanReadableArgs({ args }: { args: unknown }) {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) {
-    return null;
-  }
-  const ignoredKeys = new Set([
-    'auto_confirm_permissions',
-    'confirm',
-    'operation_id',
-  ]);
-  const entries = Object.entries(args as Record<string, unknown>).filter(
-    ([key, value]) =>
-      !ignoredKeys.has(key) &&
-      value !== null &&
-      value !== undefined &&
-      value !== '',
-  );
-  if (entries.length === 0) return null;
-
-  const keyLabels: Record<string, string> = {
-    plugin_name: '插件名称',
-    plugin_author: '插件作者',
-    plugin_version: '版本',
-    name: '名称',
-    description: '描述',
-    adapter: '平台适配器',
-    model_uuid: '模型',
-    pipeline_uuid: '流水线',
-    bot_uuid: '机器人',
-    target_type: '目标类型',
-    system_prompt: '人设提示词',
-    plugin_id: '插件标识',
-    enable: '是否启用',
-    enabled: '是否启用',
-  };
-
-  const formatVal = (val: unknown): string => {
-    if (typeof val === 'boolean') return val ? '是' : '否';
-    if (typeof val === 'object') {
-      try {
-        return JSON.stringify(val);
-      } catch {
-        return String(val);
-      }
-    }
-    return String(val);
-  };
-
-  return (
-    <div className="space-y-1 rounded-md bg-background/80 p-2.5 text-xs border border-border/50">
-      <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
-        {entries.map(([key, val]) => (
-          <Fragment key={key}>
-            <span className="text-muted-foreground font-medium shrink-0">
-              {keyLabels[key] || key.replace(/_/g, ' ')}:
-            </span>
-            <span className="text-foreground break-all">{formatVal(val)}</span>
-          </Fragment>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 function SetupPlanPanel({
   plan,
@@ -205,29 +145,31 @@ function SetupPlanPanel({
               </SelectContent>
             </Select>
           ) : (
-            <div
-              role="radiogroup"
+            <ToggleGroup
+              type="single"
+              variant="outline"
               aria-label={field.label}
-              className="space-y-1"
+              value={selected[field.key]}
+              disabled={busy}
+              onValueChange={(value) =>
+                value &&
+                setSelected((current) => ({ ...current, [field.key]: value }))
+              }
+              className="w-full flex-col gap-1.5 shadow-none"
             >
               {field.options.map((option) => (
-                <label
+                <ToggleGroupItem
                   key={option.id}
-                  className="flex min-w-0 cursor-pointer gap-2 py-1"
+                  value={option.id}
+                  aria-label={option.label}
+                  className="h-auto w-full flex-none justify-start gap-2 rounded-md border px-3 py-2 text-left whitespace-normal first:rounded-md last:rounded-md data-[state=on]:border-primary data-[variant=outline]:border-l"
                 >
-                  <input
-                    type="radio"
-                    name={`setup-${field.key}`}
-                    value={option.id}
-                    checked={selected[field.key] === option.id}
-                    disabled={busy}
-                    onChange={() =>
-                      setSelected((current) => ({
-                        ...current,
-                        [field.key]: option.id,
-                      }))
+                  <Check
+                    className={
+                      selected[field.key] === option.id
+                        ? 'size-4 shrink-0 text-primary'
+                        : 'size-4 shrink-0 opacity-0'
                     }
-                    className="mt-1 shrink-0 accent-primary"
                   />
                   <span className="min-w-0 break-words">
                     <span className="block font-medium">{option.label}</span>
@@ -237,9 +179,9 @@ function SetupPlanPanel({
                       </span>
                     )}
                   </span>
-                </label>
+                </ToggleGroupItem>
               ))}
-            </div>
+            </ToggleGroup>
           )}
           {field.control === 'select' &&
             field.options.find((option) => option.id === selected[field.key])
@@ -434,27 +376,26 @@ const ASSISTANT_HEIGHT_STORAGE_KEY = 'langbot-assistant-panel-height';
 const ASSISTANT_POSITION_STORAGE_KEY = 'langbot-assistant-panel-position';
 const ASSISTANT_OPEN_STORAGE_KEY = 'langbot-assistant-panel-open';
 
-const ADAPTER_TO_QR_PLATFORM: Record<string, QrLoginPlatform> = {
-  qqofficial: 'qqofficial',
-  'qqofficial-omni': 'qqofficial',
-  feishu: 'feishu',
-  lark: 'feishu',
-  dingtalk: 'dingtalk',
-  weixin: 'weixin',
-  openclaw_weixin: 'weixin',
-  wecombot: 'wecombot',
-};
+const QR_PLATFORMS = new Set<string>([
+  'qqofficial',
+  'feishu',
+  'dingtalk',
+  'weixin',
+  'wecombot',
+] satisfies QrLoginPlatform[]);
 
-function resolveQrPlatform(adapter?: string): QrLoginPlatform | undefined {
+/** The way to scan in that an adapter itself declares; others are set up on their page. */
+async function qrPlatformOf(
+  adapter?: string,
+): Promise<QrLoginPlatform | undefined> {
   if (!adapter) return undefined;
-  if (adapter in ADAPTER_TO_QR_PLATFORM) return ADAPTER_TO_QR_PLATFORM[adapter];
-  const lower = adapter.toLowerCase();
-  if (lower.includes('qqofficial') || lower.includes('qq')) return 'qqofficial';
-  if (lower.includes('feishu') || lower.includes('lark')) return 'feishu';
-  if (lower.includes('dingtalk') || lower.includes('ding')) return 'dingtalk';
-  if (lower.includes('weixin') || lower.includes('wechat')) return 'weixin';
-  if (lower.includes('wecom')) return 'wecombot';
-  return undefined;
+  const response = await backendClient.getAdapter(adapter);
+  const platform = response.adapter.spec.config.find(
+    (item) => item.type === DynamicFormItemType.QR_CODE_LOGIN,
+  )?.login_platform;
+  return platform && QR_PLATFORMS.has(platform)
+    ? (platform as QrLoginPlatform)
+    : undefined;
 }
 
 function AssistantPanel({
@@ -496,17 +437,13 @@ function AssistantPanel({
       setQrLoadingBotId(botId);
       const res = await backendClient.getBot(botId);
       const adapter = res?.bot?.adapter;
-      const platform = resolveQrPlatform(adapter);
+      const platform = await qrPlatformOf(adapter);
       if (platform) {
         setQrDialogPlatform(platform);
         setQrTargetBotId(botId);
         setQrDialogOpen(true);
       } else {
-        toast.info(
-          t('assistant.openBotConfig', {
-            defaultValue: '该机器人类型暂不支持直接扫码，正在打开配置页...',
-          }),
-        );
+        toast.info(t('assistant.openBotConfig'));
         window.open(`/home/bots?id=${botId}`, '_blank');
       }
     } catch {
@@ -526,18 +463,10 @@ function AssistantPanel({
         adapter_config: { ...existing, ...credentials },
         enable: true,
       });
-      toast.success(
-        t('assistant.botBindSuccess', {
-          defaultValue: '机器人已成功扫码绑定并启用！',
-        }),
-      );
+      toast.success(t('assistant.botBindSuccess'));
     } catch (err) {
       console.error('Failed to update bot config after QR login', err);
-      toast.error(
-        t('assistant.botBindFailed', {
-          defaultValue: '更新机器人配置失败，请在机器人页面手动确认。',
-        }),
-      );
+      toast.error(t('assistant.botBindFailed'));
     }
   };
   const [horizontalPosition, setHorizontalPosition] = useState(() => {
@@ -662,6 +591,35 @@ function AssistantPanel({
     setOpen(true);
     window.requestAnimationFrame(() => input.current?.focus());
   }
+
+  useEffect(
+    () =>
+      onAskAssistant((request) => {
+        setText(request);
+        setOpen(true);
+        window.requestAnimationFrame(() => {
+          input.current?.focus();
+          input.current?.setSelectionRange(request.length, request.length);
+        });
+      }),
+    [],
+  );
+
+  // Editors showing a workflow the assistant just saved load it again.
+  const announced = useRef<{ uuid?: string; count: number }>({ count: 0 });
+  useEffect(() => {
+    if (!conversation) return;
+    const saved = conversation.messages.filter(
+      (message) =>
+        message.tool?.name === 'save_workflow' &&
+        typeof (message.tool.result as { uuid?: unknown })?.uuid === 'string',
+    );
+    const seen = announced.current;
+    if (seen.uuid === conversation.uuid)
+      for (const message of saved.slice(seen.count))
+        announceWorkflowSaved((message.tool!.result as { uuid: string }).uuid);
+    announced.current = { uuid: conversation.uuid, count: saved.length };
+  }, [conversation]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -1257,31 +1215,38 @@ function AssistantPanel({
                     {t('assistant.welcome')}
                   </p>
                   <div className="flex flex-wrap gap-2 pt-2">
-                    {(['discover', 'build'] as const).map((key) => (
-                      <button
-                        key={key}
-                        type="button"
-                        disabled={busy || !canUseModels}
-                        className={styles.prompt}
-                        onClick={() => {
-                          setText(t(`assistant.${key}`));
-                          input.current?.focus();
-                        }}
-                      >
-                        <span className={styles.promptIcon} aria-hidden="true">
-                          {key === 'discover' ? (
-                            <RiCompass3Line className="size-4" />
-                          ) : (
-                            <RiMagicLine className="size-4" />
-                          )}
-                        </span>
-                        <span className="flex-1">{t(`assistant.${key}`)}</span>
-                        <RiArrowRightUpLine
-                          className="size-4 shrink-0 opacity-60"
-                          aria-hidden="true"
-                        />
-                      </button>
-                    ))}
+                    {(['discover', 'build', 'buildWorkflow'] as const).map(
+                      (key) => (
+                        <button
+                          key={key}
+                          type="button"
+                          disabled={busy || !canUseModels}
+                          className={styles.prompt}
+                          onClick={() => {
+                            setText(t(`assistant.${key}`));
+                            input.current?.focus();
+                          }}
+                        >
+                          <span
+                            className={styles.promptIcon}
+                            aria-hidden="true"
+                          >
+                            {key === 'discover' ? (
+                              <RiCompass3Line className="size-4" />
+                            ) : (
+                              <RiMagicLine className="size-4" />
+                            )}
+                          </span>
+                          <span className="flex-1">
+                            {t(`assistant.${key}`)}
+                          </span>
+                          <RiArrowRightUpLine
+                            className="size-4 shrink-0 opacity-60"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ),
+                    )}
                   </div>
                 </div>
               )}
@@ -1339,24 +1304,25 @@ function AssistantPanel({
                                       {children}
                                     </a>
                                     {botId && (
-                                      <button
+                                      <Button
                                         type="button"
-                                        onClick={(e) => {
-                                          e.preventDefault();
-                                          e.stopPropagation();
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-6 gap-1 px-2 text-xs font-normal"
+                                        disabled={qrLoadingBotId === botId}
+                                        onClick={(event) => {
+                                          event.preventDefault();
+                                          event.stopPropagation();
                                           void handleStartQrLogin(botId);
                                         }}
-                                        disabled={qrLoadingBotId === botId}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-normal rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 transition-colors cursor-pointer"
-                                        title="在工作助手页面直接扫码授权"
                                       >
                                         <QrCode className="size-3" />
-                                        <span>
-                                          {qrLoadingBotId === botId
-                                            ? '正在唤起...'
-                                            : '在此扫码授权'}
-                                        </span>
-                                      </button>
+                                        {t(
+                                          qrLoadingBotId === botId
+                                            ? 'assistant.scanOpening'
+                                            : 'assistant.scanHere',
+                                        )}
+                                      </Button>
                                     )}
                                   </span>
                                 );
@@ -1396,11 +1362,11 @@ function AssistantPanel({
                     const opArgs = isWorkspaceCall
                       ? (call.arguments?.arguments ?? call.arguments)
                       : call.arguments;
-                    const opLabel =
-                      operation?.label?.zh_Hans ||
-                      operation?.label?.['zh-Hans'] ||
-                      operation?.label?.en_US ||
-                      opId;
+                    const opLabel = operation?.label
+                      ? extractI18nObject(
+                          operation.label as unknown as I18nObject,
+                        )
+                      : opId;
                     const risk = operation?.risk;
                     const isDangerous = risk === 'dangerous';
 
@@ -1427,7 +1393,11 @@ function AssistantPanel({
                                 )}
                               </div>
                             ) : (
-                              <p className="text-sm font-medium">{call.name}</p>
+                              <p className="text-sm font-medium">
+                                {t(`assistant.operations.${call.name}`, {
+                                  defaultValue: call.name,
+                                })}
+                              </p>
                             )}
                           </div>
                           {risk && (
@@ -1438,24 +1408,27 @@ function AssistantPanel({
                                   : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
                               }`}
                             >
-                              {t(`agents.apiToolRisk.${risk}`, {
-                                defaultValue: isDangerous ? '敏感' : '操作',
-                              })}
+                              {t(`agents.apiToolRisk.${risk}`)}
                             </span>
                           )}
                         </div>
                         {isDangerous && (
                           <div className="flex items-center gap-1.5 rounded bg-destructive/10 px-2 py-1.5 text-xs text-destructive font-medium border border-destructive/20">
                             <CircleAlert className="size-4 shrink-0" />
-                            <span>
-                              {t('assistant.dangerousWarning', {
-                                defaultValue:
-                                  '敏感操作提示：该操作具有较高风险，执行后可能不可逆，请核对参数后确认。',
-                              })}
-                            </span>
+                            <span>{t('assistant.dangerousWarning')}</span>
                           </div>
                         )}
-                        <HumanReadableArgs args={opArgs} />
+                        {call.name === 'save_workflow' &&
+                        call.arguments.preview ? (
+                          <WorkflowPreview
+                            data={
+                              call.arguments
+                                .preview as unknown as WorkflowPreviewData
+                            }
+                          />
+                        ) : (
+                          <CallArguments args={opArgs} />
+                        )}
                       </div>
                     );
                   })}

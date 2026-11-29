@@ -1,5 +1,11 @@
 import { useTranslation } from 'react-i18next';
-import { FilePlus2, Globe, MessageSquareText, Split } from 'lucide-react';
+import {
+  FilePlus2,
+  Globe,
+  MessageSquareText,
+  Sparkles,
+  Split,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -24,8 +30,11 @@ const TEMPLATES: { preset: WorkflowPreset; icon: typeof Split }[] = [
 /** Offered while a workflow has nothing but its trigger. */
 export default function TemplateChooser({
   onDismiss,
+  onAskAi,
 }: {
   onDismiss: () => void;
+  /** Describe it to the assistant instead. */
+  onAskAi: () => void;
 }) {
   const { t } = useTranslation();
   const { setGraph, select, resources } = useEditor();
@@ -60,6 +69,25 @@ export default function TemplateChooser({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2 px-5">
+        <Button
+          type="button"
+          variant="outline"
+          data-testid="workflow-build-with-ai"
+          className="h-auto w-full items-start justify-start gap-3 border-primary/40 px-3 py-2.5 text-left font-normal whitespace-normal"
+          onClick={onAskAi}
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-background text-[#2288ee]">
+            <Sparkles className="size-4" />
+          </span>
+          <span className="min-w-0 space-y-0.5">
+            <span className="block text-sm font-medium">
+              {t('workflows.ai.title')}
+            </span>
+            <span className="block text-xs leading-relaxed text-muted-foreground">
+              {t('workflows.ai.description')}
+            </span>
+          </span>
+        </Button>
         {TEMPLATES.map(({ preset, icon: Icon }) => (
           <Button
             key={preset}

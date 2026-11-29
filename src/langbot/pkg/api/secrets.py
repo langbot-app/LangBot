@@ -248,6 +248,10 @@ def redact_secrets(value):
     """Return a recursively redacted copy without mutating the source value."""
 
     if isinstance(value, dict):
+        from .graph_secrets import is_graph, redact_graph
+
+        if is_graph(value):
+            return redact_graph(value)
         return {
             key: (
                 mask_secret_value(item)

@@ -11,6 +11,20 @@ A workflow is a processor next to Chats, Agents and plugin processors. When a me
 2. Start from a template: **Blank**, **Route by intent**, **Keyword reply** or **Answer from an API**.
 3. Build on the canvas; **Workflow settings**, **Step details** and **Test run** open from the top right.
 
+## Build and edit with AI
+
+Describe what you need; the Workspace assistant drafts the steps and saves them once you confirm.
+
+- **Create**: open the Workspace assistant at the bottom of the page and say "Build a workflow that welcomes new group members", or choose **Describe it to AI** in an empty workflow.
+- **Edit**: choose **Edit with AI** in a workflow and say what to change. Steps you do not mention stay as they are. The assistant works on the saved version, so save your own edits first.
+
+The assistant checks the steps and simulates a run, then lists every step for you to confirm. For an edit, added, changed and removed steps are marked. Nothing is saved before you confirm.
+
+- A new workflow is saved **disabled**: try it with **Test run**, then enable it. Changing a workflow in use takes effect at once; the confirmation says so.
+- Passwords and tokens are never sent to the model. The assistant leaves empty secrets in **Workflow settings** for you to fill in.
+- The simulated run calls no model, API or platform; it only checks that the flow holds together. Use **Test run** to see real results.
+- One task runs for at most 40 rounds; choose **Continue** to go on.
+
 ## Build on the canvas
 
 - Every **start** is one way to trigger the workflow and leads into its own flow. One canvas can hold several starts and flows; **Handles** above the canvas lists them all.

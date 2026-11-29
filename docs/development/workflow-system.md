@@ -69,6 +69,14 @@ Workflow routes write the received message and every reply to `monitoring_messag
 
 `tts` stores synthesized audio in the media cache and returns a `/api/v1/files/media/<file>` reference. `asr` reads such a reference. `reply`/`send` embed cached media as base64 because adapters cannot fetch relative LangBot URLs; other image or voice URLs must pass the outbound SSRF check.
 
+## Building with the Workspace assistant
+
+The assistant reads `workflow_guide`, drafts with `check_workflow` and writes with `save_workflow` (always confirmed). `workflow/guide.py` is the text it reads: a new step type needs an entry in `guide.STEPS`, a new trigger kind one in the overview. `api/http/service/workflow_builder.py` merges a partial draft into the stored graph (steps not mentioned are kept, `remove` drops steps), checks it, simulates each start with `flow`'s `sample` hook, and builds the preview shown for confirmation. New workflows are saved disabled.
+
+`api/graph_secrets.py` masks secrets in a graph before a model sees it and restores them when the graph comes back; a mask that cannot be restored is an error rather than a saved value. Generic redaction (`api/secrets.py`) uses it for any value shaped like a graph.
+
+The editor and the assistant talk through `web/src/app/home/components/assistant-bridge.ts`: `askAssistant` prefills a request, and a saved workflow is announced so that an open editor reloads unless it has unsaved edits. A run pauses after 40 model rounds; 16 runs at a time per instance, 4 per Workspace.
+
 ## Editing and testing
 
 Create or update a graph through `/api/v1/workflows`. The detail and update responses include `workflow` and `issues`; invalid definitions may be edited but cannot execute. `POST /<uuid>/test` takes `text`, `session_type` and optionally an unsaved `graph` and `triggers`, an `event` (`{type, data}`) to simulate a platform event, a `start` id and, for a webhook start, a `payload`. Test runs use a WebUI debug session like Agent debugging, so every platform and event action is mocked and never reaches a bot. A text starting with `/` that names one of the workflow's commands is parsed into `start.args`. A saved test requires `runtime.operate`; a draft additionally requires `resource.manage`. Tests capture replies rather than replying to a platform user. The response includes the execution UUID, status, error, handoff, replies and ordered steps. Inspect recorded runs with `GET /<uuid>/executions` and `GET /<uuid>/executions/<execution_uuid>`.
