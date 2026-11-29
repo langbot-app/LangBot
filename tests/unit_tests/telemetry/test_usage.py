@@ -420,7 +420,7 @@ async def test_mcp_tool_boundary(ap, monkeypatch, denied):
                 'group': 'mcp:knowledge',
                 'method': 'POST',
                 'client': 'mcp',
-                'status': '5xx' if denied else '2xx',
+                'status': '4xx' if denied else '2xx',
             },
             1,
         ]

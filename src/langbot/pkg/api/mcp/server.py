@@ -149,6 +149,9 @@ class LangBotMCPServer:
                 except ToolError:
                     status = '4xx'
                     raise
+                except Exception as exc:
+                    status = f'{getattr(exc, "status_code", 500) // 100}xx'
+                    raise
                 finally:
                     usage.inc(
                         self.ap,
