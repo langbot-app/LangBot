@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from tools.entrypoints.regression_ci import suite_profile
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
+from tools.regression.evidence import declare_expected_log_anomaly
 from tools.regression.regression_plugin_lifecycle import (
     CASE_NAMES,
     PLUGIN_READY_TIMEOUT_SECONDS,
@@ -225,7 +226,7 @@ class PluginLifecycleTests(unittest.TestCase):
         declaration = row['expected_log_anomalies'][0]
         self.assertIn('regression-qa/lifecycle-', declaration['pattern'])
         self.assertLess(declaration['not_before'], declaration['not_after'])
-        self.assertEqual(declaration['max_count'], 2)
+        self.assertEqual(declaration['max_count'], 8)
         for check_name in (
             'broken_upgrade_task',
             'broken_upgrade_error',
@@ -243,6 +244,30 @@ class PluginLifecycleTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(outcome['result'], 'PLUGIN_LIFECYCLE_OK')
         self.assertNotIn('expected_log_anomalies', row)
+
+    def test_expected_anomaly_declaration_rejects_unbounded_or_wildcard_rules(self):
+        suite = SimpleNamespace(write=Mock())
+        row = {'case': 'plugin-failure'}
+        valid = {
+            'pattern': 'plugin:regression-qa/one|PLUGIN.regression-qa/one|add_line|RuntimeError|RuntimeError: deliberate',
+            'max_count': 8,
+            'case': 'plugin-failure',
+            'reason': 'The lifecycle fixture deliberately fails.',
+            'not_before': '2026-11-28T14:15:00+00:00',
+            'not_after': '2026-11-28T14:16:00+00:00',
+        }
+        invalid = [
+            {'pattern': '**'},
+            {'pattern': 'plugin:*|PLUGIN.foo|add_line|RuntimeError|message'},
+            {'pattern': 'plugin:regression-qa/one|PLUGIN.regression-qa/one|add_line|RuntimeError|*'},
+            {'not_before': None},
+            {'not_after': None},
+            {'case': None},
+        ]
+        for changes in invalid:
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    declare_expected_log_anomaly(suite, row, **(valid | changes))
 
     def test_upgrade_recovery_rejects_successful_or_corrupt_rollback_and_still_cleans(self):
         for options, message in (

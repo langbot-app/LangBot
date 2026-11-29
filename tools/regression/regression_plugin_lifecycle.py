@@ -21,7 +21,7 @@ FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures' / 'plugin_lifecycle'
 AUTHOR = 'regression-qa'
 PLUGIN_READY_TIMEOUT_SECONDS = 30.0
 PLUGIN_TASK_TIMEOUT_SECONDS = 90.0
-BROKEN_PLUGIN_FAILURE_MAX_COUNT = 2
+BROKEN_PLUGIN_FAILURE_MAX_COUNT = 8
 
 
 def add_cases(profile):

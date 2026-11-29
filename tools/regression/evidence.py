@@ -22,6 +22,25 @@ def _timestamp(value, field):
     return timestamp.astimezone(timezone.utc).isoformat()
 
 
+def _validate_pattern(pattern):
+    if not isinstance(pattern, str) or not pattern.strip():
+        raise ValueError('expected anomaly pattern must be non-empty')
+    pattern = pattern.strip()
+    parts = pattern.split('|', 4)
+    if len(parts) != 5:
+        raise ValueError('expected anomaly pattern must have service|module|func|exc|msg fields')
+    service, resource, _func, _exc, message = parts
+    if not service or not resource:
+        raise ValueError('expected anomaly pattern requires service and module fields')
+    if any(character in '*?[' for character in service + resource):
+        raise ValueError('expected anomaly pattern cannot wildcard service or module fields')
+    if not message.strip():
+        raise ValueError('expected anomaly pattern requires a message field')
+    if set(message) <= {'*', '?', '[', ']'}:
+        raise ValueError('expected anomaly pattern message cannot be only wildcards')
+    return pattern
+
+
 def declare_expected_log_anomaly(
     suite,
     row,
@@ -34,30 +53,21 @@ def declare_expected_log_anomaly(
     not_after=None,
 ):
     """Persist one bounded expected log rule and attach it to its case row."""
-    if not isinstance(pattern, str) or not pattern.strip():
-        raise ValueError('expected anomaly pattern must be non-empty')
-    pattern = pattern.strip()
-    scope = pattern.partition('|')[0]
-    if not scope or scope in {'*', '?'} or pattern in {'*', '?'}:
-        raise ValueError('expected anomaly pattern must be resource-scoped')
+    pattern = _validate_pattern(pattern)
     if isinstance(max_count, bool) or not isinstance(max_count, int) or max_count <= 0:
         raise ValueError('expected anomaly max_count must be a positive integer')
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError('expected anomaly reason must be non-empty')
+    if not isinstance(case, str) or not case.strip():
+        raise ValueError('expected anomaly case must be a non-empty string')
+    if not_before is None or not_after is None:
+        raise ValueError('expected anomaly requires not_before and not_after')
     rule = {
         'pattern': pattern,
         'max_count': max_count,
-        'case': case or row.get('case', ''),
+        'case': case.strip(),
         'reason': reason.strip(),
     }
-    if not isinstance(rule['case'], str):
-        raise ValueError('expected anomaly case must be a string')
-    if not rule['case'].strip():
-        rule['case'] = row.get('case', '')
-    if not isinstance(rule['case'], str):
-        raise ValueError('expected anomaly case must be a string')
-    if not rule['case'].strip():
-        raise ValueError('expected anomaly case must be non-empty')
     before = _timestamp(not_before, 'expected anomaly not_before')
     after = _timestamp(not_after, 'expected anomaly not_after')
     if before is not None:

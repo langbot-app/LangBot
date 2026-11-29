@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 import fnmatch
 import glob
 import json
@@ -35,9 +35,28 @@ def _parse_expected_timestamp(value, field):
         timestamp = datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
     except ValueError as exc:
         raise ValueError(f'{field} must be an ISO-8601 timestamp') from exc
-    if timestamp.tzinfo is None:
-        raise ValueError(f'{field} must include a UTC offset')
+    if timestamp.tzinfo is None or timestamp.utcoffset() != timedelta(0):
+        raise ValueError(f'{field} must be a UTC timestamp')
     return timestamp
+
+
+def _validate_expected_pattern(pattern, field):
+    if not isinstance(pattern, str) or not pattern.strip():
+        raise ValueError(f'{field} has an empty pattern')
+    pattern = pattern.strip()
+    parts = pattern.split('|', 4)
+    if len(parts) != 5:
+        raise ValueError(f'{field} pattern must have service|module|func|exc|msg fields')
+    service, resource, _func, _exc, message = parts
+    if not service or not resource:
+        raise ValueError(f'{field} pattern requires service and module fields')
+    if any(character in '*?[' for character in service + resource):
+        raise ValueError(f'{field} pattern cannot wildcard service or module fields')
+    if not message.strip():
+        raise ValueError(f'{field} pattern requires a message field')
+    if set(message) <= {'*', '?', '[', ']'}:
+        raise ValueError(f'{field} pattern message cannot be only wildcards')
+    return pattern
 
 
 def validate_expected_anomalies(rules):
@@ -50,42 +69,30 @@ def validate_expected_anomalies(rules):
     for index, item in enumerate(rules):
         if not isinstance(item, dict):
             raise ValueError(f'expected anomaly rule {index} must be an object')
-        pattern = item.get('pattern')
+        pattern = _validate_expected_pattern(item.get('pattern'), f'expected anomaly rule {index}')
         reason = item.get('reason')
         max_count = item.get('max_count')
-        if not isinstance(pattern, str) or not pattern.strip():
-            raise ValueError(f'expected anomaly rule {index} has an empty pattern')
-        pattern = pattern.strip()
-        scope = pattern.partition('|')[0]
-        if not scope or scope in {'*', '?'} or pattern in {'*', '?'}:
-            raise ValueError(f'expected anomaly rule {index} pattern must be resource-scoped')
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError(f'expected anomaly rule {index} requires a reason')
         if isinstance(max_count, bool) or not isinstance(max_count, int) or max_count <= 0:
             raise ValueError(f'expected anomaly rule {index} max_count must be a positive integer')
-        case = item.get('case', '')
-        if case is not None and (not isinstance(case, str) or not case.strip()):
+        case = item.get('case')
+        if not isinstance(case, str) or not case.strip():
             raise ValueError(f'expected anomaly rule {index} case must be a non-empty string')
-        before = (
-            _parse_expected_timestamp(item['not_before'], f'expected anomaly rule {index} not_before')
-            if 'not_before' in item
-            else None
-        )
-        after = (
-            _parse_expected_timestamp(item['not_after'], f'expected anomaly rule {index} not_after')
-            if 'not_after' in item
-            else None
-        )
-        if before is not None and after is not None and before > after:
+        if 'not_before' not in item or 'not_after' not in item:
+            raise ValueError(f'expected anomaly rule {index} requires not_before and not_after')
+        before = _parse_expected_timestamp(item['not_before'], f'expected anomaly rule {index} not_before')
+        after = _parse_expected_timestamp(item['not_after'], f'expected anomaly rule {index} not_after')
+        if before > after:
             raise ValueError(f'expected anomaly rule {index} not_before is after not_after')
         prepared.append(
             {
                 'pattern': pattern,
                 'max_count': max_count,
-                'case': case or '',
+                'case': case.strip(),
                 'reason': reason.strip(),
-                **({'not_before': item['not_before']} if before is not None else {}),
-                **({'not_after': item['not_after']} if after is not None else {}),
+                'not_before': item['not_before'],
+                'not_after': item['not_after'],
                 '_not_before': before,
                 '_not_after': after,
                 '_matched_count': 0,
@@ -301,6 +308,10 @@ def gate_summary(report, *, strict=False):
     )
 
 
+def _markdown_cell(value):
+    return str(value).replace('|', r'\|')
+
+
 def markdown(report, *, strict=False):
     anomalies = report['anomalies']
     gate = report.get('gate') or gate_summary(report, strict=strict)
@@ -313,6 +324,8 @@ def markdown(report, *, strict=False):
         'Service | Lines | Unparsed',
         '--- | ---: | ---:',
     ]
+    for service, counts in sorted(report['services'].items()):
+        lines.append(f'{service} | {counts["lines"]} | {counts["unparsed"]}')
     expected = report.get('expected_anomalies', [])
     if expected:
         lines.extend(
@@ -326,11 +339,9 @@ def markdown(report, *, strict=False):
         )
         for rule in expected:
             lines.append(
-                f'{rule.get("case") or "—"} | {rule["matched_count"]}/{rule["max_count"]} | '
-                f'{rule["pattern"]} | {rule["reason"]}'
+                f'{_markdown_cell(rule["case"])} | {rule["matched_count"]}/{rule["max_count"]} | '
+                f'{_markdown_cell(rule["pattern"])} | {_markdown_cell(rule["reason"])}'
             )
-    for service, counts in sorted(report['services'].items()):
-        lines.append(f'{service} | {counts["lines"]} | {counts["unparsed"]}')
     for group in anomalies[:30]:
         lines.extend(
             [
