@@ -962,6 +962,7 @@ class TestAgentRunProxyActions:
                 {'name': 'test/search', 'source': 'mcp', 'source_id': 'bound-mcp'},
                 {'name': 'langbot_mcp_read_resource', 'source': 'mcp', 'source_id': None},
                 {'name': 'exec', 'source': 'builtin', 'source_id': None},
+                {'name': 'read', 'source': 'builtin', 'source_id': None},
             ]
         )
         mock_app.tool_mgr.get_tool_detail = AsyncMock(
