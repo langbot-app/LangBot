@@ -3579,9 +3579,12 @@ async def test_call_action_consumes_waiter_exception_when_cancelled_racing_disco
         call_task = asyncio.create_task(handler.call_action(SampleAction.ECHO, {}))
         await conn.sent_messages(1)
         # Fail pending waiters and cancel the caller in the same event-loop turn.
+        # Python 3.10-3.11 wait_for surfaces the waiter's ConnectionClosedError,
+        # while Python 3.12+ raises CancelledError without retrieving the waiter
+        # exception unless _call_action_request consumes it in finally.
         handler._fail_pending(ConnectionClosedError("Connection closed"))
         call_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
+        with pytest.raises((asyncio.CancelledError, ConnectionClosedError)):
             await call_task
         await conn.close_peer()
         await run_task
