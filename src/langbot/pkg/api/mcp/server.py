@@ -292,6 +292,15 @@ class LangBotMCPServer:
             context = _authorized(Permission.RESOURCE_MANAGE)
             return _dump(await artifact_operation('artifact.delete', context, {'artifact_id': artifact_id}))
 
+        @mcp.tool(description="List the public URLs of an installed plugin's Webhook components.")
+        async def list_plugin_webhooks(author: str, plugin_name: str) -> str:
+            context = _authorized(Permission.RESOURCE_VIEW)
+            return _dump(
+                await ap.application_api.invoke(
+                    'plugin.webhooks', context, {'author': author, 'plugin_name': plugin_name}
+                )
+            )
+
         @mcp.tool(description='Inspect plugin installation permissions and pending member confirmation.')
         async def get_plugin_permissions(author: str, plugin_name: str) -> str:
             context = _authorized(Permission.RESOURCE_VIEW)

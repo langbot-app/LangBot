@@ -831,6 +831,26 @@ class PluginsRouterGroup(group.RouterGroup):
             return self.success(data=result.get('data'))
 
         @self.route(
+            '/<author>/<plugin_name>/webhooks',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(author: str, plugin_name: str, request_context: RequestContext) -> str:
+            """List the public webhook URLs exposed by a plugin's Webhook components."""
+            from .....api.application.contracts import ApplicationAPIException
+
+            try:
+                data = await self.ap.application_api.execute(
+                    'plugin.webhooks', request_context, {'author': author, 'plugin_name': plugin_name}
+                )
+            except ApplicationAPIException as exc:
+                return quart.jsonify(
+                    {'code': exc.error.code, 'msg': exc.error.message, 'data': exc.error.details}
+                ), exc.error.status_code
+            return self.success(data=data)
+
+        @self.route(
             '/github/refs',
             methods=['POST'],
             auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,

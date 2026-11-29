@@ -25,6 +25,11 @@ from i18n import get_text  # noqa: E402
 API_BASE = "https://api.github.com"
 SUBS_KEY = "subscriptions"  # storage key for repo -> [subscribers] map
 
+# `!gh issues` reads the issues endpoint in pages of this size, at most this many
+# pages, because pull requests are listed there as well.
+ISSUES_PAGE_SIZE = 30
+ISSUES_MAX_PAGES = 5
+
 # Give the runtime a moment to settle before the first poll (seconds).
 POLL_START_DELAY = 10
 
@@ -298,13 +303,22 @@ class GitHubKitPlugin(BasePlugin):
         if not repo:
             return self.t("issues.usage")
         state = state if state in ("open", "closed", "all") else "open"
-        status, body, _ = await self._get(
-            f"/repos/{repo}/issues",
-            {"state": state, "per_page": 10, "sort": "updated"},
-        )
-        if status != 200:
-            return self._err_msg(status, body)
-        issues = [i for i in body if "pull_request" not in i]
+        # The issues endpoint lists pull requests too. A busy repository can have
+        # only pull requests among its newest items, so read on until ten real
+        # issues are found.
+        issues: list[dict] = []
+        for page in range(1, ISSUES_MAX_PAGES + 1):
+            status, body, _ = await self._get(
+                f"/repos/{repo}/issues",
+                {"state": state, "per_page": ISSUES_PAGE_SIZE, "page": page, "sort": "updated"},
+            )
+            if status != 200:
+                if page == 1 or not issues:
+                    return self._err_msg(status, body)
+                break
+            issues.extend(i for i in body if "pull_request" not in i)
+            if len(issues) >= 10 or len(body) < ISSUES_PAGE_SIZE:
+                break
         if not issues:
             return self.t("issues.none", repo=repo, state=state)
         lines = [self.t("issues.header", repo=repo, state=state)]
@@ -711,6 +725,14 @@ EVENT_ALIASES = {
 }
 
 
+def _short_ref(ref: str) -> str:
+    """Drop the ``refs/heads/`` or ``refs/tags/`` prefix and keep slashes in the name."""
+    for prefix in ("refs/heads/", "refs/tags/"):
+        if ref.startswith(prefix):
+            return ref[len(prefix):]
+    return ref
+
+
 def _event_kind(ev: dict) -> str:
     return _EVENT_TYPE_MAP.get(ev.get("type", ""), ev.get("type", "").lower())
 
@@ -720,8 +742,13 @@ def _format_event(lang: str, repo: str, ev: dict) -> str:
     actor = (ev.get("actor") or {}).get("login", "?")
     payload = ev.get("payload", {})
     if etype == "PushEvent":
-        ref = (payload.get("ref") or "").split("/")[-1]
+        ref = _short_ref(payload.get("ref") or "")
         commits = payload.get("commits", [])
+        if "size" not in payload and not commits:
+            # The Events API no longer sends the commits or the size of a push
+            # (GitHub changelog 2025-08-08), so there is no count to report.
+            sha = (payload.get("head") or "")[:7]
+            return get_text(lang, "ev.push_nocount", actor=actor, ref=ref, sha=sha)
         n = payload.get("size", len(commits))
         head = ""
         if commits:

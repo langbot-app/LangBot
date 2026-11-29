@@ -15,14 +15,14 @@
   },
   {
     "id": "langbot-team/LangRAG",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LangRAG",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG"
   },
   {
     "id": "langbot-team/LongTermMemory",
-    "version": "0.2.12",
+    "version": "0.2.13",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LongTermMemory",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LongTermMemory"
@@ -183,7 +183,7 @@
   },
   {
     "id": "RockChinQ/GitHubKit",
-    "version": "0.2.3",
+    "version": "0.2.4",
     "category": "misc",
     "path": "misc/GitHubKit",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GitHubKit"

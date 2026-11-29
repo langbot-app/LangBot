@@ -73,10 +73,14 @@ def lane(suite, bot, expected, model):
     }
 
 
-def check_reply(parts, expected):
+def check_reply(parts, expected, sender_id='qa-isolation-member'):
     # /sync retains cumulative stream snapshots and drops their final/sequence metadata.
-    texts = [part.get('text') for part in parts if part.get('type') == 'Plain']
-    require(len(texts) == len(parts) and bool(texts), 'Reply must contain only text snapshots')
+    remaining = list(parts)
+    if remaining and remaining[0].get('type') == 'At':
+        require(remaining[0].get('target') == sender_id, 'Reply contains an unexpected mention')
+        remaining = remaining[1:]
+    texts = [part.get('text') for part in remaining if part.get('type') == 'Plain']
+    require(len(texts) == len(remaining) and bool(texts), 'Reply must contain only text snapshots')
     require(all(isinstance(text, str) and expected.startswith(text) for text in texts), 'Reply contains foreign output')
     require(
         texts[-1] == expected and all(b.startswith(a) for a, b in zip(texts, texts[1:])),
@@ -114,7 +118,9 @@ def turn(suite, item, number, barrier, receipt):
             receipt,
             'exact_reply',
             lambda: check_reply(
-                receipt['response']['data']['message'], item['case']['expect'] + ' GROUP_ACK=' + receipt['token']
+                receipt['response']['data']['message'],
+                item['case']['expect'] + ' GROUP_ACK=' + receipt['token'],
+                sender_id='qa-isolation-member',
             ),
         )
     except Exception as exc:

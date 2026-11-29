@@ -1,6 +1,6 @@
 ---
 name: langbot-plugin-dev
-description: Develop, debug, test, and publish LangBot plugins. Use when creating or fixing a LangBot plugin or official plugin under plugins/, choosing component types (EventListener, Command, Tool, Runner, KnowledgeEngine, KnowledgeRetriever, Parser, Page), calling the Workspace API, platform API or execution APIs from a plugin, persisting plugin data (storage APIs, never the filesystem), declaring plugin permissions, debugging with lbp run, or publishing to LangBot Space. Triggers on "langbot plugin", "lbp", "plugin permissions", "workspace api", "call_platform_api", "plugin debug".
+description: Develop, debug, test, and publish LangBot plugins. Use when creating or fixing a LangBot plugin or official plugin under plugins/, choosing component types (EventListener, Command, Tool, Runner, KnowledgeEngine, KnowledgeRetriever, Parser, Page, Webhook), receiving external webhooks or pushes in a plugin, calling the Workspace API, platform API or execution APIs from a plugin, persisting plugin data (storage APIs, never the filesystem), declaring plugin permissions, debugging with lbp run, or publishing to LangBot Space. Triggers on "langbot plugin", "lbp", "plugin permissions", "workspace api", "call_platform_api", "plugin debug".
 ---
 
 # LangBot Plugin Development
@@ -26,6 +26,7 @@ Declare components in `manifest.yaml` `spec.components`; each component has a `.
 - `Runner`: an Agent runner/event processor (see LocalAgent and other `plugins/Runner/*`).
 - `KnowledgeEngine`, `KnowledgeRetriever`, `Parser`: RAG backends, retrieval and document parsing.
 - `Page`: plugin-provided WebUI pages.
+- `Webhook`: a public HTTP URL for pushes from external systems, for example to message users proactively. The URL needs no login, so `handle()` must verify the caller (token or HMAC over `request.body`). Do not open ports from a plugin or use `page-api` for this. See `components/webhook.mdx`; `references/testing.md` covers calling it locally.
 
 ## API Surfaces
 

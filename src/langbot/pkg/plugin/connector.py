@@ -44,7 +44,7 @@ from .github import (
     validate_github_plugin_install_info,
     validate_github_release_asset_url,
 )
-from ..utils import constants, httpclient, platform
+from ..utils import bounded_executor, constants, httpclient, platform
 from ..utils.managed_runtime import ManagedRuntimeConnector
 from langbot_plugin.runtime.io.controllers.stdio import (
     client as stdio_client_controller,
@@ -78,7 +78,8 @@ from ..entity.persistence import bstorage as persistence_bstorage
 from ..entity.persistence import plugin as persistence_plugin
 from ..api.http.context import ExecutionContext
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
-from ..workspace.errors import WorkspaceNotFoundError
+from .webhook_ingress import WEBHOOK_NAME_PATTERN
+from ..workspace.errors import WorkspaceError, WorkspaceNotFoundError
 
 
 _PLUGIN_ARTIFACT_OWNER_TYPE = 'plugin_artifact'
@@ -2940,6 +2941,120 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         binding = await self._target_binding(plugin_author, plugin_name)
         with runtime_handler.installation_scope(binding):
             return await runtime_handler.handle_page_api(plugin_author, plugin_name, page_id, endpoint, method, body)
+
+    def resolve_public_webhook(self, installation_uuid: str) -> tuple[str, bool] | None:
+        """Normalize a public installation key without touching the database.
+
+        Returns the key and whether this process already knows it. Only the
+        one-Workspace OSS profile may go on to look up an unknown key.
+        """
+        try:
+            normalized = str(uuid.UUID(installation_uuid))
+        except (ValueError, AttributeError, TypeError):
+            return None
+        known = normalized in self._known_desired_states
+        if not known and self.runtime_profile != 'oss_dev':
+            return None
+        return normalized, known
+
+    async def handle_public_webhook(
+        self,
+        installation_uuid: str,
+        webhook_name: str,
+        request: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Route one public plugin webhook request to its installation.
+
+        Like Bot webhooks, the opaque installation UUID in the URL is the only
+        routing key: the Workspace comes from Core's own desired-state
+        projection, never from request headers. Returns ``None`` when the URL
+        does not resolve to an installation in this Core process.
+        """
+        resolved = self.resolve_public_webhook(installation_uuid)
+        if resolved is None:
+            return None
+        normalized, _ = resolved
+        if not self.is_enable_plugin or not self._runtime_available():
+            return {'error': 'plugin_runtime_unavailable'}
+
+        desired = self._known_desired_states.get(normalized)
+        if desired is not None:
+            execution_context = self._execution_from_binding(desired.binding)
+        else:
+            execution_context = self._execution_from_binding(
+                await self.ap.workspace_service.get_local_execution_binding()
+            )
+
+        with bounded_executor.blocking_work_scope(execution_context.workspace_uuid):
+            async with self._public_tenant_scope(execution_context.workspace_uuid):
+                return await self._dispatch_public_webhook(execution_context, normalized, webhook_name, request)
+
+    def _public_tenant_scope(self, workspace_uuid: str) -> contextlib.AbstractAsyncContextManager:
+        persistence_mgr = getattr(self.ap, 'persistence_mgr', None)
+        if getattr(getattr(persistence_mgr, 'mode', None), 'value', None) != 'cloud_runtime':
+            return contextlib.nullcontext()
+        return persistence_mgr.tenant_scope(workspace_uuid)
+
+    async def _dispatch_public_webhook(
+        self,
+        execution_context: ExecutionContext,
+        installation_uuid: str,
+        webhook_name: str,
+        request: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        try:
+            execution_context, settings = await self._prepare_workspace_context(execution_context)
+        except WorkspaceError:
+            return None
+        except PluginRuntimeNotConnectedError:
+            return {'error': 'plugin_runtime_unavailable'}
+        if settings is None:
+            settings = await self._load_workspace_settings(execution_context)
+        setting = next((item for item in settings if item.installation_uuid == installation_uuid), None)
+        if setting is None:
+            return None
+        if not setting.enabled:
+            return {'error': 'plugin_disabled'}
+
+        binding = await self._target_binding(setting.plugin_author, setting.plugin_name)
+        runtime_handler = self._runtime_handler()
+        with runtime_handler.installation_scope(binding):
+            return await runtime_handler.handle_webhook_request(
+                setting.plugin_author,
+                setting.plugin_name,
+                webhook_name,
+                request,
+            )
+
+    async def list_plugin_webhooks(self, plugin_author: str, plugin_name: str) -> list[dict[str, Any]]:
+        """Describe the public webhook URLs of one installed plugin."""
+        _, setting = await self._setting_for_plugin(plugin_author, plugin_name)
+        info = await self.get_plugin_info(plugin_author, plugin_name)
+        components = (info or {}).get('components') or []
+        api_config = self.ap.instance_config.data.get('api', {})
+        webhook_prefix = str(api_config.get('webhook_prefix', 'http://127.0.0.1:5300') or '').rstrip('/')
+        extra_webhook_prefix = str(api_config.get('extra_webhook_prefix', '') or '').rstrip('/')
+        webhooks: list[dict[str, Any]] = []
+        for component in components:
+            manifest = ((component or {}).get('manifest') or {}).get('manifest') or {}
+            if manifest.get('kind') != 'Webhook':
+                continue
+            metadata = manifest.get('metadata') or {}
+            name = str(metadata.get('name') or '')
+            if WEBHOOK_NAME_PATTERN.fullmatch(name) is None:
+                continue
+            path = f'/plugins/webhooks/{setting.installation_uuid}/{name}'
+            webhooks.append(
+                {
+                    'name': name,
+                    'label': metadata.get('label') or {},
+                    'description': metadata.get('description') or {},
+                    'webhook_url': path,
+                    'webhook_full_url': f'{webhook_prefix}{path}',
+                    'extra_webhook_full_url': f'{extra_webhook_prefix}{path}' if extra_webhook_prefix else '',
+                }
+            )
+        return webhooks
 
     async def get_debug_info(self, execution_context: ExecutionContext) -> dict[str, Any]:
         """Get debug information including debug key and WS URL"""
