@@ -373,6 +373,7 @@ class WorkflowService:
         execution_uuid = str(uuid.uuid4())
         runtime = runtime or WorkflowRuntime(execution_context)
         runtime.session_id = session_id
+        runtime.activity_config = graph.get('activity', {})
         message = {
             key: getattr(message_context, key)
             for key in ('sender_id', 'sender_name', 'group_id', 'platform', 'is_group')

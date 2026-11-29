@@ -4935,6 +4935,15 @@ const viVN = {
     dismiss: 'Đóng',
   },
   workflows: {
+    activity: {
+      title: 'Thông báo hoạt động',
+      description:
+        'Gửi thông báo trước khi tìm kiếm tri thức và gọi công cụ nền tảng. Sử dụng ngôn ngữ không gian làm việc và cài đặt trả lời của bot.',
+      'activity-enabled': 'Bật thông báo hoạt động',
+      'activity-knowledge': 'Tìm kiếm tri thức',
+      'activity-tool': 'Gọi công cụ nền tảng',
+      'activity-show-source': 'Hiển thị nguồn',
+    },
     badge: 'Workflow',
     title: 'Workflow',
     description:

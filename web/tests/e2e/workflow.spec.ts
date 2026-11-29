@@ -548,3 +548,53 @@ test.describe('on a phone', () => {
     expect(await overflow()).toBeLessThanOrEqual(0);
   });
 });
+
+test('workflow activity settings survive save, reload and undo', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await page.goto('/home/workflows?id=workflow-1');
+  await page
+    .getByRole('button', { name: 'Activity notices', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByRole('switch', { name: 'Enable activity notices' }),
+  ).not.toBeChecked();
+  await dialog.getByRole('switch', { name: 'Enable activity notices' }).click();
+  await dialog.getByRole('switch', { name: 'Show source' }).click();
+  await dialog.getByRole('switch', { name: 'Platform tool calls' }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(() => (calls.saved?.graph as Graph & { activity?: object })?.activity)
+    .toEqual({
+      'activity-enabled': true,
+      'activity-knowledge': true,
+      'activity-tool': false,
+      'activity-show-source': true,
+    });
+  await page.reload();
+  await page
+    .getByRole('button', { name: 'Activity notices', exact: true })
+    .click();
+  await expect(
+    dialog.getByRole('switch', { name: 'Show source' }),
+  ).toBeChecked();
+  await expect(
+    dialog.getByRole('switch', { name: 'Platform tool calls' }),
+  ).not.toBeChecked();
+  await dialog.getByRole('switch', { name: 'Knowledge searches' }).click();
+  await expect(
+    dialog.getByRole('switch', { name: 'Enable activity notices' }),
+  ).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Activity notices', exact: true })
+    .click();
+  await expect(
+    dialog.getByRole('switch', { name: 'Enable activity notices' }),
+  ).toBeChecked();
+});

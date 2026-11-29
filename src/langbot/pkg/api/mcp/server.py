@@ -780,7 +780,11 @@ class LangBotMCPServer:
             workflow_uuid = await ap.workflow_service.create_workflow(context, workflow_data)
             return _dump(await ap.workflow_service.workflow_response(context, workflow_uuid))
 
-        @mcp.tool(description='Update workspace workflow fields; a supplied graph replaces the entire tree.')
+        @mcp.tool(
+            description='Update workspace workflow fields; a supplied graph replaces the entire tree. '
+            'Preserve existing graph fields. graph.activity accepts activity-enabled, activity-knowledge, '
+            'activity-tool and activity-show-source booleans; notices are off by default.'
+        )
         async def update_workflow(workflow_uuid: str, workflow_data: dict) -> str:
             context = _authorized(Permission.RESOURCE_MANAGE)
             await ap.workflow_service.update_workflow(context, workflow_uuid, workflow_data)
@@ -832,7 +836,16 @@ class LangBotMCPServer:
             )
 
         @mcp.tool(
-            description='Update a Chat (pipeline) by UUID. `pipeline_data` matches the PUT body. Fetch the pipeline first: config merges top-level sections, preserving omitted sections and replacing each supplied section in full. Supplied sections must be objects. Invalid config is rejected before writing.'
+            description=(
+                'Update a Chat (pipeline) by UUID. `pipeline_data` matches the PUT body. '
+                'Fetch the pipeline first: config merges top-level sections, preserving omitted sections '
+                'and replacing each supplied section in full. Supplied sections must be objects. '
+                'Invalid config is rejected before writing. '
+                'output.misc supports activity-enabled and activity-show-source (both default false), '
+                'activity-knowledge and activity-tool (both default true; notification filters only), '
+                'knowledge-retrieval-hint ({name}) and tool-call-hint ({tools}). '
+                'Activity notices are sequential and replace legacy track-function-calls output while enabled.'
+            )
         )
         async def update_pipeline(pipeline_uuid: str, pipeline_data: dict) -> str:
             context = _authorized(Permission.RESOURCE_MANAGE)

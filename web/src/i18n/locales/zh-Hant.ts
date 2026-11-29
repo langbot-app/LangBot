@@ -4681,6 +4681,15 @@ const zhHant = {
     dismiss: '關閉橫幅',
   },
   workflows: {
+    activity: {
+      title: '行為視覺化',
+      description:
+        '在知識庫檢索、平台工具呼叫前傳送進度提示。提示沿用工作空間語言和機器人的回覆設定。',
+      'activity-enabled': '啟用行為視覺化',
+      'activity-knowledge': '知識庫檢索提示',
+      'activity-tool': '平台工具呼叫提示',
+      'activity-show-source': '顯示呼叫來源',
+    },
     badge: '工作流',
     title: '工作流',
     description: '收到訊息後按固定步驟處理：判斷、呼叫模型或介面，然後回覆。',

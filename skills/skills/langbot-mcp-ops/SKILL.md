@@ -246,6 +246,24 @@ state as well; it is not the same operation as disconnecting an account.
 - The global key is plaintext in config.yaml — only enable it on trusted/internal
   deployments and serve over HTTPS.
 
+## Chat activity notices
+
+Chat (pipeline) `output.misc` accepts `activity-enabled` and `activity-show-source`
+(both default false), plus `activity-knowledge` and `activity-tool` (both default true).
+Category switches only control notices, not execution. Enabled pipelines
+send sequential notices before every Host retrieval/tool execution, including
+repeated calls. `knowledge-retrieval-hint` supports `{name}`; `tool-call-hint`
+retains `{tools}`. Blank text inherits Workspace language. While enabled, activity
+notices replace legacy `track-function-calls` output to avoid duplicates. The UI
+exposes the master switch and three conditional sub-switches; existing custom text remains supported.
+Every tool call is shown, including AgenticRAG's `query_knowledge`. Its actual
+Host retrieval emits a separate knowledge notice; listing emits only the tool notice.
+Default notices start with 🛠️ for tools and 🔍 for knowledge retrieval. Source
+display includes plugin, MCP, native, skill and platform origins. An explicit false
+activity-enabled disables notices; old configurations without that key retain
+legacy track-function-calls behavior. External Agent operations
+that do not use Host APIs are not observable. These are Pipeline settings, not Bot fields.
+
 ## Default message routes
 
 `create_bot` without non-empty `event_bindings` adds two explicit message routes:
@@ -512,3 +530,7 @@ Workspace API documentation for the 256 KiB RPC envelope and compatibility rules
 Use `list_message_upgrade_checks` to inspect pending message-policy upgrades and
 `list_bot_event_route_statuses` for per-route 24-hour counts. Upgrade actions
 and acknowledgments are administrator decisions: under `/api/v1/platform/bots/_/upgrade-checks`, GET lists items and reports; POST `action` with `{id,action}`, `confirm` with `{id}`, or `confirm-all` without a body. MCP exposes only the read operation. In execution monitoring, filter `handling` by `ai`, `command`, `plugin` or `policy`; inspect `policy_layer`, `policy_item`, `command_kind`, `command_name`, `command_denied` and `hook`. Reply formatting actions appear in input event `metadata.policy_events`.
+
+### Workflow activity notices
+
+Use `get_workflow` before `update_workflow`: graph updates replace the complete graph. Preserve nodes, edges and all other settings, and set `graph.activity` with booleans `activity-enabled`, `activity-knowledge`, `activity-tool`, and `activity-show-source`. The default is off. Knowledge and platform operations emit notices; handoffs use the destination processor's settings. `test_workflow` collects notices in replies without sending to a real bot.

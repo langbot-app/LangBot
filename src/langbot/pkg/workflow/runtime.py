@@ -45,6 +45,10 @@ class WorkflowRuntime:
     platform_session: dict | None = None
     """Host-frozen event context for platform and event actions, shaped like an Agent run session."""
 
+    activity_config: dict = dataclasses.field(default_factory=dict)
+    notice_sender: typing.Callable[[platform_message.MessageChain], typing.Awaitable[None]] | None = None
+    """Progress delivery is separate from final workflow replies."""
+
     async def reply(self, chain: platform_message.MessageChain, quote_origin: bool = False) -> str | None:
         if self.reply_sender is not None:
             reason = await self.reply_sender(chain, quote_origin)

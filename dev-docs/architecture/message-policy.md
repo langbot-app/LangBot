@@ -10,7 +10,7 @@ The settings around the AI (trigger, safety, general output) and plugin enableme
 - Each `event_bindings[]` item may carry `policy`, a partial override merged over the bot policy (`resolve_policy`). Only `message.received` uses it.
 - Saving a bot: an omitted route `policy` (or `policy.plugins`) keeps the stored value; explicit `null` removes it (`retain_plugin_selection`). Old WebUI/clients therefore cannot wipe migrated overrides.
 - Added switches with no old equivalent: `trigger.group-respond-rules.enabled`, `safety.rate-limit.enabled`. `neutral_policy()` (admit everything, change nothing) depends on them.
-- Chat configs keep the AI-specific output (`remove-think`, `track-function-calls`, tool-call / runner hints, the Cloud `daily-message-quota-exceeded` hint) and lose the moved keys. Old clients posting `trigger` / `safety` / moved `output` keys to the pipeline API are accepted; the keys are dropped (`split_legacy_config`). One conversion function serves the migration, legacy import and the pipeline API.
+- Chat configs keep the AI-specific output (`remove-think`, activity visualization switches and hints, legacy `track-function-calls`, tool-call / runner hints, the Cloud `daily-message-quota-exceeded` hint) and lose the moved keys. Old clients posting `trigger` / `safety` / moved `output` keys to the pipeline API are accepted; the keys are dropped (`split_legacy_config`). One conversion function serves the migration, legacy import and the pipeline API.
 
 ## Runtime
 
@@ -82,3 +82,9 @@ New bots use the defaults a new pipeline had before (`default_policy()`), with a
 - Native streaming on Discord and Lark cannot render the @sender / quote of the first frame (`adapters/00-index.md`).
 - The debug chat cannot preview long text, @sender and other outbound effects.
 - The Cloud daily message quota is still enforced in the Chat stage chain only (unchanged from master).
+
+### Workflow activity notices
+
+Workflow graphs opt into progress messages through `graph.activity`, using the same `activity-enabled`, `activity-knowledge`, `activity-tool`, and `activity-show-source` flags as Chat output settings. Only knowledge retrieval and platform operations emit notices. The service binds the saved/draft settings to each `WorkflowRuntime`; child handoffs load their own settings. `notice_sender` carries progress separately from final replies, using `build_notice` and `send_notice(progress=True)` for message events and the known target for other triggers. Delivery revalidates the Workspace binding, has a three-second timeout, and does not swallow cancellation. Manual tests collect notices without platform side effects.
+
+The existing HTTP workflow create/update/test and MCP tools carry the graph unchanged. Workspace `workflow.test` uses the same service. No new operation, permission, SDK proxy or CLI command is introduced; plugin/assistant/CLI clients retain their existing workflow exposure and can pass the graph settings through their adopted transports.

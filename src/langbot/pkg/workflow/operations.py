@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
 
 from ..entity.persistence.monitoring import MonitoringMessage
+from .activity import notify_activity
 
 
 def draw(config, now):
@@ -57,6 +58,13 @@ async def knowledge(config, ap, runtime):
     limit = int(config.get('top_k', 5))
     if limit < 1:
         raise ValueError('top_k must be positive')
+    await notify_activity(
+        ap,
+        runtime,
+        'knowledge',
+        getattr(kb, 'name', None) or config['kb_uuid'],
+        source='knowledge',
+    )
     entries = await kb.retrieve(context, config['query'], {'top_k': limit})
     chunks = [
         {'id': entry.id, 'text': '\n'.join(part.text for part in entry.content if part.type == 'text' and part.text)}
@@ -268,13 +276,14 @@ async def platform(config, ap, runtime):
             session = {**session, 'authorization': {**session['authorization'], 'bot_id': config['bot_uuid']}}
         if definition.scope == 'event' and not context.get('event_type'):
             raise ValueError('This action needs the event that started the workflow')
-        result = await execute_platform_tool(
-            ap, runtime.execution_context, session, action, _tool_params(definition, raw)
-        )
+        params = _tool_params(definition, raw)
+        await notify_activity(ap, runtime, 'tool', action, source='platform')
+        result = await execute_platform_tool(ap, runtime.execution_context, session, action, params)
         return {'result': _plain(result)}
     if action not in PLATFORM_APIS:
         raise ValueError(f'{action} cannot be called from a workflow')
     if mock:
+        await notify_activity(ap, runtime, 'tool', action, source='platform')
         return {'result': {'ok': True, 'mock': True, 'api': action, 'parameters': _plain(raw), 'result': None}}
     bot_uuid = config.get('bot_uuid') or session['authorization'].get('bot_id')
     if not bot_uuid:
@@ -285,5 +294,6 @@ async def platform(config, ap, runtime):
     if action not in bot.adapter.get_supported_apis():
         raise ValueError(f'{action} is not supported by this platform')
     params = await _platform_params(ap, action, raw)
+    await notify_activity(ap, runtime, 'tool', action, source='platform')
     result = await getattr(bot.adapter, action)(**params)
     return {'result': _plain(result)}

@@ -2326,6 +2326,16 @@ class RuntimeBot:
             await self.adapter.send_message(target['type'], target['id'], chain)
 
         runtime = WorkflowRuntime(self.execution_context, reply_sender, self.adapter.send_message)
+        if target:
+
+            async def notice_sender(chain):
+                from ..pipeline.binding_guard import ensure_execution_binding_active, invalidate_execution_binding_lease
+
+                await ensure_execution_binding_active(self.ap, self.execution_context, force=True)
+                invalidate_execution_binding_lease()
+                await reply_sender(chain, False)
+
+            runtime.notice_sender = notice_sender
         runtime.platform_session = platform_session(
             bot_uuid=self.bot_entity.uuid,
             context={
@@ -2437,7 +2447,27 @@ class RuntimeBot:
                     message_source=query.message_event, message=chain, quote_origin=quote or policy.quote_origin
                 )
 
+            async def notice_sender(chain):
+                from ..pipeline.binding_guard import ensure_execution_binding_active, invalidate_execution_binding_lease
+
+                async def before_send():
+                    await ensure_execution_binding_active(self.ap, self.execution_context, force=True)
+                    invalidate_execution_binding_lease()
+
+                if is_message and query is not None:
+                    policy = query._message_policy
+                    notice = policy.build_notice(query.message_event, chain)
+                    await policy.send_notice(query, notice, before_send=before_send, progress=True)
+                else:
+                    await before_send()
+                    if is_message:
+                        sender = getattr(adapter, 'reply_progress', None) or adapter.reply_message
+                        await sender(event.to_legacy_event(), chain, quote_origin=False)
+                    elif reply_type and reply_id:
+                        await adapter.send_message(reply_type, reply_id, chain)
+
             runtime = WorkflowRuntime(self.execution_context, reply_sender, adapter.send_message)
+            runtime.notice_sender = notice_sender
             runtime.depth = getattr(event, '_workflow_depth', 0)
             runtime.platform_session = platform_session(
                 bot_uuid=self.bot_entity.uuid,

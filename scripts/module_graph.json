@@ -331,6 +331,7 @@
       "depends_on": [
         "agent",
         "entity",
+        "i18n",
         "persistence",
         "storage",
         "utils"

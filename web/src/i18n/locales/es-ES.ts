@@ -5039,6 +5039,15 @@ const esES = {
     dismiss: 'Cerrar',
   },
   workflows: {
+    activity: {
+      title: 'Avisos de actividad',
+      description:
+        'Envía avisos antes de buscar conocimiento o llamar herramientas de plataforma. Usa el idioma del espacio y los ajustes de respuesta del bot.',
+      'activity-enabled': 'Activar avisos',
+      'activity-knowledge': 'Búsquedas de conocimiento',
+      'activity-tool': 'Herramientas de plataforma',
+      'activity-show-source': 'Mostrar origen',
+    },
     badge: 'Flujo',
     title: 'Flujo de trabajo',
     description:
