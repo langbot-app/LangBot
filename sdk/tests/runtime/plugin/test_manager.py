@@ -1423,9 +1423,31 @@ async def test_plugin_supervisor_restarts_after_crash(monkeypatch, tmp_path):
     manager.start_plugin_supervisor(str(plugin_path))
     await asyncio.wait_for(second_generation_started.wait(), timeout=1)
     assert calls == 2
-
     await manager.stop_plugin_supervisor(str(plugin_path))
     assert str(plugin_path) not in manager._desired_plugin_paths
+
+
+@pytest.mark.asyncio
+async def test_plugin_supervisor_stops_without_restart_when_runtime_closes(
+    monkeypatch,
+    tmp_path,
+    caplog,
+):
+    monkeypatch.chdir(tmp_path)
+    plugin_path = tmp_path / "data/plugins/tester__demo"
+    plugin_path.mkdir(parents=True)
+    manager = _manager()
+    manager._desired_plugin_paths.add(str(plugin_path))
+
+    async def failing_launch(_path):
+        manager.context.closing = True
+        raise RuntimeError("worker exited")
+
+    monkeypatch.setattr(manager, "launch_plugin", failing_launch)
+    with caplog.at_level("INFO"):
+        await manager._supervise_plugin(str(plugin_path))
+
+    assert "Plugin process exited unexpectedly" not in caplog.text
 
 
 def test_restart_backoff_extends_cap_after_persistent_failures():
