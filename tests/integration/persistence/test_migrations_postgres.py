@@ -96,6 +96,7 @@ from langbot.pkg.provider.tools.loaders.mcp import MCPLoader
 from langbot.pkg.rag.knowledge.kbmgr import RAGManager
 
 from .resource_migration_support import TENANT_TABLES, create_legacy_resource_schema
+from .test_migrations_populated_roundtrip import run_populated_roundtrip
 
 
 class _NoopDirectoryProjectionProvider:
@@ -2405,3 +2406,24 @@ class TestPostgreSQLTenantRuntime:
                 async with postgres_engine.connect() as conn:
                     await conn.execute(text(f'DROP OWNED BY {quote(role_name)}'))
                     await conn.execute(text(f'DROP ROLE IF EXISTS {quote(role_name)}'))
+
+
+@pytest.mark.asyncio
+@pytest.mark.contract('migration_populated_round_trip')
+async def test_populated_historical_data_upgrade_downgrade_upgrade_postgresql(postgres_url):
+    """Run the populated round trip in the PostgreSQL-only migration job."""
+    schema = f'lb_populated_{uuid.uuid4().hex}'
+    admin = create_async_engine(postgres_url)
+    engine = create_async_engine(
+        postgres_url,
+        connect_args={'server_settings': {'search_path': f'{schema},public'}},
+    )
+    try:
+        async with admin.begin() as conn:
+            await conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+        await run_populated_roundtrip(engine)
+    finally:
+        await engine.dispose()
+        async with admin.begin() as conn:
+            await conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        await admin.dispose()
