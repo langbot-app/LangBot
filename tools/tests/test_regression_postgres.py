@@ -223,6 +223,21 @@ class PostgreSQLConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'must use postgresql'):
                 connect_readonly(Path('missing.db'))
 
+    def test_profile_validation_accepts_sqlite_or_postgresql_database_backend_only(self):
+        from tools.entrypoints.regression_ci import suite_profile
+        from tools.entrypoints.regression_suite import validate
+
+        for backend in ('sqlite', 'postgresql'):
+            with self.subTest(backend=backend):
+                profile, _ = suite_profile('state', 'backend-test')
+                profile['database_backend'] = backend
+                validate(profile)
+
+        profile, _ = suite_profile('state', 'backend-test')
+        profile['database_backend'] = 'mysql'
+        with self.assertRaisesRegex(ValueError, 'database_backend must be sqlite or postgresql'):
+            validate(profile)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -102,6 +102,7 @@ def validate(profile, *, load_overrides=None):
         'verification',
         'resource_limits',
         'coverage_suite',
+        'database_backend',
         'execution',
         'performance_mode',
         'scenario_groups',
@@ -123,6 +124,8 @@ def validate(profile, *, load_overrides=None):
             phase.update(load_overrides)
     if 'coverage_suite' in profile and not re.fullmatch(r'[a-z][a-z0-9_-]*', str(profile['coverage_suite'])):
         raise ValueError('coverage_suite must be a stable suite identifier')
+    if 'database_backend' in profile and profile['database_backend'] not in {'sqlite', 'postgresql'}:
+        raise ValueError('database_backend must be sqlite or postgresql')
     if profile.get('performance_mode', 'gate') not in {'gate', 'observe'}:
         raise ValueError('performance_mode must be gate or observe')
     if 'scenario_groups' in profile:

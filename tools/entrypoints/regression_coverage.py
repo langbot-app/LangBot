@@ -14,6 +14,18 @@ from urllib.parse import urlsplit
 CATALOG = Path(__file__).resolve().parents[1] / 'contracts' / 'regression_contracts.json'
 STATES = ('passed', 'failed', 'incomplete', 'skipped', 'not_run', 'missing_test')
 PRIORITIES = ('P0', 'P1', 'P2')
+DATABASE_BACKENDS = ('sqlite', 'postgresql')
+
+
+def _profile_database_backend(profile):
+    backend = profile.get('database_backend')
+    if backend is not None:
+        if backend not in DATABASE_BACKENDS:
+            raise ValueError(f'Unsupported database_backend: {backend!r}')
+        return backend
+    if profile.get('vars', {}).get('core_db_url'):
+        return 'postgresql'
+    return 'sqlite'
 
 
 def load_catalog(path=CATALOG):
@@ -27,8 +39,11 @@ def load_catalog(path=CATALOG):
         seen.add(item['id'])
         if not item['description'] or not item['area'] or item['priority'] not in PRIORITIES:
             raise ValueError('Coverage contracts require a description, area and priority')
+        if 'require_all_bindings' in item and not isinstance(item['require_all_bindings'], bool):
+            raise ValueError('Coverage contract require_all_bindings must be a boolean')
         for binding in item['bindings']:
             checks = binding.get('checks')
+            backend = binding.get('database_backend')
             if (
                 not binding.get('profile')
                 or not binding.get('case')
@@ -36,6 +51,7 @@ def load_catalog(path=CATALOG):
                 or not checks
                 or any(not isinstance(check, str) or not check.strip() for check in checks)
                 or len(set(checks)) != len(checks)
+                or (backend is not None and backend not in DATABASE_BACKENDS)
             ):
                 raise ValueError('Coverage bindings require a profile, case and unique non-empty assertions')
     return catalog
@@ -88,6 +104,7 @@ def collect(directory, catalog_path=CATALOG):
     directory = Path(directory)
     profile = json.loads((directory / 'profile.json').read_text())
     suite = profile.get('coverage_suite', 'unclassified')
+    backend = _profile_database_backend(profile)
     sources = (
         [directory / 'cases.json']
         if 'smoke' in profile
@@ -116,7 +133,7 @@ def collect(directory, catalog_path=CATALOG):
                 raise ValueError('Malformed executed-case evidence')
             if not data:
                 errors.append(f'{path}: empty executed-case evidence')
-            rows.extend({**row, 'profile': suite, 'source': str(path)} for row in data)
+            rows.extend({**row, 'profile': suite, 'database_backend': backend, 'source': str(path)} for row in data)
         except (ValueError, OSError) as exc:
             errors.append(f'{path}: {exc}')
     missing = {case['name'] for case in profile.get('cases', [])} - {row['case'] for row in rows}
@@ -124,7 +141,7 @@ def collect(directory, catalog_path=CATALOG):
         errors.append(f'{directory}: no evidence for planned cases: {sorted(missing)}')
     if suite == 'api':
         unobserved, invalid = verify_api_evidence(profile, rows, load_catalog(catalog_path))
-        rows.extend(unobserved)
+        rows.extend({**row, 'database_backend': backend} for row in unobserved)
         errors.extend(invalid)
     return rows, errors
 
@@ -312,10 +329,17 @@ def report(catalog, rows, errors=()):
     items, bound = [], set()
     for contract in catalog['contracts']:
         observations = []
+        unmatched_bindings = 0
         for binding in contract['bindings']:
             bound.add((binding['profile'], binding['case']))
+            binding_observations = []
             for row in rows:
                 if (row['profile'], row['case']) != (binding['profile'], binding['case']):
+                    continue
+                if (
+                    'database_backend' in binding
+                    and row.get('database_backend', 'sqlite') != binding['database_backend']
+                ):
                     continue
                 if 'group_index' in binding and row.get('group_index') != binding['group_index']:
                     continue
@@ -333,8 +357,12 @@ def report(catalog, rows, errors=()):
                     if all(value == 'passed' for value in checks)
                     else 'incomplete'
                 )
-                observations.append({'status': status, 'case': row['case'], 'profile': row['profile']})
+                binding_observations.append({'status': status, 'case': row['case'], 'profile': row['profile']})
+            if not binding_observations:
+                unmatched_bindings += 1
+            observations.extend(binding_observations)
         statuses = {row['status'] for row in observations}
+        require_all = bool(contract.get('require_all_bindings'))
         status = (
             'missing_test'
             if not contract['bindings']
@@ -343,7 +371,9 @@ def report(catalog, rows, errors=()):
             else 'failed'
             if 'failed' in statuses
             else 'skipped'
-            if statuses == {'skipped'}
+            if statuses == {'skipped'} and (not require_all or unmatched_bindings == 0)
+            else 'incomplete'
+            if require_all and unmatched_bindings > 0
             else 'passed'
             if statuses == {'passed'}
             else 'incomplete'
