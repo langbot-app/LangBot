@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import logging
 import os
 import stat
 import threading
@@ -23,7 +24,9 @@ from langbot_plugin.entities.io.context import (
     PluginWorkerPolicy,
     RuntimeIdentity,
 )
+from langbot_plugin.entities.io.errors import ConnectionClosedError
 from langbot_plugin.runtime.context import RuntimeContext
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 from langbot_plugin.runtime.plugin.artifact import PluginArtifactStore
 from langbot_plugin.runtime.plugin.dependency_environment import (
     DependencyEnvironmentPreparationError,
@@ -3304,6 +3307,47 @@ async def test_stop_installation_worker_reaps_handler_process_and_task(
     assert runtime.plugin_handler is None
     assert runtime.plugin_container is None
     assert runtime.launch_task is None
+
+
+async def test_shutdown_fences_installation_stdio_and_skips_restart(
+    tmp_path,
+    caplog,
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+    binding = _binding(
+        "installation-a",
+        digest,
+        workspace_uuid="workspace-a",
+    )
+    await manager.apply_plugin_installation(
+        binding,
+        artifact_package=package,
+        enabled=False,
+    )
+    runtime = manager.installation_runtimes[binding]
+    runtime.enabled = True
+    reader = asyncio.StreamReader()
+    connection = StdioConnection(reader, None)
+    runtime.plugin_handler = None
+    manager._active_worker_controllers.add(mock.Mock(connection=connection))
+    acquire = mock.AsyncMock()
+    manager.restart_coordinator.acquire = acquire
+
+    context.closing = True
+    manager.mark_stdio_connections_expecting_eof()
+    reader.feed_eof()
+    with caplog.at_level(logging.INFO), pytest.raises(ConnectionClosedError):
+        await connection.receive()
+    await manager._supervise_plugin_installation(runtime)
+
+    assert connection.expecting_eof is True
+    assert caplog.records[-1].levelname == "INFO"
+    assert "Stdio peer closed during shutdown" in caplog.text
+    assert not any(record.levelname == "ERROR" for record in caplog.records)
+    assert "exited unexpectedly" not in caplog.text
+    acquire.assert_not_awaited()
 
 
 async def test_stop_installation_worker_bounds_stuck_supervisor_cleanup(
