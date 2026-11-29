@@ -29,9 +29,10 @@ def daily_workload(root, profile, gate):
     marker = root.parent / 'daily-workload.txt'
     if marker.exists():
         workload = marker.read_text().strip()
-        if workload not in ('mixed', 'contracts', 'legacy'):
+        if workload not in ('mixed', 'contracts', 'faults', 'legacy'):
             raise ValueError(f'{marker}: unknown workload {workload!r}')
-        if recorded and workload != recorded:
+        compatible = {workload} | ({'contracts'} if workload == 'faults' else set())
+        if recorded and recorded not in compatible:
             raise ValueError(f'{marker}: workload {workload!r} conflicts with recorded {recorded!r} run')
         return workload
     return recorded or 'legacy'
@@ -45,7 +46,9 @@ def daily_details(workload, budget, gate, suite, profile, mixed, coverage):
             'The mixed verdict requires Box hostname isolation and measured tool-event overlap.\n'
         )
     elif workload == 'contracts':
-        print('One finite contract pass with the selected local groups and owned-service restart checks.\n')
+        print('One finite contract pass with the selected clean local scenario groups.\n')
+    elif workload == 'faults':
+        print('One finite fault-injection pass with fault scenarios and owned-service restart checks.\n')
     else:
         print('Legacy scenarios use an 1800-second execution budget with 120 seconds for drain and 60 for cooldown.\n')
     if workload == 'mixed':
@@ -141,7 +144,7 @@ def summarize(mode, root, sha=None, step_outcome=None):
         allowed_suites = ('scenarios', 'endurance')
         label = 'Daily regression'
         workload = daily_workload(root, profile, gate)
-        budget = {'mixed': 900, 'contracts': 300, 'legacy': 1860}[workload]
+        budget = {'mixed': 900, 'contracts': 300, 'faults': 300, 'legacy': 1860}[workload]
         if recorded_suite == 'endurance':
             budget = gate.get('budget_seconds', budget)
         mixed = read_json(root / 'gate/mixed.json')

@@ -170,16 +170,22 @@ def mixed_scenarios(box_command_delay_seconds=1):
     return scenarios
 
 
-def ready(url, processes, timeout=120):
+def _core_plugin_runtime_connected(snapshot):
+    return snapshot.get('body.resources.runtimes.plugin_runtime_connected') == 1.0
+
+
+def ready(url, processes, timeout=120, *, predicate=None):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if any(p.poll() is not None for p in processes):
             raise RuntimeError('A regression dependency exited; inspect service logs')
         try:
-            read_endpoint_snapshot(url, timeout_seconds=1, require_ready_json=True)
-            return
+            snapshot = read_endpoint_snapshot(url, timeout_seconds=1, require_ready_json=True)
+            if predicate is None or predicate(snapshot):
+                return snapshot
         except (RuntimeError, OSError):
-            time.sleep(0.2)
+            pass
+        time.sleep(0.2)
     raise RuntimeError(f'Service did not become ready: {url}')
 
 
@@ -309,7 +315,12 @@ def run(args):
         pids[name] = start(name, command)
         if name == 'runtime':
             ready(f'http://127.0.0.1:{ports["runtime"]}/healthz', processes, timeout=remaining())
-        ready(profile['observe']['health']['core'], processes, timeout=remaining())
+        ready(
+            profile['observe']['health']['core'],
+            processes,
+            timeout=remaining(),
+            predicate=_core_plugin_runtime_connected,
+        )
         while True:
             previous_timeout = suite.timeout
             try:
