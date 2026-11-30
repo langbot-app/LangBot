@@ -137,11 +137,47 @@ class AgentScheduledExecutor:
                 found.add(tuple(map(str, item[:3])))
         return found
 
+    async def _deliver_failure(
+        self,
+        context: ScheduledExecutionContext,
+        spec: AgentActionSpec,
+        result: Any,
+    ) -> None:
+        delivery = spec.response_delivery
+        if delivery.mode != 'bot_target' or delivery.condition not in {'always', 'on_failure'}:
+            return
+        if delivery.target is None or not delivery.bot_uuid:
+            return
+        target_key = (delivery.bot_uuid, delivery.target.target_type, delivery.target.target_id)
+        if target_key in self._sent_targets(result):
+            return
+        try:
+            await self.delivery.deliver(
+                context.workspace_uuid,
+                target_key[0],
+                target_key[1],
+                target_key[2],
+                {'type': 'text', 'text': 'Scheduled agent execution failed.'},
+                run_id=context.run_uuid,
+            )
+        except Exception:
+            # The original agent failure remains the result even when the
+            # failure notification cannot be delivered.
+            return
+
     async def execute(self, context: ScheduledExecutionContext) -> ScheduledExecutionResult:
         try:
             spec = AgentActionSpec.model_validate(context.action_spec)
+        except (ValueError, TypeError) as exc:
+            return ScheduledExecutionResult.failure(
+                ErrorBucket.PERMANENT_INVALID, reason='invalid_action_spec', error_message=str(exc)
+            )
+
+        result: Any = None
+        try:
             agent = await self._agent(context.workspace_uuid, spec.agent_uuid)
             if agent is None:
+                await self._deliver_failure(context, spec, result)
                 return ScheduledExecutionResult.failure(ErrorBucket.PERMANENT_INVALID, reason='agent_not_found')
             binding = self._binding(agent, spec.agent_uuid)
             result = await self._invoke(self._event(context, spec), binding, context)
@@ -180,11 +216,8 @@ class AgentScheduledExecutor:
                 agent_run_id=run_id,
                 monitoring_message_id=message_id,
             )
-        except (ValueError, TypeError) as exc:
-            return ScheduledExecutionResult.failure(
-                ErrorBucket.PERMANENT_INVALID, reason='invalid_action_spec', error_message=str(exc)
-            )
         except Exception as exc:
+            await self._deliver_failure(context, spec, result)
             return ScheduledExecutionResult.failure(
                 ErrorBucket.TEMPORARY_UNAVAILABLE, reason='agent_execution_failed', error_message=str(exc)
             )

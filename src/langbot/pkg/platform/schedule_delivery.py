@@ -29,14 +29,18 @@ class ScheduleDeliveryService:
         self.ap = ap
         self.monitoring_service = monitoring_service or getattr(ap, 'monitoring_service', None)
 
-    async def _bot(self, workspace_uuid: str, bot_uuid: str) -> Any:
+    async def _bot(self, workspace_uuid: str, bot_uuid: str, execution_context: Any = None) -> Any:
         service = getattr(self.ap, 'bot_service', None)
         if service is not None and callable(getattr(service, 'get_bot', None)):
             bot = service.get_bot(workspace_uuid, bot_uuid, include_secret=False)
             return await bot if inspect.isawaitable(bot) else bot
         manager = getattr(self.ap, 'platform_mgr', None)
-        if manager is not None and callable(getattr(manager, 'find_runtime_bot', None)):
-            return manager.find_runtime_bot(None, bot_uuid)
+        if (
+            manager is not None
+            and execution_context is not None
+            and callable(getattr(manager, 'find_runtime_bot', None))
+        ):
+            return manager.find_runtime_bot(execution_context, bot_uuid)
         return None
 
     async def deliver(
@@ -49,7 +53,8 @@ class ScheduleDeliveryService:
         *,
         run_id: str | None = None,
     ) -> str | None:
-        bot = await self._bot(workspace_uuid, bot_uuid)
+        execution_context = await self._execution_context(workspace_uuid, bot_uuid)
+        bot = await self._bot(workspace_uuid, bot_uuid, execution_context)
         if bot is None:
             raise ScheduleDeliveryError(ErrorBucket.PERMANENT_INVALID, 'bot_not_found')
         if _value(bot, 'enable', True) is False:
@@ -58,7 +63,7 @@ class ScheduleDeliveryService:
         try:
             sender = getattr(service, 'send_message', None) if service is not None else None
             if callable(sender):
-                result = sender(workspace_uuid, bot_uuid, target_type, target_id, message_chain)
+                result = sender(execution_context, bot_uuid, target_type, target_id, message_chain)
                 if inspect.isawaitable(result):
                     result = await result
             else:
@@ -70,11 +75,14 @@ class ScheduleDeliveryService:
         except ScheduleDeliveryError:
             raise
         except Exception as exc:
-            status = getattr(exc, 'status_code', getattr(exc, 'status', None))
+            response = getattr(exc, 'response', None)
+            status = getattr(exc, 'status_code', getattr(exc, 'status', getattr(response, 'status_code', None)))
             if isinstance(status, int) and status >= 500:
                 bucket = ErrorBucket.TEMPORARY_UNAVAILABLE
             elif isinstance(exc, (TimeoutError,)):  # delivery may have happened
                 bucket = ErrorBucket.DELIVERY_UNKNOWN
+            elif isinstance(exc, (ConnectionError, OSError)):
+                bucket = ErrorBucket.TEMPORARY_UNAVAILABLE
             else:
                 bucket = ErrorBucket.DELIVERY_UNKNOWN
             raise ScheduleDeliveryError(bucket, str(exc)) from exc

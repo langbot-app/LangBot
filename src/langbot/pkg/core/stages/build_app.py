@@ -182,7 +182,8 @@ class BuildAppStage(stage.BootingStage):
         )
         ap.persistence_mgr = persistence_mgr_inst
         await persistence_mgr_inst.initialize()
-        ap.schedule_service = schedule_service.ScheduleService(ap)
+        schedule_repository = SchedulerRepository(ap.persistence_mgr)
+        ap.schedule_service = schedule_service.ScheduleService(ap, repository=schedule_repository)
 
         from ...persistence import bot_command_migration
 
@@ -381,7 +382,7 @@ class BuildAppStage(stage.BootingStage):
         # action registry seams.  Business executors can register themselves
         # later without introducing imports into ``pkg.schedule``.
         ap.scheduler_mgr = SchedulerEngine(
-            SchedulerRepository(ap.persistence_mgr),
+            schedule_repository,
             alert_notifier=None,
             logger=ap.logger,
         )

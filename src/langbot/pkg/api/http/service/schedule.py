@@ -17,6 +17,13 @@ def _value(row: Any, key: str, default: Any = None) -> Any:
     return row.get(key, default) if isinstance(row, dict) else getattr(row, key, default)
 
 
+def _set_value(row: Any, key: str, value: Any) -> None:
+    if isinstance(row, dict):
+        row[key] = value
+    else:
+        setattr(row, key, value)
+
+
 def _dump(row: Any) -> dict[str, Any]:
     if isinstance(row, dict):
         data = dict(row)
@@ -26,9 +33,25 @@ def _dump(row: Any) -> dict[str, Any]:
     # tenant API response.
     if 'action_spec_json' in data:
         data['action_spec'] = data.pop('action_spec_json')
-    for key in ('created_at', 'updated_at', 'archived_at', 'run_at', 'next_run_at', 'last_run_at'):
+    for key in (
+        'created_at',
+        'updated_at',
+        'archived_at',
+        'run_at',
+        'next_run_at',
+        'last_run_at',
+        'scheduled_for',
+        'started_at',
+        'finished_at',
+        'execution_lease_expires_at',
+        'circuit_open_until',
+    ):
         if isinstance(data.get(key), dt.datetime):
             data[key] = data[key].isoformat()
+    if not isinstance(row, dict) and hasattr(row, 'targets'):
+        data['targets'] = [_dump(target) for target in (getattr(row, 'targets', None) or [])]
+    elif isinstance(data.get('targets'), list):
+        data['targets'] = [_dump(target) for target in data['targets']]
     return data
 
 
@@ -41,11 +64,99 @@ def _datetime(value: Any) -> Any:
     return value
 
 
+def _utc_now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def _naive_utc(value: dt.datetime) -> dt.datetime:
+    if value.tzinfo is not None:
+        return value.astimezone(dt.timezone.utc).replace(tzinfo=None)
+    return value
+
+
 class ScheduleService:
     def __init__(self, ap: Any, *, repository: SchedulerRepository | Any | None = None):
         self.ap = ap
-        self.repository = repository or SchedulerRepository(ap.persistence_mgr)
-        self.max_tasks = int(getattr(ap, 'schedule_max_tasks', -1) or -1)
+        shared_repository = getattr(getattr(ap, 'scheduler_mgr', None), 'repository', None)
+        self.repository = repository or shared_repository or SchedulerRepository(ap.persistence_mgr)
+        configured_max_tasks = getattr(ap, 'schedule_max_tasks', -1)
+        self.max_tasks = int(-1 if configured_max_tasks is None else configured_max_tasks)
+
+    async def _audit(
+        self,
+        workspace_uuid: str,
+        operation: str,
+        schedule_uuid: str | None = None,
+        *,
+        outcome: str = 'ok',
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        """Queue a best-effort mutation audit without affecting the request."""
+
+        service = getattr(self.ap, 'operation_log_service', None) or getattr(
+            self.ap, 'workspace_settings_service', None
+        )
+        if service is None:
+            return
+        record = getattr(service, 'record_schedule_operation', None) or getattr(service, 'record_operation', None)
+        if record is None:
+            record = getattr(service, 'record', None)
+        if not callable(record):
+            return
+        try:
+            if getattr(record, '__name__', '') == 'record' and hasattr(service, 'effective_level'):
+                from ....entity.persistence.operation_log import OPERATION_LEVEL_MUTATION
+                from ....operation_trace.service import ActionRule
+
+                level = service.effective_level(workspace_uuid, None)
+                if inspect.isawaitable(level):
+                    level = await level
+                result = record(
+                    workspace_uuid,
+                    rule=ActionRule(
+                        action=f'schedule_{operation}',
+                        category='resource',
+                        bucket='write',
+                        resource_type='scheduled_task',
+                    ),
+                    level=int(level if level is not None else OPERATION_LEVEL_MUTATION),
+                    resource_id=schedule_uuid,
+                    outcome=outcome,
+                    detail=detail,
+                )
+            else:
+                try:
+                    result = record(
+                        workspace_uuid,
+                        operation=operation,
+                        resource_id=schedule_uuid,
+                        outcome=outcome,
+                        detail=detail,
+                    )
+                except TypeError:
+                    result = record(workspace_uuid, operation, schedule_uuid)
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            logger = getattr(self.ap, 'logger', None)
+            if logger is not None:
+                logger.debug('Scheduled task audit failed', exc_info=True)
+
+    @staticmethod
+    def _spec_for_task(task: Any) -> ScheduleSpec:
+        return ScheduleSpec(
+            schedule_type=_value(task, 'schedule_type'),
+            cron_expression=_value(task, 'cron_expression'),
+            interval_seconds=_value(task, 'interval_seconds'),
+            run_at=_value(task, 'run_at'),
+            timezone=_value(task, 'timezone', 'UTC'),
+            task_uuid=_value(task, 'uuid'),
+            jitter_seconds=int(_value(task, 'jitter_seconds', 0) or 0),
+            remaining_runs=_value(task, 'remaining_runs'),
+            misfire_policy=_value(task, 'misfire_policy', 'skip'),
+            timeout_seconds=int(_value(task, 'timeout_seconds', 300) or 300),
+            retry_policy=_value(task, 'retry_policy_json', {}) or {},
+        )
 
     @staticmethod
     def _schedule_values(data: dict[str, Any], *, now: dt.datetime | None = None) -> dict[str, Any]:
@@ -137,6 +248,7 @@ class ScheduleService:
             raise ValueError(f'Maximum number of schedules ({max_tasks}) reached')
         values = self._schedule_values(schedule_data)
         row = await self.repository.create_task(workspace_uuid, values)
+        await self._audit(workspace_uuid, 'create', _value(row, 'uuid'))
         return _dump(row)
 
     async def update_schedule(self, context: TenantContext, schedule_uuid: str, schedule_data: dict) -> dict:
@@ -153,11 +265,17 @@ class ScheduleService:
             values = self._schedule_values(merged)
         elif 'action_spec' in values or 'action_spec_json' in values:
             values = self._schedule_values({**_dump(existing), **values})
-        row = await self.repository.update_task(require_workspace_uuid(context), schedule_uuid, values)
+        workspace_uuid = require_workspace_uuid(context)
+        row = await self.repository.update_task(workspace_uuid, schedule_uuid, values)
+        if row is not None:
+            await self._audit(workspace_uuid, 'update', schedule_uuid)
         return _dump(row) if row is not None else None
 
     async def pause_schedule(self, context: TenantContext, schedule_uuid: str) -> dict | None:
-        row = await self.repository.pause_task(require_workspace_uuid(context), schedule_uuid)
+        workspace_uuid = require_workspace_uuid(context)
+        row = await self.repository.pause_task(workspace_uuid, schedule_uuid)
+        if row is not None:
+            await self._audit(workspace_uuid, 'pause', schedule_uuid)
         return _dump(row) if row is not None else None
 
     async def resume_schedule(
@@ -167,21 +285,47 @@ class ScheduleService:
         existing = await self.repository.get_task(workspace_uuid, schedule_uuid)
         if existing is None:
             return None
-        if _value(existing, 'schedule_type') == 'once' and not run_at:
-            due = _value(existing, 'run_at')
-            if due is None or due <= dt.datetime.now(dt.timezone.utc).replace(tzinfo=None):
+        now = _utc_now()
+        now_naive = _naive_utc(now)
+        schedule_type = _value(existing, 'schedule_type')
+        requested_run_at = _datetime(run_at)
+        if requested_run_at is not None:
+            if not isinstance(requested_run_at, dt.datetime):
+                raise ValueError('run_at must be a datetime')
+            requested_run_at = _naive_utc(requested_run_at)
+            if requested_run_at <= now_naive:
+                raise ValueError('run_at must be in the future')
+        if schedule_type == 'once':
+            due = requested_run_at if requested_run_at is not None else _datetime(_value(existing, 'run_at'))
+            due = _naive_utc(due) if isinstance(due, dt.datetime) else due
+            if due is None or due <= now_naive:
                 raise ValueError('expired once schedules require a new run_at')
-        row = await self.repository.resume_task(
-            workspace_uuid, schedule_uuid, next_run_at=_datetime(run_at) or _value(existing, 'run_at')
-        )
+            kwargs: dict[str, Any] = {'next_run_at': due}
+            if requested_run_at is not None:
+                kwargs['run_at'] = requested_run_at
+        else:
+            next_run_at = self._spec_for_task(existing).next_run(now)
+            if next_run_at is None:
+                raise ValueError('schedule has no future occurrence')
+            kwargs = {'next_run_at': next_run_at}
+        row = await self.repository.resume_task(workspace_uuid, schedule_uuid, **kwargs)
+        if row is not None:
+            await self._audit(workspace_uuid, 'resume', schedule_uuid)
         return _dump(row) if row is not None else None
 
     async def archive_schedule(self, context: TenantContext, schedule_uuid: str) -> dict | None:
-        row = await self.repository.archive_task(require_workspace_uuid(context), schedule_uuid)
+        workspace_uuid = require_workspace_uuid(context)
+        row = await self.repository.archive_task(workspace_uuid, schedule_uuid, reason='user_archived')
+        if row is not None:
+            await self._audit(workspace_uuid, 'archive', schedule_uuid)
         return _dump(row) if row is not None else None
 
     async def delete_schedule(self, context: TenantContext, schedule_uuid: str) -> bool:
-        return await self.repository.delete_task(require_workspace_uuid(context), schedule_uuid)
+        workspace_uuid = require_workspace_uuid(context)
+        deleted = await self.repository.delete_task(workspace_uuid, schedule_uuid)
+        if deleted:
+            await self._audit(workspace_uuid, 'delete', schedule_uuid)
+        return deleted
 
     async def preview_schedule(self, context: TenantContext, schedule_data: dict, count: int = 5) -> dict:
         del context
@@ -225,11 +369,31 @@ class ScheduleService:
                 _value(task, 'next_run_at') or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None),
                 occurrence_key=occurrence_key,
             )
-        if run is not None:
+        if run is not None and _value(run, 'status') == 'running':
             scheduler = getattr(self.ap, 'scheduler_mgr', None)
             execute = getattr(scheduler, 'execute_run', None)
             if callable(execute):
-                await execute(run, task)
+                result = await execute(run, task)
+                if _value(run, 'status') == 'running' and result is not None:
+                    try:
+                        _set_value(run, 'status', _value(result, 'status', 'failed'))
+                    except AttributeError:
+                        pass
+                get_run = getattr(self.repository, 'get_run', None)
+                if callable(get_run) and _value(run, 'uuid'):
+                    refreshed = get_run(workspace_uuid, schedule_uuid, _value(run, 'uuid', ''))
+                    refreshed = await refreshed if inspect.isawaitable(refreshed) else refreshed
+                    if refreshed is not None:
+                        if _value(refreshed, 'status') == 'running' and result is not None:
+                            result_status = _value(result, 'status')
+                            if result_status in {'completed', 'failed', 'skipped', 'cancelled', 'interrupted'}:
+                                try:
+                                    _set_value(refreshed, 'status', result_status)
+                                except AttributeError:
+                                    pass
+                        run = refreshed
+        if run is not None:
+            await self._audit(workspace_uuid, 'trigger', schedule_uuid, detail={'run_uuid': _value(run, 'uuid')})
         return _dump(run) if run is not None else None
 
     async def list_runs(self, context: TenantContext, schedule_uuid: str, limit: int = 50) -> list[dict]:
@@ -246,6 +410,13 @@ class ScheduleService:
             return None
         row = method(require_workspace_uuid(context), schedule_uuid, run_uuid)
         row = await row if inspect.isawaitable(row) else row
+        if row is not None:
+            await self._audit(
+                require_workspace_uuid(context),
+                'cancel_run',
+                schedule_uuid,
+                detail={'run_uuid': run_uuid},
+            )
         return _dump(row) if row is not None else None
 
     # Short names are convenient for direct callers and preserve the service

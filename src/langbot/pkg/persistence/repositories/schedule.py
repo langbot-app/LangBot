@@ -58,9 +58,7 @@ class SchedulerRepository:
         self._after_commit.append(callback)
 
     async def _notify(self, task: ScheduledTask | None) -> None:
-        if task is None or task.next_run_at is None:
-            return
-        if task.next_run_at - _now() > datetime.timedelta(seconds=180):
+        if task is None:
             return
         for callback in self._after_commit:
             result = callback(task)
@@ -205,15 +203,21 @@ class SchedulerRepository:
         return await self.update_task(workspace_uuid, task_uuid, manual_paused=True, status='paused', next_run_at=None)
 
     async def resume_task(
-        self, workspace_uuid: str, task_uuid: str, *, next_run_at: datetime.datetime | None = None
+        self,
+        workspace_uuid: str,
+        task_uuid: str,
+        *,
+        next_run_at: datetime.datetime | None = None,
+        run_at: datetime.datetime | None | object = _UNSET,
     ) -> ScheduledTask | None:
-        return await self.update_task(
-            workspace_uuid,
-            task_uuid,
-            manual_paused=False,
-            status='active',
-            next_run_at=next_run_at,
-        )
+        values: dict[str, typing.Any] = {
+            'manual_paused': False,
+            'status': 'active',
+            'next_run_at': next_run_at,
+        }
+        if run_at is not _UNSET:
+            values['run_at'] = run_at
+        return await self.update_task(workspace_uuid, task_uuid, values)
 
     async def archive_task(
         self, workspace_uuid: str, task_uuid: str, *, reason: str = 'user_archived'
@@ -250,6 +254,15 @@ class SchedulerRepository:
                     ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid
                 )
             )
+            # ``SchedulerEngine.on_task_changed`` treats a disabled task with
+            # no next occurrence as a removal. Keep that snapshot available
+            # after the row is deleted so the timing wheel drops stale work.
+            task.enabled = False
+            task.status = 'archived'
+            task.manual_paused = True
+            task.next_run_at = None
+            task.schedule_version += 1
+        await self._notify(task)
         return bool(result.rowcount)
 
     async def horizon_scan(self, horizon_utc: datetime.datetime, *, limit: int = 1000) -> list[dict[str, typing.Any]]:
@@ -730,6 +743,17 @@ class SchedulerRepository:
             await uow.flush()
         return run
 
+    async def get_run(self, workspace_uuid: str, task_uuid: str, run_uuid: str) -> ScheduledTaskRun | None:
+        async with self._read_uow(workspace_uuid) as uow:
+            result = await uow.execute(
+                sa.select(ScheduledTaskRun).where(
+                    ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                    ScheduledTaskRun.task_uuid == task_uuid,
+                    ScheduledTaskRun.uuid == run_uuid,
+                )
+            )
+            return result.scalar_one_or_none()
+
     async def list_runs(self, workspace_uuid: str, task_uuid: str, *, limit: int = 50) -> list[ScheduledTaskRun]:
         async with self._read_uow(workspace_uuid) as uow:
             result = await uow.execute(
@@ -741,7 +765,23 @@ class SchedulerRepository:
                 .order_by(ScheduledTaskRun.created_at.desc())
                 .limit(max(1, min(limit, 1000)))
             )
-            return list(result.scalars())
+            runs = list(result.scalars())
+            if not runs:
+                return runs
+            targets_result = await uow.execute(
+                sa.select(ScheduledTaskRunTarget)
+                .where(
+                    ScheduledTaskRunTarget.workspace_uuid == workspace_uuid,
+                    ScheduledTaskRunTarget.run_uuid.in_([run.uuid for run in runs]),
+                )
+                .order_by(ScheduledTaskRunTarget.run_uuid, ScheduledTaskRunTarget.target_index)
+            )
+            targets_by_run: dict[str, list[ScheduledTaskRunTarget]] = {}
+            for target in targets_result.scalars():
+                targets_by_run.setdefault(target.run_uuid, []).append(target)
+            for run in runs:
+                setattr(run, 'targets', targets_by_run.get(run.uuid, []))
+            return runs
 
     async def cancel_run(self, workspace_uuid: str, task_uuid: str, run_uuid: str) -> ScheduledTaskRun | None:
         async with self._write_uow(workspace_uuid) as uow:

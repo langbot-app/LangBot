@@ -105,3 +105,72 @@ async def test_agent_executor_reports_missing_agent():
     executor = AgentScheduledExecutor(agent_service=SimpleNamespace(get_agent=lambda *args: None))
     result = await executor.execute(context('agent', agent_action()))
     assert result.error_bucket == ErrorBucket.PERMANENT_INVALID
+
+
+@pytest.mark.asyncio
+async def test_agent_executor_not_found_can_deliver_failure_notice():
+    calls = []
+
+    class Delivery:
+        async def deliver(self, *args, **kwargs):
+            calls.append((args, kwargs))
+
+    executor = AgentScheduledExecutor(
+        agent_service=SimpleNamespace(get_agent=lambda *args: None),
+        delivery_service=Delivery(),
+    )
+    result = await executor.execute(
+        context(
+            'agent',
+            agent_action(
+                response_delivery={
+                    'mode': 'bot_target',
+                    'condition': 'on_failure',
+                    'bot_uuid': 'bot',
+                    'target': {'target_type': 'group', 'target_id': 'group'},
+                }
+            ),
+        )
+    )
+
+    assert result.error_bucket == ErrorBucket.PERMANENT_INVALID
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_agent_executor_delivers_on_failure_without_masking_error():
+    calls = []
+
+    class Delivery:
+        async def deliver(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return 'failure-message'
+
+    agent_service = SimpleNamespace(get_agent=lambda *args: {'uuid': 'agent', 'config': {'runner_id': 'runner'}})
+
+    def fail(*args):
+        raise RuntimeError('secret provider detail')
+
+    executor = AgentScheduledExecutor(
+        agent_service=agent_service,
+        runner=fail,
+        delivery_service=Delivery(),
+    )
+    result = await executor.execute(
+        context(
+            'agent',
+            agent_action(
+                response_delivery={
+                    'mode': 'bot_target',
+                    'condition': 'on_failure',
+                    'bot_uuid': 'bot',
+                    'target': {'target_type': 'group', 'target_id': 'group'},
+                }
+            ),
+        )
+    )
+
+    assert result.error_bucket == ErrorBucket.TEMPORARY_UNAVAILABLE
+    assert result.status == 'failed'
+    assert len(calls) == 1
+    assert calls[0][0][4] == {'type': 'text', 'text': 'Scheduled agent execution failed.'}
