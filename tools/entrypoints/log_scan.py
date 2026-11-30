@@ -145,11 +145,22 @@ def _expected_match(rule, fingerprint, timestamp):
     )
 
 
+def _consume_expected(rules, fingerprint, timestamp):
+    for rule in rules:
+        if rule['_matched_count'] >= rule['max_count']:
+            continue
+        if _expected_match(rule, fingerprint, timestamp):
+            rule['_matched_count'] += 1
+            return True
+    return False
+
+
 def _expected_report(rules):
     return [
         {key: value for key, value in rule.items() if not key.startswith('_')}
         | {'matched_count': rule['_matched_count']}
         for rule in rules
+        if rule['_matched_count'] > 0
     ]
 
 
@@ -209,6 +220,8 @@ def scan(files, allowlist, baselines, expected_anomalies=None):
                 kind, fingerprint = key
                 if kind == 'warn':
                     warn_counts[fingerprint] += 1
+                if _consume_expected(expected_anomalies, fingerprint, record.ts):
+                    continue
                 if key not in groups:
                     groups[key] = dict(
                         kind=kind,
@@ -218,45 +231,14 @@ def scan(files, allowlist, baselines, expected_anomalies=None):
                         first_ts=record.ts,
                         last_ts=record.ts,
                         sample=redact(record.sample)[:400],
-                        _timestamps=[],
                     )
                 group = groups[key]
                 group['count'] += 1
-                group['_timestamps'].append(record.ts)
                 if record.ts:
                     group['first_ts'] = min(record.ts, group['first_ts'] or record.ts)
                     group['last_ts'] = max(record.ts, group['last_ts'] or record.ts)
     anomalies = []
     for (kind, fingerprint), group in sorted(groups.items()):
-        timestamps = group.pop('_timestamps')
-        consumed = [False] * len(timestamps)
-        matched_rules = []
-        for rule in expected_anomalies:
-            matched = 0
-            for index, timestamp in enumerate(timestamps):
-                if rule['_matched_count'] + matched >= rule['max_count'] or consumed[index]:
-                    continue
-                if _expected_match(rule, fingerprint, timestamp):
-                    consumed[index] = True
-                    matched += 1
-            if matched:
-                rule['_matched_count'] += matched
-                matched_rules.append(
-                    {
-                        'pattern': rule['pattern'],
-                        'case': rule['case'],
-                        'reason': rule['reason'],
-                        'matched_count': matched,
-                    }
-                )
-        remaining_timestamps = [timestamp for index, timestamp in enumerate(timestamps) if not consumed[index]]
-        group['count'] = len(remaining_timestamps)
-        if matched_rules:
-            group['expected_anomalies'] = matched_rules
-        if not remaining_timestamps:
-            continue
-        group['first_ts'] = next((timestamp for timestamp in remaining_timestamps if timestamp), None)
-        group['last_ts'] = next((timestamp for timestamp in reversed(remaining_timestamps) if timestamp), None)
         baseline = median([run.get(fingerprint, 0) for run in baselines]) if baselines and kind == 'warn' else None
         group['baseline_median'] = baseline
         count = group['count']
