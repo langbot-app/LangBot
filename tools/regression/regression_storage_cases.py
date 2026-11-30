@@ -84,6 +84,25 @@ def pipeline_migration(suite, row):
             'Legacy pipeline is not ready',
         )
         selection = {'confirmed': True, 'items': [{'pipeline_uuid': uid, 'preview_token': item['preview_token']}]}
+        for name, items, expected in (
+            ('duplicate_selection', selection['items'] * 2, 'invalid_selection'),
+            ('empty_selection', [], 'invalid_selection'),
+        ):
+            rejected = rejected_request(
+                suite,
+                row,
+                'POST',
+                base + '/execute',
+                {'confirmed': True, 'items': items},
+                expected=400,
+                headers=headers,
+            )
+            check(
+                row,
+                name,
+                rejected['msg'] == expected and request(suite, row, 'GET', path)['pipeline']['config'] == original,
+                f'Invalid selection was not rejected without changing state: {rejected["msg"]}',
+            )
         rejected = rejected_request(
             suite, row, 'POST', base + '/execute', {**selection, 'confirmed': False}, expected=400, headers=headers
         )
@@ -122,6 +141,13 @@ def pipeline_migration(suite, row):
             and migrated['runner']['id'] == target
             and migrated['runner_config'][target]['model']['primary'] == model,
             'Migrated runner or model changed',
+        )
+        reply = request(suite, row, 'POST', path + '/run', {'message': 'Reply with OK'})
+        check(
+            row,
+            'migrated_pipeline_runs',
+            reply.get('status') == 'completed' and bool(reply.get('reply')),
+            f'Migrated pipeline did not run: {reply.get("status")}',
         )
         replay = rejected_request(suite, row, 'POST', base + '/execute', selection, expected=409, headers=headers)
         check(
@@ -212,6 +238,34 @@ def runner_state(suite, row):
                         'success': True,
                     }
                     check(row, 'state_' + label, observed == expected, f'Unexpected state at {label}: {observed}')
+                observed = turn({'op': 'set_other', 'value': uuid4().hex})
+                check(row, 'state_other_scope_key', observed['other']['success'] is True, 'Second key was not stored')
+                observed = turn({'op': 'read'})
+                check(
+                    row,
+                    'state_prefix_isolated',
+                    observed['keys'] == ['probe.value'],
+                    f'Prefix listing crossed key namespaces: {observed["keys"]}',
+                )
+                conversation = turn({'op': 'conversation'})['conversation']
+                check(
+                    row,
+                    'state_conversation_seeded',
+                    bool(conversation['expected']) and conversation['seeded'] == conversation['expected'],
+                    f'Conversation snapshot did not seed the host identity: {conversation}',
+                )
+                check(
+                    row,
+                    'state_read_missing',
+                    turn({'op': 'read_missing'})['missing'] == {'value': None},
+                    'Reading an absent key did not report no value',
+                )
+                check(
+                    row,
+                    'state_delete_missing',
+                    turn({'op': 'delete_missing'})['missing'] == {'success': False},
+                    'Deleting an absent key reported success',
+                )
             finally:
 
                 def delete_key():
@@ -227,6 +281,30 @@ def runner_state(suite, row):
                 'state_absent',
                 turn({'op': 'read'}) == {'value': None, 'snapshot': None, 'keys': []},
                 'Deleted key remains visible',
+            )
+            turn({'op': 'set', 'value': uuid4().hex})
+            turn({'op': 'set_extra', 'value': uuid4().hex})
+            limited = turn({'op': 'list_limit', 'limit': 1})['listed']
+            check(
+                row,
+                'state_list_limit',
+                limited == {'keys': ['probe.extra'], 'has_more': True},
+                f'Limited state listing returned an invalid page: {limited}',
+            )
+            exact = turn({'op': 'list_limit', 'limit': 2})['listed']
+            check(
+                row,
+                'state_list_exact',
+                exact == {'keys': ['probe.extra', 'probe.value'], 'has_more': False},
+                f'Exact state listing claimed a further page: {exact}',
+            )
+            turn({'op': 'bulk_fill', 'count': 100})
+            bulk = turn({'op': 'list_bulk'})['listed']
+            check(
+                row,
+                'state_list_cap',
+                bulk == {'keys': [f'bulk.{index:03d}' for index in range(100)], 'has_more': False},
+                f'State listing did not honor the documented 100-key cap: {len(bulk["keys"])} keys',
             )
     finally:
         cleanup(suite, row, 'runner_cleanup', uninstall)
@@ -255,21 +333,22 @@ def onebot_image_refresh(suite, row):
     ) as (_, uid):
         uri = _onebot_ws_uri(suite.variables['core_base_url'], uid)
         headers = {'Authorization': 'Bearer ' + token, 'X-Self-ID': str(peer.self_id), 'X-Client-Role': 'Universal'}
-        event = peer.build_message_event('private', marker)
-        # Quoted images are resolved by OneBot and never fetched by the bot's inbound image logger.
-        event['message'].append({'type': 'reply', 'data': {'id': '83'}})
-        deadline = time.monotonic() + suite.timeout(30)
 
-        def read_message():
-            while time.monotonic() < deadline:
-                data = request(suite, row, 'GET', '/api/v1/monitoring/messages?botId=' + uid)
-                for message in data['messages']:
-                    if message['bot_id'] == uid and marker in message['message_content']:
-                        return json.loads(message['message_content'])
-                time.sleep(0.2)
-            raise TimeoutError('OneBot image did not reach monitoring')
+        def drive(ws, pool, text, app_name):
+            event = peer.build_message_event('private', text)
+            # Quoted images are resolved by OneBot and never fetched by the bot's inbound image logger.
+            event['message'].append({'type': 'reply', 'data': {'id': '83'}})
+            deadline = time.monotonic() + suite.timeout(30)
 
-        with connect(uri, proxy=None, open_timeout=10, additional_headers=headers) as ws, ThreadPoolExecutor(1) as pool:
+            def read_message():
+                while time.monotonic() < deadline:
+                    data = request(suite, row, 'GET', '/api/v1/monitoring/messages?botId=' + uid)
+                    for message in data['messages']:
+                        if message['bot_id'] == uid and text in message['message_content']:
+                            return json.loads(message['message_content'])
+                    time.sleep(0.2)
+                raise TimeoutError('OneBot image did not reach monitoring')
+
             ws.send(json.dumps(event))
             future = pool.submit(read_message)
             actions = []
@@ -287,14 +366,17 @@ def onebot_image_refresh(suite, row):
                         'message': [{'type': 'image', 'data': {'file': marker, 'url': original}}],
                     }
                 elif action == 'get_version_info':
-                    data = {'app_name': 'NapCat.Onebot'}
+                    data = {'app_name': app_name}
                 elif action == 'nc_get_rkey':
                     data = [{'type': 10, 'time': int(time.time()), 'ttl': 300, 'rkey': 'renewed'}]
                 else:
                     ws.send(json.dumps({**peer.handle_action(frame), 'echo': frame['echo']}))
                     continue
                 ws.send(json.dumps({'status': 'ok', 'retcode': 0, 'data': data, 'echo': frame['echo']}))
-            content = future.result()
+            return future.result(), actions
+
+        with connect(uri, proxy=None, open_timeout=10, additional_headers=headers) as ws, ThreadPoolExecutor(1) as pool:
+            content, actions = drive(ws, pool, marker, 'NapCat.Onebot')
             check(
                 row,
                 'peer_renewal',
@@ -311,6 +393,21 @@ def onebot_image_refresh(suite, row):
                     for image in quote['origin']
                 ),
                 'Monitoring did not return the renewed URL',
+            )
+        time.sleep(0.5)
+        with connect(uri, proxy=None, open_timeout=10, additional_headers=headers) as ws, ThreadPoolExecutor(1) as pool:
+            content, actions = drive(ws, pool, uuid4().hex, 'OtherBot')
+            check(
+                row,
+                'canonical_renewal_persisted',
+                actions.count('nc_get_rkey') == 0
+                and any(
+                    image.get('url') == renewed and image.get('image_id') == marker
+                    for quote in content
+                    if quote.get('type') == 'Quote'
+                    for image in quote['origin']
+                ),
+                'A later connection regressed to the expired image URL',
             )
 
 
