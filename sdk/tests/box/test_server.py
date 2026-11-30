@@ -275,8 +275,20 @@ async def test_ws_connection_receive_raises_on_close_types(msg_type):
         await conn.receive()
 
 
+async def test_ws_connection_receive_accepts_binary_frames():
+    msg = SimpleNamespace(type=web.WSMsgType.BINARY, data=b"\x00\x01payload")
+    ws = mock.MagicMock()
+    ws.receive = mock.AsyncMock(return_value=msg)
+    ws.send_bytes = mock.AsyncMock()
+    conn = AiohttpWSConnection(ws)
+    assert conn.supports_binary_frames is True
+    assert await conn.receive() == b"\x00\x01payload"
+    await conn.send_bytes(b"reply")
+    ws.send_bytes.assert_awaited_once_with(b"reply")
+
+
 async def test_ws_connection_receive_raises_on_unexpected_type():
-    msg = SimpleNamespace(type=web.WSMsgType.BINARY, data=b"x")
+    msg = SimpleNamespace(type=web.WSMsgType.PING, data=b"x")
     ws = mock.MagicMock()
     ws.receive = mock.AsyncMock(return_value=msg)
     conn = AiohttpWSConnection(ws)

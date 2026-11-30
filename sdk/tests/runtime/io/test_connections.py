@@ -368,6 +368,27 @@ async def test_websocket_connection_receives_streamed_json_message():
     assert await connection.receive() == '{"ok": true}'
 
 
+async def test_websocket_connection_sends_and_receives_binary_frames():
+    websocket = FakeWebSocket(
+        receive_batches=[[bytearray(b"\x00ab"), bytearray(b"cd\xff")]]
+    )
+    connection = WebSocketConnection(websocket)
+
+    assert connection.supports_binary_frames is True
+    await connection.send_bytes(b"\x01\x02payload")
+    assert websocket.sent == [(b"\x01\x02payload", False)]
+    assert await connection.receive() == b"\x00abcd\xff"
+
+
+async def test_websocket_connection_rejects_mixed_text_and_binary_fragments():
+    websocket = FakeWebSocket(receive_batches=[["text", b"bin"]])
+    connection = WebSocketConnection(websocket)
+
+    with pytest.raises(ConnectionClosedError, match="Mixed text and binary"):
+        await connection.receive()
+    assert websocket.closed is True
+
+
 async def test_websocket_connection_rejects_fragment_count_amplification(
     monkeypatch,
 ):

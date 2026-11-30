@@ -10,7 +10,11 @@ import logging
 import time
 from typing import Any
 
-from langbot_plugin.runtime.io.handler import Handler
+from langbot_plugin.runtime.io.handler import (
+    BOX_FILE_CHUNK_LENGTH,
+    BOX_FILE_CHUNK_MAX_LENGTH,
+    Handler,
+)
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.entities.io.errors import ActionCallError
 
@@ -615,19 +619,72 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         prepare_chunks = getattr(self.handler, "_prepare_box_file_chunks", None)
         configure_chunks = getattr(self.handler, "_configure_box_file_chunks", None)
         can_offer_chunks = callable(prepare_chunks) and callable(configure_chunks)
+        supports_binary = (
+            getattr(
+                getattr(self.handler, "conn", None), "supports_binary_frames", False
+            )
+            is True
+        )
+        transport_keys = {
+            "file_chunk_256k",
+            "file_chunk_max_bytes",
+            "file_chunk_binary",
+        }
         payload = {
-            key: value for key, value in config.items() if key != "file_chunk_256k"
+            key: value for key, value in config.items() if key not in transport_keys
         }
         if can_offer_chunks:
-            # The peer may send a large chunk before our INIT waiter resumes.
-            prepare_chunks()
+            supported_max_fn = getattr(
+                self.handler, "_supported_box_file_chunk_max_bytes", None
+            )
+            candidate_max = (
+                supported_max_fn(binary=supports_binary)
+                if callable(supported_max_fn)
+                else None
+            )
+            offered_max = (
+                max(
+                    BOX_FILE_CHUNK_LENGTH,
+                    min(candidate_max, BOX_FILE_CHUNK_MAX_LENGTH),
+                )
+                if type(candidate_max) is int
+                else BOX_FILE_CHUNK_MAX_LENGTH
+            )
+            # The peer may send a large or binary chunk before our INIT waiter resumes.
+            prepare_chunks(
+                max_chunk_bytes=offered_max,
+                binary=supports_binary,
+            )
             configure_chunks(False)
             payload["file_chunk_256k"] = True
+            payload["file_chunk_max_bytes"] = offered_max
+            if supports_binary:
+                payload["file_chunk_binary"] = True
         result = await self._call(LangBotToBoxAction.INIT, payload)
         if can_offer_chunks:
-            configure_chunks(
+            large_ack = (
                 isinstance(result, dict) and result.get("file_chunk_256k") is True
             )
+            if large_ack:
+                raw_max = result.get("file_chunk_max_bytes")
+                negotiated_max = (
+                    raw_max
+                    if (
+                        type(raw_max) is int
+                        and BOX_FILE_CHUNK_LENGTH <= raw_max <= offered_max
+                    )
+                    else BOX_FILE_CHUNK_LENGTH
+                )
+                negotiated_binary = (
+                    result.get("file_chunk_binary") is True and supports_binary
+                )
+                configure_chunks(
+                    True,
+                    max_chunk_bytes=negotiated_max,
+                    binary=negotiated_binary,
+                )
+            else:
+                configure_chunks(False)
         if (
             not isinstance(result, dict)
             or result.get("network_workspace") is not True

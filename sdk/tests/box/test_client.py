@@ -619,6 +619,8 @@ def test_ws_url_uses_generation_scoped_physical_session(client):
 
 @pytest.mark.anyio
 async def test_init_sends_config(client, handler):
+    from langbot_plugin.runtime.io.handler import BOX_FILE_CHUNK_MAX_LENGTH
+
     handler.call_action.return_value = {
         "initialized": True,
         "network_workspace": True,
@@ -628,7 +630,12 @@ async def test_init_sends_config(client, handler):
     await client.init({"backend": "nsjail", "foo": 1})
     args = handler.call_action.call_args.args
     assert args[0] is LangBotToBoxAction.INIT
-    assert args[1] == {"backend": "nsjail", "foo": 1, "file_chunk_256k": True}
+    assert args[1] == {
+        "backend": "nsjail",
+        "foo": 1,
+        "file_chunk_256k": True,
+        "file_chunk_max_bytes": BOX_FILE_CHUNK_MAX_LENGTH,
+    }
 
 
 @pytest.mark.anyio
