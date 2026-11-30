@@ -111,9 +111,15 @@ def test_tool_names_not_duplicated():
     names = [tool.name for tool in defs]
 
     assert len(names) == len(set(names)), f'Tool names contain duplicates: {names}'
-    assert (
-        set(names) == set(TOOLS) == {'workspace_search', 'workspace_describe', 'workspace_call', 'present_setup_plan'}
-    )
+    assert set(names) == set(TOOLS) == {
+        'workspace_search',
+        'workspace_describe',
+        'workspace_call',
+        'present_setup_plan',
+        'assistant_skill_list',
+        'assistant_skill_read',
+        'assistant_todo',
+    }
 
 
 # 2. 只有 view 权限的成员搜不到写操作
@@ -348,6 +354,10 @@ def test_domains_overview_and_system_prompt(mock_app):
     assert 'pipeline.configure_local_agent' in prompt
     assert 'list_resources' not in prompt
     assert 'monitoring.operation_logs' in prompt
+    assert 'Built-in Workspace Assistant Skills' in prompt
+    assert 'langbot-mcp-ops' in prompt
+    assert 'assistant_skill_read' in prompt
+    assert 'assistant_todo' in prompt
 
     # Overview length constraint
     from langbot.pkg.api.application.granted_operations import (

@@ -303,6 +303,9 @@ const jaJP = {
       workspace_search: 'ワークスペース機能を検索',
       workspace_describe: '操作定義を確認',
       workspace_call: 'ワークスペース操作を実行',
+      assistant_skill_list: '組み込みスキル一覧',
+      assistant_skill_read: '組み込みスキルを読む',
+      assistant_todo: 'タスクリスト',
     },
     resources: {
       models: 'チャットモデル検索',
