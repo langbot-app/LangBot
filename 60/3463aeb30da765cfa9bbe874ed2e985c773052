@@ -1,0 +1,29 @@
+sdk/src/langbot_plugin/runtime/io/connections/ws.py
+  s_de81cc6935ff12::t_28cdaffd677d59 26-32
+sdk/tests/runtime/io/test_connections.py
+  s_eabe57cbee6b70::t_0bdf53cfb69fed 392-409
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "603463aeb30da765cfa9bbe874ed2e985c773052",
+  "prompts": {},
+  "sessions": {
+    "s_de81cc6935ff12": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ec9-e8e5-78d2-bb2e-19b32f501807",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_eabe57cbee6b70": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22eca-abab-7503-aace-715d0f907094",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
