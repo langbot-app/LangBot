@@ -39,8 +39,18 @@ def merge_coverage_json(paths):
     merged = {}
     branch_totals = defaultdict(lambda: {'num': 0, 'covered': 0})
     for path in paths:
-        payload = json.loads(Path(path).read_text())
-        for filename, data in payload.get('files', {}).items():
+        try:
+            payload = json.loads(Path(path).read_text())
+        except (ValueError, OSError) as exc:
+            raise ValueError(f'{path}: {exc}') from exc
+        files = payload.get('files') if isinstance(payload, dict) else None
+        if not isinstance(files, dict) or not any(normalize_source_path(f).startswith('src/langbot/') for f in files):
+            raise ValueError(f'{path}: no src/langbot coverage files')
+        for filename, data in files.items():
+            for field in ('executed_lines', 'missing_lines'):
+                lines = data.get(field) if isinstance(data, dict) else None
+                if not isinstance(lines, list) or not all(type(line) is int and line > 0 for line in lines):
+                    raise ValueError(f'{path}: invalid {field} for {filename}')
             filename = normalize_source_path(filename)
             summary = data.get('summary', {})
             record = merged.setdefault(
@@ -392,6 +402,7 @@ def render_markdown(report):
     lines = [
         '## E2E Core coverage report',
         '',
+        f'- Coverage inputs: {len(report["coverage_json"])}',
         f'- Statements: {core["covered_statements"]}/{core["statements"]} ({core["coverage_percent"]:.2f}%)',
         f'- Branches: {core["covered_branches"]}/{core["branches"]} ({core["branch_coverage_percent"]:.2f}%)',
         '',
@@ -437,7 +448,10 @@ def main(argv=None):
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)
     args.output.mkdir(parents=True, exist_ok=True)
-    report = build_report(args.coverage_json, args.module_graph, args.storage_boundaries)
+    try:
+        report = build_report(args.coverage_json, args.module_graph, args.storage_boundaries)
+    except ValueError as exc:
+        parser.error(str(exc))
     (args.output / 'e2e-coverage-report.json').write_text(json.dumps(report, indent=2) + '\n')
     (args.output / 'e2e-coverage-report.md').write_text(render_markdown(report))
     if report['errors']:

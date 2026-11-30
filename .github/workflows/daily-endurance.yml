@@ -401,6 +401,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/run-api-contracts
+        with:
+          collect-coverage: 'true'
 
   state-isolation-contracts:
     name: Daily state, isolation, CLI, and plugin-lifecycle contracts
@@ -439,7 +441,7 @@ jobs:
             printf '%s\n' "$suite" > ".qa/daily-state-isolation/$suite/daily-workload.txt"
             set +e
             uv run --no-sync python -m tools.entrypoints.regression_ci \
-              --suite "$suite" --lbctl "$LBCTL_BIN" --plugins plugins \
+              --suite "$suite" --collect-coverage --lbctl "$LBCTL_BIN" --plugins plugins \
               --output ".qa/daily-state-isolation/$suite/run"
             suite_rc=$?
             set -e
@@ -528,6 +530,8 @@ jobs:
             .qa/daily-state-isolation/*/daily-workload.txt
             .qa/daily-state-isolation/*/step-outcome.txt
             .qa/daily-state-isolation/*/run/gate/gate.json
+            .qa/daily-state-isolation/*/run/gate/e2e-coverage.json
+            .qa/daily-state-isolation/*/run/gate/e2e-coverage-errors.json
             .qa/daily-state-isolation/*/run/gate/run-manifest.json
             .qa/daily-state-isolation/*/run/gate/trace-index.json
             .qa/daily-state-isolation/*/run/gate/observations.jsonl
@@ -640,7 +644,7 @@ jobs:
           printf 'state\n' > .qa/daily-pg/state/daily-workload.txt
           set +e
           uv run --no-sync python -m tools.entrypoints.regression_ci \
-            --suite state \
+            --suite state --collect-coverage \
             --database-url "postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_STATE_DB}" \
             --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily-pg/state/run
           state_rc=$?
@@ -731,6 +735,8 @@ jobs:
             .qa/daily-pg/*/step-outcome.txt
             .qa/daily-pg/*/run/gate/mixed.json
             .qa/daily-pg/*/run/gate/gate.json
+            .qa/daily-pg/state/run/gate/e2e-coverage.json
+            .qa/daily-pg/state/run/gate/e2e-coverage-errors.json
             .qa/daily-pg/*/run/gate/run-manifest.json
             .qa/daily-pg/*/run/gate/trace-index.json
             .qa/daily-pg/*/run/gate/observations.jsonl
@@ -808,9 +814,15 @@ jobs:
           path: .qa/artifacts/pg
       - name: Aggregate unified daily blackbox coverage dashboard
         run: |
+          run_args=()
+          http_log_args=()
+          missing_suites=()
+          cov_files=()
+          coverage_errors=()
+
           resolve_suite_root() {
             for candidate in "$@"; do
-              if [ -f "$candidate/gate/suite/profile.json" ]; then
+              if [ -d "$candidate/gate" ]; then
                 printf '%s\n' "$candidate"
                 return 0
               fi
@@ -818,99 +830,99 @@ jobs:
             return 1
           }
 
-          endurance_lanes=()
+          add_suite() {
+            local label=$1 collect=$2 run_dir
+            shift 2
+            if ! run_dir="$(resolve_suite_root "$@")"; then
+              missing_suites+=("$label")
+              if [[ "$collect" == true ]]; then coverage_errors+=("$label: missing artifact"); fi
+              return
+            fi
+            if [[ "$collect" == true ]]; then
+              if [[ -f "$run_dir/gate/e2e-coverage-errors.json" ]]; then
+                coverage_errors+=("$label: $run_dir/gate/e2e-coverage-errors.json")
+              elif [[ ! -s "$run_dir/gate/e2e-coverage.json" ]]; then
+                coverage_errors+=("$label: missing $run_dir/gate/e2e-coverage.json")
+              else
+                cov_files+=("$run_dir/gate/e2e-coverage.json")
+              fi
+            fi
+            if [[ ! -f "$run_dir/gate/suite/profile.json" ]]; then
+              missing_suites+=("$label")
+              return
+            fi
+            run_args+=(--run "$run_dir/gate/suite")
+            if [[ -f "$run_dir/core.log" ]]; then
+              http_log_args+=(--http-log "$run_dir/core.log")
+            fi
+            if [[ -f "$run_dir/restart-checks/profile.json" ]]; then
+              run_args+=(--run "$run_dir/restart-checks")
+            elif [[ "$label" == faults && "$RESTART_SERVICES" == true ]]; then
+              missing_suites+=("faults/restart-checks")
+            fi
+          }
+
           case "$WORKLOAD" in
             all|both) endurance_lanes=(mixed contracts faults) ;;
             mixed|contracts|faults) endurance_lanes=("$WORKLOAD") ;;
             *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
           esac
-
-          run_args=()
-          http_log_args=()
-          missing_suites=()
-
           for lane in "${endurance_lanes[@]}"; do
-            if run_dir="$(resolve_suite_root \
+            collect=false
+            if [[ "$lane" == contracts ]]; then collect=true; fi
+            add_suite "$lane" "$collect" \
               ".qa/artifacts/daily/daily/$lane/run" \
               ".qa/artifacts/daily/$lane/run" \
-              ".qa/artifacts/daily/.qa/daily/$lane/run")"; then
-              run_args+=(--run "$run_dir/gate/suite")
-              if [ -f "$run_dir/restart-checks/profile.json" ]; then
-                run_args+=(--run "$run_dir/restart-checks")
-              elif [[ "$lane" == faults && "$RESTART_SERVICES" == true ]]; then
-                missing_suites+=("faults/restart-checks")
-              fi
-              if [ -f "$run_dir/core.log" ]; then
-                http_log_args+=(--http-log "$run_dir/core.log")
-              fi
-            else
-              missing_suites+=("$lane")
-            fi
+              ".qa/artifacts/daily/.qa/daily/$lane/run"
           done
-
-          if api_dir="$(resolve_suite_root \
+          add_suite api true \
             ".qa/artifacts/api" \
             ".qa/artifacts/api/api" \
-            ".qa/artifacts/api/.qa/api")"; then
-            run_args+=(--run "$api_dir/gate/suite")
-            if [ -f "$api_dir/core.log" ]; then
-              http_log_args+=(--http-log "$api_dir/core.log")
-            fi
-          else
-            missing_suites+=(api)
-          fi
-
+            ".qa/artifacts/api/.qa/api"
           for suite in state isolation cli plugin-lifecycle; do
-            if run_dir="$(resolve_suite_root \
+            add_suite "$suite" true \
               ".qa/artifacts/state-isolation/$suite/run" \
               ".qa/artifacts/state-isolation/daily-state-isolation/$suite/run" \
-              ".qa/artifacts/state-isolation/.qa/daily-state-isolation/$suite/run")"; then
-              run_args+=(--run "$run_dir/gate/suite")
-              if [ -f "$run_dir/restart-checks/profile.json" ]; then
-                run_args+=(--run "$run_dir/restart-checks")
-              fi
-              if [ -f "$run_dir/core.log" ]; then
-                http_log_args+=(--http-log "$run_dir/core.log")
-              fi
-            else
-              missing_suites+=("$suite")
-            fi
+              ".qa/artifacts/state-isolation/.qa/daily-state-isolation/$suite/run"
           done
-
           for lane in mixed state; do
-            if run_dir="$(resolve_suite_root \
+            collect=false
+            if [[ "$lane" == state ]]; then collect=true; fi
+            add_suite "pg-$lane" "$collect" \
               ".qa/artifacts/pg/$lane/run" \
               ".qa/artifacts/pg/daily-pg/$lane/run" \
-              ".qa/artifacts/pg/.qa/daily-pg/$lane/run")"; then
-              run_args+=(--run "$run_dir/gate/suite")
-              if [ -f "$run_dir/core.log" ]; then
-                http_log_args+=(--http-log "$run_dir/core.log")
-              fi
-            else
-              missing_suites+=("pg-$lane")
-            fi
+              ".qa/artifacts/pg/.qa/daily-pg/$lane/run"
           done
-
-          if (( ${#run_args[@]} == 0 )); then
-            echo "No suite coverage evidence produced for workload=$WORKLOAD" >&2
-            exit 1
-          fi
 
           priority_args=()
           if [[ ( "$WORKLOAD" == all || "$WORKLOAD" == both ) && "$RESTART_SERVICES" == true ]]; then
             priority_args=(--require-priority P0)
           fi
 
-          set +e
-          python -m tools.entrypoints.regression_coverage \
-            "${run_args[@]}" "${http_log_args[@]}" "${priority_args[@]}" \
-            --output .qa/daily-coverage
-          status=$?
-          set -e
+          status=0
+          if (( ${#run_args[@]} == 0 )); then
+            echo "No suite coverage evidence produced for workload=$WORKLOAD" >&2
+            status=1
+          else
+            python -m tools.entrypoints.regression_coverage \
+              "${run_args[@]}" "${http_log_args[@]}" "${priority_args[@]}" \
+              --output .qa/daily-coverage || status=$?
+          fi
 
           if [ -f .qa/daily-coverage/coverage.md ]; then
             printf '\n' >> "$GITHUB_STEP_SUMMARY"
             cat .qa/daily-coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if (( ${#coverage_errors[@]} )); then
+            printf 'E2E Core coverage unavailable for %s\n' "${coverage_errors[@]}" >&2
+            status=1
+          elif python -m tools.entrypoints.e2e_coverage_report \
+            --coverage-json "${cov_files[@]}" --output .qa/daily-coverage; then
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+            cat .qa/daily-coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            status=1
           fi
 
           if (( ${#missing_suites[@]} > 0 )); then
@@ -926,6 +938,8 @@ jobs:
           path: |
             .qa/daily-coverage/coverage.json
             .qa/daily-coverage/coverage.md
+            .qa/daily-coverage/e2e-coverage-report.json
+            .qa/daily-coverage/e2e-coverage-report.md
           if-no-files-found: warn
           retention-days: 30
 
