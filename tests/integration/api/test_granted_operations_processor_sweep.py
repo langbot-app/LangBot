@@ -222,6 +222,12 @@ def sweep_app(monkeypatch):
     ap.model_mgr.get_available_requesters_info = lambda model_type=None: []
     ap.model_mgr.get_available_requester_info_by_name = lambda name: {'name': name}
 
+    # Schedule service
+    ap.schedule_service.list_schedules = AsyncMock(return_value=[])
+    ap.schedule_service.get_schedule = AsyncMock(return_value={'uuid': 'sched-1'})
+    ap.schedule_service.preview_schedule = AsyncMock(return_value={'next_runs': [], 'warning': None})
+    ap.schedule_service.list_runs = AsyncMock(return_value=[])
+
     api = ApplicationAPI(ap)
     ap.application_api = api
     return ap
@@ -277,6 +283,9 @@ MIN_READ_PARAMS = {
     'provider.get': {'provider_uuid': 'pr-1'},
     'provider.models.count': {'provider_uuid': 'pr-1'},
     'requester.get': {'requester_name': 'req-1'},
+    'schedule.get': {'schedule_uuid': 'sched-1'},
+    'schedule.preview': {'schedule_data': {'schedule_type': 'interval', 'interval_seconds': 60}},
+    'schedule.runs': {'schedule_uuid': 'sched-1'},
     'skill.file.list': {'skill_name': 'sk-1'},
     'skill.file.read': {'skill_name': 'sk-1', 'path': 'README.md'},
     'skill.get': {'skill_name': 'sk-1'},
