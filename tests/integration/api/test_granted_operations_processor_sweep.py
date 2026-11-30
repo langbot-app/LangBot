@@ -408,28 +408,21 @@ async def test_processor_sweep_sampled_write_operations(sweep_app):
             assert result['operation']['side_effect'] is True
 
 
-async def test_processor_cannot_call_assistant_only_operation(sweep_app):
-    """Verify processor is denied from calling assistant-only operations."""
+@pytest.mark.parametrize(
+    'operation_id', ['mcp.server.create', 'monitoring.operation_logs', 'pipeline.configure_local_agent']
+)
+async def test_processor_cannot_call_assistant_only_operation(sweep_app, operation_id):
     proc_ctx = await build_processor_request_context(
         sweep_app,
         workspace_uuid='ws-sweep',
         processor_kind='agent',
         processor_uuid='agent-sweep',
         run_id='run-sweep',
-        operation_ids=['mcp.server.create', 'bot.list'],
+        operation_ids=[operation_id, 'bot.list'],
     )
-
-    # mcp.server.create is exposure='assistant', not 'all'
-    result = await call(
-        sweep_app,
-        proc_ctx,
-        'mcp.server.create',
-        {'server_data': {'name': 's1', 'command': 'ls'}},
-        consumer='processor',
-        granted=['mcp.server.create'],
-    )
+    assert not list_granted(sweep_app, proc_ctx, consumer='processor', granted=[operation_id])
+    result = await call(sweep_app, proc_ctx, operation_id, {}, consumer='processor', granted=[operation_id])
     assert result['ok'] is False
-    assert result['error']['code'] == 'not_found'
     assert result['error']['code'] == 'not_found'
 
 

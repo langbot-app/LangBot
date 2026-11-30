@@ -86,7 +86,9 @@ def test_every_declared_exposure_is_registered_in_the_application_catalog():
     app = _app()
     api = ApplicationAPI(app)
     assert len({item.tool_name for item in MCP_EXPOSURES}) == len(MCP_EXPOSURES)
-    assert all(item.operation_id in api._operations for item in MCP_EXPOSURES)
+    declared = {item.operation_id for item in MCP_EXPOSURES}
+    assert declared <= api._operations.keys()
+    assert declared.isdisjoint({'monitoring.operation_logs', 'pipeline.configure_local_agent'})
 
 
 @pytest.mark.asyncio

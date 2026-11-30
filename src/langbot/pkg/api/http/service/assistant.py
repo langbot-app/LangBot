@@ -15,7 +15,7 @@ from ..authz import Permission, require_permission
 from ..context import ExecutionContext, PrincipalType
 from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_write
 from .assistant_context import model_context
-from .assistant_tools import execute_tool, tool_definitions, validate_call
+from .assistant_tools import execute_tool, tool_definitions, validate_proposal
 from .secrets import redact_secrets
 
 
@@ -517,7 +517,9 @@ class AssistantService:
                         for call in calls:
                             function = call['function']
                             try:
-                                validate_call(context, function['name'], json.loads(function['arguments'] or '{}'))
+                                validate_proposal(
+                                    self.ap, context, function['name'], json.loads(function['arguments'] or '{}')
+                                )
                                 valid_calls.append(call)
                             except Exception:
                                 invalid_calls[call['id']] = {'error': 'Invalid or unauthorized tool arguments.'}
@@ -645,7 +647,7 @@ class AssistantService:
         if approved:
             for call in calls:
                 func = call['function']
-                validate_call(context, func['name'], json.loads(func['arguments'] or '{}'))
+                validate_proposal(self.ap, context, func['name'], json.loads(func['arguments'] or '{}'))
         for call in calls:
             func = call['function']
             if not approved:
@@ -685,5 +687,7 @@ class AssistantService:
                     await self._save(context, conversation, 'failed', 'tool_failed')
                     raise AssistantError('tool_failed')
             self._append_result(conversation, call, result)
+            if approved and not read_only_batch and isinstance(result, dict) and result.get('ok') is False:
+                raise AssistantError('tool_failed')
             await self._save(context, conversation, 'running')
             await self._snapshot(conversation, on_event)
