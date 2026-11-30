@@ -91,8 +91,11 @@ test('setup choices survive refresh and submit the selected options', async ({
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto('/home/bots');
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const ask = page.getByRole('button', { name: 'Ask assistant' });
+  await ask.click();
   await expect(assistant.getByText('Setup plan')).toBeVisible();
   await page.reload();
+  await ask.click();
   const plan = assistant.getByText('Setup plan').locator('..').locator('..');
   await expect(plan.getByRole('radio', { name: /Reuse qq/ })).toBeChecked();
   await plan.getByRole('radio', { name: /Create new/ }).check();
@@ -175,7 +178,7 @@ test('a conversation paused after repeated checks can continue', async ({
   expect(submitted).toMatchObject({ revision: 1, continue_run: true });
 });
 
-test('resizes from the top handle, keeps height on reopen, and fits small viewports', async ({
+test('opens beside the application, is resized, and lies over it on small screens', async ({
   page,
 }) => {
   await installLangBotApiMocks(page, {
@@ -193,141 +196,132 @@ test('resizes from the top handle, keeps height on reopen, and fits small viewpo
     }),
   );
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/home/bots');
   const panel = page.getByRole('dialog', { name: 'Workspace assistant' });
-  const handle = panel.getByRole('separator', {
-    name: 'Resize assistant height',
-  });
-  await expect(handle).toBeVisible();
-  const initial = (await panel.boundingBox())!;
-  const grip = (await handle.boundingBox())!;
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(
-    grip.x + grip.width / 2,
-    grip.y + grip.height / 2 - 140,
-    { steps: 8 },
+  const bar = page.locator('[data-slot="app-bar"]');
+  const ask = bar.getByRole('button', { name: 'Ask assistant' });
+  const surface = page.locator('[data-slot="app-surface"]');
+  const sidebar = page.locator('[data-slot="sidebar"]');
+  await ask.click();
+  await expect(panel).toHaveCount(0);
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+  const whole = (await surface.boundingBox())!;
+  expect(whole.width).toBe(1424);
+
+  // The surface gives way; nothing of it is covered.
+  await ask.click();
+  await expect(panel.getByRole('textbox')).toBeFocused();
+  await expect(ask).toHaveAttribute('aria-expanded', 'true');
+  const beside = (await panel.boundingBox())!;
+  const shrunk = (await surface.boundingBox())!;
+  expect(beside.width).toBe(400);
+  expect(shrunk.x + shrunk.width).toBeLessThanOrEqual(beside.x);
+  expect(beside.x + beside.width).toBeLessThanOrEqual(1440);
+  expect(beside.y + beside.height).toBeLessThanOrEqual(
+    (await bar.boundingBox())!.y + 1,
   );
+  // The sidebar makes room, can be opened anyway, and comes back by itself.
+  await expect(sidebar).toHaveAttribute('data-state', 'collapsed');
+  await page.getByRole('button', { name: 'Toggle Sidebar' }).first().click();
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+  expect(
+    await page.evaluate(() => localStorage.getItem('sidebar_state')),
+  ).toBeNull();
+  await page.getByRole('button', { name: 'Toggle Sidebar' }).first().click();
+
+  const handle = panel.getByRole('separator', {
+    name: 'Resize assistant width',
+  });
+  const grip = (await handle.boundingBox())!;
+  await page.mouse.move(grip.x + 4, 400);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 4 - 120, 400, { steps: 8 });
   await page.mouse.up();
   await expect
-    .poll(async () => (await panel.boundingBox())!.height)
-    .toBeCloseTo(initial.height + 140, 0);
-  const expanded = (await panel.boundingBox())!;
-  expect(expanded.y + expanded.height).toBeCloseTo(
-    initial.y + initial.height,
-    0,
-  );
-  await panel
-    .getByRole('button', { name: 'Collapse workspace assistant', exact: true })
-    .click();
-  const dock = page.getByRole('button', {
-    name: 'Expand workspace assistant',
-    exact: true,
-  });
-  await expect(dock).toBeVisible();
-  expect((await dock.boundingBox())!.height).toBe(21);
-  await dock.click();
-  await expect
-    .poll(async () => (await panel.boundingBox())!.height)
-    .toBeCloseTo(expanded.height, 0);
+    .poll(async () => (await panel.boundingBox())!.width)
+    .toBeCloseTo(520, 0);
   await page.reload();
-  await expect(panel).toBeVisible();
   await expect
-    .poll(async () => (await panel.boundingBox())!.height)
-    .toBeCloseTo(expanded.height, 0);
+    .poll(async () => (await panel.boundingBox())!.width)
+    .toBeCloseTo(520, 0);
   await handle.focus();
   await page.keyboard.press('Home');
-  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(280);
-  await page.keyboard.press('ArrowUp');
-  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(304);
-  await page.keyboard.press('End');
-  const preferredHeight = page.viewportSize()!.height - 48;
-  await expect
-    .poll(async () => (await panel.boundingBox())!.height)
-    .toBe(page.viewportSize()!.height - 48);
-  await page.setViewportSize({ width: 375, height: 580 });
-  await expect
-    .poll(async () => (await panel.boundingBox())!.y)
-    .toBeGreaterThanOrEqual(48);
-  await expect(panel.getByRole('textbox')).toBeVisible();
-  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(532);
-  await page.reload();
-  await expect(panel).toBeVisible();
-  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(532);
-  expect(
-    await page.evaluate(() =>
-      localStorage.getItem('langbot-assistant-panel-height'),
-    ),
-  ).toBe(String(preferredHeight));
-  await page.setViewportSize({ width: 1280, height: 1000 });
-  await expect
-    .poll(async () => (await panel.boundingBox())!.height)
-    .toBe(preferredHeight);
-  const moveHandle = panel.getByRole('slider', {
-    name: 'Move assistant horizontally',
-  });
-  const beforeMove = (await panel.boundingBox())!;
-  const title = (await moveHandle.boundingBox())!;
-  await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(
-    title.x + title.width / 2 + 180,
-    title.y + title.height / 2,
-    { steps: 8 },
-  );
-  await page.mouse.up();
-  await expect
-    .poll(async () => (await panel.boundingBox())!.x)
-    .toBeCloseTo(beforeMove.x + 180, 0);
-  await page.reload();
-  await expect(panel).toBeVisible();
-  await expect
-    .poll(async () => (await panel.boundingBox())!.x)
-    .toBeCloseTo(beforeMove.x + 180, 0);
-  await moveHandle.focus();
-  await page.keyboard.press('End');
-  await expect
-    .poll(async () => {
-      const box = (await panel.boundingBox())!;
-      return box.x + box.width;
-    })
-    .toBe(1268);
-  await page.keyboard.press('Home');
-  await expect.poll(async () => (await panel.boundingBox())!.x).toBe(12);
-  await page.setViewportSize({ width: 375, height: 580 });
-  await expect.poll(async () => (await panel.boundingBox())!.x).toBe(12);
-  expect((await panel.boundingBox())!.width).toBe(351);
-  await page.reload();
-  await expect(panel).toBeVisible();
-  await expect.poll(async () => (await panel.boundingBox())!.x).toBe(12);
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect.poll(async () => (await panel.boundingBox())!.x).toBe(12);
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(320);
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(344);
+
   await panel
     .getByRole('button', { name: 'Collapse workspace assistant', exact: true })
     .click();
-  await expect(dock).toBeVisible();
-  const dockBox = (await dock.boundingBox())!;
-  const startX = dockBox.x + dockBox.width / 2;
-  const startY = dockBox.y + dockBox.height / 2;
-  await page.mouse.move(startX, startY);
-  await page.mouse.down();
-  await page.mouse.move(startX + 150, startY, { steps: 8 });
-  await page.mouse.up();
-  await expect(dock).toBeVisible();
   await expect(panel).toHaveCount(0);
-  await expect
-    .poll(async () => (await dock.boundingBox())!.x)
-    .toBeCloseTo(dockBox.x + 150, 0);
-  await dock.click();
-  await expect(panel).toBeVisible();
-  await expect
-    .poll(async () => (await panel.boundingBox())!.x)
-    .toBeCloseTo(162, 0);
+  await expect(ask).toBeFocused();
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+  expect((await surface.boundingBox())!.width).toBe(whole.width);
+
+  // On a phone it lies over the page and above the bar, and starts closed.
+  await page.setViewportSize({ width: 375, height: 667 });
+  await ask.click();
+  const over = (await panel.boundingBox())!;
+  expect(over.x).toBe(0);
+  expect(over.width).toBe(375);
+  expect(over.y + over.height).toBeLessThanOrEqual(
+    (await bar.boundingBox())!.y + 1,
+  );
+  await expect(handle).toBeHidden();
+  await expect(panel.getByRole('textbox')).toBeInViewport();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375);
   await page.reload();
-  await expect(panel).toBeVisible();
+  await expect(ask).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});
+
+test('work in progress is shown in the bar at the bottom', async ({ page }) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const item = {
+    source: 'execution',
+    id: 'run-1',
+    event_id: 'run-1',
+    status: 'running',
+    status_group: 'running',
+    title: 'message.received',
+    event_type: 'message.received',
+    target_kind: 'agent',
+    target_id: 'agent-1',
+    target_name: 'Support',
+    bot_id: 'bot-1',
+    bot_name: 'Website bot',
+    created_at_ms: 1,
+    progress_event: 'tool.started',
+  };
+  await page.route('**/api/v1/monitoring/in-flight/stream', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({
+        kind: 'snapshot',
+        data: { items: [item], active_total: 1, truncated: false },
+      })}\n\n`,
+    }),
+  );
+  await page.goto('/home/bots');
+  const bar = page.locator('[data-slot="app-bar"]');
+  const status = bar.getByRole('button', { name: 'In flight: 1' });
+  await expect(status).toContainText('Calling a tool', { timeout: 20_000 });
+  await status.click();
+  const list = page.getByRole('dialog', { name: 'In flight' });
+  await expect(list.getByText('Website bot')).toBeVisible();
+  await expect(list.getByText('Support')).toBeVisible();
+  const barTop = (await bar.boundingBox())!.y;
   await expect
-    .poll(async () => (await panel.boundingBox())!.x)
-    .toBeCloseTo(162, 0);
+    .poll(async () => {
+      const box = (await list.boundingBox())!;
+      return box.y + box.height;
+    })
+    .toBeLessThanOrEqual(barTop);
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
 });
 
 test('sending survives model labels appearing and disappearing in stream snapshots', async ({
@@ -1236,7 +1230,7 @@ test('opens pages only while showing the conversation, and never over unsaved ed
   await expect(page).toHaveURL(/\/home\/knowledge\?id=new$/);
   state.commands.length = 0;
   await page
-    .getByRole('button', { name: 'Expand workspace assistant', exact: true })
+    .getByRole('button', { name: 'Ask assistant', exact: true })
     .click();
   // The user may go there anyway.
   await assistant.getByRole('button', { name: 'Open “QQ bot”' }).click();
@@ -1255,6 +1249,8 @@ test('lists in the sidebar follow what the assistant changes', async ({
   await page.route('**/api/v1/workflows', (route) =>
     route.fulfill({ json: { code: 0, data: { workflows } } }),
   );
+  // Wide enough for the sidebar beside the assistant.
+  await page.setViewportSize({ width: 1680, height: 900 });
   await page.goto('/home/workflows');
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
   await expect(assistant.getByText('Build it', { exact: true })).toBeVisible();

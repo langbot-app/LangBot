@@ -1,19 +1,18 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import {
-  ChevronDown,
-  CircleAlert,
-  LoaderCircle,
-  Plus,
-  Send,
-  Square,
-} from 'lucide-react';
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { CircleAlert, LoaderCircle, Plus, Send, Square, X } from 'lucide-react';
 import QrCodeLoginDialog, {
   QrLoginPlatform,
 } from '../qrcode-login/QrCodeLoginDialog';
 import {
-  RiSparkling2Line,
-  RiArrowUpSLine,
   RiCompass3Line,
   RiMagicLine,
   RiArrowRightUpLine,
@@ -63,6 +62,7 @@ import {
 } from './AssistantApproval';
 import AssistantPlan from './AssistantPlan';
 import { type AssistantTool, useToolLabel } from './AssistantToolResult';
+import { ShellBarContext } from '../app-shell/shell-bar';
 import AssistantTurn from './AssistantTurn';
 import { onAskAssistant } from './assistant-bridge';
 import PageChip, { useMessagePage } from './PageChip';
@@ -164,7 +164,7 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
         models={models}
         initialModel={localModel}
         setup={
-          <div className="mx-3 mb-[max(0.75rem,env(safe-area-inset-bottom))] shrink-0 border-t pt-3">
+          <div className="mx-4 mb-2 shrink-0 border-t pt-3">
             <p
               className="text-[13px] leading-relaxed text-muted-foreground"
               role={failed ? 'alert' : undefined}
@@ -256,9 +256,13 @@ function writeStorage(key: string, value: string) {
   }
 }
 
-const ASSISTANT_HEIGHT_STORAGE_KEY = 'langbot-assistant-panel-height';
-const ASSISTANT_POSITION_STORAGE_KEY = 'langbot-assistant-panel-position';
-const ASSISTANT_OPEN_STORAGE_KEY = 'langbot-assistant-panel-open';
+const ASSISTANT_WIDTH_STORAGE_KEY = 'langbot-assistant-width';
+const ASSISTANT_OPEN_STORAGE_KEY = 'langbot-assistant-open';
+const WIDTH_MIN = 320;
+const WIDTH_DEFAULT = 400;
+const WIDTH_MAX = 720;
+// Beside the application; on smaller screens it lies over it instead.
+const BESIDE = '(min-width: 1024px)';
 
 const QR_PLATFORMS = new Set<string>([
   'qqofficial',
@@ -298,20 +302,18 @@ function AssistantPanel({
   const toolLabel = useToolLabel();
   const initialModelUuid = initialModel?.uuid;
   const modelStorageKey = `${storageKey}:model`;
-  const [open, setOpen] = useState(() => {
-    try {
-      return localStorage.getItem(ASSISTANT_OPEN_STORAGE_KEY) !== 'false';
-    } catch {
-      return true;
-    }
-  });
+  const bar = useContext(ShellBarContext);
+  const [open, setOpen] = useState(
+    () =>
+      window.matchMedia(BESIDE).matches &&
+      readStorage(ASSISTANT_OPEN_STORAGE_KEY) === 'true',
+  );
   useEffect(() => {
-    try {
-      localStorage.setItem(ASSISTANT_OPEN_STORAGE_KEY, String(open));
-    } catch {
-      // The panel remains usable when browser storage is unavailable.
-    }
+    // Over the page it is opened for a moment; that is no preference.
+    if (window.matchMedia(BESIDE).matches)
+      writeStorage(ASSISTANT_OPEN_STORAGE_KEY, String(open));
   }, [open]);
+  const [opening, setOpening] = useState(false);
   const [closing, setClosing] = useState(false);
 
   const [qrDialogOpen, setQrDialogOpen] = useState(false);
@@ -357,61 +359,20 @@ function AssistantPanel({
       toast.error(t('assistant.botBindFailed'));
     }
   };
-  const [horizontalPosition, setHorizontalPosition] = useState(() => {
-    try {
-      const saved = Number(
-        localStorage.getItem(ASSISTANT_POSITION_STORAGE_KEY),
-      );
-      return Number.isFinite(saved) ? Math.max(-1, Math.min(1, saved)) : 0;
-    } catch {
-      return 0;
-    }
-  });
-  const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
-  useEffect(() => {
-    const updateWidth = () => setViewportWidth(window.innerWidth);
-    window.addEventListener('resize', updateWidth);
-    return () => window.removeEventListener('resize', updateWidth);
-  }, []);
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        ASSISTANT_POSITION_STORAGE_KEY,
-        String(horizontalPosition),
-      );
-    } catch {
-      // Positioning remains available when storage is blocked.
-    }
-  }, [horizontalPosition]);
-  // Store a relative position so it follows screen changes while keeping a
-  // 12px margin. The collapsed dock remains aligned with the expanded panel.
-  const horizontalRange = Math.max(0, (viewportWidth - 480 - 24) / 2);
-  const moveStart = useRef<{ x: number; offset: number } | null>(null);
-  const dockWasDragged = useRef(false);
-  const [panelHeight, setPanelHeight] = useState<number | undefined>(() => {
-    try {
-      const saved = Number(localStorage.getItem(ASSISTANT_HEIGHT_STORAGE_KEY));
-      return Number.isFinite(saved) && saved > 0
-        ? Math.max(280, saved)
-        : undefined;
-    } catch {
-      return undefined;
-    }
+  const [panelWidth, setPanelWidth] = useState(() => {
+    const saved = Number(readStorage(ASSISTANT_WIDTH_STORAGE_KEY));
+    return saved > 0
+      ? Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, saved))
+      : WIDTH_DEFAULT;
   });
   useEffect(() => {
-    if (panelHeight === undefined) return;
-    try {
-      localStorage.setItem(ASSISTANT_HEIGHT_STORAGE_KEY, String(panelHeight));
-    } catch {
-      // Resizing still works when browser storage is unavailable.
-    }
-  }, [panelHeight]);
+    writeStorage(ASSISTANT_WIDTH_STORAGE_KEY, String(panelWidth));
+  }, [panelWidth]);
   const panelRef = useRef<HTMLElement>(null);
-  const resizeStart = useRef<{ y: number; height: number } | null>(null);
-  const resizeHeight = (height: number) => {
-    const maximum = Math.max(160, window.innerHeight - 48);
-    setPanelHeight(Math.min(maximum, Math.max(Math.min(280, maximum), height)));
-  };
+  const resizeStart = useRef<{ x: number; width: number } | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const resizeWidth = (width: number) =>
+    setPanelWidth(Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, width))));
   const closeTimer = useRef<number | null>(null);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [text, setText] = useState('');
@@ -487,10 +448,16 @@ function AssistantPanel({
       return;
     }
     setClosing(true);
-    closeTimer.current = window.setTimeout(finish, 180);
+    closeTimer.current = window.setTimeout(finish, 200);
   }
 
   function expand() {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+      setClosing(false);
+    }
+    setOpening(true);
     setOpen(true);
     window.requestAnimationFrame(() => input.current?.focus());
   }
@@ -499,7 +466,7 @@ function AssistantPanel({
     () =>
       onAskAssistant((request) => {
         setText(request);
-        setOpen(true);
+        expand();
         window.requestAnimationFrame(() => {
           input.current?.focus();
           input.current?.setSelectionRange(request.length, request.length);
@@ -708,7 +675,7 @@ function AssistantPanel({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [open, conversation, busy, pendingText, liveText, liveTool, panelHeight]);
+  }, [open, conversation, busy, pendingText, liveText, liveTool, panelWidth]);
 
   async function submit(
     approved?: boolean,
@@ -854,238 +821,121 @@ function AssistantPanel({
     }
   }
 
-  return createPortal(
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3">
-      <div
-        className="flex w-full max-w-[480px] justify-center"
-        style={{
-          transform: `translateX(${horizontalPosition * horizontalRange}px)`,
-        }}
-      >
-        {!open && (
+  const waiting =
+    conversation?.status === 'approval' || conversation?.status === 'choice';
+
+  return (
+    <>
+      {bar &&
+        createPortal(
           <Button
             ref={expandButton}
-            className={`pointer-events-auto touch-none select-none active:cursor-grabbing h-[calc(21px+env(safe-area-inset-bottom))] min-h-0 w-24 gap-2 rounded-b-none rounded-t-md border-0 bg-[#2288ee] px-3 py-0 pb-[env(safe-area-inset-bottom)] text-white shadow-lg hover:bg-[#2277e0] ${styles.dock}`}
-            title={t('assistant.expand')}
-            aria-label={t('assistant.expand')}
-            aria-expanded={false}
+            variant={open && !closing ? 'secondary' : 'ghost'}
+            size="sm"
+            className="h-7 gap-1.5 px-2 text-xs font-normal"
+            aria-expanded={open && !closing}
             aria-controls={panelId}
+            onClick={open && !closing ? collapse : expand}
+          >
+            {working ? (
+              <LoaderCircle className="size-3.5 animate-spin text-[#2288ee]" />
+            ) : (
+              <RiMagicLine
+                aria-hidden="true"
+                className="size-3.5 text-[#2288ee]"
+              />
+            )}
+            {t('assistant.ask')}
+            {waiting && (
+              <Badge className="h-4 px-1.5 text-[10px] font-normal">
+                {t('assistant.needsYou')}
+              </Badge>
+            )}
+          </Button>,
+          bar,
+        )}
+      {open && (
+        <section
+          ref={panelRef}
+          style={{ '--assistant-width': `${panelWidth}px` } as CSSProperties}
+          id={panelId}
+          data-assistant-panel
+          inert={closing}
+          role="dialog"
+          aria-modal={false}
+          aria-labelledby={`${panelId}-title`}
+          className={`absolute inset-y-0 right-0 z-30 flex w-full overflow-hidden bg-sidebar md:w-[min(var(--assistant-width),100%)] md:border-l lg:relative lg:z-auto lg:w-(--assistant-width) lg:max-w-[calc(100vw-32rem)] lg:shrink-0 lg:border-l-0 ${opening ? styles.opening : ''} ${closing ? styles.closing : ''} ${resizing ? 'select-none' : ''}`}
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) setOpening(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && !event.defaultPrevented) {
+              event.preventDefault();
+              event.stopPropagation();
+              collapse();
+            }
+          }}
+        >
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-label={t('assistant.resizeWidth')}
+            aria-orientation="vertical"
+            aria-controls={panelId}
+            aria-valuemin={WIDTH_MIN}
+            aria-valuemax={WIDTH_MAX}
+            aria-valuenow={panelWidth}
+            className="group absolute inset-y-0 left-0 z-10 hidden w-2 cursor-col-resize touch-none select-none items-center justify-center focus-visible:outline-none lg:flex"
             onPointerDown={(event) => {
               if (event.button !== 0 || !event.isPrimary) return;
-              dockWasDragged.current = false;
-              moveStart.current = {
+              event.preventDefault();
+              resizeStart.current = {
                 x: event.clientX,
-                offset: horizontalPosition * horizontalRange,
+                width: panelRef.current!.getBoundingClientRect().width,
               };
+              setResizing(true);
               event.currentTarget.setPointerCapture(event.pointerId);
             }}
             onPointerMove={(event) => {
-              if (!moveStart.current) return;
-              const delta = event.clientX - moveStart.current.x;
-              if (Math.abs(delta) >= 5) dockWasDragged.current = true;
-              if (!dockWasDragged.current || horizontalRange === 0) return;
-              setHorizontalPosition(
-                Math.max(
-                  -1,
-                  Math.min(
-                    1,
-                    (moveStart.current.offset + delta) / horizontalRange,
-                  ),
-                ),
-              );
-            }}
-            onPointerUp={(event) => {
-              moveStart.current = null;
-              if (event.currentTarget.hasPointerCapture(event.pointerId))
-                event.currentTarget.releasePointerCapture(event.pointerId);
-            }}
-            onPointerCancel={() => {
-              moveStart.current = null;
-              dockWasDragged.current = true;
+              if (resizeStart.current)
+                resizeWidth(
+                  resizeStart.current.width +
+                    resizeStart.current.x -
+                    event.clientX,
+                );
             }}
             onLostPointerCapture={() => {
-              moveStart.current = null;
+              resizeStart.current = null;
+              setResizing(false);
             }}
-            onClick={(event) => {
-              if (dockWasDragged.current && event.detail !== 0) {
-                event.preventDefault();
-                dockWasDragged.current = false;
-                return;
-              }
-              expand();
-            }}
-          >
-            <RiMagicLine
-              aria-hidden="true"
-              className={`size-3.5 ${styles.magic}`}
-            />
-            <RiSparkling2Line
-              aria-hidden="true"
-              className={`size-3 ${styles.sparkle}`}
-            />
-            <RiArrowUpSLine aria-hidden="true" className="size-3" />
-          </Button>
-        )}
-        {open && (
-          <section
-            ref={panelRef}
-            // CSS max-height adapts to the current viewport without overwriting
-            // the saved preference, so a larger screen restores the chosen size.
-            style={
-              panelHeight === undefined ? undefined : { height: panelHeight }
-            }
-            id={panelId}
-            data-assistant-panel
-            inert={closing}
-            role="dialog"
-            aria-modal={false}
-            aria-labelledby={`${panelId}-title`}
-            className={`pointer-events-auto flex max-h-[calc(100dvh-48px)] w-full max-w-[480px] flex-col overflow-hidden rounded-t-2xl border border-b-0 bg-background ${styles.panel} ${closing ? styles.closing : ''} ${conversation?.messages.length || pendingText ? styles.conversationPanel : ''}`}
             onKeyDown={(event) => {
-              if (event.key === 'Escape' && !event.defaultPrevented) {
-                event.preventDefault();
-                event.stopPropagation();
-                collapse();
-              }
+              if (
+                !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+              )
+                return;
+              event.preventDefault();
+              resizeWidth(
+                event.key === 'Home'
+                  ? WIDTH_MIN
+                  : event.key === 'End'
+                    ? WIDTH_MAX
+                    : panelWidth + (event.key === 'ArrowLeft' ? 24 : -24),
+              );
             }}
           >
-            <div
-              role="separator"
-              tabIndex={0}
-              aria-label={t('assistant.resizeHeight')}
-              aria-orientation="horizontal"
-              aria-controls={panelId}
-              className="group flex h-5 shrink-0 touch-none select-none items-center justify-center cursor-ns-resize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              onPointerDown={(event) => {
-                if (event.button !== 0 || !event.isPrimary) return;
-                event.preventDefault();
-                resizeStart.current = {
-                  y: event.clientY,
-                  height: panelRef.current!.getBoundingClientRect().height,
-                };
-                event.currentTarget.setPointerCapture(event.pointerId);
-              }}
-              onPointerMove={(event) => {
-                if (resizeStart.current)
-                  resizeHeight(
-                    resizeStart.current.height +
-                      resizeStart.current.y -
-                      event.clientY,
-                  );
-              }}
-              onPointerUp={(event) => {
-                resizeStart.current = null;
-                if (event.currentTarget.hasPointerCapture(event.pointerId))
-                  event.currentTarget.releasePointerCapture(event.pointerId);
-              }}
-              onLostPointerCapture={() => {
-                resizeStart.current = null;
-              }}
-              onPointerCancel={() => {
-                resizeStart.current = null;
-              }}
-              onKeyDown={(event) => {
-                if (
-                  !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)
-                )
-                  return;
-                event.preventDefault();
-                const height = panelRef.current!.getBoundingClientRect().height;
-                resizeHeight(
-                  event.key === 'Home'
-                    ? 280
-                    : event.key === 'End'
-                      ? window.innerHeight - 48
-                      : height + (event.key === 'ArrowUp' ? 24 : -24),
-                );
-              }}
-            >
-              <span
-                aria-hidden="true"
-                className="h-1 w-9 rounded-full bg-muted-foreground/30 transition-colors group-hover:bg-muted-foreground/60 group-focus-visible:bg-muted-foreground/60"
-              />
-            </div>
-            <header
-              className={`flex shrink-0 items-center gap-2 px-3 pb-1 pt-2 ${styles.header}`}
-            >
-              <span className={styles.avatar} aria-hidden="true">
-                <RiMagicLine className={`size-4 ${styles.magic}`} />
-              </span>
-              <div
-                className="min-w-0 flex-1 cursor-grab touch-none select-none active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
-                role="slider"
-                tabIndex={0}
-                aria-label={t('assistant.movePosition')}
-                aria-orientation="horizontal"
-                aria-valuemin={-100}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(horizontalPosition * 100)}
-                onPointerDown={(event) => {
-                  if (event.button !== 0 || !event.isPrimary) return;
-                  event.preventDefault();
-                  moveStart.current = {
-                    x: event.clientX,
-                    offset: horizontalPosition * horizontalRange,
-                  };
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                }}
-                onPointerMove={(event) => {
-                  if (!moveStart.current || horizontalRange === 0) return;
-                  setHorizontalPosition(
-                    Math.max(
-                      -1,
-                      Math.min(
-                        1,
-                        (moveStart.current.offset +
-                          event.clientX -
-                          moveStart.current.x) /
-                          horizontalRange,
-                      ),
-                    ),
-                  );
-                }}
-                onPointerUp={(event) => {
-                  moveStart.current = null;
-                  if (event.currentTarget.hasPointerCapture(event.pointerId))
-                    event.currentTarget.releasePointerCapture(event.pointerId);
-                }}
-                onPointerCancel={() => {
-                  moveStart.current = null;
-                }}
-                onLostPointerCapture={() => {
-                  moveStart.current = null;
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(
-                      event.key,
-                    )
-                  )
-                    return;
-                  event.preventDefault();
-                  setHorizontalPosition(
-                    event.key === 'Home'
-                      ? -1
-                      : event.key === 'End'
-                        ? 1
-                        : Math.max(
-                            -1,
-                            Math.min(
-                              1,
-                              horizontalPosition +
-                                (event.key === 'ArrowLeft' ? -0.1 : 0.1),
-                            ),
-                          ),
-                  );
-                }}
+            <span
+              aria-hidden="true"
+              className="h-10 w-1 rounded-full bg-transparent transition-colors group-hover:bg-muted-foreground/40 group-focus-visible:bg-muted-foreground/60"
+            />
+          </div>
+          <div className={styles.content}>
+            <header className="flex shrink-0 items-center gap-1.5 px-4 pb-2 pt-3">
+              <h2
+                id={`${panelId}-title`}
+                className="min-w-0 flex-1 truncate text-sm font-medium"
               >
-                <h2
-                  id={`${panelId}-title`}
-                  className="truncate text-sm font-medium"
-                >
-                  {t('assistant.title')}
-                </h2>
-              </div>
+                {t('assistant.title')}
+              </h2>
               <Select
                 value={conversation?.uuid ?? 'new'}
                 onValueChange={(value) =>
@@ -1143,15 +993,13 @@ function AssistantPanel({
                 className="size-7 shrink-0"
                 onClick={collapse}
                 aria-label={t('assistant.collapse')}
-                aria-expanded={true}
-                aria-controls={panelId}
               >
-                <ChevronDown />
+                <X />
               </Button>
             </header>
             <div
               ref={messageList}
-              className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-2"
+              className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-2"
               onWheel={(event) => {
                 if (event.deltaY < 0) followLatest.current = false;
               }}
@@ -1177,15 +1025,15 @@ function AssistantPanel({
                   <p className="max-w-lg text-[13px] leading-relaxed text-muted-foreground">
                     {t('assistant.welcome')}
                   </p>
-                  <div className="flex flex-wrap gap-2 pt-2">
+                  <div className="-mx-2 grid gap-1 pt-2">
                     {(['discover', 'build', 'buildWorkflow'] as const).map(
                       (key) => (
                         <Button
                           key={key}
                           type="button"
-                          variant="secondary"
+                          variant="ghost"
                           disabled={busy || !canUseModels}
-                          className="h-auto justify-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-normal whitespace-normal"
+                          className="h-auto justify-start gap-2.5 rounded-lg px-2 py-2 text-left text-[13px] font-normal whitespace-normal"
                           onClick={() => {
                             setText(t(`assistant.${key}`));
                             input.current?.focus();
@@ -1487,7 +1335,7 @@ function AssistantPanel({
             </div>
             {canUseModels ? (
               <form
-                className={`mx-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] flex shrink-0 flex-col gap-1 rounded-xl p-1.5 ${styles.composer}`}
+                className={`mx-3 mb-1 flex shrink-0 flex-col gap-1 rounded-xl p-1.5 md:mx-4 ${styles.composer}`}
                 onSubmit={(event) => {
                   event.preventDefault();
                   void submit();
@@ -1602,16 +1450,15 @@ function AssistantPanel({
             ) : (
               setup
             )}
-          </section>
-        )}
-      </div>
+          </div>
+        </section>
+      )}
       <QrCodeLoginDialog
         open={qrDialogOpen}
         onOpenChange={setQrDialogOpen}
         platform={qrDialogPlatform}
         onSuccess={handleQrLoginSuccess}
       />
-    </div>,
-    document.body,
+    </>
   );
 }
