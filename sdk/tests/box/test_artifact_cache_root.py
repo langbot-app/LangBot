@@ -16,24 +16,23 @@ def configured_backend(tmp_path, monkeypatch, name):
     monkeypatch.delenv("LANGBOT_BOX_CONFIG", raising=False)
     logger = logging.getLogger(__name__)
     backend = CLISandboxBackend(logger, name, name)
-    runtime = BoxRuntime(logger, backends=[backend])
-    # Relative host roots use the runtime's working directory, not the workspace.
-    monkeypatch.chdir(tmp_path)
-    runtime.init({"local": {"host_root": "shared", "default_workspace": "default"}})
+    runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / "box-data")
+    runtime.init({"backend": name})
     return backend
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["docker", "podman"])
+@pytest.mark.parametrize("name", ["docker"])
 @pytest.mark.parametrize("mode", ["rw", "ro", "none"])
-async def test_cache_mount_uses_shared_root_without_packages(
+async def test_cache_mount_uses_runtime_data_dir_without_packages(
     tmp_path, monkeypatch, name, mode
 ):
     backend = configured_backend(tmp_path, monkeypatch, name)
     private_tmp = tmp_path / "container-private-tmp"
     private_tmp.mkdir()
     monkeypatch.setattr("tempfile.tempdir", str(private_tmp))
-    workspace = tmp_path / "shared" / "default"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
     command = mock.AsyncMock(return_value=_CommandResult(0, "", ""))
     with mock.patch.object(backend, "_run_command", command):
         first = await backend.start_session(
@@ -43,7 +42,9 @@ async def test_cache_mount_uses_shared_root_without_packages(
         roots = [Path(root) for root in backend._artifact_roots.values()]
         assert len(set(roots)) == 2
         assert all(
-            root.parent == tmp_path / "shared" and root.is_dir() for root in roots
+            root.parent == (tmp_path / "box-data" / "docker-artifacts").resolve()
+            and root.is_dir()
+            for root in roots
         )
         assert not list(private_tmp.iterdir())
         assert not list(workspace.iterdir())

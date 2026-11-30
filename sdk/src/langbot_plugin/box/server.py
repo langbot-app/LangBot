@@ -384,7 +384,6 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.INIT.value,
             LangBotToBoxAction.UPSERT_SANDBOX_ADMISSION_GRANT.value,
             LangBotToBoxAction.REVOKE_SANDBOX_ADMISSION_GRANT.value,
-            LangBotToBoxAction.VERIFY_SHARED_WORKSPACE.value,
             LangBotToBoxAction.SHUTDOWN.value,
         }
     )
@@ -452,13 +451,6 @@ class BoxServerHandler(Handler):
                 _handler=action_handler,
                 _action=action,
             ) -> ActionResponse:
-                # Legacy instance-level transfers remain compatible; new file
-                # operations can consume only explicitly Workspace-owned payloads.
-                if (
-                    _action == CommonAction.FILE_CHUNK.value
-                    and self.current_action_context is None
-                ):
-                    return await _handler(data)
                 context = self._action_context()
                 lease_task = asyncio.current_task()
                 if (
@@ -505,8 +497,6 @@ class BoxServerHandler(Handler):
         """
 
         self._require_host_control()
-        if action == CommonAction.FILE_CHUNK.value and action_context is None:
-            return None
         if action in self._HOST_CONTROL_ACTIONS:
             if (
                 action_context is not None
@@ -888,18 +878,6 @@ class BoxServerHandler(Handler):
                     "Sandbox admission revocation does not match the trusted instance"
                 )
             result = await self._runtime.revoke_sandbox_admission_grant(revocation)
-            return ActionResponse.success(result)
-
-        @self.action(LangBotToBoxAction.VERIFY_SHARED_WORKSPACE)
-        async def verify_shared_workspace(data: dict[str, Any]) -> ActionResponse:
-            self._require_host_control()
-            try:
-                result = await asyncio.to_thread(
-                    self._runtime.verify_shared_workspace,
-                    data.get("marker_name", ""),
-                )
-            except Exception as exc:
-                return ActionResponse.error(f"BoxReadinessError: {exc}")
             return ActionResponse.success(result)
 
         @self.action(LangBotToBoxAction.INIT)

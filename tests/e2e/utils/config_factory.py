@@ -207,10 +207,6 @@ def create_minimal_config(tmpdir: Path, port: int = 15300, database_url: str | N
             'local': {
                 'profile': 'default',
                 'image': '',
-                'host_root': str(tmpdir / 'box'),
-                'default_workspace': '',
-                'skills_root': 'skills',
-                'allowed_mount_roots': [str(tmpdir / 'box'), '/tmp'],
                 'workspace_quota_mb': None,
             },
             'e2b': {

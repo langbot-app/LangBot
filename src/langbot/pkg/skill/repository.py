@@ -53,7 +53,6 @@ class SkillRepository:
     def __init__(self, ap) -> None:
         self.ap = ap
         config = getattr(getattr(ap, 'instance_config', None), 'data', {}) or {}
-        self._local_config = (config.get('box') or {}).get('local') or {}
         self._skills_config = config.get('skills') or {}
         persistence = str(self._skills_config.get('persistence') or 'filesystem').strip()
         if persistence not in {'filesystem', 'database'}:
@@ -80,29 +79,14 @@ class SkillRepository:
             self._locks[namespace] = lock
         return lock
 
-    def _host_root(self) -> str:
-        configured = str(self._local_config.get('host_root') or './data/box').strip()
-        return os.path.realpath(os.path.abspath(os.path.expanduser(configured)))
-
     def _skills_root(self) -> str:
         configured = str(self._skills_config.get('root') or '').strip()
         if not configured:
-            # Online-upgrade bridge for installations whose persisted config
-            # predates the standalone Skill domain.
-            # TODO(next-major): remove box.local.skills_root fallback.
-            legacy = str(self._local_config.get('skills_root') or '').strip()
-            configured = legacy or 'skills'
-            if not os.path.isabs(configured):
-                configured = os.path.join(self._host_root(), configured)
+            configured = './data/skills'
         return os.path.realpath(os.path.abspath(os.path.expanduser(configured)))
 
     def _default_workspace(self) -> str:
-        configured = str(self._local_config.get('default_workspace') or '').strip()
-        if not configured:
-            configured = os.path.join(self._host_root(), 'default')
-        elif not os.path.isabs(configured):
-            configured = os.path.join(self._host_root(), configured)
-        return os.path.realpath(os.path.abspath(os.path.expanduser(configured)))
+        return os.path.realpath(os.path.abspath(os.path.expanduser('./data/box/default')))
 
     @staticmethod
     def _execution_context(context: TenantContext) -> ExecutionContext:
@@ -152,11 +136,10 @@ class SkillRepository:
         return self._store.scoped(self._namespace(context)).root
 
     async def _call(self, context: TenantContext, method_name: str, *args, **kwargs):
-        network_resource = (
-            self._database is not None
-            and method_name in {'list_skill_resources', 'read_skill_resource'}
-            and getattr(getattr(self.ap, 'box_service', None), 'file_transfer_mode', None) == 'network'
-        )
+        network_resource = self._database is not None and method_name in {
+            'list_skill_resources',
+            'read_skill_resource',
+        }
         execution_context = (
             self._execution_context(context) if network_resource else await self._validated_execution_context(context)
         )
@@ -183,10 +166,7 @@ class SkillRepository:
         snapshot: bool = False,
         revision: str | None = None,
     ) -> dict | None:
-        if (
-            self.database_backed
-            and getattr(getattr(self.ap, 'box_service', None), 'file_transfer_mode', None) == 'network'
-        ):
+        if self.database_backed:
             return await self._call(context, 'get_skill', name, revision=revision)
         if revision is not None:
             return await self._call(context, 'get_skill_snapshot', name, revision)
@@ -414,15 +394,17 @@ class SkillRepository:
             }
 
         if self._database is not None:
-            skill = await self._database.call(
-                execution_context,
-                namespace,
-                'get_skill_snapshot',
-                name,
-                expected_revision,
-            )
-            if skill is None:
-                raise ValueError(f'Skill "{name}" not found')
+            async with self._workspace_lock(namespace):
+                with blocking_work_scope(f'skill:{namespace}'):
+                    return await self._database.read_resource_bytes(
+                        execution_context,
+                        namespace,
+                        name,
+                        path,
+                        expected_revision=expected_revision,
+                        limit=limit,
+                        resolve_under=_resolve_resource_under,
+                    )
         async with self._workspace_lock(namespace):
             with blocking_work_scope(f'skill:{namespace}'):
                 return await run_blocking_atomic(invoke)

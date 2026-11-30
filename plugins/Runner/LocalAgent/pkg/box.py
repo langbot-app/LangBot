@@ -175,7 +175,12 @@ class LocalAgentBox:
         # Always try acquisition even at zero remaining capacity: reuse does not consume another slot.
         mounts = (self.ctx.config.get("box-local-mounts") or "").split(",")
         names = [name.strip() for name in mounts if name.strip()]
-        box = await self.api.acquire_box(key, {"mounts": names}) if names else await self.api.acquire_box(key)
+        if names:
+            raise RuntimeError(
+                "Local Box mounts ('box-local-mounts') are no longer supported; "
+                "remove them from the runner configuration."
+            )
+        box = await self.api.acquire_box(key)
         self.binding = await self.ctx.bind_box(box.id)
         files = await self.ctx.import_box_attachments() if self.ctx.input.attachments else []
         by_ref = {item.id: item for item in files}

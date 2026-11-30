@@ -89,17 +89,10 @@ def _valid_state(
 def test_require_import_runtime_enforces_network_box_handshake() -> None:
     require_import_runtime(SimpleNamespace())
     require_import_runtime(SimpleNamespace(box_service=None))
-    require_import_runtime(
-        SimpleNamespace(box_service=SimpleNamespace(enabled=False, file_transfer_mode='network', available=False))
-    )
-    require_import_runtime(
-        SimpleNamespace(box_service=SimpleNamespace(enabled=True, file_transfer_mode='legacy', available=False))
-    )
-    require_import_runtime(
-        SimpleNamespace(box_service=SimpleNamespace(enabled=True, file_transfer_mode='network', available=True))
-    )
+    require_import_runtime(SimpleNamespace(box_service=SimpleNamespace(enabled=False, available=False)))
+    require_import_runtime(SimpleNamespace(box_service=SimpleNamespace(enabled=True, available=True)))
 
-    blocked = SimpleNamespace(box_service=SimpleNamespace(enabled=True, file_transfer_mode='network', available=False))
+    blocked = SimpleNamespace(box_service=SimpleNamespace(enabled=True, available=False))
     with pytest.raises(RuntimeError, match='Complete the network Box handshake before importing legacy content'):
         require_import_runtime(blocked)
 

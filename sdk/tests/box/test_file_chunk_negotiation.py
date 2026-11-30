@@ -47,13 +47,21 @@ async def wire_handler(tmp_path):
         await handler.close()
 
 
+_BASE_INIT_ACK = {
+    "initialized": True,
+    "network_workspace": True,
+    "directory_archive": True,
+    "artifact_cache_preflight": True,
+}
+
+
 @pytest.fixture
 async def box_handler(tmp_path, monkeypatch):
     monkeypatch.setenv(PLUGIN_FILE_STORAGE_DIR_ENV, str(tmp_path / "box-transfers"))
     runtime = SimpleNamespace(
         max_rpc_file_bytes=2 * 1024 * 1024,
         max_admission_records=100,
-        network_workspace=False,
+        network_workspace=True,
         init=Mock(),
     )
     handler = BoxServerHandler(
@@ -105,7 +113,7 @@ async def test_generic_channels_keep_legacy_chunks(wire_handler, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ack", [None, False, 1, "true", True])
 async def test_client_requires_an_exact_capability_ack(wire_handler, monkeypatch, ack):
-    call = AsyncMock(return_value={"initialized": True, "file_chunk_256k": ack})
+    call = AsyncMock(return_value={**_BASE_INIT_ACK, "file_chunk_256k": ack})
     monkeypatch.setattr(wire_handler, "call_action", call)
     client = ActionRPCBoxClient(_LOGGER)
     client.set_handler(wire_handler)
@@ -125,7 +133,7 @@ async def test_new_client_with_old_init_ack_keeps_legacy_sends(
     wire_handler, monkeypatch
 ):
     monkeypatch.setattr(
-        wire_handler, "call_action", AsyncMock(return_value={"initialized": True})
+        wire_handler, "call_action", AsyncMock(return_value=dict(_BASE_INIT_ACK))
     )
     client = ActionRPCBoxClient(_LOGGER)
     client.set_handler(wire_handler)
@@ -135,7 +143,7 @@ async def test_new_client_with_old_init_ack_keeps_legacy_sends(
 
 @pytest.mark.asyncio
 async def test_custom_handler_without_chunk_capability_does_not_offer_it():
-    handler = SimpleNamespace(call_action=AsyncMock(return_value={"initialized": True}))
+    handler = SimpleNamespace(call_action=AsyncMock(return_value=dict(_BASE_INIT_ACK)))
     client = ActionRPCBoxClient(_LOGGER)
     client.set_handler(handler)
     config = {"backend": "docker", "file_chunk_256k": True}
@@ -169,7 +177,7 @@ async def test_old_client_and_new_server_keep_the_original_init_response(box_han
     )
     assert response.data == {
         "initialized": True,
-        "network_workspace": False,
+        "network_workspace": True,
         "directory_archive": True,
         "artifact_cache_preflight": True,
     }
@@ -211,7 +219,7 @@ async def test_client_accepts_a_large_download_before_the_init_ack(
         assert action is LangBotToBoxAction.INIT and data["file_chunk_256k"] is True
         assert wire_handler._file_chunk_length == FILE_CHUNK_LENGTH
         await receive_chunk(wire_handler, key, content)
-        return {"initialized": True, "file_chunk_256k": True}
+        return {**_BASE_INIT_ACK, "file_chunk_256k": True}
 
     monkeypatch.setattr(wire_handler, "call_action", init_then_download)
     client = ActionRPCBoxClient(_LOGGER)
@@ -562,7 +570,7 @@ async def test_incompressible_two_mib_roundtrip_negotiation_and_both_legacy_fall
             async def legacy_init(data):
                 self._require_host_control()
                 self._runtime.init(data)
-                return ActionResponse.success({"initialized": True})
+                return ActionResponse.success(dict(_BASE_INIT_ACK))
 
             self.actions[LangBotToBoxAction.INIT.value] = legacy_init
 

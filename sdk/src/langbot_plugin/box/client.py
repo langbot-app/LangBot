@@ -144,9 +144,6 @@ class BoxRuntimeClient(abc.ABC):
     ) -> dict:
         raise NotImplementedError
 
-    async def verify_shared_workspace(self, marker_name: str) -> dict:
-        raise NotImplementedError
-
     async def prepare_artifact(
         self,
         descriptor: BoxArtifactDescriptor,
@@ -235,7 +232,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             data = {
                 key: value
                 for key, value in data.items()
-                if key not in {"artifact_mounts", "local_mounts"} or value
+                if key != "artifact_mounts" or value
             }
         try:
             rpc_started = time.perf_counter()
@@ -631,7 +628,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             configure_chunks(
                 isinstance(result, dict) and result.get("file_chunk_256k") is True
             )
-        if config.get("file_transfer_mode") == "network" and (
+        if (
             not isinstance(result, dict)
             or result.get("network_workspace") is not True
             or result.get("directory_archive") is not True
@@ -664,12 +661,6 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             },
             timeout=45.0,
             action_context=action_context,
-        )
-
-    async def verify_shared_workspace(self, marker_name: str) -> dict:
-        return await self._call(
-            LangBotToBoxAction.VERIFY_SHARED_WORKSPACE,
-            {"marker_name": marker_name},
         )
 
     async def upsert_sandbox_admission_grant(

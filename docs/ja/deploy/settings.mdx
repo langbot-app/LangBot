@@ -311,17 +311,10 @@ box:
         read_only_rootfs: true
         workspace_quota_mb: 0
         readiness_cache_sec: 15
-    # ローカル作業領域、Skill ディレクトリ、マウントルート、任意のディスククォータです。
+    # ローカルサンドボックスのセキュリティプロファイル、カスタムイメージ、任意のディスククォータです。
     local:
         profile: 'default'
         image: ''
-        # Docker 配置では、コンテナからマウントできるホストの絶対パスに変更します。
-        host_root: './data/box'
-        default_workspace: ''
-        skills_root: 'skills'
-        allowed_mount_roots:
-            - './data/box'
-            - '/tmp'
         workspace_quota_mb: null
     # 各 MCP stdio プロセスに対する nsjail cgroup の既定メモリ上限（MiB）です。
     default_memory_mb: 1536
@@ -387,7 +380,7 @@ space:
 - `box.backend` は `local`、`docker`、`nsjail`、`e2b` から選び、`runtime.endpoint` は外部 WebSocket Runtime への接続に使います。
 - `box.limits` はセッション、プロセス、Workspace 走査、保持する受付フェンス、RPC ファイルサイズを制限します。
 - `box.admission` は Cloud v2 の強制受付ポリシーです。OSS の既定値は `required: false` で、チャットや Workspace 権限、ツール呼び出しから Runtime 所有の上限を緩和できません。
-- Docker では `box.local.host_root` に Box コンテナからマウント可能な絶対ホストパスを指定します。
+- `box.local` はセキュリティプロファイル、カスタムイメージ、任意のディスククォータを制御します。Box Runtime はセッション専用の非公開ワークスペースを内部管理し、認証済み RPC で Core とファイルを送受信します。
 - `box.default_memory_mb` は各 stdio MCP プロセスの nsjail cgroup メモリ既定値です。Node.js MCP は Python MCP より多く必要になりやすく、低すぎる場合は終了コード `137` がよく発生します。
 
 ### LangBot Space
