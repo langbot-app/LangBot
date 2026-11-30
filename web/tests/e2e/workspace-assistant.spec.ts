@@ -1338,3 +1338,143 @@ test('the chosen model stays chosen until it is gone', async ({ page }) => {
   await page.reload();
   await expect(model).toContainText('Second model');
 });
+
+test('the open page goes along with a message, and a draft grows on the canvas', async ({
+  page,
+}) => {
+  const { createServer } = await import('node:http');
+  const state = await showChat(page, {
+    messages: [{ role: 'assistant', content: 'Hello' }],
+  });
+  const step = (id: string, type: string, config: object) => ({
+    id,
+    type,
+    name: id,
+    config,
+  });
+  const stored = {
+    uuid: 'wf-1',
+    name: 'Customer flow',
+    emoji: '🧭',
+    is_enabled: false,
+    timezone: 'UTC',
+    graph: {
+      nodes: [
+        {
+          ...step('start', 'start', { type: 'message' }),
+          position: { x: 0, y: 0 },
+        },
+      ],
+      edges: [],
+    },
+  };
+  await page.route('**/api/v1/workflows/wf-1', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { workflow: stored, issues: [] } },
+    }),
+  );
+  const gates: (() => void)[] = [];
+  const gate = () => new Promise<void>((resolve) => gates.push(resolve));
+  const next = async () => {
+    await expect.poll(() => gates.length).toBeGreaterThan(0);
+    gates.shift()!();
+  };
+  const server = createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      req.headers['access-control-request-headers'] || '*',
+    );
+    if (req.method === 'OPTIONS') return void res.end();
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+    const emit = (kind: string, data: unknown) =>
+      res.write(JSON.stringify({ kind, data }) + '\n');
+    const running = { ...state.current, status: 'running', revision: 1 };
+    emit('snapshot', running);
+    emit('draft', {
+      id: 'c1',
+      version: 1,
+      done: false,
+      workflow_uuid: 'wf-1',
+      edges: [
+        { from: 'start', to: 'ask' },
+        { from: 'ask', to: 'thanks' },
+      ],
+      nodes: [],
+      writing: step('ask', 'llm', { prompt: 'Summar' }),
+    });
+    await gate();
+    emit('draft', {
+      id: 'c1',
+      version: 2,
+      done: false,
+      nodes: [step('ask', 'llm', { prompt: 'Summarize' })],
+      writing: step('thanks', 'reply', { text: 'Tha' }),
+    });
+    await gate();
+    emit('draft', {
+      id: 'c1',
+      version: 3,
+      done: true,
+      nodes: [step('thanks', 'reply', { text: 'Thanks {{ ask.text }}' })],
+      writing: null,
+    });
+    await gate();
+    state.current = {
+      ...running,
+      status: 'failed',
+      error: 'stopped',
+    };
+    emit('completed', state.current);
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  let sent: Record<string, unknown> = {};
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      sent = route.request().postDataJSON();
+      return route.continue({ url: `http://127.0.0.1:${port}/stream` });
+    },
+  );
+  try {
+    await page.goto('/home/workflows?id=wf-1');
+    const assistant = page.getByRole('dialog', {
+      name: 'Workspace assistant',
+    });
+    await expect(page.getByTestId('step-start')).toBeVisible();
+    await expect(assistant.getByTestId('assistant-page')).toContainText(
+      'Customer flow',
+    );
+    await assistant.getByRole('textbox').fill('Add a summary');
+    await assistant.getByRole('textbox').press('Enter');
+    const banner = page.getByTestId('workflow-draft');
+    await expect(banner).toContainText('Building');
+    await expect(page.getByTestId('step-ask')).toBeVisible();
+    await expect(page.getByTestId('step-thanks')).toHaveCount(0);
+    expect(sent.page).toEqual({ page: 'processor', id: 'wf-1' });
+    await next();
+    await expect(page.getByTestId('step-thanks')).toBeVisible();
+    await next();
+    await expect(banner).toContainText('Draft');
+    await expect(page.getByTestId('step-thanks')).toContainText('Thanks');
+    // It is only shown: there is nothing to save.
+    await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await next();
+    // Nothing came of it: the workflow is as it was.
+    await expect(banner).toHaveCount(0);
+    await expect(page.getByTestId('step-ask')).toHaveCount(0);
+    await expect(page.getByTestId('step-start')).toBeVisible();
+
+    await assistant
+      .getByRole('button', { name: 'Leave this page out' })
+      .click();
+    await expect(assistant.getByTestId('assistant-page')).toHaveCount(0);
+  } finally {
+    gates.forEach((resolve) => resolve());
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

@@ -1,5 +1,12 @@
 import { useTranslation } from 'react-i18next';
+import { ChevronRight, ListChecks } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
 import { STEP_META } from '@/app/home/workflows/lib/catalog';
 import { triggerTitle } from '@/app/home/workflows/editor/summary';
@@ -84,7 +91,14 @@ const plainReferences = (text: string, label: (path: string) => string) =>
     .join('');
 
 /** What a workflow will do, step by step, before it is confirmed. */
-export function WorkflowPreview({ data }: { data: WorkflowPreviewData }) {
+export function WorkflowPreview({
+  data,
+  onCanvas = false,
+}: {
+  data: WorkflowPreviewData;
+  /** The open editor shows the steps already. */
+  onCanvas?: boolean;
+}) {
   const { t } = useTranslation();
   const { title, detail } = usePreviewText(data.steps);
   return (
@@ -101,64 +115,81 @@ export function WorkflowPreview({ data }: { data: WorkflowPreviewData }) {
           )}
         </Badge>
       </div>
-      <ol className="max-h-80 space-y-1 overflow-y-auto pr-1">
-        {data.steps.map((step) => {
-          const meta = STEP_META[step.type];
-          const Icon = meta?.icon;
-          return (
-            <li
-              key={step.id}
-              style={{ marginLeft: `${step.depth * 14}px` }}
-              className={cn(
-                'flex items-start gap-2 rounded-md border bg-background p-1.5',
-                step.change === 'kept' && data.updates && 'opacity-60',
-              )}
+      <Collapsible defaultOpen={!onCanvas} className="group/list space-y-1">
+        {onCanvas && (
+          <CollapsibleTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ml-1.5 h-7 gap-1.5 px-1.5 text-xs font-normal text-muted-foreground has-[>svg]:px-1.5"
             >
-              {Icon && (
-                <span
+              <ListChecks className="size-3.5" />
+              {t('assistant.workflow.onCanvas', { count: data.steps.length })}
+              <ChevronRight className="size-3.5 transition-transform group-data-[state=open]/list:rotate-90" />
+            </Button>
+          </CollapsibleTrigger>
+        )}
+        <CollapsibleContent>
+          <ol className="max-h-80 space-y-1 overflow-y-auto pr-1">
+            {data.steps.map((step) => {
+              const meta = STEP_META[step.type];
+              const Icon = meta?.icon;
+              return (
+                <li
+                  key={step.id}
+                  style={{ marginLeft: `${step.depth * 14}px` }}
                   className={cn(
-                    'grid size-6 shrink-0 place-items-center rounded-md',
-                    meta.tone,
+                    'flex items-start gap-2 rounded-md border bg-background p-1.5',
+                    step.change === 'kept' && data.updates && 'opacity-60',
                   )}
                 >
-                  <Icon className="size-3.5" />
-                </span>
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-1 text-xs font-medium">
-                  {step.branch && (
-                    <Badge
-                      variant="outline"
-                      className="max-w-full truncate rounded-full px-1.5 py-0 text-[11px] font-normal"
-                    >
-                      {step.branch === 'else'
-                        ? t('workflows.branches.else')
-                        : step.branch}
-                    </Badge>
-                  )}
-                  <span className="min-w-0 break-words">{title(step)}</span>
-                  {data.updates && step.change !== 'kept' && (
-                    <Badge
-                      variant="outline"
+                  {Icon && (
+                    <span
                       className={cn(
-                        'px-1.5 py-0 text-[11px] font-normal',
-                        CHANGE[step.change],
+                        'grid size-6 shrink-0 place-items-center rounded-md',
+                        meta.tone,
                       )}
                     >
-                      {t(`assistant.workflow.${step.change}`)}
-                    </Badge>
+                      <Icon className="size-3.5" />
+                    </span>
                   )}
-                </p>
-                {detail(step) && (
-                  <p className="max-h-24 overflow-y-auto text-xs break-words whitespace-pre-wrap text-muted-foreground">
-                    {detail(step)}
-                  </p>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-1 text-xs font-medium">
+                      {step.branch && (
+                        <Badge
+                          variant="outline"
+                          className="max-w-full truncate rounded-full px-1.5 py-0 text-[11px] font-normal"
+                        >
+                          {step.branch === 'else'
+                            ? t('workflows.branches.else')
+                            : step.branch}
+                        </Badge>
+                      )}
+                      <span className="min-w-0 break-words">{title(step)}</span>
+                      {data.updates && step.change !== 'kept' && (
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            'px-1.5 py-0 text-[11px] font-normal',
+                            CHANGE[step.change],
+                          )}
+                        >
+                          {t(`assistant.workflow.${step.change}`)}
+                        </Badge>
+                      )}
+                    </p>
+                    {detail(step) && (
+                      <p className="max-h-24 overflow-y-auto text-xs break-words whitespace-pre-wrap text-muted-foreground">
+                        {detail(step)}
+                      </p>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </CollapsibleContent>
+      </Collapsible>
       {data.operations.length > 0 && (
         <p className="text-xs break-words text-amber-700 dark:text-amber-300">
           {t('assistant.workflow.operations', {

@@ -51,6 +51,14 @@ import EntityBasicInfoDialog, {
 } from '@/app/home/components/entity-basic-info/EntityBasicInfoDialog';
 import EntityTitleEditButton from '@/app/home/components/entity-basic-info/EntityTitleEditButton';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
+import { setSelectedStep } from '@/app/home/components/assistant/page-context';
+import {
+  clearDraft,
+  dismissDraft,
+  holdDraft,
+  releaseDraft,
+  useWorkflowDraft,
+} from '@/app/home/components/assistant/workflow-draft';
 import {
   askAssistant,
   onWorkflowSaved,
@@ -73,7 +81,10 @@ import TestRunPanel from './editor/TestRunPanel';
 import TemplateChooser from './editor/TemplateChooser';
 import RunHistory from './history/RunHistory';
 import { parseIssue } from './lib/issues';
+import { previewDraft } from './lib/draft';
 import { withPositions } from './lib/layout';
+import DraftBoundary from './editor/DraftBoundary';
+import DraftBanner from './editor/DraftBanner';
 import { adapterApis } from './lib/platform';
 
 const EMPTY_RESOURCES: EditorResources = {
@@ -503,11 +514,15 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const askAi = () => {
     if (!workflow) return;
     if (dirty) toast.info(t('workflows.ai.saveFirst'));
-    askAssistant(
-      t('workflows.ai.request', { name: workflow.name, id: workflow.uuid }),
-    );
+    askAssistant(t('workflows.ai.request', { name: workflow.name }));
   };
 
+  // After the saved graph has been rendered, so the old one never shows in between.
+  const [replaced, setReplaced] = useState(0);
+  useEffect(() => {
+    releaseDraft();
+    return releaseDraft;
+  }, [replaced]);
   // The assistant saved this workflow: show it, unless that would lose edits made here.
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -515,14 +530,38 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
     () =>
       onWorkflowSaved((uuid) => {
         if (uuid !== id) return;
-        if (dirtyRef.current) toast.warning(t('workflows.ai.changedElsewhere'));
-        else {
-          void load();
+        if (dirtyRef.current) {
+          clearDraft();
+          toast.warning(t('workflows.ai.changedElsewhere'));
+        } else {
+          // The draft stays until what was saved takes its place.
+          holdDraft();
+          void load().finally(() => setReplaced((count) => count + 1));
           toast.success(t('workflows.ai.changed'));
         }
       }),
     [id, load, t],
   );
+
+  useEffect(() => {
+    setSelectedStep(id, selected);
+    return () => setSelectedStep(id, null);
+  }, [id, selected]);
+
+  const draft = useWorkflowDraft(id);
+  const stored = useMemo(
+    () => (workflow ? normalize(workflow.graph) : null),
+    [workflow],
+  );
+  const preview = useMemo(() => {
+    if (!draft || !stored) return null;
+    try {
+      return previewDraft(stored, draft);
+    } catch {
+      // Half a draft may make no sense yet; the next piece may.
+      return null;
+    }
+  }, [draft, stored]);
 
   const exportWorkflow = () => {
     if (!workflow || !graph) return;
@@ -655,7 +694,26 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
     ],
   );
 
-  if (!workflow || !editor) {
+  // A draft only covers the canvas: edits, undo and saving stay as they are below it.
+  const shown = useMemo(
+    () =>
+      editor && preview
+        ? {
+            ...editor,
+            graph: preview.graph,
+            setGraph: () => {},
+            selected: null,
+            select: () => {},
+            issues: [],
+            lastRun: {},
+            readOnly: true,
+            preview,
+          }
+        : editor,
+    [editor, preview],
+  );
+
+  if (!workflow || !editor || !shown) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
         {t('common.loading')}
@@ -820,8 +878,24 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                 }}
               >
                 <div className="relative min-h-0 min-w-0 flex-1 @3xl/editor:h-full">
-                  <FlowCanvas />
+                  <EditorContext.Provider value={shown}>
+                    <DraftBoundary
+                      active={Boolean(preview)}
+                      onError={() => dismissDraft(id)}
+                    >
+                      <FlowCanvas />
+                    </DraftBoundary>
+                  </EditorContext.Provider>
+                  {preview && (
+                    <DraftBanner
+                      steps={preview.changed.size}
+                      done={preview.done}
+                      dirty={dirty}
+                      onClose={() => dismissDraft(id)}
+                    />
+                  )}
                   {canManage &&
+                    !preview &&
                     !templatesDismissed &&
                     !(box.compact && (detailsOpen || testOpen)) &&
                     graph?.nodes.length === 1 && (

@@ -257,6 +257,8 @@ const jaJP = {
     close: '閉じる',
   },
   assistant: {
+    viewing: '表示中：{{name}}',
+    leaveOutPage: 'このページを含めない',
     steps: '手順 {{count}} 件',
     stepsFailed: '失敗 {{count}} 件',
     openNamed: '「{{name}}」を開く',
@@ -274,6 +276,7 @@ const jaJP = {
     scanHere: 'ここでスキャン',
     scanOpening: '開いています…',
     workflow: {
+      onCanvas: 'キャンバスに表示中 · {{count}} 手順',
       creates: '新規・無効で保存',
       updates: 'ワークフローを変更',
       updatesLive: '使用中のワークフローを変更',
@@ -6054,7 +6057,12 @@ const jaJP = {
       title: 'AI に作ってもらう',
       description: '要望を伝えると手順を作り、確認を求めます',
       edit: 'AI で編集',
-      request: 'ワークフロー「{{name}}」（ID: {{id}}）で：',
+      request: 'ワークフロー「{{name}}」で：',
+      drafting: 'AI が作成中 · {{count}} 手順',
+      draftDone: 'AI の下書き · {{count}} 手順',
+      draftHint: 'プレビューのみ。確認後に保存されます',
+      draftDirty: 'プレビューのみ。未保存の変更は残っています',
+      draftClose: 'プレビューを閉じる',
       saveFirst: '先に保存してください。助手は保存済みの内容を編集します',
       changed: '助手がこのワークフローを更新しました',
       changedElsewhere:

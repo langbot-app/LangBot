@@ -17,8 +17,9 @@ from ..authz import Permission, require_permission
 from ..context import ExecutionContext, PrincipalType
 from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_write
 from .assistant_context import model_context
-from .assistant_pages import Viewers, resolve
-from .assistant_tools import execute_tool, review_call, tool_definitions, validate_call
+from .assistant_draft import DRAFT_TOOLS, advance
+from .assistant_pages import Viewers, describe, resolve
+from .assistant_tools import execute_tool, expand_draft, review_call, tool_definitions, validate_call
 from .secrets import redact_secrets
 
 
@@ -39,6 +40,16 @@ SUPERSEDED = 'The user sent a new message instead of confirming; nothing was exe
 
 def _now():
     return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+
+
+class Frames(asyncio.Queue):
+    """What a run reports. Text and drafts are states: a newer one replaces one nobody read yet."""
+
+    def _put(self, item):
+        if item['kind'] in ('text', 'draft') and self._queue and self._queue[-1]['kind'] == item['kind']:
+            self._queue[-1] = item
+        else:
+            super()._put(item)
 
 
 def _operation(name, arguments) -> dict:
@@ -148,6 +159,7 @@ class AssistantService:
                 **(run['snapshot'] or self.public_view(conversation)),
                 'queued': [item['text'] for item in run['steer']],
                 'progress': run['progress'],
+                'draft': run['draft'].changes() if run['draft'] else None,
             }
         return self.public_view(conversation)
 
@@ -158,7 +170,7 @@ class AssistantService:
         mine = sum(run['workspace'] == context.workspace_uuid for run in self._runs.values())
         if len(self._runs) >= MAX_RUNS or mine >= MAX_WORKSPACE_RUNS:
             raise AssistantError('busy', 429)
-        queue = asyncio.Queue(maxsize=32)
+        queue = Frames(maxsize=32)
 
         async def emit(frame):
             if frame['kind'] == 'snapshot':
@@ -168,6 +180,10 @@ class AssistantService:
                 run['progress']['text'] = frame['data']['text']
             elif frame['kind'] == 'phase':
                 run['progress'].update(frame['data'])
+            elif frame['kind'] == 'draft':
+                run['draft'] = advance(run['draft'], frame['data'])
+                # Readers ask it for what they have not seen.
+                frame = {'kind': 'draft', 'draft': run['draft']}
             if queue.full():
                 queue.get_nowait()
             queue.put_nowait(frame)
@@ -178,6 +194,7 @@ class AssistantService:
             'workspace': context.workspace_uuid,
             'snapshot': None,
             'progress': {},
+            'draft': None,
             'stopping': False,
             'revision': body.revision + 1,
             'started': asyncio.Event(),
@@ -221,6 +238,7 @@ class AssistantService:
                             on_event=emit,
                             choices=getattr(body, 'choices', None),
                             continue_run=getattr(body, 'continue_run', None) is True,
+                            page=getattr(body, 'page', None),
                         )
                     except asyncio.CancelledError:
                         if not run['stopping']:
@@ -264,16 +282,17 @@ class AssistantService:
             if frame['kind'] == 'error':
                 raise AssistantError(frame['code'])
 
-    async def steer(self, context, conversation_id, text):
+    async def steer(self, context, conversation_id, text, page=None):
         """Add a message to a run in progress; it is read before the run's next step."""
         require_permission(context, Permission.RUNTIME_OPERATE)
         conversation = await self.get(context, conversation_id)
+        note = await describe(self.ap, context, page) if page else None
         run = self._runs.get(conversation_id)
         if run is None or run['closed'] or run['stopping']:
             raise AssistantError('stale_turn')
         if len(run['steer']) >= MAX_STEERS:
             raise AssistantError('busy', 429)
-        run['steer'].append({'text': text})
+        run['steer'].append({'text': text, 'page': note})
         return {
             **(run['snapshot'] or self.public_view(conversation)),
             'queued': [item['text'] for item in run['steer']],
@@ -286,11 +305,13 @@ class AssistantService:
             return False
         waiting, run['steer'] = run['steer'], []
         for item in waiting:
-            conversation['messages'].append(Message(role='user', content=item['text']).model_dump(mode='json'))
+            conversation['messages'].append(self._user_message(item['text'], item['page']))
         return True
 
-    def _steered(self, conversation_id):
-        return bool(self._runs.get(conversation_id, {}).get('steer'))
+    @staticmethod
+    def _user_message(text, page=None):
+        message = Message(role='user', content=text).model_dump(mode='json')
+        return {**message, 'page': page} if page else message
 
     async def _finish(self, context, conversation, status, error=None):
         """End the turn, unless the user said something meanwhile that is still to be read."""
@@ -401,6 +422,9 @@ class AssistantService:
                         }
                 else:
                     calls[call.id] = value
+                name = calls[call.id]['function']['name']
+                if name in DRAFT_TOOLS and call.function.arguments:
+                    await on_event({'kind': 'draft', 'data': {'call': call.id, 'delta': call.function.arguments}})
             if len(calls) > 32 or len(json.dumps(message, ensure_ascii=False)) + len(json.dumps(calls)) > 128000:
                 raise AssistantError('response_too_large')
             if content or chunk.all_content is not None:
@@ -554,6 +578,7 @@ class AssistantService:
         on_event=None,
         choices=None,
         continue_run=False,
+        page=None,
     ):
         require_permission(context, Permission.RUNTIME_OPERATE)
         if self._slots.locked():
@@ -634,7 +659,8 @@ class AssistantService:
                     if text is not None:
                         # Answer what an earlier run left open before saying anything new.
                         self._close_calls(conversation)
-                        conversation['messages'].append(Message(role='user', content=text).model_dump(mode='json'))
+                        note = await describe(self.ap, context, page) if page else None
+                        conversation['messages'].append(self._user_message(text, note))
                     await self._save(context, conversation, 'running')
                     try:
                         if not conversation['model_uuid']:
@@ -723,14 +749,26 @@ class AssistantService:
                             function = call['function']
                             try:
                                 arguments = json.loads(function['arguments'] or '{}')
+                                asked = arguments
+                                if function['name'] in DRAFT_TOOLS:
+                                    arguments = await expand_draft(
+                                        self.ap, context, conversation['messages'], arguments
+                                    )
                                 validate_call(context, function['name'], arguments)
+                                if function['name'] in DRAFT_TOOLS and on_event is not None:
+                                    await on_event({'kind': 'draft', 'data': {'call': call['id'], 'final': arguments}})
                                 reviewed, problem = await review_call(self.ap, context, function['name'], arguments)
+                                if problem is not None and arguments is not asked:
+                                    # Later drafts may build on this one.
+                                    function['arguments'] = json.dumps(arguments, ensure_ascii=False)
                                 if problem is not None:
                                     invalid_calls[call['id']] = problem
                                     continue
-                                if reviewed is not arguments:
+                                if reviewed is not asked:
                                     function['arguments'] = json.dumps(reviewed, ensure_ascii=False)
                                 valid_calls.append(call)
+                            except LookupError as exc:
+                                invalid_calls[call['id']] = {'error': str(exc)}
                             except ValidationError as exc:
                                 # Which fields, never what was in them.
                                 fields = '; '.join(
@@ -894,6 +932,19 @@ class AssistantService:
                     )
 
     @staticmethod
+    def _checks(conversation):
+        """How many drafts were checked; their number names them."""
+        return sum(
+            call['function']['name'] == 'check_workflow'
+            for message in conversation['messages']
+            for call in message.get('tool_calls') or []
+            if any(
+                item.get('tool_call_id') == call['id'] and '"draft": "d' in (item.get('content') or '')
+                for item in conversation['messages']
+            )
+        )
+
+    @staticmethod
     def _append_result(conversation, call, result):
         content = json.dumps(redact_secrets(result), ensure_ascii=False, default=str)
         if len(content) > 16000:
@@ -934,6 +985,8 @@ class AssistantService:
                         )
                     else:
                         result = await execute_tool(self.ap, context, func['name'], arguments)
+                        if func['name'] == 'check_workflow':
+                            result = {'draft': f'd{self._checks(conversation) + 1}', **result}
                 except Exception as exc:
                     self.ap.logger.warning('Management assistant tool %s failed (%s)', func['name'], type(exc).__name__)
                     if read_only_batch:

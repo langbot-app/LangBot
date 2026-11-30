@@ -11,6 +11,11 @@ from .. import group
 from ...authz import Permission
 from ...context import RequestContext
 from ...service.assistant import AssistantError, AssistantService
+from ...service.assistant_pages import CurrentPage
+
+
+#: Seconds between frames that only show how far something got.
+STATE_FRAMES = {'text': 0.04, 'draft': 0.2}
 
 
 class StopInput(BaseModel):
@@ -28,11 +33,13 @@ class TurnInput(BaseModel):
     model_uuid: UUID | None = None
     #: The tab that asked, so pages open there when several show the conversation.
     viewer: str | None = Field(default=None, min_length=1, max_length=64)
+    page: CurrentPage | None = None
 
 
 class SteerInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     text: str = Field(min_length=1, max_length=8000)
+    page: CurrentPage | None = None
 
 
 class OpenedPage(BaseModel):
@@ -75,7 +82,7 @@ class AssistantRouterGroup(group.RouterGroup):
                 body = SteerInput.model_validate(await quart.request.get_json())
                 if not body.text.strip():
                     return self.http_status(400, 'invalid_input', 'Provide a message')
-                return self.success(data=await service.steer(request_context, conversation_id, body.text))
+                return self.success(data=await service.steer(request_context, conversation_id, body.text, body.page))
             except ValidationError:
                 return self.http_status(400, 'invalid_input', 'Invalid message')
             except AssistantError as exc:
@@ -168,15 +175,26 @@ def assistant_stream_response(service, context, conversation_id, body):
     queue = service.start_run(context, conversation_id, body)
 
     async def stream():
+        seen = None
         while True:
             try:
                 frame = await asyncio.wait_for(queue.get(), timeout=15)
             except TimeoutError:
                 yield '\n'
                 continue
+            if frame['kind'] == 'draft':
+                draft = frame['draft']
+                changes = draft.changes(seen[1] if seen and seen[0] == draft.id else 0)
+                if changes is None:
+                    continue
+                seen = changes['id'], changes['version']
+                frame = {'kind': 'draft', 'data': changes}
             yield json.dumps(frame, ensure_ascii=False) + '\n'
             if frame['kind'] in {'completed', 'error'}:
                 break
+            if frame['kind'] in STATE_FRAMES:
+                # What arrives meanwhile is sent as one.
+                await asyncio.sleep(STATE_FRAMES[frame['kind']])
 
     response = quart.Response(stream(), content_type='application/x-ndjson; charset=utf-8')
     response.timeout = None

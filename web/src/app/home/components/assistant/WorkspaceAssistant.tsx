@@ -44,7 +44,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Select,
   SelectContent,
@@ -65,9 +65,11 @@ import AssistantPlan from './AssistantPlan';
 import { type AssistantTool, useToolLabel } from './AssistantToolResult';
 import AssistantTurn from './AssistantTurn';
 import { onAskAssistant } from './assistant-bridge';
+import PageChip, { useMessagePage } from './PageChip';
 import type { Conversation } from './types';
 import { useAssistantChanges } from './useAssistantChanges';
 import { VIEWER_ID, useAssistantView } from './useAssistantView';
+import { applyDraft, clearDraft, type DraftChanges } from './workflow-draft';
 import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '../models-dialog/types';
 
 type ModelRef = { uuid: string; name?: string };
@@ -292,6 +294,7 @@ function AssistantPanel({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
   const toolLabel = useToolLabel();
   const initialModelUuid = initialModel?.uuid;
   const modelStorageKey = `${storageKey}:model`;
@@ -506,6 +509,30 @@ function AssistantPanel({
   );
 
   useAssistantChanges(conversation);
+  const { place, page, leaveOut } = useMessagePage();
+  const openWorkflow =
+    pathname === '/home/workflows'
+      ? new URLSearchParams(search).get('id')
+      : null;
+
+  // The editor shows a draft while it is written and until it is decided on.
+  useEffect(() => {
+    if (!conversation || conversation.status === 'running') return;
+    const save =
+      conversation.status === 'approval'
+        ? conversation.pending.find((call) => call.name === 'save_workflow')
+        : undefined;
+    if (save?.arguments.workflow_uuid)
+      applyDraft({
+        ...(save.arguments as unknown as DraftChanges),
+        id: `pending:${conversation.uuid}:${conversation.revision}`,
+        version: 1,
+        done: true,
+        nodes: (save.arguments.nodes ?? []) as DraftChanges['nodes'],
+      });
+    else if (!sending) clearDraft();
+  }, [conversation, sending]);
+  useEffect(() => clearDraft, []);
   const nudge = useAssistantView(
     open && !closing ? (conversation?.uuid ?? null) : null,
   );
@@ -564,6 +591,7 @@ function AssistantPanel({
           });
           if (active) {
             setConversation(latest);
+            if (latest.draft) applyDraft(latest.draft);
             setLiveText(latest.progress?.text ?? '');
             setPhase(latest.progress?.phase ?? null);
             setLiveTool(
@@ -640,7 +668,7 @@ function AssistantPanel({
       const latest = await backendClient.request<Conversation>({
         method: 'POST',
         url: `/api/v1/assistant/conversations/${conversation.uuid}/steer`,
-        data: { text: message },
+        data: { text: message, page: page() ?? undefined },
         signal,
       });
       setConversation(latest);
@@ -728,7 +756,7 @@ function AssistantPanel({
           revision: current.revision,
           viewer: VIEWER_ID,
           ...(sendingText
-            ? { text: sentText! }
+            ? { text: sentText!, page: page() ?? undefined }
             : continueRun
               ? { continue_run: true }
               : choices !== undefined
@@ -744,6 +772,8 @@ function AssistantPanel({
             setPendingText(null);
             setLiveText('');
             setLiveTool(null);
+          } else if (event.kind === 'draft') {
+            applyDraft(event.data as DraftChanges);
           } else if (event.kind === 'command') {
             nudge((event.data as { viewer: string }).viewer);
           } else if (event.kind === 'text') {
@@ -905,6 +935,7 @@ function AssistantPanel({
               panelHeight === undefined ? undefined : { height: panelHeight }
             }
             id={panelId}
+            data-assistant-panel
             inert={closing}
             role="dialog"
             aria-modal={false}
@@ -1319,6 +1350,9 @@ function AssistantPanel({
                           {call.name === 'save_workflow' &&
                           call.arguments.preview ? (
                             <WorkflowPreview
+                              onCanvas={
+                                openWorkflow === call.arguments.workflow_uuid
+                              }
                               data={
                                 call.arguments
                                   .preview as unknown as WorkflowPreviewData
@@ -1459,6 +1493,11 @@ function AssistantPanel({
                   void submit();
                 }}
               >
+                {place && (
+                  <div className="flex min-w-0 px-1">
+                    <PageChip place={place} onLeaveOut={leaveOut} />
+                  </div>
+                )}
                 <Textarea
                   ref={input}
                   value={text}

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import time
 import uuid
 from typing import Literal
@@ -73,58 +74,127 @@ class OpenPage(BaseModel):
         return self
 
 
+class CurrentPage(BaseModel):
+    """What a tab shows when a message is sent; ids only, the server looks up the rest."""
+
+    model_config = ConfigDict(extra='forbid')
+    page: Literal[
+        'dashboard',
+        'bot',
+        'processor',
+        'knowledge_base',
+        'extensions',
+        'plugin',
+        'mcp_server',
+        'skill',
+        'add_extension',
+    ]
+    id: str | None = Field(default=None, min_length=1, max_length=255)
+    #: Id of the step selected in a workflow.
+    step: str | None = Field(default=None, pattern=r'^[A-Za-z_][A-Za-z0-9_]{0,63}$')
+    creating: bool = False
+    unsaved: bool = False
+
+
+_KINDS = {
+    'agent': 'Agent',
+    'pipeline': 'Chat (pipeline)',
+    'event_processor': 'plugin processor',
+    'command_processor': 'command processor',
+    'bot': 'bot',
+    'knowledge_base': 'knowledge base',
+    'mcp_server': 'MCP server',
+    'skill': 'skill',
+    'plugin': 'plugin',
+    'workflow': 'workflow',
+}
+_LISTS = {
+    'dashboard': ('/home/monitoring', 'the dashboard'),
+    'extensions': ('/home/extensions', 'the list of installed extensions'),
+    'add_extension': ('/home/add-extension', 'the page for adding extensions'),
+    'bot': ('/home/bots', 'the bots page'),
+    'processor': ('/home/agents', 'the processors page'),
+    'knowledge_base': ('/home/knowledge', 'the knowledge bases page'),
+    'plugin': ('/home/extensions', 'the list of installed extensions'),
+    'mcp_server': ('/home/mcp', 'the MCP servers page'),
+    'skill': ('/home/skills', 'the skills page'),
+}
+
+
+async def _find(ap, context, page: str, ident: str) -> tuple[str, str, dict]:
+    """Route, kind and content of something in this Workspace."""
+    if page == 'processor':
+        workflow = await ap.workflow_service.get_workflow(context, ident)
+        if workflow is not None:
+            return '/home/workflows', 'workflow', workflow
+        agent = await ap.agent_service.get_agent(context, ident)
+        if agent is None:
+            raise LookupError('Processor not found')
+        return '/home/agents', agent.get('kind') or 'agent', agent
+    if page == 'plugin':
+        author, _, name = ident.partition('/')
+        installed = await ap.persistence_mgr.execute_async(
+            sqlalchemy.select(PluginSetting.plugin_name).where(
+                PluginSetting.workspace_uuid == require_workspace_uuid(context),
+                PluginSetting.plugin_author == author,
+                PluginSetting.plugin_name == name,
+            )
+        )
+        if installed.first() is None:
+            raise LookupError('Plugin not found')
+        return '/home/extensions', 'plugin', {'name': name}
+    read = {
+        'bot': lambda: ap.bot_service.get_bot,
+        'knowledge_base': lambda: ap.knowledge_service.get_knowledge_base,
+        'mcp_server': lambda: ap.mcp_service.get_mcp_server_by_name,
+        'skill': lambda: ap.skill_service.get_skill,
+    }[page]()
+    found = await read(context, ident)
+    if found is None:
+        raise LookupError('Not found')
+    return _LISTS[page][0], page, found
+
+
+def _name(entity, ident):
+    return str(entity.get('display_name') or entity.get('name') or ident)
+
+
 async def resolve(ap, context, page: str, ident: str | None) -> dict:
     """Path and name of a page of this Workspace; nothing else can be opened."""
-    if page == 'dashboard':
-        return {'path': '/home/monitoring'}
-    if page == 'extensions':
-        return {'path': '/home/extensions'}
-    if page == 'add_extension':
-        return {'path': '/home/add-extension'}
     if page == 'settings':
         action = SETTINGS[ident or 'models']
         # A dialog over whatever page is open.
         return {'path': f'/home/monitoring?action={action}', 'action': action}
-    if page == 'bot':
-        return await _entity('/home/bots', ident, ap.bot_service.get_bot, context)
-    if page == 'knowledge_base':
-        return await _entity('/home/knowledge', ident, ap.knowledge_service.get_knowledge_base, context)
-    if page == 'processor':
-        workflow = await ap.workflow_service.get_workflow(context, ident)
-        if workflow is not None:
-            return _page('/home/workflows', ident, workflow['name'])
-        agent = await ap.agent_service.get_agent(context, ident)
-        if agent is not None:
-            return _page('/home/agents', ident, agent['name'])
-        raise LookupError('Processor not found')
-    if page == 'mcp_server':
-        return await _entity('/home/mcp', ident, ap.mcp_service.get_mcp_server_by_name, context)
-    if page == 'skill':
-        return await _entity('/home/skills', ident, ap.skill_service.get_skill, context)
-    author, _, name = ident.partition('/')
-    installed = await ap.persistence_mgr.execute_async(
-        sqlalchemy.select(PluginSetting.plugin_name).where(
-            PluginSetting.workspace_uuid == require_workspace_uuid(context),
-            PluginSetting.plugin_author == author,
-            PluginSetting.plugin_name == name,
-        )
-    )
-    if installed.first() is None:
-        raise LookupError('Plugin not found')
-    return _page('/home/extensions', ident, name)
-
-
-def _page(route, ident, name):
-    return {'path': f'{route}?id={quote(ident, safe="")}', 'name': name}
-
-
-async def _entity(route, ident, read, context):
     if ident is None:
-        return {'path': route}
-    found = await read(context, ident)
-    if found is None:
-        raise LookupError('Not found')
-    return _page(route, ident, found.get('display_name') or found.get('name') or ident)
+        return {'path': _LISTS[page][0]}
+    route, _kind, entity = await _find(ap, context, page, ident)
+    return {'path': f'{route}?id={quote(ident, safe="")}', 'name': _name(entity, ident)}
+
+
+async def describe(ap, context, current: CurrentPage) -> str | None:
+    """A note for the model about the page a message was sent from."""
+
+    def quoted(text):
+        # Names are data of the Workspace; they must not read as part of the note.
+        return json.dumps(str(text)[:100], ensure_ascii=False)
+
+    if current.creating:
+        place = f'a form for creating a new {_KINDS.get(current.page, "processor")}'
+    elif current.id is None:
+        place = _LISTS[current.page][1]
+    else:
+        try:
+            _route, kind, entity = await _find(ap, context, current.page, current.id)
+        except Exception:
+            # Deleted meanwhile or not theirs to see: the message stands on its own.
+            return None
+        place = f'{_KINDS.get(kind, kind)} {quoted(_name(entity, current.id))} (id {quoted(current.id)})'
+        nodes = (entity.get('graph') or {}).get('nodes') or [] if kind == 'workflow' else []
+        step = next((node for node in nodes if node.get('id') == current.step), None) if current.step else None
+        if step:
+            place += f', with step {quoted(step.get("name") or step["type"])} (id {step["id"]}) selected'
+    unsaved = '; it has edits the user has not saved' if current.unsaved else ''
+    return f'[Open page: {place}{unsaved}]'
 
 
 @dataclasses.dataclass

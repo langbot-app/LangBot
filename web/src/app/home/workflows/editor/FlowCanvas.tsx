@@ -114,6 +114,71 @@ const FIT = {
   },
 } as const;
 
+/** Smaller than this, cards are only shapes. */
+const READABLE = 0.5;
+const FOLLOW_ZOOM = 0.7;
+
+interface Area {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Parts of the canvas the toolbar and the assistant leave free. */
+function freeAreas(canvas: HTMLElement): Area[] {
+  const box = canvas.getBoundingClientRect();
+  const top = box.height < LOW_CANVAS ? 8 : 76;
+  const all = {
+    x: 24,
+    y: top,
+    width: box.width - 48,
+    height: box.height - top - 24,
+  };
+  const panel = document.querySelector('[data-assistant-panel]');
+  if (!panel) return [all];
+  const cover = panel.getBoundingClientRect();
+  if (
+    cover.right <= box.left ||
+    cover.left >= box.right ||
+    cover.top >= box.bottom
+  )
+    return [all];
+  const left = cover.left - box.left;
+  const right = cover.right - box.left;
+  const above = cover.top - box.top;
+  return [
+    { ...all, height: above - top - 16 },
+    { ...all, width: left - 40 },
+    { ...all, x: right + 16, width: box.width - right - 40 },
+  ].filter((area) => area.width > 120 && area.height > 80);
+}
+
+/** The view that shows something as large as possible in a free part. */
+function viewOf(content: Area, areas: Area[], maxZoom = 1) {
+  let best: { x: number; y: number; zoom: number } | null = null;
+  for (const area of areas) {
+    const zoom = Math.min(
+      maxZoom,
+      area.width / content.width,
+      area.height / content.height,
+    );
+    if (best && zoom <= best.zoom) continue;
+    best = {
+      zoom,
+      x: area.x + area.width / 2 - (content.x + content.width / 2) * zoom,
+      y:
+        area.y +
+        Math.min(
+          area.height / 2 - (content.y + content.height / 2) * zoom,
+          // Short content sits at the top, where reading starts.
+          24 - content.y * zoom + (area.height - content.height * zoom) / 2,
+        ),
+    };
+  }
+  return best;
+}
+
 const branchOf = (handle?: string | null) =>
   handle?.startsWith('flow:') ? handle.slice(5) : undefined;
 
@@ -157,6 +222,7 @@ function Canvas() {
     select,
     lastRun,
     readOnly,
+    preview,
     compact,
     resources,
     undo,
@@ -535,6 +601,45 @@ function Canvas() {
     return () => clearTimeout(timer);
   }, [selected, flow, compact]);
 
+  // Follow a draft as its steps appear, until the user looks elsewhere.
+  const following = useRef(false);
+  const previewing = Boolean(preview);
+  useEffect(() => {
+    following.current = previewing;
+  }, [previewing]);
+  const newest = preview?.writing ?? [...(preview?.changed ?? [])].at(-1);
+  const drafted = preview?.done;
+  const changedIds = preview ? [...preview.changed].join() : '';
+  const followed = previewing
+    ? `${graph.nodes.length}:${newest}:${drafted}:${changedIds}`
+    : null;
+  const changesOnly = Boolean(preview?.update);
+  useEffect(() => {
+    if (!followed) return;
+    // Once new cards have been measured.
+    const timer = setTimeout(() => {
+      const canvas = wrapper.current;
+      if (!following.current || !canvas) return;
+      const areas = freeAreas(canvas);
+      const bounds = (ids?: string[]) => {
+        const shown = flow
+          .getNodes()
+          .filter((node) => !ids || ids.includes(node.id));
+        return shown.length ? flow.getNodesBounds(shown) : null;
+      };
+      const changed = changedIds.split(',').filter(Boolean);
+      const target = bounds(
+        changesOnly && changed.length ? changed : undefined,
+      );
+      let view = target && viewOf(target, areas);
+      const latest = newest ? bounds([newest]) : null;
+      if (latest && (!view || view.zoom < READABLE) && (!drafted || compact))
+        view = viewOf(latest, areas, compact ? PHONE_ZOOM : FOLLOW_ZOOM);
+      if (view) void flow.setViewport(view, { duration: 300 });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [followed, changedIds, changesOnly, newest, drafted, flow, compact]);
+
   const focusStep = (ids: string | string[]) => {
     const [id] = [ids].flat();
     select(id);
@@ -595,6 +700,9 @@ function Canvas() {
               nodeTypes={NODE_TYPES}
               edgeTypes={EDGE_TYPES}
               onNodesChange={onNodesChange}
+              onMoveStart={(event) => {
+                if (event) following.current = false;
+              }}
               onNodeClick={(event, node) => {
                 // Tapping a port starts or ends a connection.
                 if (

@@ -61,6 +61,14 @@ export interface EditorState {
   lastRun: Record<string, WorkflowStepRun>;
   resources: EditorResources;
   readOnly: boolean;
+  /** Set while a draft of the assistant is shown instead of the workflow. */
+  preview?: {
+    writing: string | null;
+    changed: Set<string>;
+    done: boolean;
+    /** Changes a workflow that has steps already. */
+    update: boolean;
+  };
   /** The editor is narrow: panes open below the canvas. */
   compact: boolean;
   /** Too low to show a pane and the canvas at once. */

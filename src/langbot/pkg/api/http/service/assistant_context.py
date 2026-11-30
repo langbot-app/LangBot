@@ -15,6 +15,13 @@ def _size(messages):
     return sum(len(json.dumps(message, ensure_ascii=False, default=str)) for message in messages)
 
 
+def _for_model(message):
+    """A stored message as the model reads it: with the page it was sent from."""
+    if not message.get('page') or not isinstance(message.get('content'), str):
+        return message
+    return {**message, 'content': f'{message["page"]}\n\n{message["content"]}'}
+
+
 def _groups(messages):
     """Keep each tool request beside all of its results for provider protocol validity."""
     groups = []
@@ -82,7 +89,7 @@ def _facts(messages):
 
 def model_context(messages):
     """Return model input; never mutate the saved messages or split tool calls from results."""
-    groups = _groups(messages)
+    groups = _groups([_for_model(message) for message in messages])
     selected = []
     total = 0
     for group in reversed(groups):

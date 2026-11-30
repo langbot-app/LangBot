@@ -85,6 +85,16 @@ A run belongs to the process that started it, not to a request. Persistence scop
 
 `open_page` takes a page name and id, never a path; `assistant_pages.resolve` checks that it exists in the Workspace. Tabs report every two seconds to `POST .../view` while they are visible and their panel shows the conversation. One tab is chosen (focused, else the one that asked, else the latest), gets the request with its next report and answers whether it opened; a request that timed out is never carried out later. The client declines while `useUnsavedChanges` reports edits; new editors should call it.
 
+### Page context and live drafts
+
+A message and a steer may carry `page`: a page name, an id, the selected step and whether there are unsaved edits. `assistant_pages.describe` resolves it in the Workspace of the caller and stores one line with the user message (`page`, not part of its text); `model_context` puts it in front of that message only, so earlier messages keep the page they were sent from and the prompt prefix stays the same.
+
+`assistant_draft.LiveDraft` scans the arguments of `check_workflow` and `save_workflow` once as they stream. Each finished step is parsed on its own and versioned; `changes(since)` returns only what a reader does not know, plus plain values of the step being written. The stream sends at most five of these per second, and unread ones are merged (`Frames`); polling readers get the whole draft. Reading never blocks the model, and broken JSON shows nothing until the call is complete.
+
+`check_workflow` names each draft (`d1`, ...). Passing `draft` to a later check or save means "that draft, with these differences"; `expand_draft` writes the whole draft into the call before it is reviewed, so what is confirmed is complete.
+
+In the browser `workflow-draft.ts` holds the draft outside React state, so only an editor of that workflow renders. `lib/draft.ts` lays it over the saved graph; the editor swaps its context for a read-only one around the canvas, and edits, undo and saving continue underneath. After saving the draft stays until the saved graph has been rendered.
+
 ## Editing and testing
 
 Create or update a graph through `/api/v1/workflows`. The detail and update responses include `workflow` and `issues`; invalid definitions may be edited but cannot execute. `POST /<uuid>/test` takes `text`, `session_type` and optionally an unsaved `graph` and `triggers`, an `event` (`{type, data}`) to simulate a platform event, a `start` id and, for a webhook start, a `payload`. Test runs use a WebUI debug session like Agent debugging, so every platform and event action is mocked and never reaches a bot. A text starting with `/` that names one of the workflow's commands is parsed into `start.args`. A saved test requires `runtime.operate`; a draft additionally requires `resource.manage`. Tests capture replies rather than replying to a platform user. The response includes the execution UUID, status, error, handoff, replies and ordered steps. Inspect recorded runs with `GET /<uuid>/executions` and `GET /<uuid>/executions/<execution_uuid>`.
