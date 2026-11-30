@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from uuid import uuid4
 
+from tools.regression import regression_storage_cases as storage
 from tools.regression.evidence import checked
 from tools.regression.resource_cleanup import cleanup, journal
 from tools.regression.regression_local_cases import ScenarioUnavailable, api, auth_headers, endpoint, require
@@ -16,6 +17,7 @@ from tools.entrypoints.regression_suite import resolve
 
 GROUP = 'resources'
 CASE_NAMES = {
+    *storage.CASES,
     'auth_revocation',
     'agent_direct_execution',
     'retrieval_delete_visibility',
@@ -43,6 +45,9 @@ def add_cases(profile):
         ('runtime_connectivity_readiness', 'runtime', 'LANGBOT_RUNTIME_READY_OK'),
     ):
         profile['cases'].append({'name': name, 'scenario': name, 'stage': stage, 'expect': expected})
+
+    for name in storage.CASES:
+        profile['cases'].append({'name': name, 'scenario': name, 'stage': 'storage', 'expect': name.upper() + '_OK'})
 
 
 def raw_request(suite, method, path, *, headers=None, data=None):
@@ -998,6 +1003,9 @@ def runtime_connectivity_readiness(suite, case, row):
 
 
 def run_case(suite, case, row):
+    if case['scenario'] in storage.CASES:
+        storage.CASES[case['scenario']](suite, row)
+        return {'result': case['expect']}
     actions = {
         'auth_revocation': auth_revocation,
         'agent_direct_execution': agent_direct_execution,
