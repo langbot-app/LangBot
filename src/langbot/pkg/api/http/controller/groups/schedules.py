@@ -14,7 +14,9 @@ class SchedulesRouterGroup(group.RouterGroup):
     async def initialize(self) -> None:
         service = self.ap.schedule_service
 
-        @self.route('', methods=['GET'], permission=Permission.RESOURCE_VIEW)
+        auth = group.AuthType.USER_TOKEN_OR_API_KEY
+
+        @self.route('', methods=['GET'], auth_type=auth, permission=Permission.RESOURCE_VIEW)
         async def list_schedules(request_context: RequestContext):
             args = quart.request.args
             result = await service.list_schedules(
@@ -26,28 +28,28 @@ class SchedulesRouterGroup(group.RouterGroup):
             )
             return self.success(data={'schedules': result})
 
-        @self.route('', methods=['POST'], permission=Permission.RESOURCE_MANAGE)
+        @self.route('', methods=['POST'], auth_type=auth, permission=Permission.RESOURCE_MANAGE)
         async def create_schedule(request_context: RequestContext):
             return self.success(data=await service.create_schedule(request_context, await quart.request.get_json()))
 
-        @self.route('/preview', methods=['POST'], permission=Permission.RESOURCE_VIEW)
+        @self.route('/preview', methods=['POST'], auth_type=auth, permission=Permission.RESOURCE_VIEW)
         async def preview_schedule(request_context: RequestContext):
             payload = await quart.request.get_json() or {}
             return self.success(
                 data=await service.preview_schedule(request_context, payload, int(payload.get('count', 5)))
             )
 
-        @self.route('/<schedule_uuid>', methods=['GET'], permission=Permission.RESOURCE_VIEW)
+        @self.route('/<schedule_uuid>', methods=['GET'], auth_type=auth, permission=Permission.RESOURCE_VIEW)
         async def get_schedule(schedule_uuid: str, request_context: RequestContext):
             return self.success(data=await service.get_schedule(request_context, schedule_uuid))
 
-        @self.route('/<schedule_uuid>', methods=['PUT'], permission=Permission.RESOURCE_MANAGE)
+        @self.route('/<schedule_uuid>', methods=['PUT'], auth_type=auth, permission=Permission.RESOURCE_MANAGE)
         async def update_schedule(schedule_uuid: str, request_context: RequestContext):
             return self.success(
                 data=await service.update_schedule(request_context, schedule_uuid, await quart.request.get_json())
             )
 
-        @self.route('/<schedule_uuid>', methods=['DELETE'], permission=Permission.RESOURCE_MANAGE)
+        @self.route('/<schedule_uuid>', methods=['DELETE'], auth_type=auth, permission=Permission.RESOURCE_MANAGE)
         async def delete_schedule(schedule_uuid: str, request_context: RequestContext):
             return self.success(data={'deleted': await service.delete_schedule(request_context, schedule_uuid)})
 
@@ -64,14 +66,19 @@ class SchedulesRouterGroup(group.RouterGroup):
                     return self.success(data=await _method(request_context, schedule_uuid, payload.get('run_at')))
                 return self.success(data=await _method(request_context, schedule_uuid))
 
-            self.route(f'/<schedule_uuid>/{action}', methods=['POST'], permission=Permission.RESOURCE_MANAGE)(
-                action_route
-            )
+            self.route(
+                f'/<schedule_uuid>/{action}', methods=['POST'], auth_type=auth, permission=Permission.RESOURCE_MANAGE
+            )(action_route)
 
-        @self.route('/<schedule_uuid>/runs', methods=['GET'], permission=Permission.RESOURCE_VIEW)
+        @self.route('/<schedule_uuid>/runs', methods=['GET'], auth_type=auth, permission=Permission.RESOURCE_VIEW)
         async def runs(schedule_uuid: str, request_context: RequestContext):
             return self.success(data={'runs': await service.list_runs(request_context, schedule_uuid)})
 
-        @self.route('/<schedule_uuid>/runs/<run_uuid>/cancel', methods=['POST'], permission=Permission.RESOURCE_MANAGE)
+        @self.route(
+            '/<schedule_uuid>/runs/<run_uuid>/cancel',
+            methods=['POST'],
+            auth_type=auth,
+            permission=Permission.RESOURCE_MANAGE,
+        )
         async def cancel_run(schedule_uuid: str, run_uuid: str, request_context: RequestContext):
             return self.success(data=await service.cancel_run(request_context, schedule_uuid, run_uuid))
