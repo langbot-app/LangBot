@@ -154,12 +154,98 @@ import type {
   OperationLogPage,
   OperationLogQuery,
 } from '@/app/infra/entities/operation-log';
+import type {
+  SchedulePreview,
+  ScheduleActionType,
+  ScheduleOwnerType,
+  ScheduleStatus,
+  ScheduledTask,
+  ScheduledTaskRun,
+} from '@/app/infra/entities/schedule';
 
 /**
  * 后端服务客户端
  * 负责与后端 API 的所有交互
  */
 export class BackendClient extends BaseHttpClient {
+  // ============ Scheduled tasks API ============
+  public getSchedules(
+    params: {
+      status?: ScheduleStatus;
+      owner_type?: ScheduleOwnerType;
+      action_type?: ScheduleActionType;
+      include_archived?: boolean;
+    } = {},
+  ): Promise<{ schedules: ScheduledTask[] }> {
+    return this.get('/api/v1/schedules', params);
+  }
+
+  public getSchedule(uuid: string): Promise<ScheduledTask> {
+    return this.get(`/api/v1/schedules/${encodeURIComponent(uuid)}`);
+  }
+
+  public createSchedule(
+    payload: Record<string, unknown>,
+  ): Promise<ScheduledTask> {
+    return this.post('/api/v1/schedules', payload);
+  }
+
+  public updateSchedule(
+    uuid: string,
+    payload: Record<string, unknown>,
+  ): Promise<ScheduledTask> {
+    return this.put(`/api/v1/schedules/${encodeURIComponent(uuid)}`, payload);
+  }
+
+  public deleteSchedule(uuid: string): Promise<{ deleted: boolean }> {
+    return this.delete(`/api/v1/schedules/${encodeURIComponent(uuid)}`);
+  }
+
+  public previewSchedule(
+    payload: Record<string, unknown>,
+  ): Promise<SchedulePreview> {
+    return this.post('/api/v1/schedules/preview', payload);
+  }
+
+  public pauseSchedule(uuid: string): Promise<ScheduledTask> {
+    return this.post(`/api/v1/schedules/${encodeURIComponent(uuid)}/pause`, {});
+  }
+
+  public resumeSchedule(uuid: string, run_at?: string): Promise<ScheduledTask> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}/resume`,
+      run_at ? { run_at } : {},
+    );
+  }
+
+  public archiveSchedule(uuid: string): Promise<ScheduledTask> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}/archive`,
+      {},
+    );
+  }
+
+  public triggerSchedule(uuid: string): Promise<ScheduledTaskRun> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}/trigger`,
+      {},
+    );
+  }
+
+  public getScheduleRuns(uuid: string): Promise<{ runs: ScheduledTaskRun[] }> {
+    return this.get(`/api/v1/schedules/${encodeURIComponent(uuid)}/runs`);
+  }
+
+  public cancelScheduleRun(
+    scheduleUuid: string,
+    runUuid: string,
+  ): Promise<ScheduledTaskRun> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(scheduleUuid)}/runs/${encodeURIComponent(runUuid)}/cancel`,
+      {},
+    );
+  }
+
   public getWorkspaceSandbox(
     refresh = false,
   ): Promise<WorkspaceSandboxSettings> {
