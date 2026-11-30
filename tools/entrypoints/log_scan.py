@@ -137,7 +137,9 @@ def _expected_match(rule, fingerprint, timestamp):
     if not timestamp:
         return False
     try:
-        parsed = _parse_expected_timestamp(timestamp, 'log timestamp')
+        parsed = datetime.fromisoformat(timestamp)
+        if parsed.tzinfo is None:
+            return False
     except ValueError:
         return False
     return (rule['_not_before'] is None or parsed >= rule['_not_before']) and (

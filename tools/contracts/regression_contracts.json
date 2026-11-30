@@ -242,6 +242,30 @@
      "bindings": [{"profile": "scenarios", "case": "runtime_connectivity_readiness", "checks": ["runtime_plugin_ping", "runtime_box_ready", "runtime_plugins_initialized"]}],
      "routes": ["GET /api/v1/system/status/plugin-system", "GET /api/v1/box/runtime-status", "GET /api/v1/box/status", "GET /api/v1/plugins"]
     },
+    {"id": "storage.knowledge_migration",
+     "area": "storage", "kind": "blackbox", "priority": "P1",
+     "description": "The knowledge migration status and both no-work rejections preserve a fresh workspace",
+     "bindings": [{"profile": "scenarios", "case": "knowledge_migration", "checks": ["before_execute", "execute_not_needed", "before_dismiss", "dismiss_not_needed", "status_preserved"]}],
+     "routes": ["GET /api/v1/knowledge/migration/status", "POST /api/v1/knowledge/migration/execute", "POST /api/v1/knowledge/migration/dismiss"]
+    },
+    {"id": "storage.pipeline_migration",
+     "area": "storage", "kind": "blackbox", "priority": "P1",
+     "description": "A confirmed legacy pipeline migration preserves its model and rejects replay of the consumed preview",
+     "bindings": [{"profile": "scenarios", "case": "pipeline_migration", "checks": ["preview_ready", "confirmation_required", "migration_completed", "migrated_config", "stale_replay", "migration_cleanup"]}],
+     "routes": ["GET /api/v1/pipelines/_/migration/preview", "POST /api/v1/pipelines/_/migration/execute"]
+    },
+    {"id": "storage.runner_state",
+     "area": "storage", "kind": "blackbox", "priority": "P1",
+     "description": "A disposable Runner reads, overwrites, lists and deletes the same state key across executions",
+     "bindings": [{"profile": "scenarios", "case": "runner_state", "checks": ["state_insert", "state_overwrite", "state_delete", "state_absent", "runner_cleanup"]}, {"profile": "state", "case": "durable_state_lifecycle", "checks": ["state_insert", "state_overwrite", "state_delete", "state_absent", "runner_cleanup"]}],
+     "routes": ["POST /api/v1/pipelines/<pipeline_uuid>/run"]
+    },
+    {"id": "storage.onebot_image_refresh",
+     "area": "storage", "kind": "blackbox", "priority": "P1",
+     "description": "Monitoring renews a discarded OneBot image through the connected peer and returns its updated URL",
+     "bindings": [{"profile": "scenarios", "case": "onebot_image_refresh", "checks": ["peer_renewal", "monitoring_image"]}],
+     "routes": ["GET /api/v1/monitoring/messages"]
+    },
     {"id": "storage.restart_history",
      "area": "storage", "kind": "blackbox", "priority": "P0",
      "description": "Conversation history remains usable across a Core restart",

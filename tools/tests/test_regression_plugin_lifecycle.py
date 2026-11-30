@@ -338,8 +338,8 @@ class PluginLifecycleTests(unittest.TestCase):
                 wait_task(suite, {}, 7, 'succeeded', 'install')
 
     def test_completed_install_confirms_pending_permissions(self):
-        suite = SimpleNamespace(timeout=lambda seconds: seconds)
-        row = {}
+        suite = SimpleNamespace(timeout=lambda seconds: seconds, write=Mock())
+        row = {'case': 'install_with_confirmation'}
         task = {'id': 7, 'status': 'succeeded', 'pending_permission_confirmation': True}
         permission_state = {
             'permissions': [
@@ -389,8 +389,8 @@ class PluginLifecycleTests(unittest.TestCase):
         self.assertEqual(api_mock.call_count, 3)
 
     def test_permission_confirmation_waits_through_startup_window(self):
-        suite = SimpleNamespace(timeout=lambda seconds: seconds)
-        row = {}
+        suite = SimpleNamespace(timeout=lambda seconds: seconds, write=Mock())
+        row = {'case': 'permission_readiness'}
         with patch(
             'tools.regression.regression_plugin_lifecycle.api',
             side_effect=[
@@ -401,6 +401,9 @@ class PluginLifecycleTests(unittest.TestCase):
         ) as api_mock:
             wait_plugin_ready(suite, row, '/api/v1/plugins/regression-qa/probe', 'install_v1')
         self.assertEqual(api_mock.call_count, 3)
+        (rule,) = row['expected_log_anomalies']
+        self.assertEqual(rule['pattern'], 'core|CORE.HTTP|access||GET /api/v1/plugins/regression-qa/probe 404')
+        self.assertEqual(rule['max_count'], 1)
         self.assertEqual(row['assertions']['install_v1_permission_ready'], 'passed')
 
     def test_permission_confirmation_runs_readiness_before_returning(self):
