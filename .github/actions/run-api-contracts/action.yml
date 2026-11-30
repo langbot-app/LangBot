@@ -4,6 +4,9 @@ inputs:
   fixed-only:
     description: Run the fixed PR pass without the seeded Daily pass
     default: 'false'
+  collect-coverage:
+    description: Collect Core source coverage during the Daily API pass
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -25,6 +28,7 @@ runs:
       id: execute
       shell: bash
       env:
+        COLLECT_COVERAGE: ${{ inputs.collect-coverage }}
         API_FIXED_ONLY: ${{ inputs.fixed-only }}
         LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
         SPACE__DISABLE_TELEMETRY: 'true'
@@ -33,6 +37,8 @@ runs:
         args=(--api-seed "$GITHUB_RUN_ID")
         if [[ "$API_FIXED_ONLY" == 'true' ]]; then
           args=(--api-fixed-only)
+        elif [[ "$COLLECT_COVERAGE" == 'true' ]]; then
+          args+=(--collect-coverage)
         fi
         uv run --no-sync python -m tools.entrypoints.regression_ci \
           --suite api "${args[@]}" \
@@ -60,6 +66,8 @@ runs:
       with:
         name: ${{ inputs.fixed-only == 'true' && 'pr-api' || 'daily-api' }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: |
+          .qa/api/gate/e2e-coverage.json
+          .qa/api/gate/e2e-coverage-errors.json
           .qa/api/gate/gate.json
           .qa/api/gate/resources.jsonl
           .qa/api/gate/suite.log
