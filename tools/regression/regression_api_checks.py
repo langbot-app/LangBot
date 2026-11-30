@@ -1,9 +1,10 @@
 """HTTP and ownership checks shared by the local API contract cases."""
 
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from tools.regression.evidence import checked
+from tools.regression.evidence import checked, declare_expected_log_anomaly
 from tools.regression.regression_local_cases import api, require
 from tools.regression.resource_cleanup import cleanup, journal
 
@@ -30,6 +31,20 @@ def request(suite, row, method, path, body=None, *, expected=200, headers=None, 
     return response.get('data', {}) if expected < 400 else response
 
 
+def expected_access(suite, row, method, path, status, started, reason):
+    """Match one access-log entry for a specific intentional HTTP rejection."""
+    declare_expected_log_anomaly(
+        suite,
+        row,
+        pattern=f'core|CORE.HTTP|access||{method} {path} {status}',
+        max_count=1,
+        case=row['case'],
+        reason=reason,
+        not_before=started,
+        not_after=datetime.now(timezone.utc) + timedelta(seconds=1),
+    )
+
+
 def unique_name():
     return 'qa-api-' + uuid4().hex
 
@@ -43,7 +58,7 @@ def user_headers(suite):
 
 
 @contextmanager
-def tracked_resource(suite, row, collection, name, *, item_key, list_key):
+def tracked_resource(suite, row, collection, name, *, item_key, list_key, record_absence=False):
     """Clean an owned UUID resource even if its creation unexpectedly succeeds or times out."""
     owned = {'kind': item_key, 'name': name, 'state': 'creating'}
     row.setdefault('owned_resources', []).append(owned)
@@ -68,7 +83,12 @@ def tracked_resource(suite, row, collection, name, *, item_key, list_key):
                 'Resource ownership changed before cleanup',
             )
             request(suite, row, 'DELETE', path)
+        started = datetime.now(timezone.utc)
         request(suite, row, 'GET', path, expected=404)
+        if record_absence:
+            expected_access(
+                suite, row, 'GET', collection + '/#', 404, started, 'Verify the owned resource was deleted.'
+            )
         owned['state'] = 'deleted'
 
     try:
@@ -78,8 +98,10 @@ def tracked_resource(suite, row, collection, name, *, item_key, list_key):
 
 
 @contextmanager
-def owned_resource(suite, row, collection, body, *, item_key, list_key):
-    with tracked_resource(suite, row, collection, body['name'], item_key=item_key, list_key=list_key) as owned:
+def owned_resource(suite, row, collection, body, *, item_key, list_key, record_absence=False):
+    with tracked_resource(
+        suite, row, collection, body['name'], item_key=item_key, list_key=list_key, record_absence=record_absence
+    ) as owned:
         result = request(suite, row, 'POST', collection, body)
         owned.update(uuid=result['uuid'], state='created')
         journal(suite, row)

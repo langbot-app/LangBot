@@ -297,7 +297,9 @@ class LogScanHardGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             log_file = root / 'core.log'
-            log_file.write_text(ERROR_LINE + '\n', encoding='utf-8')
+            log_file.write_text(
+                ERROR_LINE.replace('14:15:15.582985+00:00', '22:15:15.582985+08:00') + '\n', encoding='utf-8'
+            )
             allow = root / 'allow.yaml'
             allow.write_text('[]\n', encoding='utf-8')
             expected = root / 'expected.json'

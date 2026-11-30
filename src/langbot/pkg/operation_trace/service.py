@@ -1948,6 +1948,54 @@ class WorkspaceSettingsService:
             self.ap.logger.debug(f'Operation log count skipped: {exc}')
             return 0
 
+    async def list_operation_summaries(self, workspace_uuid: str, *, search, action, resource_type, actor, limit):
+        filters = {'search': search, 'action': action, 'resource_type': resource_type, 'actor': actor}
+        page = await self.query_logs(
+            workspace_uuid,
+            limit=limit,
+            search=search,
+            action=action,
+            resource_type=resource_type,
+            actor_account_uuid=actor,
+        )
+        records = []
+        for row in page['records']:
+            record = {
+                key: row.get(key)
+                for key in (
+                    'id',
+                    'created_at',
+                    'actor_role',
+                    'action',
+                    'action_i18n_key',
+                    'resource_type',
+                    'resource_id',
+                    'summary',
+                    'outcome',
+                    'http_method',
+                    'route',
+                    'integrity_ok',
+                    'chain_ok',
+                    'tampered',
+                )
+            }
+            record['actor'] = row.get('actor_name') or row.get('actor_account_uuid')
+            record['changes'] = [
+                {
+                    'field': change.get('field'),
+                    'before': truncate(change.get('before'), 160),
+                    'after': truncate(change.get('after'), 160),
+                }
+                for change in (row.get('changes') or [])[:6]
+            ]
+            records.append(record)
+        return {
+            **{key: page[key] for key in ('total', 'tampered_count', 'integrity_failed_count', 'chain_failed_count')},
+            'query': {key: value for key, value in filters.items() if value},
+            'returned': len(records),
+            'records': records,
+        }
+
     async def query_logs(
         self,
         workspace_uuid: str,

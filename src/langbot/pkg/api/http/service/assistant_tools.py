@@ -1,23 +1,21 @@
-"""A deliberately small allowlist of management operations; no shell or arbitrary HTTP."""
+"""Tools of the assistant: discovery and calls of Workspace operations, building workflows, reading the web."""
 
 import contextlib
-import copy
 import json
 from typing import Literal
 from uuid import UUID
 
-import sqlalchemy
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 
-from ....entity.persistence.plugin import PluginSetting
 from ....workflow import guide
 from ...application.contracts import ApplicationAPIException
+from ...application.granted_operations import granted_operation
 from ...application.web_operations import FetchInput, RepositoryInput, SearchInput
 from ..authz import Permission, require_permission
 from . import workflow_builder
-from ..context import ExecutionContext
 from .assistant_disclosure import (
+    Arguments,
     PresentSetupPlan,
     WorkspaceCall,
     WorkspaceDescribe,
@@ -27,149 +25,6 @@ from .assistant_disclosure import (
     workspace_search,
 )
 from .assistant_pages import OpenPage
-from .secrets import redact_secrets
-from .tenant import require_workspace_uuid
-
-
-class Arguments(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-
-
-class ListResources(Arguments):
-    kind: Literal[
-        'models',
-        'embedding_models',
-        'pipelines',
-        'workflows',
-        'knowledge_bases',
-        'knowledge_engines',
-        'plugins',
-        'skills',
-        'bots',
-    ]
-
-
-#: Canonical resource types, mirrored from the trace service action table. The
-#: enum lets the model pick a value that exists instead of guessing a string
-#: that matches nothing.
-_RESOURCE_TYPES = (
-    'bot',
-    'adapter',
-    'model_provider',
-    'llm_model',
-    'pipeline',
-    'user',
-    'workspace',
-    'monitoring',
-    'webhook',
-    'api_key',
-    'workspace_settings',
-    'member',
-    'member_invitation',
-    'operation_log',
-    'plugin',
-    'plugin_page',
-    'skill',
-    'knowledge_base',
-    'mcp_server',
-    'runtime',
-    'system',
-    'resource',
-)
-
-
-class ListOperationLogs(Arguments):
-    """Read the Workspace operation trace (owner / admin only)."""
-
-    #: Optional free-text filter is mapped to a substring match so the caller
-    #: can name a plugin, an account or a verb ("install") without knowing the
-    #: stored action key. Prefer this over ``action`` when unsure of the key.
-    search: str | None = Field(default=None, max_length=100)
-    #: Exact stored action key, e.g. ``plugin_install`` (see the action list in
-    #: the tool description). Only use it when the exact key is known.
-    action: str | None = Field(default=None, max_length=64)
-    resource_type: str | None = Field(
-        default=None,
-        max_length=64,
-        description='Optional resource type filter. Valid values: ' + ', '.join(_RESOURCE_TYPES) + '.',
-    )
-    actor: str | None = Field(
-        default=None,
-        max_length=64,
-        description='Optional actor filter: an account UUID or part of the actor name.',
-    )
-    limit: int = Field(
-        default=20,
-        ge=1,
-        le=50,
-        description='Maximum records to return. Keep it small (10-20) for a targeted answer.',
-    )
-
-
-#: Forensics fields the settings panel needs but an answer does not; dropping
-#: them keeps a page of records far below the assistant's per-result budget.
-_COMPACT_CHANGE_FIELDS = 6
-_COMPACT_CHANGE_CHARS = 160
-
-
-def _brief(value, limit: int = _COMPACT_CHANGE_CHARS):
-    """Render a diff value as a bounded string (mirrors the trace service)."""
-
-    if value is None or isinstance(value, (int, float, bool)):
-        return value
-    text = value if isinstance(value, str) else str(value)
-    return text if len(text) <= limit else text[: max(limit - 1, 0)] + '…'
-
-
-def _compact_operation_records(result: dict) -> dict:
-    """Project operation records onto the fields a "who did what" answer needs.
-
-    ``query_logs`` returns the full panel payload -- hash chain, user agent,
-    payload details -- which is roughly a kilobyte per row. A whole page of
-    those overflows the assistant's per-result budget and arrives as a raw
-    truncated preview the model cannot read, which is why an answer can end up
-    claiming the data is unavailable. Only the actor, the action, the target,
-    the timestamp and the verification verdicts are kept here; the heavy
-    forensic columns stay available through the settings panel export.
-    """
-
-    def record(row: dict) -> dict:
-        changes = [
-            {
-                'field': change.get('field'),
-                'before': _brief(change.get('before')),
-                'after': _brief(change.get('after')),
-            }
-            for change in (row.get('changes') or [])[:_COMPACT_CHANGE_FIELDS]
-        ]
-        return {
-            'id': row.get('id'),
-            'created_at': row.get('created_at'),
-            'actor': row.get('actor_name') or row.get('actor_account_uuid'),
-            'actor_role': row.get('actor_role'),
-            'action': row.get('action'),
-            'action_i18n_key': row.get('action_i18n_key'),
-            'resource_type': row.get('resource_type'),
-            'resource_id': row.get('resource_id'),
-            'summary': row.get('summary'),
-            'changes': changes,
-            'outcome': row.get('outcome'),
-            'http_method': row.get('http_method'),
-            'route': row.get('route'),
-            'integrity_ok': row.get('integrity_ok'),
-            'chain_ok': row.get('chain_ok'),
-            'tampered': row.get('tampered'),
-        }
-
-    records = result.get('records') or []
-    return {
-        'total': result.get('total', len(records)),
-        'returned': len(records),
-        'tampered_count': result.get('tampered_count', 0),
-        'integrity_failed_count': result.get('integrity_failed_count', 0),
-        'chain_failed_count': result.get('chain_failed_count', 0),
-        'records': [record(row) for row in records],
-    }
 
 
 class WorkflowGuide(Arguments):
@@ -239,31 +94,6 @@ class SaveWorkflow(WorkflowDraft):
     preview: dict | None = Field(default=None, description='Filled in by LangBot; leave it out.')
 
 
-class PipelineID(Arguments):
-    pipeline_uuid: UUID
-
-
-class EngineID(Arguments):
-    plugin_id: str = Field(min_length=3, max_length=255)
-
-
-class CreatePipeline(Arguments):
-    name: str = Field(min_length=1, max_length=100)
-    description: str = Field(default='', max_length=1000)
-
-
-class ConfigurePipeline(PipelineID):
-    model_uuid: UUID
-    system_prompt: str = Field(min_length=1, max_length=8000)
-    knowledge_base_uuids: list[UUID] = Field(max_length=8)
-
-
-class CreateKnowledgeBase(CreatePipeline):
-    knowledge_engine_plugin_id: str = Field(min_length=3, max_length=255)
-    creation_settings: dict = Field(default_factory=dict)
-    retrieval_settings: dict = Field(default_factory=dict)
-
-
 #: Tools that are one operation; their addresses are checked by the service.
 WEB_TOOLS = {'web_search': 'web.search', 'web_fetch': 'web.fetch', 'repository_files': 'web.repository.files'}
 #: Change something without being confirmed, because nothing depends on it yet.
@@ -271,8 +101,7 @@ UNCONFIRMED_WRITES = frozenset({'start_workflow'})
 
 #: Each entry is ``(schema, description, writes, extra_permission)``. ``writes``
 #: selects resource.manage vs resource.view; ``extra_permission`` narrows a tool
-#: further (e.g. the audit surface needs ``audit.view``, which only the owner
-#: and admin hold) and both are enforced identically when listing and calling.
+#: further and both are enforced identically when listing and calling.
 TOOLS = {
     'present_setup_plan': (
         PresentSetupPlan,
@@ -309,46 +138,6 @@ TOOLS = {
         'path.',
         False,
         Permission.RUNTIME_OPERATE,
-    ),
-    'list_resources': (
-        ListResources,
-        'List existing Workspace resources. Discover IDs before using them.',
-        False,
-        None,
-    ),
-    'get_pipeline': (PipelineID, 'Read a Pipeline configuration with secrets redacted.', False, None),
-    'get_knowledge_schema': (EngineID, 'Get the engine creation and retrieval configuration schemas.', False, None),
-    'list_operation_logs': (
-        ListOperationLogs,
-        'Search the Workspace operation trace (who changed or viewed what, with before/after fields). '
-        'Owner and admin only. Always pass a narrow filter instead of dumping everything: use "search" '
-        'for a substring such as a plugin name, an account or a verb (e.g. search="LangTARS" or '
-        'search="install"); use the exact "action" key only when known - valid keys include '
-        'plugin_install, plugin_uninstall, plugin_config, plugin_view, plugin_upgrade, skill_install, '
-        'skill_uninstall, create, update, delete, view, export, execute, debug, publish, member_invite, '
-        'member_role_update, member_remove, member_view, settings_update, settings_view, audit_log_view, '
-        'pipeline_extensions_update, knowledge_base_update, knowledge_base_delete, mcp_config, mcp_delete. '
-        'Combine resource_type and actor to answer "who installed X".',
-        False,
-        Permission.AUDIT_VIEW,
-    ),
-    'create_pipeline': (
-        CreatePipeline,
-        'Create an unconnected Pipeline draft. Requires user confirmation.',
-        True,
-        None,
-    ),
-    'configure_pipeline': (
-        ConfigurePipeline,
-        'Set the local-agent model, system prompt and complete knowledge-base binding list. Requires confirmation.',
-        True,
-        None,
-    ),
-    'create_knowledge_base': (
-        CreateKnowledgeBase,
-        'Create a knowledge base using an installed engine. Read its schema first. Requires confirmation.',
-        True,
-        None,
     ),
     'workflow_guide': (
         WorkflowGuide,
@@ -425,6 +214,17 @@ def validate_call(context, name: str, arguments: dict) -> Arguments:
     schema, _, writes, extra = TOOLS[name]
     require_permission(context, _required_permission(writes, extra))
     return schema.model_validate(arguments)
+
+
+def validate_proposal(ap, context, name: str, arguments: dict) -> Arguments:
+    """Validate a call before it is proposed, including the operation it names."""
+    args = validate_call(context, name, arguments)
+    if isinstance(args, WorkspaceCall):
+        spec = granted_operation(ap, context, args.operation_id, consumer='assistant')
+        if spec is None:
+            raise ValueError('Unknown or unauthorized operation')
+        spec.input_type.model_validate({k: v for k, v in args.arguments.items() if k != 'include_secret'})
+    return args
 
 
 def tool_definitions(context) -> list[LLMTool]:
@@ -595,26 +395,11 @@ async def execute_tool(ap, context, name: str, arguments: dict):
         except ApplicationAPIException as exc:
             return {'error': str(exc.error.message), 'code': exc.error.code}
     if name == 'workspace_search':
-        return workspace_search(
-            ap,
-            context,
-            query=args.get('query'),
-            domain=args.get('domain'),
-            limit=args.get('limit', 10),
-        )
+        return workspace_search(ap, context, **args)
     if name == 'workspace_describe':
-        return workspace_describe(
-            ap,
-            context,
-            operation_id=args['operation_id'],
-        )
+        return workspace_describe(ap, context, **args)
     if name == 'workspace_call':
-        return await workspace_call(
-            ap,
-            context,
-            operation_id=args['operation_id'],
-            arguments=args.get('arguments'),
-        )
+        return await workspace_call(ap, context, **args)
     if name == 'workflow_guide':
         if not args['topics']:
             return guide.overview()
@@ -635,149 +420,4 @@ async def execute_tool(ap, context, name: str, arguments: dict):
         }
     if name == 'save_workflow':
         return await _save_workflow(ap, context, args)
-    if name == 'list_resources':
-        if args['kind'] == 'skills':
-            skills = await ap.skill_service.list_skills(context)
-            fields = ('name', 'display_name', 'description', 'revision')
-            return {
-                'total': len(skills),
-                'items': redact_secrets([{key: skill[key] for key in fields if key in skill} for skill in skills]),
-            }
-        if args['kind'] == 'plugins':
-            result = await ap.persistence_mgr.execute_async(
-                sqlalchemy.select(
-                    PluginSetting.plugin_author,
-                    PluginSetting.plugin_name,
-                    PluginSetting.enabled,
-                    PluginSetting.install_source,
-                ).where(PluginSetting.workspace_uuid == require_workspace_uuid(context))
-            )
-            resources = [dict(row) for row in result.mappings().all()]
-            return {'total': len(resources), 'items': resources}
-        readers = {
-            'models': getattr(ap.llm_model_service, 'get_llm_models', None)
-            if hasattr(ap, 'llm_model_service')
-            else None,
-            'embedding_models': getattr(ap.embedding_models_service, 'get_embedding_models', None)
-            if hasattr(ap, 'embedding_models_service')
-            else None,
-            'pipelines': getattr(ap.pipeline_service, 'get_pipelines', None)
-            if hasattr(ap, 'pipeline_service')
-            else None,
-            'workflows': getattr(ap.workflow_service, 'get_workflows', None)
-            if hasattr(ap, 'workflow_service')
-            else None,
-            'knowledge_bases': getattr(ap.knowledge_service, 'get_knowledge_base_summaries', None)
-            if hasattr(ap, 'knowledge_service')
-            else None,
-            'knowledge_engines': getattr(ap.knowledge_service, 'list_knowledge_engines', None)
-            if hasattr(ap, 'knowledge_service')
-            else None,
-            'bots': getattr(ap.bot_service, 'get_bots', None) if hasattr(ap, 'bot_service') else None,
-        }
-        reader = readers.get(args['kind'])
-        resources = await reader(context) if reader else []
-        if args['kind'] in ('models', 'embedding_models'):
-            resources = [item for item in resources if workflow_builder.callable_model(item)]
-            for item in resources:
-                provider = item.get('provider')
-                if isinstance(provider, dict):
-                    item['provider_name'] = provider.get('name')
-                    item['provider_uuid'] = provider.get('uuid')
-                    item['provider_requester'] = provider.get('requester')
-        if args['kind'] != 'knowledge_engines':
-            # Lists discover resources; get_pipeline / get_knowledge_schema supply configuration details.
-            fields = (
-                'uuid',
-                'name',
-                'description',
-                'abilities',
-                'knowledge_engine_plugin_id',
-                'initialized',
-                'is_enabled',
-                'adapter',
-                'provider_name',
-                'provider_uuid',
-                'provider_requester',
-            )
-            resources = [{key: item[key] for key in fields if key in item} for item in resources]
-        return {'total': len(resources), 'items': redact_secrets(resources)}
-    if name == 'list_operation_logs':
-        # Delegates to the operation-trace service, so the assistant shows the
-        # same records and tamper verification as the settings panel, then
-        # compacts them so a full page still fits the per-result budget.
-        result = await ap.workspace_settings_service.query_logs(
-            context.workspace_uuid,
-            limit=args['limit'],
-            search=args['search'],
-            action=args['action'],
-            resource_type=args['resource_type'],
-            actor_account_uuid=args['actor'],
-        )
-        compact = _compact_operation_records(result)
-        # Echo the applied filters so the model can see why a result is empty
-        # and widen a filter instead of repeating an empty targeted query.
-        compact['query'] = {key: args[key] for key in ('search', 'action', 'resource_type', 'actor') if args.get(key)}
-        return compact
-    if name == 'get_pipeline':
-        return await ap.pipeline_service.get_pipeline(context, args['pipeline_uuid'])
-    if name == 'get_knowledge_schema':
-        return {
-            'creation': await ap.knowledge_service.get_engine_creation_schema(context, args['plugin_id']),
-            'retrieval': await ap.knowledge_service.get_engine_retrieval_schema(context, args['plugin_id']),
-        }
-    if name == 'create_pipeline':
-        args['extensions_preferences'] = {
-            'enable_all_plugins': False,
-            'enable_all_mcp_servers': False,
-            'enable_all_skills': False,
-            'plugins': [],
-            'mcp_servers': [],
-            'skills': [],
-            'mcp_resources': [],
-        }
-        resource_id = await ap.pipeline_service.create_pipeline(context, args)
-        return {'uuid': resource_id, 'url': f'/home/pipelines?id={resource_id}', 'configured': False}
-    if name == 'configure_pipeline':
-        pipeline = await ap.pipeline_service.get_pipeline(context, args['pipeline_uuid'], include_secret=True)
-        if pipeline is None:
-            raise ValueError('Pipeline not found')
-        await ap.model_mgr.get_model_by_uuid(ExecutionContext.from_request(context), args['model_uuid'])
-        for kb_id in args['knowledge_base_uuids']:
-            if await ap.knowledge_service.get_knowledge_base(context, kb_id) is None:
-                raise ValueError('Knowledge base not found')
-        config = copy.deepcopy(pipeline['config'])
-        runner_id = 'plugin:langbot-team/LocalAgent/default'
-        ai = config.get('ai') if isinstance(config.get('ai'), dict) else {}
-        runner = ai.get('runner') if isinstance(ai.get('runner'), dict) else {}
-        runner_configs = ai.get('runner_config') if isinstance(ai.get('runner_config'), dict) else {}
-        local = runner_configs.get(runner_id) if isinstance(runner_configs.get(runner_id), dict) else {}
-        model = local.get('model') if isinstance(local.get('model'), dict) else {}
-        local['model'] = {
-            'primary': args['model_uuid'],
-            'fallbacks': model.get('fallbacks') if isinstance(model.get('fallbacks'), list) else [],
-            'reasoning': model.get('reasoning') if isinstance(model.get('reasoning'), dict) else {},
-        }
-        local['prompt'] = [{'role': 'system', 'content': args['system_prompt']}]
-        local['knowledge-bases'] = args['knowledge_base_uuids']
-        # 4.11 shape: ai.runner.id + ai.runner_config[id]; legacy keys are dropped.
-        ai['runner'] = {'id': runner_id, 'expire-time': runner.get('expire-time', 0)}
-        ai['runner_config'] = {**runner_configs, runner_id: local}
-        ai.pop('local-agent', None)
-        config['ai'] = ai
-        update = {'config': config}
-        prefs = pipeline.get('extensions_preferences')
-        if isinstance(prefs, dict) and prefs.get('enable_all_plugins') is False:
-            plugins = prefs.get('plugins') if isinstance(prefs.get('plugins'), list) else []
-            entry = {'author': 'langbot-team', 'name': 'LocalAgent'}
-            if not any(
-                isinstance(p, dict) and p.get('author') == entry['author'] and p.get('name') == entry['name']
-                for p in plugins
-            ):
-                update['extensions_preferences'] = {**prefs, 'plugins': [*plugins, entry]}
-        await ap.pipeline_service.update_pipeline(context, args['pipeline_uuid'], update)
-        return {'uuid': args['pipeline_uuid'], 'url': f'/home/pipelines?id={args["pipeline_uuid"]}'}
-    if name == 'create_knowledge_base':
-        resource_id = await ap.knowledge_service.create_knowledge_base(context, args)
-        return {'uuid': resource_id, 'url': f'/home/knowledge?id={resource_id}'}
     raise ValueError(f'Unknown management tool: {name}')

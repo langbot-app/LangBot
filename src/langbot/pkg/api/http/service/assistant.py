@@ -28,6 +28,7 @@ from .assistant_tools import (
     start_workflow,
     tool_definitions,
     validate_call,
+    validate_proposal,
 )
 from .secrets import redact_secrets
 
@@ -824,7 +825,7 @@ class AssistantService:
                                     arguments = await expand_draft(
                                         self.ap, context, conversation['messages'], arguments
                                     )
-                                validate_call(context, function['name'], arguments)
+                                validate_proposal(self.ap, context, function['name'], arguments)
                                 if not self._may_access(function['name'], arguments, conversation['messages']):
                                     raise LookupError(
                                         'This address was not given by the user, a search or a page already read. '
@@ -1042,7 +1043,7 @@ class AssistantService:
         if approved:
             for call in calls:
                 func = call['function']
-                validate_call(context, func['name'], json.loads(func['arguments'] or '{}'))
+                validate_proposal(self.ap, context, func['name'], json.loads(func['arguments'] or '{}'))
         for call in calls:
             func = call['function']
             if not approved:
@@ -1093,6 +1094,13 @@ class AssistantService:
                     await self._save(context, conversation, 'failed', 'tool_failed')
                     raise AssistantError('tool_failed')
             self._append_result(conversation, call, result)
+            if approved and not read_only_batch and isinstance(result, dict) and result.get('ok') is False:
+                for later in calls[calls.index(call) + 1 :]:
+                    self._append_result(
+                        conversation, later, {'error': 'Not executed, because an earlier call of the batch failed.'}
+                    )
+                await self._save(context, conversation, 'failed', 'tool_failed')
+                raise AssistantError('tool_failed')
             await self._save(context, conversation, 'running')
             await self._snapshot(conversation, on_event)
 
