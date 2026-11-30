@@ -980,6 +980,10 @@
         }
       }
     },
+    "schedule": {
+      "layer": "orchestration",
+      "depends_on": []
+    },
     "core": {
       "layer": "bootstrap",
       "depends_on": [
@@ -1001,6 +1005,7 @@
         "plugin",
         "provider",
         "rag",
+        "schedule",
         "skill",
         "storage",
         "survey",

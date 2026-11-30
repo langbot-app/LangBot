@@ -45,6 +45,7 @@ from ..discover import engine as discover_engine
 from ..storage import mgr as storagemgr
 from ..utils import bounded_executor, event_loop_monitor, gc_maintenance, logcache
 from ..persistence.repositories.schedule import SchedulerRepository
+from ..schedule.engine import SchedulerEngine
 from . import taskmgr
 from . import entities as core_entities
 from ..rag.knowledge import kbmgr as rag_mgr
@@ -128,6 +129,8 @@ class Application:
     # =========================
 
     plugin_connector: plugin_connector.PluginRuntimeConnector = None
+
+    scheduler_mgr: SchedulerEngine = None
 
     query_pool: pool.QueryPool = None
 
@@ -449,6 +452,14 @@ class Application:
             )
             self._start_plugin_runtime_initialization()
 
+            # The scheduler is started only after platform/runtime startup has
+            # been kicked off.  The explicit readiness signal prevents the
+            # first claim from racing a cold dependency while keeping startup
+            # bounded by SchedulerEngine's 30 second barrier.
+            if self.scheduler_mgr is not None:
+                await self.scheduler_mgr.set_ready()
+                await self.scheduler_mgr.start(wait_for_ready=False)
+
             # Telemetry instance heartbeat (startup + daily); respects
             # space.disable_telemetry via TelemetryManager.send().
             if self.telemetry is not None:
@@ -750,6 +761,9 @@ class Application:
             if mcp_mount is not None:
                 with contextlib.suppress(Exception):
                     await mcp_mount.stop_session_manager()
+            if self.scheduler_mgr is not None:
+                with contextlib.suppress(Exception):
+                    await self.scheduler_mgr.shutdown(drain_timeout=10.0)
             if self.platform_mgr is not None:
                 with contextlib.suppress(Exception):
                     await self.platform_mgr.shutdown()

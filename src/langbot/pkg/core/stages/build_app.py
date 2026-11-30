@@ -15,6 +15,8 @@ from ...rag.service import RAGRuntimeService
 from ...platform import botmgr as im_mgr
 from ...platform.webhook_pusher import WebhookPusher
 from ...persistence import mgr as persistencemgr
+from ...persistence.repositories.schedule import SchedulerRepository
+from ...schedule.engine import SchedulerEngine
 from ...api.http.controller import main as http_controller
 from ...api.http.service import user as user_service
 from ...api.http.service import space as space_service
@@ -373,6 +375,14 @@ class BuildAppStage(stage.BootingStage):
 
         plugin_connector_inst = plugin_connector.PluginRuntimeConnector(ap, runtime_disconnect_callback)
         ap.plugin_connector = plugin_connector_inst
+        # Keep the scheduler kernel behind the persistence repository and
+        # action registry seams.  Business executors can register themselves
+        # later without introducing imports into ``pkg.schedule``.
+        ap.scheduler_mgr = SchedulerEngine(
+            SchedulerRepository(ap.persistence_mgr),
+            alert_notifier=None,
+            logger=ap.logger,
+        )
         workspace_service_inst.release_startup_execution_bindings()
 
         # Initialize agent runner subsystem

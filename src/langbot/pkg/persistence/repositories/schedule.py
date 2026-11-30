@@ -302,6 +302,19 @@ class SchedulerRepository:
         return due + datetime.timedelta(minutes=1)
 
     @staticmethod
+    def _next_due_after_misfire(task: ScheduledTask, now: datetime.datetime) -> datetime.datetime | None:
+        if task.remaining_runs is not None and task.remaining_runs <= 1:
+            return None
+        if task.schedule_type == 'interval' and task.interval_seconds:
+            return now + datetime.timedelta(seconds=task.interval_seconds)
+        if task.schedule_type == 'once':
+            return None
+        # The parser owns full cron semantics.  This conservative minute
+        # advance keeps a skipped occurrence out of the past until the engine
+        # supplies the next calculated cron value on the following horizon.
+        return now + datetime.timedelta(minutes=1)
+
+    @staticmethod
     def _finish_task_if_exhausted(task: ScheduledTask, next_due: datetime.datetime | None) -> None:
         task.next_run_at = next_due
         if next_due is None:
@@ -331,8 +344,12 @@ class SchedulerRepository:
         occurrence_key: str,
         reason: str,
         now: datetime.datetime,
+        *,
+        next_due_override: datetime.datetime | None | object = _UNSET,
+        status: str = 'skipped',
+        error_bucket: str = 'skipped',
     ) -> ScheduledTaskRun:
-        next_due = self._next_due(task, due)
+        next_due = self._next_due(task, due) if next_due_override is _UNSET else next_due_override
         run = ScheduledTaskRun(
             uuid=str(uuid.uuid4()),
             workspace_uuid=task.workspace_uuid,
@@ -340,19 +357,21 @@ class SchedulerRepository:
             occurrence_key=occurrence_key,
             trigger_source='schedule',
             scheduled_for=due,
-            status='skipped',
+            status=status,
             status_reason=reason,
-            error_bucket='skipped',
+            error_bucket=error_bucket,
             attempt=1,
             created_at=now,
             finished_at=now,
         )
         uow.session.add(run)
         self._finish_task_if_exhausted(task, next_due)
+        if task.remaining_runs is not None:
+            task.remaining_runs = max(task.remaining_runs - 1, 0)
         task.schedule_version += 1
         task.updated_at = now
         task.last_run_at = due
-        task.last_run_status = 'skipped'
+        task.last_run_status = status
         self._push_summary(task, self._summary(run))
         await uow.flush()
         await self._sync_dispatch(uow, task)
@@ -370,6 +389,7 @@ class SchedulerRepository:
         occurrence_key: str | None = None,
         now: datetime.datetime | None = None,
         next_run_at: datetime.datetime | None | object = _UNSET,
+        misfire_grace_seconds: int = 60,
     ) -> ScheduledTaskRun | None:
         due_utc = as_naive_utc(due_utc)
         now = as_naive_utc(now or _now())
@@ -404,6 +424,22 @@ class SchedulerRepository:
             ).scalar_one_or_none()
             if existing_run is not None:
                 return None
+            if (
+                task.misfire_policy == 'skip'
+                and misfire_grace_seconds >= 0
+                and (now - due_utc).total_seconds() > misfire_grace_seconds
+            ):
+                return await self._insert_skipped(
+                    uow,
+                    task,
+                    due_utc,
+                    occurrence_key,
+                    'misfire_grace_exceeded',
+                    now,
+                    next_due_override=self._next_due_after_misfire(task, now),
+                    status='misfired',
+                    error_bucket='skipped',
+                )
             if task.circuit_state == 'open' and task.circuit_open_until and task.circuit_open_until > now:
                 return await self._insert_skipped(uow, task, due_utc, occurrence_key, 'circuit_open', now)
             if task.concurrency_policy == 'forbid':

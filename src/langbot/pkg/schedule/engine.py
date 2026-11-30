@@ -1,0 +1,353 @@
+"""Scheduler orchestration built on the timing wheel and repository SPI."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import datetime as dt
+import inspect
+import logging
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable, Mapping
+
+from .clock import Clock, SystemClock
+from .spi import (
+    ErrorBucket,
+    ExecutorRegistry,
+    ScheduledExecutionContext,
+    ScheduledExecutionResult,
+    allow_all_admission,
+)
+from .wheel import HORIZON_SECONDS, LOADER_INTERVAL_SECONDS, WheelEntry, WindowedTimingWheel
+
+
+@dataclass(slots=True)
+class CircuitBreaker:
+    threshold: int = 5
+    cooldown_seconds: float = 300.0
+    state: str = 'closed'
+    consecutive_failures: int = 0
+    open_until: dt.datetime | None = None
+
+    def before(self, now: dt.datetime) -> bool:
+        if self.state != 'open':
+            return True
+        if self.open_until is not None and now >= self.open_until:
+            self.state = 'half_open'
+            return True
+        return False
+
+    def record(self, result: ScheduledExecutionResult, now: dt.datetime) -> str | None:
+        bucket = result.error_bucket
+        if result.status == 'completed' or bucket is None:
+            self.state = 'closed'
+            self.consecutive_failures = 0
+            self.open_until = None
+            return None
+        if bucket == ErrorBucket.SKIPPED:
+            return None
+        self.consecutive_failures += 1
+        if self.threshold > 0 and self.consecutive_failures >= self.threshold and self.state != 'open':
+            self.state = 'open'
+            self.open_until = now + dt.timedelta(seconds=self.cooldown_seconds)
+            return 'open'
+        if self.state == 'half_open':
+            self.state = 'open'
+            self.open_until = now + dt.timedelta(seconds=self.cooldown_seconds)
+            return 'open'
+        return None
+
+
+class SchedulerEngine:
+    """Windowed scheduler with bounded claims and graceful drain support.
+
+    The repository and action adapters are deliberately duck-typed.  This
+    keeps the kernel independent from storage and product layers while allowing
+    the existing repository implementation to be passed directly by the
+    composition layer.
+    """
+
+    def __init__(
+        self,
+        repository: Any,
+        *,
+        clock: Clock | None = None,
+        registry: ExecutorRegistry | None = None,
+        admission_checker: Callable[[str], bool | Awaitable[bool]] | None = None,
+        alert_notifier: Callable[[str, str, Mapping[str, Any]], Any] | None = None,
+        max_concurrent_claims: int = 16,
+        horizon_seconds: float = HORIZON_SECONDS,
+        loader_interval_seconds: float = LOADER_INTERVAL_SECONDS,
+        startup_timeout_seconds: float = 30.0,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        if max_concurrent_claims < 1:
+            raise ValueError('max_concurrent_claims must be positive')
+        self.repository = repository
+        self.clock = clock or SystemClock()
+        self.registry = registry or ExecutorRegistry()
+        self.admission_checker = admission_checker or allow_all_admission
+        self.alert_notifier = alert_notifier
+        self.horizon_seconds = float(horizon_seconds)
+        self.loader_interval_seconds = float(loader_interval_seconds)
+        self.startup_timeout_seconds = float(startup_timeout_seconds)
+        self.logger = logger or logging.getLogger(__name__)
+        self.wheel = WindowedTimingWheel(self.clock, on_rebuild=self._schedule_rebuild)
+        self._claim_sem = asyncio.Semaphore(max_concurrent_claims)
+        self._in_flight: set[asyncio.Task[Any]] = set()
+        self._loop_task: asyncio.Task[Any] | None = None
+        self._rebuild_task: asyncio.Task[Any] | None = None
+        self._ready = asyncio.Event()
+        self._started = False
+        self._stopping = False
+        self._shutdown = False
+        if callable(getattr(repository, 'register_after_commit', None)):
+            repository.register_after_commit(self.on_task_changed)
+
+    @property
+    def scheduler_mgr(self) -> 'SchedulerEngine':
+        return self
+
+    def _schedule_rebuild(self) -> None:
+        if self._stopping or self._rebuild_task is not None and not self._rebuild_task.done():
+            return
+        try:
+            self._rebuild_task = asyncio.create_task(self.load_horizon(), name='scheduler-horizon-rebuild')
+        except RuntimeError:
+            self._rebuild_task = None
+
+    async def set_ready(self) -> None:
+        self._ready.set()
+
+    async def wait_ready(self, timeout: float | None = None) -> bool:
+        try:
+            await asyncio.wait_for(self._ready.wait(), timeout if timeout is not None else self.startup_timeout_seconds)
+        except asyncio.TimeoutError:
+            self._ready.set()
+            return False
+        return True
+
+    @staticmethod
+    def _value(task: Any, name: str, default: Any = None) -> Any:
+        if isinstance(task, Mapping):
+            return task.get(name, default)
+        return getattr(task, name, default)
+
+    async def on_task_changed(self, task: Any) -> None:
+        if task is None:
+            return
+        due = self._value(task, 'next_run_at')
+        enabled = self._value(task, 'enabled', True)
+        status = self._value(task, 'status', 'active')
+        paused = self._value(task, 'manual_paused', False)
+        task_uuid = self._value(task, 'uuid')
+        if not task_uuid:
+            return
+        if due is None or not enabled or status != 'active' or paused:
+            self.wheel.remove(task_uuid)
+            return
+        self.wheel.upsert(
+            WheelEntry(
+                task_uuid=task_uuid,
+                workspace_uuid=self._value(task, 'workspace_uuid', ''),
+                due_utc=due,
+                schedule_version=int(self._value(task, 'schedule_version', 1)),
+            )
+        )
+
+    async def load_horizon(self) -> int:
+        scan = getattr(self.repository, 'horizon_scan', None)
+        if not callable(scan):
+            return 0
+        horizon = self.clock.utc_now() + dt.timedelta(seconds=self.horizon_seconds)
+        rows = scan(horizon)
+        if inspect.isawaitable(rows):
+            rows = await rows
+        loaded = 0
+        for row in rows or []:
+            await self.on_task_changed(row)
+            loaded += 1
+        self.wheel.rebuild_requested = False
+        return loaded
+
+    async def start(self, *, wait_for_ready: bool = True) -> None:
+        if self._started:
+            return
+        self._started = True
+        self._stopping = False
+        await self.load_horizon()
+        if wait_for_ready:
+            await self.wait_ready()
+        self._loop_task = asyncio.create_task(self._run_loop(), name='scheduled-task-engine')
+
+    async def _run_loop(self) -> None:
+        next_loader = self.clock.monotonic() + self.loader_interval_seconds
+        while not self._stopping:
+            await asyncio.sleep(0)
+            now_mono = self.clock.monotonic()
+            if now_mono >= next_loader:
+                await self.load_horizon()
+                next_loader = now_mono + self.loader_interval_seconds
+            for entry in self.wheel.advance():
+                task = asyncio.create_task(self._claim_and_execute(entry), name=f'scheduled-claim-{entry.task_uuid}')
+                self._in_flight.add(task)
+                task.add_done_callback(self._in_flight.discard)
+            await asyncio.sleep(min(1.0, self.loader_interval_seconds))
+
+    async def tick_once(self) -> list[asyncio.Task[Any]]:
+        tasks: list[asyncio.Task[Any]] = []
+        for entry in self.wheel.advance():
+            task = asyncio.create_task(self._claim_and_execute(entry), name=f'scheduled-claim-{entry.task_uuid}')
+            tasks.append(task)
+            self._in_flight.add(task)
+            task.add_done_callback(self._in_flight.discard)
+        return tasks
+
+    async def _admitted(self, workspace_uuid: str) -> bool:
+        result = self.admission_checker(workspace_uuid)
+        return bool(await result) if inspect.isawaitable(result) else bool(result)
+
+    async def _claim_and_execute(self, entry: WheelEntry) -> ScheduledExecutionResult | None:
+        async with self._claim_sem:
+            if self._stopping or not await self._admitted(entry.workspace_uuid):
+                return None
+            claim = getattr(self.repository, 'claim_due', None)
+            if not callable(claim):
+                return None
+            try:
+                run = claim(
+                    entry.workspace_uuid,
+                    entry.task_uuid,
+                    entry.schedule_version,
+                    entry.due_utc,
+                    now=self.clock.utc_now(),
+                    misfire_grace_seconds=60,
+                )
+            except TypeError as exc:
+                if 'misfire_grace_seconds' not in str(exc):
+                    raise
+                run = claim(
+                    entry.workspace_uuid,
+                    entry.task_uuid,
+                    entry.schedule_version,
+                    entry.due_utc,
+                    now=self.clock.utc_now(),
+                )
+            if inspect.isawaitable(run):
+                run = await run
+            if run is None:
+                return None
+            task = getattr(self.repository, 'get_task', None)
+            task_record = task(entry.workspace_uuid, entry.task_uuid) if callable(task) else None
+            if inspect.isawaitable(task_record):
+                task_record = await task_record
+            return await self.execute_run(run, task_record)
+
+    async def execute_run(self, run: Any, task: Any = None) -> ScheduledExecutionResult:
+        workspace_uuid = self._value(run, 'workspace_uuid', self._value(task, 'workspace_uuid', ''))
+        task_uuid = self._value(run, 'task_uuid', self._value(task, 'uuid', ''))
+        action_type = self._value(task, 'action_type', '')
+        action_spec = self._value(task, 'action_spec_json', {}) or {}
+        context = ScheduledExecutionContext(
+            workspace_uuid=workspace_uuid,
+            task_uuid=task_uuid,
+            run_uuid=self._value(run, 'uuid', ''),
+            occurrence_key=self._value(run, 'occurrence_key', ''),
+            trigger_source=self._value(run, 'trigger_source', 'schedule'),
+            scheduled_for=self._value(run, 'scheduled_for'),
+            attempt=int(self._value(run, 'attempt', 1)),
+            timeout_seconds=int(self._value(task, 'timeout_seconds', 300)),
+            origin_schedule_task_uuid=self._value(run, 'origin_schedule_task_uuid'),
+            trigger_depth=int(self._value(run, 'trigger_depth', 0) or 0),
+            action_type=action_type,
+            action_spec=action_spec,
+        )
+        try:
+            result = await asyncio.wait_for(
+                self.registry.execute(action_type, context), timeout=context.timeout_seconds
+            )
+        except asyncio.TimeoutError:
+            result = ScheduledExecutionResult.failure(
+                ErrorBucket.DELIVERY_UNKNOWN, reason='timeout', error_code='timeout'
+            )
+        except LookupError as exc:
+            result = ScheduledExecutionResult.failure(
+                ErrorBucket.PERMANENT_INVALID, reason='executor_unavailable', error_message=str(exc)
+            )
+        except asyncio.CancelledError:
+            result = ScheduledExecutionResult.failure(
+                ErrorBucket.DELIVERY_UNKNOWN, reason='host_shutdown', error_code='interrupted'
+            )
+            await self._complete(workspace_uuid, run, result)
+            raise
+        except Exception as exc:
+            self.logger.exception('scheduled action failed')
+            result = ScheduledExecutionResult.failure(
+                ErrorBucket.TEMPORARY_UNAVAILABLE, reason='executor_error', error_message=str(exc)
+            )
+        await self._complete(workspace_uuid, run, result)
+        await self._maybe_retry(task, run, result)
+        return result
+
+    async def _complete(self, workspace_uuid: str, run: Any, result: ScheduledExecutionResult) -> None:
+        complete = getattr(self.repository, 'complete_run', None)
+        if not callable(complete):
+            return
+        status = result.status if result.status in {'completed', 'failed', 'skipped'} else 'failed'
+        outcome = complete(
+            workspace_uuid,
+            self._value(run, 'uuid', ''),
+            status,
+            error_bucket=result.error_bucket.value if result.error_bucket else None,
+            status_reason=result.status_reason,
+            result_summary=result.result_summary,
+            error_code=result.error_code,
+            error_message=result.error_message,
+            finished_at=self.clock.utc_now(),
+        )
+        if inspect.isawaitable(outcome):
+            await outcome
+
+    async def _maybe_retry(self, task: Any, run: Any, result: ScheduledExecutionResult) -> None:
+        if task is None or result.error_bucket != ErrorBucket.TEMPORARY_UNAVAILABLE:
+            return
+        policy = self._value(task, 'retry_policy_json', {}) or {}
+        max_attempts = min(int(policy.get('max_attempts', 0)), 3)
+        attempt = int(self._value(run, 'attempt', 1))
+        if attempt >= max_attempts:
+            return
+        delay = float(policy.get('backoff_seconds', 2**attempt))
+        update = getattr(self.repository, 'update_task', None)
+        if callable(update):
+            outcome = update(
+                self._value(task, 'workspace_uuid', ''),
+                self._value(task, 'uuid', ''),
+                next_run_at=self.clock.utc_now() + dt.timedelta(seconds=delay),
+            )
+            if inspect.isawaitable(outcome):
+                await outcome
+
+    async def shutdown(self, drain_timeout: float = 10.0) -> None:
+        if self._shutdown:
+            return
+        self._stopping = True
+        if self._loop_task is not None:
+            self._loop_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._loop_task
+        pending = list(self._in_flight)
+        if pending:
+            done, still_running = await asyncio.wait(pending, timeout=max(0.0, drain_timeout))
+            del done
+            for task in still_running:
+                task.cancel()
+            if still_running:
+                await asyncio.gather(*still_running, return_exceptions=True)
+        self._in_flight.clear()
+        self.wheel.clear()
+        self._shutdown = True
+
+
+ScheduleManager = SchedulerEngine
+
+__all__ = ['CircuitBreaker', 'ScheduleManager', 'SchedulerEngine']
