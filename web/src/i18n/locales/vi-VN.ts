@@ -5231,6 +5231,7 @@ const viVN = {
       historyHint: 'Mô hình thấy 10 lượt gần nhất',
       images: 'Đọc hình ảnh',
       imagesHint: 'Gửi ảnh trong tin nhắn cho mô hình (cần mô hình đọc ảnh)',
+      noLevels: 'Mô hình này không cho chọn mức suy nghĩ',
       removeThink: 'Bỏ phần suy nghĩ',
       removeThinkHint:
         'Bỏ thẻ <think> và nội dung bên trong, chỉ giữ câu trả lời',

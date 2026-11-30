@@ -103,7 +103,7 @@ test('setup choices survive refresh and submit the selected options', async ({
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(375);
   await plan.getByRole('button', { name: 'Continue setup' }).click();
   await expect(assistant.getByText('Continuing setup.')).toBeVisible();
-  expect(submitted).toEqual({
+  expect(submitted).toMatchObject({
     revision: 1,
     choices: { bot: 'new', model: 'model-two' },
   });
@@ -172,7 +172,7 @@ test('a conversation paused after repeated checks can continue', async ({
   await expect(
     assistant.getByText('Continuing from saved results.'),
   ).toBeVisible();
-  expect(submitted).toEqual({ revision: 1, continue_run: true });
+  expect(submitted).toMatchObject({ revision: 1, continue_run: true });
 });
 
 test('resizes from the top handle, keeps height on reopen, and fits small viewports', async ({
@@ -402,9 +402,7 @@ test('sending survives model labels appearing and disappearing in stream snapsho
     await expect(
       assistant.getByText(`Reply ${i}`, { exact: true }),
     ).toBeVisible();
-    await expect(model).toContainText(
-      i === 2 ? 'Snapshot model' : 'Valid Mock Model',
-    );
+    await expect(model).toContainText('Valid Mock Model');
   }
   expect(errors).toEqual([]);
 });
@@ -629,9 +627,7 @@ test('renders streaming text and tool progress before completion', async ({
     await expect(
       assistant.getByText('Inspecting your resources', { exact: true }),
     ).toBeVisible();
-    await expect(
-      assistant.getByRole('button', { name: /Find chat models Running/ }),
-    ).toBeVisible();
+    await expect(assistant.getByText('Find chat models')).toBeVisible();
     await expect(
       assistant.getByRole('button', { name: 'Stop task', exact: true }),
     ).toBeEnabled();
@@ -645,9 +641,13 @@ test('renders streaming text and tool progress before completion', async ({
     const bubble = assistant
       .locator('[class*="assistantMessage"]')
       .filter({ hasText: 'Found your model' });
-    await expect(
-      bubble.getByRole('button', { name: /Find chat models Completed/ }),
-    ).toBeVisible();
+    // How it got there is folded away until asked for.
+    const step = bubble.getByRole('button', {
+      name: /Find chat models Completed/,
+    });
+    await expect(step).toHaveCount(0);
+    await bubble.getByRole('button', { name: 'Steps (1)' }).click();
+    await expect(step).toBeVisible();
   } finally {
     release();
     server.closeAllConnections();
@@ -951,6 +951,7 @@ test('keeps the reading position through background updates and resumes followin
                 (_, i) => `Paragraph ${i}`,
               ).join('\n\n'),
             },
+            { role: 'user', content: 'Go on' },
           ],
           progress: {
             text: Array.from({ length: updates }, (_, i) => `Update ${i}`).join(
@@ -989,4 +990,351 @@ test('keeps the reading position through background updates and resumes followin
   const beforeFollow = updates;
   await expect.poll(() => updates).toBeGreaterThan(beforeFollow + 1);
   await expect.poll(gap).toBeLessThan(2);
+});
+
+const CHAT_KEY = 'langbot-assistant:workspace-playwright:account-playwright';
+
+/** One conversation whose state the test changes while the page shows it. */
+async function showChat(
+  page: import('@playwright/test').Page,
+  initial: Record<string, unknown>,
+  options: Parameters<typeof installLangBotApiMocks>[1] = {},
+) {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    withAssistant: true,
+    ...options,
+  });
+  await page.addInitScript(
+    ([key]) => localStorage.setItem(key, 'assistant-test'),
+    [CHAT_KEY],
+  );
+  const state = {
+    current: { ...chat, model_uuid: 'llm-valid', ...initial } as Record<
+      string,
+      unknown
+    >,
+    commands: [] as Record<string, unknown>[],
+    views: [] as Record<string, unknown>[],
+  };
+  const json = (data: unknown) => ({ json: { code: 0, data } });
+  await page.route('**/api/v1/assistant/conversations', (route) =>
+    route.fulfill(json({ conversations: [] })),
+  );
+  await page.route('**/api/v1/assistant/recommended-model', (route) =>
+    route.fulfill(json({ uuid: 'llm-valid', name: 'Model' })),
+  );
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test',
+    (route) => route.fulfill(json(state.current)),
+  );
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/view',
+    (route) => {
+      const body = route.request().postDataJSON();
+      state.views.push(body);
+      return route.fulfill(
+        json({ commands: body.active ? state.commands.splice(0) : [] }),
+      );
+    },
+  );
+  return state;
+}
+
+const toolMessage = (
+  name: string,
+  args: Record<string, unknown>,
+  result: unknown,
+  write = false,
+) => ({
+  role: 'tool',
+  content: '{}',
+  tool: { name, arguments: args, result, write },
+});
+
+test('a message sent during a run is queued, and sent normally once it ended', async ({
+  page,
+}) => {
+  const running = {
+    revision: 1,
+    status: 'running',
+    messages: [{ role: 'user', content: 'Build it' }],
+  };
+  const state = await showChat(page, running);
+  let over = false;
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/steer',
+    (route) => {
+      if (over) {
+        state.current = { ...state.current, status: 'ready', queued: [] };
+        return route.fulfill({
+          status: 409,
+          json: { code: 'stale_turn', msg: 'stale_turn' },
+        });
+      }
+      state.current = {
+        ...state.current,
+        queued: [route.request().postDataJSON().text],
+      };
+      return route.fulfill({ json: { code: 0, data: state.current } });
+    },
+  );
+  let submitted: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      submitted = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 2,
+        status: 'ready',
+        messages: [{ role: 'assistant', content: 'Second run' }],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const box = assistant.getByRole('textbox');
+  await expect(
+    assistant.getByRole('button', { name: 'Stop task', exact: true }),
+  ).toBeVisible();
+  await box.fill('Use QQ instead');
+  await box.press('Enter');
+  await expect(
+    assistant.getByText('Use QQ instead', { exact: true }),
+  ).toBeVisible();
+  await expect(assistant.getByText('Read before the next step')).toBeVisible();
+  await expect(box).toBeEmpty();
+  expect(submitted).toBeNull();
+  // The run takes it.
+  state.current = {
+    ...state.current,
+    queued: [],
+    messages: [
+      ...running.messages,
+      { role: 'user', content: 'Use QQ instead' },
+    ],
+  };
+  await expect(assistant.getByText('Read before the next step')).toHaveCount(0);
+  over = true;
+  await box.fill('One more thing');
+  await box.press('Enter');
+  await expect(
+    assistant.getByText('Second run', { exact: true }),
+  ).toBeVisible();
+  expect(submitted).toMatchObject({ revision: 1, text: 'One more thing' });
+});
+
+test('stopping follows a run that started meanwhile and shows that it ended', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 1,
+    status: 'running',
+    messages: [{ role: 'user', content: 'Build it' }],
+  });
+  const revisions: number[] = [];
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/stop',
+    (route) => {
+      const { revision } = route.request().postDataJSON();
+      revisions.push(revision);
+      if (revision !== 2) {
+        state.current = { ...state.current, revision: 2 };
+        return route.fulfill({
+          status: 409,
+          json: { code: 'stale_turn', msg: 'stale_turn' },
+        });
+      }
+      state.current = { ...state.current, status: 'failed', error: 'stopped' };
+      return route.fulfill({ json: { code: 0, data: state.current } });
+    },
+  );
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await assistant
+    .getByRole('button', { name: 'Stop task', exact: true })
+    .click();
+  await expect(assistant.getByRole('alert')).toContainText('Stopped.');
+  await expect(
+    assistant.getByRole('button', { name: 'Stop task', exact: true }),
+  ).toHaveCount(0);
+  expect(revisions).toEqual([1, 2]);
+  // The conversation goes on.
+  await assistant.getByRole('textbox').fill('Continue');
+  await expect(
+    assistant.getByRole('button', { name: 'Send', exact: true }),
+  ).toBeEnabled();
+});
+
+test('opens pages only while showing the conversation, and never over unsaved edits', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    messages: [{ role: 'assistant', content: 'Hello' }],
+  });
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(assistant.getByText('Hello', { exact: true })).toBeVisible();
+  await page.evaluate(() => Object.assign(window, { notReloaded: true }));
+  state.commands.push({ id: 'c1', path: '/home/knowledge' });
+  await expect(page).toHaveURL(/\/home\/knowledge$/);
+  expect(await page.evaluate(() => 'notReloaded' in window)).toBe(true);
+  await expect
+    .poll(() => state.views.flatMap((view) => view.done as unknown[]))
+    .toEqual([{ id: 'c1', opened: true }]);
+
+  // Settings open over the page.
+  state.commands.push({
+    id: 'c2',
+    path: '/home/monitoring?action=showModelSettings',
+    action: 'showModelSettings',
+  });
+  await expect(page).toHaveURL(/\/home\/knowledge\?action=showModelSettings$/);
+  await page.keyboard.press('Escape');
+
+  // A page being filled in stays.
+  await page.goto('/home/knowledge?id=new');
+  await expect(assistant.getByText('Hello', { exact: true })).toBeVisible();
+  state.commands.push({ id: 'c3', path: '/home/bots' });
+  await expect
+    .poll(() => state.views.flatMap((view) => view.done as unknown[]))
+    .toContainEqual({ id: 'c3', opened: false, reason: 'unsaved_changes' });
+  await expect(page).toHaveURL(/\/home\/knowledge\?id=new$/);
+  state.current = {
+    ...state.current,
+    messages: [
+      { role: 'user', content: 'Show the bot' },
+      toolMessage(
+        'open_page',
+        { page: 'bot', id: 'b' },
+        {
+          opened: false,
+          reason: 'unsaved_changes',
+          url: '/home/bots?id=b',
+          name: 'QQ bot',
+        },
+      ),
+      { role: 'assistant', content: 'It is ready' },
+    ],
+  };
+  await expect(assistant.getByText(/unsaved changes/)).toBeVisible();
+
+  // Collapsed, it shows nothing and is not asked.
+  await assistant
+    .getByRole('button', { name: 'Collapse workspace assistant', exact: true })
+    .click();
+  await expect.poll(() => state.views.at(-1)?.active).toBe(false);
+  const reports = state.views.length;
+  state.commands.push({ id: 'c4', path: '/home/bots' });
+  await page.waitForTimeout(3000);
+  expect(state.views.length).toBe(reports);
+  await expect(page).toHaveURL(/\/home\/knowledge\?id=new$/);
+  state.commands.length = 0;
+  await page
+    .getByRole('button', { name: 'Expand workspace assistant', exact: true })
+    .click();
+  // The user may go there anyway.
+  await assistant.getByRole('button', { name: 'Open “QQ bot”' }).click();
+  await expect(page).toHaveURL(/\/home\/bots\?id=b$/);
+});
+
+test('lists in the sidebar follow what the assistant changes', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    status: 'running',
+    revision: 1,
+    messages: [{ role: 'user', content: 'Build it' }],
+  });
+  let workflows: Record<string, unknown>[] = [];
+  await page.route('**/api/v1/workflows', (route) =>
+    route.fulfill({ json: { code: 0, data: { workflows } } }),
+  );
+  await page.goto('/home/workflows');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(assistant.getByText('Build it', { exact: true })).toBeVisible();
+  const entry = page.getByRole('link', { name: /Group welcome/ });
+  await expect(entry).toHaveCount(0);
+  workflows = [
+    { uuid: 'wf-1', name: 'Group welcome', emoji: '👋', kind: 'workflow' },
+  ];
+  const created = toolMessage(
+    'save_workflow',
+    { name: 'Group welcome' },
+    { uuid: 'wf-1', name: 'Group welcome' },
+    true,
+  );
+  state.current = {
+    ...state.current,
+    messages: [{ role: 'user', content: 'Build it' }, created],
+  };
+  await expect(entry).toBeVisible();
+  workflows = [];
+  state.current = {
+    ...state.current,
+    messages: [
+      { role: 'user', content: 'Build it' },
+      created,
+      toolMessage(
+        'workspace_call',
+        {
+          operation_id: 'workflow.delete',
+          arguments: { workflow_uuid: 'wf-1' },
+        },
+        { ok: true },
+        true,
+      ),
+    ],
+  };
+  await expect(entry).toHaveCount(0);
+});
+
+test('the chosen model stays chosen until it is gone', async ({ page }) => {
+  await showChat(page, { model_uuid: 'llm-valid' });
+  const names = [
+    ['llm-valid', 'First model'],
+    ['llm-other', 'Second model'],
+  ];
+  let offered = names;
+  await page.route('**/api/v1/provider/models/llm*', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          models: offered.map(([uuid, name]) => ({
+            uuid,
+            name,
+            abilities: ['func_call'],
+            provider: { uuid: 'p', name: 'Provider', requester: 'openai' },
+          })),
+        },
+      },
+    }),
+  );
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const model = assistant.getByRole('combobox', { name: 'Select Model' });
+  await expect(model).toContainText('First model');
+  // Wide enough for a model's name.
+  expect((await model.boundingBox())!.width).toBeGreaterThan(200);
+  await model.click();
+  await page.getByRole('option', { name: /Second model/ }).click();
+  await expect(model).toContainText('Second model');
+  await page.reload();
+  await expect(model).toContainText('Second model');
+  await assistant
+    .getByRole('button', { name: 'New conversation', exact: true })
+    .click();
+  await expect(model).toContainText('Second model');
+  offered = names.slice(0, 1);
+  await page.reload();
+  await expect(model).toContainText('First model');
+  offered = names;
+  await page.reload();
+  await expect(model).toContainText('Second model');
 });

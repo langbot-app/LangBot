@@ -77,6 +77,14 @@ The assistant reads `workflow_guide`, drafts with `check_workflow` and writes wi
 
 The editor and the assistant talk through `web/src/app/home/components/assistant-bridge.ts`: `askAssistant` prefills a request, and a saved workflow is announced so that an open editor reloads unless it has unsaved edits. A run pauses after 40 model rounds; 16 runs at a time per instance, 4 per Workspace.
 
+### Assistant runs
+
+A run belongs to the process that started it, not to a request. Persistence scopes belong to one task, so any child task (heartbeat, shielded save) opens its own. A run touches `updated_at` every 15 seconds; a `running` conversation without a local run and untouched for 60 seconds is settled as `interrupted`. Stopping cancels the task, and if it does not end within 10 seconds settles the conversation with a new revision, so the run can no longer save.
+
+`POST .../steer` queues a message that is added before the next model call; it replaces a pending confirmation or choice. `_finish` refuses to end a turn while messages wait, and afterwards `steer` answers `stale_turn`, on which the client sends a normal message.
+
+`open_page` takes a page name and id, never a path; `assistant_pages.resolve` checks that it exists in the Workspace. Tabs report every two seconds to `POST .../view` while they are visible and their panel shows the conversation. One tab is chosen (focused, else the one that asked, else the latest), gets the request with its next report and answers whether it opened; a request that timed out is never carried out later. The client declines while `useUnsavedChanges` reports edits; new editors should call it.
+
 ## Editing and testing
 
 Create or update a graph through `/api/v1/workflows`. The detail and update responses include `workflow` and `issues`; invalid definitions may be edited but cannot execute. `POST /<uuid>/test` takes `text`, `session_type` and optionally an unsaved `graph` and `triggers`, an `event` (`{type, data}`) to simulate a platform event, a `start` id and, for a webhook start, a `payload`. Test runs use a WebUI debug session like Agent debugging, so every platform and event action is mocked and never reaches a bot. A text starting with `/` that names one of the workflow's commands is parsed into `start.args`. A saved test requires `runtime.operate`; a draft additionally requires `resource.manage`. Tests capture replies rather than replying to a platform user. The response includes the execution UUID, status, error, handoff, replies and ordered steps. Inspect recorded runs with `GET /<uuid>/executions` and `GET /<uuid>/executions/<execution_uuid>`.

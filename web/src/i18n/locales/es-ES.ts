@@ -5339,6 +5339,7 @@ const esES = {
       historyHint: 'El modelo ve los últimos 10 turnos',
       images: 'Leer imágenes',
       imagesHint: 'Envía las imágenes al modelo (requiere visión)',
+      noLevels: 'Este modelo no permite elegir cuánto razona',
       removeThink: 'Quitar el razonamiento',
       removeThinkHint:
         'Elimina las etiquetas <think> y su contenido; deja solo la respuesta',

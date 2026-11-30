@@ -4971,6 +4971,7 @@ const zhHans = {
       historyHint: '让模型看到这个会话最近 10 轮',
       images: '读取图片',
       imagesHint: '把消息里的图片一起发给模型（需要支持识图的模型）',
+      noLevels: '这个模型不支持选择思考档位',
       removeThink: '删除思考内容',
       removeThinkHint: '去掉 <think> 标签和里面的内容，只保留回答',
       temperature: '温度',
