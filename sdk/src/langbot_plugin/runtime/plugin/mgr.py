@@ -3009,6 +3009,7 @@ class PluginManager:
                 )
             plugin_container.components = refreshed.components
             plugin_container.registered_events = refreshed.registered_events
+            plugin_container.handler_keys = refreshed.handler_keys
             plugin_container.manifest = refreshed.manifest
             plugin_container.status = refreshed.status
             if installation_runtime is not None:
