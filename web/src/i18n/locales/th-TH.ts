@@ -243,6 +243,8 @@ const thTH = {
     close: 'ปิด',
   },
   assistant: {
+    viewing: 'กำลังดู: {{name}}',
+    leaveOutPage: 'ไม่รวมหน้านี้',
     steps: '{{count}} ขั้นตอน',
     stepsFailed: 'ล้มเหลว {{count}}',
     openNamed: 'เปิด “{{name}}”',
@@ -259,6 +261,7 @@ const thTH = {
     scanHere: 'สแกนที่นี่',
     scanOpening: 'กำลังเปิด…',
     workflow: {
+      onCanvas: 'แสดงบนผืนงานแล้ว · {{count}} ขั้นตอน',
       creates: 'ใหม่ บันทึกแบบปิดไว้',
       updates: 'แก้ไขเวิร์กโฟลว์',
       updatesLive: 'แก้ไขเวิร์กโฟลว์ที่ใช้อยู่',
@@ -5924,7 +5927,12 @@ const thTH = {
       title: 'ให้ AI สร้าง',
       description: 'บอกสิ่งที่ต้องการ ผู้ช่วยร่างขั้นตอนให้คุณยืนยัน',
       edit: 'แก้ด้วย AI',
-      request: 'ในเวิร์กโฟลว์ "{{name}}" (ID {{id}}): ',
+      request: 'ในเวิร์กโฟลว์ “{{name}}”: ',
+      drafting: 'กำลังสร้าง · {{count}} ขั้นตอน',
+      draftDone: 'ฉบับร่าง · {{count}} ขั้นตอน',
+      draftHint: 'ตัวอย่างเท่านั้น จะบันทึกเมื่อยืนยัน',
+      draftDirty: 'ตัวอย่างเท่านั้น การแก้ไขที่ยังไม่บันทึกยังอยู่',
+      draftClose: 'ออกจากตัวอย่าง',
       saveFirst: 'บันทึกก่อน ผู้ช่วยแก้เวอร์ชันที่บันทึกแล้ว',
       changed: 'ผู้ช่วยอัปเดตเวิร์กโฟลว์นี้แล้ว',
       changedElsewhere:

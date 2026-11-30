@@ -202,9 +202,9 @@ export function DataEdge({
           transition: 'opacity 120ms',
         }}
       />
-      {route?.joints.map((joint) => (
+      {route?.joints.map((joint, index) => (
         <circle
-          key={`${joint.x},${joint.y}`}
+          key={index}
           cx={joint.x}
           cy={joint.y}
           r={3.5}

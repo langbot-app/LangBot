@@ -237,6 +237,8 @@ const zhHant = {
     close: '關閉',
   },
   assistant: {
+    viewing: '正在看：{{name}}',
+    leaveOutPage: '不帶上這個頁面',
     steps: '{{count}} 個步驟',
     stepsFailed: '{{count}} 個失敗',
     openNamed: '開啟「{{name}}」',
@@ -253,6 +255,7 @@ const zhHant = {
     scanHere: '在此掃碼授權',
     scanOpening: '正在開啟…',
     workflow: {
+      onCanvas: '已顯示在畫布上 · {{count}} 個步驟',
       creates: '新建，預設停用',
       updates: '修改工作流',
       updatesLive: '修改使用中的工作流',
@@ -5742,7 +5745,12 @@ const zhHant = {
       title: '用 AI 搭建',
       description: '說出你的需求，助手搭好步驟，由你確認',
       edit: '用 AI 修改',
-      request: '在工作流「{{name}}」（ID：{{id}}）裡：',
+      request: '在工作流「{{name}}」裡：',
+      drafting: 'AI 正在搭建 · {{count}} 個步驟',
+      draftDone: 'AI 草稿 · {{count}} 個步驟',
+      draftHint: '僅預覽，確認後才會儲存',
+      draftDirty: '僅預覽，你未儲存的修改仍保留',
+      draftClose: '退出預覽',
       saveFirst: '先儲存：助手修改的是已儲存的版本',
       changed: '助手已更新這個工作流',
       changedElsewhere:

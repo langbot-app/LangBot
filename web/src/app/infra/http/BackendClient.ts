@@ -651,6 +651,8 @@ export class BackendClient extends BaseHttpClient {
       model_uuid?: string;
       /** The tab asking, so pages open there. */
       viewer?: string;
+      /** The page it was sent from. */
+      page?: object;
     },
     onEvent: (event: { kind: string; data: unknown }) => void,
     signal: AbortSignal,

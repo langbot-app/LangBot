@@ -257,6 +257,8 @@ const enUS = {
     close: 'Close',
   },
   assistant: {
+    viewing: 'Viewing: {{name}}',
+    leaveOutPage: 'Leave this page out',
     steps: 'Steps ({{count}})',
     stepsFailed: '{{count}} failed',
     openNamed: 'Open “{{name}}”',
@@ -274,6 +276,7 @@ const enUS = {
     scanHere: 'Scan to connect',
     scanOpening: 'Opening…',
     workflow: {
+      onCanvas: 'Shown on the canvas · {{count}} steps',
       creates: 'New, saved turned off',
       updates: 'Changes a workflow',
       updatesLive: 'Changes a running workflow',
@@ -6055,7 +6058,12 @@ const enUS = {
       description:
         'Say what you need; the assistant drafts the steps for you to confirm',
       edit: 'Edit with AI',
-      request: 'In the workflow “{{name}}” (ID {{id}}): ',
+      request: 'In the workflow “{{name}}”: ',
+      drafting: 'Building · {{count}} steps',
+      draftDone: 'Draft · {{count}} steps',
+      draftHint: 'Preview only, saved once you confirm',
+      draftDirty: 'Preview only; your unsaved changes are kept underneath',
+      draftClose: 'Back to mine',
       saveFirst: 'Save first: the assistant works on the saved version',
       changed: 'The assistant updated this workflow',
       changedElsewhere:

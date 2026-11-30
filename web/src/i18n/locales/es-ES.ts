@@ -252,6 +252,8 @@ const esES = {
     close: 'Cerrar',
   },
   assistant: {
+    viewing: 'Viendo: {{name}}',
+    leaveOutPage: 'No incluir esta página',
     steps: 'Pasos ({{count}})',
     stepsFailed: '{{count}} con error',
     openNamed: 'Abrir «{{name}}»',
@@ -268,6 +270,7 @@ const esES = {
     scanHere: 'Escanear aquí',
     scanOpening: 'Abriendo…',
     workflow: {
+      onCanvas: 'En el lienzo · pasos: {{count}}',
       creates: 'Nuevo, se guarda apagado',
       updates: 'Cambia un flujo',
       updatesLive: 'Cambia un flujo en uso',
@@ -6115,7 +6118,12 @@ const esES = {
       title: 'Descríbelo a la IA',
       description: 'Di qué necesitas; prepara los pasos y tú confirmas',
       edit: 'Editar con IA',
-      request: 'En el flujo «{{name}}» (ID {{id}}): ',
+      request: 'En el flujo «{{name}}»: ',
+      drafting: 'Creando · pasos: {{count}}',
+      draftDone: 'Borrador · pasos: {{count}}',
+      draftHint: 'Solo vista previa; se guarda al confirmar',
+      draftDirty: 'Solo vista previa; tus cambios sin guardar se conservan',
+      draftClose: 'Salir',
       saveFirst: 'Guarda primero: el asistente usa la versión guardada',
       changed: 'El asistente actualizó este flujo',
       changedElsewhere:

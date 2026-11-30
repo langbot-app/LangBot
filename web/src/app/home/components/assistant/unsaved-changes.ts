@@ -25,6 +25,10 @@ const UNTRACKED = (location: Location) => {
   );
 };
 
+export function hasUnsavedForms() {
+  return dirty.size > 0;
+}
+
 export function hasUnsavedChanges() {
   return dirty.size > 0 || UNTRACKED(window.location);
 }

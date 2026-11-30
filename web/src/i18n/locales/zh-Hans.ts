@@ -238,6 +238,8 @@ const zhHans = {
     close: '关闭',
   },
   assistant: {
+    viewing: '正在看：{{name}}',
+    leaveOutPage: '不带上这个页面',
     steps: '{{count}} 个步骤',
     stepsFailed: '{{count}} 个失败',
     openNamed: '打开「{{name}}」',
@@ -254,6 +256,7 @@ const zhHans = {
     scanHere: '在此扫码授权',
     scanOpening: '正在打开…',
     workflow: {
+      onCanvas: '已显示在画布上 · {{count}} 个步骤',
       creates: '新建，默认停用',
       updates: '修改工作流',
       updatesLive: '修改正在使用的工作流',
@@ -5742,7 +5745,12 @@ const zhHans = {
       title: '用 AI 搭建',
       description: '说出你的需求，助手搭好步骤，由你确认',
       edit: '用 AI 修改',
-      request: '在工作流「{{name}}」（ID：{{id}}）里：',
+      request: '在工作流「{{name}}」里：',
+      drafting: 'AI 正在搭建 · {{count}} 个步骤',
+      draftDone: 'AI 草稿 · {{count}} 个步骤',
+      draftHint: '仅预览，确认后才会保存',
+      draftDirty: '仅预览，你未保存的修改仍保留',
+      draftClose: '退出预览',
       saveFirst: '先保存：助手修改的是已保存的版本',
       changed: '助手已更新这个工作流',
       changedElsewhere:

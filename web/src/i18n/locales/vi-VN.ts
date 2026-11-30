@@ -247,6 +247,8 @@ const viVN = {
     close: 'Đóng',
   },
   assistant: {
+    viewing: 'Đang xem: {{name}}',
+    leaveOutPage: 'Không kèm trang này',
     steps: '{{count}} bước',
     stepsFailed: '{{count}} thất bại',
     openNamed: 'Mở “{{name}}”',
@@ -263,6 +265,7 @@ const viVN = {
     scanHere: 'Quét tại đây',
     scanOpening: 'Đang mở…',
     workflow: {
+      onCanvas: 'Đã hiện trên khung vẽ · {{count}} bước',
       creates: 'Mới, lưu ở trạng thái tắt',
       updates: 'Sửa quy trình',
       updatesLive: 'Sửa quy trình đang chạy',
@@ -6004,7 +6007,12 @@ const viVN = {
       title: 'Mô tả cho AI',
       description: 'Nói điều bạn cần; trợ lý soạn các bước để bạn xác nhận',
       edit: 'Sửa bằng AI',
-      request: 'Trong quy trình "{{name}}" (ID {{id}}): ',
+      request: 'Trong workflow “{{name}}”: ',
+      drafting: 'Đang dựng · {{count}} bước',
+      draftDone: 'Bản nháp · {{count}} bước',
+      draftHint: 'Chỉ xem trước, lưu sau khi xác nhận',
+      draftDirty: 'Chỉ xem trước; thay đổi chưa lưu của bạn vẫn còn',
+      draftClose: 'Thoát xem trước',
       saveFirst: 'Hãy lưu trước: trợ lý sửa bản đã lưu',
       changed: 'Trợ lý đã cập nhật quy trình này',
       changedElsewhere:

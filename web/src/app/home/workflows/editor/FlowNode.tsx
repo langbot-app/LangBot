@@ -6,7 +6,13 @@ import {
   useUpdateNodeInternals,
   type NodeProps,
 } from '@xyflow/react';
-import { ChevronDown, CircleAlert, CircleCheck, CircleX } from 'lucide-react';
+import {
+  ChevronDown,
+  CircleAlert,
+  CircleCheck,
+  CircleX,
+  LoaderCircle,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -52,7 +58,8 @@ const PORT =
 
 function FlowNodeView({ id }: NodeProps) {
   const { t } = useTranslation();
-  const { graph, issues, lastRun, resources, selected, readOnly } = useEditor();
+  const { graph, issues, lastRun, resources, selected, readOnly, preview } =
+    useEditor();
   const { links, colorOf, focused, netColor, trace } = useCanvas();
   const [expanded, setExpanded] = useState(false);
   const refresh = useUpdateNodeInternals();
@@ -126,6 +133,11 @@ function FlowNodeView({ id }: NodeProps) {
           selected === id &&
             'border-primary ring-2 ring-primary/25 dark:ring-primary/50',
           highlighted && 'ring-1 ring-violet-400/50',
+          preview &&
+            'animate-in fade-in zoom-in-95 duration-300 motion-reduce:animate-none',
+          preview?.changed.has(id) && 'border-primary/60',
+          preview?.writing === id &&
+            'border-primary ring-2 ring-primary/30 dark:ring-primary/50',
           errors.length > 0 && 'border-destructive/60',
           run?.status === 'completed' && 'border-emerald-400',
           run?.status === 'failed' && 'border-destructive',
@@ -161,6 +173,9 @@ function FlowNodeView({ id }: NodeProps) {
               {summary}
             </span>
           </span>
+          {preview?.writing === id && (
+            <LoaderCircle className="size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
+          )}
           {run?.status === 'completed' && (
             <CircleCheck className="size-4 shrink-0 text-emerald-500" />
           )}

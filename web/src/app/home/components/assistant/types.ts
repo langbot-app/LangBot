@@ -1,5 +1,6 @@
 import type { I18nObject } from '@/app/infra/entities/common';
 import type { AssistantTool } from './AssistantToolResult';
+import type { DraftChanges } from './workflow-draft';
 
 export type PendingCall = {
   name: string;
@@ -37,6 +38,8 @@ export type Conversation = {
   model_uuid: string | null;
   /** Messages sent while it works, not read yet. */
   queued?: string[];
+  /** The workflow draft it is writing. */
+  draft?: DraftChanges | null;
   progress?: {
     text?: string;
     phase?: 'thinking' | 'tool';

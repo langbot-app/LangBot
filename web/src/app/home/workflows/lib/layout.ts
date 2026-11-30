@@ -1,6 +1,6 @@
 import type { WorkflowGraph, WorkflowPosition } from '@/app/infra/entities/api';
 import { stepBranches } from './catalog';
-import { startsOf, stepById } from './flow';
+import { downstreamIds, startsOf, stepById } from './flow';
 import { inputFields, visibleOutputs } from './ports';
 
 export const NODE_WIDTH = 264;
@@ -150,26 +150,80 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
 const positioned = (position?: WorkflowPosition) =>
   Number.isFinite(position?.x) && Number.isFinite(position?.y);
 
-/** Give every step a place on the canvas, keeping the ones already placed. */
+/**
+ * Give every step a place on the canvas, keeping the ones already placed. New
+ * steps go below the step they follow, and what comes after makes room.
+ */
 export function withPositions(graph: WorkflowGraph): WorkflowGraph {
   const missing = graph.nodes.filter((node) => !positioned(node.position));
   if (!missing.length) return graph;
   if (missing.length === graph.nodes.length) return layout(graph);
-  const right = Math.max(
-    ...graph.nodes
-      .filter((node) => positioned(node.position))
-      .map((node) => node.position!.x),
-  );
-  let index = 0;
+  const places = new Map<string, WorkflowPosition>();
+  for (const node of graph.nodes)
+    if (positioned(node.position)) places.set(node.id, node.position!);
+  const height = (id: string) => estimate(graph, id);
+  const collides = (id: string, at: WorkflowPosition) =>
+    [...places].some(
+      ([other, place]) =>
+        other !== id &&
+        Math.abs(place.x - at.x) < NODE_WIDTH + GAP_X / 2 &&
+        place.y < at.y + height(id) + GAP_Y / 2 &&
+        at.y < place.y + height(other) + GAP_Y / 2,
+    );
+  const put = (id: string) => {
+    const from = graph.edges.filter(
+      (edge) => edge.to === id && places.has(edge.from),
+    );
+    const next = graph.edges.filter(
+      (edge) => edge.from === id && places.has(edge.to),
+    );
+    let at: WorkflowPosition;
+    if (from.length) {
+      const parent = from.reduce((low, edge) =>
+        places.get(edge.from)!.y > places.get(low.from)!.y ? edge : low,
+      ).from;
+      const place = places.get(parent)!;
+      at = { x: place.x, y: place.y + height(parent) + GAP_Y };
+    } else if (next.length) {
+      const place = places.get(next[0].to)!;
+      at = { x: place.x, y: place.y - height(id) - GAP_Y };
+    } else
+      at = {
+        x:
+          Math.max(...[...places.values()].map((place) => place.x)) +
+          NODE_WIDTH +
+          GAP_X,
+        y: Math.min(...[...places.values()].map((place) => place.y)),
+      };
+    // Steps after it move down together.
+    const after = [...downstreamIds(graph, id)].filter(
+      (other) => other !== id && places.has(other),
+    );
+    const top = Math.min(...next.map((edge) => places.get(edge.to)!.y));
+    const shift = at.y + height(id) + GAP_Y - top;
+    if (from.length && next.length && shift > 0)
+      for (const other of after) {
+        const place = places.get(other)!;
+        places.set(other, { x: place.x, y: Math.round(place.y + shift) });
+      }
+    for (let tries = 0; tries < 40 && collides(id, at); tries += 1)
+      at = { x: at.x + NODE_WIDTH + GAP_X, y: at.y };
+    places.set(id, { x: Math.round(at.x), y: Math.round(at.y) });
+  };
+  const waiting = missing.map((node) => node.id);
+  while (waiting.length) {
+    const ready = waiting.findIndex((id) =>
+      graph.edges.some((edge) => edge.to === id && places.has(edge.from)),
+    );
+    put(waiting.splice(Math.max(0, ready), 1)[0]);
+  }
   return {
     ...graph,
-    nodes: graph.nodes.map((node) =>
-      positioned(node.position)
+    nodes: graph.nodes.map((node) => {
+      const position = places.get(node.id)!;
+      return node.position?.x === position.x && node.position?.y === position.y
         ? node
-        : {
-            ...node,
-            position: { x: right + NODE_WIDTH + GAP_X, y: 160 * index++ },
-          },
-    ),
+        : { ...node, position };
+    }),
   };
 }

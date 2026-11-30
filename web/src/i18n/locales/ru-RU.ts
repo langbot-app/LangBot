@@ -250,6 +250,8 @@ const ruRU = {
     close: 'Закрыть',
   },
   assistant: {
+    viewing: 'Открыто: {{name}}',
+    leaveOutPage: 'Не учитывать эту страницу',
     steps: 'Шаги ({{count}})',
     stepsFailed: 'ошибок: {{count}}',
     openNamed: 'Открыть «{{name}}»',
@@ -267,6 +269,7 @@ const ruRU = {
     scanHere: 'Сканировать здесь',
     scanOpening: 'Открываем…',
     workflow: {
+      onCanvas: 'Показано на холсте · шагов: {{count}}',
       creates: 'Новый, сохранится выключенным',
       updates: 'Изменяет процесс',
       updatesLive: 'Изменяет работающий процесс',
@@ -6063,7 +6066,12 @@ const ruRU = {
       description:
         'Скажите, что нужно; шаги подготовит ассистент, вы подтвердите',
       edit: 'Изменить с ИИ',
-      request: 'В процессе «{{name}}» (ID {{id}}): ',
+      request: 'В сценарии «{{name}}»: ',
+      drafting: 'Собираем · шагов: {{count}}',
+      draftDone: 'Черновик · шагов: {{count}}',
+      draftHint: 'Только просмотр; сохранится после подтверждения',
+      draftDirty: 'Только просмотр; ваши несохранённые изменения на месте',
+      draftClose: 'Закрыть',
       saveFirst: 'Сначала сохраните: ассистент меняет сохранённую версию',
       changed: 'Ассистент обновил этот процесс',
       changedElsewhere:

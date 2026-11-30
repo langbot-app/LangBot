@@ -1,6 +1,8 @@
 """A deliberately small allowlist of management operations; no shell or arbitrary HTTP."""
 
+import contextlib
 import copy
+import json
 from typing import Literal
 from uuid import UUID
 
@@ -199,17 +201,24 @@ class WorkflowTest(Arguments):
 
 
 class WorkflowDraft(Arguments):
+    # Connections before steps: a draft is shown while it is written.
     workflow_uuid: UUID | None = Field(default=None, description='The workflow to change; omit for a new one.')
-    nodes: list[dict] = Field(default_factory=list, max_length=100, description='Steps to add, or to replace by id.')
+    draft: str | None = Field(
+        default=None,
+        pattern=r'^d\d{1,4}$',
+        description='Continue from the draft check_workflow returned: send only what differs from it.',
+    )
     remove: list[str] = Field(default_factory=list, max_length=100, description='Ids of steps to remove.')
     edges: list[dict] | None = Field(
         default=None, max_length=300, description='All connections of the result; omit to keep the existing ones.'
     )
+    nodes: list[dict] = Field(default_factory=list, max_length=100, description='Steps to add, or to replace by id.')
     settings: list[dict] | None = Field(default=None, max_length=50, description='All settings; omit to keep them.')
 
 
 class CheckWorkflow(WorkflowDraft):
     name: str | None = Field(default=None, max_length=100)
+    description: str | None = Field(default=None, max_length=1000)
     timezone: str | None = Field(default=None, max_length=64)
     tests: list[WorkflowTest] = Field(default_factory=list, max_length=6)
 
@@ -322,7 +331,8 @@ TOOLS = {
     'check_workflow': (
         CheckWorkflow,
         'Check a draft without saving: errors, warnings and simulated runs of every start. Nothing outside is touched '
-        'and no model is called. Use tests with samples to walk the other branches. Fix errors before saving.',
+        'and no model is called. Use tests with samples to walk the other branches. Fix errors before saving. Returns the '
+        'id of the draft: pass it as "draft" to fix it or save it without repeating what stays the same.',
         False,
         Permission.RESOURCE_MANAGE,
     ),
@@ -386,6 +396,48 @@ def tool_definitions(context) -> list[LLMTool]:
         for name, (schema, description, _writes, _extra) in TOOLS.items()
         if _authorized(context, name)
     ]
+
+
+async def expand_draft(ap, context, messages, arguments: dict) -> dict:
+    """The whole draft a call means that only says how it differs from a checked one."""
+    if not isinstance(arguments, dict) or not arguments.get('draft'):
+        return arguments
+    wanted = arguments['draft']
+    calls = {call['id']: call['function'] for message in messages for call in message.get('tool_calls') or []}
+    base = None
+    for message in messages:
+        function = calls.get(message.get('tool_call_id'))
+        if message.get('role') != 'tool' or not function or function['name'] != 'check_workflow':
+            continue
+        with contextlib.suppress(ValueError):
+            result = json.loads(message.get('content') or '{}')
+            if isinstance(result, dict) and result.get('draft') == wanted:
+                base = json.loads(function['arguments'] or '{}')
+    if base is None:
+        raise LookupError(f'There is no draft {str(wanted)[:8]!r}. Send the whole draft.')
+    removed = [item for item in arguments.get('remove') or [] if isinstance(item, str)]
+    nodes = {
+        node['id']: node
+        for source in (base, arguments)
+        for node in source.get('nodes') or []
+        if isinstance(node, dict) and isinstance(node.get('id'), str)
+    }
+    drafted = [item for item in removed if nodes.pop(item, None) is not None]
+    workflow_uuid = arguments.get('workflow_uuid') or base.get('workflow_uuid')
+    if drafted:
+        # A step only the draft has is simply left out; one the workflow has is removed from it.
+        stored = await _workflow(ap, context, workflow_uuid) if workflow_uuid else {'graph': {'nodes': []}}
+        existing = {node['id'] for node in stored['graph']['nodes']}
+        removed = [item for item in removed if item not in drafted or item in existing]
+    result = {**arguments, 'workflow_uuid': workflow_uuid, 'nodes': list(nodes.values())}
+    del result['draft']
+    result['remove'] = list(dict.fromkeys([*(base.get('remove') or []), *removed]))
+    for key in ('edges', 'settings', 'timezone'):
+        if result.get(key) is None and base.get(key) is not None:
+            result[key] = base[key]
+    # Added again after having been removed.
+    result['remove'] = [item for item in result['remove'] if item not in nodes]
+    return result
 
 
 async def _workflow(ap, context, workflow_uuid):
