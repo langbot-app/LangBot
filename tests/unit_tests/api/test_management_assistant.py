@@ -415,7 +415,9 @@ def test_tool_arguments_cannot_select_identity_or_shell():
     with pytest.raises(ValueError):
         validate_call(context(), 'workspace_call', {'operation_id': 'pipeline.create', 'workspace_uuid': 'other'})
     with pytest.raises(ValueError):
-        validate_call(context(), 'exec', {'command': 'echo unsafe'})
+        validate_call(context(), 'exec', {'command': 'echo unsafe', 'env': {'A': 'b'}})
+    with pytest.raises(ValueError):
+        validate_call(context(), 'exec', {'command': 'echo unsafe', 'session_id': 'other'})
 
 
 def test_rejected_malformed_tool_call_remains_readable():

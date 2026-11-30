@@ -65,6 +65,7 @@ def in_scope_operation_ids(operations_by_id: dict[str, Operation]) -> set[str]:
             or op_id.startswith('requester.')
             or op_id.startswith('artifact.')
             or op_id.startswith('web.')
+            or op_id.startswith('assistant.sandbox.')
         ):
             in_scope.add(op_id)
     return in_scope
@@ -117,7 +118,7 @@ def test_restricted_exposure_operations(all_application_operations: list[Operati
             assert doc.exposure == 'none', f"Streaming operation {op_id} must have exposure='none'"
 
         if (
-            op_id.startswith('assistant.')
+            op_id.startswith('assistant.sandbox.')
             or op_id.startswith('api_key.')
             or op_id.startswith('workspace.sandbox.')
             or op_id.startswith('workspace.member.')

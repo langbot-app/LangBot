@@ -699,7 +699,7 @@ async def install_local(ap, context, payload):
 async def _artifact_package(ap, context, payload) -> tuple[bytes, str]:
     """A plugin package its caller owns; Artifacts of others are not found."""
     artifact = await ap.artifact_service.read(context, payload.artifact_id)
-    filename = str(artifact['metadata'].get('filename') or '')
+    filename = str(artifact['metadata'].get('name') or '')
     if not filename.endswith('.lbpkg'):
         _fail('artifact_not_plugin', 'The Artifact is not a plugin package (.lbpkg)', 422)
     return artifact['content'], filename

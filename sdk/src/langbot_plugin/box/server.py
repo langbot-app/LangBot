@@ -401,6 +401,8 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.GET_SESSION.value,
             LangBotToBoxAction.GET_SESSIONS.value,
             LangBotToBoxAction.DELETE_SESSION.value,
+            LangBotToBoxAction.DELETE_DURABLE_WORKSPACE.value,
+            LangBotToBoxAction.GET_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.START_MANAGED_PROCESS.value,
             LangBotToBoxAction.GET_MANAGED_PROCESS.value,
             LangBotToBoxAction.STOP_MANAGED_PROCESS.value,
@@ -776,6 +778,28 @@ class BoxServerHandler(Handler):
             physical_session_id = self._session_id(data["session_id"])
             await self._runtime.delete_session(physical_session_id)
             return ActionResponse.success({"deleted": data["session_id"]})
+
+        @self.action(LangBotToBoxAction.DELETE_DURABLE_WORKSPACE)
+        async def delete_durable_workspace(data: dict[str, Any]) -> ActionResponse:
+            try:
+                spec = BoxSpec.model_validate(data)
+            except (pydantic.ValidationError, ValueError):
+                return ActionResponse.error(
+                    "BoxValidationError: Invalid durable workspace"
+                )
+            spec = spec.model_copy(
+                update={"session_id": self._session_id(spec.session_id)}
+            )
+            await self._runtime.delete_durable_workspace(spec, self._action_context())
+            return ActionResponse.success({})
+
+        @self.action(LangBotToBoxAction.GET_DURABLE_WORKSPACE)
+        async def get_durable_workspace(data: dict[str, Any]) -> ActionResponse:
+            return ActionResponse.success(
+                await self._runtime.get_durable_workspace(
+                    str(data["name"]), self._action_context()
+                )
+            )
 
         @self.action(LangBotToBoxAction.START_MANAGED_PROCESS)
         async def start_managed_process(data: dict[str, Any]) -> ActionResponse:

@@ -6,6 +6,7 @@ import collections
 import contextlib
 import datetime as _dt
 import enum
+import functools
 import hashlib
 import json
 import mimetypes
@@ -187,6 +188,13 @@ class BoxService:
         # "derive from the connector transport". Set by tests / embedders that
         # know the real LangBot<->Box filesystem topology.
         self._shares_filesystem_with_box_override: bool | None = None
+
+    @functools.cached_property
+    def assistant(self):
+        """The sandbox of the workspace assistant."""
+        from .assistant import AssistantSandbox
+
+        return AssistantSandbox(self)
 
     @property
     def enabled(self) -> bool:

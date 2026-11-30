@@ -107,6 +107,26 @@ class AssistantRouterGroup(group.RouterGroup):
             except AssistantError as exc:
                 return self.http_status(exc.status, exc.code, exc.code)
 
+        @self.route('/sandbox', methods=['GET'], permission=Permission.RUNTIME_OPERATE)
+        async def sandbox(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute('assistant.sandbox.get', request_context, {})
+            )
+
+        @self.route('/sandbox', methods=['PUT'], permission=Permission.WORKSPACE_UPDATE)
+        async def update_sandbox(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute(
+                    'assistant.sandbox.update', request_context, await quart.request.get_json() or {}
+                )
+            )
+
+        @self.route('/sandbox/reset', methods=['POST'], permission=Permission.WORKSPACE_UPDATE)
+        async def reset_sandbox(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute('assistant.sandbox.reset', request_context, {})
+            )
+
         @self.route('/recommended-model', methods=['GET'], permission=Permission.RUNTIME_OPERATE)
         async def recommended_model(request_context: RequestContext):
             try:

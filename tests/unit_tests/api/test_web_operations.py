@@ -399,7 +399,7 @@ async def test_a_plugin_is_installed_from_an_owned_file(monkeypatch):
     install, preview = AsyncMock(return_value={'task_id': 1}), AsyncMock(return_value={'manifest': {}})
     monkeypatch.setattr(plugin_operations, 'install_local', install)
     monkeypatch.setattr(plugin_operations, 'preview_local', preview)
-    read = AsyncMock(return_value={'metadata': {'filename': 'demo.lbpkg'}, 'content': b'package'})
+    read = AsyncMock(return_value={'metadata': {'name': 'demo.lbpkg'}, 'content': b'package'})
     ap = SimpleNamespace(artifact_service=SimpleNamespace(read=read))
     ctx = context()
     payload = plugin_operations.ArtifactInstallInput(artifact_id='x')
@@ -407,7 +407,7 @@ async def test_a_plugin_is_installed_from_an_owned_file(monkeypatch):
     given = install.await_args.args[2]
     assert (given.content, given.filename, given.administrator_force) == (b'package', 'demo.lbpkg', False)
     assert await plugin_operations.preview_artifact(ap, ctx, payload) == {'manifest': {}}
-    read.return_value = {'metadata': {'filename': 'notes.txt'}, 'content': b''}
+    read.return_value = {'metadata': {'name': 'notes.txt'}, 'content': b''}
     with pytest.raises(ApplicationAPIException) as failed:
         await plugin_operations.install_artifact(ap, ctx, payload)
     assert failed.value.error.code == 'artifact_not_plugin' and install.await_count == 1

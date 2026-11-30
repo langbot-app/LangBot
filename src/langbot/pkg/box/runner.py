@@ -196,6 +196,10 @@ async def exported_message(ap, query, file_ids: list[str], *, consume: bool = Fa
     return pm.MessageChain(components)
 
 
+#: The durable workspace of the workspace assistant, see ``assistant.py``.
+ASSISTANT_WORKSPACE = 'assistant'
+
+
 class RunnerBoxService:
     def __init__(self, box):
         self.box = box
@@ -215,6 +219,9 @@ class RunnerBoxService:
 
     async def sessions(self, context):
         # Do not hide connection failures behind an empty list.
+        return [item for item in await self._all_sessions(context) if not item.get('durable_workspace')]
+
+    async def _all_sessions(self, context):
         context = await self.box.require_workspace_sandbox(context)
         return await self.box.client.get_sessions(action_context=self.box._action_context(context))
 
@@ -273,7 +280,8 @@ class RunnerBoxService:
         )
         return self.public_session(result)
 
-    async def bind(self, context, query, run_id, box_id):
+    async def bind(self, context, query, run_id, box_id, *, durable=None):
+        # A durable workspace belongs to its owner alone: nothing else can name it.
         if getattr(query, '_run_files_closing', False):
             raise BoxValidationError(t('Run file access has ended.'))
         await self._pin_selection(context, query)
@@ -283,10 +291,17 @@ class RunnerBoxService:
             if current.run_id != run_id or current.session_id != box_id:
                 raise BoxValidationError('A run cannot change its Box after binding')
             return self.binding_info(current)
-        sessions = await self.sessions(context)
+        sessions = await self._all_sessions(context)
         if getattr(query, '_run_files_closing', False):
             raise BoxValidationError(t('Run file access has ended.'))
-        item = next((item for item in sessions if item['session_id'] == box_id), None)
+        item = next(
+            (
+                item
+                for item in sessions
+                if item['session_id'] == box_id and (item.get('durable_workspace') or None) == durable
+            ),
+            None,
+        )
         if item is None:
             raise BoxValidationError('Box not found in the current Workspace')
         backend = getattr(query, '_sandbox_backend', None)

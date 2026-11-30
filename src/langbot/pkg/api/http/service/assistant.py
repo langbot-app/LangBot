@@ -13,9 +13,9 @@ from pydantic import ValidationError
 from ....entity.persistence.assistant import AssistantConversation as Conversation
 from ....provider.modelmgr.errors import RequesterError
 from ...application.operation_docs import get_operation_doc
-from ..authz import Permission, require_permission
+from ..authz import Permission, has_permission, require_permission
 from ..context import ExecutionContext, PrincipalType
-from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_write
+from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_write, sandbox_note
 from .assistant_context import model_context
 from .assistant_draft import DRAFT_TOOLS, advance
 from .assistant_pages import Viewers, describe, resolve
@@ -756,6 +756,7 @@ class AssistantService:
                         await self._execute(context, conversation, calls, approved, on_event)
                         uncertain_write = False
                     self._close_calls(conversation)
+                    sandbox = await self._sandbox_state(context)
                     round_index = 0
                     repeated_call = None
                     repeated_count = 0
@@ -773,7 +774,12 @@ class AssistantService:
                         await self._snapshot(conversation, on_event)
                         if on_event is not None:
                             await on_event({'kind': 'phase', 'data': {'phase': 'thinking', 'round': round_index}})
-                        invocation_messages = [Message(role='system', content=build_system_prompt(self.ap, context))]
+                        invocation_messages = [
+                            Message(
+                                role='system',
+                                content=f'{build_system_prompt(self.ap, context)}\n\n{sandbox_note(sandbox)}',
+                            )
+                        ]
                         if investigation_paused:
                             invocation_messages.append(
                                 Message(
@@ -791,7 +797,7 @@ class AssistantService:
                                 query=None,
                                 model=model,
                                 messages=invocation_messages + model_context(conversation['messages']),
-                                funcs=tool_definitions(context),
+                                funcs=tool_definitions(context, sandbox['state'] == 'ready'),
                                 extra_args=model.model_entity.extra_args or {},
                                 remove_think=True,
                                 execution_context=execution,
@@ -1008,6 +1014,17 @@ class AssistantService:
                         call,
                         {'error': 'Interrupted; the outcome is unknown. Check the resource before repeating it.'},
                     )
+
+    async def _sandbox_state(self, context) -> dict:
+        if not has_permission(context, Permission.RUNTIME_OPERATE):
+            return {'state': 'not_permitted'}
+        if getattr(self.ap, 'box_service', None) is None:
+            return {'state': 'disabled'}
+        try:
+            return await self.ap.box_service.assistant.state(context)
+        except Exception as exc:
+            self.ap.logger.warning('Assistant sandbox state unavailable (%s)', type(exc).__name__)
+            return {'state': 'unreachable'}
 
     @staticmethod
     def _checks(conversation):
