@@ -63,6 +63,7 @@ const EXTENSIONS_ROUTES = [
 // the section key (prefix match), e.g. /home/mcp?id=... -> mcp.title.
 const HOME_TITLE_KEYS: { match: (path: string) => boolean; key: string }[] = [
   { match: (p) => p.startsWith('/home/monitoring'), key: 'monitoring.title' },
+  { match: (p) => p.startsWith('/home/schedules'), key: 'schedules.title' },
   { match: (p) => p.startsWith('/home/bots'), key: 'bots.title' },
   { match: (p) => p.startsWith('/home/agents'), key: 'agents.title' },
   { match: (p) => p.startsWith('/home/pipelines'), key: 'pipelines.title' },

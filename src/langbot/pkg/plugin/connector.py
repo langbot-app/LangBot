@@ -75,6 +75,7 @@ from langbot_plugin.entities.io.context import (
     PluginWorkerPolicy,
     RuntimeIdentity,
 )
+from langbot_plugin.entities.io.actions.enums import LangBotToRuntimeAction
 from ..core import taskmgr
 from ..entity.persistence import bstorage as persistence_bstorage
 from ..entity.persistence import plugin as persistence_plugin
@@ -493,6 +494,71 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         # Unit-level and explicitly injected handlers do not own a transport.
         # A managed transport must also have completed its handshake.
         return self._transport_task is None or self._connected.is_set()
+
+    async def trigger_scheduled_task(
+        self,
+        binding: InstallationBinding,
+        *,
+        task_uuid: str,
+        run_uuid: str,
+        occurrence_key: str,
+        handler_key: str,
+        payload: dict[str, Any],
+        trigger_source: str,
+        scheduled_for: Any,
+        attempt: int,
+        timeout: float,
+    ) -> dict[str, Any]:
+        """Dispatch a Core-owned scheduled callback under one installation binding."""
+        if not self._runtime_available():
+            raise PluginRuntimeNotConnectedError('Plugin runtime is not connected')
+        runtime_handler = self._runtime_handler()
+        data = {
+            'task_uuid': task_uuid,
+            'run_uuid': run_uuid,
+            'occurrence_key': occurrence_key,
+            'handler_key': handler_key,
+            'payload': payload,
+            'trigger_source': trigger_source,
+            'scheduled_for': scheduled_for.isoformat() if hasattr(scheduled_for, 'isoformat') else scheduled_for,
+            'attempt': attempt,
+        }
+        with runtime_handler.installation_scope(binding):
+            return await runtime_handler.call_action(
+                LangBotToRuntimeAction.TRIGGER_SCHEDULED_TASK,
+                data,
+                timeout=timeout,
+                action_context=binding,
+                cancel_peer_on_cancel=True,
+            )
+
+    async def get_installation_binding(self, workspace_uuid: str, installation_uuid: str):
+        """Return the current binding for a scheduled plugin installation."""
+        state = self._known_desired_states.get(installation_uuid)
+        if state is not None:
+            binding = state.binding
+            return binding if binding.workspace_uuid == workspace_uuid else None
+        try:
+            result = await self.ap.persistence_mgr.execute_async(
+                sqlalchemy.select(persistence_plugin.PluginSetting).where(
+                    persistence_plugin.PluginSetting.workspace_uuid == workspace_uuid,
+                    persistence_plugin.PluginSetting.installation_uuid == installation_uuid,
+                )
+            )
+            setting = result.scalar_one_or_none()
+            if setting is None:
+                return None
+            execution = await self.ap.workspace_service.get_execution_binding(workspace_uuid)
+            binding = self._binding_from_setting(execution, setting)
+            if getattr(self, 'handler', None) is not None:
+                self.handler.register_installation_binding(
+                    binding,
+                    plugin_author=setting.plugin_author,
+                    plugin_name=setting.plugin_name,
+                )
+            return binding
+        except Exception:
+            return None
 
     def _load_worker_policy(self) -> PluginWorkerPolicy:
         """Validate the instance policy without consulting plugin manifests."""
@@ -2772,6 +2838,10 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         execution_context, setting = await self._setting_for_plugin(plugin_author, plugin_name)
         binding = self._binding_from_setting(execution_context, setting)
         self._invalidate_workspace_caches(execution_context.workspace_uuid)
+        schedule_repository = getattr(getattr(self.ap, 'scheduler_mgr', None), 'repository', None)
+        archive_plugin_tasks = getattr(schedule_repository, 'archive_plugin_tasks', None)
+        if callable(archive_plugin_tasks):
+            await archive_plugin_tasks(execution_context.workspace_uuid, binding.installation_uuid)
         is_legacy_oss = self.runtime_profile == 'oss_dev' and (
             not isinstance(setting.install_info, dict)
             or setting.install_info.get('_artifact_storage') != _PLUGIN_ARTIFACT_STORAGE_MARKER

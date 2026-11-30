@@ -130,6 +130,18 @@ MCP_EXPOSURES: tuple[MCPExposure, ...] = tuple(
         'platform.setup.slack.start': 'start_slack_setup',
         'platform.setup.slack.status': 'get_slack_setup_status',
         'platform.setup.slack.cancel': 'cancel_slack_setup',
+        'schedule.list': 'list_schedules',
+        'schedule.get': 'get_schedule',
+        'schedule.preview': 'preview_schedule',
+        'schedule.create': 'create_schedule',
+        'schedule.update': 'update_schedule',
+        'schedule.pause': 'pause_schedule',
+        'schedule.resume': 'resume_schedule',
+        'schedule.archive': 'archive_schedule',
+        'schedule.delete': 'delete_schedule',
+        'schedule.trigger': 'trigger_schedule',
+        'schedule.runs': 'list_schedule_runs',
+        'schedule.run_cancel': 'cancel_schedule_run',
     }.items()
 )
 

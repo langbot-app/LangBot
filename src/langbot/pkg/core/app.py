@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import traceback
 import os
+import datetime
 from typing import TYPE_CHECKING
 
 from ..platform import botmgr as im_mgr
@@ -44,6 +45,8 @@ from ..api.http.service import maintenance as maintenance_service
 from ..discover import engine as discover_engine
 from ..storage import mgr as storagemgr
 from ..utils import bounded_executor, event_loop_monitor, gc_maintenance, logcache
+from ..persistence.repositories.schedule import SchedulerRepository
+from ..schedule.engine import SchedulerEngine
 from . import taskmgr
 from . import entities as core_entities
 from ..rag.knowledge import kbmgr as rag_mgr
@@ -129,6 +132,8 @@ class Application:
 
     plugin_connector: plugin_connector.PluginRuntimeConnector = None
 
+    scheduler_mgr: SchedulerEngine = None
+
     query_pool: pool.QueryPool = None
 
     msg_aggregator: message_aggregator.MessageAggregator = None
@@ -204,6 +209,8 @@ class Application:
     application_api: ApplicationAPI = None
 
     agent_service: agent_service.AgentService = None
+
+    schedule_service = None
 
     bot_service: bot_service.BotService = None
 
@@ -370,6 +377,9 @@ class Application:
         except Exception as exc:
             self.logger.warning(f'Plugin runtime unavailable during startup; reconnecting in background: {exc}')
             self.plugin_connector.schedule_reconnect()
+        finally:
+            if self.scheduler_mgr is not None:
+                await self.scheduler_mgr.set_ready()
 
     def _start_plugin_runtime_initialization(self) -> asyncio.Task | None:
         task = getattr(self, '_plugin_runtime_initialization_task', None)
@@ -458,6 +468,11 @@ class Application:
             )
             self._start_plugin_runtime_initialization()
 
+            # Start the scheduler in the background. Its run loop waits for
+            # the plugin/runtime readiness signal, or its bounded timeout.
+            if self.scheduler_mgr is not None:
+                await self.scheduler_mgr.start(wait_for_ready=False)
+
             # Telemetry instance heartbeat (startup + daily); respects
             # space.disable_telemetry via TelemetryManager.send().
             if self.telemetry is not None:
@@ -522,6 +537,8 @@ class Application:
             )
 
             maintenance_intervals: dict[str, float] = {}
+            if self.persistence_mgr is not None:
+                maintenance_intervals['scheduled_runs'] = monitoring_interval_seconds
             if monitoring_enabled:
                 maintenance_intervals['monitoring'] = monitoring_interval_seconds
             if storage_enabled:
@@ -585,6 +602,28 @@ class Application:
                                     except Exception as exc:
                                         self.logger.warning(
                                             f'Monitoring auto-cleanup failed for '
+                                            f'Workspace {context.workspace_uuid}: {exc}'
+                                        )
+                                if 'scheduled_runs' in due:
+                                    try:
+                                        scheduler_repository = SchedulerRepository(self.persistence_mgr)
+                                        await scheduler_repository.reconcile_workspace_counter(context.workspace_uuid)
+                                        removed = await scheduler_repository.cleanup_terminal_runs(
+                                            context.workspace_uuid,
+                                            datetime.datetime.now(datetime.timezone.utc)
+                                            - datetime.timedelta(days=retention_days),
+                                            batch_size=delete_batch_size,
+                                        )
+                                        if removed:
+                                            self.logger.info(
+                                                f'Scheduled task run cleanup for Workspace {context.workspace_uuid}: '
+                                                f'removed {removed} terminal records'
+                                            )
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Scheduled task run cleanup failed for '
                                             f'Workspace {context.workspace_uuid}: {exc}'
                                         )
                                 if 'storage' in due:
@@ -735,6 +774,9 @@ class Application:
             if mcp_mount is not None:
                 with contextlib.suppress(Exception):
                     await mcp_mount.stop_session_manager()
+            if self.scheduler_mgr is not None:
+                with contextlib.suppress(Exception):
+                    await self.scheduler_mgr.shutdown(drain_timeout=10.0)
             if self.platform_mgr is not None:
                 with contextlib.suppress(Exception):
                     await self.platform_mgr.shutdown()
