@@ -4131,6 +4131,7 @@ const viVN = {
     activeSessions: 'Phiên đang hoạt động',
     last24Hours: '24 giờ qua',
     filters: {
+      remove: 'Bỏ bộ lọc: {{name}}',
       title: 'Bộ lọc',
       bot: 'Bot',
       pipeline: 'Chat',

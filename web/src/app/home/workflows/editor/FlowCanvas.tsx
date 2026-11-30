@@ -103,12 +103,12 @@ const MIN_CANVAS = 200;
 /** Panes have finished sliding. */
 const SETTLE_MS = 260;
 
-/** Leaves room for the toolbar. */
+/** Leaves room for the starts above and the toolbar below. */
 const FIT = {
   maxZoom: 1,
   padding: {
-    top: '76px',
-    bottom: '48px',
+    top: '64px',
+    bottom: '72px',
     left: '40px',
     right: '40px',
   },
@@ -128,12 +128,14 @@ interface Area {
 /** Parts of the canvas the toolbar and the assistant leave free. */
 function freeAreas(canvas: HTMLElement): Area[] {
   const box = canvas.getBoundingClientRect();
-  const top = box.height < LOW_CANVAS ? 8 : 76;
+  const low = box.height < LOW_CANVAS;
+  const top = low ? 8 : 60;
+  const bottom = low ? 8 : 64;
   const all = {
     x: 24,
     y: top,
     width: box.width - 48,
-    height: box.height - top - 24,
+    height: box.height - top - bottom,
   };
   const panel = document.querySelector('[data-assistant-panel]');
   if (!panel) return [all];
@@ -208,7 +210,7 @@ function ToolButton({
           {children}
         </Button>
       </TooltipTrigger>
-      <TooltipContent side="bottom">{label}</TooltipContent>
+      <TooltipContent side="top">{label}</TooltipContent>
     </Tooltip>
   );
 }
@@ -654,7 +656,7 @@ function Canvas() {
           {
             x: box.width / 2 - (x + NODE_WIDTH / 2) * PHONE_ZOOM,
             y:
-              (box.height < LOW_CANVAS ? ACTIONS + 8 : 72 + ACTIONS) -
+              (box.height < LOW_CANVAS ? ACTIONS + 8 : 60 + ACTIONS) -
               y * PHONE_ZOOM,
             zoom: PHONE_ZOOM,
           },
@@ -674,10 +676,9 @@ function Canvas() {
     <CanvasContext.Provider value={context}>
       <RoutesContext.Provider value={routes}>
         <div className="flex h-full min-h-0 flex-col">
-          <StartBar onFocus={focusStep} />
           <div
             ref={wrapper}
-            className="relative min-h-0 flex-1 bg-[var(--workflow-canvas)]"
+            className="@container/canvas relative min-h-0 flex-1 overflow-hidden bg-[var(--workflow-canvas)]"
             data-testid="workflow-canvas"
             onKeyDown={(event) => {
               const target = event.target as HTMLElement;
@@ -831,7 +832,13 @@ function Canvas() {
             </ReactFlow>
             <div
               hidden={low}
-              className="absolute top-3 left-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center [&[hidden]]:hidden gap-0.5 rounded-lg border bg-background p-1 shadow-sm"
+              className="pointer-events-none absolute inset-x-3 top-3 z-10 flex [&[hidden]]:hidden"
+            >
+              <StartBar onFocus={focusStep} />
+            </div>
+            <div
+              hidden={low}
+              className="absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center [&[hidden]]:hidden gap-0.5 rounded-lg border bg-background p-1 shadow-sm"
             >
               <div className="flex items-center @max-3xl/editor:hidden">
                 <ToolButton
@@ -885,21 +892,21 @@ function Canvas() {
                     <Toggle
                       size="sm"
                       pressed={showAll}
-                      className="h-7 gap-1.5 px-2 text-xs @max-3xl/editor:size-9"
+                      className="size-7 min-w-0 px-0 @max-3xl/editor:size-9"
                       aria-label={t('workflows.canvas.allLines')}
                       onPressedChange={(value) => {
                         setShowAll(value);
                         localStorage.setItem(SHOW_ALL_KEY, value ? '1' : '0');
                       }}
                     >
-                      <Spline className="size-3.5 @max-3xl/editor:size-4" />
-                      <span className="@max-3xl/editor:hidden">
-                        {t('workflows.canvas.allLines')}
-                      </span>
+                      <Spline className="size-4" />
                     </Toggle>
                   </span>
                 </TooltipTrigger>
-                <TooltipContent side="bottom" className="max-w-64">
+                <TooltipContent side="top" className="max-w-64">
+                  <p className="font-medium">
+                    {t('workflows.canvas.allLines')}
+                  </p>
                   {t('workflows.canvas.allLinesHint')}
                 </TooltipContent>
               </Tooltip>
@@ -913,8 +920,8 @@ function Canvas() {
                   onClick={() => {
                     const box = wrapper.current!.getBoundingClientRect();
                     setPicker({
-                      x: Math.min(300, box.width / 2),
-                      y: 40,
+                      x: box.width / 2,
+                      y: box.height - 56,
                       position: flow.screenToFlowPosition({
                         x: box.left + box.width / 2 - NODE_WIDTH / 2,
                         y: box.top + box.height / 2,
@@ -929,7 +936,7 @@ function Canvas() {
                 </Button>
               )}
             </div>
-            <div className="pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 @max-3xl/editor:hidden rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground">
+            <div className="pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 @max-6xl/canvas:hidden rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground">
               <span className="flex items-center gap-1.5">
                 <span className="w-5 border-t-2 border-muted-foreground/60" />
                 {t('workflows.canvas.legendFlow')}

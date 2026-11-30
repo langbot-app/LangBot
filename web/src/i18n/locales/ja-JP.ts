@@ -4180,6 +4180,7 @@ const jaJP = {
     activeSessions: 'アクティブセッション',
     last24Hours: '過去24時間',
     filters: {
+      remove: 'フィルターを解除：{{name}}',
       title: 'フィルター',
       bot: 'ボット',
       pipeline: 'チャット',

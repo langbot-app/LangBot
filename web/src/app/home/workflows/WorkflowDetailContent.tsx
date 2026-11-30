@@ -15,13 +15,13 @@ import {
   Ellipsis,
   FlaskConical,
   Info,
+  Pencil,
+  Settings2,
   SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
-  Workflow as WorkflowIcon,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Toggle } from '@/components/ui/toggle';
 import {
@@ -33,6 +33,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -164,27 +165,50 @@ const isNarrow = (layout: HTMLElement | null) =>
     layout && layout.clientWidth < DETAILS_WIDTH + TEST_WIDTH + MIN_CANVAS,
   );
 
+function HeaderTip({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex">{children}</span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function PaneButton({
   open,
   onToggle,
   icon,
   label,
+  showLabel,
 }: {
   open: boolean;
   onToggle: (open: boolean) => void;
   icon: ReactNode;
   label: string;
+  showLabel?: boolean;
 }) {
   return (
-    <Toggle
-      variant="outline"
-      size="sm"
-      pressed={open}
-      onPressedChange={onToggle}
-    >
-      {icon}
-      {label}
-    </Toggle>
+    <HeaderTip label={label}>
+      <Toggle
+        variant="outline"
+        size="sm"
+        className="max-md:min-w-8 max-md:px-1.5"
+        pressed={open}
+        onPressedChange={onToggle}
+        aria-label={label}
+      >
+        {icon}
+        {showLabel && <span className="@max-5xl/header:hidden">{label}</span>}
+      </Toggle>
+    </HeaderTip>
   );
 }
 
@@ -285,6 +309,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const [resources, setResources] = useState(EMPTY_RESOURCES);
   const [saving, setSaving] = useState(false);
   const [basicInfoOpen, setBasicInfoOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
 
@@ -727,16 +752,8 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         canvas
         key={id}
         title={`${workflow.emoji || '🧭'} ${workflow.name}`}
-        titleBadge={
-          <Badge
-            variant="outline"
-            className="rounded-full text-muted-foreground"
-          >
-            {t('workflows.badge')}
-          </Badge>
-        }
         titleAction={
-          canManage ? (
+          canManage && !box.compact ? (
             <EntityTitleEditButton onClick={() => setBasicInfoOpen(true)} />
           ) : undefined
         }
@@ -762,14 +779,34 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                 <DropdownMenuTrigger asChild>
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                     size="icon"
+                    className="size-8"
                     aria-label={t('workflows.more')}
                   >
                     <Ellipsis className="size-4" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  {box.compact && (
+                    <>
+                      <DropdownMenuItem onClick={() => setBasicInfoOpen(true)}>
+                        <Pencil className="size-4" />
+                        {t('common.editBasicInfo')}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
+                        <Settings2 className="size-4" />
+                        {t('workflows.settings.title')}
+                      </DropdownMenuItem>
+                      {canRun && (
+                        <DropdownMenuItem onClick={askAi}>
+                          <Sparkles className="size-4" />
+                          {t('workflows.ai.edit')}
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
                   <DropdownMenuItem
                     onClick={() => importInput.current?.click()}
                   >
@@ -784,27 +821,16 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                     <Copy className="size-4" />
                     {t('workflows.copy')}
                   </DropdownMenuItem>
-                  {box.compact && (
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onClick={() => setDeleteOpen(true)}
-                    >
-                      <Trash2 className="size-4" />
-                      {t('common.delete')}
-                    </DropdownMenuItem>
-                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setDeleteOpen(true)}
+                  >
+                    <Trash2 className="size-4" />
+                    {t('common.delete')}
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-              {!box.compact && (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  <Trash2 className="size-4" />
-                  {t('common.delete')}
-                </Button>
-              )}
               <input
                 ref={importInput}
                 type="file"
@@ -820,25 +846,45 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
           ) : undefined
         }
         configTitle={t('workflows.editor')}
-        configIcon={<WorkflowIcon className="size-4" />}
         configActions={
           <>
-            {canManage && canRun && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-testid="workflow-ask-ai"
-                aria-label={t('workflows.ai.edit')}
-                onClick={askAi}
-              >
-                <Sparkles className="size-4" />
-                <span className="@max-3xl/editor:hidden max-md:hidden">
-                  {t('workflows.ai.edit')}
-                </span>
-              </Button>
+            {!box.compact && (
+              <>
+                {canManage && canRun && (
+                  <HeaderTip label={t('workflows.ai.edit')}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="workflow-ask-ai"
+                      aria-label={t('workflows.ai.edit')}
+                      onClick={askAi}
+                    >
+                      <Sparkles className="size-4" />
+                      <span className="@max-5xl/header:hidden">
+                        {t('workflows.ai.edit')}
+                      </span>
+                    </Button>
+                  </HeaderTip>
+                )}
+                <HeaderTip label={t('workflows.settings.title')}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={t('workflows.settings.title')}
+                    onClick={() => setSettingsOpen(true)}
+                  >
+                    <Settings2 className="size-4" />
+                    {(graph?.settings?.length ?? 0) > 0 && (
+                      <span className="text-xs text-muted-foreground">
+                        {graph!.settings!.length}
+                      </span>
+                    )}
+                  </Button>
+                </HeaderTip>
+              </>
             )}
-            <WorkflowSettings />
             <PaneButton
               open={detailsOpen}
               onToggle={toggleDetails}
@@ -851,15 +897,13 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                 onToggle={toggleTest}
                 icon={<FlaskConical className="size-4" />}
                 label={t('workflows.test.title')}
+                showLabel
               />
             )}
           </>
         }
         configContent={
-          <div
-            ref={observeLayout}
-            className="@container/editor -m-4 h-[calc(100%+2rem)] min-w-0"
-          >
+          <div ref={observeLayout} className="@container/editor h-full min-w-0">
             <div className="flex h-full min-w-0 @max-3xl/editor:flex-col">
               <form
                 id="workflow-form"
@@ -899,7 +943,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                     !templatesDismissed &&
                     !(box.compact && (detailsOpen || testOpen)) &&
                     graph?.nodes.length === 1 && (
-                      <div className="pointer-events-none absolute inset-x-0 top-28 bottom-3 z-20 flex items-end justify-center @3xl/editor:bottom-8">
+                      <div className="pointer-events-none absolute inset-x-0 top-14 bottom-16 z-20 flex items-end justify-center">
                         <TemplateChooser
                           onAskAi={askAi}
                           onDismiss={() => setTemplatesDismissed(true)}
@@ -974,6 +1018,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
             : undefined
         }
       />
+      <WorkflowSettings open={settingsOpen} onOpenChange={setSettingsOpen} />
       <EntityBasicInfoDialog
         open={basicInfoOpen}
         onOpenChange={setBasicInfoOpen}

@@ -4183,6 +4183,7 @@ const ruRU = {
     activeSessions: 'Активные сессии',
     last24Hours: 'За последние 24 часа',
     filters: {
+      remove: 'Убрать фильтр: {{name}}',
       title: 'Фильтры',
       bot: 'Бот',
       pipeline: 'Чат',

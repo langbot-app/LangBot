@@ -1,5 +1,7 @@
 import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
-import { ReactNode } from 'react';
+import { ReactNode, useContext } from 'react';
+import { createPortal } from 'react-dom';
+import { PageHeaderContext } from '@/app/home/components/app-shell/shell-bar';
 import { useSearchParams } from 'react-router-dom';
 import { BarChart3, Bug, Info, Settings } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -44,7 +46,7 @@ interface ProcessorDetailWorkbenchProps {
   configTitle: string;
   configIcon?: ReactNode;
   configContent?: ReactNode;
-  /** The config card is a canvas: it fills the page, phones included. */
+  /** The config is a canvas: it fills the page and the controls go to the top bar. */
   canvas?: boolean;
   /** Controls shown at the right end of the config card header. */
   configActions?: ReactNode;
@@ -107,15 +109,107 @@ export default function ProcessorDetailWorkbench({
   useUnsavedChanges(isDirty);
   const hasDebug = Boolean(debugTitle && debugContent);
 
-  const configPanel = (
+  const header = useContext(PageHeaderContext);
+  const views = monitoring && (
+    <TabsList
+      aria-label={`${monitoring.workbenchLabel} / ${monitoring.label}`}
+      className={cn('ml-1', canvas && 'ml-0 h-8 shrink-0')}
+    >
+      <TabsTrigger
+        value="workbench"
+        className={cn('gap-1.5 px-3', canvas && 'px-2.5')}
+      >
+        <Settings className="size-4" />
+        <span className={cn(canvas && '@max-4xl/header:sr-only')}>
+          {monitoring.workbenchLabel}
+        </span>
+        {isDirty && (
+          <span className="size-1.5 rounded-full bg-amber-500">
+            <span className="sr-only">{unsavedLabel}</span>
+          </span>
+        )}
+      </TabsTrigger>
+      <TabsTrigger
+        value="monitoring"
+        className={cn('gap-1.5 px-3', canvas && 'px-2.5')}
+        data-guide={`${saveFormId}-monitoring`}
+      >
+        <BarChart3 className="size-4" />
+        <span className={cn(canvas && '@max-4xl/header:sr-only')}>
+          {monitoring.label}
+        </span>
+      </TabsTrigger>
+    </TabsList>
+  );
+  const statusBadge = status && (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge
+          variant="outline"
+          role="status"
+          aria-label={status.label}
+          tabIndex={0}
+          className={cn(
+            'rounded-full',
+            status.tone === 'success' &&
+              'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+            status.tone === 'warning' &&
+              'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+            status.tone === 'error' &&
+              'border-destructive/30 bg-destructive/10 text-destructive',
+            status.tone === 'neutral' &&
+              'border-border bg-muted/50 text-muted-foreground',
+          )}
+        >
+          <span
+            className={cn(
+              'size-1.5 rounded-full',
+              status.tone === 'success' && 'bg-emerald-500',
+              status.tone === 'warning' && 'bg-amber-500',
+              status.tone === 'error' && 'bg-destructive',
+              status.tone === 'neutral' && 'animate-pulse bg-muted-foreground',
+            )}
+          />
+          <span className={cn(canvas && '@max-3xl/header:sr-only')}>
+            {status.label}
+          </span>
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="max-w-72">
+        <p className="font-medium">{status.label}</p>
+        {status.description && (
+          <p className="mt-1 font-normal opacity-80">{status.description}</p>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  );
+  const saveButton = canSave && (view ?? activeView) === 'workbench' && (
+    <Button
+      type="submit"
+      size={canvas ? 'sm' : 'default'}
+      form={saveFormId}
+      data-guide={`${saveFormId}-save`}
+      disabled={!isDirty || isSaving}
+    >
+      {saveLabel}
+    </Button>
+  );
+
+  const configPanel = canvas ? (
+    <div
+      role="region"
+      aria-label={configTitle}
+      data-guide={`${saveFormId}-config`}
+      className="h-full min-h-0 min-w-0"
+    >
+      {configContent}
+    </div>
+  ) : (
     <Card
       role="region"
       aria-label={configTitle}
       data-guide={`${saveFormId}-config`}
-      className={cn(
-        'h-full min-w-0 gap-0 overflow-hidden py-0 lg:min-h-0',
-        canvas ? 'min-h-80' : 'min-h-[36rem]',
-      )}
+      className="h-full min-h-[36rem] min-w-0 gap-0 overflow-hidden py-0 lg:min-h-0"
     >
       <CardHeader className="flex h-12 shrink-0 flex-row items-center gap-2 border-b px-4 font-medium [.border-b]:pb-0">
         {configTabs ? (
@@ -134,18 +228,11 @@ export default function ProcessorDetailWorkbench({
         ) : (
           <>
             {configIcon ?? <Settings className="size-4" />}
-            <span className={cn('truncate', canvas && 'max-md:hidden')}>
-              {configTitle}
-            </span>
+            <span className="truncate">{configTitle}</span>
           </>
         )}
         {isDirty && (
-          <span
-            className={cn(
-              'ml-auto flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400',
-              canvas && '@max-3xl/page:hidden',
-            )}
-          >
+          <span className="ml-auto flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
             <span className="size-1.5 rounded-full bg-amber-500" />
             {unsavedLabel}
           </span>
@@ -154,7 +241,7 @@ export default function ProcessorDetailWorkbench({
           <div
             className={cn(
               'flex shrink-0 items-center gap-2',
-              !isDirty ? 'ml-auto' : canvas && '@max-3xl/page:ml-auto',
+              !isDirty && 'ml-auto',
             )}
           >
             {configActions}
@@ -193,116 +280,42 @@ export default function ProcessorDetailWorkbench({
         );
         onViewChange?.(view);
       }}
-      className={cn(
-        'flex h-full min-h-0 min-w-0 flex-col gap-0',
-        canvas && '@container/page',
-      )}
+      className="flex h-full min-h-0 min-w-0 flex-col gap-0"
     >
-      <div
-        className={cn(
-          'flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4',
-          canvas &&
-            '@max-3xl/page:justify-start @max-3xl/page:gap-2 @max-3xl/page:pb-2',
-        )}
-      >
-        <div
-          className={cn(
-            'flex min-w-0 flex-wrap items-center gap-2',
-            canvas && '@max-3xl/page:contents',
-          )}
-        >
-          <h1 className="truncate text-xl font-semibold">{title}</h1>
-          {titleBadge}
-          {titleAction}
-          {titleControls}
-          {monitoring && (
-            <TabsList
-              aria-label={`${monitoring.workbenchLabel} / ${monitoring.label}`}
-              className={cn('ml-1', canvas && '@max-3xl/page:ml-0')}
-            >
-              <TabsTrigger value="workbench" className="gap-1.5 px-3">
-                <Settings className="size-4" />
-                {monitoring.workbenchLabel}
-                {isDirty && (
-                  <span className="size-1.5 rounded-full bg-amber-500">
-                    <span className="sr-only">{unsavedLabel}</span>
-                  </span>
-                )}
-              </TabsTrigger>
-              <TabsTrigger
-                value="monitoring"
-                className="gap-1.5 px-3"
-                data-guide={`${saveFormId}-monitoring`}
-              >
-                <BarChart3 className="size-4" />
-                {monitoring.label}
-              </TabsTrigger>
-            </TabsList>
-          )}
-          {hints}
-          {status && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge
-                  variant="outline"
-                  role="status"
-                  aria-label={status.label}
-                  tabIndex={0}
-                  className={cn(
-                    'rounded-full',
-                    status.tone === 'success' &&
-                      'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-                    status.tone === 'warning' &&
-                      'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-                    status.tone === 'error' &&
-                      'border-destructive/30 bg-destructive/10 text-destructive',
-                    status.tone === 'neutral' &&
-                      'border-border bg-muted/50 text-muted-foreground',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'size-1.5 rounded-full',
-                      status.tone === 'success' && 'bg-emerald-500',
-                      status.tone === 'warning' && 'bg-amber-500',
-                      status.tone === 'error' && 'bg-destructive',
-                      status.tone === 'neutral' &&
-                        'animate-pulse bg-muted-foreground',
-                    )}
-                  />
-                  {status.label}
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" className="max-w-72">
-                <p className="font-medium">{status.label}</p>
-                {status.description && (
-                  <p className="mt-1 font-normal opacity-80">
-                    {status.description}
-                  </p>
-                )}
-              </TooltipContent>
-            </Tooltip>
-          )}
+      {canvas ? (
+        header &&
+        createPortal(
+          <>
+            <h1 className="sr-only">{title}</h1>
+            {titleAction}
+            {views}
+            {hints}
+            {statusBadge}
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 @max-3xl/header:gap-1">
+              {(view ?? activeView) === 'workbench' && configActions}
+              {saveButton}
+              {(view ?? activeView) === 'workbench' && headerActions}
+            </div>
+          </>,
+          header,
+        )
+      ) : (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h1 className="truncate text-xl font-semibold">{title}</h1>
+            {titleBadge}
+            {titleAction}
+            {titleControls}
+            {views}
+            {hints}
+            {statusBadge}
+          </div>
+          <div className="flex items-center gap-2">
+            {saveButton}
+            {(view ?? activeView) === 'workbench' && headerActions}
+          </div>
         </div>
-        <div
-          className={cn(
-            'flex items-center gap-2',
-            canvas && '@max-3xl/page:ml-auto',
-          )}
-        >
-          {canSave && (view ?? activeView) === 'workbench' && (
-            <Button
-              type="submit"
-              form={saveFormId}
-              data-guide={`${saveFormId}-save`}
-              disabled={!isDirty || isSaving}
-            >
-              {saveLabel}
-            </Button>
-          )}
-          {(view ?? activeView) === 'workbench' && headerActions}
-        </div>
-      </div>
+      )}
       {banner && (
         <div className="shrink-0 empty:hidden [&:has(>*)]:pb-3">{banner}</div>
       )}
@@ -310,7 +323,7 @@ export default function ProcessorDetailWorkbench({
       {monitoring && (
         <TabsContent
           value="monitoring"
-          className="mt-0 min-h-0 flex-1 overflow-hidden"
+          className={cn('mt-0 min-h-0 flex-1 overflow-hidden', canvas && 'p-4')}
         >
           <Card
             role="region"
@@ -333,8 +346,8 @@ export default function ProcessorDetailWorkbench({
       >
         <div
           className={cn(
-            'grid min-h-0 gap-3 lg:h-full',
-            canvas && 'h-full',
+            'grid min-h-0 lg:h-full',
+            canvas ? 'h-full' : 'gap-3',
             hasDebug
               ? 'lg:grid-cols-[minmax(20rem,0.72fr)_minmax(0,1.28fr)]'
               : 'grid-cols-1',

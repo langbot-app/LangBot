@@ -81,6 +81,8 @@ The editor and the assistant talk through `web/src/app/home/components/assistant
 
 `app-shell/AppShell.tsx` makes the application one surface (`data-slot="app-surface"`) on an outer layer. The outer layer holds the bar at the bottom (`data-slot="app-bar"`: work in progress at the start, the assistant button at the end) and the assistant, which lies beside the surface from 1024 px and over it below. The surface shrinks, so nothing of a page is covered; what is fixed to a page must be `absolute` in the surface, not `fixed` to the window. When the assistant leaves less than 1100 px the sidebar is collapsed until there is room again, without changing the stored preference.
 
+A page that is a canvas takes the whole surface (`layout.tsx`): its controls are rendered into the top bar through `PageHeaderContext`, so there is one bar above it. Starts and tools float over the canvas and are hidden when a pane leaves it too low.
+
 ### Assistant runs
 
 A run belongs to the process that started it, not to a request. Persistence scopes belong to one task, so any child task (heartbeat, shielded save) opens its own. A run touches `updated_at` every 15 seconds; a `running` conversation without a local run and untouched for 60 seconds is settled as `interrupted`. Stopping cancels the task, and if it does not end within 10 seconds settles the conversation with a new revision, so the run can no longer save.
