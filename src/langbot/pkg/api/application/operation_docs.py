@@ -129,32 +129,6 @@ DOMAINS: dict[str, dict] = {
 
 
 OPERATION_DOCS: dict[str, OperationDoc] = {
-    **{
-        operation_id: OperationDoc(
-            domain='schedule',
-            label={
-                'en_US': operation_id.replace('schedule.self.', 'Plugin Schedule ').replace('.', ' '),
-                'zh_Hans': '插件定时任务',
-            },
-            summary='Manage schedules owned by the calling plugin installation.',
-            description='This operation is restricted to the calling plugin installation and cannot access another owner.',
-            risk='write'
-            if operation_id not in {'schedule.self.list', 'schedule.self.get', 'schedule.self.preview'}
-            else 'read',
-            exposure='all',
-        )
-        for operation_id in (
-            'schedule.self.upsert',
-            'schedule.self.schedule_once',
-            'schedule.self.list',
-            'schedule.self.get',
-            'schedule.self.pause',
-            'schedule.self.resume',
-            'schedule.self.delete',
-            'schedule.self.trigger',
-            'schedule.self.preview',
-        )
-    },
     'artifact.publication.get': OperationDoc(
         domain='artifact',
         label={'en_US': 'Get Output Publication', 'zh_Hans': '查看产物发布授权'},

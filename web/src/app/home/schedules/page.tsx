@@ -50,33 +50,15 @@ import type {
   ScheduleType,
 } from '@/app/infra/entities/schedule';
 import {
+  buildSchedulePayload,
   previewForDisplay,
   recentRunsForDisplay,
   scheduleDescription,
   targetsForDisplay,
 } from './helpers';
+import type { ScheduleDraft } from './helpers';
 
-type Draft = {
-  name: string;
-  description: string;
-  schedule_type: ScheduleType;
-  cron_expression: string;
-  interval_seconds: string;
-  run_at: string;
-  timezone: string;
-  action_type: 'agent' | 'bot_message';
-  agent_uuid: string;
-  prompt_template: string;
-  conversation_mode: 'isolated' | 'target_session';
-  delivery_mode: 'none' | 'bot_target';
-  delivery_condition: 'always' | 'on_failure' | 'on_non_empty';
-  bot_uuid: string;
-  target_type: string;
-  target_id: string;
-  message: string;
-};
-
-const emptyDraft: Draft = {
+const emptyDraft: ScheduleDraft = {
   name: '',
   description: '',
   schedule_type: 'cron',
@@ -126,7 +108,7 @@ function statusClass(status: string): string {
   return 'text-muted-foreground';
 }
 
-function asDraft(task?: ScheduledTask | null): Draft {
+function asDraft(task?: ScheduledTask | null): ScheduleDraft {
   if (!task) return emptyDraft;
   const action = task.action_spec as Record<string, any>;
   const delivery = action.response_delivery || {};
@@ -155,55 +137,6 @@ function asDraft(task?: ScheduledTask | null): Draft {
   };
 }
 
-function toPayload(draft: Draft): Record<string, unknown> {
-  const schedule: Record<string, unknown> = {
-    name: draft.name.trim(),
-    description: draft.description,
-    owner_type: 'user',
-    schedule_type: draft.schedule_type,
-    timezone: draft.timezone,
-  };
-  if (draft.schedule_type === 'cron')
-    schedule.cron_expression = draft.cron_expression;
-  if (draft.schedule_type === 'interval')
-    schedule.interval_seconds = Number(draft.interval_seconds);
-  if (draft.schedule_type === 'once' && draft.run_at) {
-    const runAt = new Date(draft.run_at);
-    if (!Number.isNaN(runAt.valueOf())) schedule.run_at = runAt.toISOString();
-  }
-  if (draft.action_type === 'agent') {
-    schedule.action_type = 'agent';
-    schedule.action_spec = {
-      type: 'agent',
-      agent_uuid: draft.agent_uuid,
-      prompt_template: draft.prompt_template,
-      conversation_mode: draft.conversation_mode,
-      response_delivery: {
-        mode: draft.delivery_mode,
-        condition: draft.delivery_condition,
-        ...(draft.delivery_mode === 'bot_target'
-          ? {
-              bot_uuid: draft.bot_uuid,
-              target: {
-                target_type: draft.target_type,
-                target_id: draft.target_id,
-              },
-            }
-          : {}),
-      },
-    };
-  } else {
-    schedule.action_type = 'bot_message';
-    schedule.action_spec = {
-      type: 'bot_message',
-      bot_uuid: draft.bot_uuid,
-      target: { target_type: draft.target_type, target_id: draft.target_id },
-      message_chain: [{ type: 'text', text: draft.message }],
-    };
-  }
-  return schedule;
-}
-
 export default function SchedulesPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -225,7 +158,7 @@ export default function SchedulesPage() {
   const [runsOpen, setRunsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<ScheduledTask | null>(null);
-  const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const [draft, setDraft] = useState<ScheduleDraft>(emptyDraft);
   const [preview, setPreview] = useState<string[]>([]);
   const [previewWarning, setPreviewWarning] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -356,7 +289,7 @@ export default function SchedulesPage() {
     if (!draft.name.trim()) return toast.error(t('schedules.nameRequired'));
     setSaving(true);
     try {
-      const payload = toPayload(draft);
+      const payload = buildSchedulePayload(draft, editing || undefined);
       if (editing) await backendClient.updateSchedule(editing.uuid, payload);
       else await backendClient.createSchedule(payload);
       toast.success(editing ? t('schedules.updated') : t('schedules.created'));
@@ -415,7 +348,10 @@ export default function SchedulesPage() {
     if (selected?.uuid === task.uuid) setSelected(null);
   }
 
-  function setField<K extends keyof Draft>(key: K, value: Draft[K]) {
+  function setField<K extends keyof ScheduleDraft>(
+    key: K,
+    value: ScheduleDraft[K],
+  ) {
     setDraft((current) => ({ ...current, [key]: value }));
   }
 
@@ -782,7 +718,7 @@ export default function SchedulesPage() {
                   onChange={(event) =>
                     setField(
                       'action_type',
-                      event.target.value as Draft['action_type'],
+                      event.target.value as ScheduleDraft['action_type'],
                     )
                   }
                 >
@@ -850,7 +786,8 @@ export default function SchedulesPage() {
                       onChange={(event) =>
                         setField(
                           'conversation_mode',
-                          event.target.value as Draft['conversation_mode'],
+                          event.target
+                            .value as ScheduleDraft['conversation_mode'],
                         )
                       }
                     >
@@ -866,7 +803,7 @@ export default function SchedulesPage() {
                       onChange={(event) =>
                         setField(
                           'delivery_mode',
-                          event.target.value as Draft['delivery_mode'],
+                          event.target.value as ScheduleDraft['delivery_mode'],
                         )
                       }
                     >
@@ -921,7 +858,7 @@ export default function SchedulesPage() {
                   onChange={(event) =>
                     setField(
                       'delivery_condition',
-                      event.target.value as Draft['delivery_condition'],
+                      event.target.value as ScheduleDraft['delivery_condition'],
                     )
                   }
                 >

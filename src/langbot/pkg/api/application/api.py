@@ -73,6 +73,11 @@ class ApplicationAPI:
             PrincipalType.PLUGIN,
         }:
             raise AuthenticationDeniedError('This principal cannot invoke Workspace management operations')
+        # Plugin-only operations still report a missing Workspace permission as
+        # permission_denied. Principal restrictions remain authoritative after
+        # the permission check, so an authorized account cannot invoke them.
+        if spec.operation_id.startswith('schedule.self.'):
+            require_permission(context, spec.permission)
         if spec.principals is not None and context.principal.principal_type not in spec.principals:
             raise AuthenticationDeniedError('This operation requires a different principal')
         if (
