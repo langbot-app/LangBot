@@ -26,6 +26,28 @@ class TurnInput(BaseModel):
     choices: dict[str, str] | None = Field(default=None, max_length=10)
     continue_run: bool | None = Field(default=None, strict=True)
     model_uuid: UUID | None = None
+    #: The tab that asked, so pages open there when several show the conversation.
+    viewer: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class SteerInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    text: str = Field(min_length=1, max_length=8000)
+
+
+class OpenedPage(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(max_length=64)
+    opened: bool = Field(strict=True)
+    reason: str | None = Field(default=None, pattern=r'^[a-z_]{1,32}$')
+
+
+class ViewInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    viewer: str = Field(min_length=1, max_length=64)
+    active: bool = Field(strict=True)
+    focused: bool = Field(default=False, strict=True)
+    done: list[OpenedPage] = Field(default_factory=list, max_length=10)
 
 
 @group.group_class('assistant', '/api/v1/assistant')
@@ -44,6 +66,36 @@ class AssistantRouterGroup(group.RouterGroup):
                 return self.success(data=await service.stop(request_context, conversation_id, body.revision))
             except ValidationError:
                 return self.http_status(400, 'invalid_input', 'Invalid stop request')
+            except AssistantError as exc:
+                return self.http_status(exc.status, exc.code, exc.code)
+
+        @self.route('/conversations/<conversation_id>/steer', methods=['POST'], permission=Permission.RUNTIME_OPERATE)
+        async def steer(conversation_id: str, request_context: RequestContext):
+            try:
+                body = SteerInput.model_validate(await quart.request.get_json())
+                if not body.text.strip():
+                    return self.http_status(400, 'invalid_input', 'Provide a message')
+                return self.success(data=await service.steer(request_context, conversation_id, body.text))
+            except ValidationError:
+                return self.http_status(400, 'invalid_input', 'Invalid message')
+            except AssistantError as exc:
+                return self.http_status(exc.status, exc.code, exc.code)
+
+        @self.route('/conversations/<conversation_id>/view', methods=['POST'], permission=Permission.RESOURCE_VIEW)
+        async def view(conversation_id: str, request_context: RequestContext):
+            try:
+                body = ViewInput.model_validate(await quart.request.get_json())
+                commands = await service.view(
+                    request_context,
+                    conversation_id,
+                    body.viewer,
+                    active=body.active,
+                    focused=body.focused,
+                    done=[item.model_dump() for item in body.done],
+                )
+                return self.success(data={'commands': commands})
+            except ValidationError:
+                return self.http_status(400, 'invalid_input', 'Invalid view report')
             except AssistantError as exc:
                 return self.http_status(exc.status, exc.code, exc.code)
 
@@ -80,17 +132,7 @@ class AssistantRouterGroup(group.RouterGroup):
                     return self.http_status(
                         400, 'invalid_input', 'Provide text, approval, setup choices or continuation'
                     )
-                conversation = await service.turn(
-                    request_context,
-                    conversation_id,
-                    body.revision,
-                    body.text,
-                    body.approved,
-                    str(body.model_uuid) if body.model_uuid else None,
-                    choices=body.choices,
-                    continue_run=body.continue_run is True,
-                )
-                return self.success(data=service.public_view(conversation))
+                return self.success(data=await service.run_to_end(request_context, conversation_id, body))
             except ValidationError:
                 return self.http_status(400, 'invalid_input', 'Invalid assistant request')
             except AssistantError as exc:

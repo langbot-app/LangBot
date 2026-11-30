@@ -54,7 +54,7 @@ import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataCo
 import {
   askAssistant,
   onWorkflowSaved,
-} from '@/app/home/components/assistant-bridge';
+} from '@/app/home/components/assistant/assistant-bridge';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import type {

@@ -257,6 +257,15 @@ const enUS = {
     close: 'Close',
   },
   assistant: {
+    steps: 'Steps ({{count}})',
+    stepsFailed: '{{count}} failed',
+    openNamed: 'Open “{{name}}”',
+    openUnsaved: 'Not opened: this page has unsaved changes',
+    queued: 'Read before the next step',
+    sendFailed: 'Not sent. Try again.',
+    stopping: 'Stopping…',
+    interrupted:
+      'Interrupted, for example by a restart. Check what was done, then send a message to go on.',
     buildWorkflow: 'Build a workflow that welcomes new group members.',
     openBotConfig:
       'This bot cannot be connected by scanning; opening its page…',
@@ -328,8 +337,10 @@ const enUS = {
     openResource: 'Open resource',
     sendUnconfirmed:
       'Delivery is unconfirmed. Check your connection and reopen the conversation.',
-    draftPlaceholder: 'Draft your next message while waiting…',
+    draftPlaceholder:
+      'Add or change something; it is read before the next step…',
     operations: {
+      open_page: 'Open page',
       save_workflow: 'Save the workflow',
       check_workflow: 'Check the draft',
       get_workflow: 'Read the workflow',
@@ -391,9 +402,7 @@ const enUS = {
     modelRequestFailed:
       'The selected model request failed. Check the model service or switch models and try again.',
     error:
-      'This turn did not complete. Check the resource results before starting a new conversation; changes are not retried automatically.',
-    running:
-      'This turn is running, or was interrupted before its result was saved. Reopen the assistant to refresh; check resources before starting over.',
+      'This turn did not finish. Check resources and results first; send a message to go on. Changes are never retried automatically.',
     placeholder: 'Describe your application…',
     send: 'Send',
   },
@@ -5262,6 +5271,9 @@ const enUS = {
       images: 'Read images',
       imagesHint:
         'Send images in the message to the model (needs a vision model)',
+      removeThink: 'Remove thinking',
+      removeThinkHint:
+        'Drops <think> tags and what is inside, keeping only the answer',
       temperature: 'Temperature',
       maxTokens: 'Max tokens',
     },

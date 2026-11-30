@@ -252,6 +252,15 @@ const esES = {
     close: 'Cerrar',
   },
   assistant: {
+    steps: 'Pasos ({{count}})',
+    stepsFailed: '{{count}} con error',
+    openNamed: 'Abrir «{{name}}»',
+    openUnsaved: 'No se abrió: esta página tiene cambios sin guardar',
+    queued: 'Se leerá antes del siguiente paso',
+    sendFailed: 'No se envió. Inténtalo de nuevo.',
+    stopping: 'Deteniendo…',
+    interrupted:
+      'Se interrumpió, por ejemplo por un reinicio. Revisa lo hecho y envía un mensaje para continuar.',
     buildWorkflow: 'Crea un flujo que dé la bienvenida a nuevos miembros.',
     openBotConfig: 'Este bot no admite escaneo; abriendo su página…',
     botBindSuccess: 'El bot está conectado y activado.',
@@ -323,8 +332,9 @@ const esES = {
     openResource: 'Abrir recurso',
     sendUnconfirmed:
       'Entrega sin confirmar. Comprueba tu conexión y vuelve a abrir la conversación.',
-    draftPlaceholder: 'Escribe tu próximo mensaje mientras esperas…',
+    draftPlaceholder: 'Añade o cambia algo; se leerá antes del siguiente paso…',
     operations: {
+      open_page: 'Abrir página',
       save_workflow: 'Guardar el flujo',
       check_workflow: 'Revisar el borrador',
       get_workflow: 'Leer el flujo',
@@ -387,9 +397,7 @@ const esES = {
     modelRequestFailed:
       'Falló la solicitud al modelo seleccionado. Revisa el servicio o cambia de modelo e inténtalo de nuevo.',
     error:
-      'Este turno no se completó. Revisa los resultados de los recursos antes de iniciar una nueva conversación; los cambios no se reintentan automáticamente.',
-    running:
-      'Este turno sigue en ejecución o se interrumpió antes de guardar su resultado. Vuelve a abrir el asistente para actualizar; revisa los recursos antes de empezar de nuevo.',
+      'Este turno no terminó. Revisa los recursos y resultados y envía un mensaje para continuar; los cambios no se reintentan automáticamente.',
     placeholder: 'Describe tu aplicación…',
     send: 'Enviar',
   },
@@ -5331,6 +5339,9 @@ const esES = {
       historyHint: 'El modelo ve los últimos 10 turnos',
       images: 'Leer imágenes',
       imagesHint: 'Envía las imágenes al modelo (requiere visión)',
+      removeThink: 'Quitar el razonamiento',
+      removeThinkHint:
+        'Elimina las etiquetas <think> y su contenido; deja solo la respuesta',
       temperature: 'Temperatura',
       maxTokens: 'Tokens máx.',
     },

@@ -646,7 +646,11 @@ export class BackendClient extends BaseHttpClient {
       revision: number;
       text?: string;
       approved?: boolean;
+      choices?: Record<string, string>;
+      continue_run?: boolean;
       model_uuid?: string;
+      /** The tab asking, so pages open there. */
+      viewer?: string;
     },
     onEvent: (event: { kind: string; data: unknown }) => void,
     signal: AbortSignal,

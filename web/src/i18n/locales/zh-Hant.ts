@@ -237,6 +237,15 @@ const zhHant = {
     close: '關閉',
   },
   assistant: {
+    steps: '{{count}} 個步驟',
+    stepsFailed: '{{count}} 個失敗',
+    openNamed: '開啟「{{name}}」',
+    openUnsaved: '目前頁面有未儲存的修改，沒有自動開啟',
+    queued: '下一步開始前處理',
+    sendFailed: '沒有傳送成功，請重試。',
+    stopping: '正在停止…',
+    interrupted:
+      '執行被中斷了（例如服務重啟）。請先檢查已完成的內容，再傳訊息繼續。',
     buildWorkflow: '幫我搭一個入群歡迎的工作流。',
     openBotConfig: '這個機器人不支援掃碼，正在開啟設定頁…',
     botBindSuccess: '機器人已綁定並啟用。',
@@ -302,8 +311,9 @@ const zhHant = {
     operationDenied: '已拒絕，本批操作沒有執行。',
     openResource: '開啟資源',
     sendUnconfirmed: '傳送狀態未確認，請檢查連線後重新開啟對話。',
-    draftPlaceholder: '可以先寫下一條，回覆完成後傳送…',
+    draftPlaceholder: '補充或修改要求，助手會在下一步前處理…',
     operations: {
+      open_page: '開啟頁面',
       save_workflow: '儲存工作流',
       check_workflow: '檢查草稿',
       get_workflow: '檢視工作流',
@@ -363,9 +373,7 @@ const zhHant = {
       '所選模型的額度不足以完成本次請求。請儲值或切換模型後重試。',
     modelRequestFailed: '所選模型請求失敗。請檢查模型服務或切換模型後重試。',
     error:
-      '本輪未完成。請先檢查資源和操作結果，再開啟新對話；系統不會自動重試變更。',
-    running:
-      '本輪仍在執行，或執行結果尚未儲存時發生了中斷。重新開啟助手可重新整理；重新開始前請檢查資源。',
+      '本輪未完成。請先檢查資源和操作結果，再傳訊息繼續；系統不會自動重試變更。',
     placeholder: '描述你想建構的應用…',
     send: '傳送',
   },
@@ -4963,6 +4971,8 @@ const zhHant = {
       historyHint: '讓模型看到這個對話最近 10 輪',
       images: '讀取圖片',
       imagesHint: '把訊息裡的圖片一起傳給模型（需要支援識圖的模型）',
+      removeThink: '刪除思考內容',
+      removeThinkHint: '去掉 <think> 標籤和裡面的內容，只保留回答',
       temperature: '溫度',
       maxTokens: '最大長度',
     },

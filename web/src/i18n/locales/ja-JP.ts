@@ -257,6 +257,15 @@ const jaJP = {
     close: '閉じる',
   },
   assistant: {
+    steps: '手順 {{count}} 件',
+    stepsFailed: '失敗 {{count}} 件',
+    openNamed: '「{{name}}」を開く',
+    openUnsaved: 'このページに未保存の変更があるため、自動では開きませんでした',
+    queued: '次の手順の前に反映します',
+    sendFailed: '送信できませんでした。もう一度お試しください。',
+    stopping: '停止しています…',
+    interrupted:
+      '再起動などで中断されました。実行済みの内容を確認し、メッセージを送って続けてください。',
     buildWorkflow: '新メンバーを歓迎するワークフローを作って。',
     openBotConfig: 'このボットは QR 接続に対応していません。設定を開きます…',
     botBindSuccess: 'ボットを接続し、有効にしました。',
@@ -329,8 +338,9 @@ const jaJP = {
     openResource: 'リソースを開く',
     sendUnconfirmed:
       '送信を確認できません。接続を確認して会話を開き直してください。',
-    draftPlaceholder: '待機中に次のメッセージを入力できます…',
+    draftPlaceholder: '追加や変更を送ると、次の手順の前に反映します…',
     operations: {
+      open_page: 'ページを開く',
       save_workflow: 'ワークフローを保存',
       check_workflow: '下書きを確認',
       get_workflow: 'ワークフローを確認',
@@ -392,9 +402,7 @@ const jaJP = {
     modelRequestFailed:
       '選択したモデルへのリクエストが失敗しました。モデルを確認するか切り替えて再試行してください。',
     error:
-      '処理が完了しませんでした。新しい会話の前にリソースを確認してください。変更は自動で再試行されません。',
-    running:
-      '処理中、または結果の保存前に中断されました。アシスタントを開き直して更新してください。',
+      'このターンは完了しませんでした。リソースと結果を確認してからメッセージを送って続けてください。変更は自動では再試行されません。',
     placeholder: '作りたいアプリを説明…',
     send: '送信',
   },
@@ -5273,6 +5281,8 @@ const jaJP = {
       historyHint: 'この会話の直近 10 往復をモデルに渡します',
       images: '画像を読む',
       imagesHint: 'メッセージの画像もモデルに渡します（画像対応モデルが必要）',
+      removeThink: '思考を取り除く',
+      removeThinkHint: '<think> タグとその中身を除き、回答だけを残します',
       temperature: '温度',
       maxTokens: '最大トークン',
     },

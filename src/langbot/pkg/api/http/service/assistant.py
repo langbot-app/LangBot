@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import datetime
 import json
 import uuid
 
@@ -16,6 +17,7 @@ from ..authz import Permission, require_permission
 from ..context import ExecutionContext, PrincipalType
 from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_write
 from .assistant_context import model_context
+from .assistant_pages import Viewers, resolve
 from .assistant_tools import execute_tool, review_call, tool_definitions, validate_call
 from .secrets import redact_secrets
 
@@ -25,6 +27,30 @@ SYSTEM_PROMPT = build_system_prompt()
 MAX_ROUNDS = 40
 MAX_RUNS = 16
 MAX_WORKSPACE_RUNS = 4
+MAX_STEERS = 10
+#: A run touches its conversation this often; one that stopped doing so died with its process.
+HEARTBEAT = 15
+STALE_AFTER = datetime.timedelta(seconds=60)
+#: How long a stopped run gets to clean up before it is cut off.
+STOP_GRACE = 10
+#: A turn the user no longer wants to confirm, in a history models accept.
+SUPERSEDED = 'The user sent a new message instead of confirming; nothing was executed.'
+
+
+def _now():
+    return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+
+
+def _operation(name, arguments) -> dict:
+    """What a Workspace operation is called, for people."""
+    doc = (
+        get_operation_doc(arguments['operation_id']) if name == 'workspace_call' and _operation_id(arguments) else None
+    )
+    return {'label': doc.label} if doc and doc.label else {}
+
+
+def _operation_id(arguments):
+    return isinstance(arguments, dict) and isinstance(arguments.get('operation_id'), str) and arguments['operation_id']
 
 
 class AssistantError(Exception):
@@ -40,6 +66,7 @@ class AssistantService:
         # ponytail: per-process admission; shared quotas if multiple workers need a global ceiling.
         self._slots = asyncio.Semaphore(MAX_RUNS)
         self._runs = {}
+        self._viewers = Viewers()
 
     async def list_conversations(self, context):
         self._scope(context, '')
@@ -55,7 +82,7 @@ class AssistantService:
         return [
             dict(
                 uuid=row['uuid'],
-                status=row['status'],
+                status='failed' if self._abandoned(row) else row['status'],
                 revision=row['revision'],
                 title=next(
                     (
@@ -69,11 +96,59 @@ class AssistantService:
             for row in result.mappings()
         ]
 
-    async def progress(self, context, conversation_id):
+    def _abandoned(self, conversation) -> bool:
+        """Whether a running conversation has nobody running it any more."""
+        return (
+            conversation['status'] == 'running'
+            and conversation['uuid'] not in self._runs
+            and conversation['updated_at'] < _now() - STALE_AFTER
+        )
+
+    async def _current(self, context, conversation_id):
+        """The conversation, after settling a run that died with its process."""
         conversation = await self.get(context, conversation_id)
+        if self._abandoned(conversation) and await self._settle(
+            context, conversation_id, conversation['revision'], 'interrupted'
+        ):
+            conversation = await self.get(context, conversation_id)
+        return conversation
+
+    async def _settle(self, context, conversation_id, revision, error, *, advance=False):
+        """End a run from outside: only if it is still that run, and without touching its messages."""
+        result = await self.ap.persistence_mgr.execute_async(
+            sa.update(Conversation)
+            .where(
+                *self._scope(context, conversation_id),
+                Conversation.revision == revision,
+                Conversation.status == 'running',
+            )
+            # Advancing the revision locks out whatever the run still tries to save.
+            .values(status='failed', error=error, revision=revision + advance, updated_at=_now())
+        )
+        return result.rowcount == 1
+
+    def _tenant_scope(self, context):
+        # Scopes belong to a task, so every task opens its own.
+        tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
+        return tenant_scope(context.workspace_uuid) if callable(tenant_scope) else contextlib.nullcontext()
+
+    async def _in_own_scope(self, context, operation):
+        async with self._tenant_scope(context):
+            return await operation()
+
+    def _view(self, conversation):
+        run = self._runs.get(conversation['uuid'])
+        return {**self.public_view(conversation), 'queued': [item['text'] for item in run['steer']] if run else []}
+
+    async def progress(self, context, conversation_id):
+        conversation = await self._current(context, conversation_id)
         run = self._runs.get(conversation_id)
         if run:
-            return {**(run['snapshot'] or self.public_view(conversation)), 'progress': run['progress']}
+            return {
+                **(run['snapshot'] or self.public_view(conversation)),
+                'queued': [item['text'] for item in run['steer']],
+                'progress': run['progress'],
+            }
         return self.public_view(conversation)
 
     def start_run(self, context, conversation_id, body):
@@ -84,16 +159,6 @@ class AssistantService:
         if len(self._runs) >= MAX_RUNS or mine >= MAX_WORKSPACE_RUNS:
             raise AssistantError('busy', 429)
         queue = asyncio.Queue(maxsize=32)
-        run = {
-            'queue': queue,
-            'workspace': context.workspace_uuid,
-            'snapshot': None,
-            'progress': {},
-            'stopping': False,
-            'revision': body.revision + 1,
-            'started': asyncio.Event(),
-        }
-        self._runs[conversation_id] = run
 
         async def emit(frame):
             if frame['kind'] == 'snapshot':
@@ -107,12 +172,44 @@ class AssistantService:
                 queue.get_nowait()
             queue.put_nowait(frame)
 
+        run = {
+            'queue': queue,
+            'emit': emit,
+            'workspace': context.workspace_uuid,
+            'snapshot': None,
+            'progress': {},
+            'stopping': False,
+            'revision': body.revision + 1,
+            'started': asyncio.Event(),
+            # Messages sent while the run works; it reads them before its next step.
+            'steer': [],
+            'closed': False,
+            'viewer': getattr(body, 'viewer', None),
+        }
+        self._runs[conversation_id] = run
+
+        async def beat():
+            async with self._tenant_scope(context):
+                while True:
+                    await asyncio.sleep(HEARTBEAT)
+                    try:
+                        await self.ap.persistence_mgr.execute_async(
+                            sa.update(Conversation)
+                            .where(
+                                *self._scope(context, conversation_id),
+                                Conversation.revision == run['revision'],
+                                Conversation.status == 'running',
+                            )
+                            .values(updated_at=_now())
+                        )
+                    except Exception as exc:
+                        self.ap.logger.warning('Management assistant heartbeat failed (%s)', type(exc).__name__)
+
         async def execute():
             run['started'].set()
-            tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
-            scope = tenant_scope(context.workspace_uuid) if callable(tenant_scope) else contextlib.nullcontext()
+            heartbeat = asyncio.create_task(beat())
             try:
-                async with scope:
+                async with self._tenant_scope(context):
                     try:
                         conversation = await self.turn(
                             context,
@@ -126,11 +223,12 @@ class AssistantService:
                             continue_run=getattr(body, 'continue_run', None) is True,
                         )
                     except asyncio.CancelledError:
-                        conversation = await self.get(context, conversation_id)
+                        if not run['stopping']:
+                            raise
                         # Preserve interrupted tool outcomes; stopping cannot undo an external write.
-                        if run['stopping'] and (
-                            conversation['error'] == 'result_unknown'
-                            or (conversation['status'] == 'running' and conversation['revision'] == run['revision'])
+                        conversation = await self.get(context, conversation_id)
+                        if conversation['revision'] == run['revision'] and (
+                            conversation['status'] == 'running' or conversation['error'] == 'result_unknown'
                         ):
                             await self._save(context, conversation, 'failed', 'stopped')
                     await emit({'kind': 'completed', 'data': self.public_view(conversation)})
@@ -140,10 +238,94 @@ class AssistantService:
                 self.ap.logger.exception('Assistant background run failed')
                 await emit({'kind': 'error', 'code': 'turn_failed'})
             finally:
-                self._runs.pop(conversation_id, None)
+                heartbeat.cancel()
+                run['closed'] = True
+                if self._runs.get(conversation_id) is run:
+                    del self._runs[conversation_id]
+                try:
+                    # Whatever went wrong above, nobody is running this any more.
+                    async with self._tenant_scope(context):
+                        await self._settle(
+                            context, conversation_id, run['revision'], 'stopped' if run['stopping'] else 'turn_failed'
+                        )
+                except Exception:
+                    self.ap.logger.exception('Assistant run could not be settled')
 
         run['task'] = asyncio.create_task(execute())
         return queue
+
+    async def run_to_end(self, context, conversation_id, body):
+        """A run for callers that do not stream."""
+        queue = self.start_run(context, conversation_id, body)
+        while True:
+            frame = await queue.get()
+            if frame['kind'] == 'completed':
+                return frame['data']
+            if frame['kind'] == 'error':
+                raise AssistantError(frame['code'])
+
+    async def steer(self, context, conversation_id, text):
+        """Add a message to a run in progress; it is read before the run's next step."""
+        require_permission(context, Permission.RUNTIME_OPERATE)
+        conversation = await self.get(context, conversation_id)
+        run = self._runs.get(conversation_id)
+        if run is None or run['closed'] or run['stopping']:
+            raise AssistantError('stale_turn')
+        if len(run['steer']) >= MAX_STEERS:
+            raise AssistantError('busy', 429)
+        run['steer'].append({'text': text})
+        return {
+            **(run['snapshot'] or self.public_view(conversation)),
+            'queued': [item['text'] for item in run['steer']],
+            'progress': run['progress'],
+        }
+
+    def _take_steer(self, conversation):
+        run = self._runs.get(conversation['uuid'])
+        if not run or not run['steer']:
+            return False
+        waiting, run['steer'] = run['steer'], []
+        for item in waiting:
+            conversation['messages'].append(Message(role='user', content=item['text']).model_dump(mode='json'))
+        return True
+
+    def _steered(self, conversation_id):
+        return bool(self._runs.get(conversation_id, {}).get('steer'))
+
+    async def _finish(self, context, conversation, status, error=None):
+        """End the turn, unless the user said something meanwhile that is still to be read."""
+        run = self._runs.get(conversation['uuid'])
+        if run:
+            if run['steer']:
+                return False
+            # No await between this and the check: a message arrives before it or is refused.
+            run['closed'] = True
+        await self._save(context, conversation, status, error)
+        return True
+
+    async def view(self, context, conversation_id, viewer, *, active, focused, done):
+        """A browser tab reports whether it is showing this conversation."""
+        if active:
+            await self.get(context, conversation_id)
+        else:
+            self._scope(context, conversation_id)
+        return self._viewers.report(context, conversation_id, viewer, active=active, focused=focused, done=done)
+
+    async def _open_page(self, context, conversation, args, on_event):
+        run = self._runs.get(conversation['uuid'])
+        try:
+            target = await resolve(self.ap, context, args['page'], args.get('id'))
+        except (LookupError, ValueError) as exc:
+            return {'error': str(exc) or 'Not found'}
+
+        async def notify(viewer_id):
+            if on_event is not None:
+                await on_event({'kind': 'command', 'data': {'viewer': viewer_id}})
+
+        outcome = await self._viewers.open(
+            context, conversation['uuid'], target, preferred=run and run['viewer'], notify=notify
+        )
+        return {**outcome, 'url': target['path'], **({'name': target['name']} if target.get('name') else {})}
 
     async def stop(self, context, conversation_id, revision):
         require_permission(context, Permission.RUNTIME_OPERATE)
@@ -154,12 +336,20 @@ class AssistantService:
         if not run:
             if conversation['revision'] != revision:
                 raise AssistantError('stale_turn')
-            return self.public_view(conversation)
+            # Stopping was asked for and nobody here runs it: it must not stay running.
+            await self._settle(context, conversation_id, revision, 'stopped', advance=True)
+            return self.public_view(await self.get(context, conversation_id))
         await run['started'].wait()
         if not run['stopping']:
             run['stopping'] = True
             run['task'].cancel()
-        await asyncio.shield(run['task'])
+        await asyncio.wait({run['task']}, timeout=STOP_GRACE)
+        if not run['task'].done() and await self._settle(context, conversation_id, revision, 'stopped', advance=True):
+            # Something in the run ignores cancellation; it can finish, but no longer save.
+            if self._runs.get(conversation_id) is run:
+                del self._runs[conversation_id]
+            run['closed'] = True
+            await run['emit']({'kind': 'completed', 'data': self.public_view(await self.get(context, conversation_id))})
         return self.public_view(await self.get(context, conversation_id))
 
     async def recommended_model(self, context):
@@ -223,7 +413,7 @@ class AssistantService:
 
     async def _snapshot(self, conversation, on_event):
         if on_event is not None:
-            await on_event({'kind': 'snapshot', 'data': self.public_view(conversation)})
+            await on_event({'kind': 'snapshot', 'data': self._view(conversation)})
 
     @staticmethod
     def _scope(context, conversation_id):
@@ -247,6 +437,7 @@ class AssistantService:
                 revision=0,
                 status='ready',
                 messages=[],
+                updated_at=_now(),
             )
         )
         return await self.get(context, conversation_id)
@@ -288,6 +479,8 @@ class AssistantService:
                         'name': function.get('name', ''),
                         'arguments': arguments,
                         'result': json.loads(content),
+                        'write': is_write(function.get('name', ''), arguments),
+                        **_operation(function.get('name', ''), arguments),
                     }
                 messages.append(visible)
         pending = []
@@ -343,7 +536,7 @@ class AssistantService:
                 error=error,
                 model_name=conversation['model_name'],
                 model_uuid=conversation['model_uuid'],
-                updated_at=sa.func.now(),
+                updated_at=_now(),
             )
         )
         if result.rowcount != 1:
@@ -363,12 +556,10 @@ class AssistantService:
         continue_run=False,
     ):
         require_permission(context, Permission.RUNTIME_OPERATE)
-        if model_uuid is not None and text is None and not continue_run:
-            raise AssistantError('invalid_input', 400)
         if self._slots.locked():
             raise AssistantError('busy', 429)
         async with self._slots:
-            conversation = await self.get(context, conversation_id)
+            conversation = await self._current(context, conversation_id)
             investigation_paused = conversation['error'] in {'round_limit', 'no_progress', 'time_budget'}
             model_error = conversation['error'] in {
                 'model_quota_exceeded',
@@ -386,7 +577,8 @@ class AssistantService:
             if continue_run:
                 expected_status = conversation['status'] if resumable else None
             if text is not None:
-                expected_status = conversation['status'] if conversation['status'] == 'choice' or resumable else 'ready'
+                # A new message always moves the conversation on, whatever it was waiting for.
+                expected_status = conversation['status'] if conversation['status'] != 'running' else 'ready'
             if conversation['status'] != expected_status or conversation['revision'] != revision:
                 raise AssistantError('stale_turn')
             if expected_status == 'choice' and choices is not None:
@@ -413,7 +605,7 @@ class AssistantService:
                     Conversation.revision == revision,
                     Conversation.status == expected_status,
                 )
-                .values(status='running', revision=revision + 1, error=None, updated_at=sa.func.now())
+                .values(status='running', revision=revision + 1, error=None, updated_at=_now())
             )
             if result.rowcount != 1:
                 raise AssistantError('stale_turn')
@@ -437,7 +629,11 @@ class AssistantService:
                             call,
                             {'selected': choices} if choices is not None else {'status': 'revised'},
                         )
+                    elif expected_status == 'approval' and text is not None:
+                        self._decline(conversation)
                     if text is not None:
+                        # Answer what an earlier run left open before saying anything new.
+                        self._close_calls(conversation)
                         conversation['messages'].append(Message(role='user', content=text).model_dump(mode='json'))
                     await self._save(context, conversation, 'running')
                     try:
@@ -467,9 +663,15 @@ class AssistantService:
                     repeated_call = None
                     repeated_count = 0
                     while True:
+                        if self._take_steer(conversation):
+                            # The user is here and gave a direction: limits on working alone start over.
+                            round_index = repeated_count = 0
+                            repeated_call = None
+                            await self._save(context, conversation, 'running')
                         if round_index >= MAX_ROUNDS:
-                            await self._save(context, conversation, 'paused', 'round_limit')
-                            return conversation
+                            if await self._finish(context, conversation, 'paused', 'round_limit'):
+                                return conversation
+                            continue
                         round_index += 1
                         await self._snapshot(conversation, on_event)
                         if on_event is not None:
@@ -506,8 +708,9 @@ class AssistantService:
                         await self._snapshot(conversation, on_event)
                         calls = self._calls(message)
                         if not calls:
-                            await self._save(context, conversation, 'ready')
-                            return conversation
+                            if await self._finish(context, conversation, 'ready'):
+                                return conversation
+                            continue
                         fingerprint = json.dumps(
                             [(call['function']['name'], call['function']['arguments']) for call in calls],
                             ensure_ascii=False,
@@ -549,15 +752,11 @@ class AssistantService:
                         if invalid_calls and not valid_calls:
                             for call in calls:
                                 self._append_result(conversation, call, invalid_calls[call['id']])
-                            stalled = repeated_count >= 3
-                            await self._save(
-                                context,
-                                conversation,
-                                'paused' if stalled else 'running',
-                                'no_progress' if stalled else None,
-                            )
-                            if stalled:
+                            if repeated_count >= 3 and await self._finish(
+                                context, conversation, 'paused', 'no_progress'
+                            ):
                                 return conversation
+                            await self._save(context, conversation, 'running')
                             continue
                         if invalid_calls:
                             for call in calls:
@@ -565,21 +764,19 @@ class AssistantService:
                                     self._append_result(conversation, call, invalid_calls[call['id']])
                         if any(call['function']['name'] == 'present_setup_plan' for call in valid_calls):
                             if len(calls) == 1:
-                                await self._save(context, conversation, 'choice')
-                                return conversation
+                                if await self._finish(context, conversation, 'choice'):
+                                    return conversation
+                                self._append_result(conversation, calls[0], {'status': 'revised'})
+                                continue
                             for call in valid_calls:
                                 self._append_result(
                                     conversation, call, {'error': 'Present the setup plan in a separate tool call.'}
                                 )
-                            stalled = repeated_count >= 3
-                            await self._save(
-                                context,
-                                conversation,
-                                'paused' if stalled else 'running',
-                                'no_progress' if stalled else None,
-                            )
-                            if stalled:
+                            if repeated_count >= 3 and await self._finish(
+                                context, conversation, 'paused', 'no_progress'
+                            ):
                                 return conversation
+                            await self._save(context, conversation, 'running')
                             continue
                         if any(
                             is_write(
@@ -588,17 +785,25 @@ class AssistantService:
                             )
                             for call in valid_calls
                         ):
-                            await self._save(context, conversation, 'approval')
-                            return conversation
+                            if await self._finish(context, conversation, 'approval'):
+                                return conversation
+                            self._decline(conversation)
+                            continue
                         await self._execute(context, conversation, valid_calls, True, on_event)
-                        if repeated_count >= 3:
-                            await self._save(context, conversation, 'paused', 'no_progress')
+                        if repeated_count >= 3 and await self._finish(context, conversation, 'paused', 'no_progress'):
                             return conversation
             except asyncio.CancelledError:
                 partial = self._runs.get(conversation_id, {}).get('progress', {}).get('text')
                 if partial:
                     conversation['messages'].append(Message(role='assistant', content=partial).model_dump(mode='json'))
-                await asyncio.shield(self._save(context, conversation, 'failed', 'result_unknown'))
+                self._take_steer(conversation)
+                await asyncio.shield(
+                    asyncio.create_task(
+                        self._in_own_scope(
+                            context, lambda: self._save(context, conversation, 'failed', 'result_unknown')
+                        )
+                    )
+                )
                 raise
             except TimeoutError:
                 if uncertain_write:
@@ -645,7 +850,24 @@ class AssistantService:
                     exc_info=True,
                 )
                 await self._save(context, conversation, 'failed', 'turn_failed')
+            if conversation_id in self._runs:
+                self._runs[conversation_id]['closed'] = True
+            if self._take_steer(conversation):
+                # The turn failed first; what was said is kept for the next one.
+                await self._save(context, conversation, conversation['status'], conversation['error'])
             return conversation
+
+    @classmethod
+    def _decline(cls, conversation):
+        """The user went on without confirming what was proposed."""
+        messages = conversation['messages']
+        start = len(messages) - 1
+        while start > 0 and messages[start].get('role') == 'tool':
+            start -= 1
+        done = {item.get('tool_call_id') for item in messages[start + 1 :]}
+        for call in messages[start].get('tool_calls') or []:
+            if call['id'] not in done:
+                cls._append_result(conversation, call, {'status': 'denied', 'message': SUPERSEDED})
 
     @classmethod
     def _close_calls(cls, conversation):
@@ -701,20 +923,17 @@ class AssistantService:
                 # Persist before effects. A crash leaves a running/unknown operation, never a replayable approval.
                 await self._save(context, conversation, 'running')
                 if on_event is not None:
-                    await on_event(
-                        {
-                            'kind': 'phase',
-                            'data': {
-                                'phase': 'tool',
-                                'tool': {
-                                    'name': func['name'],
-                                    'arguments': redact_secrets(json.loads(func['arguments'] or '{}')),
-                                },
-                            },
-                        }
-                    )
+                    shown = json.loads(func['arguments'] or '{}')
+                    tool = {'name': func['name'], 'arguments': redact_secrets(shown), **_operation(func['name'], shown)}
+                    await on_event({'kind': 'phase', 'data': {'phase': 'tool', 'tool': tool}})
                 try:
-                    result = await execute_tool(self.ap, context, func['name'], json.loads(func['arguments'] or '{}'))
+                    arguments = json.loads(func['arguments'] or '{}')
+                    if func['name'] == 'open_page':
+                        result = await self._open_page(
+                            context, conversation, validate_call(context, 'open_page', arguments).model_dump(), on_event
+                        )
+                    else:
+                        result = await execute_tool(self.ap, context, func['name'], arguments)
                 except Exception as exc:
                     self.ap.logger.warning('Management assistant tool %s failed (%s)', func['name'], type(exc).__name__)
                     if read_only_batch:

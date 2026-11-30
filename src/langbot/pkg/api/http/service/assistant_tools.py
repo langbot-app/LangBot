@@ -23,6 +23,7 @@ from .assistant_disclosure import (
     workspace_describe,
     workspace_search,
 )
+from .assistant_pages import OpenPage
 from .secrets import redact_secrets
 from .tenant import require_workspace_uuid
 
@@ -255,6 +256,13 @@ TOOLS = {
         'Pause an IM assistant setup for a compact choice panel. Use only after resource discovery. '
         'Include only decisions that materially change the setup; each field needs real, viable options '
         'and a recommended default. This tool does not create or modify resources.',
+        False,
+        None,
+    ),
+    'open_page': (
+        OpenPage,
+        'Open a page in the browser tab where the user is reading this conversation. Changes nothing. The result says '
+        'whether it opened; when it did not, the user gets a button.',
         False,
         None,
     ),

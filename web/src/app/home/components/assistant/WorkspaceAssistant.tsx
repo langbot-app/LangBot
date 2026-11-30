@@ -1,18 +1,16 @@
-import { useEffect, useRef, useState, useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ChevronDown,
+  CircleAlert,
+  LoaderCircle,
   Plus,
   Send,
-  ChevronDown,
-  LoaderCircle,
   Square,
-  CircleAlert,
-  QrCode,
-  Check,
 } from 'lucide-react';
 import QrCodeLoginDialog, {
   QrLoginPlatform,
-} from './qrcode-login/QrCodeLoginDialog';
+} from '../qrcode-login/QrCodeLoginDialog';
 import {
   RiSparkling2Line,
   RiArrowUpSLine,
@@ -22,9 +20,6 @@ import {
 } from '@remixicon/react';
 import styles from './workspace-assistant.module.css';
 import { useTranslation } from 'react-i18next';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
 import '@/styles/github-markdown.css';
 import {
   backendClient,
@@ -37,8 +32,19 @@ import { httpClient } from '@/app/infra/http/HttpClient';
 import { MODEL_CONFIGURATION_CHANGED } from '@/app/infra/http/modelConfigEvents';
 import SettingsDialog, {
   SettingsSection,
-} from './settings-dialog/SettingsDialog';
+} from '../settings-dialog/SettingsDialog';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Textarea } from '@/components/ui/textarea';
+import { useNavigate } from 'react-router-dom';
 import {
   Select,
   SelectContent,
@@ -46,9 +52,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import DynamicFormItemComponent from './dynamic-form/DynamicFormItemComponent';
+import DynamicFormItemComponent from '../dynamic-form/DynamicFormItemComponent';
 import { DynamicFormItemType } from '@/app/infra/entities/form/dynamic';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import type { I18nObject } from '@/app/infra/entities/common';
 import {
@@ -56,157 +61,16 @@ import {
   WorkflowPreview,
   type WorkflowPreviewData,
 } from './AssistantApproval';
-import { announceWorkflowSaved, onAskAssistant } from './assistant-bridge';
-import AssistantToolResult, { AssistantTool } from './AssistantToolResult';
-import { LANGBOT_MODELS_PROVIDER_REQUESTER } from './models-dialog/types';
+import AssistantPlan from './AssistantPlan';
+import { type AssistantTool, useToolLabel } from './AssistantToolResult';
+import AssistantTurn from './AssistantTurn';
+import { onAskAssistant } from './assistant-bridge';
+import type { Conversation } from './types';
+import { useAssistantChanges } from './useAssistantChanges';
+import { VIEWER_ID, useAssistantView } from './useAssistantView';
+import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '../models-dialog/types';
 
-type PendingCall = {
-  name: string;
-  arguments: Record<string, unknown>;
-  operation?: {
-    id: string;
-    label?: Record<string, string>;
-    risk?: 'read' | 'write' | 'dangerous';
-    summary?: string;
-  };
-};
-
-type SetupPlan = {
-  summary: string;
-  fields: {
-    key: string;
-    label: string;
-    control: 'radio' | 'select';
-    selected: string;
-    options: { id: string; label: string; description: string }[];
-  }[];
-};
-
-type Conversation = {
-  uuid: string;
-  revision: number;
-  status: 'ready' | 'running' | 'approval' | 'choice' | 'paused' | 'failed';
-  messages: { role: string; content: string; tool?: AssistantTool }[];
-  pending: PendingCall[];
-  choice_plan: SetupPlan | null;
-  error: string | null;
-  model_name: string | null;
-  model_uuid: string | null;
-  progress?: {
-    text?: string;
-    phase?: 'thinking' | 'tool';
-    round?: number;
-    tool?: Omit<AssistantTool, 'result'>;
-  };
-};
-
-function SetupPlanPanel({
-  plan,
-  busy,
-  onContinue,
-  onRevise,
-}: {
-  plan: SetupPlan;
-  busy: boolean;
-  onContinue: (choices: Record<string, string>) => void;
-  onRevise: () => void;
-}) {
-  const { t } = useTranslation();
-  const [selected, setSelected] = useState<Record<string, string>>(() =>
-    Object.fromEntries(plan.fields.map((field) => [field.key, field.selected])),
-  );
-
-  return (
-    <div className="space-y-3 rounded-lg border bg-background p-3 text-sm">
-      <div>
-        <p className="font-medium">{t('assistant.planTitle')}</p>
-        <p className="mt-1 break-words text-muted-foreground">{plan.summary}</p>
-      </div>
-      {plan.fields.map((field) => (
-        <div key={field.key} className="space-y-1.5 border-t pt-3">
-          <p className="font-medium">{field.label}</p>
-          {field.control === 'select' ? (
-            <Select
-              value={selected[field.key]}
-              onValueChange={(value) =>
-                setSelected((current) => ({ ...current, [field.key]: value }))
-              }
-              disabled={busy}
-            >
-              <SelectTrigger className="w-full min-w-0">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {field.options.map((option) => (
-                  <SelectItem key={option.id} value={option.id}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              aria-label={field.label}
-              value={selected[field.key]}
-              disabled={busy}
-              onValueChange={(value) =>
-                value &&
-                setSelected((current) => ({ ...current, [field.key]: value }))
-              }
-              className="w-full flex-col gap-1.5 shadow-none"
-            >
-              {field.options.map((option) => (
-                <ToggleGroupItem
-                  key={option.id}
-                  value={option.id}
-                  aria-label={option.label}
-                  className="h-auto w-full flex-none justify-start gap-2 rounded-md border px-3 py-2 text-left whitespace-normal first:rounded-md last:rounded-md data-[state=on]:border-primary data-[variant=outline]:border-l"
-                >
-                  <Check
-                    className={
-                      selected[field.key] === option.id
-                        ? 'size-4 shrink-0 text-primary'
-                        : 'size-4 shrink-0 opacity-0'
-                    }
-                  />
-                  <span className="min-w-0 break-words">
-                    <span className="block font-medium">{option.label}</span>
-                    {option.description && (
-                      <span className="block text-xs text-muted-foreground">
-                        {option.description}
-                      </span>
-                    )}
-                  </span>
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          )}
-          {field.control === 'select' &&
-            field.options.find((option) => option.id === selected[field.key])
-              ?.description && (
-              <p className="text-xs text-muted-foreground">
-                {
-                  field.options.find(
-                    (option) => option.id === selected[field.key],
-                  )?.description
-                }
-              </p>
-            )}
-        </div>
-      ))}
-      <div className="flex flex-wrap gap-2 border-t pt-3">
-        <Button size="sm" disabled={busy} onClick={() => onContinue(selected)}>
-          {t('assistant.continuePlan')}
-        </Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={onRevise}>
-          {t('assistant.revisePlan')}
-        </Button>
-      </div>
-    </div>
-  );
-}
+type ModelRef = { uuid: string; name?: string };
 
 export default function WorkspaceAssistant() {
   const workspace = useCurrentWorkspace();
@@ -227,9 +91,8 @@ export default function WorkspaceAssistant() {
 function AssistantEntry({ storageKey }: { storageKey: string }) {
   const { t } = useTranslation();
   const [available, setAvailable] = useState<boolean | null>(null);
-  const [localModel, setLocalModel] = useState<
-    { uuid: string; name: string } | undefined
-  >();
+  const [models, setModels] = useState<ModelRef[]>([]);
+  const [localModel, setLocalModel] = useState<ModelRef | undefined>();
   const [failed, setFailed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [section, setSection] = useState<SettingsSection>('models');
@@ -254,6 +117,7 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
                   !systemInfo.disable_models_service)),
           );
           setAvailable(usableModels.length > 0);
+          setModels(usableModels.map(({ uuid, name }) => ({ uuid, name })));
           const firstLocalModel =
             userInfo?.account_type !== 'space' ? usableModels[0] : undefined;
           setLocalModel(
@@ -295,6 +159,7 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
       <AssistantSessions
         storageKey={storageKey}
         canUseModels={available === true && !failed}
+        models={models}
         initialModel={localModel}
         setup={
           <div className="mx-3 mb-[max(0.75rem,env(safe-area-inset-bottom))] shrink-0 border-t pt-3">
@@ -357,7 +222,8 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
 type AssistantPanelProps = {
   storageKey: string;
   canUseModels: boolean;
-  initialModel?: { uuid: string; name: string };
+  models: ModelRef[];
+  initialModel?: ModelRef;
   setup: ReactNode;
 };
 
@@ -370,6 +236,22 @@ function AssistantSessions(props: AssistantPanelProps) {
     setVersion((value) => value + 1);
   }
   return <AssistantPanel key={version} {...props} onSelect={select} />;
+}
+
+function readStorage(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // The choice then lasts as long as the page.
+  }
 }
 
 const ASSISTANT_HEIGHT_STORAGE_KEY = 'langbot-assistant-panel-height';
@@ -401,6 +283,7 @@ async function qrPlatformOf(
 function AssistantPanel({
   storageKey,
   canUseModels,
+  models,
   initialModel,
   setup,
   onSelect,
@@ -408,8 +291,10 @@ function AssistantPanel({
   onSelect: (id: string | null) => void;
 }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const toolLabel = useToolLabel();
   const initialModelUuid = initialModel?.uuid;
-  const initialModelName = initialModel?.name;
+  const modelStorageKey = `${storageKey}:model`;
   const [open, setOpen] = useState(() => {
     try {
       return localStorage.getItem(ASSISTANT_OPEN_STORAGE_KEY) !== 'false';
@@ -444,10 +329,10 @@ function AssistantPanel({
         setQrDialogOpen(true);
       } else {
         toast.info(t('assistant.openBotConfig'));
-        window.open(`/home/bots?id=${botId}`, '_blank');
+        navigate(`/home/bots?id=${botId}`);
       }
     } catch {
-      window.open(`/home/bots?id=${botId}`, '_blank');
+      navigate(`/home/bots?id=${botId}`);
     } finally {
       setQrLoadingBotId(null);
     }
@@ -529,7 +414,8 @@ function AssistantPanel({
   const [text, setText] = useState('');
   const [sending, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
-  const busy = sending || loading || conversation?.status === 'running';
+  const working = sending || conversation?.status === 'running';
+  const busy = working || loading;
   const resumable =
     (conversation?.error === 'round_limit' ||
       conversation?.error === 'no_progress' ||
@@ -547,14 +433,28 @@ function AssistantPanel({
     { uuid: string; title: string; status: Conversation['status'] }[]
   >([]);
   const [error, setError] = useState(false);
-  const [modelUuid, setModelUuid] = useState('');
-  const [modelName, setModelName] = useState<string | undefined>();
-  const manualModel = useRef(false);
+  // What was picked once is used from then on, for as long as it exists.
+  const [chosenModel, setChosenModel] = useState(() =>
+    readStorage(modelStorageKey),
+  );
+  const [recommended, setRecommended] = useState<ModelRef | undefined>();
+  const exists = (uuid?: string | null): uuid is string =>
+    !!uuid && models.some((model) => model.uuid === uuid);
+  const modelUuid = exists(chosenModel)
+    ? chosenModel
+    : exists(conversation?.model_uuid)
+      ? conversation.model_uuid
+      : (initialModelUuid ?? recommended?.uuid ?? '');
+  const modelName =
+    models.find((model) => model.uuid === modelUuid)?.name ??
+    (recommended?.uuid === modelUuid ? recommended.name : undefined);
   const [modelError, setModelError] = useState(false);
   const [liveText, setLiveText] = useState('');
   const [liveTool, setLiveTool] = useState<AssistantTool | null>(null);
   const [phase, setPhase] = useState<'thinking' | 'tool' | null>(null);
   const [pendingText, setPendingText] = useState<string | null>(null);
+  // Sent while a run was ending: it goes out as the next message.
+  const [deferredText, setDeferredText] = useState<string | null>(null);
   const controller = useRef(new AbortController());
   const messageList = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
@@ -605,21 +505,10 @@ function AssistantPanel({
     [],
   );
 
-  // Editors showing a workflow the assistant just saved load it again.
-  const announced = useRef<{ uuid?: string; count: number }>({ count: 0 });
-  useEffect(() => {
-    if (!conversation) return;
-    const saved = conversation.messages.filter(
-      (message) =>
-        message.tool?.name === 'save_workflow' &&
-        typeof (message.tool.result as { uuid?: unknown })?.uuid === 'string',
-    );
-    const seen = announced.current;
-    if (seen.uuid === conversation.uuid)
-      for (const message of saved.slice(seen.count))
-        announceWorkflowSaved((message.tool!.result as { uuid: string }).uuid);
-    announced.current = { uuid: conversation.uuid, count: saved.length };
-  }, [conversation]);
+  useAssistantChanges(conversation);
+  const nudge = useAssistantView(
+    open && !closing ? (conversation?.uuid ?? null) : null,
+  );
 
   useEffect(() => {
     const abort = new AbortController();
@@ -628,9 +517,8 @@ function AssistantPanel({
     async function initialize() {
       try {
         const id = localStorage.getItem(storageKey);
-        let saved: Conversation | null = null;
         if (id) {
-          saved = await backendClient.request<Conversation>({
+          const saved = await backendClient.request<Conversation>({
             method: 'GET',
             url: `/api/v1/assistant/conversations/${encodeURIComponent(id)}`,
             signal: abort.signal,
@@ -638,20 +526,13 @@ function AssistantPanel({
           if (abort.signal.aborted) return;
           setConversation(saved);
         }
-        if (!canUseModels) return;
-        const model = saved?.model_uuid
-          ? { uuid: saved.model_uuid, name: saved.model_name ?? undefined }
-          : initialModelUuid
-            ? { uuid: initialModelUuid, name: initialModelName }
-            : await backendClient.request<{ uuid: string; name: string }>({
-                method: 'GET',
-                url: '/api/v1/assistant/recommended-model',
-                signal: abort.signal,
-              });
-        if (!abort.signal.aborted && !manualModel.current) {
-          setModelUuid(model.uuid);
-          setModelName(model.name);
-        }
+        if (!canUseModels || initialModelUuid) return;
+        const model = await backendClient.request<ModelRef>({
+          method: 'GET',
+          url: '/api/v1/assistant/recommended-model',
+          signal: abort.signal,
+        });
+        if (!abort.signal.aborted) setRecommended(model);
       } catch {
         if (!abort.signal.aborted) setModelError(true);
       } finally {
@@ -660,7 +541,7 @@ function AssistantPanel({
     }
     void initialize();
     return () => abort.abort();
-  }, [storageKey, canUseModels, initialModelUuid, initialModelName]);
+  }, [storageKey, canUseModels, initialModelUuid]);
 
   useEffect(() => {
     let active = true;
@@ -707,24 +588,80 @@ function AssistantPanel({
 
   async function stop() {
     if (!conversation || stopping) return;
+    const url = `/api/v1/assistant/conversations/${conversation.uuid}`;
+    const { signal } = controller.current;
     setStopping(true);
+    setDeferredText(null);
     try {
-      const latest = await backendClient.request<Conversation>({
-        method: 'POST',
-        url: `/api/v1/assistant/conversations/${conversation.uuid}/stop`,
-        data: { revision: conversation.revision },
-        signal: controller.current.signal,
-      });
-      setConversation(latest);
+      let { revision } = conversation;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const latest = await backendClient.request<Conversation>({
+            method: 'POST',
+            url: `${url}/stop`,
+            data: { revision },
+            signal,
+          });
+          setConversation(latest);
+          break;
+        } catch (failure) {
+          if (signal.aborted) return;
+          // The run may have started or ended since this was shown.
+          const latest = await backendClient.request<Conversation>({
+            method: 'GET',
+            url,
+            signal,
+          });
+          setConversation(latest);
+          if (latest.status !== 'running') break;
+          if (attempt >= 1 || latest.revision === revision) throw failure;
+          revision = latest.revision;
+        }
+      }
+      setError(false);
       setLiveText('');
       setLiveTool(null);
       setPhase(null);
     } catch {
-      setError(true);
+      if (!signal.aborted) setError(true);
     } finally {
       setStopping(false);
     }
   }
+
+  /** Tell a run in progress something; it reads it before its next step. */
+  async function steer(message: string) {
+    if (!conversation) return;
+    const { signal } = controller.current;
+    setText('');
+    setError(false);
+    followLatest.current = true;
+    try {
+      const latest = await backendClient.request<Conversation>({
+        method: 'POST',
+        url: `/api/v1/assistant/conversations/${conversation.uuid}/steer`,
+        data: { text: message },
+        signal,
+      });
+      setConversation(latest);
+    } catch (failure) {
+      if (signal.aborted) return;
+      if ((failure as { code?: unknown }).code === 'stale_turn') {
+        setDeferredText(message);
+        return;
+      }
+      setText((current) => current || message);
+      toast.error(t('assistant.sendFailed'));
+    }
+  }
+
+  useEffect(() => {
+    if (deferredText === null || busy) return;
+    setDeferredText(null);
+    void submit(undefined, undefined, false, deferredText);
+    // Runs once, when the previous run has ended.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deferredText, busy]);
 
   // Restore the reading position when reopening; new conversations start at the bottom.
   useEffect(() => {
@@ -749,26 +686,27 @@ function AssistantPanel({
     approved?: boolean,
     choices?: Record<string, string>,
     continueRun = false,
+    message = text,
   ) {
     const sendingText =
       approved === undefined && choices === undefined && !continueRun;
     if (
       !canUseModels ||
-      busy ||
+      loading ||
       (continueRun && !resumable) ||
-      (sendingText &&
-        (!text.trim() ||
-          !modelUuid ||
-          (conversation &&
-            !['ready', 'choice'].includes(conversation.status) &&
-            !resumable)))
+      (sendingText && (!message.trim() || !modelUuid))
     )
       return;
-    const sentText = sendingText ? text.trim() : null;
+    if (working) {
+      if (sendingText && conversation) await steer(message.trim());
+      return;
+    }
+    const sentText = sendingText ? message.trim() : null;
     const sentRevision = conversation?.revision ?? 0;
     if (sentText) {
       setPendingText(sentText);
-      setText('');
+      if (message === text) setText('');
+      followLatest.current = true;
     }
     setBusy(true);
     setError(false);
@@ -788,30 +726,26 @@ function AssistantPanel({
         current.uuid,
         {
           revision: current.revision,
+          viewer: VIEWER_ID,
           ...(sendingText
-            ? { text: sentText!, model_uuid: modelUuid }
+            ? { text: sentText! }
             : continueRun
-              ? {
-                  continue_run: true,
-                  ...(modelUuid && modelUuid !== conversation?.model_uuid
-                    ? { model_uuid: modelUuid }
-                    : {}),
-                }
+              ? { continue_run: true }
               : choices !== undefined
                 ? { choices }
                 : { approved }),
+          ...(modelUuid && (sendingText || modelUuid !== current.model_uuid)
+            ? { model_uuid: modelUuid }
+            : {}),
         },
         (event) => {
           if (event.kind === 'snapshot') {
-            const snapshot = event.data as Conversation;
-            setConversation(snapshot);
+            setConversation(event.data as Conversation);
             setPendingText(null);
             setLiveText('');
             setLiveTool(null);
-            if (snapshot.model_uuid) {
-              setModelUuid(snapshot.model_uuid);
-              setModelName(snapshot.model_name ?? undefined);
-            }
+          } else if (event.kind === 'command') {
+            nudge((event.data as { viewer: string }).viewer);
           } else if (event.kind === 'text') {
             setLiveText((event.data as { text: string }).text);
           } else if (event.kind === 'phase') {
@@ -880,8 +814,6 @@ function AssistantPanel({
     ...(conversation?.messages ?? []),
   ];
   if (liveText) visibleMessages.push({ role: 'assistant', content: liveText });
-  if (liveTool)
-    visibleMessages.push({ role: 'tool', content: '', tool: liveTool });
   for (const [index, message] of visibleMessages.entries()) {
     const role = message.role === 'user' ? 'user' : 'assistant';
     const previous = messageGroups.at(-1);
@@ -1217,34 +1149,36 @@ function AssistantPanel({
                   <div className="flex flex-wrap gap-2 pt-2">
                     {(['discover', 'build', 'buildWorkflow'] as const).map(
                       (key) => (
-                        <button
+                        <Button
                           key={key}
                           type="button"
+                          variant="secondary"
                           disabled={busy || !canUseModels}
-                          className={styles.prompt}
+                          className="h-auto justify-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-normal whitespace-normal"
                           onClick={() => {
                             setText(t(`assistant.${key}`));
                             input.current?.focus();
                           }}
                         >
-                          <span
-                            className={styles.promptIcon}
-                            aria-hidden="true"
-                          >
-                            {key === 'discover' ? (
-                              <RiCompass3Line className="size-4" />
-                            ) : (
-                              <RiMagicLine className="size-4" />
-                            )}
-                          </span>
+                          {key === 'discover' ? (
+                            <RiCompass3Line
+                              aria-hidden="true"
+                              className="text-[#2288ee]"
+                            />
+                          ) : (
+                            <RiMagicLine
+                              aria-hidden="true"
+                              className="text-[#2288ee]"
+                            />
+                          )}
                           <span className="flex-1">
                             {t(`assistant.${key}`)}
                           </span>
                           <RiArrowRightUpLine
-                            className="size-4 shrink-0 opacity-60"
+                            className="opacity-60"
                             aria-hidden="true"
                           />
-                        </button>
+                        </Button>
                       ),
                     )}
                   </div>
@@ -1258,81 +1192,22 @@ function AssistantPanel({
                   <div
                     className={`min-w-0 max-w-[94%] space-y-2 rounded-2xl px-3 py-2 text-sm ${group.role === 'user' ? styles.userMessage : styles.assistantMessage}`}
                   >
-                    {group.messages.map((message, index) =>
-                      message.role === 'tool' ? (
-                        <AssistantToolResult
-                          key={index}
-                          tool={message.tool}
-                          content={message.content}
-                          defaultCollapsed
-                        />
-                      ) : message.role === 'user' ? (
+                    {group.role === 'user' ? (
+                      group.messages.map((message, index) => (
                         <p
                           key={index}
                           className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"
                         >
                           {message.content}
                         </p>
-                      ) : (
-                        <div
-                          key={index}
-                          className={`markdown-body ${styles.messageContent}`}
-                        >
-                          <ReactMarkdown
-                            remarkPlugins={[remarkGfm]}
-                            rehypePlugins={[rehypeHighlight]}
-                            components={{
-                              ul: ({ children }) => (
-                                <ul className="list-disc">{children}</ul>
-                              ),
-                              ol: ({ children }) => (
-                                <ol className="list-decimal">{children}</ol>
-                              ),
-                              img: () => null,
-                              a: ({ href, children }) => {
-                                const match = href?.match(
-                                  /\/home\/bots\?id=([a-f0-9-]+)/i,
-                                );
-                                const botId = match ? match[1] : null;
-                                return (
-                                  <span className="inline-flex items-center gap-1.5 flex-wrap my-0.5 align-middle">
-                                    <a
-                                      href={href}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                    >
-                                      {children}
-                                    </a>
-                                    {botId && (
-                                      <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        className="h-6 gap-1 px-2 text-xs font-normal"
-                                        disabled={qrLoadingBotId === botId}
-                                        onClick={(event) => {
-                                          event.preventDefault();
-                                          event.stopPropagation();
-                                          void handleStartQrLogin(botId);
-                                        }}
-                                      >
-                                        <QrCode className="size-3" />
-                                        {t(
-                                          qrLoadingBotId === botId
-                                            ? 'assistant.scanOpening'
-                                            : 'assistant.scanHere',
-                                        )}
-                                      </Button>
-                                    )}
-                                  </span>
-                                );
-                              },
-                            }}
-                          >
-                            {message.content}
-                          </ReactMarkdown>
-                        </div>
-                      ),
+                      ))
+                    ) : (
+                      <AssistantTurn
+                        messages={group.messages}
+                        onOpen={navigate}
+                        onScan={(botId) => void handleStartQrLogin(botId)}
+                        scanLoading={qrLoadingBotId}
+                      />
                     )}
                   </div>
                 </div>
@@ -1349,90 +1224,114 @@ function AssistantPanel({
                   )}
                 </div>
               )}
+              {[
+                ...(working ? (conversation?.queued ?? []) : []),
+                ...(deferredText ? [deferredText] : []),
+              ].map((message, index) => (
+                <div
+                  key={`queued-${index}`}
+                  className="flex flex-col items-end gap-1"
+                >
+                  <p
+                    className={`max-w-[94%] rounded-2xl px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words opacity-70 [overflow-wrap:anywhere] ${styles.userMessage}`}
+                  >
+                    {message}
+                  </p>
+                  <span className="text-xs text-muted-foreground">
+                    {t('assistant.queued')}
+                  </span>
+                </div>
+              ))}
               {conversation?.status === 'approval' && (
-                <div className="space-y-3 rounded-xl border border-primary/30 p-3">
-                  <p className="text-sm font-medium">{t('assistant.review')}</p>
-                  {conversation.pending.map((call, index) => {
-                    const isWorkspaceCall = call.name === 'workspace_call';
-                    const operation = call.operation;
-                    const opId = isWorkspaceCall
-                      ? operation?.id ||
-                        (call.arguments?.operation_id as string)
-                      : null;
-                    const opArgs = isWorkspaceCall
-                      ? (call.arguments?.arguments ?? call.arguments)
-                      : call.arguments;
-                    const opLabel = operation?.label
-                      ? extractI18nObject(
-                          operation.label as unknown as I18nObject,
-                        )
-                      : opId;
-                    const risk = operation?.risk;
-                    const isDangerous = risk === 'dangerous';
+                <Card className="gap-3 rounded-xl py-3 shadow-none">
+                  <CardHeader className="px-3">
+                    <CardTitle className="text-sm leading-snug">
+                      {t('assistant.review')}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3 px-3">
+                    {conversation.pending.map((call, index) => {
+                      const isWorkspaceCall = call.name === 'workspace_call';
+                      const operation = call.operation;
+                      const opId = isWorkspaceCall
+                        ? operation?.id ||
+                          (call.arguments?.operation_id as string)
+                        : null;
+                      const opArgs = isWorkspaceCall
+                        ? (call.arguments?.arguments ?? call.arguments)
+                        : call.arguments;
+                      const opLabel = operation?.label
+                        ? extractI18nObject(
+                            operation.label as unknown as I18nObject,
+                          )
+                        : opId;
+                      const risk = operation?.risk;
+                      const isDangerous = risk === 'dangerous';
 
-                    return (
-                      <div
-                        key={index}
-                        className={`space-y-2 rounded-lg border p-3 ${
-                          isDangerous
-                            ? 'border-destructive/40 bg-destructive/5'
-                            : 'bg-muted/30'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            {isWorkspaceCall && opLabel ? (
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-sm font-semibold">
-                                  {opLabel}
-                                </span>
-                                {opLabel === opId && (
-                                  <span className="text-xs text-muted-foreground font-mono">
-                                    ({opId})
+                      return (
+                        <div
+                          key={index}
+                          className={`space-y-2 rounded-lg border p-3 ${
+                            isDangerous
+                              ? 'border-destructive/40 bg-destructive/5'
+                              : 'bg-muted/30'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              {isWorkspaceCall && opLabel ? (
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-sm font-semibold">
+                                    {opLabel}
                                   </span>
-                                )}
-                              </div>
-                            ) : (
-                              <p className="text-sm font-medium">
-                                {t(`assistant.operations.${call.name}`, {
-                                  defaultValue: call.name,
-                                })}
-                              </p>
+                                  {opLabel === opId && (
+                                    <span className="text-xs text-muted-foreground font-mono">
+                                      ({opId})
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="text-sm font-medium">
+                                  {t(`assistant.operations.${call.name}`, {
+                                    defaultValue: call.name,
+                                  })}
+                                </p>
+                              )}
+                            </div>
+                            {risk && (
+                              <Badge
+                                variant={
+                                  isDangerous ? 'destructive' : 'outline'
+                                }
+                              >
+                                {t(`agents.apiToolRisk.${risk}`)}
+                              </Badge>
                             )}
                           </div>
-                          {risk && (
-                            <span
-                              className={`shrink-0 rounded px-1.5 py-0.5 text-xs font-medium ${
-                                isDangerous
-                                  ? 'bg-destructive/15 text-destructive font-bold ring-1 ring-destructive/30'
-                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
-                              }`}
-                            >
-                              {t(`agents.apiToolRisk.${risk}`)}
-                            </span>
+                          {isDangerous && (
+                            <Alert variant="destructive" className="px-3 py-2">
+                              <CircleAlert />
+                              <AlertDescription className="text-xs">
+                                {t('assistant.dangerousWarning')}
+                              </AlertDescription>
+                            </Alert>
+                          )}
+                          {call.name === 'save_workflow' &&
+                          call.arguments.preview ? (
+                            <WorkflowPreview
+                              data={
+                                call.arguments
+                                  .preview as unknown as WorkflowPreviewData
+                              }
+                            />
+                          ) : (
+                            <CallArguments args={opArgs} />
                           )}
                         </div>
-                        {isDangerous && (
-                          <div className="flex items-center gap-1.5 rounded bg-destructive/10 px-2 py-1.5 text-xs text-destructive font-medium border border-destructive/20">
-                            <CircleAlert className="size-4 shrink-0" />
-                            <span>{t('assistant.dangerousWarning')}</span>
-                          </div>
-                        )}
-                        {call.name === 'save_workflow' &&
-                        call.arguments.preview ? (
-                          <WorkflowPreview
-                            data={
-                              call.arguments
-                                .preview as unknown as WorkflowPreviewData
-                            }
-                          />
-                        ) : (
-                          <CallArguments args={opArgs} />
-                        )}
-                      </div>
-                    );
-                  })}
-                  <div className="flex gap-2">
+                      );
+                    })}
+                  </CardContent>
+                  <CardFooter className="gap-2 px-3">
                     <Button
                       size="sm"
                       disabled={busy}
@@ -1448,12 +1347,12 @@ function AssistantPanel({
                     >
                       {t('assistant.decline')}
                     </Button>
-                  </div>
-                </div>
+                  </CardFooter>
+                </Card>
               )}
               {conversation?.status === 'choice' &&
                 conversation.choice_plan && (
-                  <SetupPlanPanel
+                  <AssistantPlan
                     key={`${conversation.uuid}:${conversation.revision}`}
                     plan={conversation.choice_plan}
                     busy={busy}
@@ -1502,14 +1401,20 @@ function AssistantPanel({
               )}
               {busy && (
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <LoaderCircle className="size-4 animate-spin" />
-                  {loading
-                    ? t('assistant.preparing')
-                    : t(
-                        phase === 'tool'
-                          ? 'assistant.executing'
-                          : 'assistant.thinking',
-                      )}
+                  <LoaderCircle className="size-4 shrink-0 animate-spin" />
+                  <span className="min-w-0 truncate">
+                    {loading
+                      ? t('assistant.preparing')
+                      : stopping
+                        ? t('assistant.stopping')
+                        : liveTool
+                          ? toolLabel(liveTool)
+                          : t(
+                              phase === 'tool'
+                                ? 'assistant.executing'
+                                : 'assistant.thinking',
+                            )}
+                  </span>
                 </p>
               )}
               {canUseModels && modelError && !modelUuid && (
@@ -1518,25 +1423,31 @@ function AssistantPanel({
                 </p>
               )}
               {(error || (conversation?.status === 'failed' && !resumable)) && (
-                <p role="alert" className="text-sm text-destructive">
+                <p
+                  role="alert"
+                  className={
+                    ['stopped', 'interrupted'].includes(
+                      conversation?.error ?? '',
+                    )
+                      ? 'text-sm text-muted-foreground'
+                      : 'text-sm text-destructive'
+                  }
+                >
                   {conversation?.error === 'stopped'
                     ? t('assistant.stopped')
-                    : conversation?.error === 'model_quota_exceeded'
-                      ? t('assistant.modelQuotaExceeded')
-                      : conversation?.error === 'model_auth_failed'
-                        ? t('assistant.modelAuthFailed')
-                        : conversation?.error === 'model_permission_denied'
-                          ? t('assistant.modelPermissionDenied')
-                          : conversation?.error === 'model_request_failed'
-                            ? t('assistant.modelRequestFailed')
-                            : conversation?.error === 'model_unavailable'
-                              ? t('assistant.modelUnavailable')
-                              : t('assistant.error')}
-                </p>
-              )}
-              {!busy && conversation?.status === 'running' && (
-                <p className="text-sm text-muted-foreground">
-                  {t('assistant.running')}
+                    : conversation?.error === 'interrupted'
+                      ? t('assistant.interrupted')
+                      : conversation?.error === 'model_quota_exceeded'
+                        ? t('assistant.modelQuotaExceeded')
+                        : conversation?.error === 'model_auth_failed'
+                          ? t('assistant.modelAuthFailed')
+                          : conversation?.error === 'model_permission_denied'
+                            ? t('assistant.modelPermissionDenied')
+                            : conversation?.error === 'model_request_failed'
+                              ? t('assistant.modelRequestFailed')
+                              : conversation?.error === 'model_unavailable'
+                                ? t('assistant.modelUnavailable')
+                                : t('assistant.error')}
                 </p>
               )}
             </div>
@@ -1548,7 +1459,7 @@ function AssistantPanel({
                   void submit();
                 }}
               >
-                <textarea
+                <Textarea
                   ref={input}
                   value={text}
                   onChange={(event) => setText(event.target.value)}
@@ -1556,7 +1467,7 @@ function AssistantPanel({
                   rows={2}
                   aria-label={t('assistant.placeholder')}
                   placeholder={t(
-                    busy
+                    working
                       ? 'assistant.draftPlaceholder'
                       : 'assistant.placeholder',
                   )}
@@ -1570,12 +1481,12 @@ function AssistantPanel({
                       void submit();
                     }
                   }}
-                  className={`w-full min-w-0 resize-none rounded-lg bg-transparent px-2 py-1.5 text-sm outline-none focus-visible:outline-none ${styles.input}`}
+                  className="max-h-40 min-h-12 resize-none border-0 bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
                 />
                 <div className="flex w-full items-center justify-between gap-3">
                   {open && (
                     <div
-                      className="w-28 min-w-0 shrink-0"
+                      className="max-w-72 min-w-0 flex-1"
                       title={t('assistant.modelHint')}
                     >
                       <DynamicFormItemComponent
@@ -1597,18 +1508,13 @@ function AssistantPanel({
                             // Radix's native form bridge can emit an empty value while
                             // async options mount. It is not a user model selection.
                             if (!value) return;
-                            manualModel.current = true;
-                            setModelUuid(value);
-                            setModelName(undefined);
+                            setChosenModel(value);
+                            writeStorage(modelStorageKey, value);
                             setModelError(false);
                           },
                           onBlur: () => {},
                           ref: () => {},
-                          disabled:
-                            sending ||
-                            (!!conversation &&
-                              conversation.status !== 'ready' &&
-                              !resumable),
+                          disabled: false,
                         }}
                         requiredModelAbility="func_call"
                         compactModelSelector
@@ -1616,36 +1522,42 @@ function AssistantPanel({
                       />
                     </div>
                   )}
-                  {conversation?.status === 'running' ? (
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="outline"
-                      className="size-7 rounded-lg"
-                      aria-label={t('assistant.stop')}
-                      disabled={stopping}
-                      onClick={() => void stop()}
-                    >
-                      <Square className="size-3 fill-current" />
-                    </Button>
-                  ) : (
+                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                    {conversation?.status === 'running' && (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="outline"
+                        className="size-7 rounded-lg"
+                        aria-label={t('assistant.stop')}
+                        title={t('assistant.stop')}
+                        disabled={stopping}
+                        onClick={() => void stop()}
+                      >
+                        {stopping ? (
+                          <LoaderCircle className="size-3.5 animate-spin" />
+                        ) : (
+                          <Square className="size-3 fill-current" />
+                        )}
+                      </Button>
+                    )}
                     <Button
                       type="submit"
                       size="icon"
                       className={`size-7 rounded-lg ${styles.send}`}
                       aria-label={t('assistant.send')}
                       disabled={
-                        busy ||
+                        loading ||
+                        stopping ||
+                        deferredText !== null ||
                         !text.trim() ||
                         !modelUuid ||
-                        (!!conversation &&
-                          !['ready', 'choice'].includes(conversation.status) &&
-                          !resumable)
+                        (working && !conversation)
                       }
                     >
                       <Send className="size-4" />
                     </Button>
-                  )}
+                  </div>
                 </div>
               </form>
             ) : (

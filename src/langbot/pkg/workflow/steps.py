@@ -87,7 +87,8 @@ async def request(config):
             return result
 
 
-async def model_text(ap, runtime, config, conversation):
+async def model_text(ap, runtime, config, conversation, *, remove_think=False):
+    level = config.get('reasoning')
     result = await access.invoke(
         ap,
         runtime,
@@ -96,6 +97,8 @@ async def model_text(ap, runtime, config, conversation):
             'llm_model_uuid': config['model_uuid'],
             'messages': conversation,
             'extra_args': {key: config[key] for key in ('temperature', 'max_tokens') if config.get(key) is not None},
+            'reasoning_level': level if level and level != 'provider_default' else None,
+            'remove_think': remove_think,
         },
     )
     content = result['message'].get('content')
@@ -219,7 +222,9 @@ async def run_step(
                     await asyncio.to_thread(assert_safe_outbound_url, url)
                 content.append({'type': 'image_url', 'image_url': {'url': url}})
         conversation.append({'role': 'user', 'content': content})
-        return {'text': await model_text(ap, runtime, config, conversation)}, None
+        text = await model_text(ap, runtime, config, conversation, remove_think=config.get('remove_think') is True)
+        # Some providers leave the tags in however they are asked.
+        return {'text': THINKING.sub('', text).strip() if config.get('remove_think') is True else text}, None
     if kind in ('classify', 'extract'):
         text = config.get('input') or message['text']
         if kind == 'classify':
@@ -234,8 +239,13 @@ async def run_step(
             if config.get('instruction'):
                 prompt = f'{config["instruction"]}\n\n{prompt}'
         response = await model_text(
-            ap, runtime, config, [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': text}]
+            ap,
+            runtime,
+            config,
+            [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': text}],
+            remove_think=True,
         )
+        response = THINKING.sub('', response)
         if kind == 'extract':
             return structured.parse(response, config['fields']), None
         answer = response.strip().strip('`"\'').strip().casefold()

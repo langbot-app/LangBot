@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
 import { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BarChart3, Bug, Info, Settings } from 'lucide-react';
@@ -103,6 +104,7 @@ export default function ProcessorDetailWorkbench({
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView =
     searchParams.get('tab') === 'logs' ? 'monitoring' : 'workbench';
+  useUnsavedChanges(isDirty);
   const hasDebug = Boolean(debugTitle && debugContent);
 
   const configPanel = (
