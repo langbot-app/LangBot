@@ -6120,6 +6120,8 @@ const esES = {
       description: 'Di qué necesitas; prepara los pasos y tú confirmas',
       edit: 'Editar con IA',
       request: 'En el flujo «{{name}}»: ',
+      checking: 'Trabajando…',
+      stop: 'Detener',
       preparing: 'Preparando…',
       drafting: 'Creando · pasos: {{count}}',
       draftDone: 'Borrador · pasos: {{count}}',

@@ -6009,6 +6009,8 @@ const viVN = {
       description: 'Nói điều bạn cần; trợ lý soạn các bước để bạn xác nhận',
       edit: 'Sửa bằng AI',
       request: 'Trong workflow “{{name}}”: ',
+      checking: 'Đang xử lý…',
+      stop: 'Dừng',
       preparing: 'Đang chuẩn bị…',
       drafting: 'Đang dựng · {{count}} bước',
       draftDone: 'Bản nháp · {{count}} bước',

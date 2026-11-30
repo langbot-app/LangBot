@@ -58,11 +58,13 @@ import {
   dismissDraft,
   holdDraft,
   releaseDraft,
+  useDraftWorking,
   useWorkflowDraft,
 } from '@/app/home/components/assistant/workflow-draft';
 import {
   askAssistant,
   onWorkflowSaved,
+  stopAssistant,
 } from '@/app/home/components/assistant/assistant-bridge';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
@@ -85,6 +87,7 @@ import { parseIssue } from './lib/issues';
 import { previewDraft } from './lib/draft';
 import { withPositions } from './lib/layout';
 import DraftBoundary from './editor/DraftBoundary';
+import AssistantGlow from './editor/AssistantGlow';
 import DraftBanner from './editor/DraftBanner';
 import { adapterApis } from './lib/platform';
 
@@ -561,7 +564,12 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         } else {
           // The draft stays until what was saved takes its place.
           holdDraft();
-          void load().finally(() => setReplaced((count) => count + 1));
+          void load().finally(() => {
+            // What was built takes the whole canvas.
+            setSelected(null);
+            setDetailsOpen(false);
+            setReplaced((count) => count + 1);
+          });
           toast.success(t('workflows.ai.changed'));
         }
       }),
@@ -574,6 +582,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   }, [id, selected]);
 
   const draft = useWorkflowDraft(id);
+  const locked = useDraftWorking(id);
   const stored = useMemo(
     () => (workflow ? normalize(workflow.graph) : null),
     [workflow],
@@ -693,6 +702,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         short: box.short,
         undo,
         redo,
+        fitKey: replaced,
         canUndo: historySize.past > 0,
         canRedo: historySize.future > 0,
         timezone,
@@ -715,6 +725,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       undo,
       redo,
       historySize,
+      replaced,
       timezone,
     ],
   );
@@ -732,10 +743,10 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
             issues: [],
             lastRun: {},
             readOnly: true,
-            preview,
+            preview: { ...preview, locked },
           }
         : editor,
-    [editor, preview],
+    [editor, preview, locked],
   );
 
   if (!workflow || !editor || !shown) {
@@ -750,6 +761,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
     <EditorContext.Provider value={editor}>
       <ProcessorDetailWorkbench
         canvas
+        locked={locked}
         key={id}
         title={`${workflow.emoji || '🧭'} ${workflow.name}`}
         titleAction={
@@ -903,8 +915,14 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
           </>
         }
         configContent={
-          <div ref={observeLayout} className="@container/editor h-full min-w-0">
-            <div className="flex h-full min-w-0 @max-3xl/editor:flex-col">
+          <div
+            ref={observeLayout}
+            className="@container/editor relative h-full min-w-0"
+          >
+            <div
+              inert={locked}
+              className="flex h-full min-w-0 @max-3xl/editor:flex-col"
+            >
               <form
                 id="workflow-form"
                 className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden @max-3xl/editor:flex-col @3xl/editor:h-full"
@@ -930,7 +948,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                       <FlowCanvas />
                     </DraftBoundary>
                   </EditorContext.Provider>
-                  {preview && (
+                  {preview && !locked && (
                     <DraftBanner
                       steps={preview.changed.size}
                       done={preview.done}
@@ -952,7 +970,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                     )}
                 </div>
                 <SidePane
-                  open={detailsOpen}
+                  open={detailsOpen && !preview}
                   width={Math.min(detailsWidth, widest)}
                   onResize={resizeDetails}
                   label={t('workflows.form.details')}
@@ -968,7 +986,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
               </form>
               {canRun && (
                 <SidePane
-                  open={testOpen}
+                  open={testOpen && !preview}
                   width={TEST_WIDTH}
                   label={t('workflows.test.title')}
                 >
@@ -1006,6 +1024,17 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                 </SidePane>
               )}
             </div>
+            <AssistantGlow
+              active={locked}
+              steps={preview?.changed.size ?? 0}
+              checking={Boolean(preview?.done)}
+              dirty={dirty}
+              onStop={() => {
+                // Never depends on the stop getting through.
+                dismissDraft(id);
+                stopAssistant();
+              }}
+            />
           </div>
         }
         monitoring={

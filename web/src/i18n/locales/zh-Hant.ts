@@ -5747,6 +5747,8 @@ const zhHant = {
       description: '說出你的需求，助手搭好步驟，由你確認',
       edit: '用 AI 修改',
       request: '在工作流「{{name}}」裡：',
+      checking: '助手正在處理…',
+      stop: '停止',
       preparing: 'AI 正在準備…',
       drafting: 'AI 正在搭建 · {{count}} 個步驟',
       draftDone: 'AI 草稿 · {{count}} 個步驟',

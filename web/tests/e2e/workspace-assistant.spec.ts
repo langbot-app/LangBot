@@ -1453,19 +1453,40 @@ test('the open page goes along with a message, and a draft grows on the canvas',
     await assistant.getByRole('textbox').press('Enter');
     const banner = page.getByTestId('workflow-draft');
     await expect(banner).toContainText('Building');
+    // Nobody can interfere while it is written.
+    const glow = page.getByTestId('assistant-glow');
+    await expect(glow).toHaveAttribute('data-active', 'true');
+    await expect(page.getByTestId('start-bar')).toBeHidden();
+    const canvas = (await page.getByTestId('workflow-canvas').boundingBox())!;
+    const veil = (await glow.boundingBox())!;
+    expect(veil.width).toBeGreaterThanOrEqual(canvas.width);
+    expect(veil.height).toBeGreaterThanOrEqual(canvas.height);
+    const still = await page.locator('.react-flow__viewport').boundingBox();
+    expect(
+      await page
+        .getByTestId('step-ask')
+        .click({ timeout: 800 })
+        .then(
+          () => 'clicked',
+          () => 'blocked',
+        ),
+    ).toBe('blocked');
+    expect(still).not.toBeNull();
     await expect(page.getByTestId('step-ask')).toBeVisible();
     await expect(page.getByTestId('step-thanks')).toHaveCount(0);
     expect(sent.page).toEqual({ page: 'processor', id: 'wf-1' });
     await next();
     await expect(page.getByTestId('step-thanks')).toBeVisible();
     await next();
-    await expect(banner).toContainText('Draft');
+    await expect(banner).toContainText('Working');
     await expect(page.getByTestId('step-thanks')).toContainText('Thanks');
     // It is only shown: there is nothing to save.
     await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
     await next();
     // Nothing came of it: the workflow is as it was.
     await expect(banner).toHaveCount(0);
+    await expect(glow).toHaveCount(0);
+    await expect(page.getByTestId('start-bar')).toBeVisible();
     await expect(page.getByTestId('step-ask')).toHaveCount(0);
     await expect(page.getByTestId('step-start')).toBeVisible();
 
@@ -1478,4 +1499,202 @@ test('the open page goes along with a message, and a draft grows on the canvas',
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('what the assistant built is shown whole, and stopping always frees the canvas', async ({
+  page,
+}) => {
+  const step = (id: string, type: string, config: object, y = 0) => ({
+    id,
+    type,
+    name: id,
+    config,
+    position: { x: 0, y },
+  });
+  const start = step('start', 'start', { type: 'message' });
+  const built = [
+    start,
+    ...Array.from({ length: 7 }, (_, i) =>
+      step(`say${i}`, 'reply', { text: `Hello ${i}` }, 190 * (i + 1)),
+    ),
+  ];
+  const edges = built
+    .slice(1)
+    .map((node, i) => ({ from: built[i].id, to: node.id }));
+  const stored = {
+    uuid: 'wf-1',
+    name: 'Customer flow',
+    emoji: '🧭',
+    is_enabled: false,
+    timezone: 'UTC',
+    graph: { nodes: [start], edges: [] as object[] },
+  };
+  const saving = {
+    role: 'assistant',
+    content: '',
+    tool_calls: [
+      {
+        id: 'save-1',
+        type: 'function',
+        function: { name: 'save_workflow', arguments: '{}' },
+      },
+    ],
+  };
+  const state = await showChat(page, {
+    status: 'running',
+    revision: 1,
+    messages: [{ role: 'user', content: 'Build it' }],
+    draft: {
+      id: 'c1',
+      version: 1,
+      done: false,
+      workflow_uuid: 'wf-1',
+      edges,
+      nodes: built.slice(1, 4),
+      writing: built[4],
+    },
+  });
+  await page.route('**/api/v1/workflows/_/node-types', (route) =>
+    route.fulfill({ json: { code: 0, data: { node_types: [] } } }),
+  );
+  await page.route('**/api/v1/workflows/wf-1', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { workflow: stored, issues: [] } },
+    }),
+  );
+  let stops = 0;
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/stop',
+    (route) => {
+      stops += 1;
+      return route.abort();
+    },
+  );
+  await page.goto('/home/workflows?id=wf-1');
+  const glow = page.getByTestId('assistant-glow');
+  await expect(glow).toHaveAttribute('data-active', 'true', {
+    timeout: 20_000,
+  });
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+  // Waiting to be confirmed: free to look around, all of it in view.
+  state.current = {
+    ...state.current,
+    status: 'approval',
+    revision: 2,
+    draft: null,
+    pending: [
+      {
+        name: 'save_workflow',
+        arguments: { workflow_uuid: 'wf-1', nodes: built, edges },
+      },
+    ],
+  };
+  await expect(glow).toHaveCount(0);
+  await expect(page.getByTestId('workflow-draft')).toContainText('Draft');
+  const inView = async () => {
+    const canvas = (await page.getByTestId('workflow-canvas').boundingBox())!;
+    const first = (await page.getByTestId('step-start').boundingBox())!;
+    const last = (await page.getByTestId('step-say6').boundingBox())!;
+    return (
+      first.y >= canvas.y && last.y + last.height <= canvas.y + canvas.height
+    );
+  };
+  await expect.poll(inView).toBe(true);
+
+  // Saved: the same again with what is stored now, and no pane in the way.
+  stored.graph = {
+    nodes: built,
+    edges: edges.map((edge, i) => ({ id: `e${i}`, ...edge })),
+  };
+  state.current = {
+    ...state.current,
+    status: 'ready',
+    revision: 3,
+    pending: [],
+    messages: [
+      { role: 'user', content: 'Build it' },
+      saving,
+      toolMessage(
+        'save_workflow',
+        { workflow_uuid: 'wf-1' },
+        { uuid: 'wf-1', name: 'Customer flow' },
+        true,
+      ),
+      { role: 'assistant', content: 'Saved' },
+    ],
+  };
+  await expect(page.getByTestId('workflow-draft')).toHaveCount(0);
+  await expect(page.getByTestId('step-say6')).toBeVisible();
+  await expect.poll(inView).toBe(true);
+  expect(stops).toBe(0);
+});
+
+test('the canvas is free again even when stopping fails', async ({ page }) => {
+  await showChat(page, {
+    status: 'running',
+    revision: 1,
+    messages: [{ role: 'user', content: 'Build it' }],
+    draft: {
+      id: 'c1',
+      version: 1,
+      done: false,
+      workflow_uuid: 'wf-1',
+      nodes: [],
+      writing: {
+        id: 'ask',
+        type: 'llm',
+        name: 'ask',
+        config: { prompt: 'Summar' },
+      },
+    },
+  });
+  await page.route('**/api/v1/workflows/_/node-types', (route) =>
+    route.fulfill({ json: { code: 0, data: { node_types: [] } } }),
+  );
+  await page.route('**/api/v1/workflows/wf-1', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          workflow: {
+            uuid: 'wf-1',
+            name: 'Customer flow',
+            is_enabled: false,
+            timezone: 'UTC',
+            graph: {
+              nodes: [
+                {
+                  id: 'start',
+                  type: 'start',
+                  name: 'start',
+                  config: { type: 'message' },
+                  position: { x: 0, y: 0 },
+                },
+              ],
+              edges: [],
+            },
+          },
+          issues: [],
+        },
+      },
+    }),
+  );
+  let stops = 0;
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/stop',
+    (route) => {
+      stops += 1;
+      return route.abort();
+    },
+  );
+  await page.goto('/home/workflows?id=wf-1');
+  const glow = page.getByTestId('assistant-glow');
+  await expect(glow).toBeVisible({ timeout: 20_000 });
+  await glow.getByRole('button', { name: 'Stop' }).click();
+  await expect(glow).toHaveCount(0);
+  await expect.poll(() => stops).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Start blank' }).click();
+  await page.getByTestId('step-start').click({ position: { x: 60, y: 12 } });
+  await expect(page.getByTestId('step-panel')).toBeVisible();
 });

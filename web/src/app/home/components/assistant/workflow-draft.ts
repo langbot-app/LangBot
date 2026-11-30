@@ -35,6 +35,7 @@ const REVEAL_MS = 90;
 let state: State | null = null;
 let dismissed: string | null = null;
 let held = false;
+let working = false;
 let shown = new Set<string>();
 let view: { workflowId: string; draft: WorkflowDraft } | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -136,6 +137,21 @@ export function clearDraft() {
 export function dismissDraft(workflowId: string) {
   dismissed = workflowId;
   publish();
+}
+
+/** Whether the assistant is at work, so that what it drafts may still change. */
+export function setDraftWorking(value: boolean) {
+  if (working === value) return;
+  working = value;
+  listeners.forEach((listener) => listener());
+}
+
+/** The assistant is writing this workflow right now. */
+export function useDraftWorking(workflowId: string): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => working && view?.workflowId === workflowId,
+  );
 }
 
 const subscribe = (listener: () => void) => {

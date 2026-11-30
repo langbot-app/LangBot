@@ -6059,6 +6059,8 @@ const jaJP = {
       description: '要望を伝えると手順を作り、確認を求めます',
       edit: 'AI で編集',
       request: 'ワークフロー「{{name}}」で：',
+      checking: '処理しています…',
+      stop: '停止',
       preparing: 'AI が準備中…',
       drafting: 'AI が作成中 · {{count}} 手順',
       draftDone: 'AI の下書き · {{count}} 手順',

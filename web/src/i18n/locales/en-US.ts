@@ -6060,6 +6060,8 @@ const enUS = {
         'Say what you need; the assistant drafts the steps for you to confirm',
       edit: 'Edit with AI',
       request: 'In the workflow “{{name}}”: ',
+      checking: 'Working…',
+      stop: 'Stop',
       preparing: 'Getting ready…',
       drafting: 'Building · {{count}} steps',
       draftDone: 'Draft · {{count}} steps',
