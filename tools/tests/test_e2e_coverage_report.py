@@ -341,7 +341,7 @@ class E2ECoverageProcessTests(unittest.TestCase):
             self.assertTrue(list(root.glob('.coverage-e2e.*')))
 
     @unittest.skipUnless(importlib.util.find_spec('coverage'), 'coverage.py is installed with the dev environment')
-    def test_state_restart_combines_core_lines_from_both_processes(self):
+    def test_state_combines_core_restarts_and_one_shot_cli(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             output = root / 'run'
@@ -371,7 +371,10 @@ class E2ECoverageProcessTests(unittest.TestCase):
                     self.assertLess(time.monotonic(), deadline, f'Core did not write {marker}')
                     time.sleep(0.02)
 
-            def state_checks(profile, profile_path, suite_dir, env, restart_owned):
+            (package / '__main__.py').write_text('import sys\nassert sys.argv[1:] == ["migrate", "--cloud"]\n')
+
+            def state_checks(profile, profile_path, suite_dir, env, restart_owned, *, python_command):
+                subprocess.run([*python_command, '-m', 'langbot', 'migrate', '--cloud'], env=env, cwd=root, check=True)
                 wait_for('first')
                 restart = restart_owned('core')
                 self.assertNotEqual(restart['old_pid'], restart['new_pid'])
@@ -411,6 +414,8 @@ class E2ECoverageProcessTests(unittest.TestCase):
             files = json.loads((output / 'gate/e2e-coverage.json').read_text())['files']
             probe = next(record for name, record in files.items() if name.endswith('langbot/probe.py'))
             self.assertTrue({4, 6}.issubset(probe['executed_lines']))
+            cli = next(record for name, record in files.items() if name.endswith('langbot/__main__.py'))
+            self.assertIn(2, cli['executed_lines'])
 
     def test_finish_e2e_coverage_records_no_data_failure(self):
         with tempfile.TemporaryDirectory() as directory:

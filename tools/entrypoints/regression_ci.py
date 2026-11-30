@@ -617,17 +617,12 @@ def run(args):
                 str(ports['box']),
             ],
         )
-        core_command = [sys.executable, str(ROOT / 'main.py'), '--standalone-runtime', '--standalone-box']
-        if collect_coverage:
-            core_command = [
-                sys.executable,
-                '-m',
-                'coverage',
-                'run',
-                f'--rcfile={coverage_config}',
-                *core_command[1:],
-            ]
-        pids['core'] = start('core', core_command)
+        python_command = [sys.executable]
+        if coverage_config:
+            python_command.extend(['-m', 'coverage', 'run', f'--rcfile={coverage_config}'])
+        pids['core'] = start(
+            'core', [*python_command, str(ROOT / 'main.py'), '--standalone-runtime', '--standalone-box']
+        )
         profile['observe'] = {
             'health': {
                 'core': f'http://127.0.0.1:{ports["core"]}/healthz',
@@ -736,7 +731,9 @@ def run(args):
         if args.suite == 'state':
             from tools.regression.regression_state import run_state_checks
 
-            result = run_state_checks(profile, profile_path, root / 'gate/suite', env, restart_owned)
+            result = run_state_checks(
+                profile, profile_path, root / 'gate/suite', env, restart_owned, python_command=python_command
+            )
         else:
             result = supervise(
                 [
