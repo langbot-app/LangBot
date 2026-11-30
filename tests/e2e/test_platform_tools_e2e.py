@@ -115,12 +115,14 @@ def platform_tools_runtime_process(
 
 
 def _run_isolated_probe(tmpdir: Path, probe):
-    from langbot.pkg.agent.runner.persistent_state_store import reset_persistent_state_store
+    from langbot.pkg.agent.runner import persistent_state_store as pss
 
+    previous_store = pss._persistent_state_store
+    pss._persistent_state_store = None
     try:
         return base._run_local_agent_probe(tmpdir, probe)
     finally:
-        reset_persistent_state_store()
+        pss._persistent_state_store = previous_store
 
 
 class _RecordingPlatformAdapter:
