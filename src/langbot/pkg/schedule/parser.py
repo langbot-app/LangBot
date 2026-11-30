@@ -12,7 +12,7 @@ import hashlib
 import re
 import sys
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -97,15 +97,45 @@ class CronExpression:
         parsed = tuple(_parse_field(value, i) for i, value in enumerate(fields))
         return cls(expression.strip(), *parsed)
 
-    def matches(self, value: dt.datetime) -> bool:
+    def _matches_day(self, value: dt.date) -> bool:
         dom = value.day in self.day_of_month
         dow = (value.weekday() + 1) % 7 in self.day_of_week
-        day_matches = (
+        return (
             (dom or dow)
             if self.day_of_month != frozenset(range(1, 32)) and self.day_of_week != frozenset(range(7))
             else dom and dow
         )
-        return value.minute in self.minute and value.hour in self.hour and value.month in self.month and day_matches
+
+    def matches(self, value: dt.datetime) -> bool:
+        return (
+            value.minute in self.minute
+            and value.hour in self.hour
+            and value.month in self.month
+            and self._matches_day(value)
+        )
+
+    def matching_minutes(self, start: dt.datetime) -> Iterator[dt.datetime]:
+        # Only visit selected months and real calendar days. Resolve DST after matching local fields.
+        horizon = dt.timedelta(days=366 * 5)
+        months, hours, minutes = sorted(self.month), sorted(self.hour), sorted(self.minute)
+        for year in range(start.year, min(start.year + 6, dt.MAXYEAR) + 1):
+            for month in months:
+                if (year, month) < (start.year, start.month):
+                    continue
+                first_day = start.day if (year, month) == (start.year, start.month) else 1
+                for day in range(first_day, calendar.monthrange(year, month)[1] + 1):
+                    date = dt.date(year, month, day)
+                    if not self._matches_day(date):
+                        continue
+                    for hour in hours:
+                        if date == start.date() and hour < start.hour:
+                            continue
+                        for minute in minutes:
+                            candidate = dt.datetime(year, month, day, hour, minute)
+                            if candidate - start >= horizon:
+                                return
+                            if candidate >= start:
+                                yield candidate
 
     def next_run(self, after: dt.datetime, *, timezone: str = 'UTC') -> dt.datetime | None:
         return ScheduleSpec(schedule_type='cron', cron_expression=self.expression, timezone=timezone).next_run(after)
@@ -209,20 +239,19 @@ class ScheduleSpec:
             return after + dt.timedelta(seconds=self.interval_seconds)  # type: ignore[arg-type]
         zone = ZoneInfo(self.timezone)
         local_after = after.replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
-        candidate = local_after.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
-        for _ in range(366 * 24 * 60 * 5):
-            if self._cron and self._cron.matches(candidate):
-                aware, shifted = _resolve_local(candidate, zone)
-                if shifted:
-                    message = f'DST gap shifted {candidate.isoformat()} in {self.timezone}'
-                    self.last_calculation_warning = message
-                    if warning_sink is not None:
-                        warning_sink.append(message)
-                due = aware.astimezone(dt.timezone.utc).replace(tzinfo=None)
-                due += dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
-                if due > after:
-                    return due
-            candidate += dt.timedelta(minutes=1)
+        start = local_after.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+        assert self._cron is not None
+        for candidate in self._cron.matching_minutes(start):
+            aware, shifted = _resolve_local(candidate, zone)
+            if shifted:
+                message = f'DST gap shifted {candidate.isoformat()} in {self.timezone}'
+                self.last_calculation_warning = message
+                if warning_sink is not None:
+                    warning_sink.append(message)
+            due = aware.astimezone(dt.timezone.utc).replace(tzinfo=None)
+            due += dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
+            if due > after:
+                return due
         raise ValueError('could not find a matching cron occurrence within search horizon')
 
     calculate_next_run = next_run
