@@ -115,6 +115,25 @@ def test_states_nobody_read_are_replaced_and_everything_else_is_kept():
     assert [frames.get_nowait()['kind'] for _ in range(frames.qsize())] == ['text', 'draft', 'phase', 'phase', 'text']
 
 
+def test_a_slow_reader_still_gets_every_step():
+    frames, draft = Frames(maxsize=2), None
+    for part in (json.dumps(ARGUMENTS)[index : index + 60] for index in range(0, 900, 60)):
+        draft = advance(draft, {'call': 'c', 'delta': part})
+        for frame in ({'kind': 'draft', 'draft': draft}, {'kind': 'phase'}):
+            if frames.full():
+                frames.drop_oldest()
+            frames.put_nowait(frame)
+    if not any(frame['kind'] == 'draft' for frame in frames._queue):
+        frames.drop_oldest()
+        frames.put_nowait({'kind': 'draft', 'draft': draft})
+    read = [frames.get_nowait() for _ in range(frames.qsize())]
+    assert [node['id'] for frame in read if frame['kind'] == 'draft' for node in frame['data']['nodes']] == [
+        'start',
+        'r',
+        'c',
+    ]
+
+
 async def test_a_draft_reaches_the_browser_while_it_is_written(assistant):
     service, _, provider = assistant
     import asyncio

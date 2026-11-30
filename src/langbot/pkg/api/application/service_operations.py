@@ -1168,12 +1168,9 @@ class TurnInput(StopInput):
 
 
 def _assistant_service(ap):
-    from ..http.service.assistant import AssistantService
+    from ..http.service.assistant import shared_service
 
-    service = getattr(ap, '_application_assistant_service', None)
-    if service is None:
-        service = ap._application_assistant_service = AssistantService(ap)
-    return service
+    return shared_service(ap)
 
 
 def _validate_turn(payload):

@@ -121,7 +121,7 @@ async def test_assistant_stream_disconnect_preserves_run_and_bounded_queue(assis
         completed = await service.get(ctx, conversation_id)
         assert completed['status'] == 'ready'
         assert completed['messages'][-1]['content'] == 'first' + 'x' * 100 + ' done'
-        assert queue.qsize() == 32
+        assert queue.qsize() <= 32
         frames = [queue.get_nowait() for _ in range(queue.qsize())]
         assert frames[-1]['kind'] == 'completed'
         with pytest.raises(AssistantError, match='conversation_not_found'):

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .. import group
 from ...authz import Permission
 from ...context import RequestContext
-from ...service.assistant import AssistantError, AssistantService
+from ...service.assistant import AssistantError, shared_service
 from ...service.assistant_pages import CurrentPage
 
 
@@ -60,7 +60,8 @@ class ViewInput(BaseModel):
 @group.group_class('assistant', '/api/v1/assistant')
 class AssistantRouterGroup(group.RouterGroup):
     async def initialize(self):
-        service = AssistantService(self.ap)
+        # One registry of runs, whichever way they were started.
+        service = shared_service(self.ap)
 
         @self.route('/conversations', methods=['GET'], permission=Permission.RESOURCE_VIEW)
         async def list_conversations(request_context: RequestContext):
@@ -175,20 +176,12 @@ def assistant_stream_response(service, context, conversation_id, body):
     queue = service.start_run(context, conversation_id, body)
 
     async def stream():
-        seen = None
         while True:
             try:
                 frame = await asyncio.wait_for(queue.get(), timeout=15)
             except TimeoutError:
                 yield '\n'
                 continue
-            if frame['kind'] == 'draft':
-                draft = frame['draft']
-                changes = draft.changes(seen[1] if seen and seen[0] == draft.id else 0)
-                if changes is None:
-                    continue
-                seen = changes['id'], changes['version']
-                frame = {'kind': 'draft', 'data': changes}
             yield json.dumps(frame, ensure_ascii=False) + '\n'
             if frame['kind'] in {'completed', 'error'}:
                 break
