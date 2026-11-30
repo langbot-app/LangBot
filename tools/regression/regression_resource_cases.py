@@ -10,6 +10,7 @@ import urllib.request
 from uuid import uuid4
 
 from tools.regression import regression_storage_cases as storage
+from tools.regression import regression_vector_skill_cases as publications
 from tools.regression.evidence import checked
 from tools.regression.resource_cleanup import cleanup, journal
 from tools.regression.regression_local_cases import ScenarioUnavailable, api, auth_headers, endpoint, require
@@ -18,6 +19,7 @@ from tools.entrypoints.regression_suite import resolve
 GROUP = 'resources'
 CASE_NAMES = {
     *storage.CASES,
+    *publications.CASES,
     'auth_revocation',
     'agent_direct_execution',
     'retrieval_delete_visibility',
@@ -36,6 +38,8 @@ def add_cases(profile):
     base.pop('documents', None)
     profile['resources'].append(base)
     for name, stage, expected in (
+        ('vector_lifecycle', 'retrieval', 'LANGBOT_VECTOR_LIFECYCLE_OK'),
+        ('audited_skill_publication', 'skill', 'LANGBOT_AUDITED_SKILL_OK'),
         ('auth_revocation', 'auth', 'LANGBOT_AUTH_REVOCATION_OK'),
         ('agent_direct_execution', 'agent', 'LANGBOT_CHAT_OK'),
         ('retrieval_delete_visibility', 'retrieval', 'LANGBOT_DOCUMENT_DELETE_OK'),
@@ -1003,6 +1007,9 @@ def runtime_connectivity_readiness(suite, case, row):
 
 
 def run_case(suite, case, row):
+    if case['scenario'] in publications.CASES:
+        publications.CASES[case['scenario']](suite, row)
+        return {'result': case['expect']}
     if case['scenario'] in storage.CASES:
         storage.CASES[case['scenario']](suite, row)
         return {'result': case['expect']}
