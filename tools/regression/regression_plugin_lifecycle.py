@@ -193,6 +193,16 @@ def upload_broken_generation(suite, row, content, label, case, path):
             not_before=started,
             not_after=finished,
         )
+        declare_expected_log_anomaly(
+            suite,
+            row,
+            pattern='runtime|RUNTIME.IO|receive||Error receiving message: 标准输出流意外关闭。',
+            max_count=BROKEN_PLUGIN_FAILURE_MAX_COUNT,
+            case=case['scenario'],
+            reason='The lifecycle case can end the worker mid-frame while plugin initialization crashes.',
+            not_before=started,
+            not_after=finished,
+        )
 
 
 def process_identity(pid):

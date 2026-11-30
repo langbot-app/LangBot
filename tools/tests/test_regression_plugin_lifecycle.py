@@ -1,9 +1,13 @@
 """Challenge plugin lifecycle task verdicts and worker cleanup evidence."""
 
+from datetime import datetime, timedelta
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from tools.entrypoints.log_scan import blocking_anomalies, gate_summary, scan
 from tools.entrypoints.regression_ci import suite_profile
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
 from tools.regression.evidence import declare_expected_log_anomaly
@@ -104,6 +108,9 @@ class PluginLifecycleTests(unittest.TestCase):
                     raise upload_error
                 state['version'] = upgrade_version if label == 'broken_upgrade' else '0.0.2'
                 state['pid'] = 202
+            elif label == 'recovered_v3':
+                state['version'] = '0.0.3'
+                state['pid'] = 303
             else:
                 state['version'] = '0.0.1'
 
@@ -222,8 +229,8 @@ class PluginLifecycleTests(unittest.TestCase):
         outcome, row, stopped, error = self.run_recovery_case()
         self.assertIsNone(error)
         self.assertEqual(outcome['result'], 'PLUGIN_LIFECYCLE_OK')
-        self.assertEqual(len(row['expected_log_anomalies']), 2)
-        plugin_declaration, runtime_declaration = row['expected_log_anomalies']
+        self.assertEqual(len(row['expected_log_anomalies']), 3)
+        plugin_declaration, runtime_declaration, eof_declaration = row['expected_log_anomalies']
         self.assertIn('regression-qa/lifecycle-', plugin_declaration['pattern'])
         self.assertLess(plugin_declaration['not_before'], plugin_declaration['not_after'])
         self.assertEqual(plugin_declaration['max_count'], 8)
@@ -235,6 +242,14 @@ class PluginLifecycleTests(unittest.TestCase):
         self.assertEqual(runtime_declaration['max_count'], 8)
         self.assertEqual(runtime_declaration['not_before'], plugin_declaration['not_before'])
         self.assertEqual(runtime_declaration['not_after'], plugin_declaration['not_after'])
+        self.assertEqual(
+            eof_declaration['pattern'],
+            'runtime|RUNTIME.IO|receive||Error receiving message: 标准输出流意外关闭。',
+        )
+        self.assertEqual(eof_declaration['case'], 'plugin_upgrade_recovery')
+        self.assertEqual(eof_declaration['max_count'], 8)
+        self.assertEqual(eof_declaration['not_before'], plugin_declaration['not_before'])
+        self.assertEqual(eof_declaration['not_after'], plugin_declaration['not_after'])
         for check_name in (
             'broken_upgrade_task',
             'broken_upgrade_error',
@@ -246,6 +261,48 @@ class PluginLifecycleTests(unittest.TestCase):
         ):
             self.assertEqual(row['assertions'][check_name], 'passed')
         self.assertEqual(stopped.call_args_list[1].args[1], {'101': 'start-101'})
+
+    def test_broken_plugin_runtime_anomalies_are_windowed_for_both_crash_cases(self):
+        fingerprints = {
+            'connection': 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed',
+            'eof': 'runtime|RUNTIME.IO|receive||Error receiving message: 标准输出流意外关闭。',
+        }
+
+        for scenario in ('plugin_failed_activation', 'plugin_upgrade_recovery'):
+            with self.subTest(scenario=scenario):
+                outcome, row, _stopped, error = self.run_recovery_case(scenario=scenario)
+                self.assertIsNone(error)
+                self.assertEqual(outcome['result'], 'PLUGIN_LIFECYCLE_OK')
+                rules = row['expected_log_anomalies']
+                runtime_rules = {rule['pattern']: rule for rule in rules if rule['pattern'].startswith('runtime|')}
+                self.assertEqual(set(runtime_rules), set(fingerprints.values()))
+
+                inside = datetime.fromisoformat(rules[0]['not_before']) + timedelta(microseconds=1)
+                outside = datetime.fromisoformat(rules[0]['not_after']) + timedelta(microseconds=1)
+
+                def line(timestamp, message):
+                    return (
+                        f'[{timestamp.isoformat()}] ERROR [RUNTIME.IO] receive (io.py:1) '
+                        f'[1][MainThread/task][ws=test][-] {message}'
+                    )
+
+                with tempfile.TemporaryDirectory() as folder:
+                    log_file = Path(folder) / 'runtime.log'
+                    log_file.write_text(
+                        '\n'.join(
+                            (
+                                line(inside, 'Error receiving message: Connection closed'),
+                                line(inside, 'Error receiving message: 标准输出流意外关闭。'),
+                                line(outside, 'Error receiving message: 标准输出流意外关闭。'),
+                            )
+                        ),
+                        encoding='utf-8',
+                    )
+                    report = scan([(log_file, 'runtime')], [], [], rules)
+
+                self.assertEqual(gate_summary(report)['blocking_count'], 1)
+                self.assertEqual(len(blocking_anomalies(report)), 1)
+                self.assertEqual(blocking_anomalies(report)[0]['fingerprint'], fingerprints['eof'])
 
     def test_normal_upgrade_does_not_declare_expected_anomaly(self):
         outcome, row, _stopped, error = self.run_recovery_case(scenario='plugin_upgrade')
