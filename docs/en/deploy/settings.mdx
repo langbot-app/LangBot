@@ -400,12 +400,6 @@ box:
     local:
         profile: 'default'
         image: ''  # Custom local sandbox image. Leave empty to use the profile default.
-        host_root: './data/box'  # Base host directory for local workspace mounts. Docker deployments should override this with an absolute host path.
-        default_workspace: ''  # Defaults to '<host_root>/default'. Relative paths are resolved under host_root.
-        skills_root: 'skills'  # Box-owned skill package directory. Relative paths are resolved under host_root.
-        allowed_mount_roots:  # Defaults to ['<host_root>'] when left empty.
-            - './data/box'
-            - '/tmp'
         workspace_quota_mb: null  # Optional disk quota override (>= 0). null = profile default.
     # Default nsjail cgroup memory limit for each MCP stdio server process, in MB.
     # Node.js MCP servers (npx/bunx) need more memory than Python ones because V8
@@ -478,7 +472,7 @@ Treat the global API key, JWT secret, database credentials, S3 credentials, emai
 - `box.backend` selects `local`, `docker`, `nsjail`, or `e2b`; `runtime.endpoint` connects an external WebSocket Runtime.
 - `box.limits` bounds sessions, processes, workspace scans, retained admission fences, and RPC file size.
 - `box.admission` is the Cloud v2 hard-admission policy. OSS defaults to `required: false`; Chats, Workspace entitlements, and tool calls cannot relax Runtime-owned limits.
-- `box.local` controls workspace roots and mount allowlists. In Docker deployments, use an absolute `host_root` that the Box container can mount.
+- `box.local` controls the security profile, custom image, and optional workspace disk quota. Box Runtime manages private session workspaces internally and exchanges files with Core over authenticated RPC.
 - `box.default_memory_mb` is the default nsjail cgroup limit for each stdio MCP process. Node.js MCP servers usually need more memory than Python servers; too little commonly produces exit code `137`.
 
 ### LangBot Space

@@ -115,18 +115,17 @@ docker compose --profile all up -d --force-recreate
 
 #### 症状
 
-- ログに `host_path is outside allowed_mount_roots` が出る。
-- ログに `host_path must point to an existing directory on the host` が出る。
+- ログに Box データディレクトリの Docker bind-mount エラーやホストディレクトリ不在が出る。
 - Docker Desktop 環境で Box root が `/run/desktop/...` に解決され、拒否される。
 - stdio MCP または Skill のサンドボックスコンテナを作成できない。
 
 #### 原因
 
-`langbot_box` はホスト Docker socket 経由でサンドボックスコンテナを作成します。サンドボックスコンテナから見えるのはホスト側のパスなので、Box root はホスト側とコンテナ内で同一パスである必要があり、かつ `allowed_mount_roots` の配下でなければなりません。
+`langbot_box` はホスト Docker socket 経由でサンドボックスコンテナを作成し、`langbot_box` のデータルート配下から非公開ワークスペースをマウントします。そのため `LANGBOT_BOX_ROOT` はホスト側と `langbot_box` コンテナ内で同一の絶対パスである必要があります。
 
 #### 解決方法
 
-Docker がマウントでき、Box の安全チェックで許可される絶対パスを `LangBot/docker/.env` に設定します:
+Docker がマウントできる絶対パスを `LangBot/docker/.env` に設定します:
 
 ```env
 LANGBOT_BOX_ROOT=/var/lib/langbot/box
@@ -144,15 +143,7 @@ LANGBOT_BOX_ROOT=/host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/d
 docker compose --profile all up -d --force-recreate
 ```
 
-以前に `docker/data/config.yaml` を手動で変更している場合は、同じ root を指しているか確認してください:
-
-```yaml
-box:
-  local:
-    host_root: /host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/data/box
-    allowed_mount_roots:
-      - /host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/data/box
-```
+Core の `docker/data/config.yaml` に `box.local.host_root` や `box.local.allowed_mount_roots` を記述する必要はありません（旧キーは非推奨警告を出して無視されます）。
 
 ### 多数の stdio MCP が失敗する、または connecting のままになる
 

@@ -81,7 +81,7 @@ LangBot 公式イメージには **nsjail と Docker CLI** が含まれ、docker
   コンテナ内のデフォルトホスト名は `langbot_box`（アンダースコア付き）ですが、アンダースコアは有効な Kubernetes DNS 名ではありません。そのためマニフェストでは、有効な Service 名 `langbot-box` を使ってエンドポイントを**明示的に**指定する必要があり、コンテナ内のデフォルト値に依存できません。
 </Note>
 
-- Box のワークスペースルートは自身の `LANGBOT_BOX_CONFIG` で設定します。マニフェストでは `local.host_root` を `/app/data/box` に設定し、このパスを `local.allowed_mount_roots` に含めています。その他の実行設定は Core が INIT RPC で渡し、Box は自身の `BOX__*` 環境変数を読み取りません。ネットワークモードでは Core のローカルルートを受け付けません。Core の `BOX__LOCAL__*` と `SKILLS__ROOT` は、既存の `legacy` デプロイと移行元の指定用に残しています。
+- Box Runtime は `--data-dir /app/data/box` 配下で独自の非公開ワークスペースとアーティファクトキャッシュを管理します。その他の実行設定は Core が INIT RPC で渡し、Box は Core の `BOX__*` 環境変数やローカルホストパスを受け取りません。Core の `SKILLS__ROOT` は `skills.persistence: filesystem` または旧 Skill 移行元のためだけに残っています。
 
 ### セキュリティに関する注意
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import copy
 import json
+import logging
 from typing import Any
 from langbot.pkg.utils import bounded_executor, constants
 import yaml
@@ -126,6 +127,42 @@ def _complete_runtime_policy_defaults(cfg: dict) -> dict:
     return cfg
 
 
+_DEPRECATED_BOX_TOP_LEVEL_KEYS = ('file_transfer_mode', 'workspace_mode', 'local_mounts')
+_DEPRECATED_BOX_LOCAL_KEYS = ('host_root', 'default_workspace', 'allowed_mount_roots', 'skills_root')
+
+
+def _warn_and_ignore_deprecated_box_config(cfg: dict, logger: logging.Logger | None = None) -> list[str]:
+    """Log deprecation warnings for removed shared-filesystem/mount Box keys and strip them."""
+    box = cfg.get('box')
+    if not isinstance(box, dict):
+        return []
+    log = logger or logging.getLogger(__name__)
+    warned: list[str] = []
+    for key in _DEPRECATED_BOX_TOP_LEVEL_KEYS:
+        if key in box:
+            box.pop(key, None)
+            full_key = f'box.{key}'
+            warned.append(full_key)
+            log.warning(
+                "Box config key '%s' is deprecated and ignored; "
+                'Box now runs exclusively in network private workspace mode.',
+                full_key,
+            )
+    local = box.get('local')
+    if isinstance(local, dict):
+        for key in _DEPRECATED_BOX_LOCAL_KEYS:
+            if key in local:
+                local.pop(key, None)
+                full_key = f'box.local.{key}'
+                warned.append(full_key)
+                log.warning(
+                    "Box config key '%s' is deprecated and ignored; "
+                    'Box now runs exclusively in network private workspace mode.',
+                    full_key,
+                )
+    return warned
+
+
 def _complete_content_defaults(cfg: dict) -> dict:
     """Preserve upgraded deployments' choices; fresh files use the template."""
     for section in ('skills', 'storage', 'box'):
@@ -133,10 +170,6 @@ def _complete_content_defaults(cfg: dict) -> dict:
             raise ValueError(f'{section} must be a mapping')
     cfg['skills'].setdefault('persistence', 'filesystem')
     cfg['storage'].setdefault('use', 'local')
-    cfg['box'].setdefault(
-        'workspace_mode', 'shared' if cfg['box'].get('file_transfer_mode') == 'network' else 'private'
-    )
-    cfg['box'].setdefault('file_transfer_mode', 'legacy')
     for section in ('skills', 'storage'):
         migration = cfg[section].setdefault('migration', {})
         if not isinstance(migration, dict):
@@ -302,6 +335,7 @@ class LoadConfigStage(stage.BootingStage):
         # Apply environment variable overrides to data/config.yaml
         ap.instance_config.data = _apply_env_overrides_to_config(ap.instance_config.data)
         ap.instance_config.data = _apply_certification_key_ring_env(ap.instance_config.data)
+        _warn_and_ignore_deprecated_box_config(ap.instance_config.data, getattr(ap, 'logger', None))
 
         # The persistent provider must not create a missing legacy volume before
         # the explicit upgrade check can report it.

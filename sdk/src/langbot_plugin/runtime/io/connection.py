@@ -52,12 +52,21 @@ def split_utf8_chunks(message: str, max_bytes: int) -> list[str]:
 class Connection(abc.ABC):
     """The abstract base class for all connections."""
 
+    supports_binary_frames: bool = False
+
+    @property
+    def max_receive_frame_bytes(self) -> int | None:
+        return None
+
     @abc.abstractmethod
     async def send(self, message: str) -> None:
         pass
 
+    async def send_bytes(self, message: bytes) -> None:
+        raise NotImplementedError("Binary frames are not supported by this connection")
+
     @abc.abstractmethod
-    async def receive(self) -> str:
+    async def receive(self) -> str | bytes:
         pass
 
     @abc.abstractmethod

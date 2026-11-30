@@ -41,10 +41,10 @@ The Box API, Agent tools, session scopes, lifecycle, Skills, and stdio MCP hosti
 | Symptom | Check first |
 |---------|-------------|
 | Agent has no `exec/read/write` tools | `box.enabled`, backend availability, and whether the Chat uses the built-in Agent |
-| Skill list is empty | Box Runtime status, `box.local.skills_root`, Chat binding |
-| stdio MCP fails to start | Box Runtime status, MCP command and environment variables, startup timeout |
-| Sandbox fails to start in Docker deployment | Whether `langbot_box` mounts `docker.sock`, and whether Box root paths match |
-| File read/write fails | `box.local.host_root`, `box.local.allowed_mount_roots` |
+| Skill list is empty | Core Skill repository (`skills.*`), Chat binding |
+| stdio MCP fails to start | Box Runtime status, MCP command and environment variables, startup timeout (ensure no legacy `box.host_path` is set) |
+| Sandbox fails to start in Docker deployment | Whether `langbot_box` mounts `docker.sock`, and whether `LANGBOT_BOX_ROOT` matches the host mount path |
+| File read/write fails | Box Runtime connectivity, workspace quota (`box.local.workspace_quota_mb`), and session write permissions (`offline_readonly` is read-only) |
 | Backend selection has no effect | Confirm `BOX__BACKEND` is set on the `langbot` service, not on `langbot_box` |
 | Host backend is unavailable | Confirm the system is POSIX and `sh` is on `PATH`; use WSL on Windows |
 | External Host Box connection is rejected | Set the same `LANGBOT_BOX_CONTROL_TOKEN` on LangBot and Box Runtime |

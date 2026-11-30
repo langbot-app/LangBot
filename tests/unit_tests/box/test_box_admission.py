@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -182,18 +181,11 @@ async def test_authoritative_cancelled_revision_is_revoked():
 
 
 @pytest.mark.asyncio
-async def test_cloud_box_readiness_failure_aborts_service_initialization(tmp_path):
-    workspace_root = tmp_path / 'box' / 'workspaces'
-    workspace_root.mkdir(parents=True)
+async def test_cloud_box_readiness_failure_aborts_service_initialization():
     box_config = {
         'enabled': True,
         'backend': 'nsjail',
         'runtime': {'endpoint': 'ws://box:5410'},
-        'local': {
-            'host_root': str(tmp_path / 'box'),
-            'default_workspace': str(workspace_root),
-            'allowed_mount_roots': [str(tmp_path / 'box')],
-        },
         'admission': {
             'required': True,
             'logical_session_id': 'global',
@@ -206,14 +198,11 @@ async def test_cloud_box_readiness_failure_aborts_service_initialization(tmp_pat
     }
     client = SimpleNamespace(
         initialize=AsyncMock(),
-        verify_shared_workspace=AsyncMock(
-            side_effect=lambda marker_name: {
-                'marker_name': marker_name,
-                'size': (workspace_root / marker_name).stat().st_size,
-                'sha256': hashlib.sha256((workspace_root / marker_name).read_bytes()).hexdigest(),
-            }
-        ),
         get_backend_info=AsyncMock(return_value={'name': 'docker', 'available': True}),
+        upload_file=AsyncMock(),
+        download_file=AsyncMock(),
+        prepare_artifact=AsyncMock(),
+        cleanup_run_files=AsyncMock(),
     )
     app = SimpleNamespace(
         logger=Mock(),

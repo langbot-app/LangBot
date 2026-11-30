@@ -311,17 +311,10 @@ box:
         read_only_rootfs: true
         workspace_quota_mb: 0
         readiness_cache_sec: 15
-    # 本地工作目录、Skill 目录、挂载根目录与可选磁盘配额。
+    # 本地沙箱安全预设、自定义镜像与可选磁盘配额。
     local:
         profile: 'default'
         image: ''
-        # Docker 部署应改为容器可挂载的绝对宿主机路径。
-        host_root: './data/box'
-        default_workspace: ''
-        skills_root: 'skills'
-        allowed_mount_roots:
-            - './data/box'
-            - '/tmp'
         workspace_quota_mb: null
     # 每个 MCP stdio 进程的默认 nsjail cgroup 内存上限（MiB）。
     default_memory_mb: 1536
@@ -418,7 +411,7 @@ space:
 - `box.backend` 可选 `local`、`docker`、`nsjail`、`e2b`；`box.runtime.endpoint` 用于连接外部 WebSocket Runtime，留空时使用本地自动管理 Runtime。
 - `box.limits` 限制会话、托管进程、已完成进程、Workspace 扫描条目、准入记录和 RPC 文件大小。
 - `box.admission` 是 Cloud v2 的强制准入与硬资源配额。普通 OSS 默认 `required: false`；聊天、Workspace 权益或工具调用都不能放宽 Runtime 拥有的限制。
-- `box.local` 配置本地工作目录、Skill 根目录、允许挂载根目录和可选磁盘配额。Docker 部署时，`host_root` 应使用 Box 容器可挂载的绝对宿主机路径。
+- `box.local` 配置安全预设、自定义镜像和可选磁盘配额。Box Runtime 自行管理会话私有工作区，并通过认证 RPC 与 Core 传输文件。
 - `box.default_memory_mb` 是每个 MCP stdio 进程的默认 nsjail cgroup 内存上限。Node.js MCP 通常比 Python MCP 占用更多内存；过低时常见 `return_code=137`。
 - `box.docker.cpu_limit_enabled: false` 只取消 Docker 的 CPU 参数，内存与 PID 限制仍然生效。
 - `box.e2b` 用于 E2B 或自托管兼容服务。

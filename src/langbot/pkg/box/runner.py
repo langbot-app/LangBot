@@ -29,11 +29,11 @@ class RunBoxBinding:
     exported: dict = field(default_factory=dict)
     submitted: set = field(default_factory=set)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    read_only_mounts: list[dict] = field(default_factory=list)
     exported_fingerprints: dict = field(default_factory=dict)
     import_scopes: set[str] = field(default_factory=set)
     read_content_bytes: int = 0
     closing: bool = False
+    timed_out_reset: bool = False
 
 
 def prepare_input_files(query, agent_input):
@@ -241,31 +241,17 @@ class RunnerBoxService:
         else:
             session_id = 'runner-' + hashlib.sha256(key.encode()).hexdigest()
         # Plugin options cannot override policy, host mounts, or execution identity.
-        names = request.options.get('mounts', [])
-        if not isinstance(names, list) or len(names) > 16 or any(not isinstance(name, str) for name in names):
-            raise BoxValidationError('Box mounts must be a list of at most 16 names')
-        if set(request.options) - {'image', 'mounts'}:
+        if 'mounts' in request.options or 'local_mounts' in request.options:
             raise BoxValidationError(
-                'Only the Box image and mount names can be specified; resource limits are Host-owned'
+                'Local Box mounts are no longer supported; remove mounts from the runner configuration'
             )
-        if names:
-            if self.box.managed_admission_required or self.box.file_transfer_mode != 'network':
-                raise BoxValidationError(
-                    'Local mounts require self-hosted Docker with box.file_transfer_mode=network '
-                    'and box.workspace_mode=private. Save any shared workspace files before switching modes.'
-                )
-            session_id += '-mounts-' + hashlib.sha256(json.dumps(sorted(names)).encode()).hexdigest()
-        spec = {'session_id': session_id, **{key: value for key, value in request.options.items() if key != 'mounts'}}
-        if names:
-            spec['local_mounts'] = names
-        from ..provider.tools.loaders.skill import build_execution_mounts
-
-        mounts = build_execution_mounts(self.box.ap, query) if query is not None else []
+        if set(request.options) - {'image'}:
+            raise BoxValidationError('Only the Box image can be specified; resource limits are Host-owned')
+        spec = {'session_id': session_id, **request.options}
         backend = getattr(query, '_sandbox_backend', None) if query is not None else None
         result = await self.box.create_session(
             context,
             spec,
-            trusted_read_only_mounts=mounts,
             selected_backend=backend,
             selected_e2b_config=getattr(query, '_sandbox_e2b_config', None) if query is not None else None,
             selected_limits=getattr(query, '_sandbox_limits', None) if query is not None else None,
@@ -300,8 +286,6 @@ class RunnerBoxService:
             return self.binding_info(current)
         fields = ('image', 'network', 'cpus', 'memory_mb', 'pids_limit', 'read_only_rootfs', 'persistent')
         spec = {key: item[key] for key in fields if key in item}
-        if item.get('local_mounts'):
-            spec['local_mounts'] = item['local_mounts']
         if backend is not None:
             spec['backend'] = backend
         limits = getattr(query, '_sandbox_limits', {}) or {}
@@ -316,22 +300,17 @@ class RunnerBoxService:
                 raise BoxValidationError('Box does not match the task E2B configuration')
         if item.get('backend_name') == 'e2b' and selected_config:
             spec['e2b_config'] = selected_config['config']
-        from ..provider.tools.loaders.skill import build_execution_mounts
-
-        generation = None
-        if self.box.file_transfer_mode == 'network':
-            generation = item.get('session_generation')
-            if not isinstance(generation, str) or not generation:
-                raise BoxValidationError(
-                    'Box Runtime does not expose session generations; upgrade Core and Box Runtime together'
-                )
+        generation = item.get('session_generation')
+        if not isinstance(generation, str) or not generation:
+            raise BoxValidationError(
+                'Box Runtime does not expose session generations; upgrade Core and Box Runtime together'
+            )
         binding = RunBoxBinding(
             run_id,
             box_id,
             spec,
             run_id,
             session_generation=generation,
-            read_only_mounts=build_execution_mounts(self.box.ap, query),
         )
         object.__setattr__(query, '_box_binding', binding)
         return self.binding_info(binding)
@@ -369,16 +348,7 @@ class RunnerBoxService:
                         key,
                         max_bytes=self.box._ATTACHMENT_MAX_BYTES,
                     )
-                    if self.box.file_transfer_mode == 'network':
-                        resolved = (component, authorized['content'])
-                    else:
-                        component = component.model_copy(
-                            update={
-                                'base64': base64.b64encode(authorized['content']).decode('ascii'),
-                                'url': '',
-                                'path': '',
-                            }
-                        )
+                    resolved = (component, authorized['content'])
                 if resolved is not None:
                     items = await self.box.materialize_inbound_attachments(transfer, resolved=resolved)
                 else:
