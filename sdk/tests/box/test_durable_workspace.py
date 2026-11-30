@@ -38,7 +38,7 @@ def spec(ctx, name="assistant", **kwargs):
     return BoxSpec(session_id=namespace_session_id(ctx, name), cmd="true", **kwargs)
 
 
-async def start(tmp_path, monkeypatch, mode="network"):
+async def start(tmp_path, monkeypatch):
     monkeypatch.setenv(
         "LANGBOT_BOX_CONFIG",
         json.dumps(
@@ -57,7 +57,7 @@ async def start(tmp_path, monkeypatch, mode="network"):
         instance_id="durable-instance",
         data_dir=tmp_path / "identity",
     )
-    runtime.init({"backend": "docker", "file_transfer_mode": mode})
+    runtime.init({"backend": "docker"})
     await runtime.initialize()
     return runtime
 
@@ -210,11 +210,11 @@ async def test_a_failed_start_can_be_tried_again(tmp_path, monkeypatch):
     await stop(runtime)
 
 
-async def test_shared_directories_have_none(tmp_path, monkeypatch):
-    runtime = await start(tmp_path, monkeypatch, mode="legacy")
+async def test_durable_workspace_requires_workspace_context(tmp_path, monkeypatch):
+    runtime = await start(tmp_path, monkeypatch)
     with pytest.raises(BoxValidationError, match="Durable workspaces require"):
-        await runtime.create_session(spec(context()), action_context=context())
-    assert (await runtime.get_status())["features"] == []
+        await runtime.create_session(spec(context()), action_context=None)
+    assert "durable_workspace" in (await runtime.get_status())["features"]
     await stop(runtime)
 
 

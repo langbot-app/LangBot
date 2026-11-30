@@ -1322,12 +1322,18 @@ async def test_cancelled_upload_cleans_staging_without_publication(backend, tmp_
 
 @pytest.mark.asyncio
 async def test_workspace_connections_ignore_deployment_env_and_hide_provider_key_errors(
-    logger, monkeypatch, caplog
+    logger, monkeypatch, caplog, tmp_path
 ):
     from langbot_plugin.box import e2b_backend as module
     from langbot_plugin.box.models import E2BConnectionConfig
     from langbot_plugin.box.runtime import BoxRuntime
+    from langbot_plugin.entities.io.context import ActionContext
 
+    context = ActionContext(
+        instance_uuid="test-instance",
+        workspace_uuid="test-workspace",
+        placement_generation=1,
+    )
     monkeypatch.setenv("E2B_API_KEY", "deployment-key")
     monkeypatch.setenv("E2B_API_URL", "http://deployment-api.test")
     monkeypatch.setenv("E2B_SANDBOX_URL", "http://deployment-sandbox.test")
@@ -1353,13 +1359,17 @@ async def test_workspace_connections_ignore_deployment_env_and_hide_provider_key
     )
     monkeypatch.setattr(module, "_check_e2b_available", lambda: True)
     monkeypatch.setattr(module, "_AsyncSandbox", api)
-    runtime = BoxRuntime(logger, backends=[], session_ttl_sec=0)
+    runtime = BoxRuntime(
+        logger, backends=[], session_ttl_sec=0, data_dir=tmp_path / "box"
+    )
     try:
         await runtime.create_session(
-            BoxSpec(session_id="a", backend="e2b", e2b_config=a)
+            BoxSpec(session_id="a", backend="e2b", e2b_config=a),
+            action_context=context,
         )
         await runtime.create_session(
-            BoxSpec(session_id="b", backend="e2b", e2b_config=b)
+            BoxSpec(session_id="b", backend="e2b", e2b_config=b),
+            action_context=context,
         )
         calls = api.create.await_args_list
         assert (
@@ -1375,7 +1385,8 @@ async def test_workspace_connections_ignore_deployment_env_and_hide_provider_key
 
         with pytest.raises(BoxSessionConflictError):
             await runtime.create_session(
-                BoxSpec(session_id="a", backend="e2b", e2b_config=b)
+                BoxSpec(session_id="a", backend="e2b", e2b_config=b),
+                action_context=context,
             )
         await runtime.delete_session("a")
         assert api.kill.await_args.kwargs["api_key"] == "private-a"
@@ -1383,7 +1394,8 @@ async def test_workspace_connections_ignore_deployment_env_and_hide_provider_key
         api.create.side_effect = RuntimeError("upstream leaked private-a")
         with pytest.raises(BoxError) as caught:
             await runtime.create_session(
-                BoxSpec(session_id="failed", backend="e2b", e2b_config=a)
+                BoxSpec(session_id="failed", backend="e2b", e2b_config=a),
+                action_context=context,
             )
         import traceback
 

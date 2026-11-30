@@ -22,7 +22,10 @@ from langbot_plugin.entities.io.actions.enums import CommonAction
 from langbot_plugin.entities.io.errors import ActionCallTimeoutError
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.runtime.io.handler import (
+    BOX_FILE_CHUNK_INITIAL_ADAPTIVE_LENGTH,
     BOX_FILE_CHUNK_LENGTH,
+    BOX_FILE_CHUNK_MAX_LENGTH,
+    BOX_FILE_CHUNK_MIN_ADAPTIVE_LENGTH,
     FILE_CHUNK_LENGTH,
     Handler,
 )
@@ -47,13 +50,21 @@ async def wire_handler(tmp_path):
         await handler.close()
 
 
+_BASE_INIT_ACK = {
+    "initialized": True,
+    "network_workspace": True,
+    "directory_archive": True,
+    "artifact_cache_preflight": True,
+}
+
+
 @pytest.fixture
 async def box_handler(tmp_path, monkeypatch):
     monkeypatch.setenv(PLUGIN_FILE_STORAGE_DIR_ENV, str(tmp_path / "box-transfers"))
     runtime = SimpleNamespace(
         max_rpc_file_bytes=2 * 1024 * 1024,
         max_admission_records=100,
-        network_workspace=False,
+        network_workspace=True,
         init=Mock(),
     )
     handler = BoxServerHandler(
@@ -105,19 +116,24 @@ async def test_generic_channels_keep_legacy_chunks(wire_handler, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ack", [None, False, 1, "true", True])
 async def test_client_requires_an_exact_capability_ack(wire_handler, monkeypatch, ack):
-    call = AsyncMock(return_value={"initialized": True, "file_chunk_256k": ack})
+    call = AsyncMock(return_value={**_BASE_INIT_ACK, "file_chunk_256k": ack})
     monkeypatch.setattr(wire_handler, "call_action", call)
     client = ActionRPCBoxClient(_LOGGER)
     client.set_handler(wire_handler)
     config = {"backend": "docker"}
     await client.init(config)
     assert config == {"backend": "docker"}
-    assert call.await_args.args[1] == {"backend": "docker", "file_chunk_256k": True}
+    assert call.await_args.args[1] == {
+        "backend": "docker",
+        "file_chunk_256k": True,
+        "file_chunk_max_bytes": BOX_FILE_CHUNK_MAX_LENGTH,
+    }
     assert wire_handler._file_chunk_length == (
         BOX_FILE_CHUNK_LENGTH if ack is True else FILE_CHUNK_LENGTH
     )
     # Offering receive capacity does not imply that the peer accepted larger sends.
-    assert wire_handler._file_chunk_receive_limit == BOX_FILE_CHUNK_LENGTH
+    assert wire_handler._file_chunk_receive_limit == BOX_FILE_CHUNK_MAX_LENGTH
+    assert wire_handler._file_chunk_binary_send_enabled is False
 
 
 @pytest.mark.asyncio
@@ -125,7 +141,7 @@ async def test_new_client_with_old_init_ack_keeps_legacy_sends(
     wire_handler, monkeypatch
 ):
     monkeypatch.setattr(
-        wire_handler, "call_action", AsyncMock(return_value={"initialized": True})
+        wire_handler, "call_action", AsyncMock(return_value=dict(_BASE_INIT_ACK))
     )
     client = ActionRPCBoxClient(_LOGGER)
     client.set_handler(wire_handler)
@@ -135,7 +151,7 @@ async def test_new_client_with_old_init_ack_keeps_legacy_sends(
 
 @pytest.mark.asyncio
 async def test_custom_handler_without_chunk_capability_does_not_offer_it():
-    handler = SimpleNamespace(call_action=AsyncMock(return_value={"initialized": True}))
+    handler = SimpleNamespace(call_action=AsyncMock(return_value=dict(_BASE_INIT_ACK)))
     client = ActionRPCBoxClient(_LOGGER)
     client.set_handler(handler)
     config = {"backend": "docker", "file_chunk_256k": True}
@@ -169,7 +185,7 @@ async def test_old_client_and_new_server_keep_the_original_init_response(box_han
     )
     assert response.data == {
         "initialized": True,
-        "network_workspace": False,
+        "network_workspace": True,
         "directory_archive": True,
         "artifact_cache_preflight": True,
     }
@@ -211,7 +227,7 @@ async def test_client_accepts_a_large_download_before_the_init_ack(
         assert action is LangBotToBoxAction.INIT and data["file_chunk_256k"] is True
         assert wire_handler._file_chunk_length == FILE_CHUNK_LENGTH
         await receive_chunk(wire_handler, key, content)
-        return {"initialized": True, "file_chunk_256k": True}
+        return {**_BASE_INIT_ACK, "file_chunk_256k": True}
 
     monkeypatch.setattr(wire_handler, "call_action", init_then_download)
     client = ActionRPCBoxClient(_LOGGER)
@@ -549,24 +565,35 @@ async def test_large_chunks_still_require_order_and_one_context(wire_handler):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("peer", ["new-pair", "legacy-server", "legacy-client"])
+@pytest.mark.parametrize(
+    "peer", ["new-pair", "256k-server", "legacy-server", "legacy-client"]
+)
 async def test_incompressible_two_mib_roundtrip_negotiation_and_both_legacy_fallbacks(
     network_box, monkeypatch, peer
 ):
-    if peer == "legacy-server":
+    if peer in {"legacy-server", "256k-server"}:
         register = BoxServerHandler._register_actions
 
-        def register_legacy_init(self):
+        def register_compat_init(self):
             register(self)
 
-            async def legacy_init(data):
+            async def compat_init(data):
                 self._require_host_control()
-                self._runtime.init(data)
-                return ActionResponse.success({"initialized": True})
+                cfg = dict(data)
+                large = cfg.pop("file_chunk_256k", False) is True
+                cfg.pop("file_chunk_max_bytes", None)
+                cfg.pop("file_chunk_binary", None)
+                self._runtime.init(cfg)
+                if peer == "256k-server" and large:
+                    self._configure_box_file_chunks(True)
+                    return ActionResponse.success(
+                        {**_BASE_INIT_ACK, "file_chunk_256k": True}
+                    )
+                return ActionResponse.success(dict(_BASE_INIT_ACK))
 
-            self.actions[LangBotToBoxAction.INIT.value] = legacy_init
+            self.actions[LangBotToBoxAction.INIT.value] = compat_init
 
-        monkeypatch.setattr(BoxServerHandler, "_register_actions", register_legacy_init)
+        monkeypatch.setattr(BoxServerHandler, "_register_actions", register_compat_init)
     async with network_box.connect() as (client, handler):
         client_chunks, server_chunks = [], []
         client_call, server_call = handler.call_action, BoxServerHandler.call_action
@@ -579,6 +606,7 @@ async def test_incompressible_two_mib_roundtrip_negotiation_and_both_legacy_fall
                         data["chunk_amount"],
                         data["chunk_size"],
                         kwargs.get("action_context"),
+                        isinstance(data.get("_chunk_bytes"), bytes),
                     )
                 )
             return await client_call(action, data, **kwargs)
@@ -591,6 +619,7 @@ async def test_incompressible_two_mib_roundtrip_negotiation_and_both_legacy_fall
                         data["chunk_amount"],
                         data["chunk_size"],
                         kwargs.get("action_context"),
+                        isinstance(data.get("_chunk_bytes"), bytes),
                     )
                 )
             return await server_call(self, action, data, **kwargs)
@@ -613,8 +642,117 @@ async def test_incompressible_two_mib_roundtrip_negotiation_and_both_legacy_fall
             )
             == content
         )
-        count, length = (8, 256 * 1024) if peer == "new-pair" else (128, 16 * 1024)
+        if peer == "new-pair":
+            # The test fixture opens websockets.connect without max_size (1 MiB
+            # default), so negotiation automatically caps chunks at 512 KiB and
+            # enables raw binary WebSocket frames without exceeding max_size.
+            count, length, expect_binary = (4, 512 * 1024, True)
+        elif peer == "256k-server":
+            count, length, expect_binary = (8, 256 * 1024, False)
+        else:
+            count, length, expect_binary = (128, 16 * 1024, False)
         for chunks in (client_chunks, server_chunks):
             assert chunks == [
-                (index, count, length, _CONTEXT) for index in range(count)
+                (index, count, length, _CONTEXT, expect_binary)
+                for index in range(count)
             ]
+
+
+@pytest.mark.asyncio
+async def test_adaptive_chunk_sizing_ramps_up_on_fast_link_and_backs_off_on_slow_rtt(
+    wire_handler, monkeypatch
+):
+    wire_handler._configure_box_file_chunks(
+        True, max_chunk_bytes=BOX_FILE_CHUNK_MAX_LENGTH
+    )
+    assert wire_handler._adaptive_file_chunk_length == (
+        BOX_FILE_CHUNK_INITIAL_ADAPTIVE_LENGTH
+    )
+    simulated_rtt = 0.01
+    now = 100.0
+    recorded_sizes: list[int] = []
+
+    class FakeLoop:
+        def time(self):
+            return now
+
+    async def fake_call(action, data, **kwargs):
+        nonlocal now
+        assert action is CommonAction.FILE_CHUNK
+        recorded_sizes.append(data["chunk_size"])
+        now += simulated_rtt
+        return {}
+
+    monkeypatch.setattr(asyncio, "get_running_loop", lambda: FakeLoop())
+    monkeypatch.setattr(wire_handler, "call_action", fake_call)
+
+    # Small file (< adaptive target) must not prematurely ramp the chunk size.
+    await wire_handler.send_file(b"x" * 1024, "bin")
+    assert wire_handler._adaptive_file_chunk_length == (
+        BOX_FILE_CHUNK_INITIAL_ADAPTIVE_LENGTH
+    )
+
+    # Fast full 1 MiB chunk ramps target up to the 2 MiB ceiling.
+    await wire_handler.send_file(b"x" * BOX_FILE_CHUNK_INITIAL_ADAPTIVE_LENGTH, "bin")
+    assert wire_handler._adaptive_file_chunk_length == BOX_FILE_CHUNK_MAX_LENGTH
+
+    # Next 2 MiB file uses the adapted 2 MiB chunk size in a single chunk.
+    recorded_sizes.clear()
+    simulated_rtt = 1.2  # Slow chunk (> 0.75s) triggers halving backoff.
+    await wire_handler.send_file(b"x" * BOX_FILE_CHUNK_MAX_LENGTH, "bin")
+    assert recorded_sizes == [BOX_FILE_CHUNK_MAX_LENGTH]
+    assert wire_handler._adaptive_file_chunk_length == 1024 * 1024
+
+    # Repeated slow chunks back off smoothly down to the 64 KiB floor.
+    for expected_after in (512 * 1024, 256 * 1024, 128 * 1024, 64 * 1024, 64 * 1024):
+        await wire_handler.send_file(b"x" * 64 * 1024, "bin")
+        assert wire_handler._adaptive_file_chunk_length == expected_after
+    assert wire_handler._adaptive_file_chunk_length == (
+        BOX_FILE_CHUNK_MIN_ADAPTIVE_LENGTH
+    )
+
+    # Timeout also halves chunk size safely without dropping below the floor.
+    wire_handler._adaptive_file_chunk_length = 512 * 1024
+
+    async def timeout_call(action, data, **kwargs):
+        raise ActionCallTimeoutError("chunk timed out")
+
+    monkeypatch.setattr(wire_handler, "call_action", timeout_call)
+    with pytest.raises(ActionCallTimeoutError):
+        await wire_handler.send_file(b"x" * 512 * 1024, "bin")
+    assert wire_handler._adaptive_file_chunk_length == 256 * 1024
+
+
+@pytest.mark.asyncio
+async def test_unnegotiated_and_spoofed_binary_chunks_are_rejected(wire_handler):
+    key = "ft1_" + "9" * 64 + ".bin"
+    token = wire_handler._current_action_context.set(_CONTEXT)
+    try:
+        # Unnegotiated raw bytes are rejected.
+        with pytest.raises(ValueError, match="not negotiated"):
+            await wire_handler.actions[CommonAction.FILE_CHUNK.value](
+                {
+                    "file_key": key,
+                    "_chunk_bytes": b"raw-bytes",
+                    "chunk_index": 0,
+                    "chunk_amount": 1,
+                }
+            )
+        # JSON text payloads cannot spoof _chunk_bytes with a string.
+        with pytest.raises(ValueError, match="protocol limit"):
+            await wire_handler.actions[CommonAction.FILE_CHUNK.value](
+                {
+                    "file_key": key,
+                    "_chunk_bytes": "not-bytes",
+                    "chunk_index": 0,
+                    "chunk_amount": 1,
+                }
+            )
+    finally:
+        wire_handler._current_action_context.reset(token)
+
+    # Malformed binary envelopes are rejected by the frame decoder.
+    with pytest.raises(ValueError, match="magic"):
+        Handler._decode_binary_file_chunk_frame(b"BAD!0000")
+    with pytest.raises(ValueError, match="header length"):
+        Handler._decode_binary_file_chunk_frame(b"LBF1\x00\x00\x00\x00")

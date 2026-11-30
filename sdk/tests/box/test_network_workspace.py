@@ -70,16 +70,14 @@ async def network_runtime(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "mode,ack,accepted",
+    "ack,accepted",
     [
-        ("legacy", {}, True),
-        ("network", {}, False),
-        ("network", {"network_workspace": False}, False),
-        ("network", {"network_workspace": True}, False),
-        ("network", {"network_workspace": True, "directory_archive": False}, False),
-        ("network", {"network_workspace": True, "directory_archive": True}, False),
+        ({}, False),
+        ({"network_workspace": False}, False),
+        ({"network_workspace": True}, False),
+        ({"network_workspace": True, "directory_archive": False}, False),
+        ({"network_workspace": True, "directory_archive": True}, False),
         (
-            "network",
             {
                 "network_workspace": True,
                 "directory_archive": True,
@@ -88,7 +86,6 @@ async def network_runtime(tmp_path, monkeypatch):
             False,
         ),
         (
-            "network",
             {
                 "network_workspace": True,
                 "directory_archive": True,
@@ -97,7 +94,6 @@ async def network_runtime(tmp_path, monkeypatch):
             False,
         ),
         (
-            "network",
             {
                 "network_workspace": True,
                 "directory_archive": True,
@@ -107,24 +103,23 @@ async def network_runtime(tmp_path, monkeypatch):
         ),
     ],
 )
-async def test_init_requires_explicit_network_ack(mode, ack, accepted):
+async def test_init_requires_explicit_network_ack(ack, accepted):
     client = ActionRPCBoxClient(_LOGGER)
     client.set_handler(mock.Mock(call_action=mock.AsyncMock(return_value=ack)))
     if accepted:
-        await client.init({"file_transfer_mode": mode})
+        await client.init({"backend": "docker"})
     else:
         with pytest.raises(BoxRuntimeCompatibilityError, match="updated Box Runtime"):
-            await client.init({"file_transfer_mode": mode})
+            await client.init({"backend": "docker"})
 
 
 async def test_owned_workspace_reuse_transfer_storage_and_stop(
     network_runtime, tmp_path
 ):
     runtime, backend = network_runtime
-    original = runtime._default_workspace()
+    original = runtime._runtime_workspace_root()
     runtime.init(
         {
-            "file_transfer_mode": "network",
             "local": {
                 "host_root": str(tmp_path / "core"),
                 "default_workspace": str(tmp_path / "core"),
@@ -132,9 +127,8 @@ async def test_owned_workspace_reuse_transfer_storage_and_stop(
             },
         }
     )
-    assert runtime._default_workspace() == original
-    assert runtime._allowed_mount_roots() != ["/"]
-    legacy = Path(original, "tenants", "keep")
+    assert runtime._runtime_workspace_root() == original
+    legacy = Path(tmp_path / "core", "tenants", "keep")
     legacy.mkdir(parents=True)
     (legacy / "data").write_text("legacy data")
     spec = _spec()

@@ -81,7 +81,7 @@ LangBot 官方镜像内置 **nsjail 和 Docker CLI**，不包含 dockerd。本�
   容器内默认主机名是 `langbot_box`（带下划线），而下划线不是合法的 Kubernetes DNS 名称，因此清单中**必须显式**用合法的 Service 名 `langbot-box` 指定端点，不能依赖容器内默认值。
 </Note>
 
-- Box 的工作根目录由自身的 `LANGBOT_BOX_CONFIG` 配置；清单将 `local.host_root` 设为 `/app/data/box`，并将该路径列入 `local.allowed_mount_roots`。其他执行配置由 Core 通过 INIT RPC 下发，Box 不读取自身的 `BOX__*` 环境变量。`network` 模式不接受 Core 提供的本地根目录；Core 上的 `BOX__LOCAL__*` 和 `SKILLS__ROOT` 保留用于旧 `legacy` 部署及迁移来源。
+- Box Runtime 在 `--data-dir /app/data/box` 下自行管理私有工作区和制品缓存目录。其他执行配置由 Core 通过 INIT RPC 下发，Box 不读取 Core 的 `BOX__*` 环境变量，也不接受 Core 传入的宿主机路径。Core 的 `SKILLS__ROOT` 仅用于 `skills.persistence: filesystem` 或旧 Skill 迁移来源。
 
 ### 安全提示
 

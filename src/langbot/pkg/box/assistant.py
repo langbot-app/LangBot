@@ -89,8 +89,6 @@ class AssistantSandbox:
             }
         if backend.get('name') == 'host':
             return {**result, 'state': 'unsafe'}
-        if box.file_transfer_mode != 'network':
-            return {**result, 'state': 'shared_files'}
         if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in status.get('features', ()):
             return {**result, 'state': 'outdated'}
         if not settings.enabled:

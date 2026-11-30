@@ -9,6 +9,7 @@ import datetime as dt
 import hashlib
 import io
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 import zipfile
 
@@ -24,6 +25,7 @@ from langbot_plugin.box.models import BoxHostMountMode, BoxSpec
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.security import BOX_CONTROL_TOKEN_HEADER, BOX_INSTANCE_HEADER
 from langbot_plugin.box.server import create_app
+from langbot_plugin.box.tenancy import namespace_session_id
 from langbot_plugin.entities.io.actions.enums import CommonAction
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
@@ -45,13 +47,11 @@ _MAX_BYTES = 2 * 1024 * 1024
 
 
 @pytest.fixture
-async def network_box(tmp_path, monkeypatch, request):
+async def network_box(tmp_path, monkeypatch):
     """Keep Core staging and Runtime workspace in separate directory trees."""
     monkeypatch.delenv("LANGBOT_BOX_CONFIG", raising=False)
     runtime_root = tmp_path / "runtime"
     runtime_root.mkdir()
-    workspace = runtime_root / "workspace"
-    workspace.mkdir()
     transfer_root = runtime_root / "transfers"
     monkeypatch.setenv(PLUGIN_FILE_STORAGE_DIR_ENV, str(transfer_root))
     logger = logging.getLogger(__name__)
@@ -61,11 +61,9 @@ async def network_box(tmp_path, monkeypatch, request):
         instance_id=_CONTEXT.instance_uuid,
         data_dir=runtime_root / "identity",
     )
-    mode = getattr(request, "param", "legacy")
     runtime.init(
         {
             "backend": "host",
-            "file_transfer_mode": mode,
             "limits": {"max_rpc_file_bytes": _MAX_BYTES},
         }
     )
@@ -113,12 +111,11 @@ async def network_box(tmp_path, monkeypatch, request):
     try:
         async with connect() as (client, handler):
             await client.create_session(
-                BoxSpec(
-                    session_id="files",
-                    host_path=str(workspace) if mode == "legacy" else None,
-                ),
+                BoxSpec(session_id="files"),
                 action_context=_CONTEXT,
             )
+            physical_id = namespace_session_id(_CONTEXT, "files")
+            workspace = Path(runtime._sessions[physical_id].info.host_path)
             yield SimpleNamespace(
                 client=client,
                 handler=handler,
@@ -305,18 +302,20 @@ async def test_symlinks_cannot_redirect_upload_or_download(network_box, tmp_path
 
 
 @pytest.mark.asyncio
-async def test_read_only_workspace_rejects_upload(network_box, tmp_path):
-    readonly = tmp_path / "readonly"
-    readonly.mkdir()
-    (readonly / "existing.bin").write_bytes(b"original")
+async def test_read_only_workspace_rejects_upload(network_box):
     await network_box.client.create_session(
         BoxSpec(
             session_id="readonly",
-            host_path=str(readonly),
             host_path_mode=BoxHostMountMode.READ_ONLY,
         ),
         action_context=_CONTEXT,
     )
+    readonly = Path(
+        network_box.runtime._sessions[
+            namespace_session_id(_CONTEXT, "readonly")
+        ].info.host_path
+    )
+    (readonly / "existing.bin").write_bytes(b"original")
     assert (
         await network_box.client.download_file(
             "readonly", "/workspace/existing.bin", action_context=_CONTEXT
@@ -692,7 +691,6 @@ async def test_download_timeout_cleans_partial_receiver_and_can_retry(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("network_box", ["network"], indirect=True)
 async def test_generation_fences_all_file_rpcs_after_replacement(network_box):
     from langbot_plugin.box.errors import BoxSessionNotFoundError
 

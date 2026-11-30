@@ -41,10 +41,10 @@ Box API、Agent ツール、セッションスコープ、ライフサイクル�
 | 症状 | まず確認すること |
 |------|---------|
 | Agent に `exec/read/write` ツールがない | `box.enabled`、バックエンドが利用可能か、チャットが組み込み Agent を使用しているか |
-| Skill 一覧が空 | Box Runtime の状態、`box.local.skills_root`、チャットのバインド |
-| stdio MCP の起動に失敗 | Box Runtime の状態、MCP コマンドと環境変数、起動タイムアウト |
-| Docker デプロイでサンドボックスが起動しない | `langbot_box` が `docker.sock` をマウントしているか、Box ルートディレクトリのパスが一致しているか |
-| ファイル読み書きに失敗 | `box.local.host_root`、`box.local.allowed_mount_roots` |
+| Skill 一覧が空 | Core Skill リポジトリ（`skills.*`）、チャットのバインド |
+| stdio MCP の起動に失敗 | Box Runtime の状態、MCP コマンドと環境変数、起動タイムアウト（削除された `box.host_path` が設定されていないか確認） |
+| Docker デプロイでサンドボックスが起動しない | `langbot_box` が `docker.sock` をマウントしているか、`LANGBOT_BOX_ROOT` がホストマウントパスと一致しているか |
+| ファイル読み書きに失敗 | Box Runtime 接続状態、ワークスペースクォータ（`box.local.workspace_quota_mb`）、書き込み権限（`offline_readonly` は読み取り専用） |
 | バックエンド選択が効かない | `BOX__BACKEND` が `langbot_box` ではなく `langbot` サービスに設定されているか確認 |
 | Host バックエンドが利用できない | システムが POSIX で、`PATH` に `sh` があることを確認。Windows では WSL を使用 |
 | 外部 Host Box への接続が拒否される | LangBot と Box Runtime に同じ `LANGBOT_BOX_CONTROL_TOKEN` を設定 |

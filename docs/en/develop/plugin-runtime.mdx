@@ -117,7 +117,6 @@ Point LangBot's `data/config.yaml` at the local Box Runtime:
 box:
   enabled: true
   backend: local
-  file_transfer_mode: network
   runtime:
     endpoint: ws://127.0.0.1:5410
 ```
@@ -135,11 +134,11 @@ export LANGBOT_BOX_CONTROL_TOKEN='<the exact same high-entropy secret on both si
 
 Once Box Runtime configures a token, it rejects LangBot clients without the same value. Configuring only the LangBot side does not enable authentication on Box Runtime; an explicitly configured value shorter than 32 characters is still rejected by both sides. Do not commit the real value to configuration or Git.
 
-Set `box.file_transfer_mode: network` to transfer attachments through the authenticated Box connection without a shared Core/Runtime directory. Both sides need the SDK/Runtime file-transfer actions. The default `legacy` mode preserves existing transfer paths during rollout. In network mode, file bytes use chunked RPC. Small sandbox commands prepare output snapshots and acknowledge cleanup, including files outside `/workspace`. Temporary export snapshots require workspace disk space. Cloud startup also validates shared-workspace readiness, whose migration is tracked in stage 5 of #3010. Output export in network mode requires a writable workspace for temporary snapshots; use `legacy` for `offline_readonly` exports. In OSS network mode, writable E2B workspace files stay in the sandbox instead of being mirrored to the host.
+Core and Box always transfer attachments, Skill packages/drafts, and exported outputs over the authenticated Box connection without a shared Core/Runtime directory. File bytes use chunked RPC. Small sandbox commands prepare output snapshots and acknowledge cleanup, including files outside `/workspace`. Temporary export snapshots require writable workspace disk space (`offline_readonly` does not support output export). E2B workspace files stay in the sandbox instead of being mirrored to the host.
 
 ### Runtime package cache
 
-With matching Core and SDK sources, the Host can prepare immutable packages over the authenticated Box connection. Runtime verifies the archive and tree digest before making a read-only cache entry visible. Cache hits still require the current Workspace context; a digest alone grants no access. This prepares the network execution contract; existing Skill tools still use their current mount path during rollout.
+With matching Core and SDK sources, Core transfers immutable Skill packages over the authenticated Box connection. Runtime verifies the archive and tree digest before making a read-only cache entry visible. Cache hits still require the current Workspace context; a digest alone grants no access.
 
 ```yaml
 box:

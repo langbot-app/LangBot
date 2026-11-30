@@ -260,10 +260,7 @@ async def build_heartbeat_payload(
             }
             box_cfg = config.get('box', {})
             box_info['backend'] = box_cfg.get('backend', 'local')
-            try:
-                box_info['shares_fs'] = bool(box_service.shares_filesystem_with_box)
-            except Exception:
-                pass
+            box_info['shares_fs'] = False
             features['box'] = box_info
     except Exception:
         pass
