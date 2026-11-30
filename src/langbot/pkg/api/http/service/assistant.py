@@ -19,7 +19,15 @@ from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_writ
 from .assistant_context import model_context
 from .assistant_draft import DRAFT_TOOLS, advance
 from .assistant_pages import Viewers, describe, resolve
-from .assistant_tools import execute_tool, expand_draft, review_call, tool_definitions, validate_call
+from .assistant_tools import (
+    UNCONFIRMED_WRITES,
+    execute_tool,
+    expand_draft,
+    review_call,
+    start_workflow,
+    tool_definitions,
+    validate_call,
+)
 from .secrets import redact_secrets
 
 
@@ -359,6 +367,24 @@ class AssistantService:
             self._scope(context, conversation_id)
         return self._viewers.report(context, conversation_id, viewer, active=active, focused=focused, done=done)
 
+    async def _start_workflow(self, context, conversation, call, args, on_event):
+        earlier = [
+            message['tool']['result']['uuid']
+            for message in self.public_view(conversation)['messages']
+            if (message.get('tool') or {}).get('name') == 'start_workflow'
+            and isinstance(message['tool']['result'], dict)
+            and message['tool']['result'].get('uuid')
+        ]
+        started = await start_workflow(self.ap, context, args, earlier)
+        if started.get('error'):
+            return started
+        if on_event is not None:
+            # From here on the editor of this workflow shows that it is being built.
+            opening = json.dumps({'workflow_uuid': started['uuid']})[:-1] + ','
+            await on_event({'kind': 'draft', 'data': {'call': call['id'], 'delta': opening}})
+        page = {'page': 'processor', 'id': started['uuid']}
+        return {**started, 'is_enabled': False, **await self._open_page(context, conversation, page, on_event)}
+
     async def _open_page(self, context, conversation, args, on_event):
         run = self._runs.get(conversation['uuid'])
         try:
@@ -530,7 +556,8 @@ class AssistantService:
                         'name': function.get('name', ''),
                         'arguments': arguments,
                         'result': json.loads(content),
-                        'write': is_write(function.get('name', ''), arguments),
+                        'write': function.get('name') in UNCONFIRMED_WRITES
+                        or is_write(function.get('name', ''), arguments),
                         **_operation(function.get('name', ''), arguments),
                     }
                 messages.append(visible)
@@ -1012,6 +1039,14 @@ class AssistantService:
                     if func['name'] == 'open_page':
                         result = await self._open_page(
                             context, conversation, validate_call(context, 'open_page', arguments).model_dump(), on_event
+                        )
+                    elif func['name'] == 'start_workflow':
+                        result = await self._start_workflow(
+                            context,
+                            conversation,
+                            call,
+                            validate_call(context, 'start_workflow', arguments).model_dump(),
+                            on_event,
                         )
                     else:
                         result = await execute_tool(self.ap, context, func['name'], arguments)

@@ -202,7 +202,9 @@ class WorkflowTest(Arguments):
 
 class WorkflowDraft(Arguments):
     # Connections before steps: a draft is shown while it is written.
-    workflow_uuid: UUID | None = Field(default=None, description='The workflow to change; omit for a new one.')
+    workflow_uuid: UUID | None = Field(
+        default=None, description='The workflow to write; for a new one, the uuid start_workflow returned.'
+    )
     draft: str | None = Field(
         default=None,
         pattern=r'^d\d{1,4}$',
@@ -214,6 +216,12 @@ class WorkflowDraft(Arguments):
     )
     nodes: list[dict] = Field(default_factory=list, max_length=100, description='Steps to add, or to replace by id.')
     settings: list[dict] | None = Field(default=None, max_length=50, description='All settings; omit to keep them.')
+
+
+class StartWorkflow(Arguments):
+    name: str = Field(min_length=1, max_length=100, description="In the user's language.")
+    description: str = Field(default='', max_length=1000)
+    emoji: str | None = Field(default=None, max_length=16)
 
 
 class CheckWorkflow(WorkflowDraft):
@@ -254,6 +262,9 @@ class CreateKnowledgeBase(CreatePipeline):
     creation_settings: dict = Field(default_factory=dict)
     retrieval_settings: dict = Field(default_factory=dict)
 
+
+#: Change something without being confirmed, because nothing depends on it yet.
+UNCONFIRMED_WRITES = frozenset({'start_workflow'})
 
 #: Each entry is ``(schema, description, writes, extra_permission)``. ``writes``
 #: selects resource.manage vs resource.view; ``extra_permission`` narrows a tool
@@ -327,6 +338,14 @@ TOOLS = {
         'Read a saved workflow in the form drafts are written in. Secrets show as *** and are kept when sent back.',
         False,
         None,
+    ),
+    'start_workflow': (
+        StartWorkflow,
+        'Begin a new workflow: creates an empty one, turned off, and opens it for the user, who then watches it being '
+        'built. Needs no confirmation; save_workflow with its uuid does. Not for changing a workflow, and not when an '
+        'empty workflow is open already.',
+        False,
+        Permission.RESOURCE_MANAGE,
     ),
     'check_workflow': (
         CheckWorkflow,
@@ -458,6 +477,38 @@ def _revision(stored):
     return str((stored or {}).get('updated_at') or '')
 
 
+def untouched(workflow) -> bool:
+    """A workflow nobody has put anything into yet."""
+    graph = (workflow or {}).get('graph') or {}
+    return (
+        workflow is not None
+        and not workflow.get('is_enabled')
+        and len(graph.get('nodes') or []) <= 1
+        and not graph.get('edges')
+    )
+
+
+async def start_workflow(ap, context, args: dict, earlier: list[str]) -> dict:
+    """An empty workflow to build in; one of this conversation that was left empty is used again."""
+    data = {key: args[key] for key in ('name', 'description', 'emoji') if args.get(key)}
+    try:
+        for workflow_uuid in reversed(earlier):
+            if untouched(await ap.workflow_service.get_workflow(context, workflow_uuid)):
+                saved = await ap.application_api.execute(
+                    'workflow.update', context, {'workflow_uuid': workflow_uuid, 'workflow_data': data}
+                )
+                break
+        else:
+            saved = await ap.application_api.execute(
+                'workflow.create', context, {'workflow_data': {**data, 'is_enabled': False}}
+            )
+    except (ValueError, ApplicationAPIException) as exc:
+        # A limit of the Workspace, for example.
+        return {'error': str(exc)}
+    workflow = saved['workflow']
+    return {'uuid': workflow['uuid'], 'name': workflow['name']}
+
+
 async def review_call(ap, context, name: str, arguments: dict) -> tuple[dict, dict | None]:
     """Before anyone is asked to confirm: the arguments to show, or why it cannot work."""
     if name != 'save_workflow':
@@ -470,9 +521,9 @@ async def review_call(ap, context, name: str, arguments: dict) -> tuple[dict, di
     if workflow_builder.errors(issues):
         return arguments, {'error': 'The draft has errors', 'issues': workflow_builder.errors(issues)}
     shown = {
-        **workflow_builder.preview(graph, stored),
+        **workflow_builder.preview(graph, None if untouched(stored) else stored),
         'name': args.get('name') or stored['name'],
-        'updates': stored is not None,
+        'updates': stored is not None and not untouched(stored),
         'is_enabled': bool(stored and stored.get('is_enabled')),
         'base': _revision(stored),
     }

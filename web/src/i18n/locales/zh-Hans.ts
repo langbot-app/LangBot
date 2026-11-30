@@ -317,6 +317,7 @@ const zhHans = {
     sendUnconfirmed: '发送状态未确认，请检查连接后重新打开会话。',
     draftPlaceholder: '补充或修改要求，助手会在下一步前处理…',
     operations: {
+      start_workflow: '新建工作流',
       open_page: '打开页面',
       save_workflow: '保存工作流',
       check_workflow: '检查草稿',
@@ -5746,6 +5747,7 @@ const zhHans = {
       description: '说出你的需求，助手搭好步骤，由你确认',
       edit: '用 AI 修改',
       request: '在工作流「{{name}}」里：',
+      preparing: 'AI 正在准备…',
       drafting: 'AI 正在搭建 · {{count}} 个步骤',
       draftDone: 'AI 草稿 · {{count}} 个步骤',
       draftHint: '仅预览，确认后才会保存',

@@ -149,7 +149,7 @@ test('nonsense a model may write is left out', () => {
   );
   assert.deepEqual(
     result.graph.nodes.map((node) => node.id),
-    ['start', 'c', 'd', 'f', 'g', 'h'],
+    ['c', 'd', 'f', 'g', 'h'],
   );
   assert.deepEqual(result.graph.edges, []);
   const config = (id) =>
@@ -229,4 +229,20 @@ test('pieces of drafts arrive in order, late or twice', () => {
   piece('c5', 1, { nodes: STEPS, done: true });
   assert.equal(look(), null);
   store.clearDraft();
+});
+
+test('the start of an empty workflow gives way to the ones it is built with', () => {
+  const join = step('join', 'start', {
+    type: 'event',
+    events: ['group.member_joined'],
+  });
+  const ids = (changes) =>
+    previewDraft(empty, draft(changes)).graph.nodes.map((node) => node.id);
+  assert.deepEqual(ids({ nodes: [join] }), ['join']);
+  assert.deepEqual(
+    ids({ nodes: [join], edges: [{ from: 'start', to: 'x' }] }),
+    ['start', 'join'],
+  );
+  assert.deepEqual(ids({ nodes: [STEPS[2]] }), ['start', 'x']);
+  assert.deepEqual(ids({}), ['start']);
 });

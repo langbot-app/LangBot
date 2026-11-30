@@ -13,7 +13,7 @@ type List =
 /** Lists an operation may have changed; operations are named domain.verb. */
 const CHANGES: [RegExp, List[]][] = [
   [
-    /^(agent|pipeline|workflow)\.|^(create|configure)_pipeline$|^save_workflow$/,
+    /^(agent|pipeline|workflow)\.|^(create|configure)_pipeline$|^(save|start)_workflow$/,
     ['processors'],
   ],
   [/^bot\./, ['bots']],

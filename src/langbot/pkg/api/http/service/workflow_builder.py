@@ -209,10 +209,15 @@ async def merge(ap, context, draft, stored=None) -> dict:
         if old.get('position') and 'position' not in node:
             node['position'] = old['position']
         changed[node['id']] = node
+    edges = draft.get('edges')
+    if len(base['nodes']) == 1 and not base['edges'] and any(node['type'] == 'start' for node in changed.values()):
+        # The start every new workflow has gives way to the ones it is built with.
+        only = base['nodes'][0]['id']
+        if only not in changed and not any(edge['from'] == only for edge in edges or []):
+            removed.add(only)
     nodes = [changed.pop(node['id'], node) for node in base['nodes'] if node['id'] not in removed]
     nodes.extend(changed.values())
     kept = {node['id'] for node in nodes}
-    edges = draft.get('edges')
     edges = base['edges'] if edges is None else copy.deepcopy(edges)
     graph = {
         'nodes': nodes,

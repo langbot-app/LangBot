@@ -343,6 +343,7 @@ const enUS = {
     draftPlaceholder:
       'Add or change something; it is read before the next step…',
     operations: {
+      start_workflow: 'Start workflow',
       open_page: 'Open page',
       save_workflow: 'Save the workflow',
       check_workflow: 'Check the draft',
@@ -6059,6 +6060,7 @@ const enUS = {
         'Say what you need; the assistant drafts the steps for you to confirm',
       edit: 'Edit with AI',
       request: 'In the workflow “{{name}}”: ',
+      preparing: 'Getting ready…',
       drafting: 'Building · {{count}} steps',
       draftDone: 'Draft · {{count}} steps',
       draftHint: 'Preview only, saved once you confirm',

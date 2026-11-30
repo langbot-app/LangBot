@@ -29,9 +29,14 @@ export default function DraftBanner({
       )}
       <span className="min-w-0">
         <span className="font-medium">
-          {t(done ? 'workflows.ai.draftDone' : 'workflows.ai.drafting', {
-            count: steps,
-          })}
+          {t(
+            done
+              ? 'workflows.ai.draftDone'
+              : steps
+                ? 'workflows.ai.drafting'
+                : 'workflows.ai.preparing',
+            { count: steps },
+          )}
         </span>{' '}
         <span className="text-muted-foreground @max-3xl/editor:hidden">
           {t(dirty ? 'workflows.ai.draftDirty' : 'workflows.ai.draftHint')}

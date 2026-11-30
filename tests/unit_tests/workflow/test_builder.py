@@ -386,3 +386,22 @@ def test_preview_names_actions_and_events():
     start, action = builder.preview(graph)['steps']
     assert start['events'] == ['group.member_joined'] and start['detail'] == ''
     assert action['action']['en_US'] == 'Get current group' and action['detail'] == ''
+
+
+@pytest.mark.parametrize(
+    'nodes,edges,expected',
+    [
+        (['join', 'r'], [{'from': 'join', 'to': 'r'}], ['join', 'r']),
+        (['join', 'r'], [{'from': 'start', 'to': 'r'}], ['start', 'join', 'r']),
+        (['r'], [{'from': 'start', 'to': 'r'}], ['start', 'r']),
+    ],
+)
+async def test_the_start_of_an_empty_workflow_gives_way(nodes, edges, expected):
+    known = {
+        'join': {'id': 'join', 'type': 'start', 'config': {'type': 'event', 'events': ['group.member_joined']}},
+        'r': {'id': 'r', 'type': 'reply', 'config': {'text': 'Hi'}},
+    }
+    stored = {'graph': {'nodes': [{'id': 'start', 'type': 'start', 'config': {}}], 'edges': []}}
+    draft = {'nodes': [known[item] for item in nodes], 'edges': edges}
+    graph = await builder.merge(None, None, draft, stored)
+    assert [node['id'] for node in graph['nodes']] == expected

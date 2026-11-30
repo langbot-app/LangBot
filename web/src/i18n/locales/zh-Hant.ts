@@ -316,6 +316,7 @@ const zhHant = {
     sendUnconfirmed: '傳送狀態未確認，請檢查連線後重新開啟對話。',
     draftPlaceholder: '補充或修改要求，助手會在下一步前處理…',
     operations: {
+      start_workflow: '新建工作流',
       open_page: '開啟頁面',
       save_workflow: '儲存工作流',
       check_workflow: '檢查草稿',
@@ -5746,6 +5747,7 @@ const zhHant = {
       description: '說出你的需求，助手搭好步驟，由你確認',
       edit: '用 AI 修改',
       request: '在工作流「{{name}}」裡：',
+      preparing: 'AI 正在準備…',
       drafting: 'AI 正在搭建 · {{count}} 個步驟',
       draftDone: 'AI 草稿 · {{count}} 個步驟',
       draftHint: '僅預覽，確認後才會儲存',
