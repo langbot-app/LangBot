@@ -1,0 +1,25 @@
+# Workspace Assistant 内置 Skills
+
+## 目录位置
+
+工作区助手专用的 Skill 文件位于：
+
+`src/langbot/pkg/api/http/service/assistant_skill_catalog/<skill-name>/SKILL.md`
+
+该目录随 LangBot 包一同发布。它是 Workspace Assistant 的只读内置目录，与仓库顶层 `skills/skills/` 的 Agent Skills、Workspace 用户管理的 Skills 以及 Agent Skill 绑定相互独立。运行时通过助手自己的 `assistant_skill_list` / `assistant_skill_read` 工具访问打包资源，不会从仓库顶层 Skills 目录读取内容。
+
+## 助手如何使用
+
+助手可调用 `assistant_skill_list` 查看可用 Skill 的名称和简介，再调用 `assistant_skill_read` 按需读取指导。读取工具支持 `start_line` 和 `max_lines` 分页；完整内容较长时，可根据返回的 `next_line` 继续读取。Skill 是工作指导，不会替代系统默认提示词、用户确认、Workspace 权限或资源授权。
+
+助手会根据任务自主挑选相关 Skill。新增 Skill 后，若希望模型能发现它，也必须将其加入包内目录；不需要用户在 Workspace 安装或绑定。
+
+## 如何添加或更新
+
+1. 在 `assistant_skill_catalog/` 下新建一个唯一名称的子目录，例如 `my-workspace-guide/`。
+2. 在子目录中添加 `SKILL.md`，使用 `name`、`description` YAML frontmatter；正文写清适用场景和具体建议。
+3. 将 Skill 加入 `pyproject.toml` 的 `langbot` package-data（当前 `assistant_skill_catalog/**` 规则已覆盖该目录）。
+4. 添加/更新测试，检查 `assistant_skill_list` 可发现该 Skill，并且 `assistant_skill_read` 能分页读取其内容。
+5. 运行相关 Assistant 单测、Ruff 检查，并用 `uv build --wheel` 确认新增 `SKILL.md` 被包含在发行包中。
+
+顶层 `skills/skills/<name>/SKILL.md` 可以作为内容来源，但必须将需要提供给工作区助手的内容复制到本目录；禁止在助手运行时直接读取顶层仓库目录。两份内容不会自动同步，更新来源 Skill 时应明确审阅并同步需要的变更。
