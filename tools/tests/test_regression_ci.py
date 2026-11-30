@@ -18,6 +18,7 @@ from tools.entrypoints.regression_ci import (
     _stop_owned_process,
     apply_thread_drift_allowance,
     main,
+    merge_restart_log_anomalies,
     mixed_scenarios,
     suite_profile,
 )
@@ -72,6 +73,27 @@ class PipelinePermissionProfileTests(unittest.TestCase):
 
 
 class CIProfileTest(unittest.TestCase):
+    def test_merge_restart_log_anomalies_preserves_both_evidence_sources(self):
+        with tempfile.TemporaryDirectory() as folder:
+            restart = Path(folder) / 'restart-checks'
+            suite = Path(folder) / 'gate/suite'
+            restart.mkdir()
+            suite.mkdir(parents=True)
+            restart_path = restart / 'expected-log-anomalies.json'
+            suite_path = suite / restart_path.name
+            suite_rules = [{'case': 'suite', 'max_count': 2}]
+            restart_rules = [{'case': 'first restart'}, {'case': 'second restart'}]
+            suite_path.write_text(json.dumps(suite_rules))
+            merge_restart_log_anomalies(restart, suite)
+            self.assertEqual(json.loads(suite_path.read_text()), suite_rules)
+            restart_path.write_text(json.dumps(restart_rules))
+            merge_restart_log_anomalies(restart, suite)
+            self.assertEqual(json.loads(suite_path.read_text()), restart_rules + suite_rules)
+            suite_path.unlink()
+            merge_restart_log_anomalies(restart, suite)
+            self.assertEqual(json.loads(suite_path.read_text()), restart_rules)
+            self.assertEqual(json.loads(restart_path.read_text()), restart_rules)
+
     def test_box_cleanup_is_bounded(self):
         with patch('tools.entrypoints.regression_ci.subprocess.run') as cleanup_run:
             cleanup_run.side_effect = subprocess.TimeoutExpired(['docker', 'rm', '-f', 'box'], 15)

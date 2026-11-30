@@ -359,6 +359,23 @@ def host_environment(private, wheelhouse):
     return env
 
 
+def merge_restart_log_anomalies(restart_dir, suite_dir):
+    filename = 'expected-log-anomalies.json'
+    restart_path = restart_dir / filename
+    if not restart_path.is_file():
+        return
+    suite_path = suite_dir / filename
+    rules = []
+    for path in (restart_path, suite_path):
+        if path.is_file():
+            entries = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(entries, list):
+                raise ValueError(f'{path} must contain a list')
+            rules.extend(entries)
+    suite_dir.mkdir(exist_ok=True)
+    suite_path.write_text(json.dumps(rules, indent=2) + '\n', encoding='utf-8')
+
+
 def run(args):
     host = args.box_backend == 'host'
     collect_coverage = getattr(args, 'collect_coverage', False)
@@ -774,6 +791,7 @@ def run(args):
             result['passed'] = result['passed'] and mixed['passed']
         evidence = [root / 'gate/suite']
         if restart_result is not None:
+            merge_restart_log_anomalies(root / 'restart-checks', root / 'gate/suite')
             evidence.append(root / 'restart-checks')
             result['restart_checks'] = restart_result
             result['restart_elapsed_seconds'] = restart_elapsed

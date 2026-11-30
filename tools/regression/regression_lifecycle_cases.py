@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import copy
+from datetime import datetime, timezone
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +12,7 @@ import secrets
 import threading
 import time
 
-from tools.regression.evidence import checked
+from tools.regression.evidence import checked, declare_expected_log_anomaly
 from tools.regression.http_bot import group_request, signature
 from tools.regression.run_ledger import (
     UnresolvedRun,
@@ -388,6 +389,7 @@ def run_restart_checks(profile, profile_path, output, env, restart_owned):
                             raise TimeoutError('No unique in-flight run was observed before Runtime restart')
                         time.sleep(0.05)
                     row['interrupted_run_id'] = runs[0]['run_id']
+                    interruption_started = datetime.now(timezone.utc)
                     checked(row, 'process_replaced', lambda: restart(row, 'runtime'))
                     worker.join(timeout=timeout(25))
                     if worker.is_alive():
@@ -428,6 +430,20 @@ def run_restart_checks(profile, profile_path, output, env, restart_owned):
                         return run
 
                     row['public_terminal'] = checked(row, 'interrupted_terminal', public_terminal)
+                    declare_expected_log_anomaly(
+                        suite,
+                        row,
+                        pattern=(
+                            'plugin:langbot-team/LocalAgent|PLUGIN.langbot-team/LocalAgent|add_line||'
+                            'Agent run assembly failed AgentAPIException: ConnectionClosedError: '
+                            'Connection closed by local runtime'
+                        ),
+                        case=row['case'],
+                        reason='The owned Runtime restart can interrupt LocalAgent during run assembly.',
+                        max_count=1,
+                        not_before=interruption_started,
+                        not_after=datetime.now(timezone.utc),
+                    )
                     record_run(suite, row, terminal['run_id'], terminal['status'])
                     recovery = resolve(current['cases'][0], suite.variables)
                     recovery_session = 'qa-runtime-recovered-' + secrets.token_hex(8)
