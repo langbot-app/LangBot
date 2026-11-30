@@ -4073,6 +4073,7 @@ const thTH = {
     activeSessions: 'เซสชันที่ใช้งานอยู่',
     last24Hours: '24 ชั่วโมงล่าสุด',
     filters: {
+      remove: 'นำตัวกรองออก: {{name}}',
       title: 'ตัวกรอง',
       bot: 'Bot',
       pipeline: 'แชท',

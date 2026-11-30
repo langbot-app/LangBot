@@ -3918,6 +3918,7 @@ const zhHant = {
     activeSessions: '活躍會話',
     last24Hours: '最近24小時',
     filters: {
+      remove: '移除篩選：{{name}}',
       title: '篩選',
       bot: '機器人',
       pipeline: '聊天',

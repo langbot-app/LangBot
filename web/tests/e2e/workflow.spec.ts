@@ -106,7 +106,9 @@ async function mockWorkflow(page: Page, graph: object) {
           },
         ],
       };
-    } else if (path.endsWith('/_/node-types'))
+    } else if (path.endsWith('/executions'))
+      data = { executions: [], total: 0 };
+    else if (path.endsWith('/_/node-types'))
       data = {
         node_types: ['llm', 'reply', 'random'].map((type) => ({ type })),
         platform_tools: [],
@@ -492,6 +494,35 @@ test('long text stays readable and the details pane can be widened', async ({
     .toBeGreaterThan(before.width + 80);
 });
 
+test('the canvas gets all the room below one bar', async ({ page }) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const surface = (await page
+    .locator('[data-slot="app-surface"]')
+    .boundingBox())!;
+  const canvas = (await page.getByTestId('workflow-canvas').boundingBox())!;
+  expect(canvas.y - surface.y).toBeLessThan(52);
+  expect(surface.y + surface.height - canvas.y - canvas.height).toBeLessThan(4);
+  expect(surface.x + surface.width - canvas.x - canvas.width).toBeLessThan(4);
+  // The name, the views and saving share the bar.
+  const header = page.locator('header').first();
+  await expect(header).toContainText('Community helper');
+  await expect(header.getByRole('tab')).toHaveCount(2);
+  await expect(header.getByRole('button', { name: 'Save' })).toBeVisible();
+  await header.getByRole('button', { name: 'Workflow settings' }).click();
+  await expect(page.getByTestId('workflow-settings')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await header.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  // The record view keeps its tabs and gets padding instead of the canvas.
+  await header.getByRole('tab').nth(1).click();
+  await expect(page.getByTestId('workflow-canvas')).toBeHidden();
+  await expect(header.getByRole('tab')).toHaveCount(2);
+});
+
 test.describe('on a phone', () => {
   test.use({
     viewport: { width: 390, height: 780 },
@@ -513,6 +544,17 @@ test.describe('on a phone', () => {
         () => document.documentElement.scrollWidth - window.innerWidth,
       );
     const full = (await canvas.boundingBox())!;
+    expect(full.height).toBeGreaterThan(640);
+    expect(full.width).toBe(390);
+    for (const name of ['Save', 'Workflow actions', 'More'])
+      for (const control of await page
+        .locator('header')
+        .first()
+        .getByRole('button', { name, exact: true })
+        .all()) {
+        const box = (await control.boundingBox())!;
+        expect(box.x + box.width).toBeLessThanOrEqual(390);
+      }
 
     // Tapping a port connects instead of opening the step.
     const lines = page.locator('.react-flow__edge-data');

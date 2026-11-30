@@ -4217,6 +4217,7 @@ const esES = {
     activeSessions: 'Sesiones activas',
     last24Hours: 'Últimas 24 horas',
     filters: {
+      remove: 'Quitar filtro: {{name}}',
       title: 'Filtros',
       bot: 'Bot',
       pipeline: 'Chat',

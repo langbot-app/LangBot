@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   ClearableInput,
@@ -101,10 +100,15 @@ function Value({
 }
 
 /** Values of the whole workflow, changed in one place. */
-export default function WorkflowSettings() {
+export default function WorkflowSettings({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const { t } = useTranslation();
   const { graph, setGraph, readOnly } = useEditor();
-  const [open, setOpen] = useState(false);
   const settings = graph?.settings ?? [];
   const change = (next: WorkflowSetting[], typing?: string) =>
     setGraph((current) => ({ ...current, settings: next }), typing);
@@ -121,24 +125,7 @@ export default function WorkflowSettings() {
   };
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        aria-label={t('workflows.settings.title')}
-        onClick={() => setOpen(true)}
-      >
-        <Settings2 className="size-4" />
-        <span className="@max-3xl/page:hidden">
-          {t('workflows.settings.title')}
-        </span>
-        {settings.length > 0 && (
-          <span className="text-xs text-muted-foreground">
-            {settings.length}
-          </span>
-        )}
-      </Button>
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>{t('workflows.settings.title')}</SheetTitle>

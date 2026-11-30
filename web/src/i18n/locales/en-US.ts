@@ -4165,6 +4165,7 @@ const enUS = {
     activeSessions: 'Active Sessions',
     last24Hours: 'Last 24 hours',
     filters: {
+      remove: 'Remove filter: {{name}}',
       title: 'Filters',
       bot: 'Bot',
       pipeline: 'Chat',

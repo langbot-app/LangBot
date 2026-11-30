@@ -20,7 +20,7 @@ export default function DraftBanner({
     <Card
       role="status"
       data-testid="workflow-draft"
-      className="absolute top-14 right-3 z-20 max-w-[calc(100%-1.5rem)] flex-row @max-3xl/editor:top-28 @max-3xl/editor:left-3 items-center gap-2 rounded-lg px-3 py-1.5 text-xs shadow-sm"
+      className="absolute top-16 right-3 z-20 max-w-[calc(100%-1.5rem)] flex-row items-center @max-3xl/editor:left-3 gap-2 rounded-lg px-3 py-1.5 text-xs shadow-sm"
     >
       {done ? (
         <CircleCheck className="size-4 shrink-0 text-primary" />

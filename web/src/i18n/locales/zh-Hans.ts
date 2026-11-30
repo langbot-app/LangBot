@@ -3918,6 +3918,7 @@ const zhHans = {
     activeSessions: '活跃会话',
     last24Hours: '最近24小时',
     filters: {
+      remove: '移除筛选：{{name}}',
       title: '筛选',
       bot: '机器人',
       pipeline: '聊天',

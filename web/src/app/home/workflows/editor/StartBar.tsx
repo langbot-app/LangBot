@@ -67,12 +67,11 @@ export default function StartBar({
   ).filter((kind) => kind !== 'message' || !hasMessage);
   return (
     <div
-      className="flex min-h-11 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-3 py-1.5 text-xs [scrollbar-width:none] @3xl/editor:flex-wrap"
+      role="group"
+      aria-label={t('workflows.starts.handles')}
+      className="pointer-events-auto flex min-w-0 items-center gap-1 overflow-x-auto rounded-lg border bg-background p-1 text-xs shadow-sm [scrollbar-width:none]"
       data-testid="start-bar"
     >
-      <span className="mr-1 shrink-0 text-muted-foreground @max-3xl/editor:hidden">
-        {t('workflows.starts.handles')}
-      </span>
       {starts.map((step) => {
         const Icon = startIcon(step);
         const color = startColor(graph, step.id);
@@ -83,13 +82,13 @@ export default function StartBar({
           <Button
             key={step.id}
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
             data-testid={`start-chip-${step.id}`}
             className={cn(
-              'h-7 shrink-0 gap-1.5 rounded-full px-2.5 text-xs font-normal @max-3xl/editor:h-8',
-              selected === step.id && 'border-primary',
-              broken && 'border-destructive/60 text-destructive',
+              'h-7 shrink-0 gap-1.5 rounded-md px-2 text-xs font-normal @max-3xl/editor:h-9',
+              selected === step.id && 'bg-accent',
+              broken && 'text-destructive',
             )}
             onClick={() => onFocus(step.id)}
           >
@@ -105,7 +104,7 @@ export default function StartBar({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 shrink-0 gap-1 rounded-full px-2.5 text-xs @max-3xl/editor:h-8"
+              className="h-7 shrink-0 gap-1 rounded-md px-2 text-xs text-muted-foreground @max-3xl/editor:h-9"
               data-testid="add-start"
             >
               <Plus className="size-3.5" />

@@ -2,6 +2,7 @@ import HomeSidebar from '@/app/home/components/home-sidebar/HomeSidebar';
 import SurveyWidget from '@/app/home/components/survey/SurveyWidget';
 import InFlightMonitor from '@/app/home/components/inflight/InFlightMonitor';
 import GitHubStarPrompt from '@/app/home/components/star-prompt/GitHubStarPrompt';
+import { PageHeaderContext } from '@/app/home/components/app-shell/shell-bar';
 import AppShell from '@/app/home/components/app-shell/AppShell';
 import WorkspaceAssistant from '@/app/home/components/assistant/WorkspaceAssistant';
 import React, {
@@ -43,6 +44,7 @@ import {
   PluginInstallTaskProvider,
   PluginInstallProgressDialog,
 } from '@/app/home/plugins/components/plugin-install-task';
+import { cn } from '@/lib/utils';
 import { setDocumentTitle } from '@/hooks/useDocumentTitle';
 import { ContentLoading, PageLoading } from '@/components/RouteLoading';
 
@@ -85,8 +87,6 @@ function isExtensionsRoute(pathname: string): boolean {
 }
 
 const HOME_CONTENT_MAX_WIDTH = 'max-w-[1360px]';
-// Canvas pages use the whole screen instead of the reading width.
-const FULL_WIDTH_ROUTES = ['/home/workflows'];
 
 export default function HomeLayout({
   children,
@@ -206,6 +206,11 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
   const { detailEntityName } = useSidebarData();
   const location = useLocation();
   const pathname = location.pathname;
+  // A canvas takes the whole surface; its controls go to the top bar.
+  const canvas =
+    pathname === '/home/workflows' &&
+    new URLSearchParams(location.search).has('id');
+  const [pageHeader, setPageHeader] = useState<HTMLElement | null>(null);
   const { t } = useTranslation();
 
   const onSelectedChangeAction = useCallback((child: SidebarChildVO) => {
@@ -246,35 +251,65 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
       </Suspense>
 
       <SidebarInset>
-        <header className="flex h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
-          <div className="flex w-full items-center gap-2 px-4">
+        <header
+          className={cn(
+            'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
+            canvas
+              ? '@container/header h-12 border-b'
+              : 'h-16 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12',
+          )}
+        >
+          <div
+            className={cn(
+              'flex w-full min-w-0 items-center gap-2 px-4',
+              canvas && 'px-3 @max-3xl/header:gap-1 @max-3xl/header:px-2',
+            )}
+          >
             <SidebarTrigger className="-ml-1" />
             <Separator
               orientation="vertical"
-              className="mr-2 data-[orientation=vertical]:h-4"
+              className={cn(
+                'mr-2 data-[orientation=vertical]:h-4',
+                canvas && '@max-3xl/header:hidden',
+              )}
             />
-            <Breadcrumb>
-              <BreadcrumbList>
-                <BreadcrumbItem className="hidden md:block">
+            <Breadcrumb className={cn(canvas && 'min-w-0 shrink')}>
+              <BreadcrumbList className={cn(canvas && 'flex-nowrap')}>
+                <BreadcrumbItem
+                  className={cn('hidden md:block', canvas && 'md:hidden')}
+                >
                   <BreadcrumbLink asChild>
                     <Link to={sectionLink}>{sectionLabel}</Link>
                   </BreadcrumbLink>
                 </BreadcrumbItem>
-                <BreadcrumbSeparator className="hidden md:block" />
-                <BreadcrumbItem>
+                <BreadcrumbSeparator
+                  className={cn('hidden md:block', canvas && 'md:hidden')}
+                />
+                <BreadcrumbItem
+                  className={cn(canvas && 'shrink-0 @max-3xl/header:hidden')}
+                >
                   <BreadcrumbPage>{title}</BreadcrumbPage>
                 </BreadcrumbItem>
                 {detailEntityName && (
                   <>
-                    <BreadcrumbSeparator />
+                    <BreadcrumbSeparator
+                      className={cn(canvas && '@max-3xl/header:hidden')}
+                    />
                     <BreadcrumbItem className="min-w-0">
-                      <BreadcrumbPage className="block max-w-[38vw] truncate md:max-w-none">
+                      <BreadcrumbPage
+                        className={cn(
+                          'block truncate',
+                          canvas
+                            ? 'max-w-56 font-medium'
+                            : 'max-w-[38vw] md:max-w-none',
+                        )}
+                      >
                         {detailEntityName}
                       </BreadcrumbPage>
                     </BreadcrumbItem>
                   </>
                 )}
-                {resolvedHelpLink && (
+                {resolvedHelpLink && !canvas && (
                   <>
                     <BreadcrumbItem>
                       <a
@@ -290,18 +325,32 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                 )}
               </BreadcrumbList>
             </Breadcrumb>
+            {canvas && (
+              <div
+                ref={setPageHeader}
+                className="flex shrink-0 grow items-center gap-2 @max-3xl/header:gap-1"
+              />
+            )}
           </div>
         </header>
 
-        <main className="min-h-0 min-w-0 flex-1 overflow-hidden px-4 pb-4 pt-0">
+        <main
+          className={cn(
+            'min-h-0 min-w-0 flex-1 overflow-hidden',
+            !canvas && 'px-4 pb-4 pt-0',
+          )}
+        >
           <div
-            className={`mx-auto h-full w-full min-w-0 ${
-              FULL_WIDTH_ROUTES.includes(pathname) ? '' : HOME_CONTENT_MAX_WIDTH
-            }`}
+            className={cn(
+              'mx-auto h-full w-full min-w-0',
+              !canvas && HOME_CONTENT_MAX_WIDTH,
+            )}
           >
             {/* Keep the shell (sidebar/header) visible while a lazily loaded
                 page chunk is still downloading. */}
-            <Suspense fallback={<ContentLoading />}>{mainContent}</Suspense>
+            <PageHeaderContext.Provider value={pageHeader}>
+              <Suspense fallback={<ContentLoading />}>{mainContent}</Suspense>
+            </PageHeaderContext.Provider>
           </div>
         </main>
 

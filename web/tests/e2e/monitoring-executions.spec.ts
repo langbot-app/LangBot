@@ -587,9 +587,10 @@ test('filters all three processor kinds with the sidebar icons', async ({
     route.fulfill({ json: { code: 0, data: { agents: processors } } }),
   );
   await page.goto('/home/monitoring');
+  await page.getByTestId('monitoring-filters').click();
   const filter = page.locator('#monitoring-filter-processor');
   await filter.click();
-  const popup = page.getByRole('dialog');
+  const popup = page.getByRole('dialog', { name: 'Processor' });
   for (const processor of processors) {
     const option = popup.getByRole('checkbox', {
       name: processor.name,
@@ -622,6 +623,7 @@ test('shares mode and status filters with dashboard charts and records', async (
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
   await page.goto('/home/monitoring');
+  await page.getByTestId('monitoring-filters').click();
   for (const [id, option, parameter, value] of [
     ['monitoring-filter-mode', 'Debug only', 'mode', 'debug'],
     ['monitoring-filter-status', 'Failed', 'status', 'failed'],
@@ -647,7 +649,8 @@ test('restores filter trigger focus when closing with Escape', async ({
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
   await page.goto('/home/monitoring');
-  for (const id of ['bot', 'mode', 'status', 'time']) {
+  for (const id of ['time', 'bot', 'mode', 'status']) {
+    if (id === 'bot') await page.getByTestId('monitoring-filters').click();
     const trigger = page.locator(`#monitoring-filter-${id}`);
     await trigger.click();
     await expect(page.getByRole('listbox')).toBeVisible();
@@ -710,17 +713,21 @@ test('remembers all filters on reload and persists resetting them', async ({
     ['status', 'Failed'],
     ['time', 'Last 7 days'],
   ];
-  for (const [id, label] of selections) {
+  await page.locator('#monitoring-filter-time').click();
+  await page.getByRole('option', { name: 'Last 7 days' }).click();
+  await page.getByTestId('monitoring-filters').click();
+  for (const [id, label] of selections.slice(0, -1)) {
     await page.locator(`#monitoring-filter-${id}`).click();
     if (id === 'processor') {
-      const checkbox = page.getByRole('dialog').getByRole('checkbox', {
+      const picker = page.getByRole('dialog', { name: 'Processor' });
+      const checkbox = picker.getByRole('checkbox', {
         name: label,
         exact: true,
       });
       await checkbox.check();
       await expect(checkbox).toBeChecked();
       await page.keyboard.press('Escape');
-      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(picker).toHaveCount(0);
     } else {
       await page.getByRole('option', { name: label, exact: true }).click();
       await expect(page.getByRole('listbox')).toHaveCount(0);
@@ -729,6 +736,7 @@ test('remembers all filters on reload and persists resetting them', async ({
     await expect(page.locator(`#monitoring-filter-${id}`)).toBeFocused();
   }
   await page.reload();
+  await page.getByTestId('monitoring-filters').click();
   for (const [id, label] of selections) {
     if (id === 'processor') {
       await page.locator('#monitoring-filter-processor').click();
@@ -736,15 +744,20 @@ test('remembers all filters on reload and persists resetting them', async ({
         page.getByRole('checkbox', { name: label, exact: true }),
       ).toBeChecked();
       await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog', { name: 'Processor' })).toHaveCount(
+        0,
+      );
     } else
       await expect(page.locator(`#monitoring-filter-${id}`)).toContainText(
         label,
       );
   }
+  await page.keyboard.press('Escape');
   await page
     .getByRole('button', { name: 'Reset Filters', exact: true })
     .click();
   await page.reload();
+  await page.getByTestId('monitoring-filters').click();
   for (const [id, label] of [
     ['bot', 'All Bots'],
     ['processor', 'All Processors'],
@@ -766,6 +779,7 @@ test('reset removes linked resource filters from the URL', async ({ page }) => {
     .click();
   await expect(page).toHaveURL(/\/home\/monitoring$/);
   await page.reload();
+  await page.getByTestId('monitoring-filters').click();
   await expect(page.locator('#monitoring-filter-bot')).toContainText(
     'All Bots',
   );
