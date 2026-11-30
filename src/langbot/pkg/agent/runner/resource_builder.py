@@ -20,7 +20,6 @@ from .host_models import AgentEventEnvelope, AgentBinding
 from .resource_policy import ResourcePolicyProjector
 from ...provider.tools.loaders.mcp import MCP_TOOL_LIST_RESOURCES, MCP_TOOL_READ_RESOURCE
 from ...provider.tools.toolmgr import ToolSourceRef
-from .platform_tools import PRESENT_INTERACTIVE_CARD_TOOL, build_platform_tool_resources
 
 
 class AgentResourceBuilder:
@@ -73,6 +72,31 @@ class AgentResourceBuilder:
         runner_config = binding.runner_config
         manifest_perms = descriptor.permissions
 
+        runner_uses_host_tools = config_schema.uses_host_tools(descriptor)
+        selected_platform_tools = list(resource_policy.allowed_platform_tool_names or [])
+        platform_interaction_enabled = (
+            binding.processor_type in {'agent', 'pipeline'}
+            and binding.delivery_policy.enable_interactions
+            and getattr(descriptor.capabilities, 'interactions', False)
+            and 'request' in (getattr(manifest_perms, 'interactions', []) or [])
+        )
+        platform_operations = (
+            [operation for operation in ('detail', 'call') if operation in set(manifest_perms.tools)]
+            if runner_uses_host_tools
+            else []
+        )
+        get_platform_resources = getattr(getattr(self.ap, 'tool_mgr', None), 'get_platform_tool_resources', None)
+        if callable(get_platform_resources):
+            platform_catalog, platform_capabilities = await get_platform_resources(
+                execution_context,
+                event,
+                selected_platform_tools,
+                platform_operations,
+                platform_interaction_enabled,
+            )
+        else:
+            platform_catalog, platform_capabilities = [], {}
+
         # Build each resource category
         models = await self._build_models_from_binding(
             execution_context,
@@ -88,29 +112,8 @@ class AgentResourceBuilder:
             descriptor,
             runner_config,
             tool_catalog,
+            platform_tool_catalog=platform_catalog,
         )
-        runner_uses_host_tools = config_schema.uses_host_tools(descriptor)
-        selected_platform_tools = list(resource_policy.allowed_platform_tool_names or [])
-        if (
-            binding.processor_type not in {'agent', 'pipeline'}
-            or not binding.delivery_policy.enable_interactions
-            or not getattr(descriptor.capabilities, 'interactions', False)
-            or 'request' not in (getattr(manifest_perms, 'interactions', []) or [])
-        ):
-            selected_platform_tools = [
-                name for name in selected_platform_tools if name != PRESENT_INTERACTIVE_CARD_TOOL
-            ]
-        platform_tools, platform_capabilities = build_platform_tool_resources(
-            event,
-            selected_platform_tools,
-            (
-                [operation for operation in ('detail', 'call') if operation in set(manifest_perms.tools)]
-                if runner_uses_host_tools
-                else []
-            ),
-        )
-        if runner_uses_host_tools:
-            tools.extend(platform_tools)
         knowledge_bases = await self._build_knowledge_bases_from_binding(
             execution_context,
             manifest_perms,
@@ -224,6 +227,7 @@ class AgentResourceBuilder:
         descriptor: RunnerDescriptor,
         runner_config: dict[str, typing.Any],
         tool_catalog: typing.Iterable[dict[str, typing.Any]] | None = None,
+        platform_tool_catalog: typing.Iterable[dict[str, typing.Any]] | None = None,
     ) -> list[ToolResource]:
         """Build tools list from binding."""
         tools: list[ToolResource] = []
@@ -236,7 +240,8 @@ class AgentResourceBuilder:
 
         allowed_names = resource_policy.allowed_tool_names
         allowed_sources = resource_policy.allowed_tool_sources
-        catalog_by_name = {item['name']: item for item in (tool_catalog or ())}
+        catalog_by_name = {item['name']: item for item in [*(tool_catalog or ()), *(platform_tool_catalog or ())]}
+        platform_names = [item['name'] for item in (platform_tool_catalog or ())]
         if resource_policy.allow_all_tools or allowed_sources is None:
             get_catalog = getattr(getattr(self.ap, 'tool_mgr', None), 'get_resolved_tool_catalog', None)
             if get_catalog is None:
@@ -247,18 +252,30 @@ class AgentResourceBuilder:
                     include_skill_authoring=True,
                     include_mcp_resource_tools=True,
                 )
+                catalog.extend(platform_tool_catalog or ())
             except Exception as e:
                 self.ap.logger.warning(f'Failed to resolve visible Host tools: {e}')
                 return tools
 
             if not resource_policy.allow_all_tools:
-                selected_names = set(allowed_names or [])
+                selected_names = set(allowed_names or []) | set(platform_names)
                 catalog = [item for item in catalog if item.get('name') in selected_names]
             allowed_names = ResourcePolicyProjector.extract_tool_names(catalog)
             catalog_by_name = {item['name']: item for item in catalog}
             allowed_sources = {
                 item['name']: ref for item in catalog if (ref := self._catalog_source_ref(item)) is not None
             }
+        elif platform_names:
+            if allowed_sources is None:
+                allowed_sources = {}
+            allowed_sources.update(
+                {
+                    item['name']: ref
+                    for item in platform_tool_catalog or ()
+                    if (ref := self._catalog_source_ref(item)) is not None
+                }
+            )
+            allowed_names = list(dict.fromkeys([*(allowed_names or []), *platform_names]))
 
         if runner_config.get('mcp-resource-agent-read-enabled', True) is not True:
             denied_resource_tools = {MCP_TOOL_LIST_RESOURCES, MCP_TOOL_READ_RESOURCE}

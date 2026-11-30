@@ -611,12 +611,16 @@ class ExecutionCounters:
             # The outbound loop exists only to flush the record buffer.
             while self.records:
                 await asyncio.sleep(interval)
-                await self.flush()
+                # One request only carries one Workspace, so a single flush per
+                # cycle cannot keep up with a multi-tenant instance. Drain the
+                # buffer and stop at the first batch the sender refused.
+                while self.records and await self.flush():
+                    pass
         finally:
             self.task = None
 
     async def flush(self) -> bool:
-        """Upload the buffered prefix; records stay buffered until accepted."""
+        """Upload the oldest Workspace's records; they stay buffered until accepted."""
         if not self.records:
             return True
         batch: list[dict] = []
@@ -628,7 +632,7 @@ class ExecutionCounters:
             if len(batch) >= MAX_RECORDS_PER_FLUSH:
                 break
             if str(record.get('workspace_uuid') or '') != workspace:
-                break
+                continue
             encoded = len(json.dumps(record, ensure_ascii=False, default=str))
             if batch and size + encoded > MAX_FLUSH_BYTES:
                 break
@@ -642,7 +646,11 @@ class ExecutionCounters:
                 if await self.manager.send(payload):
                     # Peek-then-send: nothing is removed until the sender
                     # accepted the exact batch it was given.
-                    del self.records[: len(batch)]
+                    # Match by identity: other Workspaces' records sit in
+                    # between, and the buffer bound may have evicted some while
+                    # the request was in flight.
+                    delivered = {id(record) for record in batch}
+                    self.records = [record for record in self.records if id(record) not in delivered]
                     self.sent += len(batch)
                     return True
             except asyncio.CancelledError:
@@ -651,8 +659,11 @@ class ExecutionCounters:
                 pass
             if attempt + 1 < MAX_FLUSH_ATTEMPTS:
                 await asyncio.sleep(FLUSH_RETRY_BACKOFF_SECONDS * (2**attempt))
-        # The batch stays buffered for the next cycle; a permanently unaccepted
-        # record is dropped by the buffer bound above and counted there.
+        # The batch stays buffered for a later cycle, behind the other Workspaces
+        # so one refused reporter cannot hold back everyone else. A permanently
+        # unaccepted record is dropped by the buffer bound and counted there.
+        refused = {id(record) for record in batch}
+        self.records = [r for r in self.records if id(r) not in refused] + [r for r in self.records if id(r) in refused]
         return False
 
     async def shutdown(self):

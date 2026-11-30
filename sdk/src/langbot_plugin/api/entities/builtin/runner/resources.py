@@ -122,6 +122,12 @@ class WorkspaceOperationResource(pydantic.BaseModel):
     output_schema: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
     """JSON schema for operation output."""
 
+    domain_label: dict[str, str] = pydantic.Field(default_factory=dict)
+    """Localized label for the operation's domain."""
+
+    domain_summary: str | None = None
+    """Summary of the operation's domain."""
+
     model_config = pydantic.ConfigDict(extra="allow")
 
 

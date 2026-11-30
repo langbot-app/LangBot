@@ -31,7 +31,7 @@ class Empty(Input):
 
 
 class Language(Input):
-    language: str
+    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN']
 
 
 class SandboxRead(Input):
@@ -187,6 +187,20 @@ async def _actor(ap, context):
 
 async def workspace_get(ap, context, payload):
     return _workspace(await ap.workspace_service.get_workspace(context.workspace_uuid))
+
+
+async def system_info(ap, context, payload):
+    version = None
+    try:
+        version = ap.ver_mgr.get_current_version()
+    except Exception:
+        pass
+    system = ap.instance_config.data.get('system', {})
+    return {
+        'version': version,
+        'edition': system.get('edition'),
+        'instance_id': system.get('instance_id'),
+    }
 
 
 async def workspace_current(ap, context, payload):
@@ -705,6 +719,7 @@ def operations() -> list[Operation]:
             principals=administrators,
         ),
         Operation('workspace.get', Permission.WORKSPACE_VIEW, workspace_get, Empty, dict),
+        Operation('system.info', Permission.WORKSPACE_VIEW, system_info, Empty, dict),
         Operation('workspace.current', Permission.WORKSPACE_VIEW, workspace_current, Empty, dict),
         Operation('workspace.language.get', Permission.WORKSPACE_VIEW, language_get, Empty, dict),
         Operation('workspace.language.update', Permission.WORKSPACE_UPDATE, language_update, Language, dict, True),

@@ -58,7 +58,7 @@ from ..agent.runner.session_registry import get_session_registry
 from ..provider.modelmgr.reasoning import model_with_reasoning_level
 from ..agent.runner.config_resolver import RunnerConfigResolver
 from ..agent.runner import config_schema
-from ..agent.runner.platform_tools import execute_platform_tool, get_platform_tool_detail, resolve_platform_api_call
+from ..agent.runner.platform_tools import execute_platform_tool, resolve_platform_api_call
 from ..pipeline.pool import get_query_execution_context
 
 
@@ -2098,15 +2098,6 @@ class RuntimeConnectionHandler(handler.Handler):
             # In real implementation, you would reconstruct the full session
             # For now, we'll call the tool manager's execute method
             try:
-                if source_ref is not None and source_ref['source'] == 'platform':
-                    result = await execute_platform_tool(
-                        self.ap,
-                        self._execution_context(action_context),
-                        session,
-                        tool_name,
-                        parameters,
-                    )
-                    return handler.ActionResponse.success(data={'result': _serialize_plugin_api_result(result)})
                 query = _resolve_action_query(
                     data,
                     session,
@@ -2171,27 +2162,16 @@ class RuntimeConnectionHandler(handler.Handler):
                     return error
 
             try:
-                if source_ref is not None and source_ref['source'] == 'platform':
-                    tool_detail = get_platform_tool_detail(session, tool_name)
-                    if tool_detail is None:
-                        from ..agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME
-
-                        definition = PLATFORM_TOOLS_BY_NAME[tool_name]
-                        tool_detail = {
-                            'name': tool_name,
-                            'description': definition.description.get('en_US', ''),
-                            'parameters': definition.parameters,
-                        }
-                    if tool_detail is None:
-                        return handler.ActionResponse.error(
-                            message=f'Tool {tool_name} not found',
-                        )
-                    return handler.ActionResponse.success(data={'tool': tool_detail})
                 detail_kwargs: dict[str, Any] = {}
                 if source_ref is not None:
                     detail_kwargs['source_ref'] = source_ref
+                from ..provider.tools.loader import ToolExecutionContext
+
                 tool_detail = await self.ap.tool_mgr.get_tool_detail(
-                    self._execution_context(action_context),
+                    ToolExecutionContext(
+                        execution_context=self._execution_context(action_context),
+                        run_session=session,
+                    ),
                     tool_name,
                     **detail_kwargs,
                 )

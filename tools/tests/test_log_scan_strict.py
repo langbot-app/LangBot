@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -268,6 +269,401 @@ class LogScanHardGateTests(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
             self.assertIn('log_scan: PASS', out)
+
+    def test_missing_expected_anomalies_file_is_an_empty_rule_list(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'core.log'
+            log_file.write_text(ERROR_LINE + '\n', encoding='utf-8')
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(root / 'missing.json'),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['expected_anomalies'], [])
+
+    def test_expected_anomaly_is_limited_by_identity_count_and_time_window(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'core.log'
+            log_file.write_text(ERROR_LINE + '\n', encoding='utf-8')
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            expected = root / 'expected.json'
+            expected.write_text(
+                json.dumps(
+                    [
+                        {
+                            'pattern': 'core|CORE.PIPELINE|query|RuntimeError|RuntimeError: unhandled failure',
+                            'max_count': 1,
+                            'case': 'bounded|error',
+                            'reason': 'The test deliberately emits this | error.',
+                            'not_before': '2026-11-28T14:15:00+00:00',
+                            'not_after': '2026-11-28T14:16:00+00:00',
+                        }
+                    ]
+                ),
+                encoding='utf-8',
+            )
+            rc, out, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn('log_scan: PASS', out)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['expected_anomalies'][0]['matched_count'], 1)
+            self.assertEqual(report['anomalies'], [])
+            self.assertIn(r'bounded\|error', (root / 'out/log-anomalies.md').read_text(encoding='utf-8'))
+            markdown_lines = (root / 'out/log-anomalies.md').read_text(encoding='utf-8').splitlines()
+            service_row = 'core | 1 | 0'
+            expected_heading = 'Expected anomalies consumed during this run'
+            expected_row = next(line for line in markdown_lines if r'bounded\|error' in line)
+            self.assertLess(markdown_lines.index(service_row), markdown_lines.index(expected_heading))
+            self.assertEqual(len(re.split(r'(?<!\\)\|', expected_row)), 4)
+            self.assertIn(r'core\|CORE.PIPELINE\|query\|RuntimeError\|RuntimeError: unhandled failure', expected_row)
+            self.assertIn(r'The test deliberately emits this \| error.', expected_row)
+
+            expected.write_text(
+                expected.read_text(encoding='utf-8')
+                .replace('14:15:00+00:00', 'TEMP_TIMESTAMP')
+                .replace('14:16:00+00:00', '14:17:00+00:00')
+                .replace('TEMP_TIMESTAMP', '14:16:00+00:00'),
+                encoding='utf-8',
+            )
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'outside'),
+                ]
+            )
+            self.assertEqual(rc, 1)
+
+            log_file.write_text(ERROR_LINE + '\n' + ERROR_LINE + '\n', encoding='utf-8')
+            expected.write_text(
+                expected.read_text(encoding='utf-8')
+                .replace('14:16:00+00:00', 'TEMP_TIMESTAMP')
+                .replace('14:17:00+00:00', '14:16:00+00:00')
+                .replace('TEMP_TIMESTAMP', '14:15:00+00:00'),
+                encoding='utf-8',
+            )
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'over-count'),
+                ]
+            )
+            self.assertEqual(rc, 1)
+
+    def test_expected_anomaly_validation_is_fail_closed(self):
+        valid = {
+            'pattern': 'core|CORE.PIPELINE|query|RuntimeError|RuntimeError: unhandled failure',
+            'max_count': 1,
+            'case': 'bounded-error',
+            'reason': 'The test deliberately emits this error.',
+            'not_before': '2026-11-28T14:15:00+00:00',
+            'not_after': '2026-11-28T14:16:00+00:00',
+        }
+        invalid_rules = [
+            {'pattern': ''},
+            {'pattern': '**'},
+            {'pattern': '**|*'},
+            {'pattern': 'plugin:*|PLUGIN.foo|add_line||message'},
+            {'pattern': 'core|*|query||message'},
+            {'pattern': 'core|CORE.PIPELINE|query|RuntimeError|*'},
+            {'reason': ''},
+            {'max_count': 0},
+            {'max_count': True},
+            {'case': None},
+            {'not_before': None},
+            {'not_after': None},
+            {'_remove': 'not_before'},
+            {'_remove': 'not_after'},
+            {'not_before': '2026-11-28T14:16:00+00:00', 'not_after': '2026-11-28T14:15:00+00:00'},
+            {'not_before': '2026-11-28T14:15:00', 'not_after': '2026-11-28T14:16:00+00:00'},
+        ]
+        for changes in invalid_rules:
+            with self.subTest(changes=changes):
+                rule = valid | {key: value for key, value in changes.items() if key != '_remove'}
+                if '_remove' in changes:
+                    rule.pop(changes['_remove'])
+                with self.assertRaises(ValueError):
+                    log_scan.validate_expected_anomalies([rule])
+
+    def test_expected_anomalies_support_jsonl_and_multiple_manifest_arguments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            rule = {
+                'pattern': 'core|CORE.PIPELINE|query|RuntimeError|RuntimeError: unhandled failure',
+                'max_count': 1,
+                'case': 'bounded-error',
+                'reason': 'The test deliberately emits this error.',
+                'not_before': '2026-11-28T14:15:00+00:00',
+                'not_after': '2026-11-28T14:16:00+00:00',
+            }
+            jsonl = root / 'expected.jsonl'
+            jsonl.write_text(
+                json.dumps(rule) + '\n' + json.dumps(rule | {'case': 'second-rule'}) + '\n', encoding='utf-8'
+            )
+            loaded = log_scan.load_expected_anomalies([jsonl])
+            self.assertEqual(len(loaded), 2)
+
+            invalid = root / 'invalid.jsonl'
+            invalid.write_text('{"pattern":\n', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                log_scan.load_expected_anomalies([invalid])
+
+            first = root / 'first.json'
+            second = root / 'second.json'
+            first.write_text(json.dumps([rule]), encoding='utf-8')
+            second.write_text(json.dumps([rule | {'case': 'second-rule'}]), encoding='utf-8')
+            log_file = root / 'core.log'
+            log_file.write_text(ERROR_LINE + '\n', encoding='utf-8')
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(first),
+                    '--expected-anomalies',
+                    str(second),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual([item['matched_count'] for item in report['expected_anomalies']], [1])
+
+    def test_expected_anomalies_consume_shared_fingerprint_per_record_across_windows(self):
+        pattern = 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed'
+        rules = [
+            {
+                'pattern': pattern,
+                'max_count': 8,
+                'case': 'window-a',
+                'reason': 'Window A deliberately disconnects its worker.',
+                'not_before': '2026-11-30T00:00:00+00:00',
+                'not_after': '2026-11-30T00:00:09+00:00',
+            },
+            {
+                'pattern': pattern,
+                'max_count': 8,
+                'case': 'window-b',
+                'reason': 'Window B deliberately disconnects its worker.',
+                'not_before': '2026-11-30T00:01:00+00:00',
+                'not_after': '2026-11-30T00:01:09+00:00',
+            },
+        ]
+
+        def line(second):
+            minute, offset = divmod(second, 60)
+            return (
+                f'[2026-11-30 00:{minute:02d}:{offset:02d}+00:00] ERROR [RUNTIME.IO] receive (io.py:1) '
+                '[1][MainThread/task][ws=test][-] Error receiving message: Connection closed'
+            )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'runtime.log'
+            log_file.write_text(
+                '\n'.join([line(index) for index in range(5)] + [line(60 + index) for index in range(5)])
+            )
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            expected = root / 'expected.json'
+            expected.write_text(json.dumps(rules), encoding='utf-8')
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['anomalies'], [])
+            self.assertEqual(
+                [(item['case'], item['matched_count']) for item in report['expected_anomalies']],
+                [('window-a', 5), ('window-b', 5)],
+            )
+
+    def test_expected_anomaly_window_outside_record_remains_blocking(self):
+        pattern = 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed'
+        rules = [
+            {
+                'pattern': pattern,
+                'max_count': 8,
+                'case': 'window-a',
+                'reason': 'Window A deliberately disconnects its worker.',
+                'not_before': '2026-11-30T00:00:00+00:00',
+                'not_after': '2026-11-30T00:00:09+00:00',
+            },
+            {
+                'pattern': pattern,
+                'max_count': 8,
+                'case': 'window-b',
+                'reason': 'Window B deliberately disconnects its worker.',
+                'not_before': '2026-11-30T00:01:00+00:00',
+                'not_after': '2026-11-30T00:01:09+00:00',
+            },
+        ]
+
+        def line(second):
+            minute, offset = divmod(second, 60)
+            return (
+                f'[2026-11-30 00:{minute:02d}:{offset:02d}+00:00] ERROR [RUNTIME.IO] receive (io.py:1) '
+                '[1][MainThread/task][ws=test][-] Error receiving message: Connection closed'
+            )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'runtime.log'
+            log_file.write_text(
+                '\n'.join([line(index) for index in range(5)] + [line(30)] + [line(60 + index) for index in range(5)])
+            )
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            expected = root / 'expected.json'
+            expected.write_text(json.dumps(rules), encoding='utf-8')
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['anomalies'][0]['count'], 1)
+            self.assertEqual(report['anomalies'][0]['fingerprint'], pattern)
+            self.assertEqual([item['matched_count'] for item in report['expected_anomalies']], [5, 5])
+
+    def test_expected_anomaly_count_overflow_remains_blocking(self):
+        pattern = 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed'
+        rule = {
+            'pattern': pattern,
+            'max_count': 8,
+            'case': 'window-a',
+            'reason': 'Window A deliberately disconnects its worker.',
+            'not_before': '2026-11-30T00:00:00+00:00',
+            'not_after': '2026-11-30T00:00:09+00:00',
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'runtime.log'
+            log_file.write_text(
+                '\n'.join(
+                    f'[2026-11-30 00:00:0{index}+00:00] ERROR [RUNTIME.IO] receive (io.py:1) '
+                    '[1][MainThread/task][ws=test][-] Error receiving message: Connection closed'
+                    for index in range(9)
+                )
+            )
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            expected = root / 'expected.json'
+            expected.write_text(json.dumps([rule]), encoding='utf-8')
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['anomalies'][0]['count'], 1)
+            self.assertEqual(report['expected_anomalies'][0]['matched_count'], 8)
+
+    def test_expected_anomaly_different_resource_in_same_window_still_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            plugin_line = ERROR_LINE.replace(
+                '[CORE.PIPELINE] query (mgr.py:312)', '[PLUGIN.regression-qa/other] add_line (main.py:1)'
+            )
+            log_file = root / 'runtime.log'
+            log_file.write_text(plugin_line + '\n', encoding='utf-8')
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            expected = root / 'expected.json'
+            expected.write_text(
+                json.dumps(
+                    [
+                        {
+                            'pattern': 'plugin:regression-qa/one|PLUGIN.regression-qa/one|add_line|RuntimeError|RuntimeError: unhandled failure',
+                            'max_count': 8,
+                            'case': 'plugin-failure',
+                            'reason': 'Only the generated plugin is expected to fail.',
+                            'not_before': '2026-11-28T14:15:00+00:00',
+                            'not_after': '2026-11-28T14:16:00+00:00',
+                        }
+                    ]
+                ),
+                encoding='utf-8',
+            )
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 1)
 
     def test_checked_in_allowlist_is_valid_and_guards_persistence_negative_case(self):
         allowlist_path = ROOT / 'tools/log_scan_allowlist.yaml'

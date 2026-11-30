@@ -122,6 +122,31 @@ def app():
     mock_app.tool_mgr = Mock()
     mock_app.tool_mgr.get_tool_schema = AsyncMock(return_value=(None, None))
     mock_app.tool_mgr.get_resolved_tool_catalog = AsyncMock(return_value=[])
+
+    async def platform_resources(execution_context, event, selected_names, operations, interaction_enabled=True):
+        del execution_context
+        from langbot.pkg.agent.runner.platform_tools import (
+            PRESENT_INTERACTIVE_CARD_TOOL,
+            build_platform_tool_resources,
+        )
+
+        if not interaction_enabled:
+            selected_names = [name for name in selected_names if name != PRESENT_INTERACTIVE_CARD_TOOL]
+        resources, capabilities = build_platform_tool_resources(event, selected_names, operations)
+        catalog = [
+            {
+                'name': item['tool_name'],
+                'description': item['description'],
+                'human_desc': item['description'],
+                'parameters': item['parameters'],
+                'source': item['source'],
+                'source_id': item['source_id'],
+            }
+            for item in resources
+        ]
+        return catalog, capabilities
+
+    mock_app.tool_mgr.get_platform_tool_resources = AsyncMock(side_effect=platform_resources)
     return mock_app
 
 

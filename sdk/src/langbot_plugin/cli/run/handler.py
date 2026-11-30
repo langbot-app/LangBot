@@ -16,6 +16,7 @@ from langbot_plugin.runtime.io import connection
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.runtime.plugin.container import PluginContainer, ComponentContainer
 from langbot_plugin.runtime.io.handler import Handler
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 from langbot_plugin.api.entities import events
 from langbot_plugin.api.definition.components.base import NoneComponent
 from langbot_plugin.api.definition.components.common.event_listener import EventListener
@@ -726,6 +727,12 @@ class PluginRuntimeHandler(Handler):
             In debug mode (when shutdown_callback is set), this will trigger reconnection.
             In production mode, this will just acknowledge the shutdown.
             """
+            # The host closes its end of the stdio pipe immediately after the
+            # acknowledgement. Mark the plugin-side reader before scheduling
+            # any asynchronous cleanup so that the resulting EOF is treated as
+            # the expected end of a graceful shutdown.
+            if isinstance(self.conn, StdioConnection):
+                self.conn.expecting_eof = True
             if self.shutdown_callback is not None:
                 if self._shutdown_task is None or self._shutdown_task.done():
                     self._shutdown_task = asyncio.create_task(self.shutdown_callback())

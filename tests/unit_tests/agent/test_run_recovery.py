@@ -556,7 +556,47 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
             }
         )
     )
-    ap.tool_mgr = SimpleNamespace(get_resolved_tool_catalog=AsyncMock(return_value=[]))
+
+    async def platform_resources(execution_context, event, selected_names, operations, interaction_enabled=True):
+        del execution_context
+        from langbot.pkg.agent.runner.platform_tools import (
+            PRESENT_INTERACTIVE_CARD_TOOL,
+            build_platform_tool_resources,
+        )
+
+        if not interaction_enabled:
+            selected_names = [name for name in selected_names if name != PRESENT_INTERACTIVE_CARD_TOOL]
+        resources, capabilities = build_platform_tool_resources(event, selected_names, operations)
+        catalog = [
+            {
+                'name': item['tool_name'],
+                'description': item['description'],
+                'human_desc': item['description'],
+                'parameters': item['parameters'],
+                'source': item['source'],
+                'source_id': item['source_id'],
+            }
+            for item in resources
+        ]
+        return catalog, capabilities
+
+    async def execute_tool(name, parameters, query, source_ref=None):
+        del source_ref
+        from langbot.pkg.agent.runner.platform_tools import execute_platform_tool
+
+        return await execute_platform_tool(
+            ap,
+            query._execution_context,
+            query._agent_run_session,
+            name,
+            parameters,
+        )
+
+    ap.tool_mgr = SimpleNamespace(
+        get_resolved_tool_catalog=AsyncMock(return_value=[]),
+        get_platform_tool_resources=AsyncMock(side_effect=platform_resources),
+        execute_func_call=execute_tool,
+    )
     ap.bot_mgr = SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=SimpleNamespace(adapter=adapter)))
     ap.platform_mgr = ap.bot_mgr
     from langbot.pkg.pipeline.pipelinemgr import PipelineManager
