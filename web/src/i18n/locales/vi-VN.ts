@@ -243,6 +243,49 @@ const viVN = {
     close: 'Đóng',
   },
   assistant: {
+    sandbox: {
+      title: 'Sandbox của trợ lý',
+      about:
+        'Nơi trợ lý chạy mã, xử lý tệp và tạo plugin. Mỗi không gian làm việc có một sandbox; tệp và gói được giữ lại, thành viên thấy tệp của nhau.',
+      enabled: 'Bật',
+      network: 'Truy cập mạng',
+      usage: 'Dung lượng đã dùng',
+      check: 'Kiểm tra lại',
+      reset: 'Xóa sạch sandbox',
+      resetConfirm:
+        'Mọi tệp và gói sẽ bị xóa với tất cả thành viên và không thể khôi phục.',
+      failed: 'Không thành công. Vui lòng thử lại.',
+      fileGone: 'Tệp đã hết hạn hoặc không tải được. Hãy nhờ trợ lý xuất lại.',
+      states: {
+        running: 'Đang chạy',
+        awake: 'Sẵn sàng',
+        asleep: 'Đang ngủ',
+        empty: 'Chưa dùng',
+        off: 'Đã tắt',
+        disabled: 'Chưa bật',
+        unsupported: 'Chưa hỗ trợ',
+        unreachable: 'Không kết nối được',
+        backend_unavailable: 'Không khả dụng',
+        unsafe: 'Không cách ly',
+        shared_files: 'Cần điều chỉnh',
+        outdated: 'Cần cập nhật',
+      },
+      reasons: {
+        off: 'Quản trị viên đã tắt sandbox của trợ lý.',
+        disabled:
+          'Phiên bản này không có sandbox. Quản trị viên có thể bật box.enabled trong cấu hình.',
+        unsupported: 'Chưa dùng được trên đám mây.',
+        unreachable:
+          'Không kết nối được sandbox. Hãy nhờ quản trị viên kiểm tra Box có đang chạy không.',
+        backend_unavailable:
+          'Backend không khả dụng. Hãy nhờ quản trị viên kiểm tra Docker hoặc chọn backend khác trong cài đặt.',
+        unsafe:
+          'Lệnh chạy trực tiếp trên máy chủ, không cách ly, nên trợ lý không dùng. Hãy nhờ quản trị viên chuyển sang Docker hoặc nsjail.',
+        shared_files:
+          'Dùng chung tệp với tính năng khác nên trợ lý không dùng. Hãy nhờ quản trị viên đặt box.file_transfer_mode là network và box.workspace_mode là private.',
+        outdated: 'Dịch vụ quá cũ. Hãy nhờ quản trị viên cập nhật Box.',
+      },
+    },
     ask: 'Hỏi trợ lý',
     needsYou: 'Chờ bạn',
     resizeWidth: 'Điều chỉnh chiều rộng trợ lý',
@@ -329,6 +372,13 @@ const viVN = {
     draftPlaceholder:
       'Bổ sung hoặc sửa yêu cầu; trợ lý sẽ đọc trước bước tiếp theo…',
     operations: {
+      exec: 'Chạy lệnh',
+      read: 'Đọc tệp',
+      write: 'Ghi tệp',
+      edit: 'Sửa tệp',
+      glob: 'Tìm tệp',
+      grep: 'Tìm nội dung',
+      export_files: 'Xuất tệp',
       web_search: 'Tìm trên web',
       web_fetch: 'Đọc trang web',
       repository_files: 'Xem kho mã',

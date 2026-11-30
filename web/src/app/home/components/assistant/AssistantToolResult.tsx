@@ -189,6 +189,14 @@ export default function AssistantToolResult({
                 })}
               </ul>
             )}
+            {tool?.name === 'exec' && (
+              <pre className="max-h-40 overflow-auto rounded-md border bg-background p-2 break-all whitespace-pre-wrap">
+                {`$ ${String(tool.arguments.command ?? '')}`}
+                {['stdout', 'stderr'].map((key) =>
+                  data[key] ? `\n${String(data[key])}` : '',
+                )}
+              </pre>
+            )}
             {url && (
               <Button
                 variant="outline"

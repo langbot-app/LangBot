@@ -248,6 +248,51 @@ const esES = {
     close: 'Cerrar',
   },
   assistant: {
+    sandbox: {
+      title: 'Entorno del asistente',
+      about:
+        'Aquí el asistente ejecuta código, trabaja con archivos y crea plugins. Hay uno por espacio de trabajo; los archivos y paquetes se conservan y los miembros ven los archivos de los demás.',
+      enabled: 'Activado',
+      network: 'Acceso a la red',
+      usage: 'Espacio usado',
+      check: 'Comprobar de nuevo',
+      reset: 'Vaciar el entorno',
+      resetConfirm:
+        'Se eliminarán todos los archivos y paquetes para todos los miembros. No se puede deshacer.',
+      failed: 'No ha funcionado. Inténtalo de nuevo.',
+      fileGone:
+        'El archivo ha caducado o no se puede descargar. Pide al asistente que lo exporte otra vez.',
+      states: {
+        running: 'En ejecución',
+        awake: 'Listo',
+        asleep: 'En reposo',
+        empty: 'Sin usar',
+        off: 'Desactivado',
+        disabled: 'No habilitado',
+        unsupported: 'No compatible',
+        unreachable: 'Sin conexión',
+        backend_unavailable: 'No disponible',
+        unsafe: 'Sin aislamiento',
+        shared_files: 'Requiere un cambio',
+        outdated: 'Requiere actualización',
+      },
+      reasons: {
+        off: 'Un administrador desactivó el entorno del asistente.',
+        disabled:
+          'Esta instancia no tiene entorno aislado. Un administrador puede activar box.enabled en la configuración.',
+        unsupported: 'Aún no está disponible en la nube.',
+        unreachable:
+          'No se puede conectar con el servicio. Pide a un administrador que compruebe si Box está en marcha.',
+        backend_unavailable:
+          'El backend no está disponible. Pide a un administrador que revise Docker o elija otro en los ajustes.',
+        unsafe:
+          'Los comandos se ejecutan en el host sin aislamiento, por lo que el asistente no lo usa. Pide a un administrador que cambie a Docker o nsjail.',
+        shared_files:
+          'Comparte archivos con otras funciones, por lo que el asistente no lo usa. Pide a un administrador que ponga box.file_transfer_mode en network y box.workspace_mode en private.',
+        outdated:
+          'El servicio es demasiado antiguo. Pide a un administrador que actualice Box.',
+      },
+    },
     ask: 'Preguntar al asistente',
     needsYou: 'Te espera',
     resizeWidth: 'Ajustar el ancho del asistente',
@@ -333,6 +378,13 @@ const esES = {
       'Entrega sin confirmar. Comprueba tu conexión y vuelve a abrir la conversación.',
     draftPlaceholder: 'Añade o cambia algo; se leerá antes del siguiente paso…',
     operations: {
+      exec: 'Ejecutar un comando',
+      read: 'Leer un archivo',
+      write: 'Escribir un archivo',
+      edit: 'Editar un archivo',
+      glob: 'Buscar archivos',
+      grep: 'Buscar contenido',
+      export_files: 'Exportar archivos',
       web_search: 'Buscar en la web',
       web_fetch: 'Leer página web',
       repository_files: 'Ver repositorio',

@@ -80,6 +80,21 @@ Set `box.enabled: false`. Everything that depends on the sandbox (built-in tools
 - [Sandbox Configuration](./config) — backends, security profiles, mounts, environment variables
 - [Runtimes & Extensions Compared](./runtime-relationships) — how the sandbox, Skills, MCP, and plugins divide responsibilities
 
+## Assistant sandbox
+
+The Workspace assistant has a sandbox of its own to run code, work with files and write and build plugins. The box icon at the top of the assistant panel shows its state, size and settings.
+
+- There is one per Workspace, shared by every member who can use the assistant: **members see each other's files**. Plugins, Agents and workflows do not see it.
+- Files in `/workspace` and installed packages are kept, also across restarts. After 10 idle minutes it goes to sleep and wakes up when used again.
+- Network access is on by default; an administrator can turn it off in the panel. A command may take 120 seconds, and one runs at a time.
+- The limit is 2 GB unless the Workspace sandbox settings set another. When it is full, ask the assistant to tidy up, or have an administrator **empty the sandbox**, which cannot be undone.
+- Files the assistant exports can be downloaded below its answer. A plugin it built is previewed first and installed when you confirm.
+- Do not put passwords or keys into it.
+
+It needs Docker, nsjail or E2B with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The `host` backend is not isolated and is not used by the assistant; the cloud is not supported yet. The panel says why it is not available.
+
+With Docker and nsjail the files are below `.langbot-durable-workspaces` in the working directory of Box Runtime: include it in backups, and keep it on a persistent volume in container deployments. With E2B they are in the paused sandbox.
+
 ## Workspace sandbox settings
 
 Select Docker, E2B or nsjail in Workspace settings and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.

@@ -115,6 +115,12 @@ A model that has read private data must not be able to send it out in an address
 
 `plugin.install.artifact` installs a package the caller owns as an Artifact (exposure `assistant`, always confirmed); `plugin.install.artifact.preview` reads it. Raw bytes never pass through a model.
 
+### The sandbox of the assistant
+
+`box/assistant.py` (`ap.box_service.assistant`) gives the assistant one sandbox per Workspace. There is no execution API of its own: each call opens a Core-managed run identity, binds it with `RunnerBoxService.bind(..., durable='assistant')` and uses the native tools and file exchange of Runners. `state()` is the single place that decides whether it may be used; its codes are explained by `AssistantSandbox.tsx`, and `sandbox_note` tells the model. The tools are offered only while the state is `ready`. `assistant.sandbox.get/update/reset` manage it (exposure `none`).
+
+What keeps the files is a durable workspace of Box (`BoxSpec.durable_workspace`): the Runtime allocates a directory by Workspace and name instead of by session, keeps it when the session goes, and deletes it only with `box_delete_durable_workspace`. E2B pauses the sandbox instead of killing it and finds it again by its metadata. `RunnerBoxService.sessions()` and `bind()` leave sessions with a durable workspace out, so plugins, Agents and workflows cannot reach it. The Runtime measures and empties a directory from inside its container where files belong to another user.
+
 ## Editing and testing
 
 Create or update a graph through `/api/v1/workflows`. The detail and update responses include `workflow` and `issues`; invalid definitions may be edited but cannot execute. `POST /<uuid>/test` takes `text`, `session_type` and optionally an unsaved `graph` and `triggers`, an `event` (`{type, data}`) to simulate a platform event, a `start` id and, for a webhook start, a `payload`. Test runs use a WebUI debug session like Agent debugging, so every platform and event action is mocked and never reaches a bot. A text starting with `/` that names one of the workflow's commands is parsed into `start.args`. A saved test requires `runtime.operate`; a draft additionally requires `resource.manage`. Tests capture replies rather than replying to a platform user. The response includes the execution UUID, status, error, handoff, replies and ordered steps. Inspect recorded runs with `GET /<uuid>/executions` and `GET /<uuid>/executions/<execution_uuid>`.

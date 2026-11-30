@@ -1485,3 +1485,16 @@ export type {
   PipelineExecutionDetail,
   ExecutionDetail,
 } from './monitoring-executions';
+
+/** The sandbox of the workspace assistant; `state` says why it cannot be used. */
+export interface AssistantSandboxState {
+  state: string;
+  backend: string | null;
+  enabled: boolean;
+  network: boolean;
+  exists?: boolean;
+  awake?: boolean;
+  running?: boolean;
+  size_bytes?: number;
+  quota_bytes?: number;
+}
