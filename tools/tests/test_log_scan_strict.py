@@ -468,7 +468,162 @@ class LogScanHardGateTests(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
             report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
-            self.assertEqual([item['matched_count'] for item in report['expected_anomalies']], [1, 0])
+            self.assertEqual([item['matched_count'] for item in report['expected_anomalies']], [1])
+
+    def test_expected_anomalies_consume_shared_fingerprint_per_record_across_windows(self):
+        pattern = 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed'
+        rules = [
+            {
+                'pattern': pattern,
+                'max_count': 8,
+                'case': 'window-a',
+                'reason': 'Window A deliberately disconnects its worker.',
+                'not_before': '2026-11-30T00:00:00+00:00',
+                'not_after': '2026-11-30T00:00:09+00:00',
+            },
+            {
+                'pattern': pattern,
+                'max_count': 8,
+                'case': 'window-b',
+                'reason': 'Window B deliberately disconnects its worker.',
+                'not_before': '2026-11-30T00:01:00+00:00',
+                'not_after': '2026-11-30T00:01:09+00:00',
+            },
+        ]
+
+        def line(second):
+            minute, offset = divmod(second, 60)
+            return (
+                f'[2026-11-30 00:{minute:02d}:{offset:02d}+00:00] ERROR [RUNTIME.IO] receive (io.py:1) '
+                '[1][MainThread/task][ws=test][-] Error receiving message: Connection closed'
+            )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'runtime.log'
+            log_file.write_text(
+                '\n'.join([line(index) for index in range(5)] + [line(60 + index) for index in range(5)])
+            )
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            expected = root / 'expected.json'
+            expected.write_text(json.dumps(rules), encoding='utf-8')
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['anomalies'], [])
+            self.assertEqual(
+                [(item['case'], item['matched_count']) for item in report['expected_anomalies']],
+                [('window-a', 5), ('window-b', 5)],
+            )
+
+    def test_expected_anomaly_window_outside_record_remains_blocking(self):
+        pattern = 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed'
+        rules = [
+            {
+                'pattern': pattern,
+                'max_count': 8,
+                'case': 'window-a',
+                'reason': 'Window A deliberately disconnects its worker.',
+                'not_before': '2026-11-30T00:00:00+00:00',
+                'not_after': '2026-11-30T00:00:09+00:00',
+            },
+            {
+                'pattern': pattern,
+                'max_count': 8,
+                'case': 'window-b',
+                'reason': 'Window B deliberately disconnects its worker.',
+                'not_before': '2026-11-30T00:01:00+00:00',
+                'not_after': '2026-11-30T00:01:09+00:00',
+            },
+        ]
+
+        def line(second):
+            minute, offset = divmod(second, 60)
+            return (
+                f'[2026-11-30 00:{minute:02d}:{offset:02d}+00:00] ERROR [RUNTIME.IO] receive (io.py:1) '
+                '[1][MainThread/task][ws=test][-] Error receiving message: Connection closed'
+            )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'runtime.log'
+            log_file.write_text(
+                '\n'.join([line(index) for index in range(5)] + [line(30)] + [line(60 + index) for index in range(5)])
+            )
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            expected = root / 'expected.json'
+            expected.write_text(json.dumps(rules), encoding='utf-8')
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['anomalies'][0]['count'], 1)
+            self.assertEqual(report['anomalies'][0]['fingerprint'], pattern)
+            self.assertEqual([item['matched_count'] for item in report['expected_anomalies']], [5, 5])
+
+    def test_expected_anomaly_count_overflow_remains_blocking(self):
+        pattern = 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed'
+        rule = {
+            'pattern': pattern,
+            'max_count': 8,
+            'case': 'window-a',
+            'reason': 'Window A deliberately disconnects its worker.',
+            'not_before': '2026-11-30T00:00:00+00:00',
+            'not_after': '2026-11-30T00:00:09+00:00',
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log_file = root / 'runtime.log'
+            log_file.write_text(
+                '\n'.join(
+                    f'[2026-11-30 00:00:0{index}+00:00] ERROR [RUNTIME.IO] receive (io.py:1) '
+                    '[1][MainThread/task][ws=test][-] Error receiving message: Connection closed'
+                    for index in range(9)
+                )
+            )
+            allow = root / 'allow.yaml'
+            allow.write_text('[]\n', encoding='utf-8')
+            expected = root / 'expected.json'
+            expected.write_text(json.dumps([rule]), encoding='utf-8')
+            rc, _, _ = self._run_main(
+                [
+                    '--input',
+                    str(log_file),
+                    '--allowlist',
+                    str(allow),
+                    '--expected-anomalies',
+                    str(expected),
+                    '--output',
+                    str(root / 'out'),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads((root / 'out/log-anomalies.json').read_text(encoding='utf-8'))
+            self.assertEqual(report['anomalies'][0]['count'], 1)
+            self.assertEqual(report['expected_anomalies'][0]['matched_count'], 8)
 
     def test_expected_anomaly_different_resource_in_same_window_still_fails(self):
         with tempfile.TemporaryDirectory() as folder:

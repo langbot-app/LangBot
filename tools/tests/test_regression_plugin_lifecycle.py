@@ -222,11 +222,19 @@ class PluginLifecycleTests(unittest.TestCase):
         outcome, row, stopped, error = self.run_recovery_case()
         self.assertIsNone(error)
         self.assertEqual(outcome['result'], 'PLUGIN_LIFECYCLE_OK')
-        self.assertEqual(len(row['expected_log_anomalies']), 1)
-        declaration = row['expected_log_anomalies'][0]
-        self.assertIn('regression-qa/lifecycle-', declaration['pattern'])
-        self.assertLess(declaration['not_before'], declaration['not_after'])
-        self.assertEqual(declaration['max_count'], 8)
+        self.assertEqual(len(row['expected_log_anomalies']), 2)
+        plugin_declaration, runtime_declaration = row['expected_log_anomalies']
+        self.assertIn('regression-qa/lifecycle-', plugin_declaration['pattern'])
+        self.assertLess(plugin_declaration['not_before'], plugin_declaration['not_after'])
+        self.assertEqual(plugin_declaration['max_count'], 8)
+        self.assertEqual(
+            runtime_declaration['pattern'],
+            'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed',
+        )
+        self.assertEqual(runtime_declaration['case'], 'plugin_upgrade_recovery')
+        self.assertEqual(runtime_declaration['max_count'], 8)
+        self.assertEqual(runtime_declaration['not_before'], plugin_declaration['not_before'])
+        self.assertEqual(runtime_declaration['not_after'], plugin_declaration['not_after'])
         for check_name in (
             'broken_upgrade_task',
             'broken_upgrade_error',
