@@ -443,6 +443,7 @@ jobs:
           uv run --no-sync pytest tests/e2e -m "not local_agent and not p0_image" \
             --ignore=tests/e2e/test_artifact_mixed_acceptance.py \
             --ignore=tests/e2e/test_artifact_lifecycle_soak.py \
+            --ignore=tests/e2e/test_scheduled_tasks_soak.py \
             --ignore=tests/e2e/test_artifact_persistence.py \
             --ignore=tests/e2e/test_deployed_content.py \
             --ignore=tests/e2e/test_network_file_plugin_runtime.py \
