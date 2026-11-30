@@ -2240,7 +2240,7 @@ done
             and bool(getattr(backend, "cpu_limit_enabled", True)),
             "memory_mb": hard_resources,
             "pids_limit": hard_resources,
-            "workspace_quota_mb": local,
+            "workspace_quota_mb": local or name == "e2b",
         }
 
     async def _probe_backend(

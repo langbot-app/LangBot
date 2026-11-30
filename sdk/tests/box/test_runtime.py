@@ -2195,7 +2195,7 @@ def test_limit_capabilities_do_not_claim_unsupported_resources(logger):
         "cpus": False,
         "memory_mb": False,
         "pids_limit": False,
-        "workspace_quota_mb": False,
+        "workspace_quota_mb": True,
     }
     from types import SimpleNamespace
 
