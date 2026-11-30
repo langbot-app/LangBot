@@ -5281,6 +5281,7 @@ const jaJP = {
       historyHint: 'この会話の直近 10 往復をモデルに渡します',
       images: '画像を読む',
       imagesHint: 'メッセージの画像もモデルに渡します（画像対応モデルが必要）',
+      noLevels: 'このモデルは思考レベルを選べません',
       removeThink: '思考を取り除く',
       removeThinkHint: '<think> タグとその中身を除き、回答だけを残します',
       temperature: '温度',

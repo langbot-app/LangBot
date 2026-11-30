@@ -4971,6 +4971,7 @@ const zhHant = {
       historyHint: '讓模型看到這個對話最近 10 輪',
       images: '讀取圖片',
       imagesHint: '把訊息裡的圖片一起傳給模型（需要支援識圖的模型）',
+      noLevels: '這個模型不支援選擇思考檔位',
       removeThink: '刪除思考內容',
       removeThinkHint: '去掉 <think> 標籤和裡面的內容，只保留回答',
       temperature: '溫度',

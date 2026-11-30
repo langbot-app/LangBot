@@ -264,6 +264,7 @@ function ModelWithReasoning({
   set,
   invalid,
 }: Pick<FormProps, 'config' | 'set'> & { invalid: boolean }) {
+  const { t } = useTranslation();
   const { resources } = useEditor();
   const model = resources.models.find(
     (item) => item.uuid === config.model_uuid,
@@ -273,26 +274,37 @@ function ModelWithReasoning({
   const levels = REASONING_LEVELS.filter(
     (item) => offered.includes(item) || item === level,
   );
+  const thinks = hasModelReasoningAbility(model);
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      <div className="min-w-0 flex-1">
-        <ModelSelect
-          value={str(config.model_uuid)}
-          // Levels differ between models.
-          onChange={(value) => set({ model_uuid: value, reasoning: undefined })}
-          invalid={invalid}
-        />
-      </div>
-      {hasModelReasoningAbility(model) && (
-        <ReasoningLevelPicker
-          value={level}
-          levels={levels}
-          onChange={(value) =>
-            set({ reasoning: value === 'provider_default' ? undefined : value })
-          }
-        />
+    <>
+      <ModelSelect
+        value={str(config.model_uuid)}
+        // Levels differ between models.
+        onChange={(value) => set({ model_uuid: value, reasoning: undefined })}
+        invalid={invalid}
+      />
+      {thinks && levels.length > 1 && (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm text-muted-foreground">
+            {t('models.reasoningLevel')}
+          </span>
+          <ReasoningLevelPicker
+            value={level}
+            levels={levels}
+            onChange={(value) =>
+              set({
+                reasoning: value === 'provider_default' ? undefined : value,
+              })
+            }
+          />
+        </div>
       )}
-    </div>
+      {thinks && levels.length <= 1 && (
+        <p className="text-xs text-muted-foreground">
+          {t('workflows.llm.noLevels')}
+        </p>
+      )}
+    </>
   );
 }
 

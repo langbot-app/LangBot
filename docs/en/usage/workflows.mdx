@@ -24,6 +24,8 @@ The assistant checks the steps and simulates a run, then lists every step for yo
 - Passwords and tokens are never sent to the model. The assistant leaves empty secrets in **Workflow settings** for you to fill in.
 - The simulated run calls no model, API or platform; it only checks that the flow holds together. Use **Test run** to see real results.
 - One task runs for at most 40 rounds; choose **Continue** to go on.
+- Send messages while it works to add or change something; it reads them before its next step. Stop it at any time and go on in the same conversation.
+- When done it opens the page it worked on. Only the tab showing this conversation changes page; if that page has unsaved changes, it stays and you get a button instead.
 
 ## Build on the canvas
 
@@ -57,7 +59,7 @@ Click a start to set its trigger:
 | --- | --- | --- |
 | AI | Agent | An AI that thinks and uses tools and knowledge, set up like on the Agent page: how it runs, model, prompt, tools, knowledge. Its answer can go straight to the user (with streaming) or only to later steps, and it can answer as separate fields |
 | AI | Call a processor | Use an existing Agent, Chat, workflow or plugin processor, then go on. "Send it right away" lets it reply itself; "Only for later steps" lets you change or extend the answer first |
-| AI | Single model call | One prompt, one answer, no tools |
+| AI | Single model call | One prompt, one answer, no tools. Choose how much it thinks, if the model allows it, and turn on **Remove thinking** to keep only the answer |
 | AI | Classify | Branch by what the user wants |
 | AI | Extract | Pull fields such as an order number or a score, with your own rules. Fields can be text, numbers (with limits), yes/no, one of several options or lists |
 | AI | Knowledge search | Find related passages in a knowledge base |

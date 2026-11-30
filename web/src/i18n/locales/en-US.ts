@@ -5271,6 +5271,7 @@ const enUS = {
       images: 'Read images',
       imagesHint:
         'Send images in the message to the model (needs a vision model)',
+      noLevels: 'This model does not let you choose how much it thinks',
       removeThink: 'Remove thinking',
       removeThinkHint:
         'Drops <think> tags and what is inside, keeping only the answer',
