@@ -362,6 +362,7 @@ def test_domains_overview_and_system_prompt(mock_app):
     assert 'langbot-mcp-ops' in prompt
     assert 'assistant_skill_read' in prompt
     assert 'assistant_todo' in prompt
+    assert 'src/langbot/pkg/api/http/service/assistant_skill_catalog/<skill-name>/SKILL.md' in prompt
 
     # Overview length constraint
     from langbot.pkg.api.application.granted_operations import (
