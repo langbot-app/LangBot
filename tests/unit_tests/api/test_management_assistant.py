@@ -60,6 +60,14 @@ def proposal():
     )
 
 
+def workspace_read(call_id, operation):
+    return {
+        'id': call_id,
+        'type': 'function',
+        'function': {'name': 'workspace_call', 'arguments': json.dumps({'operation_id': operation})},
+    }
+
+
 def setup_plan():
     return Message.model_validate(
         {
@@ -133,24 +141,7 @@ async def test_more_than_sixteen_reads_complete_in_one_run(assistant):
         list_knowledge_engines=AsyncMock(return_value=[]),
     )
     ops = ['model.llm.list', 'model.embedding.list', 'pipeline.list', 'knowledge.base.list', 'knowledge.engine.list']
-    reads = [
-        Message.model_validate(
-            {
-                'role': 'assistant',
-                'tool_calls': [
-                    {
-                        'id': f'read-{index}',
-                        'type': 'function',
-                        'function': {
-                            'name': 'workspace_call',
-                            'arguments': json.dumps({'operation_id': ops[index % len(ops)]}),
-                        },
-                    }
-                ],
-            }
-        )
-        for index in range(20)
-    ]
+    reads = [Message(role='assistant', tool_calls=[workspace_read(f'read-{i}', ops[i % len(ops)])]) for i in range(20)]
     provider.invoke_llm.side_effect = [*reads, Message(role='assistant', content='Next step')]
     ctx = context()
     conversation = await service.create(ctx)
@@ -168,24 +159,7 @@ async def test_more_than_sixteen_reads_complete_in_one_run(assistant):
 async def test_repeated_read_pauses_and_can_resume(assistant):
     service, ap, provider = assistant
     ap.llm_model_service = SimpleNamespace(get_llm_models=AsyncMock(return_value=[]))
-    ap.embedding_models_service = SimpleNamespace(get_embedding_models=AsyncMock(return_value=[]))
-    ap.pipeline_service.get_pipelines = AsyncMock(return_value=[])
-    ap.knowledge_service = SimpleNamespace(
-        get_knowledge_bases=AsyncMock(return_value=[]),
-        list_knowledge_engines=AsyncMock(return_value=[]),
-    )
-    read = Message.model_validate(
-        {
-            'role': 'assistant',
-            'tool_calls': [
-                {
-                    'id': 'read-models',
-                    'type': 'function',
-                    'function': {'name': 'workspace_call', 'arguments': '{"operation_id":"model.llm.list"}'},
-                }
-            ],
-        }
-    )
+    read = Message(role='assistant', tool_calls=[workspace_read('read-models', 'model.llm.list')])
     provider.invoke_llm.side_effect = [read, read, read, Message(role='assistant', content='Next step')]
     ctx = context()
     conversation = await service.create(ctx)
@@ -462,28 +436,11 @@ def test_rejected_malformed_tool_call_remains_readable():
 @pytest.mark.asyncio
 async def test_failed_read_is_reported_to_model_without_ending_conversation(assistant):
     service, ap, provider = assistant
-    ap.llm_model_service = SimpleNamespace(get_llm_models=AsyncMock())
-    ap.embedding_models_service = SimpleNamespace(get_embedding_models=AsyncMock())
     ap.knowledge_service = SimpleNamespace(
-        get_knowledge_bases=AsyncMock(side_effect=RuntimeError('runtime unavailable')),
-        list_knowledge_engines=AsyncMock(),
+        get_knowledge_bases=AsyncMock(side_effect=RuntimeError('runtime unavailable'))
     )
     provider.invoke_llm.side_effect = [
-        Message.model_validate(
-            {
-                'role': 'assistant',
-                'tool_calls': [
-                    {
-                        'id': 'read-kb',
-                        'type': 'function',
-                        'function': {
-                            'name': 'workspace_call',
-                            'arguments': '{"operation_id":"knowledge.base.list"}',
-                        },
-                    }
-                ],
-            }
-        ),
+        Message(role='assistant', tool_calls=[workspace_read('read-kb', 'knowledge.base.list')]),
         Message(role='assistant', content='Knowledge base discovery is unavailable.'),
     ]
     ctx = context()
@@ -807,23 +764,8 @@ async def test_ten_parallel_tool_calls_complete_and_resumed_incomplete_turn_clea
         'model.llm.list',
         'model.embedding.list',
     ]
-    tool_calls = [
-        {
-            'id': f'call-{i}',
-            'type': 'function',
-            'function': {'name': 'workspace_call', 'arguments': json.dumps({'operation_id': ops[i % len(ops)]})},
-        }
-        for i in range(10)
-    ]
-    ten_calls_message = Message.model_validate(
-        {
-            'role': 'assistant',
-            'content': 'Discovering resources...',
-            'tool_calls': tool_calls,
-        }
-    )
     provider.invoke_llm.side_effect = [
-        ten_calls_message,
+        Message(role='assistant', tool_calls=[workspace_read(f'call-{i}', ops[i % len(ops)]) for i in range(10)]),
         Message(role='assistant', content='Discovery finished.'),
     ]
     ctx = context()
@@ -832,6 +774,8 @@ async def test_ten_parallel_tool_calls_complete_and_resumed_incomplete_turn_clea
     assert conv['status'] == 'ready'
     assert conv['error'] is None
     assert conv['messages'][-1]['content'] == 'Discovery finished.'
+    results = [json.loads(m['content']) for m in conv['messages'] if m['role'] == 'tool']
+    assert len(results) == 10 and all(result['ok'] for result in results)
 
 
 def test_turn_input_accepts_up_to_ten_setup_plan_choices():

@@ -508,6 +508,17 @@ async def test_workspace_call_user_decline_does_not_execute(assistant_env):
     assert tool_msg['tool']['result']['status'] == 'denied'
 
 
+async def test_plugin_list_requires_matching_workspace_before_read(mock_app):
+    ctx = make_context()
+    mock_app.plugin_connector = SimpleNamespace(
+        require_workspace_context=AsyncMock(side_effect=ValueError('wrong workspace')), list_plugins=AsyncMock()
+    )
+    result = await workspace_call(mock_app, ctx, operation_id='plugin.list')
+    assert not result['ok']
+    mock_app.plugin_connector.require_workspace_context.assert_awaited_once_with(ctx)
+    mock_app.plugin_connector.list_plugins.assert_not_awaited()
+
+
 async def test_audit_log_filters_and_bounded_changes(mock_app):
     ctx = make_context(audit=True)
     op = 'monitoring.operation_logs'

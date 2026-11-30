@@ -3,7 +3,7 @@
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 
 from ...application.granted_operations import granted_operation
-from ..authz import Permission, require_permission
+from ..authz import Permission, has_permission, require_permission
 from .assistant_disclosure import (
     Arguments,
     PresentSetupPlan,
@@ -55,7 +55,7 @@ def validate_proposal(ap, context, name: str, arguments: dict):
 
 
 def tool_definitions(context) -> list[LLMTool]:
-    if Permission.RESOURCE_VIEW.value not in context.workspace.permissions:
+    if not has_permission(context, Permission.RESOURCE_VIEW):
         return []
     return [
         LLMTool(

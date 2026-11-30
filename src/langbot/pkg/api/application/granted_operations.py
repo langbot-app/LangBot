@@ -291,7 +291,7 @@ def _is_operation_granted(
 def granted_operation(ap, context, operation_id, *, consumer, granted=None) -> Operation | None:
     """Resolve one operation with the same access rules used for execution."""
     api = getattr(ap, 'application_api', None)
-    spec = api._operations.get(operation_id) if api is not None else None
+    spec = getattr(api, '_operations', {}).get(operation_id)
     if spec and _is_operation_granted(spec, context, consumer=consumer, granted=granted):
         return spec
     return None
@@ -348,6 +348,7 @@ __all__ = [
     'GrantedOperation',
     'call',
     'domains',
+    'granted_operation',
     'list_granted',
     'requires_confirmation',
 ]
