@@ -127,6 +127,9 @@ def test_tool_names_not_duplicated():
         'web_search',
         'web_fetch',
         'repository_files',
+        'assistant_skill_list',
+        'assistant_skill_read',
+        'assistant_todo',
         *SANDBOX_TOOLS,
     }
     assert SANDBOX_TOOLS.isdisjoint(tool.name for tool in tool_definitions(ctx))
@@ -369,6 +372,11 @@ def test_domains_overview_and_system_prompt(mock_app):
     assert 'pipeline.configure_local_agent' in prompt
     assert 'list_resources' not in prompt
     assert 'monitoring.operation_logs' in prompt
+    assert 'Built-in Workspace Assistant Skills' in prompt
+    assert 'langbot-mcp-ops' in prompt
+    assert 'assistant_skill_read' in prompt
+    assert 'assistant_todo' in prompt
+    assert 'src/langbot/pkg/api/http/service/assistant_skill_catalog/<skill-name>/SKILL.md' in prompt
 
     # Overview length constraint
     from langbot.pkg.api.application.granted_operations import (

@@ -359,6 +359,23 @@ def host_environment(private, wheelhouse):
     return env
 
 
+def merge_restart_log_anomalies(restart_dir, suite_dir):
+    filename = 'expected-log-anomalies.json'
+    restart_path = restart_dir / filename
+    if not restart_path.is_file():
+        return
+    suite_path = suite_dir / filename
+    rules = []
+    for path in (restart_path, suite_path):
+        if path.is_file():
+            entries = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(entries, list):
+                raise ValueError(f'{path} must contain a list')
+            rules.extend(entries)
+    suite_dir.mkdir(parents=True, exist_ok=True)
+    suite_path.write_text(json.dumps(rules, indent=2) + '\n', encoding='utf-8')
+
+
 def run(args):
     host = args.box_backend == 'host'
     collect_coverage = getattr(args, 'collect_coverage', False)
@@ -451,6 +468,7 @@ def run(args):
             time.sleep(min(0.2, remaining()))
         return {'service': name, 'old_pid': old_pid, 'new_pid': pids[name], 'old_exit_code': process.returncode}
 
+    run_error = None
     try:
         if args.suite == 'plugin-lifecycle':
             (root / 'plugins').mkdir()
@@ -617,17 +635,12 @@ def run(args):
                 str(ports['box']),
             ],
         )
-        core_command = [sys.executable, str(ROOT / 'main.py'), '--standalone-runtime', '--standalone-box']
-        if collect_coverage:
-            core_command = [
-                sys.executable,
-                '-m',
-                'coverage',
-                'run',
-                f'--rcfile={coverage_config}',
-                *core_command[1:],
-            ]
-        pids['core'] = start('core', core_command)
+        python_command = [sys.executable]
+        if coverage_config:
+            python_command.extend(['-m', 'coverage', 'run', f'--rcfile={coverage_config}'])
+        pids['core'] = start(
+            'core', [*python_command, str(ROOT / 'main.py'), '--standalone-runtime', '--standalone-box']
+        )
         profile['observe'] = {
             'health': {
                 'core': f'http://127.0.0.1:{ports["core"]}/healthz',
@@ -736,7 +749,9 @@ def run(args):
         if args.suite == 'state':
             from tools.regression.regression_state import run_state_checks
 
-            result = run_state_checks(profile, profile_path, root / 'gate/suite', env, restart_owned)
+            result = run_state_checks(
+                profile, profile_path, root / 'gate/suite', env, restart_owned, python_command=python_command
+            )
         else:
             result = supervise(
                 [
@@ -794,27 +809,38 @@ def run(args):
         result['passed'] = result['passed'] and not result['coverage_errors']
         (root / 'gate/gate.json').write_text(json.dumps(result, indent=2) + '\n')
         return result
+    except BaseException as exc:
+        run_error = exc
+        raise
     finally:
-        services.close()
-        for process in reversed(processes):
-            _stop_owned_process(process, 15 if collect_coverage else 5)
-        for log in logs:
-            log.close()
-        # This is a disposable CI daemon; still delete only this run's mounted sandboxes.
-        if not host:
-            cleanup_errors = []
-            containers = owned_box_containers(private / 'box')
-            with ThreadPoolExecutor(max_workers=min(16, max(1, len(containers)))) as pool:
-                for container, error in zip(containers, pool.map(_remove_box_container, containers)):
-                    if error:
-                        cleanup_errors.append(f'{container}: {error}')
-            if cleanup_errors:
-                (root / 'cleanup-errors.json').write_text(json.dumps(cleanup_errors, indent=2) + '\n')
-        if collect_coverage:
-            errors = _finish_e2e_coverage(root, coverage_config)
-            if errors and isinstance(result, dict):
-                result['e2e_coverage_errors'] = errors
-                result['passed'] = False
+        try:
+            if args.restart_services:
+                merge_restart_log_anomalies(root / 'restart-checks', root / 'gate/suite')
+        except Exception as exc:
+            if run_error is None:
+                raise
+            run_error.add_note(f'Failed to merge restart log anomalies: {exc}')
+        finally:
+            services.close()
+            for process in reversed(processes):
+                _stop_owned_process(process, 15 if collect_coverage else 5)
+            for log in logs:
+                log.close()
+            # This is a disposable CI daemon; still delete only this run's mounted sandboxes.
+            if not host:
+                cleanup_errors = []
+                containers = owned_box_containers(private / 'box')
+                with ThreadPoolExecutor(max_workers=min(16, max(1, len(containers)))) as pool:
+                    for container, error in zip(containers, pool.map(_remove_box_container, containers)):
+                        if error:
+                            cleanup_errors.append(f'{container}: {error}')
+                if cleanup_errors:
+                    (root / 'cleanup-errors.json').write_text(json.dumps(cleanup_errors, indent=2) + '\n')
+            if collect_coverage:
+                errors = _finish_e2e_coverage(root, coverage_config)
+                if errors and isinstance(result, dict):
+                    result['e2e_coverage_errors'] = errors
+                    result['passed'] = False
 
 
 def main():

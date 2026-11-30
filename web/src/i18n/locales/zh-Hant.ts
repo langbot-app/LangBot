@@ -379,6 +379,9 @@ const zhHant = {
       workspace_search: '搜尋操作能力',
       workspace_describe: '查看操作定義',
       workspace_call: '執行工作區操作',
+      assistant_skill_list: '查看內建技能',
+      assistant_skill_read: '讀取內建技能',
+      assistant_todo: '任務清單',
     },
     resources: {
       workflows: '查詢工作流',

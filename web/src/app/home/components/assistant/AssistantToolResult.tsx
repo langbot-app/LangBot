@@ -58,7 +58,8 @@ export default function AssistantToolResult({
 }) {
   const { t } = useTranslation();
   const toolLabel = useToolLabel();
-  const [open, setOpen] = useState(false);
+  // A checklist is what the user follows the work by.
+  const [open, setOpen] = useState(tool?.name === 'assistant_todo');
   const result = tool?.result;
   const data =
     result && typeof result === 'object' && !Array.isArray(result)
@@ -94,6 +95,10 @@ export default function AssistantToolResult({
           : Array.isArray(nested.plugins)
             ? nested.plugins
             : null;
+  const todoItems =
+    tool?.name === 'assistant_todo' && Array.isArray(data.items)
+      ? (data.items as unknown[])
+      : null;
   const total =
     typeof data.total === 'number'
       ? data.total
@@ -162,12 +167,43 @@ export default function AssistantToolResult({
           <p className="text-muted-foreground">{t('assistant.partial')}</p>
         ) : (
           <>
-            {total !== undefined && (
+            {todoItems && (
+              <ul className="space-y-1 text-foreground">
+                {todoItems.map((item, index) => {
+                  const entry =
+                    item && typeof item === 'object'
+                      ? (item as Record<string, unknown>)
+                      : {};
+                  const done = entry.status === 'completed';
+                  return (
+                    <li key={index} className="flex gap-2">
+                      <span aria-hidden="true">
+                        {done
+                          ? '✓'
+                          : entry.status === 'blocked'
+                            ? '!'
+                            : entry.status === 'in_progress'
+                              ? '→'
+                              : '○'}
+                      </span>
+                      <span
+                        className={cn(
+                          done && 'text-muted-foreground line-through',
+                        )}
+                      >
+                        {String(entry.title || '—')}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {total !== undefined && !todoItems && (
               <p>{t('assistant.found', { count: total })}</p>
             )}
             {revising && <p>{t('assistant.workflow.revising')}</p>}
             {name && <p className="break-words">{name}</p>}
-            {items && (
+            {items && !todoItems && (
               <ul className="space-y-0.5 text-muted-foreground">
                 {items.slice(0, 6).map((item: unknown, index: number) => {
                   const entry =

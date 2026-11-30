@@ -27,6 +27,31 @@ from .assistant_disclosure import (
 )
 from .assistant_pages import OpenPage
 
+from .assistant_builtin_skills import list_builtin_skills, read_builtin_skill
+
+
+class AssistantSkillList(Arguments):
+    """List Skills bundled specifically for the Workspace Assistant."""
+
+
+class AssistantSkillRead(Arguments):
+    """Read a bundled Workspace Assistant Skill by its identifier."""
+
+    name: str
+    start_line: int = Field(default=1, ge=1)
+    max_lines: int = Field(default=60, ge=1, le=100)
+
+
+class AssistantTodoItem(Arguments):
+    title: str = Field(min_length=1, max_length=240)
+    status: Literal['pending', 'in_progress', 'completed', 'blocked']
+
+
+class AssistantTodo(Arguments):
+    """Create or update the checklist for the current assistant task."""
+
+    items: list[AssistantTodoItem] = Field(min_length=1, max_length=30)
+
 
 class WorkflowGuide(Arguments):
     topics: list[str] = Field(
@@ -250,6 +275,14 @@ TOOLS = {
     'workspace_call': (
         WorkspaceCall,
         'Execute an authorized workspace operation. Write and dangerous operations require user confirmation before execution.',
+        False,
+        None,
+    ),
+    'assistant_skill_list': (AssistantSkillList, 'List built-in Workspace Assistant Skills.', False, None),
+    'assistant_skill_read': (AssistantSkillRead, 'Read one built-in Workspace Assistant Skill.', False, None),
+    'assistant_todo': (
+        AssistantTodo,
+        'Create or update the visible checklist for the current task.',
         False,
         None,
     ),
@@ -493,4 +526,11 @@ async def execute_tool(ap, context, name: str, arguments: dict):
         }
     if name == 'save_workflow':
         return await _save_workflow(ap, context, args)
+    if name == 'assistant_skill_list':
+        return {'skills': list_builtin_skills()}
+    if name == 'assistant_skill_read':
+        return read_builtin_skill(args['name'], args['start_line'], args['max_lines'])
+    if name == 'assistant_todo':
+        # model_dump(mode='json') above already turned the items into dicts.
+        return {'items': args['items']}
     raise ValueError(f'Unknown management tool: {name}')

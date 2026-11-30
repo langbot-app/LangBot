@@ -390,6 +390,9 @@ const thTH = {
       workspace_search: 'ค้นหาความสามารถของพื้นที่ทำงาน',
       workspace_describe: 'ดูคำจำกัดความของการดำเนินการ',
       workspace_call: 'ดำเนินการในพื้นที่ทำงาน',
+      assistant_skill_list: 'ดูทักษะที่มีมาให้',
+      assistant_skill_read: 'อ่านทักษะที่มีมาให้',
+      assistant_todo: 'รายการงาน',
     },
     resources: {
       workflows: 'ดูเวิร์กโฟลว์',

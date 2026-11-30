@@ -380,6 +380,9 @@ const zhHans = {
       workspace_search: '搜索操作能力',
       workspace_describe: '查看操作定义',
       workspace_call: '执行工作区操作',
+      assistant_skill_list: '查看内置技能',
+      assistant_skill_read: '读取内置技能',
+      assistant_todo: '任务清单',
     },
     resources: {
       workflows: '查询工作流',
