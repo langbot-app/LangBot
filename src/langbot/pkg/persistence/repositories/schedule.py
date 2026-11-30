@@ -309,18 +309,53 @@ class SchedulerRepository:
         await self._notify(task)
         return bool(result.rowcount)
 
-    async def horizon_scan(self, horizon_utc: datetime.datetime, *, limit: int = 1000) -> list[dict[str, typing.Any]]:
-        horizon_utc = as_naive_utc(horizon_utc)
+    async def horizon_scan(
+        self, horizon_utc: datetime.datetime, *, limit: int | None = None
+    ) -> list[dict[str, typing.Any]]:
+        index = ScheduledTaskDispatchIndex
+        query = (
+            sa.select(index)
+            .where(index.enabled.is_(True), index.next_run_at <= as_naive_utc(horizon_utc))
+            .order_by(index.next_run_at, index.task_uuid)
+        )
+        rows = []
+        cursor = None
         async with self.engine.connect() as connection:
-            result = await connection.execute(
-                sa.select(ScheduledTaskDispatchIndex)
-                .where(
-                    ScheduledTaskDispatchIndex.enabled.is_(True), ScheduledTaskDispatchIndex.next_run_at <= horizon_utc
-                )
-                .order_by(ScheduledTaskDispatchIndex.next_run_at)
-                .limit(limit)
+            while limit is None or len(rows) < limit:
+                size = 1000 if limit is None else min(1000, limit - len(rows))
+                page = query
+                if cursor is not None:
+                    page = page.where(sa.tuple_(index.next_run_at, index.task_uuid) > cursor)
+                result = await connection.execute(page.limit(size))
+                batch = result.mappings().all()
+                rows.extend(dict(row) for row in batch)
+                if len(batch) < size:
+                    break
+                cursor = (batch[-1]['next_run_at'], batch[-1]['task_uuid'])
+        return rows
+
+    async def list_due_retries(self, now: datetime.datetime) -> list[tuple[str, str, str]]:
+        # Even an exhausted one-shot has a dispatch row. Read its run ledger under tenant RLS.
+        async with self.engine.connect() as connection:
+            workspaces = (
+                (await connection.execute(sa.select(ScheduledTaskDispatchIndex.workspace_uuid).distinct()))
+                .scalars()
+                .all()
             )
-            return [dict(row) for row in result.mappings().all()]
+        retries = []
+        for workspace_uuid in workspaces:
+            async with self._read_uow(workspace_uuid) as uow:
+                result = await uow.execute(
+                    sa.select(ScheduledTaskRun.task_uuid, ScheduledTaskRun.uuid)
+                    .where(
+                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                        ScheduledTaskRun.status == 'retry_scheduled',
+                        ScheduledTaskRun.scheduled_for <= as_naive_utc(now),
+                    )
+                    .order_by(ScheduledTaskRun.scheduled_for, ScheduledTaskRun.uuid)
+                )
+                retries.extend((workspace_uuid, task_uuid, run_uuid) for task_uuid, run_uuid in result)
+        return retries
 
     async def _counter(self, uow: TenantUnitOfWork, workspace_uuid: str) -> ScheduledWorkspaceCounter:
         counter = (
@@ -711,21 +746,23 @@ class SchedulerRepository:
         async with self._write_uow(workspace_uuid) as uow:
             run = (
                 await uow.execute(
-                    sa.select(ScheduledTaskRun)
+                    sa.update(ScheduledTaskRun)
                     .where(
                         ScheduledTaskRun.workspace_uuid == workspace_uuid,
                         ScheduledTaskRun.uuid == run_uuid,
                         ScheduledTaskRun.status == 'retry_scheduled',
                     )
-                    .with_for_update()
+                    .values(
+                        status='running',
+                        started_at=now,
+                        execution_lease_expires_at=now + datetime.timedelta(seconds=120),
+                    )
+                    .returning(ScheduledTaskRun)
                 )
             ).scalar_one_or_none()
             if run is None:
                 return None
             counter = await self._counter(uow, workspace_uuid)
-            run.status = 'running'
-            run.started_at = now
-            run.execution_lease_expires_at = now + datetime.timedelta(seconds=120)
             counter.running_count += 1
             counter.updated_at = now
             await uow.flush()
