@@ -397,6 +397,9 @@ const viVN = {
       workspace_search: 'Tìm khả năng của không gian làm việc',
       workspace_describe: 'Xem định nghĩa thao tác',
       workspace_call: 'Thực hiện thao tác không gian làm việc',
+      assistant_skill_list: 'Liệt kê kỹ năng tích hợp',
+      assistant_skill_read: 'Đọc kỹ năng tích hợp',
+      assistant_todo: 'Danh sách công việc',
     },
     resources: {
       workflows: 'Liệt kê quy trình',

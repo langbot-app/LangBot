@@ -403,6 +403,9 @@ const ruRU = {
       workspace_search: 'Поиск возможностей рабочего пространства',
       workspace_describe: 'Посмотреть описание операции',
       workspace_call: 'Выполнить операцию рабочего пространства',
+      assistant_skill_list: 'Список встроенных навыков',
+      assistant_skill_read: 'Читать встроенный навык',
+      assistant_todo: 'Список задач',
     },
     resources: {
       workflows: 'Список процессов',

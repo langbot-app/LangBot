@@ -1,5 +1,6 @@
 """Challenge callback evidence and cleanup with real loopback HTTP receipts."""
 
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import socket
@@ -14,6 +15,7 @@ import urllib.error
 import urllib.request
 
 import tools.regression.regression_lifecycle_cases as lifecycle
+from tools.entrypoints.log_scan import scan
 
 
 class LifecycleTest(unittest.TestCase):
@@ -336,6 +338,7 @@ class LifecycleTest(unittest.TestCase):
                 profile['smoke']['ledger_db'] = str(path)
                 release = threading.Event()
                 restarts = []
+                restart_times = {}
 
                 def prepare(suite):
                     suite.variables.update(workspace_uuid='workspace', chat_bot='chat-bot', restart_slow_bot='slow-bot')
@@ -343,6 +346,8 @@ class LifecycleTest(unittest.TestCase):
 
                 def group_request(case, session_id, _member, turn, _token, previous, _env, *, timeout):
                     is_slow = 'slow-bot' in case['http_group']['url']
+                    if session_id.startswith('qa-runtime-recovered-'):
+                        restart_times['recovery'] = datetime.now(timezone.utc)
                     with sqlite3.connect(path) as connection:
                         count = connection.execute('SELECT COUNT(*) FROM agent_run').fetchone()[0]
                         run_id = f'run-{count}'
@@ -374,6 +379,7 @@ class LifecycleTest(unittest.TestCase):
                     self.assertGreater(timeout, 0)
                     self.assertLessEqual(timeout, 60)
                     restarts.append(name)
+                    restart_times[name] = datetime.now(timezone.utc)
                     if name == 'runtime':
                         release.set()
                     return {'old_pid': 10, 'new_pid': 20}
@@ -410,10 +416,44 @@ class LifecycleTest(unittest.TestCase):
                 if fail_history:
                     self.assertTrue(any('history rejected' in message for message in result['errors']))
                     self.assertEqual(result['cases'][0]['assertions']['history_after_restart'], 'failed')
+                    self.assertFalse((root / 'preflight/expected-log-anomalies.json').exists())
                 else:
                     self.assertEqual(result['cases'][1]['scenario_runs'][0]['expected_status'], 'failed')
                     self.assertTrue(result['ledger_closeout']['matched'])
                     self.assertEqual(sum(len(row['scenario_runs']) for row in result['cases']), 4)
+                    rules = json.loads((root / 'preflight/expected-log-anomalies.json').read_text())
+                    self.assertEqual(rules, result['cases'][1]['expected_log_anomalies'])
+                    (rule,) = rules
+                    self.assertEqual(rule['case'], 'runtime_restart_recovery')
+                    start = datetime.fromisoformat(rule['not_before'])
+                    end = datetime.fromisoformat(rule['not_after'])
+                    self.assertLess(restart_times['core'], start)
+                    self.assertLessEqual(start, restart_times['runtime'])
+                    self.assertLessEqual(restart_times['runtime'], end)
+                    self.assertLess(end, restart_times['recovery'])
+                    self.check_restart_log_window(root / 'runtime.log', rules, start, restart_times['runtime'], end)
+
+    def check_restart_log_window(self, log, rules, start, inside, end):
+        tick = timedelta(microseconds=1)
+        for timestamps, matched in (
+            ([start - tick], 0),
+            ([inside], 1),
+            ([end + tick], 0),
+            ([inside, inside], 1),
+        ):
+            with self.subTest(timestamps=timestamps):
+                log.write_text(
+                    ''.join(
+                        f'[{ts.isoformat()}] ERROR [PLUGIN.langbot-team/LocalAgent] add_line (log.py:1) '
+                        '[1][worker][ws=test][] Agent run assembly failed AgentAPIException: '
+                        'ConnectionClosedError: Connection closed by local runtime\n'
+                        for ts in timestamps
+                    )
+                )
+                report = scan([(log, 'runtime')], [], [], rules)
+                self.assertEqual(sum(rule['matched_count'] for rule in report['expected_anomalies']), matched)
+                errors = [(a['kind'], a['count']) for a in report['anomalies']]
+                self.assertEqual(errors, [('error', 1)] if len(timestamps) > matched else [])
 
     def test_restart_missing_user_token_is_incomplete_before_preparation(self):
         from tools.entrypoints.regression_suite import Suite

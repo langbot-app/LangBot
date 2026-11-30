@@ -403,6 +403,9 @@ const esES = {
       workspace_search: 'Buscar capacidades del espacio de trabajo',
       workspace_describe: 'Consultar definición de la operación',
       workspace_call: 'Ejecutar operación del espacio de trabajo',
+      assistant_skill_list: 'Listar habilidades integradas',
+      assistant_skill_read: 'Leer habilidad integrada',
+      assistant_todo: 'Lista de tareas',
     },
     resources: {
       workflows: 'Listar flujos',
