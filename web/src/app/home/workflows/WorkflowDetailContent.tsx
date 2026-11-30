@@ -87,7 +87,7 @@ import { parseIssue } from './lib/issues';
 import { previewDraft } from './lib/draft';
 import { withPositions } from './lib/layout';
 import DraftBoundary from './editor/DraftBoundary';
-import AssistantGlow from './editor/AssistantGlow';
+import AssistantOverlay from './editor/AssistantOverlay';
 import DraftBanner from './editor/DraftBanner';
 import { adapterApis } from './lib/platform';
 
@@ -1024,7 +1024,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                 </SidePane>
               )}
             </div>
-            <AssistantGlow
+            <AssistantOverlay
               active={locked}
               steps={preview?.changed.size ?? 0}
               checking={Boolean(preview?.done)}
