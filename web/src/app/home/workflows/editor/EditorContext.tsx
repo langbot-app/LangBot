@@ -62,7 +62,11 @@ export interface EditorState {
   resources: EditorResources;
   readOnly: boolean;
   /** Set while a draft of the assistant is shown instead of the workflow. */
+  /** Changes when the whole workflow should be shown. */
+  fitKey: number;
   preview?: {
+    /** The assistant is still writing; nothing can be done here. */
+    locked: boolean;
     writing: string | null;
     changed: Set<string>;
     done: boolean;

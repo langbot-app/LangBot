@@ -126,11 +126,11 @@ interface Area {
 }
 
 /** Parts of the canvas the toolbar and the assistant leave free. */
-function freeAreas(canvas: HTMLElement): Area[] {
+function freeAreas(canvas: HTMLElement, below = 64): Area[] {
   const box = canvas.getBoundingClientRect();
   const low = box.height < LOW_CANVAS;
   const top = low ? 8 : 60;
-  const bottom = low ? 8 : 64;
+  const bottom = low ? 8 : below;
   const all = {
     x: 24,
     y: top,
@@ -225,6 +225,7 @@ function Canvas() {
     lastRun,
     readOnly,
     preview,
+    fitKey,
     compact,
     resources,
     undo,
@@ -506,6 +507,21 @@ function Canvas() {
     setTimeout(() => void flow.fitView({ ...FIT, duration: 250 }), 160);
   };
 
+  // A new workflow: leave room for the templates below its start.
+  const showOnly = useCallback(
+    (only: Node, duration?: number) =>
+      void flow.setViewport(
+        {
+          x:
+            wrapper.current!.clientWidth / 2 - only.position.x - NODE_WIDTH / 2,
+          y: 72 - only.position.y,
+          zoom: 1,
+        },
+        { duration },
+      ),
+    [flow],
+  );
+
   // Show the whole workflow once its steps have been measured.
   const measured = useNodesInitialized();
   const placed = useRef(false);
@@ -513,14 +529,7 @@ function Canvas() {
     const box = wrapper.current?.getBoundingClientRect();
     if (!measured || placed.current || !box) return;
     placed.current = true;
-    const only = nodes.length === 1 ? nodes[0] : null;
-    if (only)
-      // A new workflow: leave room for the templates below its start.
-      void flow.setViewport({
-        x: box.width / 2 - only.position.x - NODE_WIDTH / 2,
-        y: 72 - only.position.y,
-        zoom: 1,
-      });
+    if (nodes.length === 1) showOnly(nodes[0]);
     else
       void flow.fitView(FIT).then(() => {
         const first = nodes.find((node) => node.id === startsOf(graph)[0]?.id);
@@ -532,7 +541,7 @@ function Canvas() {
           zoom: PHONE_ZOOM,
         });
       });
-  }, [measured, nodes, flow, graph, compact]);
+  }, [measured, nodes, flow, graph, compact, showOnly]);
 
   // Panes open beside the canvas: scale the view with it so the same part stays
   // visible. Panes slide, so this follows them frame by frame.
@@ -622,7 +631,7 @@ function Canvas() {
     const timer = setTimeout(() => {
       const canvas = wrapper.current;
       if (!following.current || !canvas) return;
-      const areas = freeAreas(canvas);
+      const areas = freeAreas(canvas, drafted ? undefined : 96);
       const bounds = (ids?: string[]) => {
         const shown = flow
           .getNodes()
@@ -641,6 +650,40 @@ function Canvas() {
     }, 80);
     return () => clearTimeout(timer);
   }, [followed, changedIds, changesOnly, newest, drafted, flow, compact]);
+
+  const locked = preview?.locked ?? false;
+  // Show all of it once it is ready to be looked at: a draft waiting to be
+  // confirmed, what was saved, or what was there before.
+  const ready = previewing && !locked && Boolean(drafted);
+  const before = useRef({ ready, previewing, fitKey });
+  const fitTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    const last = before.current;
+    before.current = { ready, previewing, fitKey };
+    const written = ready && !last.ready;
+    const ended = last.previewing && !previewing;
+    if (!written && !ended && last.fitKey === fitKey) return;
+    following.current = false;
+    setEdgeId(null);
+    // The panes have moved and the cards have their final size by then. Leaving
+    // the preview right after must not call it off.
+    clearTimeout(fitTimer.current);
+    fitTimer.current = setTimeout(() => {
+      const all = flow.getNodes();
+      if (all.length === 1) showOnly(all[0], 400);
+      else
+        void flow.fitView({
+          ...FIT,
+          // The note about the draft lies below the starts on phones.
+          padding:
+            compact && previewing
+              ? { ...FIT.padding, top: '124px' }
+              : FIT.padding,
+          duration: 600,
+        });
+    }, SETTLE_MS + 80);
+  }, [ready, previewing, fitKey, flow, compact, showOnly]);
+  useEffect(() => () => clearTimeout(fitTimer.current), []);
 
   const focusStep = (ids: string | string[]) => {
     const [id] = [ids].flat();
@@ -831,13 +874,13 @@ function Canvas() {
               )}
             </ReactFlow>
             <div
-              hidden={low}
+              hidden={low || locked}
               className="pointer-events-none absolute inset-x-3 top-3 z-10 flex [&[hidden]]:hidden"
             >
               <StartBar onFocus={focusStep} />
             </div>
             <div
-              hidden={low}
+              hidden={low || locked}
               className="absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center [&[hidden]]:hidden gap-0.5 rounded-lg border bg-background p-1 shadow-sm"
             >
               <div className="flex items-center @max-3xl/editor:hidden">
@@ -936,7 +979,10 @@ function Canvas() {
                 </Button>
               )}
             </div>
-            <div className="pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 @max-6xl/canvas:hidden rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground">
+            <div
+              hidden={locked}
+              className="[&[hidden]]:hidden pointer-events-none absolute right-3 bottom-6 z-10 flex gap-3 @max-6xl/canvas:hidden rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs text-muted-foreground"
+            >
               <span className="flex items-center gap-1.5">
                 <span className="w-5 border-t-2 border-muted-foreground/60" />
                 {t('workflows.canvas.legendFlow')}

@@ -1,0 +1,149 @@
+/*
+ * Light travels along the edges. Only a transform and opacity are animated, so
+ * it is drawn by the compositor and stays smooth while the canvas works.
+ */
+.veil {
+  --spread: 84px;
+  background: color-mix(in oklab, var(--background) 22%, transparent);
+  animation: arrive 500ms ease-out both;
+}
+.leaving {
+  animation: leave 450ms ease-in both;
+}
+
+.halo,
+.rim {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* A soft band: full at each edge, gone after --spread. */
+.halo {
+  opacity: 0.5;
+  mask-image:
+    linear-gradient(
+      to right,
+      #000,
+      rgb(0 0 0 / 0.34) calc(var(--spread) * 0.36),
+      rgb(0 0 0 / 0.1) calc(var(--spread) * 0.68),
+      transparent var(--spread)
+    ),
+    linear-gradient(
+      to left,
+      #000,
+      rgb(0 0 0 / 0.34) calc(var(--spread) * 0.36),
+      rgb(0 0 0 / 0.1) calc(var(--spread) * 0.68),
+      transparent var(--spread)
+    ),
+    linear-gradient(
+      to bottom,
+      #000,
+      rgb(0 0 0 / 0.34) calc(var(--spread) * 0.36),
+      rgb(0 0 0 / 0.1) calc(var(--spread) * 0.68),
+      transparent var(--spread)
+    ),
+    linear-gradient(
+      to top,
+      #000,
+      rgb(0 0 0 / 0.34) calc(var(--spread) * 0.36),
+      rgb(0 0 0 / 0.1) calc(var(--spread) * 0.68),
+      transparent var(--spread)
+    );
+  mask-composite: add;
+  animation:
+    breathe 3.2s ease-in-out infinite alternate,
+    sweep 900ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+:global(.dark) .halo {
+  opacity: 0.62;
+}
+/* A bright line on the very edge. */
+.rim {
+  padding: 2.5px;
+  border-radius: inherit;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+.halo i,
+.rim i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  /* Covers the corners of any shape while it turns. */
+  width: 150vmax;
+  height: 150vmax;
+  margin: -75vmax 0 0 -75vmax;
+  background: conic-gradient(
+    #2288ee,
+    #8d7bff,
+    #c86bfa,
+    #ff6fa8,
+    #ffa35c,
+    #ff7d8f,
+    #b87bff,
+    #4fb3ff,
+    #2288ee
+  );
+  will-change: transform;
+  animation: turn 7s linear infinite;
+}
+.rim i {
+  animation-duration: 4.5s;
+}
+.pill {
+  animation: rise 420ms 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@property --spread {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 84px;
+}
+/* It comes in as a wave and settles on the edges. */
+@keyframes sweep {
+  from {
+    --spread: 320px;
+  }
+  to {
+    --spread: 84px;
+  }
+}
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes breathe {
+  to {
+    opacity: 0.85;
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes leave {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .veil,
+  .leaving,
+  .halo,
+  .halo i,
+  .rim i,
+  .pill {
+    animation: none;
+  }
+}

@@ -101,6 +101,8 @@ A message and a steer may carry `page`: a page name, an id, the selected step an
 
 `check_workflow` names each draft (`d1`, ...). Passing `draft` to a later check or save means "that draft, with these differences"; `expand_draft` writes the whole draft into the call before it is reviewed, so what is confirmed is complete.
 
+While the assistant works on the workflow that is open (`useDraftWorking`), `AssistantGlow` lies over the editor and takes every click, the editor and the actions in the top bar are `inert`, and panes stay closed. Stopping dismisses the draft here first, so the canvas is free even when the stop does not get through. `FlowCanvas` shows the whole workflow when a draft is ready to be confirmed, when it was saved (`fitKey`), and when a preview ends.
+
 In the browser `workflow-draft.ts` holds the draft outside React state, so only an editor of that workflow renders. `lib/draft.ts` lays it over the saved graph; the editor swaps its context for a read-only one around the canvas, and edits, undo and saving continue underneath. After saving the draft stays until the saved graph has been rendered.
 
 ### Web, repositories and plugin packages

@@ -64,12 +64,17 @@ import AssistantPlan from './AssistantPlan';
 import { type AssistantTool, useToolLabel } from './AssistantToolResult';
 import { ShellBarContext } from '../app-shell/shell-bar';
 import AssistantTurn from './AssistantTurn';
-import { onAskAssistant } from './assistant-bridge';
+import { onAskAssistant, onStopAssistant } from './assistant-bridge';
 import PageChip, { useMessagePage } from './PageChip';
 import type { Conversation } from './types';
 import { useAssistantChanges } from './useAssistantChanges';
 import { VIEWER_ID, useAssistantView } from './useAssistantView';
-import { applyDraft, clearDraft, type DraftChanges } from './workflow-draft';
+import {
+  applyDraft,
+  clearDraft,
+  setDraftWorking,
+  type DraftChanges,
+} from './workflow-draft';
 import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '../models-dialog/types';
 
 type ModelRef = { uuid: string; name?: string };
@@ -500,6 +505,10 @@ function AssistantPanel({
     else if (!sending) clearDraft();
   }, [conversation, sending]);
   useEffect(() => clearDraft, []);
+  useEffect(() => {
+    setDraftWorking(working);
+    return () => setDraftWorking(false);
+  }, [working]);
   const nudge = useAssistantView(
     open && !closing ? (conversation?.uuid ?? null) : null,
   );
@@ -623,6 +632,10 @@ function AssistantPanel({
       setStopping(false);
     }
   }
+
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  useEffect(() => onStopAssistant(() => void stopRef.current()), []);
 
   /** Tell a run in progress something; it reads it before its next step. */
   async function steer(message: string) {

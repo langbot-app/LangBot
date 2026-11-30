@@ -48,6 +48,8 @@ interface ProcessorDetailWorkbenchProps {
   configContent?: ReactNode;
   /** The config is a canvas: it fills the page and the controls go to the top bar. */
   canvas?: boolean;
+  /** Somebody else is changing it: its controls cannot be used. */
+  locked?: boolean;
   /** Controls shown at the right end of the config card header. */
   configActions?: ReactNode;
   configTabs?: {
@@ -90,6 +92,7 @@ export default function ProcessorDetailWorkbench({
   configIcon,
   configContent,
   canvas = false,
+  locked = false,
   configActions,
   configTabs,
   debugTitle,
@@ -110,6 +113,10 @@ export default function ProcessorDetailWorkbench({
   const hasDebug = Boolean(debugTitle && debugContent);
 
   const header = useContext(PageHeaderContext);
+  const group = cn(
+    'flex items-center gap-1.5 transition-opacity empty:hidden @max-3xl/header:gap-1',
+    locked && 'opacity-40',
+  );
   const views = monitoring && (
     <TabsList
       aria-label={`${monitoring.workbenchLabel} / ${monitoring.label}`}
@@ -189,7 +196,7 @@ export default function ProcessorDetailWorkbench({
       size={canvas ? 'sm' : 'default'}
       form={saveFormId}
       data-guide={`${saveFormId}-save`}
-      disabled={!isDirty || isSaving}
+      disabled={!isDirty || isSaving || locked}
     >
       {saveLabel}
     </Button>
@@ -287,14 +294,23 @@ export default function ProcessorDetailWorkbench({
         createPortal(
           <>
             <h1 className="sr-only">{title}</h1>
-            {titleAction}
+            <div
+              inert={locked}
+              className={cn('contents', locked && '[&>*]:opacity-40')}
+            >
+              {titleAction}
+            </div>
             {views}
             {hints}
             {statusBadge}
             <div className="ml-auto flex shrink-0 items-center gap-1.5 @max-3xl/header:gap-1">
-              {(view ?? activeView) === 'workbench' && configActions}
+              <div inert={locked} className={group}>
+                {(view ?? activeView) === 'workbench' && configActions}
+              </div>
               {saveButton}
-              {(view ?? activeView) === 'workbench' && headerActions}
+              <div inert={locked} className={group}>
+                {(view ?? activeView) === 'workbench' && headerActions}
+              </div>
             </div>
           </>,
           header,
