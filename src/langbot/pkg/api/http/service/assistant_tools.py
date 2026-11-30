@@ -1,6 +1,9 @@
 """Meta-tools for discovering and invoking authorized Workspace operations."""
 
+from typing import Literal
+
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
+from pydantic import Field
 
 from ...application.granted_operations import granted_operation
 from ..authz import Permission, has_permission, require_permission
@@ -14,6 +17,30 @@ from .assistant_disclosure import (
     workspace_describe,
     workspace_search,
 )
+from .assistant_builtin_skills import list_builtin_skills, read_builtin_skill
+
+
+class AssistantSkillList(Arguments):
+    """List Skills bundled specifically for the Workspace Assistant."""
+
+
+class AssistantSkillRead(Arguments):
+    """Read a bundled Workspace Assistant Skill by its identifier."""
+
+    name: str
+    start_line: int = Field(default=1, ge=1)
+    max_lines: int = Field(default=60, ge=1, le=100)
+
+
+class AssistantTodoItem(Arguments):
+    title: str = Field(min_length=1, max_length=240)
+    status: Literal['pending', 'in_progress', 'completed', 'blocked']
+
+
+class AssistantTodo(Arguments):
+    """Create or update the checklist for the current assistant task."""
+
+    items: list[AssistantTodoItem] = Field(min_length=1, max_length=30)
 
 
 TOOLS = {
@@ -35,6 +62,9 @@ TOOLS = {
         WorkspaceCall,
         'Execute an authorized workspace operation. Write and dangerous operations require user confirmation before execution.',
     ),
+    'assistant_skill_list': (AssistantSkillList, 'List built-in Workspace Assistant Skills.'),
+    'assistant_skill_read': (AssistantSkillRead, 'Read one built-in Workspace Assistant Skill.'),
+    'assistant_todo': (AssistantTodo, 'Create or update the visible checklist for the current task.'),
 }
 
 
@@ -77,4 +107,13 @@ async def execute_tool(ap, context, name: str, arguments: dict):
         return workspace_describe(ap, context, **args)
     if name == 'workspace_call':
         return await workspace_call(ap, context, **args)
+    if name == 'assistant_skill_list':
+        return {'skills': list_builtin_skills()}
+    if name == 'assistant_skill_read':
+        return read_builtin_skill(args['name'], args['start_line'], args['max_lines'])
+    if name == 'assistant_todo':
+        # model_dump(mode='json') above already serializes nested Pydantic models.
+        # Treating these dicts as model instances raises AttributeError and is
+        # surfaced by AssistantService as the generic read_failed result.
+        return {'items': args['items']}
     raise ValueError('Setup plans require an interactive choice')

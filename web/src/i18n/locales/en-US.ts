@@ -302,6 +302,9 @@ const enUS = {
       workspace_search: 'Search workspace capabilities',
       workspace_describe: 'Inspect operation definition',
       workspace_call: 'Execute workspace operation',
+      assistant_skill_list: 'List built-in Skills',
+      assistant_skill_read: 'Read built-in Skill',
+      assistant_todo: 'Task checklist',
     },
     resources: {
       models: 'Find chat models',

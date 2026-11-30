@@ -26,7 +26,9 @@ export default function AssistantToolResult({
 }) {
   const { t } = useTranslation();
   // Track manual toggles so a completing turn cannot fight the user's choice.
-  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const [collapsed, setCollapsed] = useState(
+    defaultCollapsed && tool?.name !== 'assistant_todo',
+  );
   const [manual, setManual] = useState(false);
 
   useEffect(() => {
@@ -63,6 +65,10 @@ export default function AssistantToolResult({
         : Array.isArray(nested.plugins)
           ? nested.plugins
           : null;
+  const todoItems =
+    tool?.name === 'assistant_todo' && Array.isArray(data.items)
+      ? data.items
+      : null;
   const total =
     typeof data.total === 'number'
       ? data.total
@@ -159,6 +165,38 @@ export default function AssistantToolResult({
             <p>{t('assistant.found', { count: total })}</p>
           )}
           {name && <p className="break-words">{name}</p>}
+          {todoItems && (
+            <ul className="space-y-1 text-xs text-foreground">
+              {todoItems.map((item: unknown, index: number) => {
+                const entry =
+                  item && typeof item === 'object'
+                    ? (item as Record<string, unknown>)
+                    : {};
+                const done = entry.status === 'completed';
+                const blocked = entry.status === 'blocked';
+                return (
+                  <li key={index} className="flex gap-2">
+                    <span aria-hidden="true">
+                      {done
+                        ? '✓'
+                        : blocked
+                          ? '!'
+                          : entry.status === 'in_progress'
+                            ? '→'
+                            : '○'}
+                    </span>
+                    <span
+                      className={
+                        done ? 'line-through text-muted-foreground' : ''
+                      }
+                    >
+                      {String(entry.title || '—')}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {items && (
             <ul className="space-y-0.5 text-[11px] text-muted-foreground">
               {items.slice(0, 6).map((item: unknown, index: number) => {
