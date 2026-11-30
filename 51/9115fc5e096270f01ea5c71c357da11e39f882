@@ -1,0 +1,20 @@
+tests/integration/api/test_platform_tools_boundary_equivalence.py
+  s_4de32f9ade7cd2::t_5f411c76bf4205 1-249,252-260,264-415,417-442,445-448,450-479,481-483,485-492,495-498
+  s_4de32f9ade7cd2::t_573d9d5266cc70 250-251,261-263,416,443-444,449,480,484,493-494
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "519115fc5e096270f01ea5c71c357da11e39f882",
+  "prompts": {},
+  "sessions": {
+    "s_4de32f9ade7cd2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22d44-a4ed-77a0-b880-7d39710204d7",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
