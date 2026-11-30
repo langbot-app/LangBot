@@ -223,10 +223,12 @@ def sweep_app(monkeypatch):
     ap.model_mgr.get_available_requester_info_by_name = lambda name: {'name': name}
 
     # Schedule service
-    ap.schedule_service.list_schedules = AsyncMock(return_value=[])
-    ap.schedule_service.get_schedule = AsyncMock(return_value={'uuid': 'sched-1'})
-    ap.schedule_service.preview_schedule = AsyncMock(return_value={'next_runs': [], 'warning': None})
-    ap.schedule_service.list_runs = AsyncMock(return_value=[])
+    ap.schedule_service = SimpleNamespace(
+        list_schedules=AsyncMock(return_value=[]),
+        get_schedule=AsyncMock(return_value={'uuid': 'sched-1'}),
+        preview_schedule=AsyncMock(return_value={'next_runs': [], 'warning': None}),
+        list_runs=AsyncMock(return_value=[]),
+    )
 
     api = ApplicationAPI(ap)
     ap.application_api = api
