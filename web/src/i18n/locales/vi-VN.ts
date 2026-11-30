@@ -333,6 +333,7 @@ const viVN = {
     draftPlaceholder:
       'Bổ sung hoặc sửa yêu cầu; trợ lý sẽ đọc trước bước tiếp theo…',
     operations: {
+      start_workflow: 'Tạo workflow',
       open_page: 'Mở trang',
       save_workflow: 'Lưu quy trình',
       check_workflow: 'Kiểm tra bản nháp',
@@ -6008,6 +6009,7 @@ const viVN = {
       description: 'Nói điều bạn cần; trợ lý soạn các bước để bạn xác nhận',
       edit: 'Sửa bằng AI',
       request: 'Trong workflow “{{name}}”: ',
+      preparing: 'Đang chuẩn bị…',
       drafting: 'Đang dựng · {{count}} bước',
       draftDone: 'Bản nháp · {{count}} bước',
       draftHint: 'Chỉ xem trước, lưu sau khi xác nhận',

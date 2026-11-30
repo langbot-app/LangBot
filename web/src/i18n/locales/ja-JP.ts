@@ -343,6 +343,7 @@ const jaJP = {
       '送信を確認できません。接続を確認して会話を開き直してください。',
     draftPlaceholder: '追加や変更を送ると、次の手順の前に反映します…',
     operations: {
+      start_workflow: 'ワークフローを作成',
       open_page: 'ページを開く',
       save_workflow: 'ワークフローを保存',
       check_workflow: '下書きを確認',
@@ -6058,6 +6059,7 @@ const jaJP = {
       description: '要望を伝えると手順を作り、確認を求めます',
       edit: 'AI で編集',
       request: 'ワークフロー「{{name}}」で：',
+      preparing: 'AI が準備中…',
       drafting: 'AI が作成中 · {{count}} 手順',
       draftDone: 'AI の下書き · {{count}} 手順',
       draftHint: 'プレビューのみ。確認後に保存されます',

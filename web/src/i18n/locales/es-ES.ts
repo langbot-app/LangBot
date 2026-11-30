@@ -337,6 +337,7 @@ const esES = {
       'Entrega sin confirmar. Comprueba tu conexión y vuelve a abrir la conversación.',
     draftPlaceholder: 'Añade o cambia algo; se leerá antes del siguiente paso…',
     operations: {
+      start_workflow: 'Crear flujo',
       open_page: 'Abrir página',
       save_workflow: 'Guardar el flujo',
       check_workflow: 'Revisar el borrador',
@@ -6119,6 +6120,7 @@ const esES = {
       description: 'Di qué necesitas; prepara los pasos y tú confirmas',
       edit: 'Editar con IA',
       request: 'En el flujo «{{name}}»: ',
+      preparing: 'Preparando…',
       drafting: 'Creando · pasos: {{count}}',
       draftDone: 'Borrador · pasos: {{count}}',
       draftHint: 'Solo vista previa; se guarda al confirmar',

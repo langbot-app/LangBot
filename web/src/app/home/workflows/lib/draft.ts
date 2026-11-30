@@ -123,6 +123,16 @@ export function previewDraft(
     );
   }
   const removed = new Set(draft.remove.filter((id) => !drafted.has(id)));
+  // The start every new workflow has gives way to the ones it is built with.
+  const only =
+    base.nodes.length === 1 && !base.edges.length ? base.nodes[0].id : null;
+  if (
+    only &&
+    !drafted.has(only) &&
+    [...drafted.values()].some((step) => step.type === 'start') &&
+    !draft.edges?.some((edge) => edge?.from === only)
+  )
+    removed.add(only);
   const place = (step: WorkflowStep): WorkflowStep => {
     const position = before.get(step.id)?.position;
     return position ? { ...step, position } : step;

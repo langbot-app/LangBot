@@ -89,7 +89,9 @@ const failedStep = ({ tool }: Message) =>
 /** A page the assistant could not open by itself; the user can. */
 function unopened(messages: Message[]) {
   const tool = messages.findLast(
-    (message) => message.tool?.name === 'open_page',
+    (message) =>
+      message.tool?.name === 'open_page' ||
+      message.tool?.name === 'start_workflow',
   )?.tool;
   const result = tool?.result as
     | { opened?: boolean; url?: string; name?: string; reason?: string }

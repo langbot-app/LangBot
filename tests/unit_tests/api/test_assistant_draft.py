@@ -321,3 +321,117 @@ async def test_a_message_sent_meanwhile_brings_its_page(assistant):
     await ended(service, cid)
     await until(lambda: len(seen) == 2)
     assert seen[1][-1].content == '[Open page: bot "QQ bot" (id "bot-1")]\n\nThis one'
+
+
+class Workflows:
+    """Workflows as the operations leave them."""
+
+    def __init__(self, error=None):
+        self.saved, self.calls, self.error = {}, [], error
+
+    async def get_workflow(self, _context, workflow_uuid):
+        return self.saved.get(workflow_uuid)
+
+    async def execute(self, operation, _context, payload):
+        self.calls.append(operation)
+        if self.error:
+            raise self.error
+        data = payload['workflow_data']
+        uuid = payload.get('workflow_uuid') or f'w-{len(self.saved) + 1}'
+        graph = {'nodes': [node('start', 'start')], 'edges': []}
+        self.saved[uuid] = {'graph': graph, 'is_enabled': True, **self.saved.get(uuid, {}), **data, 'uuid': uuid}
+        return {'workflow': self.saved[uuid], 'issues': []}
+
+
+def starting(ap, **options):
+    workflows = Workflows(**options)
+    ap.workflow_service = workflows
+    ap.application_api = workflows
+    return workflows
+
+
+def start_call(name, ident='s1'):
+    return Message.model_validate(
+        {
+            'role': 'assistant',
+            'content': '',
+            'tool_calls': [
+                {
+                    'id': ident,
+                    'type': 'function',
+                    'function': {'name': 'start_workflow', 'arguments': json.dumps({'name': name})},
+                }
+            ],
+        }
+    )
+
+
+async def test_a_new_workflow_is_created_opened_and_shown_as_being_built(assistant):
+    service, ap, provider = assistant
+    workflows = starting(ap)
+    script(provider, start_call('Welcome'), Message(role='assistant', content='Building'))
+    ctx = context()
+    cid = (await service.create(ctx))['uuid']
+    await service.view(ctx, cid, 'tab', active=True, focused=True, done=[])
+    service.start_run(ctx, cid, TurnInput(revision=0, text='Build a welcome', viewer='tab'))
+    await until(lambda: service._viewers._waiting)
+    # Before the page opens, so it opens on a workflow that is being built.
+    draft = service._runs[cid]['draft'].changes()
+    assert (draft['workflow_uuid'], draft['nodes'], draft['done']) == ('w-1', [], False)
+    (command,) = await service.view(ctx, cid, 'tab', active=True, focused=True, done=[])
+    assert command['path'] == '/home/workflows?id=w-1'
+    await service.view(ctx, cid, 'tab', active=True, focused=True, done=[{'id': command['id'], 'opened': True}])
+    await ended(service, cid)
+    tool = service.public_view(await service.get(ctx, cid))['messages'][1]['tool']
+    assert tool['result'] == {
+        'uuid': 'w-1',
+        'name': 'Welcome',
+        'is_enabled': False,
+        'opened': True,
+        'url': '/home/workflows?id=w-1',
+    }
+    # Not confirmed, but a change: lists follow it.
+    assert tool['write'] and workflows.saved['w-1']['is_enabled'] is False
+
+
+async def test_a_workflow_left_empty_is_used_again(assistant):
+    service, ap, provider = assistant
+    workflows = starting(ap)
+    script(
+        provider,
+        start_call('One', 's1'),
+        start_call('Two', 's2'),
+        Message(role='assistant', content='Done'),
+        start_call('Three', 's3'),
+        Message(role='assistant', content='Done'),
+    )
+    ctx = context()
+    cid = await begin(service, ctx)
+    await ended(service, cid)
+    assert list(workflows.saved) == ['w-1'] and workflows.saved['w-1']['name'] == 'Two'
+    workflows.saved['w-1']['graph']['nodes'].append(node('r'))
+    service.start_run(ctx, cid, TurnInput(revision=1, text='Another'))
+    await ended(service, cid)
+    assert list(workflows.saved) == ['w-1', 'w-2'] and workflows.saved['w-1']['name'] == 'Two'
+    assert workflows.calls == ['workflow.create', 'workflow.update', 'workflow.create']
+
+
+async def test_a_limit_is_told_and_nothing_is_opened(assistant):
+    service, ap, provider = assistant
+    starting(ap, error=ValueError('Maximum number of workflows (3) reached'))
+    script(provider, start_call('One'), Message(role='assistant', content='Sorry'))
+    ctx = context()
+    cid = await begin(service, ctx)
+    await ended(service, cid)
+    view = service.public_view(await service.get(ctx, cid))
+    assert view['messages'][1]['tool']['result'] == {'error': 'Maximum number of workflows (3) reached'}
+
+
+async def test_starting_needs_the_permission_to_manage(assistant):
+    service, ap, provider = assistant
+    workflows = starting(ap)
+    script(provider, start_call('One'), Message(role='assistant', content='Sorry'))
+    ctx = context(manage=False)
+    cid = await begin(service, ctx)
+    await ended(service, cid)
+    assert not workflows.calls

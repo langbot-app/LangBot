@@ -91,6 +91,8 @@ A message and a steer may carry `page`: a page name, an id, the selected step an
 
 `assistant_draft.LiveDraft` scans the arguments of `check_workflow` and `save_workflow` once as they stream. Each finished step is parsed on its own and versioned; `changes(since)` returns only what a reader does not know, plus plain values of the step being written. The stream sends at most five of these per second, and unread ones are merged (`Frames`); polling readers get the whole draft. Reading never blocks the model, and broken JSON shows nothing until the call is complete.
 
+`start_workflow` creates an empty, disabled workflow without confirmation (one left empty earlier in the conversation is used again), begins a live draft for it and opens it, so a new workflow is watched like a change.
+
 `check_workflow` names each draft (`d1`, ...). Passing `draft` to a later check or save means "that draft, with these differences"; `expand_draft` writes the whole draft into the call before it is reviewed, so what is confirmed is complete.
 
 In the browser `workflow-draft.ts` holds the draft outside React state, so only an editor of that workflow renders. `lib/draft.ts` lays it over the saved graph; the editor swaps its context for a read-only one around the canvas, and edits, undo and saving continue underneath. After saving the draft stays until the saved graph has been rendered.
