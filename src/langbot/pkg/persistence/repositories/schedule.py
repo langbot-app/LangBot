@@ -349,7 +349,10 @@ class SchedulerRepository:
         status: str = 'skipped',
         error_bucket: str = 'skipped',
     ) -> ScheduledTaskRun:
-        next_due = self._next_due(task, due) if next_due_override is _UNSET else next_due_override
+        if next_due_override is _UNSET:
+            next_due = self._next_due(task, due)
+        else:
+            next_due = next_due_override
         run = ScheduledTaskRun(
             uuid=str(uuid.uuid4()),
             workspace_uuid=task.workspace_uuid,
@@ -366,7 +369,9 @@ class SchedulerRepository:
         )
         uow.session.add(run)
         self._finish_task_if_exhausted(task, next_due)
-        if task.remaining_runs is not None:
+        # Admission/circuit/concurrency skips do not consume an occurrence.
+        # A misfire is a consumed occurrence because its grace window expired.
+        if status != 'skipped' and task.remaining_runs is not None:
             task.remaining_runs = max(task.remaining_runs - 1, 0)
         task.schedule_version += 1
         task.updated_at = now
@@ -436,12 +441,24 @@ class SchedulerRepository:
                     occurrence_key,
                     'misfire_grace_exceeded',
                     now,
-                    next_due_override=self._next_due_after_misfire(task, now),
+                    next_due_override=(
+                        self._next_due_after_misfire(task, now) if next_run_at is _UNSET else next_run_at
+                    ),
                     status='misfired',
                     error_bucket='skipped',
                 )
             if task.circuit_state == 'open' and task.circuit_open_until and task.circuit_open_until > now:
-                return await self._insert_skipped(uow, task, due_utc, occurrence_key, 'circuit_open', now)
+                return await self._insert_skipped(
+                    uow,
+                    task,
+                    due_utc,
+                    occurrence_key,
+                    'circuit_open',
+                    now,
+                    next_due_override=(self._next_due(task, due_utc) if next_run_at is _UNSET else next_run_at),
+                )
+            if task.circuit_state == 'open' and task.circuit_open_until and task.circuit_open_until <= now:
+                task.circuit_state = 'half_open'
             if task.concurrency_policy == 'forbid':
                 active = (
                     await uow.execute(
@@ -455,11 +472,25 @@ class SchedulerRepository:
                     )
                 ).scalar_one()
                 if active:
-                    return await self._insert_skipped(uow, task, due_utc, occurrence_key, 'task_concurrency_limit', now)
+                    return await self._insert_skipped(
+                        uow,
+                        task,
+                        due_utc,
+                        occurrence_key,
+                        'task_concurrency_limit',
+                        now,
+                        next_due_override=(self._next_due(task, due_utc) if next_run_at is _UNSET else next_run_at),
+                    )
             counter = await self._counter(uow, workspace_uuid)
             if counter.running_count >= max(1, max_concurrent_runs):
                 return await self._insert_skipped(
-                    uow, task, due_utc, occurrence_key, 'workspace_concurrency_limit', now
+                    uow,
+                    task,
+                    due_utc,
+                    occurrence_key,
+                    'workspace_concurrency_limit',
+                    now,
+                    next_due_override=(self._next_due(task, due_utc) if next_run_at is _UNSET else next_run_at),
                 )
             next_due = (
                 as_naive_utc(next_run_at)
@@ -555,15 +586,93 @@ class SchedulerRepository:
                     task.circuit_state = 'closed'
                     task.circuit_open_until = None
                 elif status in {'failed', 'interrupted'}:
+                    previous_state = task.circuit_state
                     task.consecutive_failures += 1
-                    if task.consecutive_failures >= 5:
+                    if task.circuit_state == 'half_open' or task.consecutive_failures >= 5:
                         task.circuit_state = 'open'
                         task.circuit_open_until = finished_at + datetime.timedelta(minutes=5)
+                        if previous_state != 'open':
+                            setattr(run, '_circuit_opened', True)
+                            setattr(run, 'circuit_opened', True)
                 self._push_summary(task, self._summary(run))
                 task.updated_at = finished_at
                 await self._sync_dispatch(uow, task)
             await uow.flush()
         return run
+
+    async def schedule_retry(
+        self,
+        workspace_uuid: str,
+        task_uuid: str,
+        *,
+        scheduled_for: datetime.datetime,
+        attempt: int,
+        occurrence_key: str,
+        trigger_source: str = 'retry',
+    ) -> ScheduledTaskRun | None:
+        """Persist a delayed retry without changing the primary task cursor."""
+        now = _now()
+        scheduled_for = as_naive_utc(scheduled_for)
+        async with self._write_uow(workspace_uuid) as uow:
+            task = (
+                await uow.execute(
+                    sa.select(ScheduledTask).where(
+                        ScheduledTask.workspace_uuid == workspace_uuid,
+                        ScheduledTask.uuid == task_uuid,
+                    )
+                )
+            ).scalar_one_or_none()
+            if task is None:
+                return None
+            existing = (
+                await uow.execute(
+                    sa.select(ScheduledTaskRun).where(
+                        ScheduledTaskRun.task_uuid == task_uuid,
+                        ScheduledTaskRun.occurrence_key == occurrence_key,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                return existing
+            run = ScheduledTaskRun(
+                uuid=str(uuid.uuid4()),
+                workspace_uuid=workspace_uuid,
+                task_uuid=task_uuid,
+                occurrence_key=occurrence_key,
+                trigger_source=trigger_source,
+                scheduled_for=scheduled_for,
+                status='retry_scheduled',
+                attempt=attempt,
+                created_at=now,
+            )
+            uow.session.add(run)
+            await uow.flush()
+            return run
+
+    async def claim_retry(self, workspace_uuid: str, run_uuid: str) -> ScheduledTaskRun | None:
+        now = _now()
+        async with self._write_uow(workspace_uuid) as uow:
+            run = (
+                await uow.execute(
+                    sa.select(ScheduledTaskRun)
+                    .where(
+                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                        ScheduledTaskRun.uuid == run_uuid,
+                        ScheduledTaskRun.status == 'retry_scheduled',
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if run is None:
+                return None
+            counter = await self._counter(uow, workspace_uuid)
+            run.status = 'running'
+            run.started_at = now
+            run.execution_lease_expires_at = now + datetime.timedelta(seconds=120)
+            counter.running_count += 1
+            counter.updated_at = now
+            await uow.flush()
+            return run
 
     async def record_target(
         self, workspace_uuid: str, run_uuid: str, target_index: int, **values: typing.Any

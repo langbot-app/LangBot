@@ -66,6 +66,11 @@ class WindowedTimingWheel:
 
     def add(self, entry: WheelEntry) -> None:
         self.remove(entry.task_uuid)
+        # A single wheel cannot represent entries beyond one full horizon.
+        # Leave those entries to the horizon loader instead of placing them in
+        # a wrapped slot that would be revisited before its due time.
+        if (entry.due_utc - self.clock.utc_now()).total_seconds() > HORIZON_SECONDS:
+            return
         slot = self._slot_for(entry.due_utc)
         self.slots[slot][entry.task_uuid] = entry
         self.task_slot[entry.task_uuid] = slot

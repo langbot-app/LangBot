@@ -370,6 +370,9 @@ class Application:
         except Exception as exc:
             self.logger.warning(f'Plugin runtime unavailable during startup; reconnecting in background: {exc}')
             self.plugin_connector.schedule_reconnect()
+        finally:
+            if self.scheduler_mgr is not None:
+                await self.scheduler_mgr.set_ready()
 
     def _start_plugin_runtime_initialization(self) -> asyncio.Task | None:
         task = getattr(self, '_plugin_runtime_initialization_task', None)
@@ -452,12 +455,9 @@ class Application:
             )
             self._start_plugin_runtime_initialization()
 
-            # The scheduler is started only after platform/runtime startup has
-            # been kicked off.  The explicit readiness signal prevents the
-            # first claim from racing a cold dependency while keeping startup
-            # bounded by SchedulerEngine's 30 second barrier.
+            # Start the scheduler in the background. Its run loop waits for
+            # the plugin/runtime readiness signal, or its bounded timeout.
             if self.scheduler_mgr is not None:
-                await self.scheduler_mgr.set_ready()
                 await self.scheduler_mgr.start(wait_for_ready=False)
 
             # Telemetry instance heartbeat (startup + daily); respects
