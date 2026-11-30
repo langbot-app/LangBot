@@ -1,5 +1,6 @@
 """Exercise the daily workflow's published verdict, including incomplete runs."""
 
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -12,12 +13,14 @@ from unittest.mock import Mock, call, patch
 
 import yaml
 
+from tools.entrypoints import regression_ci
 from tools.entrypoints.regression_ci import (
     SUITE_BUDGETS,
     _remove_box_container,
     _stop_owned_process,
     apply_thread_drift_allowance,
     main,
+    merge_restart_log_anomalies,
     mixed_scenarios,
     suite_profile,
 )
@@ -72,6 +75,108 @@ class PipelinePermissionProfileTests(unittest.TestCase):
 
 
 class CIProfileTest(unittest.TestCase):
+    def test_merge_restart_log_anomalies_preserves_both_evidence_sources(self):
+        with tempfile.TemporaryDirectory() as folder:
+            restart = Path(folder) / 'restart-checks'
+            suite = Path(folder) / 'gate/suite'
+            restart.mkdir()
+            suite.mkdir(parents=True)
+            restart_path = restart / 'expected-log-anomalies.json'
+            suite_path = suite / restart_path.name
+            suite_rules = [{'case': 'suite', 'max_count': 2}]
+            restart_rules = [{'case': 'first restart'}, {'case': 'second restart'}]
+            suite_path.write_text(json.dumps(suite_rules))
+            merge_restart_log_anomalies(restart, suite)
+            self.assertEqual(json.loads(suite_path.read_text()), suite_rules)
+            restart_path.write_text(json.dumps(restart_rules))
+            merge_restart_log_anomalies(restart, suite)
+            self.assertEqual(json.loads(suite_path.read_text()), restart_rules + suite_rules)
+            fresh_suite = Path(folder) / 'new-gate/suite'
+            merge_restart_log_anomalies(restart, fresh_suite)
+            self.assertEqual(json.loads((fresh_suite / restart_path.name).read_text()), restart_rules)
+            self.assertEqual(json.loads(restart_path.read_text()), restart_rules)
+
+    def test_run_finalizes_restart_evidence_on_success_and_failure(self):
+        for failure, bad_evidence in (
+            (None, False),
+            ('restart', False),
+            ('suite', False),
+            ('suite', True),
+            (None, True),
+        ):
+            with self.subTest(failure=failure, bad_evidence=bad_evidence), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder) / 'run'
+                suite = root / 'gate/suite'
+                filename = 'expected-log-anomalies.json'
+                restart_rule, suite_rule = {'case': 'restart'}, {'case': 'suite'}
+                run_error = RuntimeError(f'{failure} interrupted')
+
+                def restart_checks(_profile, _path, restart, _env, _restart_owned):
+                    restart.mkdir()
+                    (restart / filename).write_text(json.dumps([restart_rule]))
+                    if failure == 'restart':
+                        raise run_error
+                    return {'passed': True}
+
+                def supervise(*_args):
+                    suite.mkdir(parents=True)
+                    (suite / filename).write_text(json.dumps({} if bad_evidence else [suite_rule]))
+                    if failure == 'suite':
+                        raise run_error
+                    return {'passed': True}
+
+                argv = [
+                    'regression_ci',
+                    '--output',
+                    str(root),
+                    '--lbctl',
+                    'lbctl',
+                    '--restart-services',
+                    '--suite',
+                    'scenarios',
+                    '--scenario-groups',
+                    '--plugins',
+                    str(regression_ci.ROOT / 'plugins'),
+                    '--box-backend',
+                    'host',
+                    '--plugin-wheelhouse',
+                    folder,
+                ]
+                (Path(folder) / 'fixture.whl').touch()
+                with (
+                    patch('sys.argv', argv),
+                    patch.object(regression_ci, 'host_environment', return_value={}),
+                    patch.object(regression_ci, 'prepare_source_plugins', return_value={'plugins': []}),
+                    patch.object(regression_ci, 'package_marketplace', return_value=nullcontext('http://localhost')),
+                    patch.object(subprocess, 'Popen', return_value=Mock(pid=123)),
+                    patch.object(regression_ci, '_stop_owned_process') as stop,
+                    patch.object(regression_ci, 'ready'),
+                    patch.object(regression_ci.Suite, 'call', return_value={'workspace_uuid': 'ws'}),
+                    patch.object(regression_ci, 'api', return_value=(200, {'code': 0, 'data': {'token': 'test'}})),
+                    patch.object(regression_ci, 'install_plugins'),
+                    patch('tools.regression.regression_lifecycle_cases.run_restart_checks', side_effect=restart_checks),
+                    patch.object(regression_ci, 'supervise', side_effect=supervise),
+                    patch.object(regression_ci, 'write_report', return_value={'evidence_errors': []}),
+                    patch('builtins.print'),
+                ):
+                    if failure:
+                        with self.assertRaises(RuntimeError) as raised:
+                            main()
+                        self.assertIs(raised.exception, run_error)
+                        if bad_evidence:
+                            self.assertIn('must contain a list', ' '.join(run_error.__notes__))
+                    elif bad_evidence:
+                        with self.assertRaisesRegex(ValueError, 'must contain a list'):
+                            main()
+                    else:
+                        with self.assertRaises(SystemExit) as exited:
+                            main()
+                        self.assertEqual(exited.exception.code, 0)
+                self.assertEqual(stop.call_count, 4)
+                if not bad_evidence:
+                    expected = [restart_rule] if failure == 'restart' else [restart_rule, suite_rule]
+                    self.assertEqual(json.loads((suite / filename).read_text()), expected)
+
     def test_box_cleanup_is_bounded(self):
         with patch('tools.entrypoints.regression_ci.subprocess.run') as cleanup_run:
             cleanup_run.side_effect = subprocess.TimeoutExpired(['docker', 'rm', '-f', 'box'], 15)
