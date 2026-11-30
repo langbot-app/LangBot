@@ -112,5 +112,8 @@ async def execute_tool(ap, context, name: str, arguments: dict):
     if name == 'assistant_skill_read':
         return read_builtin_skill(args['name'], args['start_line'], args['max_lines'])
     if name == 'assistant_todo':
-        return {'items': [item.model_dump() for item in args['items']]}
+        # model_dump(mode='json') above already serializes nested Pydantic models.
+        # Treating these dicts as model instances raises AttributeError and is
+        # surfaced by AssistantService as the generic read_failed result.
+        return {'items': args['items']}
     raise ValueError('Setup plans require an interactive choice')
