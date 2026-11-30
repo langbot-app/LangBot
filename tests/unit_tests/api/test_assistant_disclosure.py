@@ -111,15 +111,19 @@ def test_tool_names_not_duplicated():
     names = [tool.name for tool in defs]
 
     assert len(names) == len(set(names)), f'Tool names contain duplicates: {names}'
-    assert set(names) == set(TOOLS) == {
-        'workspace_search',
-        'workspace_describe',
-        'workspace_call',
-        'present_setup_plan',
-        'assistant_skill_list',
-        'assistant_skill_read',
-        'assistant_todo',
-    }
+    assert (
+        set(names)
+        == set(TOOLS)
+        == {
+            'workspace_search',
+            'workspace_describe',
+            'workspace_call',
+            'present_setup_plan',
+            'assistant_skill_list',
+            'assistant_skill_read',
+            'assistant_todo',
+        }
+    )
 
 
 # 2. 只有 view 权限的成员搜不到写操作
