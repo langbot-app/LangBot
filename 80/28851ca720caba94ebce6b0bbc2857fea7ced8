@@ -1,0 +1,45 @@
+src/langbot/pkg/schedule/wheel.py
+  s_a81e29a3db0afa::t_8200a512690518 69-73
+src/langbot/pkg/core/app.py
+  s_a81e29a3db0afa::t_032a302bb5aae9 373-375,458-459
+tests/unit_tests/schedule/test_engine_integration.py
+  s_a81e29a3db0afa::t_4edf7fac368a26 117,208
+  s_a81e29a3db0afa::t_7065c65ef9ba04 7,212-232
+  s_a81e29a3db0afa::t_f2117a20b362d2 77,87-89,121-126,151-153,161-176
+  s_a81e29a3db0afa::t_14590a0f71519e 129
+  s_a81e29a3db0afa::t_667e4c06af647f 1-6,8-76,78-86,90-116,118-120,127-128,130-150,154-160,177-207,209-211
+src/langbot/pkg/schedule/engine.py
+  s_a81e29a3db0afa::t_f2117a20b362d2 335-339
+  s_a81e29a3db0afa::t_0d291fe6236bb9 279
+  s_a81e29a3db0afa::t_4d2b01add33cd2 150-151
+  s_a81e29a3db0afa::t_49a4057f17714f 246
+  s_a81e29a3db0afa::t_e096240cd2996e 353-354
+  s_a81e29a3db0afa::t_f2b6d5313d0eac 401-405
+  s_a81e29a3db0afa::t_56d85edb4d98ae 368-369
+  s_a81e29a3db0afa::t_5527c07ce584f2 273-277
+  s_a81e29a3db0afa::t_b4ce709d063f86 188
+  s_a81e29a3db0afa::t_ac022649bdee3c 352
+  s_a81e29a3db0afa::t_8200a512690518 14,152-154,187,222-226,235,238,240-243,250-272,278,280-281,314-318,320,355-358,370-400,406-408
+src/langbot/pkg/persistence/repositories/schedule.py
+  s_a81e29a3db0afa::t_e096240cd2996e 596
+  s_a81e29a3db0afa::t_b701e9712cf896 352-355,372-374,444,446,451-459,475-483,487-493,589,591,594-595,603-675
+  s_a81e29a3db0afa::t_1cc575e1b66450 460-461
+  s_a81e29a3db0afa::t_f2117a20b362d2 445
+  s_a81e29a3db0afa::t_dfdd8b7fb0af91 676
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8028851ca720caba94ebce6b0bbc2857fea7ced8",
+  "prompts": {},
+  "sessions": {
+    "s_a81e29a3db0afa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a229e1-1591-7f10-b7ef-c9dfdf21888d",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
