@@ -1,0 +1,29 @@
+web/src/app/home/schedules/page.tsx
+  s_204511784fa288::t_bda9464e40544a 789-790,806,861
+  s_204511784fa288::t_3b8f942ce5d688 111
+  s_204511784fa288::t_ce6f922f488392 53,59,61,161,292,351-354,721
+web/src/app/home/schedules/helpers.ts
+  s_204511784fa288::t_db2ce757452e01 3,10-62,64-116
+  s_204511784fa288::t_143affabc6ba49 63
+  s_204511784fa288::t_968bab7c5d199e 117
+web/tests/unit/schedules.test.mjs
+  s_204511784fa288::t_e32ee69efb22e4 6,13-32,92-138
+src/langbot/pkg/api/application/api.py
+  s_204511784fa288::t_8d99ff90254a63 76-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "30fdf20254bd594bf3fa1bf3a099eb6da981811c",
+  "prompts": {},
+  "sessions": {
+    "s_204511784fa288": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22aed-a292-7a33-a836-48777d5e4bb1",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
