@@ -236,6 +236,24 @@
      "bindings": [{"profile": "scenarios", "case": "execution.cancel_cleanup", "checks": ["exec_active", "exec_stopped", "no_late_side_effect", "box_idle"]}, {"profile": "scenarios", "case": "execution.timeout_cleanup", "checks": ["exec_active", "exec_stopped", "no_late_side_effect", "box_idle"]}],
      "routes": ["GET /api/v1/box/sessions"]
     },
+    {"id": "retrieval.vector_lifecycle",
+     "area": "retrieval", "kind": "blackbox", "priority": "P1",
+     "description": "Local vector search ranks indexed documents by distance, applies a file filter, and excludes deleted documents",
+     "bindings": [{"profile": "scenarios", "case": "vector_lifecycle", "checks": ["files_indexed", "vector_ranking", "lexical_and_hybrid", "vector_filter", "vector_delete"]}],
+     "routes": ["POST /api/v1/provider/models/embedding", "POST /api/v1/knowledge/bases", "POST /api/v1/knowledge/bases/<knowledge_base_uuid>/retrieve", "DELETE /api/v1/knowledge/bases/<knowledge_base_uuid>/files/<file_id>"]
+    },
+    {"id": "skill.pinned_publication",
+     "area": "skill", "kind": "blackbox", "priority": "P1",
+     "description": "Skill updates publish new instructions and metadata while the original revision remains downloadable until cleanup",
+     "bindings": [{"profile": "scenarios", "case": "audited_skill_publication", "checks": ["skill_listed", "stale_revision_rejected", "skill_pinned_package", "skill_removed"]}],
+     "routes": ["POST /api/v1/skills", "PUT /api/v1/skills/<skill_name>", "GET /api/v1/skills/<skill_name>/package", "DELETE /api/v1/skills/<skill_name>"]
+    },
+    {"id": "audit.skill_updates",
+     "area": "audit", "kind": "blackbox", "priority": "P1",
+     "description": "Filtered operation log pages identify successive updates to the same Skill and preserve the corresponding field changes",
+     "bindings": [{"profile": "scenarios", "case": "audited_skill_publication", "checks": ["trace_operation", "trace_filter", "trace_pages", "trace_changes"]}],
+     "routes": ["GET /api/v1/operations", "GET /api/v1/operations/<operation_id>", "POST /api/v1/operations/<operation_id>"]
+    },
     {"id": "runtime.connectivity_readiness",
      "area": "runtime", "kind": "blackbox", "priority": "P0",
      "description": "Plugin Runtime ping, Box Runtime backend status, and required plugin initialization report healthy readiness through public APIs",
