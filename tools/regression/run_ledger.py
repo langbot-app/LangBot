@@ -127,7 +127,7 @@ class PostgreSQLReadonlyConnection:
         try:
             import asyncpg
 
-            parsed = _parse_postgresql_reference(dsn)
+            parsed = parse_postgresql_reference(dsn)
             connection = await asyncpg.connect(
                 host=parsed['host'],
                 port=parsed['port'],
@@ -193,7 +193,7 @@ class PostgreSQLReadonlyConnection:
         self.close()
 
 
-def _parse_postgresql_reference(value):
+def parse_postgresql_reference(value):
     if not isinstance(value, str) or not value:
         raise ValueError('PostgreSQL database URL must be a non-empty string')
     try:

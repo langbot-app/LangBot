@@ -1246,7 +1246,7 @@ class MixedScheduleTest(unittest.TestCase):
             self.assertEqual(not_run_blackbox, ['platform.real_adapter', 'retrieval.semantic_embedding'])
             contracts_by_id = {item['id']: item['status'] for item in coverage['contracts']}
             self.assertEqual(contracts_by_id['persistence.postgres_parity'], 'passed')
-            for area, expected_passed in (('api', 8), ('cli', 3), ('state', 4), ('isolation', 5), ('persistence', 5)):
+            for area, expected_passed in (('api', 8), ('cli', 3), ('state', 5), ('isolation', 5), ('persistence', 5)):
                 self.assertEqual(coverage['areas'][area]['passed'], expected_passed)
                 self.assertEqual(coverage['areas'][area]['status']['not_run'], 0)
             summary_text = summary.read_text()
