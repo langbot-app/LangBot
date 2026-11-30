@@ -172,7 +172,8 @@ jobs:
             printf 'contracts\n' > .qa/daily/contracts/daily-workload.txt
             set +e
             uv run --no-sync python -m tools.entrypoints.regression_ci \
-              "${args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/contracts/run
+              "${args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/contracts/run \
+              --collect-coverage
             contracts_rc=$?
             set -e
             if (( contracts_rc == 0 )); then
@@ -270,6 +271,21 @@ jobs:
             exit 1
           fi
           exit "$status"
+      - name: Publish E2E Core coverage report
+        if: always() && (github.event_name == 'schedule' || inputs.workload == 'all' || inputs.workload == 'both' || inputs.workload == 'contracts')
+        run: |
+          coverage_json=.qa/daily/contracts/run/gate/e2e-coverage.json
+          if [ ! -f "$coverage_json" ]; then
+            echo "E2E coverage JSON is missing: $coverage_json" >&2
+            exit 1
+          fi
+          uv run --no-sync python -m tools.entrypoints.e2e_coverage_report \
+            --coverage-json "$coverage_json" \
+            --module-graph scripts/module_graph.json \
+            --storage-boundaries scripts/storage_boundaries_readiness.json \
+            --output .qa/daily/e2e-coverage
+          printf '\n' >> "$GITHUB_STEP_SUMMARY"
+          cat .qa/daily/e2e-coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Scan service logs
         if: always()
         run: |
@@ -332,6 +348,10 @@ jobs:
             .qa/daily/*/step-outcome.txt
             .qa/daily/coverage/coverage.json
             .qa/daily/coverage/coverage.md
+            .qa/daily/e2e-coverage/e2e-coverage-report.json
+            .qa/daily/e2e-coverage/e2e-coverage-report.md
+            .qa/daily/contracts/run/gate/e2e-coverage.json
+            .qa/daily/contracts/run/gate/e2e-coverage-errors.json
             .qa/daily/*/run/gate/mixed.json
             .qa/daily/*/run/gate/gate.json
             .qa/daily/*/run/gate/run-manifest.json

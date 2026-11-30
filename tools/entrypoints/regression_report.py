@@ -135,7 +135,11 @@ def summarize(mode, root, sha=None, step_outcome=None):
     manifest = read_json(root / 'plugins/manifest.json')
     run_manifest_path = root / 'gate/run-manifest.json'
     run_manifest = read_json(run_manifest_path)
-    errors = list(gate.get('resource_errors', [])) + list(gate.get('coverage_errors', []))
+    errors = (
+        list(gate.get('resource_errors', []))
+        + list(gate.get('coverage_errors', []))
+        + list(gate.get('e2e_coverage_errors', []))
+    )
     if gate.get('infrastructure_error'):
         errors.append(f'Preparation or teardown failed: {gate["infrastructure_error"]}')
     if not gate or not suite:
