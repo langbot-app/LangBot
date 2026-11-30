@@ -18,6 +18,115 @@ from .contracts import Input, Operation
 # Only these service methods are public. Adding a service method never exposes it.
 _BINDINGS = (
     (
+        'schedule.self.upsert',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'upsert_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.schedule_once',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'schedule_once_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.list',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'list_self_schedules',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    (
+        'schedule.self.get',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'get_self_schedule',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    (
+        'schedule.self.pause',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'pause_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.resume',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'resume_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.delete',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'delete_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.trigger',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'trigger_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.preview',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'preview_self_schedule',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    ('schedule.list', 'schedule_service', 'schedule', 'ScheduleService', 'list_schedules', 'RESOURCE_VIEW', False),
+    ('schedule.get', 'schedule_service', 'schedule', 'ScheduleService', 'get_schedule', 'RESOURCE_VIEW', False),
+    ('schedule.preview', 'schedule_service', 'schedule', 'ScheduleService', 'preview_schedule', 'RESOURCE_VIEW', False),
+    ('schedule.create', 'schedule_service', 'schedule', 'ScheduleService', 'create_schedule', 'RESOURCE_MANAGE', True),
+    ('schedule.update', 'schedule_service', 'schedule', 'ScheduleService', 'update_schedule', 'RESOURCE_MANAGE', True),
+    ('schedule.pause', 'schedule_service', 'schedule', 'ScheduleService', 'pause_schedule', 'RESOURCE_MANAGE', True),
+    ('schedule.resume', 'schedule_service', 'schedule', 'ScheduleService', 'resume_schedule', 'RESOURCE_MANAGE', True),
+    (
+        'schedule.archive',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'archive_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    ('schedule.delete', 'schedule_service', 'schedule', 'ScheduleService', 'delete_schedule', 'RESOURCE_MANAGE', True),
+    (
+        'schedule.trigger',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'trigger_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    ('schedule.runs', 'schedule_service', 'schedule', 'ScheduleService', 'list_runs', 'RESOURCE_VIEW', False),
+    ('schedule.run_cancel', 'schedule_service', 'schedule', 'ScheduleService', 'cancel_run', 'RESOURCE_MANAGE', True),
+    (
         'monitoring.session.reset',
         'monitoring_service',
         'monitoring',
@@ -813,6 +922,8 @@ _LIST_OPS_BY_ENTITY = {
 
 
 def _field_description(name: str, operation_id: str) -> str | None:
+    if name == 'run_uuid' and operation_id == 'schedule.run_cancel':
+        return 'UUID of the scheduled run; get it from schedule.runs'
     if name == 'include_secret':
         return 'Whether to include secret values (e.g. API keys or tokens) in the response'
     if name in {'limit', 'max_count', 'max_entries'}:
@@ -932,7 +1043,9 @@ def _operation(operation_id, service_name, method, permission, side_effect):
         return result
 
     principals = (
-        frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY})
+        frozenset({PrincipalType.PLUGIN})
+        if operation_id.startswith('schedule.self.')
+        else frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY})
         if operation_id
         in {
             'bot.routes.bind',

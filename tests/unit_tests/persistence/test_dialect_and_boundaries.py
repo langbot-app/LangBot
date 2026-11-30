@@ -443,7 +443,7 @@ async def test_execution_lease_reconcile_uses_tenant_uow(monkeypatch):
             owner_id='host-1',
         )
         assert changed == 0
-        assert entered == ['ws-lease', 'ws-lease']
+        assert entered == ['ws-lease', 'ws-lease', 'ws-lease']
     finally:
         await engine.dispose()
 

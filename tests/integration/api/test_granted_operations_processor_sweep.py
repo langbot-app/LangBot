@@ -231,6 +231,14 @@ def sweep_app(monkeypatch):
     ap.model_mgr.get_available_requesters_info = lambda model_type=None: []
     ap.model_mgr.get_available_requester_info_by_name = lambda name: {'name': name}
 
+    # Schedule service
+    ap.schedule_service = SimpleNamespace(
+        list_schedules=AsyncMock(return_value=[]),
+        get_schedule=AsyncMock(return_value={'uuid': 'sched-1'}),
+        preview_schedule=AsyncMock(return_value={'next_runs': [], 'warning': None}),
+        list_runs=AsyncMock(return_value=[]),
+    )
+
     api = ApplicationAPI(ap)
     ap.application_api = api
     return ap
@@ -287,6 +295,9 @@ MIN_READ_PARAMS = {
     'provider.get': {'provider_uuid': 'pr-1'},
     'provider.models.count': {'provider_uuid': 'pr-1'},
     'requester.get': {'requester_name': 'req-1'},
+    'schedule.get': {'schedule_uuid': 'sched-1'},
+    'schedule.preview': {'schedule_data': {'schedule_type': 'interval', 'interval_seconds': 60}},
+    'schedule.runs': {'schedule_uuid': 'sched-1'},
     'skill.file.list': {'skill_name': 'sk-1'},
     'skill.file.read': {'skill_name': 'sk-1', 'path': 'README.md'},
     'skill.get': {'skill_name': 'sk-1'},
@@ -313,7 +324,7 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
         and not spec.side_effect
         and (spec.principals is None or PrincipalType.PROCESSOR in spec.principals)
     ]
-    assert len(read_op_ids) == 104
+    assert len(read_op_ids) == 108
 
     proc_ctx = await build_processor_request_context(
         sweep_app,

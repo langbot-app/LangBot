@@ -93,6 +93,23 @@ Use `get_workspace_sandbox(refresh=true)` to detect selectable environments and 
 
 ## Tool surface
 
+## Scheduled tasks
+
+Scheduled-task tools operate only in the Workspace selected by the MCP API key.
+Use `list_schedules` before mutating a task and pass its `schedule_uuid` to
+`get_schedule`, `update_schedule`, `pause_schedule`, `resume_schedule`,
+`archive_schedule`, `delete_schedule` or `trigger_schedule`. `preview_schedule`
+calculates future occurrences without persistence. `list_schedule_runs` returns
+bounded run history and `cancel_schedule_run` requests cancellation of one run.
+
+`create_schedule` and `update_schedule` accept an `action_spec` whose `type` is
+`agent`, `workflow`, `bot_message`, `plugin_handler` or `box_script`. Box scripts
+always execute through the configured Box runtime. They are denied when Box is
+disabled, and script output delivery is controlled by `output_policy` with
+`mode: "bot_target"` and conditions `always`, `on_failure` or `on_non_empty`.
+The MCP surface intentionally exposes workspace-level `schedule.*` operations
+only. Plugin-owned `schedule.self.*` operations remain private to plugins.
+
 `create_bot` requires `bot_data.name` and `bot_data.adapter` as non-empty strings,
 and `bot_data.adapter_config` as an object with the adapter's settings.
 For `update_pipeline`, fetch the current Chat before editing: `config`
@@ -169,6 +186,10 @@ with `enable_all_plugins=false` denies its AI-callable tools, while allowing its
 | `list_knowledge_bases` / `get_knowledge_base` / `retrieve_knowledge_base` | RAG knowledge bases (incl. semantic search) |
 | `list_mcp_servers` | External MCP servers LangBot connects to (as a client) |
 | `list_skills` / `get_skill` | Installed skills |
+| `list_schedules` / `get_schedule` / `preview_schedule` | Inspect schedules and preview upcoming occurrences |
+| `create_schedule` / `update_schedule` / `pause_schedule` / `resume_schedule` | Create and operate scheduled tasks |
+| `archive_schedule` / `delete_schedule` / `trigger_schedule` | Archive, delete or run a scheduled task immediately |
+| `list_schedule_runs` / `cancel_schedule_run` | Inspect and cancel scheduled task runs |
 | `list_knowledge_engines` / `get_knowledge_creation_schema` / `get_knowledge_retrieval_schema` / `list_knowledge_parsers` | Discover RAG configuration |
 | `get_pipeline_extensions` / `update_pipeline_extensions` | Read or completely replace extension bindings; all lists and switches required |
 | `run_pipeline` | One fresh-session turn; requires `runtime.operate`, executes configured models/tools, never auto-retry an unknown outcome |
