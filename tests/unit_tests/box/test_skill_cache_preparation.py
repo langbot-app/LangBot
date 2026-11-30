@@ -13,9 +13,8 @@ from langbot.pkg.box.service import BoxService
 from tests.unit_tests.box.test_box_service import _CONTEXT, make_app, make_query
 
 
-def service(tmp_path, mode='legacy'):
-    app = make_app(Mock(), [str(tmp_path)], host_root=str(tmp_path))
-    app.instance_config.data['box']['file_transfer_mode'] = mode
+def service(tmp_path):
+    app = make_app(Mock())
     client = SimpleNamespace(
         prepare_artifact=AsyncMock(), cleanup_run_files=AsyncMock(), upload_file=AsyncMock(), download_file=AsyncMock()
     )
@@ -36,7 +35,7 @@ def test_user_execution_cannot_select_cached_artifacts(tmp_path, managed):
 def test_network_mode_rejects_an_sdk_without_the_preflight_contract(tmp_path, monkeypatch):
     monkeypatch.delattr(sdk_errors, 'BoxArtifactNotPreparedError', raising=False)
     with pytest.raises(BoxValidationError, match='updated Core and Box SDK'):
-        service(tmp_path, 'network')
+        service(tmp_path)
 
 
 def test_network_mode_rejects_an_sdk_without_manifest_listing(tmp_path, monkeypatch):
@@ -44,7 +43,7 @@ def test_network_mode_rejects_an_sdk_without_manifest_listing(tmp_path, monkeypa
 
     monkeypatch.delattr(SkillStore, 'list_publication_manifest_resources', raising=False)
     with pytest.raises(BoxValidationError, match='updated Core and Box SDK'):
-        service(tmp_path, 'network')
+        service(tmp_path)
 
 
 @pytest.mark.asyncio
@@ -195,7 +194,7 @@ async def test_only_preexecution_cache_misses_can_retry_and_commands_are_never_r
     from langbot_plugin.box.errors import BoxArtifactNotPreparedError
     from langbot.pkg.provider.tools.loaders.skill import register_activated_skill
 
-    box, client = service(tmp_path, 'network')
+    box, client = service(tmp_path)
     package, receipt = package_and_receipt()
     box.ap.skill_repository = SimpleNamespace(get_skill_package=AsyncMock(return_value=package))
     client.prepare_artifact.return_value = receipt
@@ -253,7 +252,7 @@ async def test_single_skill_cold_miss_skips_redundant_metadata_probe_and_logs_ti
     from langbot_plugin.box.errors import BoxArtifactNotPreparedError
     from langbot.pkg.provider.tools.loaders.skill import register_activated_skill
 
-    box, client = service(tmp_path, 'network')
+    box, client = service(tmp_path)
     package, receipt = package_and_receipt()
     metadata = {key: value for key, value in package.items() if key != 'content'}
     reads = []
@@ -303,7 +302,7 @@ async def test_multi_skill_cold_miss_keeps_probe_so_warm_skill_never_reads_archi
     from langbot_plugin.box.errors import BoxArtifactNotPreparedError
     from langbot.pkg.provider.tools.loaders.skill import register_activated_skill
 
-    box, client = service(tmp_path, 'network')
+    box, client = service(tmp_path)
     warm_package, warm_receipt = package_and_receipt()
     cold_body = b'x'
     cold_manifest = {
@@ -387,7 +386,7 @@ async def test_multi_skill_cold_miss_keeps_probe_so_warm_skill_never_reads_archi
 async def test_duplicate_skill_revisions_are_deduplicated_during_artifact_preparation(tmp_path):
     from langbot.pkg.provider.tools.loaders.skill import register_activated_skill
 
-    box, client = service(tmp_path, 'network')
+    box, client = service(tmp_path)
     package, receipt = package_and_receipt()
     box.ap.skill_repository = SimpleNamespace(get_skill_package=AsyncMock(return_value=package))
     client.prepare_artifact.return_value = receipt
@@ -403,7 +402,7 @@ async def test_duplicate_skill_revisions_are_deduplicated_during_artifact_prepar
 
 @pytest.mark.asyncio
 async def test_skip_probe_still_enforces_post_rpc_placement_fence(tmp_path):
-    box, client = service(tmp_path, 'network')
+    box, client = service(tmp_path)
     package, receipt = package_and_receipt()
     box.ap.skill_repository = SimpleNamespace(get_skill_package=AsyncMock(return_value=package))
     box._validated_execution_context = AsyncMock(side_effect=[_CONTEXT, BoxValidationError('stale placement')])

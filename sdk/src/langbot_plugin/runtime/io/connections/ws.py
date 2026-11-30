@@ -18,10 +18,24 @@ from langbot_plugin.runtime.bounded_executor import run_blocking_with_backpressu
 class WebSocketConnection(io_connection.Connection):
     """The connection for WebSocket connections."""
 
+    supports_binary_frames: bool = True
+
+    @property
+    def max_receive_frame_bytes(self) -> int | None:
+        protocol = getattr(self.websocket, "protocol", None)
+        limits = [
+            value
+            for attr in ("max_size", "max_message_size", "max_fragment_size")
+            if isinstance((value := getattr(protocol, attr, None)), int) and value > 0
+        ]
+        if limits:
+            return min(*limits, MAX_MESSAGE_BYTES)
+        return None
+
     def __init__(
         self,
         websocket: websockets.ServerConnection | websockets.ClientConnection,
-        chunk_size: int = 64 * 1024,  # 64KB chunks by default
+        chunk_size: int = 512 * 1024,  # 512KB text frame chunks by default
     ):
         self.websocket = websocket
         self.chunk_size = chunk_size
@@ -70,20 +84,44 @@ class WebSocketConnection(io_connection.Connection):
             except WebSocketClosed:
                 raise ConnectionClosedError("Connection closed during send")
 
-    async def receive(self) -> str:
-        """Receive message with streaming support and timeout protection."""
-        try:
-            message_chunks = []
-            received_bytes = 0
+    async def send_bytes(self, message: bytes) -> None:
+        """Send one bounded binary WebSocket frame directly."""
+        if not isinstance(message, (bytes, bytearray, memoryview)):
+            raise TypeError("Binary WebSocket frame requires bytes")
+        if len(message) > MAX_MESSAGE_BYTES:
+            raise ValueError(
+                f"Runtime message exceeds {MAX_MESSAGE_BYTES} byte limit "
+                f"({len(message)} bytes)."
+            )
+        async with self._send_lock:
+            try:
+                await self.websocket.send(message)
+            except WebSocketClosed:
+                raise ConnectionClosedError("Connection closed during send")
 
-            async for data in self.websocket.recv_streaming(decode=True):
+    async def receive(self) -> str | bytes:
+        """Receive text or binary WebSocket message with bounded streaming."""
+        try:
+            message_chunks: list[str | bytes | bytearray] = []
+            received_bytes = 0
+            is_binary: bool | None = None
+
+            async for data in self.websocket.recv_streaming(decode=None):
+                chunk_is_binary = isinstance(data, (bytes, bytearray))
+                if is_binary is None:
+                    is_binary = chunk_is_binary
+                elif is_binary != chunk_is_binary:
+                    await self.close()
+                    raise ConnectionClosedError("Mixed text and binary WebSocket frame")
                 message_chunks.append(data)
                 if len(message_chunks) > MAX_MESSAGE_FRAGMENTS:
                     await self.close()
                     raise ConnectionClosedError(
                         "Runtime message has too many WebSocket fragments"
                     )
-                received_bytes += len(data.encode("utf-8"))
+                received_bytes += (
+                    len(data) if chunk_is_binary else len(data.encode("utf-8"))
+                )
                 if received_bytes > MAX_MESSAGE_BYTES:
                     await self.close()
                     raise ConnectionClosedError(
@@ -95,6 +133,15 @@ class WebSocketConnection(io_connection.Connection):
             # recv_streaming yields exactly one WebSocket message. JSON
             # validation belongs to Handler; never concatenate separate peer
             # messages while waiting for one that happens to parse.
+            if not message_chunks:
+                return ""
+            if is_binary:
+                if len(message_chunks) == 1:
+                    chunk = message_chunks[0]
+                    return chunk if isinstance(chunk, bytes) else bytes(chunk)
+                return await run_blocking_with_backpressure(b"".join, message_chunks)
+            if len(message_chunks) == 1:
+                return message_chunks[0]
             return await run_blocking_with_backpressure("".join, message_chunks)
 
         except WebSocketClosed:

@@ -85,7 +85,6 @@ def box(monkeypatch):
         _action_context=lambda c: c,
         _apply_workspace_limits=lambda spec, limits: spec,
     )
-    monkeypatch.setattr('langbot.pkg.provider.tools.loaders.skill.build_execution_mounts', lambda *_: [])
     return service
 
 
@@ -101,7 +100,6 @@ def status(box, **changes):
         (lambda b: status(b, available=False, backend=None, connector_error='gone'), 'unreachable'),
         (lambda b: status(b, available=False, backend={'name': 'nsjail'}), 'backend_unavailable'),
         (lambda b: status(b, backend={'name': 'host', 'available': True}), 'unsafe'),
-        (lambda b: setattr(b, 'file_transfer_mode', 'legacy'), 'shared_files'),
         (lambda b: status(b, features=[]), 'outdated'),
         (lambda b: None, 'ready'),
     ],

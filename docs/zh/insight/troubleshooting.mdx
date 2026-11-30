@@ -115,18 +115,17 @@ docker compose --profile all up -d --force-recreate
 
 #### 症状
 
-- 日志中出现 `host_path is outside allowed_mount_roots`。
-- 日志中出现 `host_path must point to an existing directory on the host`。
+- 日志中出现 Box 数据目录的 Docker bind-mount 报错或宿主机目录不存在。
 - Docker Desktop 环境中，Box 根目录被解析为 `/run/desktop/...` 后被拒绝。
 - stdio MCP 或 Skill 相关沙箱容器无法创建。
 
 #### 原因
 
-`langbot_box` 会通过宿主机 Docker socket 创建沙箱容器。沙箱容器看到的是宿主机路径，因此 Box 根目录的“宿主机路径”和“容器内路径”必须保持一致，并且该路径必须位于 `allowed_mount_roots` 内。
+`langbot_box` 会通过宿主机 Docker socket 创建沙箱容器，沙箱容器从 `langbot_box` 的数据目录下挂载私有工作区，因此 `LANGBOT_BOX_ROOT` 在宿主机和 `langbot_box` 容器内的绝对路径必须一致。
 
 #### 处理方式
 
-在 `LangBot/docker/.env` 中设置一个 Docker 能挂载、且不会被 Box 安全规则拒绝的绝对路径：
+在 `LangBot/docker/.env` 中设置一个 Docker 能挂载的绝对路径：
 
 ```env
 LANGBOT_BOX_ROOT=/var/lib/langbot/box
@@ -144,15 +143,7 @@ LANGBOT_BOX_ROOT=/host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/d
 docker compose --profile all up -d --force-recreate
 ```
 
-如果之前已经手动修改过 `docker/data/config.yaml`，请同步检查：
-
-```yaml
-box:
-  local:
-    host_root: /host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/data/box
-    allowed_mount_roots:
-      - /host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/data/box
-```
+Core 的 `docker/data/config.yaml` 中无需再配置 `box.local.host_root` 或 `box.local.allowed_mount_roots`（旧字段会打印弃用警告并忽略）。
 
 ### 大量 stdio MCP 启动失败或长时间 connecting
 

@@ -15,14 +15,13 @@ def service():
     sessions = {}
 
     async def create(context, spec, **kwargs):
-        sessions.setdefault(spec['session_id'], spec)
+        sessions.setdefault(spec['session_id'], {**spec, 'session_generation': f'gen-{spec["session_id"]}'})
         return sessions[spec['session_id']]
 
     box = SimpleNamespace(
         ap=SimpleNamespace(),
         resolve_workspace_selection=AsyncMock(return_value={'backend': None, 'e2b': {}}),
         enabled=True,
-        file_transfer_mode='legacy',
         managed_admission_required=False,
         _ATTACHMENT_MAX_TOTAL_BYTES=1000000,
         clear_selected_files=AsyncMock(return_value=None),
@@ -70,7 +69,7 @@ async def test_concurrent_binding_cannot_switch_boxes():
 @pytest.mark.asyncio
 async def test_plugin_cannot_supply_mount_or_limit_overrides():
     api = service()
-    for field in ('host_path', 'extra_mounts', 'max_sessions', 'memory_mb', 'session_id'):
+    for field in ('host_path', 'extra_mounts', 'mounts', 'local_mounts', 'max_sessions', 'memory_mb', 'session_id'):
         with pytest.raises(BoxValidationError):
             await api.acquire('ws', {'reuse_key': 'global', 'options': {field: '/etc'}})
     api.box.create_session.assert_not_called()
@@ -323,7 +322,7 @@ async def test_new_task_cannot_bind_a_box_from_an_old_e2b_configuration():
     }
     new_config = {'config': {**old_config['config'], 'api_key': 'new-private'}, 'revision': 'new'}
     api.box.client.get_sessions = AsyncMock(
-        return_value=[{'session_id': 'runner-backend-e2b-old', 'backend_name': 'e2b'}]
+        return_value=[{'session_id': 'runner-backend-e2b-old', 'backend_name': 'e2b', 'session_generation': 'gen-e2b'}]
     )
     previous = SimpleNamespace(variables={}, _sandbox_backend='e2b', _sandbox_e2b_config=old_config)
     current = SimpleNamespace(variables={}, _sandbox_backend='e2b', _sandbox_e2b_config=new_config)
@@ -551,13 +550,11 @@ async def test_export_finishing_source_cleanup_after_run_close_expires_accepted_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['legacy', 'network'])
-async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_descriptor(artifact_store, mode):
+async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_descriptor(artifact_store):
     from langbot.pkg.box.runner import run_artifact_context
     from tests.utils.artifact_store import named_key_context
 
     api = service()
-    api.box.file_transfer_mode = mode
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
     manager = await named_key_context(api.box.ap, _CONTEXT)
@@ -573,14 +570,9 @@ async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_d
     await api.box.ap.artifact_service.bind_run_inputs(manager, run_artifact_context(query), [asset['id']])
 
     async def materialize(transfer, *, resolved=None):
-        if mode == 'network':
-            component, content = resolved
-            assert component is original and content == b'bound upload'
-            assert not hasattr(transfer, 'message_chain')
-        else:
-            component = transfer.message_chain[0]
-            assert component is not original and base64.b64decode(component.base64) == b'bound upload'
-            assert not component.url and not component.path
+        component, content = resolved
+        assert component is original and content == b'bound upload'
+        assert not hasattr(transfer, 'message_chain')
         return [{'name': component.name, 'type': 'File', 'size': 12, 'path': '/workspace/inbox/bound/uploaded.txt'}]
 
     api.box.materialize_inbound_attachments = AsyncMock(side_effect=materialize)

@@ -18,7 +18,7 @@ Once Box is enabled, the built-in Agent automatically gains six tools — no nee
 | `glob` | Find files by glob pattern |
 | `grep` | Search file contents by regex |
 
-`exec` runs in the selected Box backend; the other five operate directly on the workspace directory mapped to `/workspace`. With Host selected, commands also run directly on the Box Runtime host.
+All six tools execute inside the Box session against `/workspace`. With Host selected, commands run directly on the Box Runtime host.
 
 <Note>
 These tools target the built-in Agent. When using external runners such as Dify, n8n, Langflow, or Coze, use that platform's own tool mechanism.
@@ -48,7 +48,7 @@ Commands within the same scope share filesystem state. Choose "per message" for 
 | Box-managed processes running (e.g. stdio MCP) | Kept alive until those processes exit |
 | `persistent: true` configured | Never cleaned up automatically |
 
-These lifecycle rules also apply to Host. Cleanup terminates the session's managed process trees and removes its temporary session directory. A durable workspace mapped under `box.local.host_root` is not deleted as temporary state. Runtime shutdown and explicit session deletion also perform cleanup.
+These lifecycle rules also apply to Host. Cleanup terminates the session's managed process trees and removes the Box-owned private session workspace directory. Runtime shutdown and explicit session deletion also perform cleanup.
 
 ## Quick Start
 
@@ -59,8 +59,6 @@ Trusted local development on Linux / macOS can select Host without installing Do
    box:
      enabled: true
      backend: 'host'
-     local:
-       host_root: './data/box'
    ```
 2. **Start LangBot**: Box Runtime is enabled automatically
 3. **In the Chat**, select the built-in Agent plus a model that supports function calling

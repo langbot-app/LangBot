@@ -26,14 +26,8 @@ class _TestDockerBackend(DockerBackend):
 
 
 class _Client(_InProcessBoxRuntimeClient):
-    async def create_session(self, spec, *, action_context=None):
-        return await self._runtime.create_session(spec, action_context=action_context)
-
-    async def execute(self, spec, *, action_context=None):
-        return await self._runtime.execute(spec, action_context=action_context)
-
-    async def get_sessions(self, *, action_context=None):
-        return self._runtime.get_sessions_for_workspace(action_context)
+    def __init__(self, logger, runtime=None):
+        super().__init__(logger, runtime, namespace_sessions=True)
 
 
 @pytest.mark.asyncio
@@ -44,16 +38,16 @@ async def test_root_owned_output_exports_from_reused_box_without_cross_run_leaks
         pytest.skip('Docker is required for file ownership/export integration')
     if sys.platform == 'linux' and os.geteuid() == 0:
         pytest.skip('the Linux ownership regression requires non-root Core')
-    app = make_app(logger, allowed_mount_roots=[str(tmp_path)], host_root=str(tmp_path / 'box'))
+    app = make_app(logger)
     await artifact_store(app, _CONTEXT)
     app.instance_config.data['box']['backend'] = 'docker'
     app.instance_config.data['box']['local']['image'] = 'python:3.12-alpine'
-    runtime = BoxRuntime(logger=logger, backends=[backend], max_sessions=1)
+    runtime = BoxRuntime(logger=logger, backends=[backend], max_sessions=1, data_dir=tmp_path / 'runtime-data')
     box = BoxService(app, client=_Client(logger, runtime))
     api = RunnerBoxService(box)
     await box.initialize()
-    original_reader = box._read_outbox_via_exec
-    box._read_outbox_via_exec = AsyncMock(wraps=original_reader)
+    original_reader = box._read_selected_files_network
+    box._read_selected_files_network = AsyncMock(wraps=original_reader)
     try:
         first_box = await api.acquire(_CONTEXT, {'reuse_key': 'export-regression'})
         previous_file_id = None
@@ -110,6 +104,7 @@ async def test_root_owned_output_exports_from_reused_box_without_cross_run_leaks
             assert remaining['ok'], remaining
             assert remaining['stdout'].strip() == ''
             assert len(await api.sessions(_CONTEXT)) == 1
-        assert box._read_outbox_via_exec.await_count == 2
+        assert box._read_selected_files_network.await_count == 2
     finally:
         await box.shutdown()
+        await runtime.shutdown()

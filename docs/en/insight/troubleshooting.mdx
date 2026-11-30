@@ -115,18 +115,17 @@ docker compose --profile all up -d --force-recreate
 
 #### Symptoms
 
-- Logs contain `host_path is outside allowed_mount_roots`.
-- Logs contain `host_path must point to an existing directory on the host`.
+- Logs contain a Docker bind-mount error or missing host directory for the Box data directory.
 - On Docker Desktop, the Box root is resolved to `/run/desktop/...` and is rejected.
 - stdio MCP or Skill sandbox containers cannot be created.
 
 #### Cause
 
-`langbot_box` creates sandbox containers through the host Docker socket. Those sandbox containers see host paths, so the Box root path must be identical on the host and inside the container, and it must be under `allowed_mount_roots`.
+`langbot_box` creates sandbox containers through the host Docker socket. Those sandbox containers mount private workspaces from `langbot_box`'s data root, so `LANGBOT_BOX_ROOT` must be an identical absolute path on the host and inside the `langbot_box` container.
 
 #### Fix
 
-Set an absolute path that Docker can mount and that Box security checks can accept in `LangBot/docker/.env`:
+Set an absolute path that Docker can mount in `LangBot/docker/.env`:
 
 ```env
 LANGBOT_BOX_ROOT=/var/lib/langbot/box
@@ -144,15 +143,7 @@ Make sure the directory exists, then recreate the containers:
 docker compose --profile all up -d --force-recreate
 ```
 
-If you previously edited `docker/data/config.yaml` manually, check that it points to the same root:
-
-```yaml
-box:
-  local:
-    host_root: /host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/data/box
-    allowed_mount_roots:
-      - /host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/data/box
-```
+Core does not need any `box.local.host_root` or `box.local.allowed_mount_roots` entries in `docker/data/config.yaml` (legacy keys are ignored with a deprecation warning).
 
 ### Many stdio MCP Servers Fail or Stay Connecting
 

@@ -790,6 +790,12 @@ class RuntimeMCPSession:
                     self.status = MCPSessionStatus.ERROR
                     self._ready_event.set()
                     return
+                if self.error_phase == MCPSessionErrorPhase.CONFIG_ERROR:
+                    self.retry_count = attempt + 1
+                    self.status = MCPSessionStatus.ERROR
+                    self.error_message = str(e)
+                    self._ready_event.set()
+                    return
                 # A lifecycle that reached CONNECTED proved its preceding
                 # startup attempt was healthy. Give a later runtime failure a
                 # fresh consecutive-startup retry budget instead of exhausting
@@ -1581,7 +1587,6 @@ class RuntimeMCPSession:
         profile = {
             'image': config.image,
             'network': config.network,
-            'host_path_mode': config.host_path_mode,
             'cpus': config.cpus,
             'memory_mb': config.memory_mb or default_memory,
             'pids_limit': config.pids_limit,
@@ -1590,7 +1595,6 @@ class RuntimeMCPSession:
         default_profile = {
             'image': None,
             'network': 'on',
-            'host_path_mode': 'ro',
             'cpus': None,
             'memory_mb': default_memory,
             'pids_limit': None,
@@ -1611,31 +1615,11 @@ class RuntimeMCPSession:
         suffix = '-backend-' + self.sandbox_backend if self.sandbox_backend else ''
         return f'mcp-shared-{digest}{limits_suffix}{suffix}'
 
-    def _rewrite_path(self, path: str, host_path: str | None) -> str:
-        return self._box_stdio_runtime.rewrite_path(path, host_path)
+    def _build_box_session_payload(self, session_id: str) -> dict:
+        return self._box_stdio_runtime.build_box_session_payload(session_id)
 
-    def _infer_host_path(self) -> str | None:
-        return self._box_stdio_runtime.infer_host_path()
-
-    @staticmethod
-    def _unwrap_venv_path(directory: str) -> str:
-        return BoxStdioSessionRuntime.unwrap_venv_path(directory)
-
-    def _resolve_host_path(self) -> str | None:
-        return self._box_stdio_runtime.resolve_host_path()
-
-    @staticmethod
-    def _detect_install_command(host_path: str) -> str | None:
-        return BoxStdioSessionRuntime.detect_install_command(host_path)
-
-    def _build_box_session_payload(self, session_id: str, host_path: str | None = None) -> dict:
-        return self._box_stdio_runtime.build_box_session_payload(session_id, host_path)
-
-    def _build_box_process_payload(self, host_path: str | None = None) -> dict:
-        return self._box_stdio_runtime.build_box_process_payload(host_path)
-
-    def _rewrite_venv_command(self, command: str, host_path: str) -> str:
-        return self._box_stdio_runtime.rewrite_venv_command(command, host_path)
+    def _build_box_process_payload(self) -> dict:
+        return self._box_stdio_runtime.build_box_process_payload()
 
     async def _cleanup_box_stdio_session(self) -> None:
         await self._box_stdio_runtime.cleanup_session()

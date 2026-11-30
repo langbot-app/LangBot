@@ -217,7 +217,7 @@ async def test_import_never_overwrites_a_conflicting_database_current(replicas, 
 async def test_only_pending_nonempty_import_requires_network_handshake(replicas, tmp_path):
     a = replicas.a
     _source(a, tmp_path)
-    a.app.box_service = SimpleNamespace(enabled=True, file_transfer_mode='network', available=False)
+    a.app.box_service = SimpleNamespace(enabled=True, available=False)
     with pytest.raises(RuntimeError, match='network Box handshake'):
         await initialize_skill_migration(a.app, source_required=True)
     assert await _registrations(a) == []

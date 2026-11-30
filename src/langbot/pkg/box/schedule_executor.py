@@ -155,9 +155,6 @@ class BoxScriptScheduledExecutor:
                 'workdir': '/workspace',
                 'env': env,
             }
-            profile = str(spec.box_profile or '').strip()
-            if profile in {'docker', 'podman', 'nsjail', 'e2b', 'host'}:
-                payload['backend'] = profile
             execute = getattr(box, 'execute_in_context', None)
             if not callable(execute):
                 raise BoxRuntimeUnavailableError('BoxService does not support internal execution')
