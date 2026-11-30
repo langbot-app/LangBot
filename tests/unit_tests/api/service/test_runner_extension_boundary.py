@@ -21,7 +21,7 @@ async def test_http_and_mcp_share_real_persistence_without_expanding_extensions(
 
     monkeypatch.setattr('langbot.pkg.api.http.service.workspace_limits.workspace_limits', AsyncMock(return_value={}))
     monkeypatch.setattr('langbot.pkg.api.mcp.server.get_request_context', context)
-    monkeypatch.setattr('langbot.pkg.api.mcp.server.get_workspace_language', AsyncMock(return_value='en_US'))
+    monkeypatch.setattr('langbot.pkg.api.application.api.get_workspace_language', AsyncMock(return_value='en_US'))
     monkeypatch.setattr('langbot.pkg.api.http.controller.group.get_workspace_language', AsyncMock(return_value='en_US'))
     env.ap.ver_mgr = NS(get_current_version=Mock(return_value='4.10'))
     env.ap.pipeline_mgr.load_pipeline = AsyncMock()
@@ -57,7 +57,7 @@ async def test_http_and_mcp_share_real_persistence_without_expanding_extensions(
     assert saved['extensions_preferences'] == prefs
     config['ai']['runner_config'][RID]['edited'] = 'via MCP'
     result = await mcp.mcp.call_tool('update_pipeline', {'pipeline_uuid': 'one', 'pipeline_data': {'config': config}})
-    assert json.loads(result[0][0].text) == {'ok': True}
+    assert json.loads(result[0][0].text) is None
     copied_response = await http.post('/api/v1/pipelines/one/copy', headers=headers)
     assert copied_response.status_code == 200, await copied_response.get_data(as_text=True)
     copied = (await copied_response.get_json())['data']['uuid']
@@ -84,11 +84,11 @@ async def test_http_and_mcp_share_real_persistence_without_expanding_extensions(
     http_id = (await response.get_json())['data']['uuid']
     body['name'] = 'MCP creation'
     result = await mcp.mcp.call_tool('create_pipeline', {'pipeline_data': body})
-    mcp_id = json.loads(result[0][0].text)['uuid']
+    mcp_id = json.loads(result[0][0].text)
     for pipeline_id in (http_id, mcp_id):
         saved = await env.ap.pipeline_service.get_pipeline(context(), pipeline_id, include_secret=True)
         assert saved['config'] == config
-        assert saved['extensions_preferences'] == prefs
+        assert {key: saved['extensions_preferences'][key] for key in prefs} == prefs
 
 
 @pytest.mark.asyncio

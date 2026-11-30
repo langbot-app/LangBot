@@ -19,70 +19,6 @@ from pkg.config import (
 
 logger = logging.getLogger(__name__)
 
-# Default domain metadata for LangBot Application API
-DOMAINS_METADATA: dict[str, dict[str, Any]] = {
-    "monitoring": {
-        "label": {"zh_Hans": "仪表盘", "en_US": "Monitoring"},
-        "summary": "Inspect system metrics, service health, runtime alerts, and statistics.",
-    },
-    "stats": {
-        "label": {"zh_Hans": "统计", "en_US": "Statistics"},
-        "summary": "Basic usage statistics and activity summaries.",
-    },
-    "bot": {
-        "label": {"zh_Hans": "机器人", "en_US": "Bot"},
-        "summary": "Manage chat bots, configure message routing rules, and send outbound messages.",
-    },
-    "adapter": {
-        "label": {"zh_Hans": "适配器", "en_US": "Adapter"},
-        "summary": "Inspect IM platforms and chat network adapters available in the workspace.",
-    },
-    "agent": {
-        "label": {"zh_Hans": "智能体", "en_US": "Agent"},
-        "summary": "Create and manage autonomous AI agents, inspect execution traces, and debug agent runs.",
-    },
-    "pipeline": {
-        "label": {"zh_Hans": "流水线", "en_US": "Pipeline"},
-        "summary": "Create, configure, and manage message processing pipelines and node topologies.",
-    },
-    "knowledge": {
-        "label": {"zh_Hans": "知识库", "en_US": "Knowledge Base"},
-        "summary": "Manage knowledge bases, index documents, and retrieve relevant knowledge chunks.",
-    },
-    "plugin": {
-        "label": {"zh_Hans": "插件", "en_US": "Plugin"},
-        "summary": "Discover, install, configure, and inspect LangBot plugins and component manifests.",
-    },
-    "mcp": {
-        "label": {"zh_Hans": "MCP 服务", "en_US": "MCP"},
-        "summary": "Manage Model Context Protocol (MCP) server connections and access their resources.",
-    },
-    "skill": {
-        "label": {"zh_Hans": "技能", "en_US": "Skill"},
-        "summary": "Author, inspect, and update agent skills, specialized instructions, and prompts.",
-    },
-    "extension": {
-        "label": {"zh_Hans": "扩展", "en_US": "Extension"},
-        "summary": "List and inspect available workspace extensions and capabilities.",
-    },
-    "tool": {
-        "label": {"zh_Hans": "工具", "en_US": "Tool"},
-        "summary": "Manage workspace custom tools, functions, and external integrations.",
-    },
-    "model": {
-        "label": {"zh_Hans": "模型", "en_US": "Model"},
-        "summary": "Configure language models, fallback strategies, credentials, and parameters.",
-    },
-    "provider": {
-        "label": {"zh_Hans": "供应商", "en_US": "Provider"},
-        "summary": "Manage upstream AI model providers, endpoints, and credentials.",
-    },
-    "requester": {
-        "label": {"zh_Hans": "请求器", "en_US": "Requester"},
-        "summary": "Configure upstream HTTP clients, proxies, retry policies, and timeouts.",
-    },
-}
-
 PROGRESSIVE_GUIDANCE = (
     "For workspace capabilities, follow progressive disclosure: first use `workspace_search` to discover operations, "
     "then inspect schemas with `workspace_describe`, and finally execute with `workspace_call` "
@@ -102,6 +38,8 @@ class NormalizedOperation:
 
     id: str
     domain: str
+    domain_label: dict[str, str]
+    domain_summary: str
     label: dict[str, str]
     summary: str
     description: str
@@ -136,6 +74,8 @@ def normalize_operation(op: Any) -> NormalizedOperation:
     if isinstance(op, Mapping):
         op_id = str(op.get("id") or "")
         domain = str(op.get("domain") or (op_id.split(".")[0] if "." in op_id else ""))
+        domain_label = op.get("domain_label") or {}
+        domain_summary = str(op.get("domain_summary") or "")
         label = op.get("label") or {}
         summary = str(op.get("summary") or "")
         description = str(op.get("description") or summary or "")
@@ -145,6 +85,8 @@ def normalize_operation(op: Any) -> NormalizedOperation:
     else:
         op_id = str(getattr(op, "id", "") or "")
         domain = str(getattr(op, "domain", None) or (op_id.split(".")[0] if "." in op_id else ""))
+        domain_label = getattr(op, "domain_label", None) or {}
+        domain_summary = str(getattr(op, "domain_summary", None) or "")
         label = getattr(op, "label", None) or {}
         summary = str(getattr(op, "summary", None) or "")
         description = str(getattr(op, "description", None) or summary or "")
@@ -154,6 +96,8 @@ def normalize_operation(op: Any) -> NormalizedOperation:
 
     if not isinstance(label, dict):
         label = {}
+    if not isinstance(domain_label, dict):
+        domain_label = {}
     if not isinstance(input_schema, dict):
         input_schema = {}
     if not isinstance(output_schema, dict):
@@ -162,6 +106,8 @@ def normalize_operation(op: Any) -> NormalizedOperation:
     return NormalizedOperation(
         id=op_id,
         domain=domain,
+        domain_label=domain_label,
+        domain_summary=domain_summary,
         label=label,
         summary=summary,
         description=description,
@@ -199,15 +145,16 @@ def format_domains_overview(domain_list: list[dict[str, Any]], max_chars: int = 
 def build_domains_from_operations(operations: list[NormalizedOperation]) -> list[dict[str, Any]]:
     """Build domain list summarizing operation counts and descriptions."""
     domain_counts: dict[str, int] = {}
+    domain_metadata: dict[str, tuple[dict[str, str], str]] = {}
     for op in operations:
         d = op.domain or (op.id.split(".")[0] if "." in op.id else "other")
         domain_counts[d] = domain_counts.get(d, 0) + 1
+        if d not in domain_metadata and (op.domain_label or op.domain_summary):
+            domain_metadata[d] = (op.domain_label, op.domain_summary)
 
     result = []
     for d, count in sorted(domain_counts.items()):
-        meta = DOMAINS_METADATA.get(d, {})
-        label = meta.get("label", {"zh_Hans": d, "en_US": d.capitalize()})
-        summary = meta.get("summary", "")
+        label, summary = domain_metadata.get(d, ({"zh_Hans": d, "en_US": d.capitalize()}, ""))
         result.append(
             {
                 "domain": d,

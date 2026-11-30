@@ -36,6 +36,8 @@ class GrantedOperation:
     permission: str
     input_schema: dict[str, Any]
     output_schema: dict[str, Any]
+    domain_label: dict[str, str] = dataclasses.field(default_factory=dict)
+    domain_summary: str = ''
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -49,6 +51,8 @@ class GrantedOperation:
             'permission': self.permission,
             'input_schema': self.input_schema,
             'output_schema': self.output_schema,
+            'domain_label': self.domain_label,
+            'domain_summary': self.domain_summary,
         }
 
     def __getitem__(self, key: str) -> Any:
@@ -72,6 +76,8 @@ class GrantedOperation:
             'permission',
             'input_schema',
             'output_schema',
+            'domain_label',
+            'domain_summary',
         )
 
     def __iter__(self):
@@ -91,6 +97,7 @@ def _clean_input_schema(spec: Operation) -> dict[str, Any]:
 
 def _build_granted_operation(spec: Operation) -> GrantedOperation:
     doc = get_operation_doc(spec.operation_id, side_effect=spec.side_effect)
+    domain_meta = DOMAINS.get(doc.domain, {})
     perm = spec.permission
     perm_str = perm.value if hasattr(perm, 'value') else str(perm)
     return GrantedOperation(
@@ -104,6 +111,8 @@ def _build_granted_operation(spec: Operation) -> GrantedOperation:
         permission=perm_str,
         input_schema=_clean_input_schema(spec),
         output_schema=TypeAdapter(spec.output_type).json_schema(),
+        domain_label=domain_meta.get('label', {'zh_Hans': doc.domain, 'en_US': doc.domain.capitalize()}),
+        domain_summary=domain_meta.get('summary', ''),
     )
 
 

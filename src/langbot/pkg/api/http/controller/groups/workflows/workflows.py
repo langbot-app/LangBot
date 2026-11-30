@@ -99,7 +99,9 @@ class WorkflowsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(request_context: RequestContext) -> str:
-            return await self._execute(request_context, 'workflow.create', {'workflow_data': await quart.request.json})
+            return await self._execute(
+                request_context, 'workflow.create', {'workflow_data': await quart.request.json, 'include_secret': True}
+            )
 
         @self.route(
             '/_/node-types',
@@ -133,7 +135,7 @@ class WorkflowsRouterGroup(group.RouterGroup):
             return await self._execute(
                 request_context,
                 'workflow.update',
-                {'workflow_uuid': workflow_uuid, 'workflow_data': await quart.request.json},
+                {'workflow_uuid': workflow_uuid, 'workflow_data': await quart.request.json, 'include_secret': True},
             )
 
         @self.route(
@@ -152,7 +154,9 @@ class WorkflowsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(workflow_uuid: str, request_context: RequestContext) -> str:
-            return await self._execute(request_context, 'workflow.copy', {'workflow_uuid': workflow_uuid})
+            return await self._execute(
+                request_context, 'workflow.copy', {'workflow_uuid': workflow_uuid, 'include_secret': True}
+            )
 
         @self.route(
             '/<workflow_uuid>/executions',

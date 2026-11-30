@@ -401,7 +401,6 @@ async def test_mcp_tool_boundary(ap, monkeypatch, denied):
     server.ap = ap
     server.mcp = SimpleNamespace(tool=lambda **options: lambda function: function)
     monkeypatch.setattr(mcp_server, 'get_request_context', lambda: SimpleNamespace(workspace_uuid='ws'))
-    monkeypatch.setattr(mcp_server, 'get_workspace_language', AsyncMock(return_value='en_US'))
 
     @server.tool()
     async def list_knowledge_bases():

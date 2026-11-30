@@ -49,6 +49,11 @@ class ApplicationAPI:
     def operation_catalog(self) -> list[dict]:
         return [spec.as_dict() for spec in self._operations.values()]
 
+    def operation(self, operation_id: str, *, streaming: bool = False) -> Operation:
+        """Return a registered operation for transport-specific registration."""
+
+        return self._operation(operation_id, streaming)
+
     def _operation(self, operation_id, streaming):
         spec = self._operations.get(operation_id)
         if spec is None:

@@ -956,10 +956,15 @@ class PluginManager:
     def mark_control_connection_ready(self) -> None:
         self._control_connection_ready.set()
 
+    @staticmethod
+    def _mark_connection_expecting_eof(connection: object) -> None:
+        from langbot_plugin.runtime.io.connections.stdio import StdioConnection
+
+        if isinstance(connection, StdioConnection):
+            connection.expecting_eof = True
+
     def mark_stdio_connections_expecting_eof(self) -> None:
         """Fence every active stdio transport before orderly shutdown."""
-
-        from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 
         connections: list[object] = []
 
@@ -989,8 +994,7 @@ class PluginManager:
             if id(connection) in seen:
                 continue
             seen.add(id(connection))
-            if isinstance(connection, StdioConnection):
-                connection.expecting_eof = True
+            self._mark_connection_expecting_eof(connection)
 
     def _is_closing(self) -> bool:
         return self._shutting_down or bool(getattr(self.context, "closing", False))
@@ -1898,6 +1902,7 @@ class PluginManager:
         handler = worker.plugin_handler
         if handler is not None:
             handler.cancel_inflight_messages()
+            self._mark_connection_expecting_eof(handler.conn)
             with contextlib.suppress(Exception):
                 await handler.shutdown_plugin()
             with contextlib.suppress(Exception):
@@ -2332,6 +2337,7 @@ class PluginManager:
         handler = runtime.plugin_handler
         if handler is not None:
             handler.cancel_inflight_messages()
+            self._mark_connection_expecting_eof(handler.conn)
             try:
                 await handler.shutdown_plugin()
             except Exception as exc:
@@ -3247,6 +3253,7 @@ class PluginManager:
         if handler is None:
             await self.remove_plugin_container(plugin_container)
             return
+        self._mark_connection_expecting_eof(handler.conn)
         try:
             await handler.shutdown_plugin()
         except Exception as e:

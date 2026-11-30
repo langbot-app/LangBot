@@ -183,7 +183,7 @@ jobs:
             uv run --no-sync python -m tools.entrypoints.log_scan \
               --input "${present[@]}" \
               --allowlist tools/log_scan_allowlist.yaml \
-              --output "$run_dir"
+              --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" --output "$run_dir"
             scan_status=$?
             set -e
             if [[ -f "$run_dir/log-anomalies.md" ]]; then
@@ -213,6 +213,7 @@ jobs:
             .qa/long-soak/run/gate/resources.jsonl
             .qa/long-soak/run/gate/suite.log
             .qa/long-soak/run/gate/suite/summary.json
+            .qa/long-soak/run/gate/suite/expected-log-anomalies.json
             .qa/long-soak/run/gate/suite/*.log
             .qa/long-soak/run/gate/suite/*/summary.json
             .qa/long-soak/run/gate/suite/*/requests.jsonl
