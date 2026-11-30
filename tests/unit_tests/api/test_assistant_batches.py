@@ -23,6 +23,10 @@ def calls(*items, content=''):
     )
 
 
+def create(name):
+    return 'workspace_call', {'operation_id': 'pipeline.create', 'arguments': {'pipeline_data': {'name': name}}}
+
+
 def results(conversation):
     return {m['tool_call_id']: json.loads(m['content']) for m in conversation['messages'] if m['role'] == 'tool'}
 
@@ -41,8 +45,8 @@ def assert_every_call_is_answered(messages):
 async def test_a_batch_with_a_broken_call_is_not_half_confirmed(assistant):  # noqa: F811
     service, ap, provider = assistant
     provider.invoke_llm.side_effect = [
-        calls(('create_pipeline', {'name': 'Good'}), ('create_pipeline', {'nope': 1})),
-        calls(('create_pipeline', {'name': 'Good'})),
+        calls(create('Good'), ('workspace_call', {'operation_id': 'pipeline.create', 'arguments': {'nope': 1}})),
+        calls(create('Good')),
         Message(role='assistant', content='Done'),
     ]
     c = context()
@@ -61,7 +65,7 @@ async def test_continuing_after_a_failed_write_keeps_the_history_valid(assistant
     service, ap, provider = assistant
     ap.pipeline_service.create_pipeline = AsyncMock(side_effect=RuntimeError('boom'))
     provider.invoke_llm.side_effect = [
-        calls(('create_pipeline', {'name': 'A'}), ('create_pipeline', {'name': 'B'})),
+        calls(create('A'), create('B')),
         Message(role='assistant', content='It failed'),
     ]
     c = context()
@@ -96,13 +100,13 @@ async def test_a_run_stops_after_its_rounds_and_can_go_on(assistant, monkeypatch
     monkeypatch.setattr(module, 'MAX_ROUNDS', 3)
     ap.pipeline_service.get_pipelines = AsyncMock(return_value=[])
     ap.knowledge_service = SimpleNamespace(
-        get_knowledge_base_summaries=AsyncMock(return_value=[]), list_knowledge_engines=AsyncMock(return_value=[])
+        get_knowledge_bases=AsyncMock(return_value=[]), list_knowledge_engines=AsyncMock(return_value=[])
     )
     ap.llm_model_service = SimpleNamespace(get_llm_models=AsyncMock(return_value=[]))
     ap.embedding_models_service = SimpleNamespace(get_embedding_models=AsyncMock(return_value=[]))
-    kinds = ['pipelines', 'knowledge_bases', 'knowledge_engines']
+    operations = ['pipeline.list', 'knowledge.base.list', 'knowledge.engine.list']
     provider.invoke_llm.side_effect = [
-        *(calls(('list_resources', {'kind': kind})) for kind in kinds),
+        *(calls(('workspace_call', {'operation_id': operation, 'arguments': {}})) for operation in operations),
         Message(role='assistant', content='Done'),
     ]
     c = context()

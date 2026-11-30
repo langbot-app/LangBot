@@ -264,3 +264,19 @@ def test_referenced_operation_ids_exist(
         assert op_ref in catalog_op_ids, (
             f'Operation {source_op_id} description references non-existent operation {op_ref}'
         )
+
+
+@pytest.mark.parametrize(
+    ('op_id', 'permission', 'risk'),
+    [
+        ('monitoring.operation_logs', 'audit.view', 'read'),
+        ('pipeline.configure_local_agent', 'resource.manage', 'write'),
+    ],
+)
+def test_assistant_management_contract(catalog_by_id, op_id, permission, risk):
+    spec = catalog_by_id[op_id]
+    assert spec['permission'] == permission
+    assert spec['risk'] == risk
+    assert spec['side_effect'] == (risk == 'write')
+    assert spec['exposure'] == 'assistant'
+    assert spec['principals'] == [PrincipalType.ACCOUNT]

@@ -9,6 +9,7 @@ import time
 from tools.regression.regression_api_checks import check, request, user_headers
 from tools.regression.evidence import checked
 from tools.regression.run_ledger import after_id, completed
+from tools.regression.regression_storage_cases import runner_state
 from tools.regression.regression_local_cases import require
 from tools.regression.run_ledger import reconcile_scenario_runs
 from tools.entrypoints.regression_suite import Suite, contains_fields, resolve, validate
@@ -297,6 +298,7 @@ def run_state_checks(profile, profile_path, output, env, restart_owned, budget=3
             },
         )['results']
         check(row, 'deleted_retrieval_empty', found == [], 'Deleted knowledge content remains retrievable')
+        runner_state(suite, row)
         reconcile_scenario_runs(suite, result, key='ledger_closeout')
         require(not result['errors'], 'Lifecycle run ledger did not reconcile')
         row['status'] = 'passed'

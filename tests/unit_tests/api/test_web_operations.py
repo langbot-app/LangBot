@@ -318,7 +318,7 @@ def test_what_others_say_names_no_repository():
 )
 async def test_the_assistant_cannot_make_addresses_up(assistant, name, arguments):
     service, ap, provider = assistant
-    ap.application_api = SimpleNamespace(execute=AsyncMock())
+    ap.application_api.execute = AsyncMock()
     script(provider, call(name, json.dumps(arguments)), Message(role='assistant', content='Sorry'))
     ctx = context()
     cid = await begin(service, ctx)

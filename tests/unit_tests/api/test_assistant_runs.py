@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.api.application.api import ApplicationAPI
 from langbot.pkg.api.http.controller.groups.assistant import TurnInput, ViewInput
 from langbot.pkg.api.http.service import assistant as assistant_module
 from langbot.pkg.api.http.service import assistant_pages
@@ -61,6 +62,7 @@ async def assistant(tmp_path):
         pipeline_service=SimpleNamespace(create_pipeline=AsyncMock(return_value='created-pipeline')),
         bot_service=SimpleNamespace(get_bot=AsyncMock(return_value={'uuid': 'bot-1', 'name': 'QQ bot'})),
     )
+    ap.application_api = ApplicationAPI(ap)
     yield AssistantService(ap), ap, provider
     await engine.dispose()
 

@@ -288,6 +288,15 @@ def _is_operation_granted(
     return True
 
 
+def granted_operation(ap, context, operation_id, *, consumer, granted=None) -> Operation | None:
+    """Resolve one operation with the same access rules used for execution."""
+    api = getattr(ap, 'application_api', None)
+    spec = getattr(api, '_operations', {}).get(operation_id)
+    if spec and _is_operation_granted(spec, context, consumer=consumer, granted=granted):
+        return spec
+    return None
+
+
 async def call(
     ap: Any,
     context: RequestContext,
@@ -298,11 +307,8 @@ async def call(
     granted: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Directly execute an authorized operation without raising exceptions."""
-    app_api = getattr(ap, 'application_api', None)
-    operations_map: dict[str, Operation] = getattr(app_api, '_operations', {}) if app_api is not None else {}
-    spec = operations_map.get(operation_id)
-
-    if spec is None or not _is_operation_granted(spec, context, consumer=consumer, granted=granted):
+    spec = granted_operation(ap, context, operation_id, consumer=consumer, granted=granted)
+    if spec is None:
         return {
             'ok': False,
             'error': {
@@ -315,7 +321,7 @@ async def call(
     doc = get_operation_doc(spec.operation_id, side_effect=spec.side_effect)
 
     try:
-        raw_result = await app_api.execute(operation_id, context, clean_arguments)
+        raw_result = await ap.application_api.execute(operation_id, context, clean_arguments)
         result = TypeAdapter(spec.output_type).dump_python(raw_result, mode='json')
         return {
             'ok': True,
@@ -342,6 +348,7 @@ __all__ = [
     'GrantedOperation',
     'call',
     'domains',
+    'granted_operation',
     'list_granted',
     'requires_confirmation',
 ]
