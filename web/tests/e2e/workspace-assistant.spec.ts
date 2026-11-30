@@ -1454,11 +1454,11 @@ test('the open page goes along with a message, and a draft grows on the canvas',
     const banner = page.getByTestId('workflow-draft');
     await expect(banner).toContainText('Building');
     // Nobody can interfere while it is written.
-    const glow = page.getByTestId('assistant-glow');
-    await expect(glow).toHaveAttribute('data-active', 'true');
+    const overlay = page.getByTestId('assistant-overlay');
+    await expect(overlay).toHaveAttribute('data-active', 'true');
     await expect(page.getByTestId('start-bar')).toBeHidden();
     const canvas = (await page.getByTestId('workflow-canvas').boundingBox())!;
-    const veil = (await glow.boundingBox())!;
+    const veil = (await overlay.boundingBox())!;
     expect(veil.width).toBeGreaterThanOrEqual(canvas.width);
     expect(veil.height).toBeGreaterThanOrEqual(canvas.height);
     const still = await page.locator('.react-flow__viewport').boundingBox();
@@ -1485,7 +1485,7 @@ test('the open page goes along with a message, and a draft grows on the canvas',
     await next();
     // Nothing came of it: the workflow is as it was.
     await expect(banner).toHaveCount(0);
-    await expect(glow).toHaveCount(0);
+    await expect(overlay).toHaveCount(0);
     await expect(page.getByTestId('start-bar')).toBeVisible();
     await expect(page.getByTestId('step-ask')).toHaveCount(0);
     await expect(page.getByTestId('step-start')).toBeVisible();
@@ -1571,8 +1571,8 @@ test('what the assistant built is shown whole, and stopping always frees the can
     },
   );
   await page.goto('/home/workflows?id=wf-1');
-  const glow = page.getByTestId('assistant-glow');
-  await expect(glow).toHaveAttribute('data-active', 'true', {
+  const overlay = page.getByTestId('assistant-overlay');
+  await expect(overlay).toHaveAttribute('data-active', 'true', {
     timeout: 20_000,
   });
   await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
@@ -1590,7 +1590,7 @@ test('what the assistant built is shown whole, and stopping always frees the can
       },
     ],
   };
-  await expect(glow).toHaveCount(0);
+  await expect(overlay).toHaveCount(0);
   await expect(page.getByTestId('workflow-draft')).toContainText('Draft');
   const inView = async () => {
     const canvas = (await page.getByTestId('workflow-canvas').boundingBox())!;
@@ -1689,10 +1689,10 @@ test('the canvas is free again even when stopping fails', async ({ page }) => {
     },
   );
   await page.goto('/home/workflows?id=wf-1');
-  const glow = page.getByTestId('assistant-glow');
-  await expect(glow).toBeVisible({ timeout: 20_000 });
-  await glow.getByRole('button', { name: 'Stop' }).click();
-  await expect(glow).toHaveCount(0);
+  const overlay = page.getByTestId('assistant-overlay');
+  await expect(overlay).toBeVisible({ timeout: 20_000 });
+  await overlay.getByRole('button', { name: 'Stop' }).click();
+  await expect(overlay).toHaveCount(0);
   await expect.poll(() => stops).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Start blank' }).click();
   await page.getByTestId('step-start').click({ position: { x: 60, y: 12 } });

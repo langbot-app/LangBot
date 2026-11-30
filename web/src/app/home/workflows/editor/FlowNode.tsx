@@ -135,9 +135,9 @@ function FlowNodeView({ id }: NodeProps) {
           highlighted && 'ring-1 ring-violet-400/50',
           preview &&
             'animate-in fade-in zoom-in-95 duration-300 motion-reduce:animate-none',
-          preview?.changed.has(id) && 'border-primary/60',
+          preview?.changed.has(id) && 'border-[#2288ee]/60',
           preview?.writing === id &&
-            'border-primary ring-2 ring-primary/30 dark:ring-primary/50',
+            'border-dashed border-[#2288ee] ring-2 ring-[#2288ee]/20',
           errors.length > 0 && 'border-destructive/60',
           run?.status === 'completed' && 'border-emerald-400',
           run?.status === 'failed' && 'border-destructive',
@@ -174,7 +174,7 @@ function FlowNodeView({ id }: NodeProps) {
             </span>
           </span>
           {preview?.writing === id && (
-            <LoaderCircle className="size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
+            <LoaderCircle className="size-4 shrink-0 animate-spin text-[#2288ee] motion-reduce:animate-none" />
           )}
           {run?.status === 'completed' && (
             <CircleCheck className="size-4 shrink-0 text-emerald-500" />

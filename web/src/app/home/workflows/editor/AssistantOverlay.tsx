@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react';
-import { LoaderCircle, Square } from 'lucide-react';
+import { RiMagicLine } from '@remixicon/react';
+import { Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
-import styles from './assistant-glow.module.css';
+import styles from './assistant-overlay.module.css';
 
 const LEAVE_MS = 450;
 
 /**
- * The assistant is working here: light along the edges and a veil that takes
- * every click. What it builds stays visible below; only stopping is possible.
+ * The assistant is drafting here: a dashed frame, and every click ends on it.
+ * What it builds stays visible below; only stopping is possible.
  */
-export default function AssistantGlow({
+export default function AssistantOverlay({
   active,
   steps,
   checking,
@@ -39,7 +40,7 @@ export default function AssistantGlow({
   if (!active && !shown) return null;
   return (
     <div
-      data-testid="assistant-glow"
+      data-testid="assistant-overlay"
       data-active={active}
       className={cn(
         'absolute inset-0 z-30 overflow-hidden',
@@ -49,12 +50,9 @@ export default function AssistantGlow({
       )}
       onContextMenu={(event) => event.preventDefault()}
     >
-      <div aria-hidden="true" className={styles.halo}>
-        <i />
-      </div>
-      <div aria-hidden="true" className={styles.rim}>
-        <i />
-      </div>
+      <svg aria-hidden="true" className={styles.frame}>
+        <rect width="100%" height="100%" rx="12" />
+      </svg>
       {active && (
         <Card
           role="status"
@@ -64,7 +62,10 @@ export default function AssistantGlow({
             styles.pill,
           )}
         >
-          <LoaderCircle className="size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
+          <RiMagicLine
+            aria-hidden="true"
+            className={cn('size-4 shrink-0 text-[#2288ee]', styles.mark)}
+          />
           <span className="min-w-0 truncate">
             <span className="font-medium">
               {t(

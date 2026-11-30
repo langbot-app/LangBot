@@ -71,6 +71,7 @@ import { DataEdge, SequenceEdge } from './FlowEdges';
 import FlowNode from './FlowNode';
 import { useRoutes } from './routes';
 import { useDefaultAgent } from './useDefaultAgent';
+import overlay from './assistant-overlay.module.css';
 import StartBar from './StartBar';
 import StepPicker from './StepPicker';
 
@@ -738,6 +739,11 @@ function Canvas() {
               event.preventDefault();
             }}
           >
+            {locked && (
+              <div aria-hidden="true" className={overlay.band}>
+                <i />
+              </div>
+            )}
             <ReactFlow
               nodes={nodes}
               edges={edges}
