@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import yaml
 
+from tools.entrypoints import regression_ci
 from tools.entrypoints.e2e_coverage_report import (
     analyze_storage_boundaries,
     build_report,
@@ -72,6 +73,8 @@ class E2ECoverageReportTests(unittest.TestCase):
                         {
                             'files': {
                                 'src/langbot/pkg/sample.py': {
+                                    'executed_lines': [1],
+                                    'missing_lines': [],
                                     'executed_branches': executed,
                                     'missing_branches': missing,
                                     'summary': {'num_branches': 2, 'covered_branches': 1},
@@ -85,6 +88,23 @@ class E2ECoverageReportTests(unittest.TestCase):
             self.assertEqual(merged['executed_branches'], [[1, 2], [1, 3]])
             self.assertEqual(merged['missing_branches'], [])
             self.assertEqual(merged['covered_branches'], 2)
+
+    def test_valid_input_cannot_mask_a_broken_second_lane(self):
+        with tempfile.TemporaryDirectory() as directory:
+            valid = Path(directory) / 'valid.json'
+            valid.write_text(json.dumps({'files': {'src/langbot/a.py': {'executed_lines': [1], 'missing_lines': []}}}))
+            broken = Path(directory) / 'broken.json'
+            for content in (
+                '{',
+                '{}',
+                '{"files":{"other.py":{}}}',
+                '{"files":{"src/langbot/a.py":{}}}',
+                '{"files":{"src/langbot/a.py":{"executed_lines":["invalid"],"missing_lines":[]}}}',
+            ):
+                with self.subTest(content=content):
+                    broken.write_text(content)
+                    with self.assertRaisesRegex(ValueError, 'broken.json'):
+                        merge_coverage_json([valid, broken])
 
     def test_storage_boundary_uses_exact_line_and_ast_function_range(self):
         source = 'src/langbot/pkg/core/app.py'
@@ -161,7 +181,9 @@ class E2ECoverageReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             coverage = root / 'coverage.json'
-            coverage.write_text(json.dumps({'files': {}}))
+            coverage.write_text(
+                json.dumps({'files': {'src/langbot/example.py': {'executed_lines': [], 'missing_lines': []}}})
+            )
             graph = root / 'graph.json'
             graph.write_text(
                 json.dumps(
@@ -183,6 +205,7 @@ class E2ECoverageReportTests(unittest.TestCase):
 
     def test_markdown_escapes_table_delimiters_and_uses_report_heading(self):
         report = {
+            'coverage_json': ['coverage.json'],
             'core': {
                 'covered_statements': 1,
                 'statements': 1,
@@ -317,6 +340,78 @@ class E2ECoverageProcessTests(unittest.TestCase):
             self.assertTrue(stopped.exists())
             self.assertTrue(list(root.glob('.coverage-e2e.*')))
 
+    @unittest.skipUnless(importlib.util.find_spec('coverage'), 'coverage.py is installed with the dev environment')
+    def test_state_restart_combines_core_lines_from_both_processes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'run'
+            (root / 'tools').symlink_to(ROOT / 'tools')
+            package = root / 'src/langbot'
+            package.mkdir(parents=True)
+            (package / '__init__.py').touch()
+            (root / 'main.py').write_text('import langbot.probe\n')
+            (package / 'probe.py').write_text(
+                'from pathlib import Path\n'
+                'import time\n'
+                'if Path("first").exists():\n'
+                '    Path("second").touch()\n'
+                'else:\n'
+                '    Path("first").touch()\n'
+                'time.sleep(60)\n'
+            )
+
+            def launch(command, **options):
+                if str(root / 'main.py') not in command:
+                    command = [sys.executable, '-c', 'pass']
+                return subprocess.Popen(command, **options)
+
+            def wait_for(marker):
+                deadline = time.monotonic() + 10
+                while not (output / '.private' / marker).exists():
+                    self.assertLess(time.monotonic(), deadline, f'Core did not write {marker}')
+                    time.sleep(0.02)
+
+            def state_checks(profile, profile_path, suite_dir, env, restart_owned):
+                wait_for('first')
+                restart = restart_owned('core')
+                self.assertNotEqual(restart['old_pid'], restart['new_pid'])
+                wait_for('second')
+                suite_dir.mkdir(parents=True)
+                return {'passed': True}
+
+            argv = [
+                'regression_ci',
+                '--suite',
+                'state',
+                '--collect-coverage',
+                '--output',
+                str(output),
+                '--lbctl',
+                'unused',
+            ]
+            with (
+                patch.object(regression_ci, 'ROOT', root),
+                patch.object(regression_ci, 'subprocess', wraps=subprocess) as commands,
+                patch.object(regression_ci, 'owned_box_containers', return_value=[]),
+                patch.object(regression_ci, 'prepare_published_plugins', return_value={'plugins': []}),
+                patch.object(regression_ci, 'ready'),
+                patch.object(regression_ci, 'Suite') as suite,
+                patch.object(regression_ci, 'api', return_value=(200, {'code': 0, 'data': {'token': 'test'}})),
+                patch.object(regression_ci, 'write_report', return_value={'evidence_errors': []}),
+                patch('tools.regression.regression_state.run_state_checks', side_effect=state_checks),
+                patch.object(sys, 'argv', argv),
+                self.assertRaises(SystemExit) as exit_status,
+            ):
+                commands.STDOUT = subprocess.STDOUT
+                commands.check_output.return_value = ''
+                commands.Popen.side_effect = launch
+                suite.return_value.call.return_value = {'workspace_uuid': 'test', 'plugins': []}
+                regression_main()
+            self.assertEqual(exit_status.exception.code, 0)
+            files = json.loads((output / 'gate/e2e-coverage.json').read_text())['files']
+            probe = next(record for name, record in files.items() if name.endswith('langbot/probe.py'))
+            self.assertTrue({4, 6}.issubset(probe['executed_lines']))
+
     def test_finish_e2e_coverage_records_no_data_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -333,7 +428,7 @@ class E2ECoverageProcessTests(unittest.TestCase):
 
 
 class E2EWorkflowTests(unittest.TestCase):
-    def test_only_contracts_lane_enables_collection(self):
+    def test_endurance_job_only_collects_core_coverage_for_contracts(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/daily-endurance.yml').read_text())
         run = next(
             step['run']

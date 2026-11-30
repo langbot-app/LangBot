@@ -968,6 +968,7 @@ class MixedScheduleTest(unittest.TestCase):
             self.assertEqual(len(set(outputs)), 4)
             self.assertEqual(outputs, [f'.qa/daily-state-isolation/{name}/run' for name in expected_suites])
             for args in calls:
+                self.assertIn('--collect-coverage', args)
                 self.assertNotIn('--scenario-groups', args)
                 self.assertNotIn('--restart-services', args)
             for name in expected_suites:
@@ -1170,7 +1171,7 @@ class MixedScheduleTest(unittest.TestCase):
                 (root / '.qa/artifacts/api', 'api', (), 'sqlite'),
                 (root / '.qa/artifacts/state-isolation/state/run', 'state', (), 'sqlite'),
                 (root / '.qa/artifacts/state-isolation/isolation/run', 'isolation', (), 'sqlite'),
-                (root / '.qa/artifacts/state-isolation/cli/run', 'cli', (), 'sqlite'),
+                (root / '.qa/artifacts/state-isolation/.qa/daily-state-isolation/cli/run', 'cli', (), 'sqlite'),
                 (root / '.qa/artifacts/state-isolation/plugin-lifecycle/run', 'plugin-lifecycle', (), 'sqlite'),
                 (root / '.qa/artifacts/pg/mixed/run', 'endurance', (), 'postgresql'),
                 (root / '.qa/artifacts/pg/state/run', 'state', (), 'postgresql'),
@@ -1183,6 +1184,10 @@ class MixedScheduleTest(unittest.TestCase):
                 suite_dir = run_root / 'gate/suite'
                 suite_dir.mkdir(parents=True)
                 (suite_dir / 'profile.json').write_text(json.dumps(prof))
+                if sname != 'endurance' and 'faults' not in groups:
+                    (run_root / 'gate/e2e-coverage.json').write_text(
+                        json.dumps({'files': {'src/langbot/a.py': {'executed_lines': [1], 'missing_lines': []}}})
+                    )
                 rows = make_rows(prof['coverage_suite'], [case['name'] for case in prof['cases']])
                 if 'smoke' in prof:
                     (suite_dir / 'cases.json').write_text(json.dumps(rows))
@@ -1247,6 +1252,43 @@ class MixedScheduleTest(unittest.TestCase):
             summary_text = summary.read_text()
             self.assertIn('| P0 | 48/48 | 100.0% | 0 | 0 | 0 | 0 | 0 |', summary_text)
             self.assertIn('Required blackbox priorities: P0 — PASS (48/48).', summary_text)
+
+            def core_inputs():
+                report = json.loads((root / '.qa/daily-coverage/e2e-coverage-report.json').read_text())
+                return report['coverage_json']
+
+            self.assertEqual(len(core_inputs()), 7)
+            self.assertIn('Coverage inputs: 7', summary_text)
+            for workload in ('mixed', 'faults'):
+                partial = subprocess.run(
+                    ['bash', '-e', '-c', aggregate_cmd],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    env={**env, 'WORKLOAD': workload},
+                )
+                self.assertEqual(partial.returncode, 0, partial.stderr)
+                self.assertEqual(len(core_inputs()), 6)
+                self.assertFalse(any('/contracts/' in path for path in core_inputs()))
+
+            gate = root / '.qa/artifacts/api/gate'
+
+            def assert_collection_failure(reason):
+                failed = subprocess.run(
+                    ['bash', '-e', '-c', aggregate_cmd], cwd=root, capture_output=True, text=True, env=env
+                )
+                self.assertEqual(failed.returncode, 1)
+                self.assertIn(f'api: {reason}', failed.stderr)
+
+            errors = gate / 'e2e-coverage-errors.json'
+            errors.write_text('["collection failed"]')
+            assert_collection_failure(str(errors.relative_to(root)))
+            errors.unlink()
+            api_coverage = gate / 'e2e-coverage.json'
+            saved_coverage = api_coverage.read_text()
+            api_coverage.unlink()
+            assert_collection_failure('missing')
+            api_coverage.write_text(saved_coverage)
 
             api_profile = root / '.qa/artifacts/api/gate/suite/profile.json'
             saved_api_profile = api_profile.read_text()
@@ -1340,6 +1382,8 @@ class MixedScheduleTest(unittest.TestCase):
             calls = [line.split() for line in (root / 'calls.txt').read_text().splitlines()]
             self.assertEqual(len(calls), 2)
             self.assertEqual([args[args.index('--suite') + 1] for args in calls], ['endurance', 'state'])
+            self.assertNotIn('--collect-coverage', calls[0])
+            self.assertIn('--collect-coverage', calls[1])
             db_urls = [args[args.index('--database-url') + 1] for args in calls]
             self.assertEqual(len(set(db_urls)), 2)
             self.assertTrue(db_urls[0].endswith('/' + job['env']['PG_MIXED_DB']))
