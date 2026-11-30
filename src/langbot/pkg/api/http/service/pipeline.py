@@ -258,6 +258,58 @@ class PipelineService:
 
         return pipeline_data['uuid']
 
+    async def configure_local_agent(
+        self,
+        context: TenantContext,
+        pipeline_uuid: str,
+        model_uuid: str,
+        system_prompt: str,
+        knowledge_base_uuids: list[str],
+    ) -> str:
+        pipeline = await self.get_pipeline(context, pipeline_uuid, include_secret=True)
+        if pipeline is None:
+            raise WorkspaceNotFoundError('Pipeline not found')
+        await self.ap.model_mgr.get_model_by_uuid(context, model_uuid)
+        for kb_uuid in knowledge_base_uuids:
+            if await self.ap.knowledge_service.get_knowledge_base(context, kb_uuid) is None:
+                raise WorkspaceNotFoundError('Knowledge base not found')
+
+        runner_id = 'plugin:langbot-team/LocalAgent/default'
+
+        def section(parent, key):
+            value = parent.get(key)
+            return value if isinstance(value, dict) else {}
+
+        ai = copy.deepcopy(section(pipeline['config'], 'ai'))
+        runner = section(ai, 'runner')
+        configs = section(ai, 'runner_config')
+        local = section(configs, runner_id)
+        model = section(local, 'model')
+        local['model'] = {
+            'primary': model_uuid,
+            'fallbacks': model.get('fallbacks') if isinstance(model.get('fallbacks'), list) else [],
+            'reasoning': section(model, 'reasoning'),
+        }
+        local['prompt'] = [{'role': 'system', 'content': system_prompt}]
+        local['knowledge-bases'] = knowledge_base_uuids
+        ai['runner'] = {'id': runner_id, 'expire-time': runner.get('expire-time', 0)}
+        ai['runner_config'] = {**configs, runner_id: local}
+        ai.pop('local-agent', None)
+        update = {'config': {'ai': ai}}
+        prefs = pipeline.get('extensions_preferences')
+        if isinstance(prefs, dict) and prefs.get('enable_all_plugins') is False:
+            plugins = prefs.get('plugins') if isinstance(prefs.get('plugins'), list) else []
+            if not any(
+                isinstance(p, dict) and p.get('author') == 'langbot-team' and p.get('name') == 'LocalAgent'
+                for p in plugins
+            ):
+                update['extensions_preferences'] = {
+                    **prefs,
+                    'plugins': [*plugins, {'author': 'langbot-team', 'name': 'LocalAgent'}],
+                }
+        await self.update_pipeline(context, pipeline_uuid, update)
+        return pipeline_uuid
+
     async def update_pipeline(self, context: TenantContext, pipeline_uuid: str, pipeline_data: dict) -> None:
         workspace_uuid = require_workspace_uuid(context)
         pipeline_data = pipeline_data.copy()

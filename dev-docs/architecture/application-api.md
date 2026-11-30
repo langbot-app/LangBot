@@ -5,6 +5,19 @@ consumer supplies a trusted identity and operation arguments, then receives a
 validated result or a stable application error. HTTP, MCP, the management
 assistant and `lbctl` share this boundary through protocol adapters.
 
+## Workspace assistant
+
+The assistant offers four tools. `workspace_search` and `workspace_describe`
+discover the caller's granted operations. `workspace_call` invokes them through
+ApplicationAPI after the user approves any write. `present_setup_plan` collects
+choices. The assistant validates the saved batch again at approval time.
+
+Two account-only operations support this flow. `monitoring.operation_logs`
+requires `audit.view` and returns filtered audit summaries with bounded changes
+and integrity verdicts. `pipeline.configure_local_agent` requires
+`resource.manage` and sets the pipeline's LocalAgent model, prompt, knowledge
+bases and plugin binding. Both use assistant exposure.
+
 ## HTTP operation transport
 
 `OperationsRouterGroup` exposes `/api/v1/operations` with `USER_TOKEN_OR_API_KEY`
