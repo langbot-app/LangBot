@@ -2,6 +2,7 @@ import asyncio
 import gc
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -50,6 +51,114 @@ async def test_stdio_eof_during_shutdown(caplog, stopping, level):
     with caplog.at_level("INFO"), pytest.raises(ConnectionClosedError):
         await conn.receive()
     assert caplog.records[-1].levelname == level
+
+
+@pytest.mark.parametrize(("stopping", "level"), [(True, "INFO"), (False, "ERROR")])
+async def test_stdio_reader_failure_during_shutdown_preserves_log_contract(
+    caplog,
+    stopping,
+    level,
+):
+    class FailingReader:
+        async def readline(self) -> bytes:
+            raise ConnectionError("pipe closed")
+
+    conn = StdioConnection(FailingReader(), None)
+    conn.expecting_eof = stopping
+    with caplog.at_level("INFO"), pytest.raises(ConnectionClosedError):
+        await conn.receive()
+
+    assert caplog.records[-1].levelname == level
+
+
+@pytest.mark.skipif(os.name == "nt", reason="asyncio stdio pipes are unsupported")
+async def test_real_stdio_shutdown_marks_plugin_reader_before_host_close():
+    source_root = Path(__file__).parents[3] / "src"
+    plugin_code = """
+import asyncio
+import logging
+
+from langbot_plugin.cli.run.handler import PluginRuntimeHandler
+from langbot_plugin.runtime.io.controllers.stdio.server import StdioServerController
+
+
+async def main():
+    logging.basicConfig(level=logging.INFO)
+
+    async def initialize(_settings):
+        return None
+
+    async def serve(connection):
+        await PluginRuntimeHandler(connection, initialize).run()
+
+    await StdioServerController().run(serve)
+
+
+asyncio.run(main())
+"""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(source_root)
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        plugin_code,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    assert process.stdin is not None
+    assert process.stdout is not None
+    assert process.stderr is not None
+    connection = StdioConnection(
+        process.stdout,
+        process.stdin,
+        process=process,
+        reserve_first_message_decode=True,
+        reserve_first_message_send=True,
+    )
+
+    await connection.send(
+        json.dumps(
+            {
+                "seq_id": 1,
+                "action": "shutdown",
+                "data": {},
+            }
+        )
+    )
+    response = json.loads(await connection.receive())
+    assert response["code"] == 0
+
+    await connection.close()
+    stderr = await asyncio.wait_for(process.stderr.read(), timeout=5)
+    await asyncio.wait_for(process.wait(), timeout=5)
+
+    assert b"Stdio peer closed during shutdown" in stderr
+    assert b"ERROR" not in stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="asyncio stdio pipes are unsupported")
+async def test_real_stdio_unexpected_process_exit_remains_error(caplog):
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "raise SystemExit(7)",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    assert process.stdin is not None
+    assert process.stdout is not None
+    connection = StdioConnection(process.stdout, process.stdin, process=process)
+
+    with caplog.at_level("INFO"):
+        with pytest.raises(ConnectionClosedError):
+            await connection.receive()
+
+    await asyncio.wait_for(process.wait(), timeout=5)
+    assert process.returncode == 7
+    assert any(record.levelname == "ERROR" for record in caplog.records)
 
 
 def test_windows_worker_environment_prints_unicode(monkeypatch):

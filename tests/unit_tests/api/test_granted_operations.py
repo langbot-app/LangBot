@@ -22,6 +22,7 @@ from langbot.pkg.api.application.granted_operations import (
 )
 from langbot.pkg.api.authz import Permission
 from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from langbot.pkg.api.application.operation_docs import DOMAINS
 
 
 class DummyPayload(Input):
@@ -493,6 +494,19 @@ def test_domains_aggregation(mock_host):
 
     # Empty list
     assert domains([]) == []
+
+
+def test_granted_operation_includes_authoritative_domain_metadata(mock_host):
+    api = ApplicationAPI(mock_host)
+    mock_host.application_api = api
+
+    context = make_account_context(frozenset({Permission.RESOURCE_VIEW.value}))
+    operation = next(op for op in list_granted(mock_host, context, consumer='assistant') if op.id == 'bot.list')
+
+    assert operation.domain_label == DOMAINS['bot']['label']
+    assert operation.domain_summary == DOMAINS['bot']['summary']
+    assert operation.as_dict()['domain_label'] == DOMAINS['bot']['label']
+    assert operation.as_dict()['domain_summary'] == DOMAINS['bot']['summary']
 
 
 def test_requires_confirmation():

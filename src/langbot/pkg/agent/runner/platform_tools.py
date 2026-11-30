@@ -615,17 +615,6 @@ def freeze_platform_context(event: AgentEventEnvelope) -> dict[str, typing.Any]:
     }
 
 
-def get_platform_tool_detail(session: typing.Mapping[str, typing.Any], tool_name: str) -> dict[str, typing.Any] | None:
-    for tool in session.get('authorization', {}).get('resources', {}).get('tools', []):
-        if tool.get('tool_name') == tool_name and tool.get('source') == 'platform':
-            return {
-                'name': tool_name,
-                'description': tool.get('description'),
-                'parameters': copy.deepcopy(tool.get('parameters') or _object_schema({})),
-            }
-    return None
-
-
 def _require_string(parameters: dict[str, typing.Any], name: str) -> str:
     value = parameters.get(name)
     if not isinstance(value, str) or not value.strip():
@@ -1089,7 +1078,6 @@ __all__ = [
     'build_platform_tool_resources',
     'execute_platform_tool',
     'freeze_platform_context',
-    'get_platform_tool_detail',
     'platform_tool_catalog',
     'resolve_agent_platform_tool_names',
 ]

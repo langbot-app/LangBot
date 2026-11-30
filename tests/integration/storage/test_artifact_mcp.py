@@ -34,6 +34,8 @@ async def _call(server, context, tool, **arguments):
         content = result.content if hasattr(result, 'content') else result[0]
     finally:
         reset_request_context(token)
+    if not isinstance(content, list):
+        content = [content]
     assert len(content) == 1 and content[0].type == 'text'
     return json.loads(content[0].text)
 

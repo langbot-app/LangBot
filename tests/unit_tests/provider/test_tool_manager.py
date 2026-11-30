@@ -244,6 +244,62 @@ class TestToolManagerExecuteFuncCall:
         mock_mcp_loader.invoke_tool.assert_called_once_with('test_tool', {'param': 'value'}, sample_query)
 
     @pytest.mark.asyncio
+    async def test_execute_calls_platform_loader_for_frozen_run_tool(self, mock_app_with_loaders, sample_query):
+        toolmgr = get_toolmgr_module()
+        mock_app, mock_plugin_loader, mock_mcp_loader = mock_app_with_loaders
+        manager = toolmgr.ToolManager(mock_app)
+        self._wire_loaders(manager, mock_app, mock_plugin_loader, mock_mcp_loader)
+
+        platform_loader = Mock()
+        platform_loader.has_tool = AsyncMock(return_value=True)
+        platform_loader.invoke_tool = AsyncMock(return_value={'ok': True})
+        manager.platform_tool_loader = platform_loader
+
+        result = await manager.execute_func_call(
+            'event_reply',
+            {'text': 'hello'},
+            sample_query,
+            source_ref={'source': 'platform', 'source_id': 'event_reply'},
+        )
+
+        assert result == {'ok': True}
+        platform_loader.has_tool.assert_awaited_once()
+        platform_loader.invoke_tool.assert_awaited_once_with('event_reply', {'text': 'hello'}, sample_query)
+
+    @pytest.mark.asyncio
+    async def test_get_tool_detail_uses_platform_loader_for_frozen_source(self, mock_app_with_loaders):
+        toolmgr = get_toolmgr_module()
+        mock_app, mock_plugin_loader, mock_mcp_loader = mock_app_with_loaders
+        manager = toolmgr.ToolManager(mock_app)
+        self._wire_loaders(manager, mock_app, mock_plugin_loader, mock_mcp_loader)
+
+        platform_loader = Mock()
+        platform_loader.get_tool = AsyncMock(
+            return_value=resource_tool.LLMTool(
+                name='event_reply',
+                human_desc='Reply',
+                description='Reply to the event',
+                parameters={'type': 'object'},
+                func=lambda parameters: {},
+            )
+        )
+        manager.platform_tool_loader = platform_loader
+
+        detail = await manager.get_tool_detail(
+            _CONTEXT,
+            'event_reply',
+            source_ref={'source': 'platform', 'source_id': 'event_reply'},
+        )
+
+        assert detail == {
+            'name': 'event_reply',
+            'description': 'Reply to the event',
+            'human_desc': 'Reply',
+            'parameters': {'type': 'object'},
+        }
+        platform_loader.get_tool.assert_awaited_once()
+
+    @pytest.mark.asyncio
     async def test_execute_raises_when_tool_not_found(self, mock_app_with_loaders, sample_query):
         """Test that execute_func_call raises ToolNotFoundError when tool not found."""
         toolmgr = get_toolmgr_module()

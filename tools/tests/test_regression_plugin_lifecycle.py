@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from tools.entrypoints.regression_ci import suite_profile
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
+from tools.regression.evidence import declare_expected_log_anomaly
 from tools.regression.regression_plugin_lifecycle import (
     CASE_NAMES,
     PLUGIN_READY_TIMEOUT_SECONDS,
@@ -21,7 +22,14 @@ from tools.entrypoints.regression_suite import validate
 
 
 class PluginLifecycleTests(unittest.TestCase):
-    def run_recovery_case(self, *, upgrade_version='0.0.1', state_config_marker=None, upload_error=None):
+    def run_recovery_case(
+        self,
+        *,
+        scenario='plugin_upgrade_recovery',
+        upgrade_version='0.0.1',
+        state_config_marker=None,
+        upload_error=None,
+    ):
         state = {'version': '0.0.1', 'pid': 101, 'deleted': False}
         suite = SimpleNamespace(
             variables={'workspace_uuid': 'workspace'},
@@ -91,10 +99,10 @@ class PluginLifecycleTests(unittest.TestCase):
             row['assertions'][label + '_task'] = 'passed'
             if expected == 'failed':
                 row['assertions'][label + '_error'] = 'passed'
-            if label == 'broken_upgrade':
+            if label in {'broken_upgrade', 'upgrade_v2'}:
                 if upload_error:
                     raise upload_error
-                state['version'] = upgrade_version
+                state['version'] = upgrade_version if label == 'broken_upgrade' else '0.0.2'
                 state['pid'] = 202
             else:
                 state['version'] = '0.0.1'
@@ -127,7 +135,7 @@ class PluginLifecycleTests(unittest.TestCase):
             try:
                 outcome = run_case(
                     suite,
-                    {'scenario': 'plugin_upgrade_recovery', 'expect': 'PLUGIN_LIFECYCLE_OK'},
+                    {'scenario': scenario, 'expect': 'PLUGIN_LIFECYCLE_OK'},
                     row,
                 )
             except Exception as exc:
@@ -214,6 +222,19 @@ class PluginLifecycleTests(unittest.TestCase):
         outcome, row, stopped, error = self.run_recovery_case()
         self.assertIsNone(error)
         self.assertEqual(outcome['result'], 'PLUGIN_LIFECYCLE_OK')
+        self.assertEqual(len(row['expected_log_anomalies']), 2)
+        plugin_declaration, runtime_declaration = row['expected_log_anomalies']
+        self.assertIn('regression-qa/lifecycle-', plugin_declaration['pattern'])
+        self.assertLess(plugin_declaration['not_before'], plugin_declaration['not_after'])
+        self.assertEqual(plugin_declaration['max_count'], 8)
+        self.assertEqual(
+            runtime_declaration['pattern'],
+            'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed',
+        )
+        self.assertEqual(runtime_declaration['case'], 'plugin_upgrade_recovery')
+        self.assertEqual(runtime_declaration['max_count'], 8)
+        self.assertEqual(runtime_declaration['not_before'], plugin_declaration['not_before'])
+        self.assertEqual(runtime_declaration['not_after'], plugin_declaration['not_after'])
         for check_name in (
             'broken_upgrade_task',
             'broken_upgrade_error',
@@ -225,6 +246,36 @@ class PluginLifecycleTests(unittest.TestCase):
         ):
             self.assertEqual(row['assertions'][check_name], 'passed')
         self.assertEqual(stopped.call_args_list[1].args[1], {'101': 'start-101'})
+
+    def test_normal_upgrade_does_not_declare_expected_anomaly(self):
+        outcome, row, _stopped, error = self.run_recovery_case(scenario='plugin_upgrade')
+        self.assertIsNone(error)
+        self.assertEqual(outcome['result'], 'PLUGIN_LIFECYCLE_OK')
+        self.assertNotIn('expected_log_anomalies', row)
+
+    def test_expected_anomaly_declaration_rejects_unbounded_or_wildcard_rules(self):
+        suite = SimpleNamespace(write=Mock())
+        row = {'case': 'plugin-failure'}
+        valid = {
+            'pattern': 'plugin:regression-qa/one|PLUGIN.regression-qa/one|add_line|RuntimeError|RuntimeError: deliberate',
+            'max_count': 8,
+            'case': 'plugin-failure',
+            'reason': 'The lifecycle fixture deliberately fails.',
+            'not_before': '2026-11-28T14:15:00+00:00',
+            'not_after': '2026-11-28T14:16:00+00:00',
+        }
+        invalid = [
+            {'pattern': '**'},
+            {'pattern': 'plugin:*|PLUGIN.foo|add_line|RuntimeError|message'},
+            {'pattern': 'plugin:regression-qa/one|PLUGIN.regression-qa/one|add_line|RuntimeError|*'},
+            {'not_before': None},
+            {'not_after': None},
+            {'case': None},
+        ]
+        for changes in invalid:
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    declare_expected_log_anomaly(suite, row, **(valid | changes))
 
     def test_upgrade_recovery_rejects_successful_or_corrupt_rollback_and_still_cleans(self):
         for options, message in (
