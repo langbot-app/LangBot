@@ -173,6 +173,52 @@ async def test_repeated_read_pauses_and_can_resume(assistant):
 
 
 @pytest.mark.asyncio
+async def test_assistant_todo_result_survives_serialization_and_is_shown(assistant):
+    service, _, provider = assistant
+    provider.invoke_llm.side_effect = [
+        Message.model_validate(
+            {
+                'role': 'assistant',
+                'tool_calls': [
+                    {
+                        'id': 'todo-1',
+                        'type': 'function',
+                        'function': {
+                            'name': 'assistant_todo',
+                            'arguments': json.dumps(
+                                {
+                                    'items': [
+                                        {'title': 'Inspect issue', 'status': 'completed'},
+                                        {'title': 'Fix the checklist tool', 'status': 'in_progress'},
+                                    ]
+                                }
+                            ),
+                        },
+                    }
+                ],
+            }
+        ),
+        Message(role='assistant', content='Checklist updated.'),
+    ]
+    ctx = context()
+    conversation = await service.create(ctx)
+
+    result = await service.turn(ctx, conversation['uuid'], 0, text='Track the work')
+
+    assert result['status'] == 'ready'
+    assert result['error'] is None
+    todo_result = next(message for message in result['messages'] if message.get('role') == 'tool')
+    assert json.loads(todo_result['content']) == {
+        'items': [
+            {'title': 'Inspect issue', 'status': 'completed'},
+            {'title': 'Fix the checklist tool', 'status': 'in_progress'},
+        ]
+    }
+    view = service.public_view(result)
+    assert any(message.get('tool', {}).get('name') == 'assistant_todo' for message in view['messages'])
+
+
+@pytest.mark.asyncio
 async def test_skill_catalog_is_compact_and_workspace_scoped(assistant):
     _, ap, _ = assistant
     ap.skill_service = SimpleNamespace(
