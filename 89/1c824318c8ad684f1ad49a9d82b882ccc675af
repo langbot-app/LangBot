@@ -1,0 +1,234 @@
+ARCHITECTURE.md
+  h_646b9ba2de3fc4 213,217-218,225-228,230,232-235,238-242,247,259,263,267,278-292
+dev-docs/BOX_FILE_TRANSFER.md
+  h_646b9ba2de3fc4 66-68,93,95-99,114
+dev-docs/SKILL_PERSISTENCE.md
+  h_646b9ba2de3fc4 3-6,58-60,75-76
+docker/docker-compose.yaml
+  h_646b9ba2de3fc4 66-67,120-121
+docker/kubernetes.yaml
+  h_646b9ba2de3fc4 251,254-258,296-297,474
+docs/en/deploy/langbot/kubernetes.mdx
+  h_646b9ba2de3fc4 75,89
+docs/en/deploy/settings.mdx
+  h_646b9ba2de3fc4 475
+docs/en/develop/plugin-runtime.mdx
+  h_646b9ba2de3fc4 137,141
+docs/en/insight/troubleshooting.mdx
+  h_646b9ba2de3fc4 118,124,128,146
+docs/en/usage/mcp/readme.mdx
+  h_646b9ba2de3fc4 65-66,68,74-75,90-91,96,114-115
+docs/en/usage/sandbox/config.mdx
+  h_646b9ba2de3fc4 31,72,80,152,154,156-158,162,173-174,182,187,214
+docs/en/usage/sandbox/readme.mdx
+  h_646b9ba2de3fc4 21,51
+docs/en/usage/sandbox/runtime-relationships.mdx
+  h_646b9ba2de3fc4 44-47
+docs/en/usage/skills/readme.mdx
+  h_646b9ba2de3fc4 44,56,73
+docs/ja/deploy/langbot/kubernetes.mdx
+  h_646b9ba2de3fc4 84
+docs/ja/deploy/settings.mdx
+  h_646b9ba2de3fc4 314,383
+docs/ja/develop/plugin-runtime.mdx
+  h_646b9ba2de3fc4 137,141
+docs/ja/insight/troubleshooting.mdx
+  h_646b9ba2de3fc4 118,124,128,146
+docs/ja/usage/mcp/readme.mdx
+  h_646b9ba2de3fc4 65-66,68,74-75,90-91,93,96,114-115
+docs/ja/usage/sandbox/config.mdx
+  h_646b9ba2de3fc4 31,72,80,132,134,136-138,142,153-154,162,167,193
+docs/ja/usage/sandbox/readme.mdx
+  h_646b9ba2de3fc4 21,51
+docs/ja/usage/sandbox/runtime-relationships.mdx
+  h_646b9ba2de3fc4 44-47
+docs/ja/usage/skills/readme.mdx
+  h_646b9ba2de3fc4 56,68,85
+docs/zh/deploy/langbot/kubernetes.mdx
+  h_646b9ba2de3fc4 84
+docs/zh/deploy/settings.mdx
+  h_646b9ba2de3fc4 314,414
+docs/zh/develop/plugin-runtime.mdx
+  h_646b9ba2de3fc4 137,141
+docs/zh/insight/troubleshooting.mdx
+  h_646b9ba2de3fc4 118,124,128,146
+docs/zh/usage/mcp/readme.mdx
+  h_646b9ba2de3fc4 65-66,68,74-75,90-91,96,114-115
+docs/zh/usage/sandbox/config.mdx
+  h_646b9ba2de3fc4 31,72,80,152,154,156-158,162,173-174,182,187,214
+docs/zh/usage/sandbox/readme.mdx
+  h_646b9ba2de3fc4 21,51
+docs/zh/usage/sandbox/runtime-relationships.mdx
+  h_646b9ba2de3fc4 44-47
+docs/zh/usage/skills/readme.mdx
+  h_646b9ba2de3fc4 56,68,85
+plugins/Runner/LocalAgent/pkg/box.py
+  h_646b9ba2de3fc4 178-183
+plugins/Runner/LocalAgent/tests/test_box.py
+  h_646b9ba2de3fc4 105-119
+sdk/src/langbot_plugin/box/backend.py
+  h_646b9ba2de3fc4 331-333,344-349
+sdk/src/langbot_plugin/box/client.py
+  h_646b9ba2de3fc4 13-17,239,642-652,654,657-677,680-682,685,688-708
+sdk/src/langbot_plugin/box/models.py
+  h_646b9ba2de3fc4 367
+sdk/src/langbot_plugin/box/runtime.py
+  h_646b9ba2de3fc4 94-104,224-227,231-235,241,359-360,385-386,435,437-442,526,536,540-623,630,635,656,741-744,746-748,750,752,773-775,956-959,965,985,988,1284,1330-1331,1450,1474,1610,2000,2424,2756-2765,2883-2893,2895-2897,2899-2901,2903-2906,2947-2953,3547
+sdk/src/langbot_plugin/box/server.py
+  h_646b9ba2de3fc4 43-46,343-351,365-376,380-381,942-961,963-967,975-980,1146
+sdk/src/langbot_plugin/runtime/io/connection.py
+  h_646b9ba2de3fc4 55-60,65-67,69
+sdk/src/langbot_plugin/runtime/io/connections/ws.py
+  h_646b9ba2de3fc4 21-34,38,87-103,105,107,109-115,122-124,136-144
+sdk/src/langbot_plugin/runtime/io/controllers/ws/client.py
+  h_646b9ba2de3fc4 46
+sdk/src/langbot_plugin/runtime/io/controllers/ws/server.py
+  h_646b9ba2de3fc4 105
+sdk/src/langbot_plugin/runtime/io/handler.py
+  h_646b9ba2de3fc4 26,65-71,879-881,889-902,916-920,1059-1101,1118-1125,1207-1241,1243-1246,1248-1252,2625-2648,2650-2661,2663-2687,2689-2730,2764,2768-2769,2794-2797,2801-2802,2807-2820,2822,2826-2847
+sdk/tests/box/test_admission.py
+  h_646b9ba2de3fc4 29-30,146,159-177,179,273-276,279,321,331-350
+sdk/tests/box/test_artifact_cache_root.py
+  h_646b9ba2de3fc4 19-20,25,27,34-35,45-47
+sdk/tests/box/test_backend_selection.py
+  h_646b9ba2de3fc4 14-20,294,297,303,306,312,344,366-368,373-375,378-381,385-388,392-395,407,412-414,435-438
+sdk/tests/box/test_client.py
+  h_646b9ba2de3fc4 622-629,633-638
+sdk/tests/box/test_durable_workspace.py
+  h_646b9ba2de3fc4 41,60,213-214,216-217
+sdk/tests/box/test_e2b_backend.py
+  h_646b9ba2de3fc4 1325,1330,1332-1336,1362-1364,1367-1368,1371-1372,1388-1389,1397-1398
+sdk/tests/box/test_file_chunk_negotiation.py
+  h_646b9ba2de3fc4 25,27-28,53-60,67,119,126-130,135-136,144,154,188,230,568-570,574,577,580,582-592,594,596,609,622,645-653,656-657,659-758
+sdk/tests/box/test_file_transfer.py
+  h_646b9ba2de3fc4 12,28,50,114,117-118,305,313-318
+sdk/tests/box/test_network_workspace.py
+  h_646b9ba2de3fc4 73,75-79,106,110,113,120,130-131
+sdk/tests/box/test_runtime.py
+  h_646b9ba2de3fc4 31,45-54,76-117,119,145-146,148-153,157,160-162,164-166,168-170,191-192,358,475-477,479-507,510-516,518-519,521-527,529-531,545-547,550,559,568,571,597-598,609,613,642,656-657,671,673,684,687,714,716-718,731-733,735-736,751,759-761,777,779,792-794,807,811,825,831,845-847,881-883,886-888,906,926,963,973-975,980-982,1031-1033,1087-1089,1117-1119,1122-1124,1161-1164,1167-1169,1197-1199,1214,1223,1225-1227,1234,1252-1254,1269,1296,1350,1362-1365,1384,1390,1414-1415,1451,1589,1637,1662,1680,1700,1720,1741,1762-1764,1766-1768,1772,1781-1783,1785-1788,1796,1798,1815,1820,1824,1848-1853,1875,1909,1932-1933,1960,2016,2018-2021,2023,2026-2027,2032-2033,2036,2108-2116,2119-2121,2198,2240-2241,2245-2246,2259-2262,2272-2274,2276-2278,2288-2289,2295-2296
+sdk/tests/box/test_server.py
+  h_646b9ba2de3fc4 278-289,291,591-592,594-595,597,599-606
+sdk/tests/box/test_storage_analysis.py
+  h_646b9ba2de3fc4 4,7,10,13-18,24-58
+sdk/tests/e2e/test_box_socket_mounts.py
+  h_646b9ba2de3fc4 17-18,24,29-34,36,44-80,91-95,97,104,115,120-122,130-131,137,140,143-161
+sdk/tests/e2e/test_run_mount_isolation.py
+  h_646b9ba2de3fc4 4-5,8,13,15-16,23,31-68,73-77,83-84,87-89,100,108-109,117,129-130,133,135-137,144,148-149
+sdk/tests/runtime/io/test_connections.py
+  h_646b9ba2de3fc4 371-409
+sdk/tests/runtime/io/test_controllers.py
+  h_646b9ba2de3fc4 264,271,289-290,292,307,336,340,360,415
+src/langbot/pkg/box/connector.py
+  h_646b9ba2de3fc4 45-48,56,71-72,152-153,247
+src/langbot/pkg/box/runner.py
+  h_646b9ba2de3fc4 36,251,253,255-257,318-322,366
+src/langbot/pkg/box/service.py
+  h_646b9ba2de3fc4 6,34,46-59,87-88,90-99,172,494,555-556,559-560,606,608,624-626,628-653,660-665,697,718,775-776,807,830,837-840,897,900,911,1011,1015,1094,1194,1313,1315-1316,1344-1348,1357,1465-1466,1670,1858-1859,2114
+src/langbot/pkg/box/workspace.py
+  h_646b9ba2de3fc4 4-5,14,16-18,162-163,165
+src/langbot/pkg/cloud/bootstrap.py
+  h_646b9ba2de3fc4 7,177-193
+src/langbot/pkg/core/stages/load_config.py
+  h_646b9ba2de3fc4 6,130-165,338
+src/langbot/pkg/persistence/legacy_migration.py
+  h_646b9ba2de3fc4 27
+src/langbot/pkg/provider/tools/loaders/mcp.py
+  h_646b9ba2de3fc4 793-798,1618-1619,1621-1622
+src/langbot/pkg/provider/tools/loaders/mcp_stdio.py
+  h_646b9ba2de3fc4 5,11,20,58,219-225,239,251,254,434,436-437,464,469
+src/langbot/pkg/provider/tools/loaders/native.py
+  h_646b9ba2de3fc4 189,201,205,212-213,220,280,298,304-305,350,358,361-362,365,367-368,370,377,686,692,718,724,750,756,1028,1034,1045,1051
+src/langbot/pkg/provider/tools/loaders/skill.py
+  h_646b9ba2de3fc4 9
+src/langbot/pkg/provider/tools/loaders/skill_authoring.py
+  h_646b9ba2de3fc4 6,85,87,215-219,238,255,455-461,469-479
+src/langbot/pkg/skill/database_repository.py
+  h_646b9ba2de3fc4 4,8,256-297,299,544,556,585,589-597
+src/langbot/pkg/skill/repository.py
+  h_646b9ba2de3fc4 85,89,139-142,169,397-407
+src/langbot/pkg/telemetry/heartbeat.py
+  h_646b9ba2de3fc4 263
+src/langbot/templates/config.yaml
+  h_646b9ba2de3fc4 454,482-483
+tests/e2e/test_image_upgrade.py
+  h_646b9ba2de3fc4 319-320
+tests/e2e/test_local_runner_fake_provider.py
+  h_646b9ba2de3fc4 1550-1552,1615-1617,1622,1673-1689,1693-1696,1699,1703,1822-1829,1832,1836,1875
+tests/e2e/test_network_file_plugin_runtime.py
+  h_646b9ba2de3fc4 138-139,225-226
+tests/e2e/test_skill_legacy_upgrade.py
+  h_646b9ba2de3fc4 132,222-223
+tests/e2e/test_skill_network_runtime.py
+  h_646b9ba2de3fc4 172
+tests/e2e/test_skill_persistence_replicas.py
+  h_646b9ba2de3fc4 205,221,306,308
+tests/integration/api/test_platform_tools_boundary_equivalence.py
+  h_646b9ba2de3fc4 1-498
+tests/integration/api/test_workspace_sandbox_live.py
+  h_646b9ba2de3fc4 90,125-131,139,171,173-180,182-186,505-506,510,516,518-524,526-530,571-576,594-602
+tests/integration/api/test_workspaces.py
+  h_646b9ba2de3fc4 44-54,300,348,1344,1381,1443,1540,1612
+tests/integration/skill/test_legacy_skill_migration.py
+  h_646b9ba2de3fc4 220
+tests/integration/skill/test_persistent_skill_replicas.py
+  h_646b9ba2de3fc4 360-370,376-378
+tests/integration/skill/test_runtime_artifact_cache.py
+  h_646b9ba2de3fc4 199,202,206
+tests/integration_tests/box/test_box_integration.py
+  h_646b9ba2de3fc4 369
+tests/integration_tests/box/test_cloud_box_admission_integration.py
+  h_646b9ba2de3fc4 201-203,229-233,256,403-404
+tests/integration_tests/box/test_live_explicit_export.py
+  h_646b9ba2de3fc4 30,34
+tests/integration_tests/box/test_outbox_export.py
+  h_646b9ba2de3fc4 29-30,41,45,49-50,107,110
+tests/integration_tests/box/test_upgrade_network_only.py
+  h_646b9ba2de3fc4 1-17,21,23-28,32-40,42-45,47-69,71-72,74-76,78-84,86-88,90-111,113-117,119-142,144-145
+tests/unit_tests/box/test_box_admission.py
+  h_646b9ba2de3fc4 184,202-205
+tests/unit_tests/box/test_box_connector.py
+  h_646b9ba2de3fc4 224-229,275-280
+tests/unit_tests/box/test_box_deployment_config.py
+  h_646b9ba2de3fc4 52-65
+tests/unit_tests/box/test_box_service.py
+  h_646b9ba2de3fc4 17,62,64-79,85-93,102-104,111,114-173,182,191,200,203-207,415,418,420-424,429,431-434,442,444,446-447,667,702,705,711-712,716,791,794,797,799-810,812-819,823,826,832,835-836,1132-1133,1137-1142,1149-1150,1154-1156,1158-1162,1220,1223,1231-1233,1236,1240,1243,1246-1248,1255,1822,1888,1895,1901-1907,1926-1928,1937,1939,1977,1990,1992-2052
+tests/unit_tests/box/test_box_status_backend_probe.py
+  h_646b9ba2de3fc4 18-20,53,55,70-71,91-92,103,110,119-121,145
+tests/unit_tests/box/test_network_e2b_policy.py
+  h_646b9ba2de3fc4 20-21,30,72-74,76-77,81,89,91,94-95,98,100,108
+tests/unit_tests/box/test_network_file_transfer.py
+  h_646b9ba2de3fc4 96,197-198,230,233,286-287
+tests/unit_tests/box/test_outbox_export.py
+  h_646b9ba2de3fc4 1,4,6,11-12,17-18,23,27,33-67,81-92,98,110,117,125,129,143,147,161-162,165-181,184,186,192,194-207,210-227
+tests/unit_tests/box/test_runner_box.py
+  h_646b9ba2de3fc4 18,72,325,553,573-575
+tests/unit_tests/box/test_skill_cache_preparation.py
+  h_646b9ba2de3fc4 16-17,38,46,197,255,305,389,405
+tests/unit_tests/box/test_workspace.py
+  h_646b9ba2de3fc4 9,59,68-69,80-81
+tests/unit_tests/cloud/test_bootstrap.py
+  h_646b9ba2de3fc4 284-306
+tests/unit_tests/core/test_load_config.py
+  h_646b9ba2de3fc4 24-25,29-30,35-46,51-64
+tests/unit_tests/persistence/test_legacy_migration_unit.py
+  h_646b9ba2de3fc4 92-93,95
+tests/unit_tests/provider/test_mcp_box_integration.py
+  h_646b9ba2de3fc4 1,220,228,233,314,320-322,327-329,491,494-495,499,503,691,720-748,794,797-798,815-817,970-971
+tests/unit_tests/provider/test_skill_tools.py
+  h_646b9ba2de3fc4 229-232,273-276,322-325,390,396-404,406-412,414-415,417-419,421-422,437-446,448-455,458,467-475,477,479-485,494-499,501,503-508,537,561,625-629,631-644,646-649,652,654,665,695,699-718,720-727,729-732,779,828-831,833,835-840,848-863,865,867-869,881-887,889-898,900-903
+tests/unit_tests/provider/test_tool_manager_native.py
+  h_646b9ba2de3fc4 4,262-280,283,523-534,536-540,542-545,549-560,562-570,572-575,620,692,757
+tests/unit_tests/test_skill_repository.py
+  h_646b9ba2de3fc4 3-4,100-101,118,242-243,246,320-321,325-327,349-356,360-367,369,414-420,422,512-518,581-588
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "891c824318c8ad684f1ad49a9d82b882ccc675af",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
