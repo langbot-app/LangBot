@@ -30,6 +30,7 @@ class ApplicationAPI:
             from .connection_operations import operations as connection_operations
             from .workspace_streams import operations as workspace_streams
             from .artifact_operations import operations as artifact_operations
+            from .web_operations import operations as web_operations
 
             operations = [
                 *service_operations(),
@@ -39,6 +40,7 @@ class ApplicationAPI:
                 *connection_operations(),
                 *workspace_streams(),
                 *artifact_operations(),
+                *web_operations(),
             ]
         self._operations: dict[str, Operation] = {}
         for spec in operations:

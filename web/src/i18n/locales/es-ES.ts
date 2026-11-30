@@ -337,6 +337,9 @@ const esES = {
       'Entrega sin confirmar. Comprueba tu conexión y vuelve a abrir la conversación.',
     draftPlaceholder: 'Añade o cambia algo; se leerá antes del siguiente paso…',
     operations: {
+      web_search: 'Buscar en la web',
+      web_fetch: 'Leer página web',
+      repository_files: 'Ver repositorio',
       start_workflow: 'Crear flujo',
       open_page: 'Abrir página',
       save_workflow: 'Guardar el flujo',

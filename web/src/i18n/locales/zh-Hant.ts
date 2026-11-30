@@ -316,6 +316,9 @@ const zhHant = {
     sendUnconfirmed: '傳送狀態未確認，請檢查連線後重新開啟對話。',
     draftPlaceholder: '補充或修改要求，助手會在下一步前處理…',
     operations: {
+      web_search: '聯網搜尋',
+      web_fetch: '讀取網頁',
+      repository_files: '查看程式碼儲存庫',
       start_workflow: '新建工作流',
       open_page: '開啟頁面',
       save_workflow: '儲存工作流',

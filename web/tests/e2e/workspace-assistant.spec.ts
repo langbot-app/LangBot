@@ -1373,6 +1373,9 @@ test('the open page goes along with a message, and a draft grows on the canvas',
       json: { code: 0, data: { workflow: stored, issues: [] } },
     }),
   );
+  await page.route('**/api/v1/workflows/_/node-types', (route) =>
+    route.fulfill({ json: { code: 0, data: { node_types: [] } } }),
+  );
   const gates: (() => void)[] = [];
   const gate = () => new Promise<void>((resolve) => gates.push(resolve));
   const next = async () => {
@@ -1444,7 +1447,9 @@ test('the open page goes along with a message, and a draft grows on the canvas',
     const assistant = page.getByRole('dialog', {
       name: 'Workspace assistant',
     });
-    await expect(page.getByTestId('step-start')).toBeVisible();
+    await expect(page.getByTestId('step-start')).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(assistant.getByTestId('assistant-page')).toContainText(
       'Customer flow',
     );

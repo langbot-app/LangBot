@@ -337,6 +337,9 @@ const ruRU = {
     draftPlaceholder:
       'Дополните или измените задачу — учтём перед следующим шагом…',
     operations: {
+      web_search: 'Поиск в интернете',
+      web_fetch: 'Чтение страницы',
+      repository_files: 'Просмотр репозитория',
       start_workflow: 'Создать сценарий',
       open_page: 'Открыть страницу',
       save_workflow: 'Сохранить процесс',

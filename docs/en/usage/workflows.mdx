@@ -27,6 +27,9 @@ The assistant checks the steps and simulates a run, then lists every step for yo
 - Send messages while it works to add or change something; it reads them before its next step. Stop it at any time and go on in the same conversation.
 - The assistant knows which page was open and which step was selected when you sent a message, so you can say "add a check after this step". Above the input it says "Viewing: …"; the cross leaves the page out.
 - In the editor of that workflow, the canvas shows the draft step by step while it is written. Until you confirm it is only a preview and your own edits stay; **Back to mine** shows your version.
+- Give the assistant the address of a web page or a public GitHub repository, such as "Turn this repository into a workflow: https://github.com/…"; it reads the code before building. It opens only addresses you wrote, search results and links on pages it has read; internal addresses, private repositories and pages behind a login cannot be read.
+- It can also search the web when the Workspace is connected to a LangBot account. Each search uses credits; reading pages and repositories is free.
+- Before suggesting a marketplace plugin it reads the README. Installing asks for your confirmation, and the plugin stays disabled until you confirm its permissions.
 - When done it opens the page it worked on. Only the tab showing this conversation changes page; if that page has unsaved changes, it stays and you get a button instead.
 
 ## Build on the canvas

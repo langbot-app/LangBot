@@ -317,6 +317,9 @@ const zhHans = {
     sendUnconfirmed: '发送状态未确认，请检查连接后重新打开会话。',
     draftPlaceholder: '补充或修改要求，助手会在下一步前处理…',
     operations: {
+      web_search: '联网搜索',
+      web_fetch: '读取网页',
+      repository_files: '查看代码仓库',
       start_workflow: '新建工作流',
       open_page: '打开页面',
       save_workflow: '保存工作流',

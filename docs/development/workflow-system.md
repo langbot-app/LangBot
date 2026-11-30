@@ -97,6 +97,16 @@ A message and a steer may carry `page`: a page name, an id, the selected step an
 
 In the browser `workflow-draft.ts` holds the draft outside React state, so only an editor of that workflow renders. `lib/draft.ts` lays it over the saved graph; the editor swaps its context for a read-only one around the canvas, and edits, undo and saving continue underneath. After saving the draft stays until the saved graph has been rendered.
 
+### Web, repositories and plugin packages
+
+`web.search`, `web.fetch` and `web.repository.files` (`application/web_operations.py`) are Workspace operations with exposure `all`; there is no HTTP route and no MCP tool, because an MCP client brings its own web access. `utils/web_page.py` is the only reader: it checks the address a connection is made to, not only the name, follows at most five redirects by hand and reads at most 2 MB of text.
+
+`web.search` calls the model `langbot-web-search` of the LangBot Models provider of the Workspace, so accounts, credits, refunds and logs are those of model calls. Search is offered as a feature of the product; never add an endpoint that returns a vendor's results to callers outside of LangBot.
+
+A model that has read private data must not be able to send it out in an address. `assistant_web.py` therefore allows only addresses the user wrote, search results, links of pages read in this conversation and files of a GitHub repository the user named; `assistant.py` applies it to the tools and to `workspace_call` alike.
+
+`plugin.install.artifact` installs a package the caller owns as an Artifact (exposure `assistant`, always confirmed); `plugin.install.artifact.preview` reads it. Raw bytes never pass through a model.
+
 ## Editing and testing
 
 Create or update a graph through `/api/v1/workflows`. The detail and update responses include `workflow` and `issues`; invalid definitions may be edited but cannot execute. `POST /<uuid>/test` takes `text`, `session_type` and optionally an unsaved `graph` and `triggers`, an `event` (`{type, data}`) to simulate a platform event, a `start` id and, for a webhook start, a `payload`. Test runs use a WebUI debug session like Agent debugging, so every platform and event action is mocked and never reaches a bot. A text starting with `/` that names one of the workflow's commands is parsed into `start.args`. A saved test requires `runtime.operate`; a draft additionally requires `resource.manage`. Tests capture replies rather than replying to a platform user. The response includes the execution UUID, status, error, handoff, replies and ordered steps. Inspect recorded runs with `GET /<uuid>/executions` and `GET /<uuid>/executions/<execution_uuid>`.
