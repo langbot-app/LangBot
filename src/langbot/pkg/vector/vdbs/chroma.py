@@ -1,24 +1,29 @@
 from __future__ import annotations
+
 import asyncio
-import math
+import os
 import re
+import sqlite3
+import threading
 from typing import Any
+
+import chromadb
+import chromadb.errors
 from chromadb import PersistentClient
+
+from langbot.pkg.core import app
 from langbot.pkg.vector.vdb import (
-    VectorDatabase,
     SearchType,
+    VectorDatabase,
     remember_bounded_mapping,
     runtime_cache_limit,
 )
-from langbot.pkg.core import app
-import chromadb
-import chromadb.errors
 
 # RRF smoothing constant (standard value from the literature)
 _RRF_K = 60
-_BM25_K1 = 1.2
-_BM25_B = 0.75
-_EXACT_PHRASE_BONUS = 1.5
+_FTS_DB_FILENAME = 'fulltext_fts5.sqlite3'
+_FTS_BACKFILL_BATCH = 1000
+_FTS_SQL_IN_LIMIT = 500
 _LEXICAL_STOP_WORDS = frozenset(
     {
         'the',
@@ -100,22 +105,51 @@ def _normalize_ascii_token(raw: str) -> str:
     return token
 
 
-def _extract_lexical_terms(query_text: str, max_terms: int = 12) -> list[str]:
-    """Extract normalized ASCII and CJK lexical terms, capped for safe $regex prefiltering."""
+def _cjk_tokens(text: str, include_unigrams: bool = True) -> list[str]:
+    tokens: list[str] = []
+    for run in _CJK_RUN_RE.findall(text or ''):
+        if len(run) == 1:
+            tokens.append(run)
+            continue
+        if include_unigrams:
+            tokens.extend(run)
+        for pos in range(len(run) - 1):
+            tokens.append(run[pos : pos + 2])
+    return tokens
+
+
+def _prepare_fts_text(text: str | None) -> str:
+    """Prepare document text for SQLite FTS5 indexing (English Porter + CJK bigrams)."""
+    raw = text or ''
+    cjk = _cjk_tokens(raw, include_unigrams=True)
+    if not cjk:
+        return raw
+    return f'{raw}\n{" ".join(cjk)}'
+
+
+def _build_fts_query(query_text: str, max_terms: int = 32) -> str:
+    """Build a safe SQLite FTS5 OR-match expression from raw user query text."""
     seen: dict[str, tuple[int, int, int]] = {}
     order = 0
 
     def _record(term: str, priority: int) -> None:
         nonlocal order
-        if not term:
+        cleaned = term.replace('"', '').strip()
+        if not cleaned or not any(ch.isalnum() for ch in cleaned):
             return
-        if term not in seen:
-            seen[term] = (priority, len(term), -order)
+        if cleaned not in seen:
+            seen[cleaned] = (priority, len(cleaned), -order)
             order += 1
 
+    raw_ascii: list[str] = []
     for raw in _ASCII_TOKEN_RE.findall(query_text or ''):
         token = _normalize_ascii_token(raw)
-        if len(token) < 2 or token in _LEXICAL_STOP_WORDS:
+        if not token or not any(ch.isalnum() for ch in token):
+            continue
+        raw_ascii.append(token)
+        if token in _LEXICAL_STOP_WORDS:
+            continue
+        if len(token) < 2 and not token.isdigit():
             continue
         is_distinctive = int(any(ch.isdigit() or ch in '-_' for ch in token) or len(token) >= 6)
         _record(token, is_distinctive)
@@ -124,115 +158,275 @@ def _extract_lexical_terms(query_text: str, max_terms: int = 12) -> list[str]:
         if len(run) == 1:
             _record(run, 0)
             continue
-        if 2 < len(run) <= 6:
-            _record(run, 1)
         for pos in range(len(run) - 1):
-            _record(run[pos : pos + 2], 0)
+            _record(run[pos : pos + 2], 1)
 
     if not seen:
-        stripped = (query_text or '').strip()
-        return [stripped] if stripped else []
+        for token in raw_ascii:
+            _record(token, 0)
+
+    if not seen:
+        return ''
 
     ranked = sorted(seen.items(), key=lambda item: item[1], reverse=True)
-    return [term for term, _ in ranked[:max_terms]]
+    return ' OR '.join(f'"{term}"' for term, _ in ranked[:max_terms])
 
 
-def _bm25_rank_documents(
-    query_text: str,
-    terms: list[str],
-    ids: list[str],
-    documents: list[str | None],
-    metadatas: list[Any],
-    k: int,
-) -> tuple[list[str], list[Any], list[str | None], list[float]]:
-    """Score candidate documents with Okapi BM25 and return top-k sorted by 0..1 distances."""
-    n_docs = len(ids)
-    if n_docs == 0 or k <= 0 or not terms:
-        return [], [], [], []
+class _ChromaFTSIndex:
+    """Companion SQLite FTS5 + BM25 index for local Chroma PersistentClient.
 
-    normalized_query = ' '.join((query_text or '').casefold().split())
-    doc_lower_list: list[str] = []
-    doc_term_counts: list[dict[str, int]] = []
-    doc_lengths: list[int] = []
-    df_counts: dict[str, int] = {term: 0 for term in terms}
+    Local Chroma 1.5.x does not support native BM25/Search APIs (Cloud only),
+    and ``col.get(where_document={'$regex': ...}, limit=...)`` truncates in
+    SQLite insertion order on large corpora. Maintaining a companion FTS5 table
+    next to Chroma provides global BM25 ranking with millisecond latency and
+    zero external dependencies.
+    """
 
-    for doc in documents:
-        doc_lower = (doc or '').casefold()
-        doc_lower_list.append(doc_lower)
-        ascii_counts: dict[str, int] = {}
-        for raw in _ASCII_TOKEN_RE.findall(doc_lower):
-            token = _normalize_ascii_token(raw)
-            if token:
-                ascii_counts[token] = ascii_counts.get(token, 0) + 1
-        cjk_chars = sum(len(run) for run in _CJK_RUN_RE.findall(doc_lower))
-        doc_lengths.append(max(sum(ascii_counts.values()) + cjk_chars, 1))
+    def __init__(self, db_path: str) -> None:
+        self._db_path = db_path
+        self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+        self.available = False
+        self._open()
 
-        counts: dict[str, int] = {}
-        for term in terms:
-            if term.isascii():
-                tf = ascii_counts.get(term, 0)
-            else:
-                tf = doc_lower.count(term)
-            if tf > 0:
-                counts[term] = tf
-                df_counts[term] += 1
-        doc_term_counts.append(counts)
+    def _open(self) -> None:
+        os.makedirs(os.path.dirname(self._db_path) or '.', exist_ok=True)
+        conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        try:
+            conn.execute('PRAGMA journal_mode=WAL')
+            conn.execute('PRAGMA synchronous=NORMAL')
+            conn.execute('PRAGMA busy_timeout=5000')
+            conn.execute('PRAGMA temp_store=MEMORY')
+            with conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS fts_collections (
+                        collection TEXT PRIMARY KEY
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS fts_entries (
+                        rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+                        collection TEXT NOT NULL,
+                        doc_id TEXT NOT NULL,
+                        file_id TEXT NOT NULL DEFAULT '',
+                        UNIQUE (collection, doc_id)
+                    )
+                    """
+                )
+                conn.execute('CREATE INDEX IF NOT EXISTS idx_fts_entries_file ON fts_entries(collection, file_id)')
+                conn.execute(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS fts_docs USING fts5(
+                        content,
+                        tokenize = 'porter unicode61 remove_diacritics 2'
+                    )
+                    """
+                )
+        except sqlite3.Error:
+            conn.close()
+            self._conn = None
+            self.available = False
+            return
+        self._conn = conn
+        self.available = True
 
-    avgdl = sum(doc_lengths) / n_docs if n_docs else 1.0
-    scored: list[tuple[float, int]] = []
-    for idx in range(n_docs):
-        counts = doc_term_counts[idx]
-        dl = doc_lengths[idx]
-        score = 0.0
-        for term in terms:
-            tf = counts.get(term, 0)
-            if tf <= 0:
-                continue
-            df = df_counts[term]
-            idf = math.log((n_docs - df + 0.5) / (df + 0.5) + 1.0)
-            norm_tf = (tf * (_BM25_K1 + 1.0)) / (tf + _BM25_K1 * (1.0 - _BM25_B + _BM25_B * (dl / avgdl)))
-            score += idf * norm_tf
-        if len(normalized_query) >= 2 and normalized_query in ' '.join(doc_lower_list[idx].split()):
-            score += _EXACT_PHRASE_BONUS
-        if score > 0.0:
-            scored.append((score, idx))
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                finally:
+                    self._conn = None
+                    self.available = False
 
-    if not scored:
-        return [], [], [], []
+    def is_collection_synced(self, collection: str) -> bool:
+        with self._lock:
+            if not self.available or self._conn is None:
+                return False
+            row = self._conn.execute(
+                'SELECT 1 FROM fts_collections WHERE collection = ?',
+                (collection,),
+            ).fetchone()
+            return row is not None
 
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    top = scored[:k]
-    max_score = top[0][0]
-    min_score = top[-1][0]
-    score_range = max_score - min_score
+    def mark_collection_synced(self, collection: str) -> None:
+        with self._lock:
+            if not self.available or self._conn is None:
+                return
+            with self._conn:
+                self._conn.execute(
+                    'INSERT OR IGNORE INTO fts_collections(collection) VALUES (?)',
+                    (collection,),
+                )
 
-    out_ids: list[str] = []
-    out_metas: list[Any] = []
-    out_docs: list[str | None] = []
-    out_dists: list[float] = []
-    for score, idx in top:
-        out_ids.append(ids[idx])
-        out_metas.append(metadatas[idx] if idx < len(metadatas) else None)
-        out_docs.append(documents[idx] if idx < len(documents) else None)
-        if score_range > 0.0:
-            out_dists.append(1.0 - (score - min_score) / score_range)
-        else:
-            out_dists.append(0.0)
-    return out_ids, out_metas, out_docs, out_dists
+    def upsert_documents(
+        self,
+        collection: str,
+        ids: list[str],
+        documents: list[str | None],
+        metadatas: list[dict[str, Any] | None],
+    ) -> None:
+        if not ids:
+            return
+        with self._lock:
+            if not self.available or self._conn is None:
+                return
+            with self._conn:
+                for idx, doc_id in enumerate(ids):
+                    doc_text = documents[idx] if idx < len(documents) else None
+                    meta = metadatas[idx] if idx < len(metadatas) else None
+                    raw_file_id = meta.get('file_id') if isinstance(meta, dict) else None
+                    file_id = str(raw_file_id) if raw_file_id is not None else ''
+                    indexed_text = _prepare_fts_text(doc_text)
+
+                    existing = self._conn.execute(
+                        'SELECT rowid FROM fts_entries WHERE collection = ? AND doc_id = ?',
+                        (collection, doc_id),
+                    ).fetchone()
+                    if existing is not None:
+                        rid = existing[0]
+                        self._conn.execute('DELETE FROM fts_docs WHERE rowid = ?', (rid,))
+                        self._conn.execute(
+                            'UPDATE fts_entries SET file_id = ? WHERE rowid = ?',
+                            (file_id, rid),
+                        )
+                    else:
+                        cur = self._conn.execute(
+                            'INSERT INTO fts_entries(collection, doc_id, file_id) VALUES (?, ?, ?)',
+                            (collection, doc_id, file_id),
+                        )
+                        rid = cur.lastrowid
+                    self._conn.execute(
+                        'INSERT INTO fts_docs(rowid, content) VALUES (?, ?)',
+                        (rid, indexed_text),
+                    )
+
+    def delete_by_file_id(self, collection: str, file_id: str) -> None:
+        with self._lock:
+            if not self.available or self._conn is None:
+                return
+            with self._conn:
+                rows = self._conn.execute(
+                    'SELECT rowid FROM fts_entries WHERE collection = ? AND file_id = ?',
+                    (collection, file_id),
+                ).fetchall()
+                if not rows:
+                    return
+                rids = [(row[0],) for row in rows]
+                self._conn.executemany('DELETE FROM fts_docs WHERE rowid = ?', rids)
+                self._conn.executemany('DELETE FROM fts_entries WHERE rowid = ?', rids)
+
+    def delete_by_ids(self, collection: str, ids: list[str]) -> None:
+        if not ids:
+            return
+        with self._lock:
+            if not self.available or self._conn is None:
+                return
+            with self._conn:
+                for start in range(0, len(ids), _FTS_SQL_IN_LIMIT):
+                    batch = ids[start : start + _FTS_SQL_IN_LIMIT]
+                    placeholders = ','.join('?' for _ in batch)
+                    rows = self._conn.execute(
+                        f'SELECT rowid FROM fts_entries WHERE collection = ? AND doc_id IN ({placeholders})',
+                        [collection, *batch],
+                    ).fetchall()
+                    if not rows:
+                        continue
+                    rids = [(row[0],) for row in rows]
+                    self._conn.executemany('DELETE FROM fts_docs WHERE rowid = ?', rids)
+                    self._conn.executemany('DELETE FROM fts_entries WHERE rowid = ?', rids)
+
+    def delete_collection(self, collection: str) -> None:
+        with self._lock:
+            if not self.available or self._conn is None:
+                return
+            with self._conn:
+                self._conn.execute(
+                    'DELETE FROM fts_docs WHERE rowid IN (SELECT rowid FROM fts_entries WHERE collection = ?)',
+                    (collection,),
+                )
+                self._conn.execute('DELETE FROM fts_entries WHERE collection = ?', (collection,))
+                self._conn.execute('DELETE FROM fts_collections WHERE collection = ?', (collection,))
+
+    def search(
+        self,
+        collection: str,
+        fts_query: str,
+        limit: int,
+        allowed_ids: list[str] | None = None,
+    ) -> list[tuple[str, float]]:
+        if not fts_query or limit <= 0:
+            return []
+        with self._lock:
+            if not self.available or self._conn is None:
+                return []
+            if allowed_ids is not None:
+                if not allowed_ids:
+                    return []
+                if len(allowed_ids) <= _FTS_SQL_IN_LIMIT:
+                    placeholders = ','.join('?' for _ in allowed_ids)
+                    rows = self._conn.execute(
+                        f"""
+                        SELECT e.doc_id, bm25(fts_docs) AS score
+                        FROM fts_docs
+                        JOIN fts_entries e ON e.rowid = fts_docs.rowid
+                        WHERE fts_docs MATCH ? AND e.collection = ? AND e.doc_id IN ({placeholders})
+                        ORDER BY score ASC
+                        LIMIT ?
+                        """,
+                        [fts_query, collection, *allowed_ids, limit],
+                    ).fetchall()
+                    return [(doc_id, -float(score)) for doc_id, score in rows]
+                allowed_set = set(allowed_ids)
+                overfetch = max(limit * 20, 500)
+                rows = self._conn.execute(
+                    """
+                    SELECT e.doc_id, bm25(fts_docs) AS score
+                    FROM fts_docs
+                    JOIN fts_entries e ON e.rowid = fts_docs.rowid
+                    WHERE fts_docs MATCH ? AND e.collection = ?
+                    ORDER BY score ASC
+                    LIMIT ?
+                    """,
+                    (fts_query, collection, overfetch),
+                ).fetchall()
+                filtered = [(doc_id, -float(score)) for doc_id, score in rows if doc_id in allowed_set]
+                return filtered[:limit]
+
+            rows = self._conn.execute(
+                """
+                SELECT e.doc_id, bm25(fts_docs) AS score
+                FROM fts_docs
+                JOIN fts_entries e ON e.rowid = fts_docs.rowid
+                WHERE fts_docs MATCH ? AND e.collection = ?
+                ORDER BY score ASC
+                LIMIT ?
+                """,
+                (fts_query, collection, limit),
+            ).fetchall()
+            return [(doc_id, -float(score)) for doc_id, score in rows]
 
 
 class ChromaVectorDatabase(VectorDatabase):
     def __init__(self, ap: app.Application, base_path: str = './data/chroma'):
         self.ap = ap
-        self.client = PersistentClient(path=base_path)
+        self._base_path = os.fspath(base_path)
+        self.client = PersistentClient(path=self._base_path)
         self._collections = {}
         self._runtime_cache_limit = runtime_cache_limit(ap)
+        self._fts = _ChromaFTSIndex(os.path.join(self._base_path, _FTS_DB_FILENAME))
+        self._fts_synced_collections: set[str] = set()
 
     async def close(self) -> None:
         # Chroma's PersistentClient has no public close API. Collection
         # wrappers are safe to discard and otherwise retain every collection
         # touched during the lifetime of this application object.
         self._collections.clear()
+        self._fts_synced_collections.clear()
+        await asyncio.to_thread(self._fts.close)
 
     @classmethod
     def supported_search_types(cls) -> list[SearchType]:
@@ -250,6 +444,40 @@ class ChromaVectorDatabase(VectorDatabase):
             self.ap.logger.info(f"Chroma collection '{collection}' accessed/created.")
         return self._collections[collection]
 
+    async def _backfill_fts_collection(self, col: chromadb.Collection, collection: str) -> None:
+        offset = 0
+        while True:
+            batch = await asyncio.to_thread(
+                col.get,
+                include=['metadatas', 'documents'],
+                limit=_FTS_BACKFILL_BATCH,
+                offset=offset,
+            )
+            batch_ids = batch.get('ids', []) or []
+            if not batch_ids:
+                break
+            batch_docs = batch.get('documents', []) or [None] * len(batch_ids)
+            batch_metas = batch.get('metadatas', []) or [None] * len(batch_ids)
+            await asyncio.to_thread(self._fts.upsert_documents, collection, batch_ids, batch_docs, batch_metas)
+            if len(batch_ids) < _FTS_BACKFILL_BATCH:
+                break
+            offset += len(batch_ids)
+        await asyncio.to_thread(self._fts.mark_collection_synced, collection)
+        self._fts_synced_collections.add(collection)
+
+    async def _ensure_fts_collection(self, col: chromadb.Collection, collection: str) -> None:
+        if not self._fts.available or collection in self._fts_synced_collections:
+            return
+        if await asyncio.to_thread(self._fts.is_collection_synced, collection):
+            self._fts_synced_collections.add(collection)
+            return
+        col_count = await asyncio.to_thread(col.count)
+        if col_count == 0:
+            await asyncio.to_thread(self._fts.mark_collection_synced, collection)
+            self._fts_synced_collections.add(collection)
+            return
+        await self._backfill_fts_collection(col, collection)
+
     async def add_embeddings(
         self,
         collection: str,
@@ -263,6 +491,22 @@ class ChromaVectorDatabase(VectorDatabase):
         if documents is not None:
             kwargs['documents'] = documents
         await asyncio.to_thread(col.upsert, **kwargs)
+
+        if self._fts.available and ids:
+            if collection not in self._fts_synced_collections:
+                if await asyncio.to_thread(self._fts.is_collection_synced, collection):
+                    self._fts_synced_collections.add(collection)
+                else:
+                    col_count = await asyncio.to_thread(col.count)
+                    if col_count > len(ids):
+                        await self._backfill_fts_collection(col, collection)
+                        self.ap.logger.info(f"Upserted {len(ids)} embeddings to Chroma collection '{collection}'.")
+                        return
+                    await asyncio.to_thread(self._fts.mark_collection_synced, collection)
+                    self._fts_synced_collections.add(collection)
+            fts_docs = documents if documents is not None else [None] * len(ids)
+            await asyncio.to_thread(self._fts.upsert_documents, collection, ids, fts_docs, metadatas)
+
         self.ap.logger.info(f"Upserted {len(ids)} embeddings to Chroma collection '{collection}'.")
 
     async def search(
@@ -319,60 +563,80 @@ class ChromaVectorDatabase(VectorDatabase):
         if not query_text or not query_text.strip() or k <= 0:
             return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
 
-        terms = _extract_lexical_terms(query_text)
-        if not terms:
-            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
+        if self._fts.available:
+            fts_query = _build_fts_query(query_text)
+            if not fts_query:
+                return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
 
-        # Chroma 1.5.x native Search() / SparseVectorIndexConfig is Chroma Cloud
-        # only (NotImplementedError on local PersistentClient). Local full-text
-        # therefore uses case-insensitive tokenized $regex prefiltering paired
-        # with in-process Okapi BM25 ranking.
-        pattern = '(?i)(?:' + '|'.join(re.escape(term) for term in terms) + ')'
-        candidate_limit = min(max(k * 50, 500), 2000)
-        get_kwargs: dict[str, Any] = dict(
-            where_document={'$regex': pattern},
+            await self._ensure_fts_collection(col, collection)
+            allowed_ids: list[str] | None = None
+            if filter:
+                filtered = await asyncio.to_thread(col.get, where=filter, include=[])
+                allowed_ids = filtered.get('ids', []) or []
+                if not allowed_ids:
+                    return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
+
+            scored = await asyncio.to_thread(
+                self._fts.search,
+                collection,
+                fts_query,
+                k,
+                allowed_ids,
+            )
+            if not scored:
+                return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
+
+            top_ids = [doc_id for doc_id, _ in scored]
+            fetched = await asyncio.to_thread(col.get, ids=top_ids, include=['metadatas', 'documents'])
+            fetched_ids = fetched.get('ids', []) or []
+            fetched_metas = fetched.get('metadatas', []) or [None] * len(fetched_ids)
+            fetched_docs = fetched.get('documents', []) or [None] * len(fetched_ids)
+            fetched_map: dict[str, tuple[Any, str | None]] = {
+                fid: (fetched_metas[i], fetched_docs[i]) for i, fid in enumerate(fetched_ids)
+            }
+
+            present = [(doc_id, score) for doc_id, score in scored if doc_id in fetched_map]
+            if not present:
+                return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
+
+            max_score = present[0][1]
+            min_score = present[-1][1]
+            score_range = max_score - min_score
+
+            ids: list[str] = []
+            metadatas: list[Any] = []
+            documents: list[str | None] = []
+            distances: list[float] = []
+            for doc_id, score in present:
+                meta, doc = fetched_map[doc_id]
+                ids.append(doc_id)
+                metadatas.append(meta)
+                documents.append(doc)
+                if score_range > 0.0:
+                    distances.append(1.0 - (score - min_score) / score_range)
+                else:
+                    distances.append(0.0)
+
+            self.ap.logger.info(f"Chroma FTS5 full-text search in '{collection}' returned {len(ids)} results.")
+            return {'ids': [ids], 'metadatas': [metadatas], 'distances': [distances], 'documents': [documents]}
+
+        # Fallback when SQLite FTS5 is unavailable at runtime
+        fallback_kwargs: dict[str, Any] = dict(
+            where_document={'$contains': query_text},
             include=['metadatas', 'documents'],
-            limit=candidate_limit,
+            limit=k,
         )
         if filter:
-            get_kwargs['where'] = filter
-
-        used_regex = True
-        try:
-            results = await asyncio.to_thread(col.get, **get_kwargs)
-        except Exception:
-            used_regex = False
-            fallback_kwargs: dict[str, Any] = dict(
-                where_document={'$contains': query_text},
-                include=['metadatas', 'documents'],
-                limit=k,
-            )
-            if filter:
-                fallback_kwargs['where'] = filter
-            results = await asyncio.to_thread(col.get, **fallback_kwargs)
-
-        raw_ids = results.get('ids', [])
+            fallback_kwargs['where'] = filter
+        results = await asyncio.to_thread(col.get, **fallback_kwargs)
+        raw_ids = results.get('ids', []) or []
         raw_metas = results.get('metadatas', []) or [None] * len(raw_ids)
         raw_docs = results.get('documents', []) or [None] * len(raw_ids)
-        if not raw_ids:
-            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
-
-        if used_regex:
-            ids, metadatas, documents, distances = _bm25_rank_documents(
-                query_text,
-                terms,
-                raw_ids,
-                raw_docs,
-                raw_metas,
-                k,
-            )
-        else:
-            ids = raw_ids[:k]
-            metadatas = raw_metas[: len(ids)]
-            documents = raw_docs[: len(ids)]
-            distances = [0.0] * len(ids)
-
-        self.ap.logger.info(f"Chroma full-text search in '{collection}' returned {len(ids)} results.")
+        ids = raw_ids[:k]
+        metadatas = raw_metas[: len(ids)]
+        documents = raw_docs[: len(ids)]
+        distances = [0.0] * len(ids)
+        self.ap.logger.info(f"Chroma fallback full-text search in '{collection}' returned {len(ids)} results.")
         return {'ids': [ids], 'metadatas': [metadatas], 'distances': [distances], 'documents': [documents]}
 
     async def _hybrid_search(
@@ -495,11 +759,19 @@ class ChromaVectorDatabase(VectorDatabase):
     async def delete_by_file_id(self, collection: str, file_id: str) -> None:
         col = await self.get_or_create_collection(collection)
         await asyncio.to_thread(col.delete, where={'file_id': file_id})
+        if self._fts.available:
+            await asyncio.to_thread(self._fts.delete_by_file_id, collection, file_id)
         self.ap.logger.info(f"Deleted embeddings from Chroma collection '{collection}' with file_id: {file_id}")
 
     async def delete_by_filter(self, collection: str, filter: dict[str, Any]) -> int:
         col = await self.get_or_create_collection(collection)
+        matching_ids: list[str] = []
+        if self._fts.available:
+            matching = await asyncio.to_thread(col.get, where=filter, include=[])
+            matching_ids = matching.get('ids', []) or []
         await asyncio.to_thread(col.delete, where=filter)
+        if self._fts.available and matching_ids:
+            await asyncio.to_thread(self._fts.delete_by_ids, collection, matching_ids)
         self.ap.logger.info(f"Deleted embeddings from Chroma collection '{collection}' by filter")
         return 0  # Chroma delete does not return a count
 
@@ -541,6 +813,9 @@ class ChromaVectorDatabase(VectorDatabase):
     async def delete_collection(self, collection: str):
         if collection in self._collections:
             del self._collections[collection]
+        self._fts_synced_collections.discard(collection)
+        if self._fts.available:
+            await asyncio.to_thread(self._fts.delete_collection, collection)
 
         try:
             await asyncio.to_thread(self.client.delete_collection, name=collection)

@@ -94,3 +94,62 @@ async def test_vector_search_keeps_seekdb_cosine_distances() -> None:
     )
 
     assert results['distances'] == [[0.1, 0.25]]
+
+
+@pytest.mark.asyncio
+async def test_full_text_and_hybrid_sanitize_percent_signs_for_pyseekdb() -> None:
+    collection = MagicMock()
+    collection.hybrid_search.return_value = {
+        'ids': [['d1']],
+        'metadatas': [[{}]],
+        'distances': [[0.5]],
+    }
+    collection.query.return_value = {
+        'ids': [['d1']],
+        'metadatas': [[{}]],
+        'distances': [[0.2]],
+    }
+    adapter = _adapter_with_collection(collection)
+
+    await adapter.search(
+        collection='knowledge_base',
+        query_embedding=[1.0, 0.0, 0.0],
+        k=3,
+        search_type='full_text',
+        query_text='5% of adults and 10% in women',
+    )
+    ft_call = collection.hybrid_search.call_args.kwargs
+    assert '%' not in ft_call['query']['where_document']['$contains']
+    assert ft_call['query']['where_document']['$contains'] == '5 of adults and 10 in women'
+
+    await adapter.search(
+        collection='knowledge_base',
+        query_embedding=[1.0, 0.0, 0.0],
+        k=3,
+        search_type='hybrid',
+        query_text='50%s improvement',
+        vector_weight=0.7,
+    )
+    hyb_call = collection.hybrid_search.call_args.kwargs
+    assert '%' not in hyb_call['query']['where_document']['$contains']
+    assert hyb_call['query']['where_document']['$contains'] == '50 s improvement'
+
+    # Percent-only query degrades cleanly without passing '%' to pyseekdb
+    empty_ft = await adapter.search(
+        collection='knowledge_base',
+        query_embedding=[1.0, 0.0, 0.0],
+        k=3,
+        search_type='full_text',
+        query_text='%%%',
+    )
+    assert empty_ft == {'ids': [[]], 'metadatas': [[]], 'distances': [[]]}
+
+    fallback_hyb = await adapter.search(
+        collection='knowledge_base',
+        query_embedding=[1.0, 0.0, 0.0],
+        k=3,
+        search_type='hybrid',
+        query_text='%%%',
+    )
+    assert fallback_hyb['ids'] == [['d1']]
+    collection.query.assert_called_once()
