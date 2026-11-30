@@ -51,6 +51,8 @@ def merge_coverage_json(paths):
                     'excluded_lines': set(),
                     'executed_branches': set(),
                     'missing_branches': set(),
+                    'functions': {},
+                    'classes': {},
                     'num_statements': 0,
                     'num_branches': 0,
                     'covered_branches': 0,
@@ -61,13 +63,28 @@ def merge_coverage_json(paths):
             record['excluded_lines'].update(data.get('excluded_lines', []))
             record['executed_branches'].update(tuple(branch) for branch in data.get('executed_branches', []))
             record['missing_branches'].update(tuple(branch) for branch in data.get('missing_branches', []))
+            for name, function in data.get('functions', {}).items():
+                target = record['functions'].setdefault(name, {'executed_lines': set(), 'missing_lines': set()})
+                target['executed_lines'].update(function.get('executed_lines', []))
+                target['missing_lines'].update(function.get('missing_lines', []))
+            for class_name, class_data in data.get('classes', {}).items():
+                class_target = record['classes'].setdefault(class_name, {'functions': {}})
+                for name, function in class_data.get('functions', {}).items():
+                    target = class_target['functions'].setdefault(
+                        name, {'executed_lines': set(), 'missing_lines': set()}
+                    )
+                    target['executed_lines'].update(function.get('executed_lines', []))
+                    target['missing_lines'].update(function.get('missing_lines', []))
             record['num_statements'] = max(record['num_statements'], _number(summary.get('num_statements')))
             record['num_branches'] = max(record['num_branches'], _number(summary.get('num_branches')))
             branch_totals[filename]['num'] = record['num_branches']
-            branch_totals[filename]['covered'] += _number(summary.get('covered_branches'))
+            branch_totals[filename]['covered'] = max(
+                branch_totals[filename]['covered'], _number(summary.get('covered_branches'))
+            )
     result = {}
     for filename, record in merged.items():
         record['missing_lines'].difference_update(record['executed_lines'])
+        record['missing_branches'].difference_update(record['executed_branches'])
         if record['executed_branches'] or record['missing_branches']:
             record['num_branches'] = max(
                 record['num_branches'], len(record['executed_branches'] | record['missing_branches'])
@@ -83,6 +100,13 @@ def merge_coverage_json(paths):
         record['excluded_lines'] = sorted(record['excluded_lines'])
         record['executed_branches'] = [list(branch) for branch in sorted(record['executed_branches'])]
         record['missing_branches'] = [list(branch) for branch in sorted(record['missing_branches'])]
+        for function in record['functions'].values():
+            function['executed_lines'] = sorted(function['executed_lines'])
+            function['missing_lines'] = sorted(set(function['missing_lines']) - set(function['executed_lines']))
+        for class_data in record['classes'].values():
+            for function in class_data['functions'].values():
+                function['executed_lines'] = sorted(function['executed_lines'])
+                function['missing_lines'] = sorted(set(function['missing_lines']) - set(function['executed_lines']))
         result[filename] = record
     return result
 
@@ -95,7 +119,28 @@ def _load_tree(path):
 
 
 def _statement_lines(node):
-    return {child.lineno for child in ast.walk(node) if isinstance(child, ast.stmt) and hasattr(child, 'lineno')}
+    if node is None:
+        return set()
+    decorator_lines = {
+        decorator.lineno for decorator in getattr(node, 'decorator_list', []) if hasattr(decorator, 'lineno')
+    }
+    docstring_lines = set()
+    body = getattr(node, 'body', [])
+    if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], 'value', None), ast.Constant):
+        if isinstance(body[0].value.value, str):
+            docstring_lines.update(range(body[0].lineno, getattr(body[0], 'end_lineno', body[0].lineno) + 1))
+    lines = set()
+
+    def visit(current, *, root=False):
+        if not root and isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return
+        if isinstance(current, ast.stmt) and not root and hasattr(current, 'lineno'):
+            lines.add(current.lineno)
+        for child in ast.iter_child_nodes(current):
+            visit(child)
+
+    visit(node, root=True)
+    return lines - decorator_lines - docstring_lines
 
 
 def _function_nodes(tree):
@@ -104,6 +149,24 @@ def _function_nodes(tree):
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and hasattr(node, 'lineno')
     ]
+
+
+def _coverage_function_lines(record, symbol):
+    """Read executable lines from coverage.py's native function data."""
+    if not record or not symbol or symbol.startswith('<module>'):
+        return set()
+    symbol = symbol.split('(', 1)[0].strip()
+    functions = record.get('functions', {})
+    data = functions.get(symbol)
+    if data is None and '.' in symbol:
+        class_name, method_name = symbol.rsplit('.', 1)
+        data = functions.get(method_name) if class_name == '' else None
+        classes = record.get('classes', {})
+        class_data = classes.get(class_name, {})
+        data = class_data.get('functions', {}).get(method_name, data)
+    if not data:
+        return set()
+    return set(data.get('executed_lines', [])) | set(data.get('missing_lines', []))
 
 
 def _find_symbol(tree, symbol):
@@ -142,6 +205,8 @@ def _file_stats(path, records):
     if tree:
         for node in _function_nodes(tree):
             lines = _statement_lines(node)
+            if record and record.get('missing_lines'):
+                lines &= executed | missing
             hit = len(lines & executed)
             functions.append(
                 {
@@ -192,11 +257,18 @@ def analyze_storage_boundaries(payload, records):
         path = ROOT / item['file']
         file_record = records.get(normalize_source_path(item['file']), {})
         executed = set(file_record.get('executed_lines', []))
+        executable = executed | set(file_record.get('missing_lines', []))
         tree = _load_tree(path)
         node = _find_symbol(tree, item.get('symbol')) if tree else None
-        lines = _statement_lines(node) if node else set()
-        if not lines and item.get('line'):
-            lines = {item['line']}
+        native_lines = _coverage_function_lines(file_record, item.get('symbol'))
+        if node and item.get('symbol') and not item['symbol'].startswith('<module>'):
+            lines = native_lines or _statement_lines(node)
+            if file_record.get('missing_lines'):
+                lines &= executable
+            scope = 'function'
+        else:
+            lines = executable if file_record.get('missing_lines') else (_statement_lines(tree) if tree else set())
+            scope = 'module'
         covered = len(lines & executed)
         classification = (
             'e2e_covered' if lines and covered == len(lines) else 'e2e_partial' if covered else 'e2e_uncovered'
@@ -206,6 +278,7 @@ def analyze_storage_boundaries(payload, records):
             'file': item['file'],
             'line': item.get('line'),
             'symbol': item.get('symbol'),
+            'scope': scope,
             'boundary': item['boundary'],
             'e2e_line_hit': bool(item.get('line') and item['line'] in executed),
             'function_statements': len(lines),
@@ -278,6 +351,11 @@ def build_report(coverage_paths, module_graph_path, storage_boundaries_path):
     )
     storage = analyze_storage_boundaries(json.loads(Path(storage_boundaries_path).read_text()), records)
     edges, priorities = analyze_module_graph(json.loads(Path(module_graph_path).read_text()), records)
+    file_table = {}
+    for edge in edges:
+        details = edge.pop('files')
+        edge['file_paths'] = [item['file'] for item in details]
+        file_table.update({item['file']: item for item in details})
     for item in storage:
         priorities.append(
             {
@@ -292,6 +370,8 @@ def build_report(coverage_paths, module_graph_path, storage_boundaries_path):
     priorities.sort(key=lambda item: (-item['gap_percent'], item['name']))
     return {
         'coverage_json': [str(Path(path)) for path in coverage_paths],
+        'errors': ['No src/langbot coverage files were found'] if not source_records else [],
+        'files': file_table,
         'core': {
             'files': len(source_records),
             'statements': statements,
@@ -310,7 +390,7 @@ def build_report(coverage_paths, module_graph_path, storage_boundaries_path):
 def render_markdown(report):
     core = report['core']
     lines = [
-        '# E2E Core coverage',
+        '## E2E Core coverage report',
         '',
         f'- Statements: {core["covered_statements"]}/{core["statements"]} ({core["coverage_percent"]:.2f}%)',
         f'- Branches: {core["covered_branches"]}/{core["branches"]} ({core["branch_coverage_percent"]:.2f}%)',
@@ -320,10 +400,14 @@ def render_markdown(report):
         '| ID | File | Line | Symbol | E2E | Refactor admitted |',
         '| --- | --- | ---: | --- | --- | --- |',
     ]
+
+    def cell(value):
+        return str(value).replace('|', '\\|').replace('\r', ' ').replace('\n', ' ')
+
     for item in report['storage_boundaries']:
         lines.append(
-            f'| {item["id"]} | `{item["file"]}` | {item["line"] or "-"} | `{item["symbol"] or "-"}` | '
-            f'{item["classification"]} ({item["function_coverage_percent"]:.2f}%) | {item["refactor_admitted"]} |'
+            f'| {cell(item["id"])} | `{cell(item["file"])}` | {item["line"] or "-"} | `{cell(item["symbol"] or "-")}` | '
+            f'{cell(item["classification"])} ({item["function_coverage_percent"]:.2f}%) | {item["refactor_admitted"]} |'
         )
     lines.extend(
         [
@@ -336,12 +420,12 @@ def render_markdown(report):
     )
     for edge in report['legacy_upward_dependencies']:
         lines.append(
-            f'| `{edge["source_module"]}` | `{edge["dependency"]}` | {edge["file_coverage_percent"]:.2f}% | '
+            f'| `{cell(edge["source_module"])}` | `{cell(edge["dependency"])}` | {edge["file_coverage_percent"]:.2f}% | '
             f'{edge["function_coverage_percent"]:.2f}% |'
         )
     lines.extend(['', '## Priority gaps', '', '| Kind | Target | Gap |', '| --- | --- | ---: |'])
     for item in report['priorities'][:20]:
-        lines.append(f'| {item["kind"]} | `{item["name"]}` | {item["gap_percent"]:.2f}% |')
+        lines.append(f'| {cell(item["kind"])} | `{cell(item["name"])}` | {item["gap_percent"]:.2f}% |')
     return '\n'.join(lines) + '\n'
 
 
@@ -356,6 +440,8 @@ def main(argv=None):
     report = build_report(args.coverage_json, args.module_graph, args.storage_boundaries)
     (args.output / 'e2e-coverage-report.json').write_text(json.dumps(report, indent=2) + '\n')
     (args.output / 'e2e-coverage-report.md').write_text(render_markdown(report))
+    if report['errors']:
+        parser.error('; '.join(report['errors']))
     print(json.dumps(report['core'], indent=2))
 
 

@@ -251,6 +251,14 @@ def _finish_e2e_coverage(root, config):
             detail = (completed.stderr or completed.stdout or '').strip().replace('\n', ' ')
             errors.append(f'{command[3]} exited {completed.returncode}: {detail[:500]}')
             break
+    if not errors and output.exists():
+        try:
+            coverage_files = json.loads(output.read_text()).get('files', {})
+        except (OSError, ValueError) as exc:
+            errors.append(f'coverage JSON could not be read: {type(exc).__name__}: {exc}')
+        else:
+            if not any('src/langbot/' in str(path).replace('\\', '/') for path in coverage_files):
+                errors.append('e2e coverage JSON contains no src/langbot files')
     if errors:
         (root / 'gate/e2e-coverage-errors.json').write_text(json.dumps(errors, indent=2) + '\n')
         verdict = root / 'gate/gate.json'

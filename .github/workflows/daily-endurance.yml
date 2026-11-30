@@ -284,7 +284,7 @@ jobs:
             --module-graph scripts/module_graph.json \
             --storage-boundaries scripts/storage_boundaries_readiness.json \
             --output .qa/daily/e2e-coverage
-          printf '\n### E2E Core coverage and boundary gaps\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '\n' >> "$GITHUB_STEP_SUMMARY"
           cat .qa/daily/e2e-coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Scan service logs
         if: always()
