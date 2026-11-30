@@ -22,6 +22,7 @@ import base64
 import binascii
 import typing
 import functools
+import datetime as dt
 from mcp import types as mcp_types
 
 from mcp.server.fastmcp import FastMCP
@@ -44,7 +45,7 @@ INSTRUCTIONS = """\
 This MCP server manages a LangBot instance. LangBot is an LLM-native instant
 messaging bot platform. Use these tools to inspect and manage bots, agents, Chats
 (stored and named `pipeline` in tool names and fields),
-models, knowledge bases, MCP servers, and skills.
+models, knowledge bases, MCP servers, skills and scheduled tasks.
 
 Authentication uses a LangBot API key (web-UI-created `lbk_...` key or the
 global API key from config.yaml), passed as the `X-API-Key` header or
@@ -91,6 +92,12 @@ class LangBotMCPServer:
         mcp = self
 
         async def artifact_operation(operation, context, payload):
+            try:
+                return await ap.application_api.execute(operation, context, payload)
+            except ApplicationAPIException as exc:
+                raise ToolError(error_text(exc.error.code, exc.error.message)) from exc
+
+        async def schedule_operation(operation, context, payload):
             try:
                 return await ap.application_api.execute(operation, context, payload)
             except ApplicationAPIException as exc:
@@ -272,6 +279,102 @@ class LangBotMCPServer:
                             )
                         )
             return mcp_types.CallToolResult(content=blocks)
+
+        # ----- Scheduled tasks --------------------------------------- #
+        @mcp.tool(
+            description='List scheduled tasks in the authenticated Workspace. Archived tasks are hidden by default.'
+        )
+        async def list_schedules(
+            status: str | None = None,
+            owner_type: str | None = None,
+            action_type: str | None = None,
+            include_archived: bool = False,
+        ) -> str:
+            context = _authorized(Permission.RESOURCE_VIEW)
+            return _dump(
+                await schedule_operation(
+                    'schedule.list',
+                    context,
+                    {
+                        'status': status,
+                        'owner_type': owner_type,
+                        'action_type': action_type,
+                        'include_archived': include_archived,
+                    },
+                )
+            )
+
+        @mcp.tool(description='Get one scheduled task by UUID. Discover UUIDs with list_schedules.')
+        async def get_schedule(schedule_uuid: str) -> str:
+            context = _authorized(Permission.RESOURCE_VIEW)
+            return _dump(await schedule_operation('schedule.get', context, {'schedule_uuid': schedule_uuid}))
+
+        @mcp.tool(description='Preview upcoming fire times for a schedule definition without creating a task.')
+        async def preview_schedule(schedule_data: dict, count: int = 5) -> str:
+            context = _authorized(Permission.RESOURCE_VIEW)
+            return _dump(
+                await schedule_operation('schedule.preview', context, {'schedule_data': schedule_data, 'count': count})
+            )
+
+        @mcp.tool(description='Create a validated tenant-scoped scheduled task.')
+        async def create_schedule(schedule_data: dict) -> str:
+            context = _authorized(Permission.RESOURCE_MANAGE)
+            return _dump(await schedule_operation('schedule.create', context, {'schedule_data': schedule_data}))
+
+        @mcp.tool(description='Update a scheduled task definition by UUID.')
+        async def update_schedule(schedule_uuid: str, schedule_data: dict) -> str:
+            context = _authorized(Permission.RESOURCE_MANAGE)
+            return _dump(
+                await schedule_operation(
+                    'schedule.update', context, {'schedule_uuid': schedule_uuid, 'schedule_data': schedule_data}
+                )
+            )
+
+        @mcp.tool(description='Pause a scheduled task and retain its definition.')
+        async def pause_schedule(schedule_uuid: str) -> str:
+            context = _authorized(Permission.RESOURCE_MANAGE)
+            return _dump(await schedule_operation('schedule.pause', context, {'schedule_uuid': schedule_uuid}))
+
+        @mcp.tool(description='Resume a paused scheduled task.')
+        async def resume_schedule(schedule_uuid: str, run_at: str | None = None) -> str:
+            context = _authorized(Permission.RESOURCE_MANAGE)
+            parsed_run_at = None if run_at is None else dt.datetime.fromisoformat(run_at.replace('Z', '+00:00'))
+            return _dump(
+                await schedule_operation(
+                    'schedule.resume', context, {'schedule_uuid': schedule_uuid, 'run_at': parsed_run_at}
+                )
+            )
+
+        @mcp.tool(description='Archive a scheduled task while retaining its run history.')
+        async def archive_schedule(schedule_uuid: str) -> str:
+            context = _authorized(Permission.RESOURCE_MANAGE)
+            return _dump(await schedule_operation('schedule.archive', context, {'schedule_uuid': schedule_uuid}))
+
+        @mcp.tool(description='Permanently delete a scheduled task by UUID.')
+        async def delete_schedule(schedule_uuid: str) -> str:
+            context = _authorized(Permission.RESOURCE_MANAGE)
+            return _dump(await schedule_operation('schedule.delete', context, {'schedule_uuid': schedule_uuid}))
+
+        @mcp.tool(description='Trigger a scheduled task immediately and return its run record.')
+        async def trigger_schedule(schedule_uuid: str) -> str:
+            context = _authorized(Permission.RESOURCE_MANAGE)
+            return _dump(await schedule_operation('schedule.trigger', context, {'schedule_uuid': schedule_uuid}))
+
+        @mcp.tool(description='List recent runs for one scheduled task.')
+        async def list_schedule_runs(schedule_uuid: str, limit: int = 50) -> str:
+            context = _authorized(Permission.RESOURCE_VIEW)
+            return _dump(
+                await schedule_operation('schedule.runs', context, {'schedule_uuid': schedule_uuid, 'limit': limit})
+            )
+
+        @mcp.tool(description='Cancel one running scheduled occurrence.')
+        async def cancel_schedule_run(schedule_uuid: str, run_uuid: str) -> str:
+            context = _authorized(Permission.RESOURCE_MANAGE)
+            return _dump(
+                await schedule_operation(
+                    'schedule.run_cancel', context, {'schedule_uuid': schedule_uuid, 'run_uuid': run_uuid}
+                )
+            )
 
         @mcp.tool(
             description='Add a persistent pin to a caller-owned Artifact without widening its access permissions.'

@@ -787,6 +787,49 @@ class SchedulerRepository:
             await uow.flush()
         return run
 
+    async def create_run_targets(
+        self,
+        workspace_uuid: str,
+        run_uuid: str,
+        targets: typing.Iterable[typing.Mapping[str, typing.Any]],
+    ) -> list[ScheduledTaskRunTarget]:
+        """Insert the target rows for one fan-out run idempotently."""
+
+        rows: list[ScheduledTaskRunTarget] = []
+        async with self._write_uow(workspace_uuid) as uow:
+            for index, values in enumerate(targets):
+                data = _as_dict(values)
+                data.setdefault('target_index', index)
+                data['workspace_uuid'] = workspace_uuid
+                data['run_uuid'] = run_uuid
+                existing = (
+                    await uow.execute(
+                        sa.select(ScheduledTaskRunTarget).where(
+                            ScheduledTaskRunTarget.workspace_uuid == workspace_uuid,
+                            ScheduledTaskRunTarget.run_uuid == run_uuid,
+                            ScheduledTaskRunTarget.target_index == int(data['target_index']),
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing is None:
+                    existing = ScheduledTaskRunTarget(**data)
+                    uow.session.add(existing)
+                rows.append(existing)
+            await uow.flush()
+        return rows
+
+    async def list_run_targets(self, workspace_uuid: str, run_uuid: str) -> list[ScheduledTaskRunTarget]:
+        async with self._read_uow(workspace_uuid) as uow:
+            result = await uow.execute(
+                sa.select(ScheduledTaskRunTarget)
+                .where(
+                    ScheduledTaskRunTarget.workspace_uuid == workspace_uuid,
+                    ScheduledTaskRunTarget.run_uuid == run_uuid,
+                )
+                .order_by(ScheduledTaskRunTarget.target_index)
+            )
+            return list(result.scalars())
+
     async def get_run(self, workspace_uuid: str, task_uuid: str, run_uuid: str) -> ScheduledTaskRun | None:
         async with self._read_uow(workspace_uuid) as uow:
             result = await uow.execute(
