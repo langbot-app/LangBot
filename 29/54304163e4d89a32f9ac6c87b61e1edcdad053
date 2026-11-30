@@ -1,0 +1,19 @@
+tests/integration/api/test_granted_operations_processor_sweep.py
+  s_0a85f2a1eef6e6::t_b4012d8824f088 226-231
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2954304163e4d89a32f9ac6c87b61e1edcdad053",
+  "prompts": {},
+  "sessions": {
+    "s_0a85f2a1eef6e6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22c4a-b7df-7600-bc53-9788aa1f995d",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
