@@ -6,8 +6,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = '0061_scheduled_tasks'
-down_revision = '0060_bot_plugin_selection'
+revision = '0063_scheduled_tasks'
+down_revision = '0062_workflow_memory_expiry'
 branch_labels = None
 depends_on = None
 
