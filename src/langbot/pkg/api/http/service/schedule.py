@@ -10,6 +10,7 @@ from typing import Any
 from ....schedule.parser import ScheduleSpec, parse_schedule
 from ....schedule.schemas import validate_action_spec
 from ....persistence.repositories.schedule import SchedulerRepository
+from ....api.context import PrincipalType, RequestContext
 from .tenant import TenantContext, require_workspace_uuid
 
 
@@ -265,11 +266,150 @@ class ScheduleService:
             values = self._schedule_values(merged)
         elif 'action_spec' in values or 'action_spec_json' in values:
             values = self._schedule_values({**_dump(existing), **values})
+        if (
+            any(
+                key in schedule_data
+                for key in ('schedule_type', 'type', 'cron_expression', 'interval_seconds', 'run_at', 'timezone')
+            )
+            and _value(existing, 'owner_type') == 'plugin'
+        ):
+            values['user_overridden_schedule'] = True
         workspace_uuid = require_workspace_uuid(context)
         row = await self.repository.update_task(workspace_uuid, schedule_uuid, values)
         if row is not None:
             await self._audit(workspace_uuid, 'update', schedule_uuid)
         return _dump(row) if row is not None else None
+
+    @staticmethod
+    def _plugin_owner(context: TenantContext) -> tuple[str, str]:
+        if not isinstance(context, RequestContext):
+            raise PermissionError('Plugin installation context is required')
+        principal = context.principal
+        if principal.principal_type is not PrincipalType.PLUGIN or principal.run_id is not None:
+            raise PermissionError('schedule.self operations are only available to the plugin itself')
+        installation_uuid = str(principal.installation_uuid or '').strip()
+        if not installation_uuid:
+            raise PermissionError('Plugin installation context is required')
+        return context.workspace_uuid, installation_uuid
+
+    async def _self_task(self, context: TenantContext, key: str):
+        workspace_uuid, installation_uuid = self._plugin_owner(context)
+        key = str(key).strip()
+        if not key or len(key) > 128:
+            raise ValueError('key must be a non-empty string of at most 128 characters')
+        getter = getattr(self.repository, 'get_task_by_owner_key', None)
+        if not callable(getter):
+            raise RuntimeError('scheduler repository does not support plugin-owned schedules')
+        row = getter(workspace_uuid, 'plugin', installation_uuid, key)
+        return workspace_uuid, installation_uuid, await row if inspect.isawaitable(row) else row
+
+    @staticmethod
+    def _plugin_schedule_data(installation_uuid: str, key: str, schedule_data: dict) -> dict:
+        data = dict(schedule_data or {})
+        nested = data.pop('schedule', None)
+        if isinstance(nested, dict):
+            data = {**nested, **data}
+        data['owner_type'] = 'plugin'
+        data['owner_ref'] = installation_uuid
+        data['owner_key'] = key
+        data.setdefault('name', key)
+        action = data.get('action_spec') or data.get('action_spec_json')
+        if action is None:
+            handler_key = str(data.pop('handler_key', key)).strip()
+            action = {
+                'type': 'plugin_handler',
+                'installation_uuid': installation_uuid,
+                'handler_key': handler_key,
+                'payload': data.pop('payload', {}),
+            }
+        else:
+            action = dict(action)
+            if action.get('type') != 'plugin_handler':
+                raise ValueError('plugin schedules must use a plugin_handler action')
+            action['installation_uuid'] = installation_uuid
+        data['action_spec'] = action
+        data['action_type'] = 'plugin_handler'
+        return data
+
+    async def upsert_self_schedule(self, context: TenantContext, key: str, schedule_data: dict) -> dict:
+        workspace_uuid, installation_uuid, existing = await self._self_task(context, key)
+        data = self._plugin_schedule_data(installation_uuid, key, schedule_data)
+        if existing is None:
+            row = await self.repository.create_task(workspace_uuid, self._schedule_values(data))
+        else:
+            merged = _dump(existing)
+            merged.update(data)
+            values = self._schedule_values(merged)
+            if _value(existing, 'user_overridden_schedule'):
+                for field in (
+                    'schedule_type',
+                    'cron_expression',
+                    'interval_seconds',
+                    'run_at',
+                    'timezone',
+                    'jitter_seconds',
+                    'remaining_runs',
+                    'misfire_policy',
+                    'concurrency_policy',
+                    'next_run_at',
+                ):
+                    if field in merged:
+                        values[field] = _value(existing, field)
+                values['user_overridden_schedule'] = True
+            row = await self.repository.update_task(workspace_uuid, _value(existing, 'uuid'), values)
+        await self._audit(workspace_uuid, 'self_upsert', _value(row, 'uuid'))
+        return _dump(row)
+
+    async def schedule_once_self_schedule(self, context: TenantContext, key: str, schedule_data: dict) -> dict:
+        data = dict(schedule_data or {})
+        data['schedule_type'] = 'once'
+        return await self.upsert_self_schedule(context, key, data)
+
+    async def list_self_schedules(self, context: TenantContext, status: str | None = None) -> list[dict]:
+        workspace_uuid, installation_uuid = self._plugin_owner(context)
+        rows = await self.repository.list_tasks(workspace_uuid, include_archived=False)
+        return [
+            _dump(row)
+            for row in rows
+            if _value(row, 'owner_type') == 'plugin'
+            and _value(row, 'owner_ref') == installation_uuid
+            and (status is None or _value(row, 'status') == status)
+        ]
+
+    async def get_self_schedule(self, context: TenantContext, key: str) -> dict | None:
+        _, _, row = await self._self_task(context, key)
+        return _dump(row) if row is not None else None
+
+    async def pause_self_schedule(self, context: TenantContext, key: str) -> dict | None:
+        workspace_uuid, _, row = await self._self_task(context, key)
+        if row is None:
+            return None
+        return _dump(await self.repository.pause_task(workspace_uuid, row.uuid))
+
+    async def resume_self_schedule(
+        self, context: TenantContext, key: str, run_at: dt.datetime | None = None
+    ) -> dict | None:
+        workspace_uuid, _, row = await self._self_task(context, key)
+        if row is None:
+            return None
+        return await self.resume_schedule(context, row.uuid, run_at)
+
+    async def delete_self_schedule(self, context: TenantContext, key: str) -> bool:
+        workspace_uuid, _, row = await self._self_task(context, key)
+        return False if row is None else await self.repository.delete_task(workspace_uuid, row.uuid)
+
+    async def trigger_self_schedule(self, context: TenantContext, key: str) -> dict | None:
+        workspace_uuid, _, row = await self._self_task(context, key)
+        if row is None:
+            return None
+        return await self.trigger_schedule(context, row.uuid)
+
+    async def preview_self_schedule(self, context: TenantContext, schedule_data: dict, count: int = 5) -> dict:
+        _, installation_uuid = self._plugin_owner(context)
+        data = self._plugin_schedule_data(
+            installation_uuid, str(schedule_data.get('owner_key') or 'preview'), schedule_data
+        )
+        return await self.preview_schedule(context, data, count)
 
     async def pause_schedule(self, context: TenantContext, schedule_uuid: str) -> dict | None:
         workspace_uuid = require_workspace_uuid(context)

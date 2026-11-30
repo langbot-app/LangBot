@@ -445,6 +445,46 @@ ProviderModelsScanArguments = TypedDict('ProviderModelsScanArguments', {
     'provider_uuid': str,
 })
 
+ScheduleSelfDeleteArguments = TypedDict('ScheduleSelfDeleteArguments', {
+    'key': str,
+})
+
+ScheduleSelfGetArguments = TypedDict('ScheduleSelfGetArguments', {
+    'key': str,
+})
+
+ScheduleSelfListArguments = TypedDict('ScheduleSelfListArguments', {
+    'status': NotRequired[Union[str, None]],
+})
+
+ScheduleSelfPauseArguments = TypedDict('ScheduleSelfPauseArguments', {
+    'key': str,
+})
+
+ScheduleSelfPreviewArguments = TypedDict('ScheduleSelfPreviewArguments', {
+    'count': NotRequired[int],
+    'schedule_data': dict[str, JSONValue],
+})
+
+ScheduleSelfResumeArguments = TypedDict('ScheduleSelfResumeArguments', {
+    'key': str,
+    'run_at': NotRequired[Union[str, None]],
+})
+
+ScheduleSelfScheduleOnceArguments = TypedDict('ScheduleSelfScheduleOnceArguments', {
+    'key': str,
+    'schedule_data': dict[str, JSONValue],
+})
+
+ScheduleSelfTriggerArguments = TypedDict('ScheduleSelfTriggerArguments', {
+    'key': str,
+})
+
+ScheduleSelfUpsertArguments = TypedDict('ScheduleSelfUpsertArguments', {
+    'key': str,
+    'schedule_data': dict[str, JSONValue],
+})
+
 SkillFileListArguments = TypedDict('SkillFileListArguments', {
     'include_hidden': NotRequired[bool],
     'max_entries': NotRequired[int],
@@ -1320,6 +1360,55 @@ class ProviderModelsDomain:
         arguments: ProviderModelsScanArguments = {'model_type': model_type, 'provider_uuid': provider_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('provider.models.scan', **arguments))
 
+class ScheduleSelfDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def delete(self, *, key: str) -> OperationResult[bool]:
+        'schedule.self.delete: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key.'
+        arguments: ScheduleSelfDeleteArguments = {'key': key}
+        return cast(OperationResult[bool], await self._workspace.call('schedule.self.delete', **arguments))
+
+    async def get(self, *, key: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'schedule.self.get: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key.'
+        arguments: ScheduleSelfGetArguments = {'key': key}
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.self.get', **arguments))
+
+    async def list(self, *, status: Union[str, None] = None) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
+        'schedule.self.list: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): status -> status.'
+        arguments: ScheduleSelfListArguments = {'status': status}
+        return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('schedule.self.list', **arguments))
+
+    async def pause(self, *, key: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'schedule.self.pause: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key.'
+        arguments: ScheduleSelfPauseArguments = {'key': key}
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.self.pause', **arguments))
+
+    async def preview(self, *, count: int = 5, schedule_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
+        'schedule.self.preview: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): count -> count, schedule_data -> schedule_data.'
+        arguments: ScheduleSelfPreviewArguments = {'count': count, 'schedule_data': schedule_data}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.self.preview', **arguments))
+
+    async def resume(self, *, key: str, run_at: Union[str, None] = None) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'schedule.self.resume: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key, run_at -> run_at.'
+        arguments: ScheduleSelfResumeArguments = {'key': key, 'run_at': run_at}
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.self.resume', **arguments))
+
+    async def schedule_once(self, *, key: str, schedule_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
+        'schedule.self.schedule_once: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key, schedule_data -> schedule_data.'
+        arguments: ScheduleSelfScheduleOnceArguments = {'key': key, 'schedule_data': schedule_data}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.self.schedule_once', **arguments))
+
+    async def trigger(self, *, key: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'schedule.self.trigger: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key.'
+        arguments: ScheduleSelfTriggerArguments = {'key': key}
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.self.trigger', **arguments))
+
+    async def upsert(self, *, key: str, schedule_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
+        'schedule.self.upsert: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key, schedule_data -> schedule_data.'
+        arguments: ScheduleSelfUpsertArguments = {'key': key, 'schedule_data': schedule_data}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.self.upsert', **arguments))
+
 class SkillFileDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
@@ -1703,6 +1792,11 @@ class RequesterDomain:
         arguments: RequesterListArguments = {'model_type': model_type}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('requester.list', **arguments))
 
+class ScheduleDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+        self.self_ = ScheduleSelfDomain(workspace)
+
 class SkillDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
@@ -1789,6 +1883,7 @@ class WorkspaceDomains:
         self.plugin = PluginDomain(workspace)
         self.provider = ProviderDomain(workspace)
         self.requester = RequesterDomain(workspace)
+        self.schedule = ScheduleDomain(workspace)
         self.skill = SkillDomain(workspace)
         self.stats = StatsDomain(workspace)
         self.task = TaskDomain(workspace)

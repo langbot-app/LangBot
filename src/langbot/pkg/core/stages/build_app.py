@@ -399,9 +399,11 @@ class BuildAppStage(stage.BootingStage):
         ap.agent_run_orchestrator = agent_run_orchestrator_inst
         from ...agent.schedule_executor import AgentScheduledExecutor
         from ...platform.schedule_executor import BotMessageScheduledExecutor
+        from ...plugin.schedule_executor import PluginScheduledExecutor
 
         ap.scheduler_mgr.registry.replace('agent', AgentScheduledExecutor(ap))
         ap.scheduler_mgr.registry.replace('bot_message', BotMessageScheduledExecutor(ap))
+        ap.scheduler_mgr.registry.replace('plugin_handler', PluginScheduledExecutor(ap))
 
         def schedule_alert(workspace_uuid: str, event: str, details: dict) -> None:
             if event == 'circuit_open' and getattr(ap, 'alert_service', None) is not None:

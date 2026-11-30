@@ -3175,6 +3175,32 @@ class RuntimeConnectionHandler(handler.Handler):
                         'Workspace operation has not been granted',
                         denied_operations=[operation_id],
                     )
+            if operation_id.startswith('schedule.') and data.get('run_id'):
+                session, error = await _validate_agent_run_session(
+                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Scheduled task'
+                )
+                if error:
+                    return error
+                frozen = {item['id'] for item in session['authorization'].get('workspace_operations', [])}
+                if operation_id not in frozen:
+                    fail(
+                        'permission_denied',
+                        'Workspace operation has not been granted for this agent run',
+                        denied_operations=[operation_id],
+                    )
+                origin = data.get('origin_schedule_task_uuid')
+                if origin:
+                    from importlib import import_module
+
+                    guard = import_module('langbot.pkg.schedule.spi').RecursionGuard(max_depth=2)
+                    arguments = data.get('arguments') or {}
+                    target = arguments.get('schedule_uuid') or arguments.get('task_uuid')
+                    guard.check(
+                        origin_schedule_task_uuid=str(origin),
+                        target_task_uuid=str(target) if target is not None else None,
+                        trigger_depth=int(data.get('trigger_depth', 0) or 0),
+                        explicit_allow=bool(data.get('allow_schedule_recursion')),
+                    ) or fail('permission_denied', 'Recursive scheduled task operation is not allowed')
             result = await call(self.ap, context, operation_id, data.get('arguments', {}), consumer='processor')
             return handler.ActionResponse.success(data=result)
 

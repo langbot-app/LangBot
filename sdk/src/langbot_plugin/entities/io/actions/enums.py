@@ -161,6 +161,7 @@ class RuntimeToPluginAction(ActionType):
     CALL_TOOL = "call_tool"
     EXECUTE_COMMAND = "execute_command"
     SHUTDOWN = "shutdown"
+    TRIGGER_SCHEDULED_TASK = "trigger_scheduled_task"
 
     # Runner actions
     RUN_RUNNER = "run_runner"

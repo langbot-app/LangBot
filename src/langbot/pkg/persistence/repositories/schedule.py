@@ -160,6 +160,21 @@ class SchedulerRepository:
                 )
             ).scalar_one_or_none()
 
+    async def get_task_by_owner_key(
+        self, workspace_uuid: str, owner_type: str, owner_ref: str, owner_key: str
+    ) -> ScheduledTask | None:
+        async with self._read_uow(workspace_uuid) as uow:
+            return (
+                await uow.execute(
+                    sa.select(ScheduledTask).where(
+                        ScheduledTask.workspace_uuid == workspace_uuid,
+                        ScheduledTask.owner_type == owner_type,
+                        ScheduledTask.owner_ref == owner_ref,
+                        ScheduledTask.owner_key == owner_key,
+                    )
+                )
+            ).scalar_one_or_none()
+
     async def list_tasks(self, workspace_uuid: str, *, include_archived: bool = False) -> list[ScheduledTask]:
         async with self._read_uow(workspace_uuid) as uow:
             statement = sa.select(ScheduledTask).where(ScheduledTask.workspace_uuid == workspace_uuid)
@@ -231,6 +246,35 @@ class SchedulerRepository:
             archive_reason=reason,
             archived_at=_now(),
         )
+
+    async def archive_plugin_tasks(self, workspace_uuid: str, installation_uuid: str) -> int:
+        """Archive active tasks owned by an uninstalled plugin installation."""
+        async with self._write_uow(workspace_uuid) as uow:
+            result = await uow.execute(
+                sa.select(ScheduledTask)
+                .where(
+                    ScheduledTask.workspace_uuid == workspace_uuid,
+                    ScheduledTask.owner_type == 'plugin',
+                    ScheduledTask.owner_ref == installation_uuid,
+                    ScheduledTask.status != 'archived',
+                )
+                .with_for_update()
+            )
+            rows = list(result.scalars())
+            now = _now()
+            for task in rows:
+                task.status = 'archived'
+                task.archive_reason = 'plugin_uninstalled'
+                task.enabled = False
+                task.next_run_at = None
+                task.archived_at = now
+                task.updated_at = now
+                task.schedule_version += 1
+                await self._sync_dispatch(uow, task)
+            await uow.flush()
+        for task in rows:
+            await self._notify(task)
+        return len(rows)
 
     async def delete_task(self, workspace_uuid: str, task_uuid: str) -> bool:
         async with self._write_uow(workspace_uuid) as uow:
