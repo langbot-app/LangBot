@@ -45,6 +45,24 @@ def _now():
 class Frames(asyncio.Queue):
     """What a run reports. Text and drafts are states: a newer one replaces one nobody read yet."""
 
+    def _init(self, maxsize):
+        super()._init(maxsize)
+        self._seen = None, 0
+
+    def _get(self):
+        frame = super()._get()
+        if 'draft' not in frame:
+            return frame
+        # What its reader does not know yet, as of now.
+        draft = frame['draft']
+        since = self._seen[1] if self._seen[0] == draft.id else 0
+        self._seen = draft.id, draft.version
+        return {'kind': 'draft', 'data': draft.changes(min(since, draft.version - 1))}
+
+    def drop_oldest(self):
+        """Make room without counting what is dropped as read."""
+        self._queue.popleft()
+
     def _put(self, item):
         if item['kind'] in ('text', 'draft') and self._queue and self._queue[-1]['kind'] == item['kind']:
             self._queue[-1] = item
@@ -77,6 +95,8 @@ class AssistantService:
         # ponytail: per-process admission; shared quotas if multiple workers need a global ceiling.
         self._slots = asyncio.Semaphore(MAX_RUNS)
         self._runs = {}
+        # Turns in this process, also those without a run of their own.
+        self._turns = set()
         self._viewers = Viewers()
 
     async def list_conversations(self, context):
@@ -112,6 +132,7 @@ class AssistantService:
         return (
             conversation['status'] == 'running'
             and conversation['uuid'] not in self._runs
+            and conversation['uuid'] not in self._turns
             and conversation['updated_at'] < _now() - STALE_AFTER
         )
 
@@ -182,10 +203,9 @@ class AssistantService:
                 run['progress'].update(frame['data'])
             elif frame['kind'] == 'draft':
                 run['draft'] = advance(run['draft'], frame['data'])
-                # Readers ask it for what they have not seen.
                 frame = {'kind': 'draft', 'draft': run['draft']}
             if queue.full():
-                queue.get_nowait()
+                queue.drop_oldest()
             queue.put_nowait(frame)
 
         run = {
@@ -198,6 +218,7 @@ class AssistantService:
             'stopping': False,
             'revision': body.revision + 1,
             'started': asyncio.Event(),
+            'ended': asyncio.Event(),
             # Messages sent while the run works; it reads them before its next step.
             'steer': [],
             'closed': False,
@@ -208,7 +229,12 @@ class AssistantService:
         async def beat():
             async with self._tenant_scope(context):
                 while True:
-                    await asyncio.sleep(HEARTBEAT)
+                    # Never cancelled in the middle of a query.
+                    with contextlib.suppress(TimeoutError):
+                        async with asyncio.timeout(HEARTBEAT):
+                            await run['ended'].wait()
+                    if run['ended'].is_set():
+                        return
                     try:
                         await self.ap.persistence_mgr.execute_async(
                             sa.update(Conversation)
@@ -224,7 +250,8 @@ class AssistantService:
 
         async def execute():
             run['started'].set()
-            heartbeat = asyncio.create_task(beat())
+            # Kept on the run: a task nobody refers to may be collected.
+            run['heartbeat'] = asyncio.create_task(beat())
             try:
                 async with self._tenant_scope(context):
                     try:
@@ -256,7 +283,7 @@ class AssistantService:
                 self.ap.logger.exception('Assistant background run failed')
                 await emit({'kind': 'error', 'code': 'turn_failed'})
             finally:
-                heartbeat.cancel()
+                run['ended'].set()
                 run['closed'] = True
                 if self._runs.get(conversation_id) is run:
                     del self._runs[conversation_id]
@@ -636,6 +663,7 @@ class AssistantService:
                 raise AssistantError('stale_turn')
             conversation['revision'] += 1
             uncertain_write = False
+            self._turns.add(conversation_id)
             try:
                 async with asyncio.timeout(600):
                     if model_uuid is not None and model_uuid != conversation['model_uuid']:
@@ -888,6 +916,8 @@ class AssistantService:
                     exc_info=True,
                 )
                 await self._save(context, conversation, 'failed', 'turn_failed')
+            finally:
+                self._turns.discard(conversation_id)
             if conversation_id in self._runs:
                 self._runs[conversation_id]['closed'] = True
             if self._take_steer(conversation):
@@ -1010,3 +1040,11 @@ class AssistantService:
             self._append_result(conversation, call, result)
             await self._save(context, conversation, 'running')
             await self._snapshot(conversation, on_event)
+
+
+def shared_service(ap) -> AssistantService:
+    """The one service of an application; runs and open tabs are only known to it."""
+    service = getattr(ap, '_application_assistant_service', None)
+    if service is None:
+        service = ap._application_assistant_service = AssistantService(ap)
+    return service
