@@ -431,3 +431,28 @@ async def test_remote_transport_closed_stream_reconnects_on_next_tool_call():
             assert probe.streamable_messages.count('initialize') >= 2
         finally:
             await session.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_remote_transport_survives_multiple_caller_reconnects():
+    async with _transport_server(200) as (probe, url):
+        session = _session(url)
+        try:
+            await session.start()
+            assert session.status == MCPSessionStatus.CONNECTED
+
+            # 1st drop + caller reconnect
+            await session.session._write_stream.aclose()
+            result1 = await session.invoke_mcp_tool('health_check', {})
+            assert result1[0].text == 'healthy'
+            assert session.status == MCPSessionStatus.CONNECTED
+
+            # 2nd drop + caller reconnect
+            await session.session._write_stream.aclose()
+            result2 = await session.invoke_mcp_tool('health_check', {})
+            assert result2[0].text == 'healthy'
+            assert session.status == MCPSessionStatus.CONNECTED
+            assert len(session.get_tools()) > 0
+            assert probe.streamable_messages.count('initialize') == 3
+        finally:
+            await session.shutdown()
