@@ -3564,6 +3564,27 @@ class PluginManager:
             body=body,
         )
 
+    async def trigger_scheduled_task(
+        self,
+        data: dict[str, typing.Any],
+    ) -> dict[str, typing.Any]:
+        """Deliver one Core-owned scheduled task callback to the bound installation."""
+        handler_key = str(data.get("handler_key") or "").strip()
+        scoped = self._plugins_for_current_scope()
+        target = None
+        if len(scoped) == 1:
+            target = scoped[0]
+        elif handler_key:
+            for plugin in scoped:
+                if handler_key in (plugin.handler_keys or []):
+                    target = plugin
+                    break
+        if target is None:
+            raise ValueError("scheduled handler not found")
+        if target._runtime_plugin_handler is None:
+            raise RuntimeError("Plugin is not connected")
+        return await target._runtime_plugin_handler.trigger_scheduled_task(data)
+
     async def handle_webhook_request(
         self,
         plugin_author: str,

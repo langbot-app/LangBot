@@ -253,6 +253,9 @@ class LangBotToRuntimeAction(ActionType):
     # Public plugin webhook ingress (Webhook component).
     WEBHOOK_REQUEST = "webhook_request"
 
+    # Core-owned scheduled task callback dispatched to a plugin installation.
+    TRIGGER_SCHEDULED_TASK = "trigger_scheduled_task"
+
     # Plugin source packaging / GitHub synchronisation for the upload flow.
     BUILD_PLUGIN_PACKAGE = "build_plugin_package"
     GIT_SYNC_PLUGIN = "git_sync_plugin"

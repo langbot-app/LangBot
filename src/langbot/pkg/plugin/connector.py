@@ -75,7 +75,6 @@ from langbot_plugin.entities.io.context import (
     PluginWorkerPolicy,
     RuntimeIdentity,
 )
-from langbot_plugin.entities.io.actions.enums import RuntimeToPluginAction
 from ..core import taskmgr
 from ..entity.persistence import bstorage as persistence_bstorage
 from ..entity.persistence import plugin as persistence_plugin
@@ -525,7 +524,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         }
         with runtime_handler.installation_scope(binding):
             return await runtime_handler.call_action(
-                RuntimeToPluginAction.TRIGGER_SCHEDULED_TASK,
+                LangBotToRuntimeAction.TRIGGER_SCHEDULED_TASK,
                 data,
                 timeout=timeout,
                 action_context=binding,

@@ -78,6 +78,7 @@ TENANT_SCOPED_CONTROL_ACTIONS = frozenset(
         LangBotToRuntimeAction.RUN_RUNNER.value,
         LangBotToRuntimeAction.APPLY_PLUGIN_INSTALLATION.value,
         LangBotToRuntimeAction.REMOVE_PLUGIN_INSTALLATION.value,
+        LangBotToRuntimeAction.TRIGGER_SCHEDULED_TASK.value,
     }
 )
 
@@ -317,6 +318,13 @@ class ControlConnectionHandler(handler.Handler):
                 data["method"],
                 data.get("body"),
             )
+            return handler.ActionResponse.success(result)
+
+        @self.action(LangBotToRuntimeAction.TRIGGER_SCHEDULED_TASK)
+        async def trigger_scheduled_task(
+            data: dict[str, Any],
+        ) -> handler.ActionResponse:
+            result = await self.context.plugin_mgr.trigger_scheduled_task(data)
             return handler.ActionResponse.success(result)
 
         @self.action(LangBotToRuntimeAction.WEBHOOK_REQUEST)

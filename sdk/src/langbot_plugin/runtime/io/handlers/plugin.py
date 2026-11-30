@@ -1437,6 +1437,19 @@ class PluginConnectionHandler(handler.Handler):
 
         return resp
 
+    async def trigger_scheduled_task(
+        self,
+        data: dict[str, Any],
+        *,
+        timeout: float = LONG_RUNNING_OPERATION_TIMEOUT,
+    ) -> dict[str, Any]:
+        return await self.call_action(
+            RuntimeToPluginAction.TRIGGER_SCHEDULED_TASK,
+            data,
+            timeout=timeout,
+            cancel_peer_on_cancel=True,
+        )
+
     async def execute_command(
         self, command_context: dict[str, Any]
     ) -> AsyncGenerator[dict[str, Any], None]:
