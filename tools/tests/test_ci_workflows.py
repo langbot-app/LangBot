@@ -223,12 +223,16 @@ class CoverageWorkflowTests(unittest.TestCase):
         self.assertEqual(pr_step['uses'], daily_step['uses'])
         action = yaml.safe_load((ROOT / pr_step['uses'] / 'action.yml').read_text())
         command = next(step['run'] for step in action['runs']['steps'] if step.get('id') == 'execute')
-        for caller, expected in ((pr_step, ['--api-fixed-only']), (daily_step, ['--api-seed', '1234'])):
+        for caller, expected in (
+            (pr_step, ['--api-fixed-only']),
+            (daily_step, ['--api-seed', '1234', '--collect-coverage']),
+        ):
             mode = caller.get('with', {}).get('fixed-only', action['inputs']['fixed-only']['default'])
+            collect = caller.get('with', {}).get('collect-coverage', action['inputs']['collect-coverage']['default'])
             with self.subTest(mode=mode):
                 result = subprocess.run(
                     ['bash', '-eo', 'pipefail', '-c', 'uv() { printf \'%s\\n\' "$@"; }\n' + command],
-                    env={**os.environ, 'API_FIXED_ONLY': mode, 'GITHUB_RUN_ID': '1234'},
+                    env={**os.environ, 'API_FIXED_ONLY': mode, 'COLLECT_COVERAGE': collect, 'GITHUB_RUN_ID': '1234'},
                     check=True,
                     capture_output=True,
                     text=True,
