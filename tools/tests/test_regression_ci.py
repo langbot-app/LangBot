@@ -3,17 +3,19 @@
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import yaml
 
 from tools.entrypoints.regression_ci import (
     SUITE_BUDGETS,
     _remove_box_container,
+    _stop_owned_process,
     apply_thread_drift_allowance,
     main,
     mixed_scenarios,
@@ -21,6 +23,41 @@ from tools.entrypoints.regression_ci import (
 )
 from tools.entrypoints.regression_coverage import load_catalog
 from tools.entrypoints.regression_suite import validate
+
+
+class OwnedProcessTeardownTests(unittest.TestCase):
+    def test_graceful_stop_terminates_leader_before_group_cleanup(self):
+        process = Mock(pid=1234)
+        process.poll.return_value = None
+
+        with patch('tools.entrypoints.regression_ci.os.killpg') as killpg:
+            _stop_owned_process(process, timeout=5)
+
+        process.terminate.assert_called_once_with()
+        process.wait.assert_called_once_with(timeout=5)
+        killpg.assert_has_calls([call(1234, signal.SIGTERM), call(1234, signal.SIGKILL)])
+
+    def test_timeout_escalates_to_sigkill(self):
+        process = Mock(pid=1234)
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired(['service'], 5), 0]
+
+        with patch('tools.entrypoints.regression_ci.os.killpg') as killpg:
+            _stop_owned_process(process, timeout=5)
+
+        process.terminate.assert_called_once_with()
+        process.wait.assert_has_calls([call(timeout=5), call()])
+        killpg.assert_called_once_with(1234, signal.SIGKILL)
+
+    def test_missing_process_group_is_ignored_after_leader_exit(self):
+        process = Mock(pid=1234)
+        process.poll.return_value = 0
+
+        with patch('tools.entrypoints.regression_ci.os.killpg', side_effect=ProcessLookupError) as killpg:
+            _stop_owned_process(process, timeout=5)
+
+        process.terminate.assert_not_called()
+        killpg.assert_called_once_with(1234, signal.SIGTERM)
 
 
 class PipelinePermissionProfileTests(unittest.TestCase):
