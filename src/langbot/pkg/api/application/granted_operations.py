@@ -11,7 +11,7 @@ from typing import Any, Literal
 from pydantic import TypeAdapter
 
 from ..authz import has_permission
-from ..context import RequestContext
+from ..context import PrincipalType, RequestContext
 from ..secrets import redact_secrets
 from .contracts import Operation
 from .errors import error_from_exception
@@ -180,7 +180,9 @@ def list_granted(
             discarded.append((op_id, 'principal_not_allowed'))
             continue
         doc = get_operation_doc(spec.operation_id, side_effect=spec.side_effect)
-        if doc.exposure != 'all':
+        if doc.exposure != 'all' and not (
+            principal_type == PrincipalType.PLUGIN and spec.principals == frozenset({PrincipalType.PLUGIN})
+        ):
             discarded.append((op_id, f'exposure_{doc.exposure}'))
             continue
         granted_ops.append(_build_granted_operation(spec))
@@ -278,7 +280,10 @@ def _is_operation_granted(
         return has_permission(context, spec.permission)
 
     # consumer == 'processor'
-    if doc.exposure != 'all':
+    if doc.exposure != 'all' and not (
+        context.principal.principal_type == PrincipalType.PLUGIN
+        and spec.principals == frozenset({PrincipalType.PLUGIN})
+    ):
         return False
     ctx_allowed = getattr(context, 'allowed_operation_ids', None)
     if ctx_allowed is None or spec.operation_id not in ctx_allowed:
