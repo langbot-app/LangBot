@@ -340,6 +340,7 @@ class E2ECoverageProcessTests(unittest.TestCase):
             self.assertTrue(stopped.exists())
             self.assertTrue(list(root.glob('.coverage-e2e.*')))
 
+    @unittest.skipUnless(importlib.util.find_spec('coverage'), 'coverage.py is installed with the dev environment')
     def test_state_restart_combines_core_lines_from_both_processes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
