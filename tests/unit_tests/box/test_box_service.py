@@ -59,14 +59,38 @@ _ACTION_CONTEXT = ActionContext(
 class _InProcessBoxRuntimeClient(BoxRuntimeClient):
     """Test-only client that wraps a BoxRuntime in-process (no HTTP)."""
 
-    def __init__(self, logger, runtime=None):
+    def __init__(self, logger, runtime=None, *, namespace_sessions: bool = False):
         self._runtime = runtime or BoxRuntime(logger=logger)
+        self._namespace_sessions = namespace_sessions
+
+    def _physical_session_id(self, session_id: str, action_context) -> str:
+        if not self._namespace_sessions:
+            return session_id
+        from langbot_plugin.box.tenancy import namespace_session_id
+
+        return namespace_session_id(action_context or _ACTION_CONTEXT, session_id)
+
+    def _logical_session_dict(self, item: dict | None, action_context) -> dict | None:
+        if item is None or not self._namespace_sessions:
+            return item
+        from langbot_plugin.box.tenancy import logical_session_id
+
+        ctx = action_context or _ACTION_CONTEXT
+        return {**item, 'session_id': logical_session_id(ctx, item['session_id'])}
 
     async def initialize(self):
         await self._runtime.initialize()
 
     async def execute(self, spec, *, action_context=None):
-        return await self._runtime.execute(spec, action_context=action_context or _ACTION_CONTEXT)
+        ctx = action_context or _ACTION_CONTEXT
+        if self._namespace_sessions:
+            spec = spec.model_copy(update={'session_id': self._physical_session_id(spec.session_id, ctx)})
+        result = await self._runtime.execute(spec, action_context=ctx)
+        if self._namespace_sessions:
+            from langbot_plugin.box.tenancy import logical_session_id
+
+            result = result.model_copy(update={'session_id': logical_session_id(ctx, result.session_id)})
+        return result
 
     async def shutdown(self):
         await self._runtime.shutdown()
@@ -75,16 +99,78 @@ class _InProcessBoxRuntimeClient(BoxRuntimeClient):
         return await self._runtime.get_status()
 
     async def get_sessions(self, *, action_context=None):
+        if self._namespace_sessions:
+            ctx = action_context or _ACTION_CONTEXT
+            return [self._logical_session_dict(item, ctx) for item in self._runtime.get_sessions_for_workspace(ctx)]
         return self._runtime.get_sessions()
 
     async def get_backend_info(self):
         return await self._runtime.get_backend_info()
 
     async def delete_session(self, session_id, *, action_context=None):
-        await self._runtime.delete_session(session_id)
+        await self._runtime.delete_session(self._physical_session_id(session_id, action_context))
 
     async def create_session(self, spec, *, action_context=None):
-        return await self._runtime.create_session(spec, action_context=action_context or _ACTION_CONTEXT)
+        ctx = action_context or _ACTION_CONTEXT
+        if self._namespace_sessions:
+            spec = spec.model_copy(update={'session_id': self._physical_session_id(spec.session_id, ctx)})
+        created = await self._runtime.create_session(spec, action_context=ctx)
+        return self._logical_session_dict(created, ctx)
+
+    async def upload_file(
+        self,
+        session_id: str,
+        path: str,
+        content: bytes,
+        *,
+        action_context=None,
+        expected_session_generation: str | None = None,
+    ) -> None:
+        ctx = action_context or _ACTION_CONTEXT
+        await self._runtime.upload_file(
+            self._physical_session_id(session_id, ctx),
+            path,
+            content,
+            ctx,
+            expected_session_generation=expected_session_generation,
+        )
+
+    async def download_file(
+        self,
+        session_id: str,
+        path: str,
+        *,
+        action_context=None,
+        directory_archive: bool = False,
+        expected_session_generation: str | None = None,
+    ) -> bytes:
+        ctx = action_context or _ACTION_CONTEXT
+        return await self._runtime.download_file(
+            self._physical_session_id(session_id, ctx),
+            path,
+            ctx,
+            directory_archive=directory_archive,
+            expected_session_generation=expected_session_generation,
+        )
+
+    async def prepare_artifact(self, descriptor, content: bytes | None, *, action_context=None) -> dict:
+        return await self._runtime.prepare_artifact(descriptor, content, action_context or _ACTION_CONTEXT)
+
+    async def cleanup_run_files(
+        self,
+        session_id: str,
+        io_scope: str,
+        *,
+        action_context=None,
+        expected_session_generation: str | None = None,
+    ) -> None:
+        ctx = action_context or _ACTION_CONTEXT
+        await self._runtime.cleanup_run_files(
+            self._physical_session_id(session_id, ctx),
+            io_scope,
+            ctx,
+            expected_session_generation=expected_session_generation,
+        )
 
     async def start_managed_process(
         self,
@@ -93,7 +179,7 @@ class _InProcessBoxRuntimeClient(BoxRuntimeClient):
         *,
         action_context=None,
     ):
-        return await self._runtime.start_managed_process(session_id, spec)
+        return await self._runtime.start_managed_process(self._physical_session_id(session_id, action_context), spec)
 
     async def get_managed_process(
         self,
@@ -102,7 +188,7 @@ class _InProcessBoxRuntimeClient(BoxRuntimeClient):
         *,
         action_context=None,
     ):
-        return self._runtime.get_managed_process(session_id, process_id)
+        return self._runtime.get_managed_process(self._physical_session_id(session_id, action_context), process_id)
 
     async def stop_managed_process(
         self,
@@ -111,10 +197,14 @@ class _InProcessBoxRuntimeClient(BoxRuntimeClient):
         *,
         action_context=None,
     ):
-        await self._runtime.stop_managed_process(session_id, process_id)
+        await self._runtime.stop_managed_process(self._physical_session_id(session_id, action_context), process_id)
 
     async def get_session(self, session_id: str, *, action_context=None):
-        return self._runtime.get_session(session_id)
+        ctx = action_context or _ACTION_CONTEXT
+        return self._logical_session_dict(
+            self._runtime.get_session(self._physical_session_id(session_id, ctx)),
+            ctx,
+        )
 
     async def init(self, config: dict) -> None:
         self._runtime.init(config)
@@ -1899,3 +1989,64 @@ def test_default_template_can_build_a_box_with_the_installed_sdk():
     box = BoxService(app, client=Mock())
     spec = box.build_spec({'session_id': 'fresh-install'})
     assert spec.session_id == 'fresh-install' and spec.timeout_sec > 0
+
+
+@pytest.mark.asyncio
+async def test_timeout_recovery_reacquires_fresh_generation_while_external_delete_stays_fenced():
+    from langbot.pkg.box.runner import RunnerBoxService
+    from langbot_plugin.box.errors import BoxSessionNotFoundError
+
+    class _TimeoutOnceBackend(FakeBackend):
+        def __init__(self, logger: Mock):
+            super().__init__(logger)
+            self.name = 'docker'
+            self.fail_next_timeout = True
+
+        async def exec(self, session: BoxSessionInfo, spec: BoxSpec) -> BoxExecutionResult:
+            if self.fail_next_timeout:
+                self.fail_next_timeout = False
+                self.exec_calls.append((session.session_id, spec.cmd))
+                return BoxExecutionResult(
+                    session_id=session.session_id,
+                    backend_name=self.name,
+                    status=BoxExecutionStatus.TIMED_OUT,
+                    exit_code=None,
+                    stderr='Command timed out after 1 seconds.',
+                    duration_ms=1000,
+                )
+            return await super().exec(session, spec)
+
+    logger = Mock()
+    backend = _TimeoutOnceBackend(logger)
+    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
+    app = make_app(logger)
+    service = BoxService(app, client=_InProcessBoxRuntimeClient(logger, runtime))
+    runner = RunnerBoxService(service)
+    await service.initialize()
+    try:
+        box_info = await runner.acquire(_CONTEXT, {'reuse_key': 'timeout-recovery'})
+        query = make_query(1)
+        object.__setattr__(query, '_box_binding', None)
+        await runner.bind(_CONTEXT, query, 'run-timeout', box_info['id'])
+        first_gen = query._box_binding.session_generation
+        assert first_gen
+
+        timed_out = await service.execute_tool({'command': 'sleep 3', 'timeout_sec': 1}, query)
+        assert timed_out['status'] == 'timed_out'
+        assert query._box_binding.timed_out_reset is True
+        assert query._box_binding.session_generation == first_gen
+        # Runtime dropped the timed-out session; cleanup on the retired generation stays a safe no-op.
+        assert runtime.get_sessions() == []
+
+        recovered = await service.execute_tool({'command': 'echo RECOVERED'}, query)
+        assert recovered['ok'] is True
+        assert query._box_binding.timed_out_reset is False
+        second_gen = query._box_binding.session_generation
+        assert second_gen and second_gen != first_gen
+
+        # External deletion without timeout must still be fenced by generation.
+        await runtime.delete_session(box_info['id'])
+        with pytest.raises(BoxSessionNotFoundError, match='generation'):
+            await service.execute_tool({'command': 'echo SHOULD_FAIL'}, query)
+    finally:
+        await service.shutdown()

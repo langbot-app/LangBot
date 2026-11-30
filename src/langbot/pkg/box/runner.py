@@ -33,6 +33,7 @@ class RunBoxBinding:
     import_scopes: set[str] = field(default_factory=set)
     read_content_bytes: int = 0
     closing: bool = False
+    timed_out_reset: bool = False
 
 
 def prepare_input_files(query, agent_input):

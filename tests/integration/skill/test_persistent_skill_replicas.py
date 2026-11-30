@@ -14,7 +14,6 @@ import io
 import logging
 import os
 from pathlib import Path
-import shutil
 from types import SimpleNamespace
 import uuid
 import zipfile
@@ -101,15 +100,6 @@ def _assert_package(content):
         assert archive.getinfo('scripts/probe.py').external_attr >> 16 & 0o111
         metadata = yaml.safe_load(archive.read('SKILL.md').decode().split('---', 2)[1])
         assert str(metadata['released']) == '2024-01-02'
-
-
-def _discard_cache(replica):
-    cache = replica.root / 'skills' / '.database-cache'
-    assert cache.is_dir(), 'Snapshot reads must have materialized a replica-local cache'
-    # Publications are sealed read-only; this case owns the cache and has no live run.
-    for directory, _children, _files in os.walk(cache):
-        os.chmod(directory, 0o700)
-    shutil.rmtree(cache)
 
 
 async def _close_replica(replica):

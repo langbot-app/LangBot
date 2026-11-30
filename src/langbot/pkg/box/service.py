@@ -30,6 +30,7 @@ from langbot_plugin.box.errors import BoxAdmissionError, BoxError, BoxValidation
 from langbot_plugin.box.models import (
     BUILTIN_PROFILES,
     BoxExecutionResult,
+    BoxExecutionStatus,
     BoxHostMountMode,
     BoxManagedProcessInfo,
     BoxManagedProcessSpec,
@@ -612,11 +613,47 @@ class BoxService:
         if self._cloud_managed:
             raise BoxAdmissionError('Managed processes are disabled for Cloud sandboxes')
 
+    async def _recover_timed_out_binding(self, query: pipeline_query.Query, binding) -> None:
+        """Re-acquire the run's bound Box session after Runtime tore it down on command timeout."""
+        from .runner import binding_for
+
+        async with binding.lock:
+            binding_for(query)
+            if not binding.timed_out_reset or binding.session_generation is None:
+                return
+            execution_context = await self._validated_execution_context(self._query_execution_context(query))
+            reacquire_spec = {
+                key: value
+                for key, value in binding.spec.items()
+                if key not in ('backend', 'e2b_config', 'expected_session_generation')
+            }
+            reacquire_spec['session_id'] = binding.session_id
+            recreated = await self.create_session(
+                execution_context,
+                reacquire_spec,
+                selected_backend=binding.spec.get('backend'),
+                selected_e2b_config=getattr(query, '_sandbox_e2b_config', None),
+                selected_limits=getattr(query, '_sandbox_limits', None),
+                query=query,
+            )
+            generation = recreated.get('session_generation')
+            if not isinstance(generation, str) or not generation:
+                raise BoxValidationError(
+                    'Box Runtime does not expose session generations; upgrade Core and Box Runtime together'
+                )
+            binding.session_generation = generation
+            binding.timed_out_reset = False
+
     async def execute_spec_payload(
         self,
         spec_payload: dict,
         query: pipeline_query.Query,
     ) -> dict:
+        from .runner import binding_for
+
+        binding = binding_for(query)
+        if binding.timed_out_reset and binding.session_generation is not None:
+            await self._recover_timed_out_binding(query, binding)
         result = await self._execute_spec_payload_result(spec_payload, query)
         return self._serialize_result(result)
 
@@ -727,6 +764,8 @@ class BoxService:
             f'query_id={query.query_id} '
             f'summary={json.dumps(self._summarize_result(result), ensure_ascii=False)}'
         )
+        if result.status == BoxExecutionStatus.TIMED_OUT:
+            binding.timed_out_reset = True
         if not result.ok:
             telemetry_features.increment(self.ap, 'sandbox', 'errors', query=query)
         return result

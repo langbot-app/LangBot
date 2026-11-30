@@ -32,7 +32,6 @@ async def test_live_model_explicit_export(tmp_path, artifact_store):
     app.instance_config.data['box']['backend'] = 'docker'
     app.instance_config.data['box']['local']['image'] = 'python:3.12-alpine'
     runtime = BoxRuntime(logger=logger, backends=[backend], max_sessions=1, data_dir=tmp_path / 'runtime-data')
-    await runtime.initialize()
     box = BoxService(app, client=_Client(logger, runtime))
     api = RunnerBoxService(box)
     await box.initialize()

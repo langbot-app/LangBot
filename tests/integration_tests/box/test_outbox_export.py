@@ -26,14 +26,8 @@ class _TestDockerBackend(DockerBackend):
 
 
 class _Client(_InProcessBoxRuntimeClient):
-    async def create_session(self, spec, *, action_context=None):
-        return await self._runtime.create_session(spec, action_context=action_context)
-
-    async def execute(self, spec, *, action_context=None):
-        return await self._runtime.execute(spec, action_context=action_context)
-
-    async def get_sessions(self, *, action_context=None):
-        return self._runtime.get_sessions_for_workspace(action_context)
+    def __init__(self, logger, runtime=None):
+        super().__init__(logger, runtime, namespace_sessions=True)
 
 
 @pytest.mark.asyncio
@@ -49,7 +43,6 @@ async def test_root_owned_output_exports_from_reused_box_without_cross_run_leaks
     app.instance_config.data['box']['backend'] = 'docker'
     app.instance_config.data['box']['local']['image'] = 'python:3.12-alpine'
     runtime = BoxRuntime(logger=logger, backends=[backend], max_sessions=1, data_dir=tmp_path / 'runtime-data')
-    await runtime.initialize()
     box = BoxService(app, client=_Client(logger, runtime))
     api = RunnerBoxService(box)
     await box.initialize()
