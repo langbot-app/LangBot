@@ -19,19 +19,35 @@ def read_json(path):
     return data
 
 
+DAILY_WORKLOAD_BUDGETS = {
+    'mixed': 900,
+    'contracts': 300,
+    'faults': 300,
+    'legacy': 1860,
+    'state': 300,
+    'isolation': 300,
+    'cli': 180,
+    'plugin-lifecycle': 600,
+}
+
+
 def daily_workload(root, profile, gate):
     recorded = None
-    if profile.get('coverage_suite') == 'endurance' or 'mixed' in gate:
+    coverage_suite = profile.get('coverage_suite')
+    if coverage_suite == 'endurance' or 'mixed' in gate:
         recorded = 'mixed'
-    elif profile.get('coverage_suite') == 'scenarios':
+    elif coverage_suite == 'scenarios':
         recorded = 'legacy' if 'execution' in profile else 'contracts'
+    elif coverage_suite in ('state', 'isolation', 'cli', 'plugin-lifecycle'):
+        recorded = coverage_suite
 
     marker = root.parent / 'daily-workload.txt'
     if marker.exists():
         workload = marker.read_text().strip()
-        if workload not in ('mixed', 'contracts', 'legacy'):
+        if workload not in DAILY_WORKLOAD_BUDGETS:
             raise ValueError(f'{marker}: unknown workload {workload!r}')
-        if recorded and workload != recorded:
+        compatible = {workload} | ({'contracts'} if workload == 'faults' else set())
+        if recorded and recorded not in compatible:
             raise ValueError(f'{marker}: workload {workload!r} conflicts with recorded {recorded!r} run')
         return workload
     return recorded or 'legacy'
@@ -45,7 +61,17 @@ def daily_details(workload, budget, gate, suite, profile, mixed, coverage):
             'The mixed verdict requires Box hostname isolation and measured tool-event overlap.\n'
         )
     elif workload == 'contracts':
-        print('One finite contract pass with the selected local groups and owned-service restart checks.\n')
+        print('One finite contract pass with the selected clean local scenario groups.\n')
+    elif workload == 'faults':
+        print('One finite fault-injection pass with fault scenarios and owned-service restart checks.\n')
+    elif workload == 'state':
+        print('One finite durable-state lifecycle pass across owned Runtime and Core restarts.\n')
+    elif workload == 'isolation':
+        print('One finite concurrency and cancellation isolation pass.\n')
+    elif workload == 'cli':
+        print('One finite CLI compatibility pass.\n')
+    elif workload == 'plugin-lifecycle':
+        print('One finite local plugin install, upgrade, rejection, recovery, and uninstall pass.\n')
     else:
         print('Legacy scenarios use an 1800-second execution budget with 120 seconds for drain and 60 for cooldown.\n')
     if workload == 'mixed':
@@ -109,7 +135,11 @@ def summarize(mode, root, sha=None, step_outcome=None):
     manifest = read_json(root / 'plugins/manifest.json')
     run_manifest_path = root / 'gate/run-manifest.json'
     run_manifest = read_json(run_manifest_path)
-    errors = list(gate.get('resource_errors', [])) + list(gate.get('coverage_errors', []))
+    errors = (
+        list(gate.get('resource_errors', []))
+        + list(gate.get('coverage_errors', []))
+        + list(gate.get('e2e_coverage_errors', []))
+    )
     if gate.get('infrastructure_error'):
         errors.append(f'Preparation or teardown failed: {gate["infrastructure_error"]}')
     if not gate or not suite:
@@ -138,10 +168,10 @@ def summarize(mode, root, sha=None, step_outcome=None):
     elif 'mixed' in gate:
         recorded_suite = 'endurance'
     if mode == 'daily':
-        allowed_suites = ('scenarios', 'endurance')
+        allowed_suites = ('scenarios', 'endurance', 'state', 'isolation', 'cli', 'plugin-lifecycle')
         label = 'Daily regression'
         workload = daily_workload(root, profile, gate)
-        budget = {'mixed': 900, 'contracts': 300, 'legacy': 1860}[workload]
+        budget = DAILY_WORKLOAD_BUDGETS[workload]
         if recorded_suite == 'endurance':
             budget = gate.get('budget_seconds', budget)
         mixed = read_json(root / 'gate/mixed.json')

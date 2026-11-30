@@ -21,7 +21,7 @@ from langbot_plugin.api.entities.builtin.rag.models import (
     IngestionResult,
 )
 from langbot_plugin.api.entities.builtin.rag.enums import DocumentStatus
-from store.recall import matches_filters, select_memories
+from store.recall import matches_filters, resolve_relative_date_hints, select_memories
 from store.serialization import serialized_write
 from store.episode_provenance import normalize_provenance
 from store.consolidation import invalidate_derived
@@ -72,6 +72,13 @@ class LongTermMemoryEngine(KnowledgeEngine):
             return max(1, min(5, int(raw)))
         except (TypeError, ValueError):
             return 2
+
+    @staticmethod
+    def _sanitize_hint_value(value: Any, max_len: int = 40) -> str:
+        """Normalize untrusted metadata text before embedding in hint headers."""
+        text = " ".join(str(value or "").split())
+        cleaned = "".join(ch for ch in text if ch not in "[](),<>")
+        return cleaned.strip()[:max_len]
 
     @staticmethod
     def _has_update_signal(metadata: dict[str, Any]) -> bool:
@@ -252,8 +259,22 @@ class LongTermMemoryEngine(KnowledgeEngine):
             recency_hint = self._recency_hint(meta.get("event_at") or timestamp)
             if recency_hint != "unknown":
                 hints.append(f"recency:{recency_hint}")
+            event_at = str(meta.get("event_at", "") or "")
+            if event_at:
+                hints.append(f"event_at:{event_at}")
+            hints.extend(
+                resolve_relative_date_hints(
+                    content,
+                    event_at=event_at,
+                    timestamp=timestamp,
+                    source=str(meta.get("source", "") or ""),
+                )
+            )
             if sender_id and str(meta.get("sender_id", "")) == sender_id:
                 hints.append("speaker:current")
+            sender_name = self._sanitize_hint_value(meta.get("sender_name", ""))
+            if sender_name:
+                hints.append(f"speaker_name:{sender_name}")
             if self._has_update_signal(meta):
                 hints.append("signal:update")
             if exact_match_boost and store._metadata_exact_match_score(query, r.get("id", ""), meta):

@@ -98,7 +98,7 @@ from pkg.model_calling import (
     invoke_with_fallback,
     invoke_with_fallback_result,
 )
-from pkg.rag import retrieve_rag_chunks
+from pkg.rag import RagChunk, prune_redundant_memory_records, retrieve_rag_chunks
 
 # ==================== Fixtures ====================
 
@@ -3632,3 +3632,82 @@ class TestDefaultRunner:
         assert calls[-1][1], "tool loop should keep tools available for multi-step calls"
         completed = [r for r in results if r.type == RunnerResultType.MESSAGE_COMPLETED]
         assert completed[0].data.get("message", {}).get("content") == "Done"
+
+
+@pytest.mark.asyncio
+async def test_retrieve_rag_chunks_deduplicates_identical_chunks_across_kbs():
+    fake_api = FakeRunnerAPIProxy(
+        knowledge_bases=[
+            KnowledgeBaseResource(kb_id="kb-1"),
+            KnowledgeBaseResource(kb_id="kb-2"),
+        ]
+    )
+    fake_api.retrieve_knowledge = AsyncMock(
+        side_effect=[
+            [
+                {"content": [{"type": "text", "text": "Shared paragraph from docs."}]},
+                {"content": [{"type": "text", "text": "KB1 only detail."}]},
+            ],
+            [
+                {"content": [{"type": "text", "text": "Shared paragraph\nfrom docs."}]},
+                {"content": [{"type": "text", "text": "KB2 unique detail."}]},
+            ],
+        ]
+    )
+
+    chunks = await retrieve_rag_chunks(
+        api=fake_api,
+        kb_ids=["kb-1", "kb-2"],
+        query_text="query",
+        top_k=4,
+    )
+
+    assert [chunk.content for chunk in chunks] == [
+        "Shared paragraph from docs.",
+        "KB1 only detail.",
+        "KB2 unique detail.",
+    ]
+
+
+def test_prune_redundant_memory_records_drops_verbatim_rag_duplicates_and_keeps_unique_or_dated_hints():
+    rag_chunks = [
+        RagChunk(
+            kb_id="kb-1",
+            content=(
+                "Melanie went to pottery class in August and painted a ceramic plate. "
+                "John donated his old car on 22 December 2022 yesterday."
+            ),
+            source_index=0,
+        )
+    ]
+    memory_msg = Message(
+        role="system",
+        content=(
+            "# Relevant Memories\n\n"
+            "<memory-records>\n"
+            "[1] [2026-11-29T00:00:00Z] (importance:2) <mem>Melanie went to pottery class in August and painted a ceramic plate.</mem>\n\n"
+            "[2] [2026-11-29T00:00:00Z] (importance:2, date_hint:yesterday=2022-12-21) <mem>John donated his old car on 22 December 2022 yesterday.</mem>\n\n"
+            "[3] [2026-11-29T00:00:00Z] (importance:2) <mem>Unique non-overlapping user preference note.</mem>\n"
+            "</memory-records>"
+        ),
+    )
+    all_dup_msg = Message(
+        role="system",
+        content=(
+            "# Relevant Memories\n\n"
+            "<memory-records>\n"
+            "[1] [2026-11-29T00:00:00Z] (importance:2) <mem>Melanie went to pottery class in August and painted a ceramic plate.</mem>\n"
+            "</memory-records>"
+        ),
+    )
+    profile_msg = Message(role="system", content="# Long-term Memory\n\n## Profile\nTea drinker")
+
+    kept = prune_redundant_memory_records([profile_msg, memory_msg, all_dup_msg], rag_chunks)
+    assert len(kept) == 2
+    assert kept[0].content == profile_msg.content
+    assert "Melanie went to pottery class" not in kept[1].content
+    assert "[1] [2026-11-29T00:00:00Z] (importance:2, date_hint:yesterday=2022-12-21)" in kept[1].content
+    assert (
+        "[2] [2026-11-29T00:00:00Z] (importance:2) <mem>Unique non-overlapping user preference note.</mem>"
+        in kept[1].content
+    )

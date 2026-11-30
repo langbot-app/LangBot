@@ -4,7 +4,9 @@ import asyncio
 import base64
 import contextlib
 import errno
+import gc
 import json
+import logging
 import os
 import shutil
 import stat
@@ -3464,3 +3466,136 @@ async def test_run_ignores_malformed_message_without_crashing():
 
     await conn.close_peer()
     await run_task
+
+
+@pytest.mark.asyncio
+async def test_call_action_consumes_waiter_exception_when_stdio_closes_during_send(
+    tmp_path,
+    caplog,
+):
+    from langbot_plugin.runtime.io.connections.stdio import StdioConnection
+
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict[str, object]] = []
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: loop_errors.append(context))
+
+    reader = asyncio.StreamReader()
+    run_finished = asyncio.Event()
+
+    class RacingWriter:
+        def write(self, data: bytes) -> None:
+            del data
+
+        async def drain(self) -> None:
+            reader.feed_eof()
+            await run_finished.wait()
+            raise BrokenPipeError("peer closed before send completed")
+
+        def close(self) -> None:
+            return None
+
+        async def wait_closed(self) -> None:
+            return None
+
+    conn = StdioConnection(reader, RacingWriter())
+    conn.expecting_eof = True
+    handler = Handler(conn, file_storage_dir=tmp_path)
+
+    async def run_handler() -> None:
+        await handler.run()
+        run_finished.set()
+
+    run_task = asyncio.create_task(run_handler())
+    try:
+        await asyncio.sleep(0)
+        with caplog.at_level(logging.INFO):
+            with pytest.raises(
+                ConnectionClosedError,
+                match="Connection closed during send",
+            ):
+                await handler.call_action(SampleAction.ECHO, {})
+        await run_task
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(previous_handler)
+        if not run_task.done():
+            run_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await run_task
+
+    assert handler.resp_waiters == {}
+    assert loop_errors == []
+    assert "Stdio peer closed during shutdown" in caplog.text
+    assert not any(record.levelname == "ERROR" for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_call_action_preserves_unexpected_disconnect_error_without_loop_error(
+    tmp_path,
+):
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict[str, object]] = []
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: loop_errors.append(context))
+
+    conn = ProtocolConnection()
+    handler = Handler(conn, file_storage_dir=tmp_path)
+    run_task = asyncio.create_task(handler.run())
+    try:
+        call_task = asyncio.create_task(handler.call_action(SampleAction.ECHO, {}))
+        await conn.sent_messages(1)
+        await conn.close_peer()
+        with pytest.raises(ConnectionClosedError, match="closed"):
+            await call_task
+        await run_task
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(previous_handler)
+        if not run_task.done():
+            run_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await run_task
+
+    assert handler.resp_waiters == {}
+    assert loop_errors == []
+
+
+@pytest.mark.asyncio
+async def test_call_action_consumes_waiter_exception_when_cancelled_racing_disconnect(
+    tmp_path,
+):
+    loop = asyncio.get_running_loop()
+    loop_errors: list[dict[str, object]] = []
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: loop_errors.append(context))
+
+    conn = ProtocolConnection()
+    handler = Handler(conn, file_storage_dir=tmp_path)
+    run_task = asyncio.create_task(handler.run())
+    try:
+        call_task = asyncio.create_task(handler.call_action(SampleAction.ECHO, {}))
+        await conn.sent_messages(1)
+        # Fail pending waiters and cancel the caller in the same event-loop turn.
+        # Python 3.10-3.11 wait_for surfaces the waiter's ConnectionClosedError,
+        # while Python 3.12+ raises CancelledError without retrieving the waiter
+        # exception unless _call_action_request consumes it in finally.
+        handler._fail_pending(ConnectionClosedError("Connection closed"))
+        call_task.cancel()
+        with pytest.raises((asyncio.CancelledError, ConnectionClosedError)):
+            await call_task
+        await conn.close_peer()
+        await run_task
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(previous_handler)
+        if not run_task.done():
+            run_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await run_task
+
+    assert handler.resp_waiters == {}
+    assert loop_errors == []

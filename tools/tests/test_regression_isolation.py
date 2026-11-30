@@ -30,9 +30,29 @@ class IsolationTests(unittest.TestCase):
             return [{'type': 'Plain', 'text': text} for text in texts]
 
         check_reply(parts(['LANGBOT_', expected, expected]), expected)
+        check_reply(
+            [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}] + parts(['LANGBOT_', expected]),
+            expected,
+        )
         for texts in ([], ['LANGBOT_'], [expected, 'LANGBOT_'], [expected, expected + ' GROUP_ACK=bbbb']):
             with self.subTest(texts=texts), self.assertRaises(ValueError):
                 check_reply(parts(texts), expected)
+        invalid_replies = (
+            [{'type': 'At', 'target': 'other-member', 'display': ''}] + parts([expected]),
+            [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}],
+            [
+                {'type': 'At', 'target': 'qa-isolation-member', 'display': ''},
+                {'type': 'At', 'target': 'qa-isolation-member', 'display': ''},
+            ]
+            + parts([expected]),
+            [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}]
+            + parts([expected])
+            + [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}],
+            [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}, {'type': 'Image', 'url': 'image'}],
+        )
+        for reply in invalid_replies:
+            with self.subTest(reply=reply), self.assertRaises(ValueError):
+                check_reply(reply, expected)
 
     def test_dedicated_finite_profile_does_not_expand_daily(self):
         profile, _ = suite_profile('isolation', 'test')

@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from hashlib import file_digest
 from html import escape
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -58,7 +59,35 @@ SUITE_BUDGETS = {
     'cli': 180,
 }
 sys.path.insert(0, str(ROOT))
-from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories  # noqa: E402
+from tests.e2e.utils.config_factory import (  # noqa: E402
+    create_minimal_config,
+    create_test_directories,
+    parse_postgresql_url,
+)
+
+
+def validate_database_options(database_url, *, sqlite_queue=None, sqlite_timing=None):
+    """Validate the selected backend before a disposable stack is created."""
+    if database_url is not None:
+        parse_postgresql_url(database_url)
+        if sqlite_queue is not None or sqlite_timing is not None:
+            raise ValueError('SQLite write queue/timing options cannot be used with PostgreSQL')
+    if sqlite_queue is not None and sqlite_queue not in {'on', 'off'}:
+        raise ValueError('LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE must be on or off')
+
+
+def ledger_reference(database_url, core_db_path):
+    """Select the live database for in-process verification."""
+    return database_url or core_db_path
+
+
+def apply_thread_drift_allowance(profile, allowance):
+    """Add an explicit thread-growth allowance to every observed service target."""
+    if allowance is None:
+        return profile
+    for metrics in profile.get('resource_limits', {}).get('targets', {}).values():
+        metrics['threads'] = allowance
+    return profile
 
 
 def suite_profile(name, run_id, groups=(), api_seed=1, load_settings=None, *, api_fixed_only=False):
@@ -170,17 +199,75 @@ def mixed_scenarios(box_command_delay_seconds=1):
     return scenarios
 
 
-def ready(url, processes, timeout=120):
+def _core_plugin_runtime_connected(snapshot):
+    return snapshot.get('body.resources.runtimes.plugin_runtime_connected') == 1.0
+
+
+def ready(url, processes, timeout=120, *, predicate=None):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if any(p.poll() is not None for p in processes):
             raise RuntimeError('A regression dependency exited; inspect service logs')
         try:
-            read_endpoint_snapshot(url, timeout_seconds=1, require_ready_json=True)
-            return
+            snapshot = read_endpoint_snapshot(url, timeout_seconds=1, require_ready_json=True)
+            if predicate is None or predicate(snapshot):
+                return snapshot
         except (RuntimeError, OSError):
-            time.sleep(0.2)
+            pass
+        time.sleep(0.2)
     raise RuntimeError(f'Service did not become ready: {url}')
+
+
+def _write_e2e_coverage_config(root):
+    """Keep E2E coverage data inside the disposable run directory."""
+    config = root / '.coveragerc'
+    config.write_text(
+        '[run]\n'
+        'branch = True\n'
+        'parallel = True\n'
+        'sigterm = True\n'
+        f'source = {ROOT / "src/langbot"}\n'
+        f'data_file = {root / ".coverage-e2e"}\n'
+    )
+    return config
+
+
+def _finish_e2e_coverage(root, config):
+    """Combine child-process coverage and leave an explicit error artifact."""
+    output = root / 'gate/e2e-coverage.json'
+    errors = []
+    root.joinpath('gate').mkdir(parents=True, exist_ok=True)
+    coverage_env = dict(os.environ, COVERAGE_RCFILE=str(config))
+    for command in (
+        [sys.executable, '-m', 'coverage', 'combine', str(root)],
+        [sys.executable, '-m', 'coverage', 'json', '-o', str(output)],
+    ):
+        try:
+            completed = subprocess.run(command, capture_output=True, text=True, timeout=120, env=coverage_env)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            errors.append(f'{command[3]} failed: {type(exc).__name__}: {exc}')
+            break
+        if completed.returncode:
+            detail = (completed.stderr or completed.stdout or '').strip().replace('\n', ' ')
+            errors.append(f'{command[3]} exited {completed.returncode}: {detail[:500]}')
+            break
+    if not errors and output.exists():
+        try:
+            coverage_files = json.loads(output.read_text()).get('files', {})
+        except (OSError, ValueError) as exc:
+            errors.append(f'coverage JSON could not be read: {type(exc).__name__}: {exc}')
+        else:
+            if not any('src/langbot/' in str(path).replace('\\', '/') for path in coverage_files):
+                errors.append('e2e coverage JSON contains no src/langbot files')
+    if errors:
+        (root / 'gate/e2e-coverage-errors.json').write_text(json.dumps(errors, indent=2) + '\n')
+        verdict = root / 'gate/gate.json'
+        if verdict.exists():
+            payload = json.loads(verdict.read_text())
+            payload['e2e_coverage_errors'] = errors
+            payload['passed'] = False
+            verdict.write_text(json.dumps(payload, indent=2) + '\n')
+    return errors
 
 
 def allocate_ports():
@@ -249,6 +336,10 @@ def host_environment(private, wheelhouse):
 
 def run(args):
     host = args.box_backend == 'host'
+    collect_coverage = getattr(args, 'collect_coverage', False)
+    database_url = getattr(args, 'database_url', None)
+    if database_url is None:
+        database_url = os.environ.get('LANGBOT_REGRESSION_DATABASE_URL')
     ports = allocate_ports()
     if (
         not host
@@ -261,9 +352,11 @@ def run(args):
     root.mkdir(parents=True, exist_ok=False, mode=0o700)
     private = root / '.private'
     private.mkdir(mode=0o700)
+    coverage_config = _write_e2e_coverage_config(root) if collect_coverage else None
     processes, logs = [], []
     services = ExitStack()
     owned_services = {}
+    result = None
     key, runtime_token, box_token = (secrets.token_urlsafe(32) for _ in range(3))
     env = dict(
         host_environment(private, args.plugin_wheelhouse.resolve()) if host else os.environ,
@@ -275,6 +368,8 @@ def run(args):
         LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN=runtime_token,
         LANGBOT_BOX_CONTROL_TOKEN=box_token,
     )
+    if database_url is not None:
+        env['LANGBOT_REGRESSION_DATABASE_URL'] = database_url
 
     def start(name, command):
         log = (root / f'{name}.log').open('a')
@@ -301,7 +396,7 @@ def run(args):
         require(process.poll() is None, f'{name} exited before the planned restart')
         os.killpg(process.pid, signal.SIGTERM)
         try:
-            process.wait(timeout=min(5, remaining()))
+            process.wait(timeout=min(15 if collect_coverage else 5, remaining()))
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait(timeout=remaining())
@@ -309,7 +404,12 @@ def run(args):
         pids[name] = start(name, command)
         if name == 'runtime':
             ready(f'http://127.0.0.1:{ports["runtime"]}/healthz', processes, timeout=remaining())
-        ready(profile['observe']['health']['core'], processes, timeout=remaining())
+        ready(
+            profile['observe']['health']['core'],
+            processes,
+            timeout=remaining(),
+            predicate=_core_plugin_runtime_connected,
+        )
         while True:
             previous_timeout = suite.timeout
             try:
@@ -341,8 +441,12 @@ def run(args):
                 if args.plugins is not None
                 else prepare_published_plugins(root / 'plugins', args.plugin_manifest)
             )
-        config_path = create_minimal_config(private, port=ports['core'])
+        config_path = create_minimal_config(private, port=ports['core'], database_url=database_url)
         create_test_directories(private)
+        core_db_path = private / 'data/langbot.db'
+        if database_url is not None:
+            # Keep the existing Suite/traffic path contract while all reads use the PG DSN.
+            core_db_path.touch()
         config = yaml.safe_load(config_path.read_text())
         config.setdefault('space', {})['url'] = services.enter_context(package_marketplace(root / 'plugins', packages))
         config['api'].update(global_api_key=key, host='127.0.0.1')
@@ -358,11 +462,12 @@ def run(args):
             image='' if host else 'python:3.12-alpine',
         )
         sqlite_queue = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE')
+        sqlite_timing = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_TIMING')
+        validate_database_options(database_url, sqlite_queue=sqlite_queue, sqlite_timing=sqlite_timing)
         if sqlite_queue is not None:
-            require(sqlite_queue in {'on', 'off'}, 'LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE must be on or off')
             sqlite_config = config.setdefault('database', {}).setdefault('sqlite', {})
             sqlite_config['experimental_write_queue'] = sqlite_queue == 'on'
-            sqlite_config['experimental_write_timing'] = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_TIMING') == '1'
+            sqlite_config['experimental_write_timing'] = sqlite_timing == '1'
         config_path.write_text(yaml.safe_dump(config))
         groups = args.scenario_groups
         if groups is None:
@@ -411,9 +516,12 @@ def run(args):
             rag_mock_base_url=f'http://127.0.0.1:{ports["mock_rag"]}/v1',
             core_base_url=f'http://127.0.0.1:{ports["core"]}',
             core_health=f'http://127.0.0.1:{ports["core"]}/healthz',
-            core_db=str(private / 'data/langbot.db'),
+            core_db=str(core_db_path),
             mock_records=str(root / 'mock-requests.jsonl'),
         )
+        profile['database_backend'] = 'postgresql' if database_url is not None else 'sqlite'
+        if database_url is not None:
+            profile['vars']['core_db_url'] = database_url
         if args.suite == 'endurance':
             require(
                 len({profile['vars'][name] for name in ('mock_base_url', 'box_mock_base_url', 'rag_mock_base_url')})
@@ -489,9 +597,17 @@ def run(args):
                 str(ports['box']),
             ],
         )
-        pids['core'] = start(
-            'core', [sys.executable, str(ROOT / 'main.py'), '--standalone-runtime', '--standalone-box']
-        )
+        core_command = [sys.executable, str(ROOT / 'main.py'), '--standalone-runtime', '--standalone-box']
+        if collect_coverage:
+            core_command = [
+                sys.executable,
+                '-m',
+                'coverage',
+                'run',
+                f'--rcfile={coverage_config}',
+                *core_command[1:],
+            ]
+        pids['core'] = start('core', core_command)
         profile['observe'] = {
             'health': {
                 'core': f'http://127.0.0.1:{ports["core"]}/healthz',
@@ -517,6 +633,9 @@ def run(args):
             budget = 120 + sum(
                 phase['duration_seconds'] + phase.get('cooldown_seconds', 0) for phase in profile['phases']
             )
+        if args.thread_drift_allowance is not None:
+            apply_thread_drift_allowance(profile, args.thread_drift_allowance)
+            validate(profile)
         for url in profile['observe']['health'].values():
             ready(url, processes)
         preparation = root / 'preparation'
@@ -624,11 +743,15 @@ def run(args):
             if args.mixload_profile is not None:
                 from tools.regression.profiled_mixload import verify_profiled_run
 
-                mixed = verify_profiled_run(root / 'gate/suite', private / 'data/langbot.db', provider_records, profile)
+                mixed = verify_profiled_run(
+                    root / 'gate/suite', ledger_reference(database_url, core_db_path), provider_records, profile
+                )
             else:
                 from tools.regression.regression_mixed import verify_mixed
 
-                mixed = verify_mixed(root / 'gate/suite', private / 'data/langbot.db', provider_records)
+                mixed = verify_mixed(
+                    root / 'gate/suite', ledger_reference(database_url, core_db_path), provider_records
+                )
             (root / 'gate/mixed.json').write_text(json.dumps(mixed, indent=2) + '\n')
             result['mixed'] = mixed
             result['passed'] = result['passed'] and mixed['passed']
@@ -641,6 +764,7 @@ def run(args):
         result['coverage_errors'] = coverage['evidence_errors']
         result['scenario_groups'] = groups
         result['box_backend'] = args.box_backend
+        result['database_backend'] = profile['database_backend']
         if host:
             result['docker_container_evidence'] = 'not_applicable_host'
         if args.suite == 'api':
@@ -656,7 +780,7 @@ def run(args):
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
                 try:
-                    process.wait(timeout=5)
+                    process.wait(timeout=15 if collect_coverage else 5)
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
@@ -672,6 +796,11 @@ def run(args):
                         cleanup_errors.append(f'{container}: {error}')
             if cleanup_errors:
                 (root / 'cleanup-errors.json').write_text(json.dumps(cleanup_errors, indent=2) + '\n')
+        if collect_coverage:
+            errors = _finish_e2e_coverage(root, coverage_config)
+            if errors and isinstance(result, dict):
+                result['e2e_coverage_errors'] = errors
+                result['passed'] = False
 
 
 def main():
@@ -685,6 +814,11 @@ def main():
         '--extra-plugins', nargs='*', default=[], help='Additional paths under --plugins, e.g. misc/HelloPlugin'
     )
     parser.add_argument('--suite', choices=tuple(SUITE_BUDGETS), default='smoke')
+    parser.add_argument(
+        '--database-url',
+        default=None,
+        help='PostgreSQL DSN for the Core and read-only regression ledger (or LANGBOT_REGRESSION_DATABASE_URL)',
+    )
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument(
         '--load-profile',
@@ -692,6 +826,11 @@ def main():
         help='Endurance JSON overrides for load geometry, thresholds, resource limits and Box command delay',
     )
     parser.add_argument('--budget-seconds', type=int, help='Endurance execution guard, excluding service preparation')
+    parser.add_argument(
+        '--thread-drift-allowance',
+        type=float,
+        help='Optional retained thread allowance for explicit endurance runs; defaults to the profile',
+    )
     parser.add_argument(
         '--box-backend',
         choices=('docker', 'host'),
@@ -711,7 +850,22 @@ def main():
     parser.add_argument('--api-seed', type=int, default=1, help='Replay the API suite chain shuffle (default: 1)')
     parser.add_argument('--api-fixed-only', action='store_true', help='Run one fixed pass of the API chains')
     parser.add_argument('--restart-services', action='store_true', help='Check owned Core/Runtime restarts once')
+    parser.add_argument(
+        '--collect-coverage',
+        action='store_true',
+        help='Collect source and branch coverage from the E2E Core process',
+    )
     args = parser.parse_args()
+    if args.database_url is None:
+        args.database_url = os.environ.get('LANGBOT_REGRESSION_DATABASE_URL')
+    try:
+        validate_database_options(
+            args.database_url,
+            sqlite_queue=os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE'),
+            sqlite_timing=os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_TIMING'),
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.api_fixed_only and args.suite != 'api':
         parser.error('--api-fixed-only requires --suite api')
     if args.extra_plugins and args.plugins is None:
@@ -722,6 +876,11 @@ def main():
         parser.error('--load-profile and --budget-seconds require --suite endurance')
     if args.budget_seconds is not None and args.budget_seconds <= 0:
         parser.error('--budget-seconds must be positive')
+    if args.thread_drift_allowance is not None:
+        if args.suite != 'endurance':
+            parser.error('--thread-drift-allowance requires --suite endurance')
+        if not math.isfinite(args.thread_drift_allowance) or args.thread_drift_allowance < 0:
+            parser.error('--thread-drift-allowance must be finite and nonnegative')
     args.load_settings = None
     if args.load_profile is not None:
         try:

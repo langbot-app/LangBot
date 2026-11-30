@@ -31,12 +31,19 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tokenize
 
 
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASELINE = Path(__file__).resolve().with_name('storage_boundaries_baseline.json')
+DEFAULT_READINESS = Path(__file__).resolve().with_name('storage_boundaries_readiness.json')
+
+VALID_COVERAGE_TIERS = frozenset({'sufficient', 'partial', 'none'})
+VALID_MUTATION_STATUSES = frozenset({'not_run', 'pending_gaps', 'verified'})
+TIER_RANK = {'none': 0, 'partial': 1, 'sufficient': 2}
+MUTATION_RANK = {'not_run': 0, 'pending_gaps': 1, 'verified': 2}
 
 PERSISTENCE_PREFIX = 'src/langbot/pkg/persistence/'
 PERSISTENCE_MIGRATIONS_PREFIX = 'src/langbot/pkg/persistence/alembic/versions/'
@@ -431,12 +438,9 @@ def evaluate(
     return failures, stale_notices
 
 
-def load_baseline(path: Path) -> dict[str, dict[str, int]]:
-    if not path.exists():
-        return {}
-    raw = json.loads(path.read_text(encoding='utf-8'))
+def _parse_baseline(raw: object, source_label: str) -> dict[str, dict[str, int]]:
     if not isinstance(raw, dict):
-        raise ValueError(f'Baseline must be a JSON object: {path}')
+        raise ValueError(f'Baseline must be a JSON object: {source_label}')
     result: dict[str, dict[str, int]] = {}
     for file_path, rules in raw.items():
         if not isinstance(file_path, str) or not file_path or not isinstance(rules, dict) or not rules:
@@ -456,6 +460,360 @@ def load_baseline(path: Path) -> dict[str, dict[str, int]]:
     return result
 
 
+def load_baseline(path: Path) -> dict[str, dict[str, int]]:
+    if not path.exists():
+        return {}
+    raw = json.loads(path.read_text(encoding='utf-8'))
+    return _parse_baseline(raw, str(path))
+
+
+def _load_json_from_git_ref(root: Path, git_ref: str, rel_path: str) -> object:
+    proc = subprocess.run(
+        ['git', '-C', str(root), 'show', f'{git_ref}:{rel_path}'],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or f'exit code {proc.returncode}'
+        raise ValueError(f'Failed to load {rel_path} from git ref {git_ref!r}: {detail}')
+    return json.loads(proc.stdout)
+
+
+def _repo_rel_or_default(root: Path, path: Path, default_rel: str) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return default_rel
+
+
+def load_baseline_from_ref_or_path(root: Path, baseline_path: Path, base_spec: str) -> dict[str, dict[str, int]]:
+    candidate = Path(base_spec)
+    if candidate.is_file():
+        return load_baseline(candidate)
+    rel_path = _repo_rel_or_default(root, baseline_path, 'scripts/storage_boundaries_baseline.json')
+    raw = _load_json_from_git_ref(root, base_spec, rel_path)
+    return _parse_baseline(raw, f'{base_spec}:{rel_path}')
+
+
+def _parse_readiness(raw: object, source_label: str) -> dict[str, dict[str, dict]]:
+    if not isinstance(raw, dict):
+        raise ValueError(f'Readiness manifest must be a JSON object: {source_label}')
+    return raw
+
+
+def load_readiness(path: Path) -> dict[str, dict[str, dict]]:
+    if not path.exists():
+        raise FileNotFoundError(f'Storage boundaries readiness file does not exist: {path}')
+    raw = json.loads(path.read_text(encoding='utf-8'))
+    return _parse_readiness(raw, str(path))
+
+
+def load_readiness_from_ref_or_path(root: Path, readiness_path: Path, base_spec: str) -> dict[str, dict[str, dict]]:
+    candidate = Path(base_spec)
+    if candidate.is_file():
+        return load_readiness(candidate)
+    rel_path = _repo_rel_or_default(root, readiness_path, 'scripts/storage_boundaries_readiness.json')
+    raw = _load_json_from_git_ref(root, base_spec, rel_path)
+    return _parse_readiness(raw, f'{base_spec}:{rel_path}')
+
+
+def expand_readiness_items(entry: dict) -> dict[str, dict]:
+    items = entry.get('items')
+    if isinstance(items, list):
+        return {item['id']: item for item in items}
+    return {entry['id']: entry}
+
+
+def _validate_readiness_fields(
+    entry: object,
+    label: str,
+    source_label: str,
+    errors: list[str],
+) -> tuple[str | None, str | None, str | None, bool | None]:
+    if not isinstance(entry, dict):
+        errors.append(f'{source_label}: INVALID_READINESS_ENTRY {label} must be a JSON object')
+        return None, None, None, None
+
+    item_id = entry.get('id')
+    if not isinstance(item_id, str) or not item_id.strip():
+        errors.append(f'{source_label}: INVALID_READINESS_ENTRY {label} `id` must be a non-empty string')
+        item_id = None
+
+    tier = entry.get('coverage_tier')
+    if not isinstance(tier, str) or tier not in VALID_COVERAGE_TIERS:
+        errors.append(
+            f'{source_label}: INVALID_READINESS_ENTRY {label} has invalid `coverage_tier` {tier!r} '
+            f'(expected one of {sorted(VALID_COVERAGE_TIERS)})'
+        )
+        tier = None
+
+    mutation_status = entry.get('mutation_status')
+    if not isinstance(mutation_status, str) or mutation_status not in VALID_MUTATION_STATUSES:
+        errors.append(
+            f'{source_label}: INVALID_READINESS_ENTRY {label} has invalid `mutation_status` {mutation_status!r} '
+            f'(expected one of {sorted(VALID_MUTATION_STATUSES)})'
+        )
+        mutation_status = None
+
+    admitted = entry.get('refactor_admitted')
+    if not isinstance(admitted, bool):
+        errors.append(f'{source_label}: INVALID_READINESS_ENTRY {label} `refactor_admitted` must be a boolean')
+        admitted = None
+    elif admitted and not (tier == 'sufficient' and mutation_status == 'verified'):
+        errors.append(
+            f'{source_label}: INVALID_REFACTOR_ADMISSION {label} sets `refactor_admitted=true` with '
+            f'coverage_tier={tier!r}, mutation_status={mutation_status!r} '
+            '(requires coverage_tier="sufficient" and mutation_status="verified")'
+        )
+
+    tests = entry.get('tests')
+    if not isinstance(tests, list) or not all(isinstance(t, str) and t.strip() for t in tests):
+        errors.append(f'{source_label}: INVALID_READINESS_ENTRY {label} `tests` must be a list of non-empty strings')
+
+    notes = entry.get('notes')
+    if not isinstance(notes, str):
+        errors.append(f'{source_label}: INVALID_READINESS_ENTRY {label} `notes` must be a string')
+
+    return item_id, tier, mutation_status, admitted
+
+
+def validate_readiness(
+    baseline: dict[str, dict[str, int]],
+    readiness: dict[str, dict[str, dict]],
+    *,
+    source_label: str = 'scripts/storage_boundaries_readiness.json',
+) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(readiness, dict):
+        return [f'{source_label}: INVALID_READINESS_ENTRY readiness manifest must be a JSON object']
+
+    baseline_keys = {(path, rule) for path, rules in baseline.items() for rule in rules}
+    readiness_keys: set[tuple[str, str]] = set()
+
+    for file_path, rules in sorted(readiness.items()):
+        if not isinstance(file_path, str) or not file_path or not isinstance(rules, dict) or not rules:
+            errors.append(
+                f'{source_label}: INVALID_READINESS_ENTRY file entry {file_path!r} must map to a non-empty rule object'
+            )
+            continue
+        for rule in sorted(rules.keys()):
+            if not isinstance(rule, str) or not rule:
+                errors.append(f'{source_label}: INVALID_READINESS_ENTRY invalid rule key {rule!r} under {file_path}')
+                continue
+            readiness_keys.add((file_path, rule))
+
+    for file_path, rule in sorted(baseline_keys - readiness_keys):
+        errors.append(
+            f'{source_label}: MISSING_READINESS_ENTRY {file_path}:{rule} is present in baseline '
+            'but missing in storage_boundaries_readiness.json'
+        )
+
+    for file_path, rule in sorted(readiness_keys - baseline_keys):
+        errors.append(
+            f'{source_label}: ORPHAN_READINESS_ENTRY {file_path}:{rule} is not present in '
+            'storage_boundaries_baseline.json'
+        )
+
+    seen_item_ids: dict[str, str] = {}
+    for file_path, rule in sorted(baseline_keys & readiness_keys):
+        expected_count = baseline[file_path][rule]
+        entry = readiness[file_path][rule]
+        label = f'{file_path}:{rule}'
+        entry_id, tier, mutation_status, admitted = _validate_readiness_fields(entry, label, source_label, errors)
+        if not isinstance(entry, dict):
+            continue
+
+        count = entry.get('count')
+        if isinstance(count, bool) or not isinstance(count, int) or count != expected_count:
+            errors.append(
+                f'{source_label}: INVALID_READINESS_ENTRY {label} `count` is {count!r} '
+                f'but baseline expects {expected_count}'
+            )
+
+        raw_items = entry.get('items')
+        if expected_count > 1 and raw_items is None:
+            errors.append(
+                f'{source_label}: INVALID_READINESS_ENTRY {label} has count={expected_count} (>1) '
+                'and must provide per-violation `items` entries'
+            )
+            continue
+
+        if raw_items is None:
+            if entry_id is not None:
+                if entry_id in seen_item_ids:
+                    errors.append(
+                        f'{source_label}: DUPLICATE_READINESS_ID {entry_id!r} appears in both '
+                        f'{seen_item_ids[entry_id]} and {label}'
+                    )
+                else:
+                    seen_item_ids[entry_id] = label
+            continue
+
+        if not isinstance(raw_items, list) or len(raw_items) != expected_count:
+            errors.append(
+                f'{source_label}: INVALID_READINESS_ENTRY {label} `items` must be a list of length {expected_count}'
+            )
+            continue
+
+        item_ids: list[str] = []
+        item_tiers: list[str] = []
+        item_mutations: list[str] = []
+        item_admitted: list[bool] = []
+        for idx, sub in enumerate(raw_items):
+            sub_label = f'{label}[{idx}]'
+            sub_id, sub_tier, sub_mut, sub_adm = _validate_readiness_fields(sub, sub_label, source_label, errors)
+            if sub_id is not None:
+                if sub_id in seen_item_ids:
+                    errors.append(
+                        f'{source_label}: DUPLICATE_READINESS_ID {sub_id!r} appears in both '
+                        f'{seen_item_ids[sub_id]} and {sub_label}'
+                    )
+                else:
+                    seen_item_ids[sub_id] = sub_label
+                item_ids.append(sub_id)
+            if sub_tier is not None:
+                item_tiers.append(sub_tier)
+            if sub_mut is not None:
+                item_mutations.append(sub_mut)
+            if sub_adm is not None:
+                item_admitted.append(sub_adm)
+
+        if len(item_ids) == expected_count and entry_id is not None:
+            expected_parent_id = ','.join(item_ids)
+            if entry_id != expected_parent_id:
+                errors.append(
+                    f'{source_label}: INVALID_READINESS_ENTRY {label} parent `id` is {entry_id!r} '
+                    f'but items specify {expected_parent_id!r}'
+                )
+
+        if len(item_tiers) == expected_count and tier is not None:
+            expected_tier = min(item_tiers, key=lambda t: TIER_RANK[t])
+            if tier != expected_tier:
+                errors.append(
+                    f'{source_label}: INVALID_READINESS_ENTRY {label} parent `coverage_tier` is {tier!r} '
+                    f'but conservative rollup of items requires {expected_tier!r}'
+                )
+
+        if len(item_mutations) == expected_count and mutation_status is not None:
+            expected_mut = min(item_mutations, key=lambda m: MUTATION_RANK[m])
+            if mutation_status != expected_mut:
+                errors.append(
+                    f'{source_label}: INVALID_READINESS_ENTRY {label} parent `mutation_status` is '
+                    f'{mutation_status!r} but conservative rollup of items requires {expected_mut!r}'
+                )
+
+        if len(item_admitted) == expected_count and admitted is not None:
+            expected_admitted = all(item_admitted)
+            if admitted != expected_admitted:
+                errors.append(
+                    f'{source_label}: INVALID_READINESS_ENTRY {label} parent `refactor_admitted` is '
+                    f'{admitted} but item-level rollup requires {expected_admitted}'
+                )
+
+    return sorted(errors)
+
+
+def check_refactor_admission(
+    base_baseline: dict[str, dict[str, int]],
+    base_readiness: dict[str, dict[str, dict]],
+    target_baseline: dict[str, dict[str, int]],
+    target_readiness: dict[str, dict[str, dict]],
+) -> list[str]:
+    errors: list[str] = []
+    errors.extend(
+        validate_readiness(
+            base_baseline,
+            base_readiness,
+            source_label='base:scripts/storage_boundaries_readiness.json',
+        )
+    )
+    errors.extend(
+        validate_readiness(
+            target_baseline,
+            target_readiness,
+            source_label='target:scripts/storage_boundaries_readiness.json',
+        )
+    )
+    if errors:
+        return errors
+
+    for file_path, rules in sorted(base_baseline.items()):
+        for rule, base_count in sorted(rules.items()):
+            target_count = target_baseline.get(file_path, {}).get(rule, 0)
+            if target_count >= base_count:
+                continue
+
+            base_items = expand_readiness_items(base_readiness[file_path][rule])
+            target_items = expand_readiness_items(target_readiness[file_path][rule]) if target_count > 0 else {}
+
+            unexpected = sorted(set(target_items.keys()) - set(base_items.keys()))
+            if unexpected:
+                errors.append(
+                    f'scripts/storage_boundaries_readiness.json: UNKNOWN_REMAINING_ITEM_ID '
+                    f'{file_path}:{rule} target contains item IDs not in base: {unexpected}'
+                )
+                continue
+
+            removed_ids = sorted(set(base_items.keys()) - set(target_items.keys()))
+            for item_id in removed_ids:
+                item = base_items[item_id]
+                if not (
+                    item['refactor_admitted'] is True
+                    and item['coverage_tier'] == 'sufficient'
+                    and item['mutation_status'] == 'verified'
+                ):
+                    errors.append(
+                        f'scripts/storage_boundaries_baseline.json: UNADMITTED_REFACTOR '
+                        f'{item_id} ({file_path}:{rule}) reduced/removed without base admission '
+                        f'(coverage_tier={item["coverage_tier"]!r}, '
+                        f'mutation_status={item["mutation_status"]!r}, '
+                        f'refactor_admitted={item["refactor_admitted"]})'
+                    )
+
+    return sorted(errors)
+
+
+def summarize_readiness(readiness: dict[str, dict[str, dict]]) -> dict:
+    by_tier = {tier: 0 for tier in sorted(VALID_COVERAGE_TIERS)}
+    by_mutation = {status: 0 for status in sorted(VALID_MUTATION_STATUSES)}
+    admitted = 0
+    total = 0
+    for file_path, rules in sorted(readiness.items()):
+        if not isinstance(rules, dict):
+            continue
+        for rule, entry in sorted(rules.items()):
+            if not isinstance(entry, dict):
+                continue
+            items = entry.get('items') if isinstance(entry.get('items'), list) else [entry]
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                total += 1
+                tier = item.get('coverage_tier')
+                if tier in by_tier:
+                    by_tier[tier] += 1
+                status = item.get('mutation_status')
+                if status in by_mutation:
+                    by_mutation[status] += 1
+                if item.get('refactor_admitted') is True:
+                    admitted += 1
+    return {
+        'total': total,
+        'by_coverage_tier': by_tier,
+        'by_mutation_status': by_mutation,
+        'refactor_admitted': admitted,
+    }
+
+
+def _resolve_readiness_path(baseline_path: Path, readiness_arg: Path | None) -> Path | None:
+    if readiness_arg is not None:
+        return readiness_arg
+    if baseline_path.resolve() == DEFAULT_BASELINE.resolve():
+        return DEFAULT_READINESS
+    sibling = baseline_path.with_name('storage_boundaries_readiness.json')
+    return sibling if sibling.exists() else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=DEFAULT_ROOT, help='Repository root directory')
@@ -464,6 +822,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=DEFAULT_BASELINE,
         help='Path to ratchet baseline JSON file',
+    )
+    parser.add_argument(
+        '--readiness',
+        type=Path,
+        default=None,
+        help='Path to storage boundaries readiness JSON file (defaults to sibling manifest for default baseline)',
     )
     parser.add_argument(
         '--strict-baseline',
@@ -475,9 +839,61 @@ def main(argv: list[str] | None = None) -> int:
         action='store_true',
         help='Write the current violation counts to the baseline file and exit 0',
     )
+    parser.add_argument(
+        '--check-refactor-admission',
+        metavar='BASE_REF_OR_BASELINE_JSON',
+        default=None,
+        help=(
+            'Verify that any baseline count decrease relative to BASE_REF_OR_BASELINE_JSON '
+            'only removes items with refactor_admitted=true in base readiness'
+        ),
+    )
+    parser.add_argument(
+        '--base-readiness',
+        type=Path,
+        default=None,
+        help='Explicit base readiness JSON path when --check-refactor-admission points to a baseline JSON file',
+    )
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
+
+    if args.check_refactor_admission is not None:
+        try:
+            target_baseline = load_baseline(args.baseline)
+            target_readiness_path = (
+                args.readiness
+                if args.readiness is not None
+                else (
+                    DEFAULT_READINESS
+                    if args.baseline.resolve() == DEFAULT_BASELINE.resolve()
+                    else args.baseline.with_name('storage_boundaries_readiness.json')
+                )
+            )
+            target_readiness = load_readiness(target_readiness_path)
+            base_baseline = load_baseline_from_ref_or_path(root, args.baseline, args.check_refactor_admission)
+            if args.base_readiness is not None:
+                base_readiness = load_readiness(args.base_readiness)
+            elif Path(args.check_refactor_admission).is_file():
+                base_readiness = load_readiness(
+                    Path(args.check_refactor_admission).with_name('storage_boundaries_readiness.json')
+                )
+            else:
+                base_readiness = load_readiness_from_ref_or_path(
+                    root, target_readiness_path, args.check_refactor_admission
+                )
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f'ERROR: {exc}', file=sys.stderr)
+            return 2
+
+        admission_errors = check_refactor_admission(base_baseline, base_readiness, target_baseline, target_readiness)
+        if admission_errors:
+            print('Storage boundary refactor admission violations detected:')
+            for err in admission_errors:
+                print('  ' + err)
+            return 1
+        return 0
+
     try:
         violations = scan_repo(root)
     except FileNotFoundError as exc:
@@ -495,6 +911,21 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, json.JSONDecodeError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 2
+
+    readiness_path = _resolve_readiness_path(args.baseline, args.readiness)
+    if readiness_path is not None:
+        try:
+            readiness = load_readiness(readiness_path)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f'ERROR: {exc}', file=sys.stderr)
+            return 2
+        readiness_errors = validate_readiness(baseline, readiness, source_label=str(readiness_path))
+        if readiness_errors:
+            print('Storage boundary readiness violations detected:')
+            for err in readiness_errors:
+                print('  ' + err)
+            return 1
+
     failures, stale_notices = evaluate(violations, baseline)
 
     if failures:

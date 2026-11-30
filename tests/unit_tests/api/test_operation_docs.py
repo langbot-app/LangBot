@@ -45,6 +45,7 @@ def in_scope_operation_ids(operations_by_id: dict[str, Operation]) -> set[str]:
         if (
             op_id.startswith('monitoring.')
             or op_id == 'stats.basic'
+            or op_id == 'system.info'
             or op_id == 'task.get'
             or op_id == 'workspace.language.get'
             or op_id.startswith('workspace.sandbox.')

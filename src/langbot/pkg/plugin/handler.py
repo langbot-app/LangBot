@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 import pydantic
 import sqlalchemy
+from langbot_plugin.box.errors import BoxValidationError
 
 from ..persistence.dialect import upsert_insert
 
@@ -57,7 +58,7 @@ from ..agent.runner.session_registry import get_session_registry
 from ..provider.modelmgr.reasoning import model_with_reasoning_level
 from ..agent.runner.config_resolver import RunnerConfigResolver
 from ..agent.runner import config_schema
-from ..agent.runner.platform_tools import execute_platform_tool, get_platform_tool_detail, resolve_platform_api_call
+from ..agent.runner.platform_tools import execute_platform_tool, resolve_platform_api_call
 from ..pipeline.pool import get_query_execution_context
 
 
@@ -2097,15 +2098,6 @@ class RuntimeConnectionHandler(handler.Handler):
             # In real implementation, you would reconstruct the full session
             # For now, we'll call the tool manager's execute method
             try:
-                if source_ref is not None and source_ref['source'] == 'platform':
-                    result = await execute_platform_tool(
-                        self.ap,
-                        self._execution_context(action_context),
-                        session,
-                        tool_name,
-                        parameters,
-                    )
-                    return handler.ActionResponse.success(data={'result': _serialize_plugin_api_result(result)})
                 query = _resolve_action_query(
                     data,
                     session,
@@ -2130,6 +2122,11 @@ class RuntimeConnectionHandler(handler.Handler):
                 if is_runner_call:
                     return handler.ActionResponse.success(data={'result': result})
                 return handler.ActionResponse.success(data={'tool_response': result})
+            except (ValueError, PermissionError, FileNotFoundError, NotADirectoryError, BoxValidationError) as e:
+                self.ap.logger.warning('Tool %s rejected: %s', tool_name, e)
+                return handler.ActionResponse.error(
+                    message=f'Failed to execute tool {tool_name}: {e}',
+                )
             except Exception as e:
                 self.ap.logger.exception('Failed to execute tool %s', tool_name)
                 return handler.ActionResponse.error(
@@ -2165,27 +2162,16 @@ class RuntimeConnectionHandler(handler.Handler):
                     return error
 
             try:
-                if source_ref is not None and source_ref['source'] == 'platform':
-                    tool_detail = get_platform_tool_detail(session, tool_name)
-                    if tool_detail is None:
-                        from ..agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME
-
-                        definition = PLATFORM_TOOLS_BY_NAME[tool_name]
-                        tool_detail = {
-                            'name': tool_name,
-                            'description': definition.description.get('en_US', ''),
-                            'parameters': definition.parameters,
-                        }
-                    if tool_detail is None:
-                        return handler.ActionResponse.error(
-                            message=f'Tool {tool_name} not found',
-                        )
-                    return handler.ActionResponse.success(data={'tool': tool_detail})
                 detail_kwargs: dict[str, Any] = {}
                 if source_ref is not None:
                     detail_kwargs['source_ref'] = source_ref
+                from ..provider.tools.loader import ToolExecutionContext
+
                 tool_detail = await self.ap.tool_mgr.get_tool_detail(
-                    self._execution_context(action_context),
+                    ToolExecutionContext(
+                        execution_context=self._execution_context(action_context),
+                        run_session=session,
+                    ),
                     tool_name,
                     **detail_kwargs,
                 )
@@ -3635,6 +3621,25 @@ class RuntimeConnectionHandler(handler.Handler):
             timeout=30,
         )
         return result
+
+    async def handle_webhook_request(
+        self,
+        plugin_author: str,
+        plugin_name: str,
+        webhook_name: str,
+        request: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Forward one public webhook request to the plugin via runtime."""
+        return await self.call_action(
+            LangBotToRuntimeAction.WEBHOOK_REQUEST,
+            {
+                'plugin_author': plugin_author,
+                'plugin_name': plugin_name,
+                'webhook_name': webhook_name,
+                'request': request,
+            },
+            timeout=35,
+        )
 
     async def cleanup_plugin_data(self, plugin_author: str, plugin_name: str) -> None:
         """Cleanup plugin settings and binary storage"""

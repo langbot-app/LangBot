@@ -966,6 +966,48 @@ class PipelineRunInput(Input):
     timeout: float = Field(default=60.0, gt=0, le=300, description='Maximum execution time in seconds')
 
 
+class ModelListInput(Input):
+    include_secret: bool = False
+
+
+class BotUUIDInput(Input):
+    bot_uuid: str = Field(min_length=1, description='UUID of the bot; get it from bot.list')
+
+
+class BotPluginRegistrationsInput(BotUUIDInput):
+    route_id: str | None = None
+    include_disabled: bool = False
+
+
+async def _list_media_models(ap, context, payload, service_name: str, method_name: str):
+    if payload.include_secret:
+        require_permission(context, Permission.PROVIDER_SECRET_MANAGE)
+    service = getattr(ap, service_name)
+    return await getattr(service, method_name)(context, include_secret=payload.include_secret)
+
+
+async def _sync_platform_commands(ap, context, payload):
+    return await ap.bot_service.sync_platform_commands(context, payload.bot_uuid)
+
+
+async def _list_plugin_commands(ap, context, payload):
+    await ap.plugin_connector.require_workspace_context(context)
+    commands = await ap.plugin_connector.list_commands()
+    return {'commands': [command.model_dump() for command in commands]}
+
+
+async def _list_bot_plugin_registrations(ap, context, payload):
+    result = await ap.bot_service.get_plugin_registrations(
+        context,
+        payload.bot_uuid,
+        payload.route_id,
+        include_disabled=payload.include_disabled,
+    )
+    if result is None:
+        raise WorkspaceNotFoundError('Bot not found')
+    return result
+
+
 async def _pipeline_run(ap, context, payload):
     from ..http.service.pipeline_run import run_pipeline
 
@@ -1068,6 +1110,40 @@ async def _assistant_start(ap, context, payload):
 def _special_operations():
     account = frozenset({PrincipalType.ACCOUNT})
     result = [
+        Operation(
+            'model.asr.list',
+            Permission.RESOURCE_VIEW,
+            lambda ap, context, payload: _list_media_models(
+                ap, context, payload, 'asr_models_service', 'get_asr_models'
+            ),
+            ModelListInput,
+            list[dict],
+        ),
+        Operation(
+            'model.tts.list',
+            Permission.RESOURCE_VIEW,
+            lambda ap, context, payload: _list_media_models(
+                ap, context, payload, 'tts_models_service', 'get_tts_models'
+            ),
+            ModelListInput,
+            list[dict],
+        ),
+        Operation(
+            'bot.platform_commands.sync',
+            Permission.RESOURCE_MANAGE,
+            _sync_platform_commands,
+            BotUUIDInput,
+            dict,
+            True,
+        ),
+        Operation('plugin.commands.list', Permission.RESOURCE_VIEW, _list_plugin_commands, Input, dict),
+        Operation(
+            'bot.plugin.registrations.list',
+            Permission.RESOURCE_VIEW,
+            _list_bot_plugin_registrations,
+            BotPluginRegistrationsInput,
+            dict,
+        ),
         Operation('pipeline.run', Permission.RUNTIME_OPERATE, _pipeline_run, PipelineRunInput, dict, True),
         Operation('bot.routes.preview', Permission.RESOURCE_MANAGE, _route_preview, RoutePreviewInput, dict),
         Operation(

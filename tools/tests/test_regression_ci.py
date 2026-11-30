@@ -11,7 +11,15 @@ from unittest.mock import patch
 
 import yaml
 
-from tools.entrypoints.regression_ci import SUITE_BUDGETS, _remove_box_container, main, mixed_scenarios, suite_profile
+from tools.entrypoints.regression_ci import (
+    SUITE_BUDGETS,
+    _remove_box_container,
+    apply_thread_drift_allowance,
+    main,
+    mixed_scenarios,
+    suite_profile,
+)
+from tools.entrypoints.regression_coverage import load_catalog
 from tools.entrypoints.regression_suite import validate
 
 
@@ -126,6 +134,45 @@ class CIProfileTest(unittest.TestCase):
                 self.assertEqual(result.exception.code, 2)
                 run.assert_not_called()
             self.assertFalse((root / 'run').exists())
+
+    def test_thread_drift_allowance_is_explicit_endurance_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = ['regression_ci', '--lbctl', 'unused', '--output', str(root / 'run')]
+            with (
+                patch(
+                    'sys.argv',
+                    [*base, '--suite', 'endurance', '--thread-drift-allowance', '16'],
+                ),
+                patch('tools.entrypoints.regression_ci.run', return_value={'passed': True}) as run,
+                patch('builtins.print'),
+                self.assertRaises(SystemExit) as result,
+            ):
+                main()
+            self.assertEqual(result.exception.code, 0)
+            self.assertEqual(run.call_args.args[0].thread_drift_allowance, 16)
+            for extra in (
+                ['--suite', 'smoke', '--thread-drift-allowance', '16'],
+                ['--suite', 'endurance', '--thread-drift-allowance', '-1'],
+                ['--suite', 'endurance', '--thread-drift-allowance', 'nan'],
+                ['--suite', 'endurance', '--thread-drift-allowance', 'inf'],
+            ):
+                with (
+                    self.subTest(extra=extra),
+                    patch('sys.argv', [*base, *extra]),
+                    patch('tools.entrypoints.regression_ci.run') as run,
+                    patch('sys.stderr'),
+                    self.assertRaises(SystemExit) as result,
+                ):
+                    main()
+                self.assertEqual(result.exception.code, 2)
+                run.assert_not_called()
+
+    def test_thread_drift_allowance_updates_every_resource_target(self):
+        profile, _ = suite_profile('endurance', 'thread-targets')
+        apply_thread_drift_allowance(profile, 16)
+        for target in ('core', 'runtime', 'box'):
+            self.assertEqual(profile['resource_limits']['targets'][target]['threads'], 16)
 
     def test_local_groups_are_explicit_and_smoke_rejects_them(self):
         profile, _ = suite_profile('daily', 'test-run', ['resources'])
@@ -448,20 +495,29 @@ class MixedScheduleTest(unittest.TestCase):
         steps = self.workflow()['jobs']['endurance']['steps']
         return {step.get('name'): step.get('run') for step in steps}
 
-    def test_daily_schedule_and_dispatch_run_both_mixed_and_scenarios_without_collision(self):
+    def test_daily_schedule_and_dispatch_run_three_isolated_lanes_without_collision(self):
         workflow = self.workflow()
-        workload_input = workflow[True]['workflow_dispatch']['inputs']['workload']
-        self.assertEqual(workload_input['default'], 'both')
-        self.assertEqual(workload_input['options'], ['both', 'mixed', 'contracts'])
+        inputs = workflow[True]['workflow_dispatch']['inputs']
+        workload_input = inputs['workload']
+        self.assertEqual(workload_input['default'], 'all')
+        self.assertEqual(workload_input['options'], ['all', 'both', 'mixed', 'contracts', 'faults'])
+        self.assertEqual(inputs['scenario_groups']['default'], 'resources lifecycle plugins')
+        self.assertNotIn('faults', inputs['scenario_groups']['default'].split())
         job_env = workflow['jobs']['endurance']['env']
-        self.assertEqual(job_env['WORKLOAD'], "${{ github.event_name == 'schedule' && 'both' || inputs.workload }}")
+        self.assertEqual(job_env['WORKLOAD'], "${{ github.event_name == 'schedule' && 'all' || inputs.workload }}")
+        self.assertEqual(
+            job_env['SCENARIO_GROUPS'],
+            "${{ github.event_name == 'schedule' && 'resources lifecycle plugins' || inputs.scenario_groups }}",
+        )
 
-        command = self.commands()['Run daily mixed load and scenario contracts']
-        for event, requested, expected_suites in [
-            ('schedule', 'both', ['endurance', 'scenarios']),
-            ('workflow_dispatch', 'both', ['endurance', 'scenarios']),
-            ('workflow_dispatch', 'mixed', ['endurance']),
-            ('workflow_dispatch', 'contracts', ['scenarios']),
+        command = self.commands()['Run daily mixed load, contracts, and fault drills']
+        for event, requested, expected_lanes in [
+            ('schedule', 'all', ['mixed', 'contracts', 'faults']),
+            ('workflow_dispatch', 'all', ['mixed', 'contracts', 'faults']),
+            ('workflow_dispatch', 'both', ['mixed', 'contracts', 'faults']),
+            ('workflow_dispatch', 'mixed', ['mixed']),
+            ('workflow_dispatch', 'contracts', ['contracts']),
+            ('workflow_dispatch', 'faults', ['faults']),
         ]:
             with self.subTest(event=event, requested=requested), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
@@ -482,31 +538,74 @@ class MixedScheduleTest(unittest.TestCase):
                         'WORKLOAD': requested,
                         'TEST_CALLS': str(root / 'calls.txt'),
                         'LBCTL_BIN': '/usr/local/bin/lbctl',
-                        'SCENARIO_GROUPS': 'faults lifecycle',
-                        'EXTRA_PLUGINS': 'misc/EssentialCommands',
+                        'SCENARIO_GROUPS': 'resources lifecycle plugins',
+                        'EXTRA_PLUGINS': 'misc/EssentialCommands misc/FAQManager',
                         'RESTART_SERVICES': 'true',
                     },
                 )
                 calls = [line.split() for line in (root / 'calls.txt').read_text().splitlines()]
-                self.assertEqual(len(calls), len(expected_suites))
-                suites = [args[args.index('--suite') + 1] for args in calls]
+                self.assertEqual(len(calls), len(expected_lanes))
                 outputs = [args[args.index('--output') + 1] for args in calls]
-                self.assertEqual(suites, expected_suites)
                 self.assertEqual(len(set(outputs)), len(outputs))
+                self.assertEqual(outputs, [f'.qa/daily/{lane}/run' for lane in expected_lanes])
                 self.assertEqual((root / '.qa/daily-workload.txt').read_text().strip(), requested)
-                if 'endurance' in expected_suites:
-                    mixed_call = calls[suites.index('endurance')]
-                    self.assertEqual(mixed_call[mixed_call.index('--output') + 1], '.qa/daily/mixed/run')
+                calls_by_lane = dict(zip(expected_lanes, calls))
+                if 'mixed' in calls_by_lane:
+                    mixed_call = calls_by_lane['mixed']
+                    self.assertEqual(mixed_call[mixed_call.index('--suite') + 1], 'endurance')
                     self.assertNotIn('--scenario-groups', mixed_call)
+                    self.assertNotIn('--restart-services', mixed_call)
                     self.assertEqual((root / '.qa/daily/mixed/daily-workload.txt').read_text().strip(), 'mixed')
                     self.assertEqual((root / '.qa/daily/mixed/step-outcome.txt').read_text().strip(), 'success')
-                if 'scenarios' in expected_suites:
-                    scenarios_call = calls[suites.index('scenarios')]
-                    self.assertEqual(scenarios_call[scenarios_call.index('--output') + 1], '.qa/daily/scenarios/run')
-                    self.assertIn('--scenario-groups', scenarios_call)
-                    self.assertIn('--restart-services', scenarios_call)
-                    self.assertEqual((root / '.qa/daily/scenarios/daily-workload.txt').read_text().strip(), 'contracts')
-                    self.assertEqual((root / '.qa/daily/scenarios/step-outcome.txt').read_text().strip(), 'success')
+                if 'contracts' in calls_by_lane:
+                    contracts_call = calls_by_lane['contracts']
+                    self.assertEqual(contracts_call[contracts_call.index('--suite') + 1], 'scenarios')
+                    self.assertIn('--scenario-groups', contracts_call)
+                    self.assertNotIn('faults', contracts_call)
+                    self.assertNotIn('--restart-services', contracts_call)
+                    self.assertIn('--extra-plugins', contracts_call)
+                    self.assertEqual((root / '.qa/daily/contracts/daily-workload.txt').read_text().strip(), 'contracts')
+                    self.assertEqual((root / '.qa/daily/contracts/step-outcome.txt').read_text().strip(), 'success')
+                if 'faults' in calls_by_lane:
+                    faults_call = calls_by_lane['faults']
+                    self.assertEqual(faults_call[faults_call.index('--suite') + 1], 'scenarios')
+                    self.assertEqual(
+                        faults_call[
+                            faults_call.index('--scenario-groups') + 1 : faults_call.index('--restart-services')
+                        ],
+                        ['faults'],
+                    )
+                    self.assertIn('--restart-services', faults_call)
+                    self.assertNotIn('--extra-plugins', faults_call)
+                    self.assertEqual((root / '.qa/daily/faults/daily-workload.txt').read_text().strip(), 'faults')
+                    self.assertEqual((root / '.qa/daily/faults/step-outcome.txt').read_text().strip(), 'success')
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_stub = bindir / 'uv'
+            uv_stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\n')
+            uv_stub.chmod(0o700)
+            rejected = subprocess.run(
+                ['bash', '-e', '-c', command],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'WORKLOAD': 'contracts',
+                    'TEST_CALLS': str(root / 'calls.txt'),
+                    'LBCTL_BIN': '/usr/local/bin/lbctl',
+                    'SCENARIO_GROUPS': 'faults resources',
+                    'EXTRA_PLUGINS': 'misc/EssentialCommands',
+                    'RESTART_SERVICES': 'true',
+                },
+            )
+            self.assertEqual(rejected.returncode, 2)
+            self.assertIn('contracts lane excludes faults', rejected.stderr)
+            self.assertFalse((root / 'calls.txt').exists())
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -525,19 +624,20 @@ class MixedScheduleTest(unittest.TestCase):
                 env={
                     **os.environ,
                     'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
-                    'WORKLOAD': 'both',
+                    'WORKLOAD': 'all',
                     'TEST_CALLS': str(root / 'calls.txt'),
                     'LBCTL_BIN': '/usr/local/bin/lbctl',
-                    'SCENARIO_GROUPS': 'faults',
-                    'EXTRA_PLUGINS': 'misc/EssentialCommands',
+                    'SCENARIO_GROUPS': 'resources lifecycle plugins',
+                    'EXTRA_PLUGINS': 'misc/EssentialCommands misc/FAQManager',
                     'RESTART_SERVICES': 'true',
                 },
             )
             self.assertEqual(result.returncode, 1)
             calls = (root / 'calls.txt').read_text().splitlines()
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls), 3)
             self.assertEqual((root / '.qa/daily/mixed/step-outcome.txt').read_text().strip(), 'failure')
-            self.assertEqual((root / '.qa/daily/scenarios/step-outcome.txt').read_text().strip(), 'success')
+            self.assertEqual((root / '.qa/daily/contracts/step-outcome.txt').read_text().strip(), 'success')
+            self.assertEqual((root / '.qa/daily/faults/step-outcome.txt').read_text().strip(), 'success')
 
     def test_daily_coverage_dashboard_publishes_p0_p1_p2_progress_and_rejects_missing_lane(self):
         repo_root = Path(__file__).resolve().parents[2]
@@ -562,15 +662,67 @@ class MixedScheduleTest(unittest.TestCase):
                 '127.0.0.1:1 GET /api/v1/plugins 1.1 200 1 1\n'
             )
 
-            scenarios_suite = root / '.qa/daily/scenarios/run/gate/suite'
-            scenarios_suite.mkdir(parents=True)
-            (scenarios_suite / 'profile.json').write_text(
+            contracts_suite = root / '.qa/daily/contracts/run/gate/suite'
+            contracts_suite.mkdir(parents=True)
+            (contracts_suite / 'profile.json').write_text(
                 json.dumps({'coverage_suite': 'scenarios', 'smoke': {}, 'cases': [{'name': 'identity'}]})
             )
-            (scenarios_suite / 'cases.json').write_text(
+            (contracts_suite / 'cases.json').write_text(
                 json.dumps([{'case': 'identity', 'status': 'passed', 'assertions': {'response': 'passed'}}])
             )
-            (root / '.qa/daily/scenarios/run/core.log').write_text(
+            (root / '.qa/daily/contracts/run/core.log').write_text(
+                '[2026-11-28 00:00:00+00:00] INFO  [CORE.HTTP] access (logging.py:1) [1][t][ws=w][y] '
+                '127.0.0.1:1 GET /api/v1/plugins 1.1 200 1 1\n'
+            )
+
+            faults_suite = root / '.qa/daily/faults/run/gate/suite'
+            faults_suite.mkdir(parents=True)
+            (faults_suite / 'profile.json').write_text(
+                json.dumps({'coverage_suite': 'scenarios', 'smoke': {}, 'cases': [{'name': 'tools.path_escape'}]})
+            )
+            (faults_suite / 'cases.json').write_text(
+                json.dumps(
+                    [
+                        {
+                            'case': 'tools.path_escape',
+                            'status': 'passed',
+                            'assertions': {
+                                'run_status': 'passed',
+                                'path_rejected': 'passed',
+                                'no_file_content': 'passed',
+                            },
+                        }
+                    ]
+                )
+            )
+            restart_checks = root / '.qa/daily/faults/run/restart-checks'
+            restart_checks.mkdir(parents=True)
+            (restart_checks / 'profile.json').write_text(
+                json.dumps(
+                    {
+                        'coverage_suite': 'scenarios',
+                        'smoke': {},
+                        'cases': [{'name': 'runtime_restart_recovery'}],
+                    }
+                )
+            )
+            (restart_checks / 'cases.json').write_text(
+                json.dumps(
+                    [
+                        {
+                            'case': 'runtime_restart_recovery',
+                            'status': 'passed',
+                            'assertions': {
+                                'process_replaced': 'passed',
+                                'no_false_success': 'passed',
+                                'interrupted_terminal': 'passed',
+                                'response_after_restart': 'passed',
+                            },
+                        }
+                    ]
+                )
+            )
+            (root / '.qa/daily/faults/run/core.log').write_text(
                 '[2026-11-28 00:00:00+00:00] INFO  [CORE.HTTP] access (logging.py:1) [1][t][ws=w][y] '
                 '127.0.0.1:1 GET /api/v1/plugins 1.1 200 1 1\n'
             )
@@ -580,7 +732,7 @@ class MixedScheduleTest(unittest.TestCase):
                 **os.environ,
                 'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
                 'PYTHONPATH': str(repo_root),
-                'WORKLOAD': 'both',
+                'WORKLOAD': 'all',
                 'GITHUB_STEP_SUMMARY': str(summary),
             }
             result = subprocess.run(['bash', '-e', '-c', command], cwd=root, capture_output=True, text=True, env=env)
@@ -590,9 +742,12 @@ class MixedScheduleTest(unittest.TestCase):
             self.assertIn('| P0 |', summary_text)
             self.assertIn('| P1 |', summary_text)
             self.assertIn('| P2 |', summary_text)
-            self.assertTrue((root / '.qa/daily/coverage/coverage.json').is_file())
+            coverage = json.loads((root / '.qa/daily/coverage/coverage.json').read_text())
+            contracts_by_id = {item['id']: item['status'] for item in coverage['contracts']}
+            self.assertEqual(contracts_by_id.get('runtime.restart_recovery'), 'passed')
+            self.assertEqual(contracts_by_id.get('tools.path_escape'), 'passed')
 
-            (scenarios_suite / 'profile.json').unlink()
+            (faults_suite / 'profile.json').unlink()
             missing_result = subprocess.run(
                 ['bash', '-e', '-c', command],
                 cwd=root,
@@ -601,7 +756,7 @@ class MixedScheduleTest(unittest.TestCase):
                 env=env,
             )
             self.assertEqual(missing_result.returncode, 1)
-            self.assertIn('Missing suite coverage evidence for lane(s): scenarios', missing_result.stderr)
+            self.assertIn('Missing suite coverage evidence for lane(s): faults', missing_result.stderr)
 
     def test_mixed_summary_requires_its_independent_execution_evidence(self):
         for mixed in (None, {'passed': False, 'outcome': 'INCOMPLETE'}, {'passed': True, 'outcome': 'PASS'}):
@@ -635,15 +790,31 @@ class MixedScheduleTest(unittest.TestCase):
             self.assertIn('1200-second outer process guard', report.stdout)
 
     def test_workload_marker_cannot_hide_missing_mixed_evidence(self):
+        for marker in ('contracts', 'faults'):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder) / 'daily'
+                (root / 'gate/suite').mkdir(parents=True)
+                (root.parent / 'daily-workload.txt').write_text(marker + '\n')
+                (root / 'gate/gate.json').write_text(json.dumps({'passed': True, 'mixed': {'passed': True}}))
+                (root / 'gate/suite/summary.json').write_text(json.dumps({'passed': True}))
+                result = run_report('daily', root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("conflicts with recorded 'mixed' run", result.stdout)
+
+    def test_faults_workload_marker_reports_fault_lane_and_300s_budget(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder) / 'daily'
+            root = Path(folder) / 'faults' / 'run'
             (root / 'gate/suite').mkdir(parents=True)
-            (root.parent / 'daily-workload.txt').write_text('contracts\n')
-            (root / 'gate/gate.json').write_text(json.dumps({'passed': True, 'mixed': {'passed': True}}))
+            (root.parent / 'daily-workload.txt').write_text('faults\n')
+            (root / 'gate/suite/profile.json').write_text(json.dumps({'coverage_suite': 'scenarios'}))
+            (root / 'gate/gate.json').write_text(
+                json.dumps({'passed': True, 'scenario_groups': ['faults'], 'budget_seconds': 300})
+            )
             (root / 'gate/suite/summary.json').write_text(json.dumps({'passed': True}))
             result = run_report('daily', root)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("conflicts with recorded 'mixed' run", result.stdout)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('Daily regression: PASS', result.stdout)
+            self.assertIn('Workload: `faults`. Configured execution guard: 300 seconds.', result.stdout)
 
     def test_required_daily_jobs_fail_for_cancel_skip_missing_and_failure(self):
         path = Path(__file__).resolve().parents[2] / '.github/workflows/daily-endurance.yml'
@@ -662,6 +833,8 @@ class MixedScheduleTest(unittest.TestCase):
             (True, False, manual, 0),
             (False, False, workload_only, 0),
             (False, False, {**workload_only, 'persistence-runtime': 'skipped'}, 1),
+            (False, False, {**workload_only, 'postgres-endurance': 'skipped'}, 1),
+            (False, False, {**workload_only, 'postgres-endurance': 'failure'}, 1),
             (True, True, {name: state for name, state in daily.items() if name != 'migrations'}, 1),
             *[(True, True, {**daily, 'migrations': state}, 1) for state in ('failure', 'skipped', 'cancelled')],
         ]
@@ -684,6 +857,560 @@ class MixedScheduleTest(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, expected, result.stderr)
                     self.assertIn('migrations', summary.read_text())
+
+    def test_state_isolation_workloads_report_matching_budgets_and_reject_conflicts(self):
+        for suite_name, expected_budget in (
+            ('state', 300),
+            ('isolation', 300),
+            ('cli', 180),
+            ('plugin-lifecycle', 600),
+        ):
+            with self.subTest(suite=suite_name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder) / suite_name / 'run'
+                (root / 'gate/suite').mkdir(parents=True)
+                (root.parent / 'daily-workload.txt').write_text(suite_name + '\n')
+                (root / 'gate/suite/profile.json').write_text(json.dumps({'coverage_suite': suite_name}))
+                (root / 'gate/gate.json').write_text(json.dumps({'passed': True, 'budget_seconds': expected_budget}))
+                (root / 'gate/suite/summary.json').write_text(json.dumps({'passed': True}))
+                result = run_report('daily', root)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('Daily regression: PASS', result.stdout)
+                self.assertIn(
+                    f'Workload: `{suite_name}`. Configured execution guard: {expected_budget} seconds.',
+                    result.stdout,
+                )
+
+                wrong = 'cli' if suite_name != 'cli' else 'state'
+                (root.parent / 'daily-workload.txt').write_text(wrong + '\n')
+                conflict = run_report('daily', root)
+                self.assertEqual(conflict.returncode, 1)
+                self.assertIn(f"conflicts with recorded '{suite_name}' run", conflict.stdout)
+
+    def test_state_isolation_job_isolates_outputs_allowlists_and_excludes_pr_ci(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        workflow = self.workflow()
+        self.assertEqual(set(workflow[True].keys()), {'schedule', 'workflow_dispatch'})
+        for pr_workflow in ('.github/workflows/run-tests.yml', '.github/workflows/core-smoke.yml'):
+            text = (repo_root / pr_workflow).read_text(encoding='utf-8')
+            for suite_name in ('state', 'isolation', 'cli', 'plugin-lifecycle'):
+                self.assertNotIn(f'--suite {suite_name}', text)
+
+        jobs = workflow['jobs']
+        job = jobs['state-isolation-contracts']
+        self.assertNotIn('needs', job)
+        self.assertEqual(job['env']['SPACE__DISABLE_TELEMETRY'], 'true')
+        steps = {step.get('name'): step for step in job['steps']}
+        upload = steps['Preserve state, isolation, CLI, and plugin-lifecycle evidence']
+        self.assertEqual(upload['with']['name'], 'daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}')
+
+        execute_cmd = steps['Run daily state, isolation, CLI, and plugin-lifecycle suites']['run']
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_stub = bindir / 'uv'
+            uv_stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\n')
+            uv_stub.chmod(0o700)
+            subprocess.run(
+                ['bash', '-e', '-c', execute_cmd],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                env={
+                    **os.environ,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'TEST_CALLS': str(root / 'calls.txt'),
+                    'LBCTL_BIN': '/usr/local/bin/lbctl',
+                },
+            )
+            calls = [line.split() for line in (root / 'calls.txt').read_text().splitlines()]
+            expected_suites = ['state', 'isolation', 'cli', 'plugin-lifecycle']
+            self.assertEqual(len(calls), 4)
+            self.assertEqual([args[args.index('--suite') + 1] for args in calls], expected_suites)
+            outputs = [args[args.index('--output') + 1] for args in calls]
+            self.assertEqual(len(set(outputs)), 4)
+            self.assertEqual(outputs, [f'.qa/daily-state-isolation/{name}/run' for name in expected_suites])
+            for args in calls:
+                self.assertNotIn('--scenario-groups', args)
+                self.assertNotIn('--restart-services', args)
+            for name in expected_suites:
+                self.assertEqual(
+                    (root / f'.qa/daily-state-isolation/{name}/daily-workload.txt').read_text().strip(), name
+                )
+                self.assertEqual(
+                    (root / f'.qa/daily-state-isolation/{name}/step-outcome.txt').read_text().strip(), 'success'
+                )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_stub = bindir / 'uv'
+            uv_stub.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\ncase "$*" in *"--suite state"*) exit 1 ;; esac\n'
+            )
+            uv_stub.chmod(0o700)
+            failed = subprocess.run(
+                ['bash', '-e', '-c', execute_cmd],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'TEST_CALLS': str(root / 'calls.txt'),
+                    'LBCTL_BIN': '/usr/local/bin/lbctl',
+                },
+            )
+            self.assertEqual(failed.returncode, 1)
+            self.assertEqual(len((root / 'calls.txt').read_text().splitlines()), 4)
+            self.assertEqual((root / '.qa/daily-state-isolation/state/step-outcome.txt').read_text().strip(), 'failure')
+            for name in ('isolation', 'cli', 'plugin-lifecycle'):
+                self.assertEqual(
+                    (root / f'.qa/daily-state-isolation/{name}/step-outcome.txt').read_text().strip(), 'success'
+                )
+
+        scan_step = steps['Scan service logs']
+        self.assertFalse(scan_step.get('continue-on-error', False))
+        self.assertIn('tools/log_scan_allowlist.yaml', scan_step['run'])
+        self.assertIn('tools/log_scan_fault_allowlist.yaml', scan_step['run'])
+
+        info_line = (
+            '[2026-11-29 00:00:00.000000+00:00] INFO  [CORE.HTTP] access (logging.py:89) '
+            '[1][MainThread/Task-1][ws=test][Y-abc] 127.0.0.1:1 GET /api/v1/plugins 1.1 200 10 1'
+        )
+        restart_disconnect_line = (
+            '[2026-11-29 00:00:01.000000+00:00] ERROR [CORE.API] handler_error (group.py:340) '
+            '[1][MainThread/Task-2][ws=test][Y-abc] Unhandled HTTP error '
+            'request_id=503ee655-c098-49e6-8f98-11106cff29ea method=GET path=/api/v1/plugins '
+            'langbot.pkg.plugin.errors.PluginRuntimeNotConnectedError: Plugin runtime is not connected'
+        )
+        unallowlisted_error = (
+            '[2026-11-29 00:00:02.000000+00:00] ERROR [CORE.APP] boom (app.py:1) '
+            '[1][MainThread/Task-3][ws=test][Y-abc] Unexpected unallowlisted failure'
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_wrapper = bindir / 'uv'
+            uv_wrapper.write_text(
+                f'#!/bin/sh\nif [ "$1" = "run" ] && [ "$2" = "--no-sync" ] && [ "$3" = "python" ]; then\n'
+                f'  shift 3\n  exec "{sys.executable}" "$@"\nfi\nexit 2\n',
+                encoding='utf-8',
+            )
+            uv_wrapper.chmod(0o700)
+            (root / 'tools').symlink_to(repo_root / 'tools')
+            for suite_name in ('state', 'isolation', 'cli', 'plugin-lifecycle'):
+                run_dir = root / '.qa/daily-state-isolation' / suite_name / 'run'
+                run_dir.mkdir(parents=True)
+                for log_name in ('core.log', 'runtime.log', 'box.log'):
+                    (run_dir / log_name).write_text(info_line + '\n', encoding='utf-8')
+            (root / '.qa/daily-state-isolation/state/run/core.log').write_text(
+                info_line + '\n' + restart_disconnect_line + '\n', encoding='utf-8'
+            )
+            summary = root / 'summary.md'
+            env = {
+                **os.environ,
+                'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                'PYTHONPATH': str(repo_root),
+                'GITHUB_STEP_SUMMARY': str(summary),
+            }
+            ok_proc = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
+
+            for strict_suite in ('isolation', 'cli', 'plugin-lifecycle'):
+                with self.subTest(strict_suite=strict_suite):
+                    log_path = root / '.qa/daily-state-isolation' / strict_suite / 'run/core.log'
+                    log_path.write_text(info_line + '\n' + restart_disconnect_line + '\n', encoding='utf-8')
+                    fail_proc = subprocess.run(
+                        ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+                    )
+                    self.assertEqual(fail_proc.returncode, 1)
+                    log_path.write_text(info_line + '\n', encoding='utf-8')
+
+            (root / '.qa/daily-state-isolation/state/run/core.log').write_text(
+                info_line + '\n' + unallowlisted_error + '\n', encoding='utf-8'
+            )
+            state_fail = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(state_fail.returncode, 1)
+
+    def test_unified_daily_coverage_job_covers_all_48_p0_contracts_and_fails_closed(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        jobs = self.workflow()['jobs']
+        coverage_job = jobs['coverage']
+        self.assertEqual(
+            coverage_job['needs'],
+            ['endurance', 'api-contracts', 'state-isolation-contracts', 'postgres-endurance'],
+        )
+        steps = {step.get('name'): step for step in coverage_job['steps']}
+        self.assertEqual(
+            steps['Download daily endurance artifacts']['with']['name'],
+            'daily-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+        self.assertEqual(
+            steps['Download daily API artifacts']['with']['name'],
+            'daily-api-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+        self.assertEqual(
+            steps['Download daily state and isolation artifacts']['with']['name'],
+            'daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+        self.assertEqual(
+            steps['Download daily PostgreSQL artifacts']['with']['name'],
+            'daily-pg-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+        self.assertEqual(
+            steps['Preserve unified blackbox coverage dashboard']['with']['name'],
+            'daily-coverage-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+
+        catalog = load_catalog()
+        bindings_map = {}
+        for contract in catalog['contracts']:
+            for binding in contract['bindings']:
+                bindings_map.setdefault((binding['profile'], binding['case']), []).append((contract['id'], binding))
+
+        def make_rows(csuite, cases):
+            rows = []
+            for case_name in cases:
+                entries = bindings_map.get((csuite, case_name), [])
+                combos = set()
+                all_checks = {}
+                contract_ids = set()
+                for cid, binding in entries:
+                    contract_ids.add(cid)
+                    for chk in binding['checks']:
+                        all_checks[chk] = 'passed'
+                    combos.add((binding.get('group_index'), binding.get('turn', binding.get('min_turn', 0))))
+                if not combos:
+                    combos.add((None, 0))
+                if csuite == 'api':
+                    rows.append(
+                        {
+                            'case': case_name,
+                            'status': 'passed',
+                            'assertions': all_checks,
+                            'contract_ids': sorted(contract_ids),
+                        }
+                    )
+                else:
+                    for gi, turn in sorted(combos, key=lambda x: (-1 if x[0] is None else x[0], x[1])):
+                        row = {'case': case_name, 'status': 'passed', 'assertions': dict(all_checks)}
+                        if gi is not None:
+                            row['group_index'] = gi
+                        if turn:
+                            row['turn'] = turn
+                        rows.append(row)
+            return rows
+
+        access_line = (
+            '[2026-11-29 00:00:00+00:00] INFO  [CORE.HTTP] access (logging.py:1) [1][t][ws=w][y] '
+            '127.0.0.1:1 GET /api/v1/plugins 1.1 200 1 1\n'
+        )
+        aggregate_cmd = steps['Aggregate unified daily blackbox coverage dashboard']['run']
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            (bindir / 'python').symlink_to(sys.executable)
+
+            suite_specs = [
+                (root / '.qa/artifacts/daily/daily/mixed/run', 'endurance', (), 'sqlite'),
+                (
+                    root / '.qa/artifacts/daily/daily/contracts/run',
+                    'scenarios',
+                    ['resources', 'lifecycle', 'plugins'],
+                    'sqlite',
+                ),
+                (root / '.qa/artifacts/daily/daily/faults/run', 'scenarios', ['faults'], 'sqlite'),
+                (root / '.qa/artifacts/api', 'api', (), 'sqlite'),
+                (root / '.qa/artifacts/state-isolation/state/run', 'state', (), 'sqlite'),
+                (root / '.qa/artifacts/state-isolation/isolation/run', 'isolation', (), 'sqlite'),
+                (root / '.qa/artifacts/state-isolation/cli/run', 'cli', (), 'sqlite'),
+                (root / '.qa/artifacts/state-isolation/plugin-lifecycle/run', 'plugin-lifecycle', (), 'sqlite'),
+                (root / '.qa/artifacts/pg/mixed/run', 'endurance', (), 'postgresql'),
+                (root / '.qa/artifacts/pg/state/run', 'state', (), 'postgresql'),
+            ]
+            for run_root, sname, groups, backend in suite_specs:
+                prof, _ = suite_profile(sname, 'test-run', groups=groups, api_seed=1, api_fixed_only=False)
+                prof['database_backend'] = backend
+                if backend == 'postgresql':
+                    prof['vars']['core_db_url'] = '[REDACTED]'
+                suite_dir = run_root / 'gate/suite'
+                suite_dir.mkdir(parents=True)
+                (suite_dir / 'profile.json').write_text(json.dumps(prof))
+                rows = make_rows(prof['coverage_suite'], [case['name'] for case in prof['cases']])
+                if 'smoke' in prof:
+                    (suite_dir / 'cases.json').write_text(json.dumps(rows))
+                else:
+                    for phase in prof['phases']:
+                        phase_dir = suite_dir / phase['name']
+                        phase_dir.mkdir(parents=True)
+                        (phase_dir / 'requests.jsonl').write_text('\n'.join(json.dumps(r) for r in rows) + '\n')
+                (run_root / 'core.log').write_text(access_line)
+
+            restart_dir = root / '.qa/artifacts/daily/daily/faults/run/restart-checks'
+            restart_dir.mkdir(parents=True)
+            restart_cases = ['runtime_restart_recovery', 'core_restart_history']
+            (restart_dir / 'profile.json').write_text(
+                json.dumps(
+                    {
+                        'coverage_suite': 'scenarios',
+                        'database_backend': 'sqlite',
+                        'smoke': {},
+                        'cases': [{'name': name} for name in restart_cases],
+                    }
+                )
+            )
+            (restart_dir / 'cases.json').write_text(json.dumps(make_rows('scenarios', restart_cases)))
+
+            summary = root / 'summary.md'
+            env = {
+                **os.environ,
+                'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                'PYTHONPATH': str(repo_root),
+                'WORKLOAD': 'all',
+                'RESTART_SERVICES': 'true',
+                'GITHUB_STEP_SUMMARY': str(summary),
+            }
+            ok = subprocess.run(['bash', '-e', '-c', aggregate_cmd], cwd=root, capture_output=True, text=True, env=env)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            coverage = json.loads((root / '.qa/daily-coverage/coverage.json').read_text())
+            self.assertEqual(coverage['evidence_errors'], [])
+            self.assertEqual(coverage['unclassified_cases'], [])
+            self.assertEqual(coverage['priorities']['P0']['total'], 48)
+            self.assertEqual(coverage['priorities']['P0']['passed'], 48)
+            self.assertEqual(coverage['priorities']['P0']['status']['not_run'], 0)
+            self.assertEqual(coverage['priorities']['P1']['status']['missing_test'], 0)
+            self.assertEqual(coverage['priorities']['P1']['status']['not_run'], 0)
+            self.assertEqual(coverage['priorities']['P2']['status']['missing_test'], 0)
+            self.assertEqual(coverage['priorities']['P2']['status']['not_run'], 2)
+            self.assertTrue(coverage['priority_gate']['passed'])
+            self.assertEqual(coverage['priority_gate']['passed_count'], 48)
+            self.assertEqual(coverage['kinds']['blackbox']['status']['missing_test'], 0)
+            not_run_blackbox = sorted(
+                item['id']
+                for item in coverage['contracts']
+                if item['kind'] == 'blackbox' and item['status'] == 'not_run'
+            )
+            self.assertEqual(not_run_blackbox, ['platform.real_adapter', 'retrieval.semantic_embedding'])
+            contracts_by_id = {item['id']: item['status'] for item in coverage['contracts']}
+            self.assertEqual(contracts_by_id['persistence.postgres_parity'], 'passed')
+            for area, expected_passed in (('api', 8), ('cli', 3), ('state', 4), ('isolation', 5), ('persistence', 5)):
+                self.assertEqual(coverage['areas'][area]['passed'], expected_passed)
+                self.assertEqual(coverage['areas'][area]['status']['not_run'], 0)
+            summary_text = summary.read_text()
+            self.assertIn('| P0 | 48/48 | 100.0% | 0 | 0 | 0 | 0 | 0 |', summary_text)
+            self.assertIn('Required blackbox priorities: P0 — PASS (48/48).', summary_text)
+
+            api_profile = root / '.qa/artifacts/api/gate/suite/profile.json'
+            saved_api_profile = api_profile.read_text()
+            api_profile.unlink()
+            missing_api = subprocess.run(
+                ['bash', '-e', '-c', aggregate_cmd], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(missing_api.returncode, 1)
+            self.assertIn('Missing suite coverage evidence for suite(s): api', missing_api.stderr)
+            api_profile.write_text(saved_api_profile)
+
+            for pg_lane in ('mixed', 'state'):
+                with self.subTest(missing_pg_lane=pg_lane):
+                    pg_profile = root / f'.qa/artifacts/pg/{pg_lane}/run/gate/suite/profile.json'
+                    saved_pg_profile = pg_profile.read_text()
+                    pg_profile.unlink()
+                    missing_pg = subprocess.run(
+                        ['bash', '-e', '-c', aggregate_cmd], cwd=root, capture_output=True, text=True, env=env
+                    )
+                    self.assertEqual(missing_pg.returncode, 1)
+                    self.assertIn(f'Missing suite coverage evidence for suite(s): pg-{pg_lane}', missing_pg.stderr)
+                    partial_coverage = json.loads((root / '.qa/daily-coverage/coverage.json').read_text())
+                    partial_contracts = {item['id']: item['status'] for item in partial_coverage['contracts']}
+                    self.assertEqual(partial_contracts['persistence.postgres_parity'], 'incomplete')
+                    pg_profile.write_text(saved_pg_profile)
+
+            restart_profile = restart_dir / 'profile.json'
+            restart_profile.unlink()
+            missing_restart = subprocess.run(
+                ['bash', '-e', '-c', aggregate_cmd], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(missing_restart.returncode, 1)
+            self.assertIn('Missing suite coverage evidence for suite(s): faults/restart-checks', missing_restart.stderr)
+
+    def test_postgres_endurance_job_uses_pgvector_isolated_dbs_strict_log_scan_and_excludes_pr_ci(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        workflow = self.workflow()
+        self.assertEqual(set(workflow[True].keys()), {'schedule', 'workflow_dispatch'})
+        for pr_workflow in ('.github/workflows/run-tests.yml', '.github/workflows/core-smoke.yml'):
+            text = (repo_root / pr_workflow).read_text(encoding='utf-8')
+            self.assertNotIn('--database-url', text)
+            self.assertNotIn('daily-pg', text)
+
+        job = workflow['jobs']['postgres-endurance']
+        self.assertNotIn('if', job)
+        self.assertNotIn('needs', job)
+        self.assertEqual(job['timeout-minutes'], 60)
+        self.assertEqual(job['env']['SPACE__DISABLE_TELEMETRY'], 'true')
+        pg_service = job['services']['postgres']
+        self.assertEqual(pg_service['image'], 'pgvector/pgvector:pg16')
+        self.assertEqual(pg_service['ports'], ['127.0.0.1:5432:5432'])
+        self.assertIn('pg_isready', pg_service['options'])
+        self.assertTrue(pg_service['env'].get('POSTGRES_DB'))
+
+        steps = {step.get('name'): step for step in job['steps']}
+        prepare_cmd = steps['Prepare isolated PostgreSQL databases']['run']
+        self.assertIn('CREATE DATABASE', prepare_cmd)
+        self.assertIn('SHOW max_connections', prepare_cmd)
+
+        upload = steps['Preserve PostgreSQL endurance and durable state evidence']
+        self.assertEqual(upload['with']['name'], 'daily-pg-${{ github.run_id }}-${{ github.run_attempt }}')
+        self.assertNotIn('.private', upload['with']['path'])
+
+        execute_cmd = steps['Run daily PostgreSQL mixed load and durable state suites']['run']
+        base_env = {
+            **os.environ,
+            'LBCTL_BIN': '/usr/local/bin/lbctl',
+            'PG_USER': job['env']['PG_USER'],
+            'PG_PASSWORD': job['env']['PG_PASSWORD'],
+            'PG_MIXED_DB': job['env']['PG_MIXED_DB'],
+            'PG_STATE_DB': job['env']['PG_STATE_DB'],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_stub = bindir / 'uv'
+            uv_stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\n')
+            uv_stub.chmod(0o700)
+            subprocess.run(
+                ['bash', '-e', '-c', execute_cmd],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                env={
+                    **base_env,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'TEST_CALLS': str(root / 'calls.txt'),
+                },
+            )
+            calls = [line.split() for line in (root / 'calls.txt').read_text().splitlines()]
+            self.assertEqual(len(calls), 2)
+            self.assertEqual([args[args.index('--suite') + 1] for args in calls], ['endurance', 'state'])
+            db_urls = [args[args.index('--database-url') + 1] for args in calls]
+            self.assertEqual(len(set(db_urls)), 2)
+            self.assertTrue(db_urls[0].endswith('/' + job['env']['PG_MIXED_DB']))
+            self.assertTrue(db_urls[1].endswith('/' + job['env']['PG_STATE_DB']))
+            self.assertEqual(
+                [args[args.index('--output') + 1] for args in calls],
+                ['.qa/daily-pg/mixed/run', '.qa/daily-pg/state/run'],
+            )
+            self.assertEqual((root / '.qa/daily-pg/mixed/daily-workload.txt').read_text().strip(), 'mixed')
+            self.assertEqual((root / '.qa/daily-pg/state/daily-workload.txt').read_text().strip(), 'state')
+            self.assertEqual((root / '.qa/daily-pg/mixed/step-outcome.txt').read_text().strip(), 'success')
+            self.assertEqual((root / '.qa/daily-pg/state/step-outcome.txt').read_text().strip(), 'success')
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_stub = bindir / 'uv'
+            uv_stub.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_CALLS"\ncase "$*" in *"--suite endurance"*) exit 1 ;; esac\n'
+            )
+            uv_stub.chmod(0o700)
+            failed = subprocess.run(
+                ['bash', '-e', '-c', execute_cmd],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env={
+                    **base_env,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'TEST_CALLS': str(root / 'calls.txt'),
+                },
+            )
+            self.assertEqual(failed.returncode, 1)
+            self.assertEqual(len((root / 'calls.txt').read_text().splitlines()), 2)
+            self.assertEqual((root / '.qa/daily-pg/mixed/step-outcome.txt').read_text().strip(), 'failure')
+            self.assertEqual((root / '.qa/daily-pg/state/step-outcome.txt').read_text().strip(), 'success')
+
+        scan_step = steps['Scan service logs']
+        self.assertFalse(scan_step.get('continue-on-error', False))
+        self.assertIn('tools/log_scan_allowlist.yaml', scan_step['run'])
+        self.assertIn('tools/log_scan_fault_allowlist.yaml', scan_step['run'])
+
+        info_line = (
+            '[2026-11-29 00:00:00.000000+00:00] INFO  [CORE.HTTP] access (logging.py:89) '
+            '[1][MainThread/Task-1][ws=test][Y-abc] 127.0.0.1:1 GET /api/v1/plugins 1.1 200 10 1'
+        )
+        restart_disconnect_line = (
+            '[2026-11-29 00:00:01.000000+00:00] ERROR [CORE.API] handler_error (group.py:340) '
+            '[1][MainThread/Task-2][ws=test][Y-abc] Unhandled HTTP error '
+            'request_id=503ee655-c098-49e6-8f98-11106cff29ea method=GET path=/api/v1/plugins '
+            'langbot.pkg.plugin.errors.PluginRuntimeNotConnectedError: Plugin runtime is not connected'
+        )
+        unallowlisted_error = (
+            '[2026-11-29 00:00:02.000000+00:00] ERROR [CORE.APP] boom (app.py:1) '
+            '[1][MainThread/Task-3][ws=test][Y-abc] Unexpected unallowlisted failure'
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            uv_wrapper = bindir / 'uv'
+            uv_wrapper.write_text(
+                f'#!/bin/sh\nif [ "$1" = "run" ] && [ "$2" = "--no-sync" ] && [ "$3" = "python" ]; then\n'
+                f'  shift 3\n  exec "{sys.executable}" "$@"\nfi\nexit 2\n',
+                encoding='utf-8',
+            )
+            uv_wrapper.chmod(0o700)
+            (root / 'tools').symlink_to(repo_root / 'tools')
+            for lane in ('mixed', 'state'):
+                run_dir = root / '.qa/daily-pg' / lane / 'run'
+                run_dir.mkdir(parents=True)
+                for log_name in ('core.log', 'runtime.log', 'box.log'):
+                    (run_dir / log_name).write_text(info_line + '\n', encoding='utf-8')
+            (root / '.qa/daily-pg/state/run/core.log').write_text(
+                info_line + '\n' + restart_disconnect_line + '\n', encoding='utf-8'
+            )
+            summary = root / 'summary.md'
+            env = {
+                **os.environ,
+                'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                'PYTHONPATH': str(repo_root),
+                'GITHUB_STEP_SUMMARY': str(summary),
+            }
+            ok_proc = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
+
+            # Non-fault mixed PG lane must enforce strict 0-blocking allowlist.
+            (root / '.qa/daily-pg/mixed/run/core.log').write_text(
+                info_line + '\n' + restart_disconnect_line + '\n', encoding='utf-8'
+            )
+            mixed_fail = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(mixed_fail.returncode, 1)
+            (root / '.qa/daily-pg/mixed/run/core.log').write_text(info_line + '\n', encoding='utf-8')
+
+            # Unallowlisted errors on state PG lane must also fail closed.
+            (root / '.qa/daily-pg/state/run/core.log').write_text(
+                info_line + '\n' + unallowlisted_error + '\n', encoding='utf-8'
+            )
+            state_fail = subprocess.run(
+                ['bash', '-e', '-c', scan_step['run']], cwd=root, capture_output=True, text=True, env=env
+            )
+            self.assertEqual(state_fail.returncode, 1)
 
 
 if __name__ == '__main__':

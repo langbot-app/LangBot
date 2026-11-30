@@ -1606,6 +1606,14 @@ class Handler(abc.ABC):
                 del self.resp_waiters[this_seq_id]
             if this_seq_id in self.resp_queues:
                 del self.resp_queues[this_seq_id]
+            # Consume any disconnect exception placed on the waiter while
+            # sending, timing out, or cancelling so GC never reports
+            # "Future exception was never retrieved" after the caller exits.
+            if future.done():
+                if not future.cancelled():
+                    future.exception()
+            else:
+                future.cancel()
 
     async def _cancel_peer_action(
         self,

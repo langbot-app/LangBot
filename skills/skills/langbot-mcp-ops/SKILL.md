@@ -6,10 +6,10 @@ description: Operate a LangBot instance through its built-in MCP (Model Context 
 # LangBot MCP Operations
 
 LangBot exposes an **MCP server** so AI agents can manage an instance
-programmatically. It mirrors a curated subset of the HTTP service API. Workspace
-capabilities are being unified under the Application API catalog
-(`pkg/api/application/`; see Unified API in the root `AGENTS.md`); MCP tool names
-are not necessarily the catalog operation IDs.
+programmatically. It mirrors an explicit allowlist over the Application API
+catalog (`pkg/api/application/`; see Unified API in the root `AGENTS.md`). Each
+tool reuses its catalog `Operation` input schema, permission, tenant scope and
+audit behavior. MCP-specific adapters are limited to Artifact byte conversion.
 
 ## Endpoint
 
@@ -126,6 +126,7 @@ with `enable_all_plugins=false` denies its AI-callable tools, while allowing its
 | `list_bots` / `get_bot` / `create_bot` / `update_bot` / `delete_bot` | Manage messaging-platform bots (secrets redacted on read); supports `message_policy` and `command_settings` |
 | `list_plugin_commands` | List commands provided by installed plugins in the current Workspace |
 | `list_bot_event_route_statuses` | Inspect bot event-route runtime status |
+| `list_plugin_webhooks` | List the public URLs of an installed plugin's Webhook components (`author`, `plugin_name`) for configuring external systems |
 | `list_bot_plugin_registrations` | Inspect bot or route plugin commands and Chat event hooks |
 | `list_message_upgrade_checks` | List message-policy upgrade checks and migration reports |
 | `sync_bot_platform_commands` | Synchronize the running bot’s platform command menu |
@@ -138,11 +139,11 @@ with `enable_all_plugins=false` denies its AI-callable tools, while allowing its
 | `list_knowledge_bases` / `get_knowledge_base` / `retrieve_knowledge_base` | RAG knowledge bases (incl. semantic search) |
 | `list_mcp_servers` | External MCP servers LangBot connects to (as a client) |
 | `list_skills` / `get_skill` | Installed skills |
-| `list_knowledge_engines` / `get_knowledge_engine_schema` / `list_knowledge_parsers` | Discover RAG configuration |
+| `list_knowledge_engines` / `get_knowledge_creation_schema` / `get_knowledge_retrieval_schema` / `list_knowledge_parsers` | Discover RAG configuration |
 | `get_pipeline_extensions` / `update_pipeline_extensions` | Read or completely replace extension bindings; all lists and switches required |
 | `run_pipeline` | One fresh-session turn; requires `runtime.operate`, executes configured models/tools, never auto-retry an unknown outcome |
-| `get_monitoring_records` / `get_monitoring_details` | Bounded Workspace records and existing message/session details |
-| `get_sandbox_diagnostics` | Read status (`resource.view`), sessions/errors (`audit.view`); managed sandbox admission still applies |
+| `get_monitoring_*` tools | Bounded Workspace records and existing message/session details, each following its ApplicationAPI operation schema |
+| `get_sandbox_status` / `list_sandbox_sessions` / `list_sandbox_errors` | Read status (`resource.view`), sessions/errors (`audit.view`); managed sandbox admission still applies |
 
 Mutating tools (`create_*`, `update_*`) take a JSON object matching the same
 shape as the corresponding HTTP API request body. Discover resources with the
@@ -202,14 +203,16 @@ state as well; it is not the same operation as disconnecting an account.
 
 ## Implementation & maintenance (for LangBot developers)
 
-- Server: `src/langbot/pkg/api/mcp/server.py` (FastMCP). Tools call the service
-  layer directly, so the MCP surface stays aligned with the API.
+- Server: `src/langbot/pkg/api/mcp/server.py` and
+  `src/langbot/pkg/api/mcp/declarative.py` (FastMCP). The declarative exposure
+  table calls `ApplicationAPI.execute`; only Artifact byte conversion remains a
+  protocol adapter.
 - Mount: `src/langbot/pkg/api/mcp/mount.py` — an ASGI dispatcher fronting Quart,
   authenticating `/mcp` requests, running the streamable-HTTP session manager.
 - Smoke test: `tests/manual/mcp_smoke.py`.
 
-> When you add, remove, or change an HTTP API endpoint that should be
-> agent-accessible, update the corresponding MCP tool **and** this skill. The
+> When you add, remove, or change an ApplicationAPI operation that should be
+> agent-accessible, update the explicit MCP exposure table and this skill. The
 > MCP tool surface and the API must stay aligned (see `AGENTS.md`).
 
 ## Pitfalls

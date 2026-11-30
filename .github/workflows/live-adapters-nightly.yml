@@ -1,0 +1,469 @@
+name: Live Adapters Nightly
+
+on:
+  schedule:
+    # 05:17 Asia/Shanghai; GitHub schedules use UTC and may start late.
+    - cron: '17 21 * * *'
+  workflow_dispatch:
+    inputs:
+      require_live_embedding:
+        description: 'Require credentialed real semantic embedding verification (fail-closed, no mock fallback)'
+        type: boolean
+        default: true
+      require_live_adapter:
+        description: 'Require credentialed real LLM + OneBot v11 platform adapter verification (fail-closed, no mock fallback)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-adapters-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  live-embedding:
+    name: Live semantic embedding retrieval (P2)
+    if: github.event_name == 'schedule' || inputs.require_live_embedding
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+    steps:
+      - name: Verify required live embedding secrets (fail-closed)
+        env:
+          LIVE_EMBEDDING_API_KEY: ${{ secrets.LIVE_EMBEDDING_API_KEY }}
+          LIVE_EMBEDDING_BASE_URL: ${{ secrets.LIVE_EMBEDDING_BASE_URL || vars.LIVE_EMBEDDING_BASE_URL }}
+          LIVE_EMBEDDING_MODEL: ${{ secrets.LIVE_EMBEDDING_MODEL || vars.LIVE_EMBEDDING_MODEL }}
+        run: |
+          missing=()
+          for var_name in LIVE_EMBEDDING_API_KEY LIVE_EMBEDDING_BASE_URL LIVE_EMBEDDING_MODEL; do
+            if [[ -z "${!var_name:-}" ]]; then
+              missing+=("$var_name")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "Live embedding verification requires secrets/vars: ${missing[*]} (fail-closed; mock fallback is forbidden)." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Run live semantic embedding verification
+        id: execute
+        env:
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+          LIVE_EMBEDDING_API_KEY: ${{ secrets.LIVE_EMBEDDING_API_KEY }}
+          LIVE_EMBEDDING_BASE_URL: ${{ secrets.LIVE_EMBEDDING_BASE_URL || vars.LIVE_EMBEDDING_BASE_URL }}
+          LIVE_EMBEDDING_MODEL: ${{ secrets.LIVE_EMBEDDING_MODEL || vars.LIVE_EMBEDDING_MODEL }}
+          LIVE_EMBEDDING_REQUESTER: ${{ vars.LIVE_EMBEDDING_REQUESTER }}
+        run: |
+          mkdir -p .qa/live/embedding
+          uv run --no-sync python -m tools.entrypoints.regression_live \
+            --mode real_embedding \
+            --lbctl "$LBCTL_BIN" \
+            --plugins plugins \
+            --output .qa/live/embedding/run
+      - name: Scan service logs
+        if: always() && steps.execute.outcome != 'skipped'
+        run: |
+          run_dir=".qa/live/embedding/run"
+          logs=("$run_dir/core.log" "$run_dir/runtime.log")
+          present_logs=()
+          missing=0
+          for log in "${logs[@]}"; do
+            if [ -s "$log" ]; then
+              present_logs+=("$log")
+            else
+              echo "Expected non-empty live service log missing: $log" >&2
+              missing=1
+            fi
+          done
+          if (( ${#present_logs[@]} == 0 )); then
+            exit 1
+          fi
+          set +e
+          uv run --no-sync python -m tools.entrypoints.log_scan \
+            --input "${present_logs[@]}" \
+            --allowlist tools/log_scan_allowlist.yaml \
+            --expected-anomalies "$run_dir/suite/expected-log-anomalies.json" --output "$run_dir"
+          status=$?
+          set -e
+          if [ -f "$run_dir/log-anomalies.md" ]; then
+            printf '\n### Live embedding service logs\n\n' >> "$GITHUB_STEP_SUMMARY"
+            cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if (( status != 0 )); then
+            exit "$status"
+          fi
+          exit "$missing"
+      - name: Verify artifacts contain no live secrets
+        id: secret_guard
+        if: always() && steps.execute.outcome != 'skipped'
+        env:
+          LIVE_EMBEDDING_API_KEY: ${{ secrets.LIVE_EMBEDDING_API_KEY }}
+        run: |
+          python3 - <<'PY_SECRET_GUARD'
+          import os, pathlib, sys, urllib.parse
+
+          root = pathlib.Path('.qa/live/embedding/run')
+          raw_secrets = [os.environ.get('LIVE_EMBEDDING_API_KEY', '')]
+          needles = set()
+          for value in raw_secrets:
+              if value:
+                  needles.add(value)
+                  needles.add(urllib.parse.quote(value, safe=''))
+          leaks = []
+          if root.exists():
+              for path in sorted(root.rglob('*')):
+                  if not path.is_file() or '.private' in path.relative_to(root).parts:
+                      continue
+                  text = path.read_text(encoding='utf-8', errors='replace')
+                  if any(needle in text for needle in needles):
+                      leaks.append(path.relative_to(root).as_posix())
+          if leaks:
+              print('Refusing to upload artifacts containing raw live secrets: ' + ', '.join(leaks), file=sys.stderr)
+              raise SystemExit(1)
+          PY_SECRET_GUARD
+      - name: Preserve sanitized live embedding evidence
+        if: always() && steps.secret_guard.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-embedding-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/live/embedding/run/suite/profile.json
+            .qa/live/embedding/run/suite/cases.json
+            .qa/live/embedding/run/suite/expected-log-anomalies.json
+            .qa/live/embedding/run/suite/summary.json
+            .qa/live/embedding/run/suite/coverage.json
+            .qa/live/embedding/run/suite/coverage.md
+            .qa/live/embedding/run/plugins/manifest.json
+            .qa/live/embedding/run/core.log
+            .qa/live/embedding/run/runtime.log
+            .qa/live/embedding/run/log-anomalies.*
+          if-no-files-found: warn
+          retention-days: 30
+
+  live-adapter:
+    name: Live real platform adapter roundtrip (P2)
+    if: github.event_name == 'schedule' || inputs.require_live_adapter
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+    steps:
+      - name: Verify required live LLM and adapter secrets (fail-closed)
+        env:
+          LIVE_LLM_API_KEY: ${{ secrets.LIVE_LLM_API_KEY }}
+          LIVE_LLM_BASE_URL: ${{ secrets.LIVE_LLM_BASE_URL || vars.LIVE_LLM_BASE_URL }}
+          LIVE_LLM_MODEL: ${{ secrets.LIVE_LLM_MODEL || vars.LIVE_LLM_MODEL }}
+        run: |
+          missing=()
+          for var_name in LIVE_LLM_API_KEY LIVE_LLM_BASE_URL LIVE_LLM_MODEL; do
+            if [[ -z "${!var_name:-}" ]]; then
+              missing+=("$var_name")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "Live real-adapter verification requires secrets/vars: ${missing[*]} (fail-closed; mock_llm fallback is forbidden)." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Run live real platform adapter verification
+        id: execute
+        env:
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+          LIVE_LLM_API_KEY: ${{ secrets.LIVE_LLM_API_KEY }}
+          LIVE_LLM_BASE_URL: ${{ secrets.LIVE_LLM_BASE_URL || vars.LIVE_LLM_BASE_URL }}
+          LIVE_LLM_MODEL: ${{ secrets.LIVE_LLM_MODEL || vars.LIVE_LLM_MODEL }}
+          LIVE_LLM_REQUESTER: ${{ vars.LIVE_LLM_REQUESTER }}
+          LIVE_ONEBOT_ACCESS_TOKEN: ${{ secrets.LIVE_ONEBOT_ACCESS_TOKEN }}
+          LIVE_ONEBOT_SELF_ID: ${{ vars.LIVE_ONEBOT_SELF_ID }}
+        run: |
+          mkdir -p .qa/live/adapter
+          uv run --no-sync python -m tools.entrypoints.regression_live \
+            --mode real_adapter \
+            --lbctl "$LBCTL_BIN" \
+            --plugins plugins \
+            --output .qa/live/adapter/run
+      - name: Scan service logs
+        if: always() && steps.execute.outcome != 'skipped'
+        run: |
+          run_dir=".qa/live/adapter/run"
+          logs=("$run_dir/core.log" "$run_dir/runtime.log")
+          present_logs=()
+          missing=0
+          for log in "${logs[@]}"; do
+            if [ -s "$log" ]; then
+              present_logs+=("$log")
+            else
+              echo "Expected non-empty live service log missing: $log" >&2
+              missing=1
+            fi
+          done
+          if (( ${#present_logs[@]} == 0 )); then
+            exit 1
+          fi
+          set +e
+          uv run --no-sync python -m tools.entrypoints.log_scan \
+            --input "${present_logs[@]}" \
+            --allowlist tools/log_scan_allowlist.yaml \
+            --expected-anomalies "$run_dir/suite/expected-log-anomalies.json" --output "$run_dir"
+          status=$?
+          set -e
+          if [ -f "$run_dir/log-anomalies.md" ]; then
+            printf '\n### Live real-adapter service logs\n\n' >> "$GITHUB_STEP_SUMMARY"
+            cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if (( status != 0 )); then
+            exit "$status"
+          fi
+          exit "$missing"
+      - name: Verify artifacts contain no live secrets
+        id: secret_guard
+        if: always() && steps.execute.outcome != 'skipped'
+        env:
+          LIVE_LLM_API_KEY: ${{ secrets.LIVE_LLM_API_KEY }}
+          LIVE_ONEBOT_ACCESS_TOKEN: ${{ secrets.LIVE_ONEBOT_ACCESS_TOKEN }}
+        run: |
+          python3 - <<'PY_SECRET_GUARD'
+          import os, pathlib, sys, urllib.parse
+
+          root = pathlib.Path('.qa/live/adapter/run')
+          raw_secrets = [
+              os.environ.get('LIVE_LLM_API_KEY', ''),
+              os.environ.get('LIVE_ONEBOT_ACCESS_TOKEN', ''),
+          ]
+          needles = set()
+          for value in raw_secrets:
+              if value:
+                  needles.add(value)
+                  needles.add(urllib.parse.quote(value, safe=''))
+          leaks = []
+          if root.exists():
+              for path in sorted(root.rglob('*')):
+                  if not path.is_file() or '.private' in path.relative_to(root).parts:
+                      continue
+                  text = path.read_text(encoding='utf-8', errors='replace')
+                  if any(needle in text for needle in needles):
+                      leaks.append(path.relative_to(root).as_posix())
+          if leaks:
+              print('Refusing to upload artifacts containing raw live secrets: ' + ', '.join(leaks), file=sys.stderr)
+              raise SystemExit(1)
+          PY_SECRET_GUARD
+      - name: Preserve sanitized live adapter evidence
+        if: always() && steps.secret_guard.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-adapter-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/live/adapter/run/suite/profile.json
+            .qa/live/adapter/run/suite/cases.json
+            .qa/live/adapter/run/suite/expected-log-anomalies.json
+            .qa/live/adapter/run/suite/summary.json
+            .qa/live/adapter/run/suite/coverage.json
+            .qa/live/adapter/run/suite/coverage.md
+            .qa/live/adapter/run/plugins/manifest.json
+            .qa/live/adapter/run/core.log
+            .qa/live/adapter/run/runtime.log
+            .qa/live/adapter/run/log-anomalies.*
+          if-no-files-found: warn
+          retention-days: 30
+
+  coverage:
+    name: Live P2 contract coverage dashboard
+    if: always()
+    needs:
+      - live-embedding
+      - live-adapter
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REQUIRE_EMBEDDING: ${{ github.event_name == 'schedule' || inputs.require_live_embedding }}
+      REQUIRE_ADAPTER: ${{ github.event_name == 'schedule' || inputs.require_live_adapter }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download live embedding evidence
+        if: env.REQUIRE_EMBEDDING == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: live-embedding-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/live-artifacts/embedding
+      - name: Download live adapter evidence
+        if: env.REQUIRE_ADAPTER == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: live-adapter-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/live-artifacts/adapter
+      - name: Aggregate live P2 contract coverage
+        run: |
+          resolve_run_root() {
+            for candidate in "$@"; do
+              if [ -f "$candidate/suite/profile.json" ]; then
+                printf '%s\n' "$candidate"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          if [[ "$REQUIRE_EMBEDDING" != true && "$REQUIRE_ADAPTER" != true ]]; then
+            echo "At least one live lane (require_live_embedding or require_live_adapter) must be enabled." >&2
+            exit 1
+          fi
+
+          run_args=()
+          http_log_args=()
+          missing_lanes=()
+          required_contracts=()
+
+          if [[ "$REQUIRE_EMBEDDING" == true ]]; then
+            required_contracts+=(retrieval.semantic_embedding)
+            if run_dir="$(resolve_run_root \
+              ".qa/live-artifacts/embedding" \
+              ".qa/live-artifacts/embedding/run" \
+              ".qa/live-artifacts/embedding/.qa/live/embedding/run")"; then
+              run_args+=(--run "$run_dir/suite")
+              if [ -f "$run_dir/core.log" ]; then
+                http_log_args+=(--http-log "$run_dir/core.log")
+              fi
+            else
+              missing_lanes+=(live-embedding)
+            fi
+          fi
+
+          if [[ "$REQUIRE_ADAPTER" == true ]]; then
+            required_contracts+=(platform.real_adapter)
+            if run_dir="$(resolve_run_root \
+              ".qa/live-artifacts/adapter" \
+              ".qa/live-artifacts/adapter/run" \
+              ".qa/live-artifacts/adapter/.qa/live/adapter/run")"; then
+              run_args+=(--run "$run_dir/suite")
+              if [ -f "$run_dir/core.log" ]; then
+                http_log_args+=(--http-log "$run_dir/core.log")
+              fi
+            else
+              missing_lanes+=(live-adapter)
+            fi
+          fi
+
+          if (( ${#run_args[@]} == 0 )); then
+            echo "No live suite evidence produced for selected lane(s): ${missing_lanes[*]}" >&2
+            exit 1
+          fi
+
+          set +e
+          python -m tools.entrypoints.regression_coverage \
+            "${run_args[@]}" "${http_log_args[@]}" \
+            --output .qa/live-coverage
+          status=$?
+          set -e
+
+          if [ -f .qa/live-coverage/coverage.md ]; then
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+            cat .qa/live-coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if (( ${#missing_lanes[@]} > 0 )); then
+            echo "Missing live coverage evidence for lane(s): ${missing_lanes[*]}" >&2
+            exit 1
+          fi
+
+          python - "${required_contracts[@]}" <<'PY_LIVE_CONTRACTS'
+          import json, pathlib, sys
+
+          data = json.loads(pathlib.Path('.qa/live-coverage/coverage.json').read_text(encoding='utf-8'))
+          by_id = {item['id']: item['status'] for item in data['contracts']}
+          unmet = [cid for cid in sys.argv[1:] if by_id.get(cid) != 'passed']
+          if data.get('evidence_errors') or unmet:
+              raise SystemExit(
+                  f"Live P2 contract gate failed: unmet={unmet}, evidence_errors={data.get('evidence_errors')}"
+              )
+          PY_LIVE_CONTRACTS
+          exit "$status"
+      - name: Preserve live P2 coverage dashboard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/live-coverage/coverage.json
+            .qa/live-coverage/coverage.md
+          if-no-files-found: warn
+          retention-days: 30
+
+  verdict:
+    name: Live adapters nightly verdict
+    if: always()
+    needs:
+      - live-embedding
+      - live-adapter
+      - coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm selected live jobs succeeded
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+          REQUIRE_EMBEDDING: ${{ github.event_name == 'schedule' || inputs.require_live_embedding }}
+          REQUIRE_ADAPTER: ${{ github.event_name == 'schedule' || inputs.require_live_adapter }}
+        run: |
+          python3 - <<'PY_VERDICT'
+          import json, os
+
+          jobs = json.loads(os.environ['JOB_RESULTS'])
+          require_embedding = os.environ['REQUIRE_EMBEDDING'] == 'true'
+          require_adapter = os.environ['REQUIRE_ADAPTER'] == 'true'
+          if not require_embedding and not require_adapter:
+              raise SystemExit('At least one live lane must be selected.')
+          required = {'coverage'}
+          if require_embedding:
+              required.add('live-embedding')
+          if require_adapter:
+              required.add('live-adapter')
+          expected = {'live-embedding', 'live-adapter', 'coverage'}
+          failures = []
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write(f"## Live adapters nightly\n\nCandidate: `{os.environ['GITHUB_SHA']}`\n\n")
+              summary.write('| Job | Selected | Result |\n| --- | --- | --- |\n')
+              for job in sorted(expected | jobs.keys()):
+                  result = jobs.get(job, {}).get('result', 'missing')
+                  selected = job in required
+                  summary.write(f"| {job} | {'yes' if selected else 'no'} | {result} |\n")
+                  if job not in expected or result != ('success' if selected else 'skipped'):
+                      failures.append(f'{job}: {result}')
+          if failures:
+              raise SystemExit('Selected live verification failed or is incomplete: ' + ', '.join(failures))
+          PY_VERDICT

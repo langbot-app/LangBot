@@ -82,6 +82,24 @@ sleep 8
 
 **⚠️ Do NOT restart both simultaneously** — the host may connect before plugins are mounted, causing 502 errors or missing plugin registrations.
 
+## Testing Webhook Components
+
+1. Install the plugin or attach it with `lbp run`, and confirm its permissions in WebUI. Until then the URL returns 403 and the list is empty.
+2. Get the URL from the plugin detail page, `lbctl plugin webhooks <author> <name>`, or `GET /api/v1/plugins/<author>/<name>/webhooks`.
+3. Call it with `curl`, including a wrong credential. Webhook names are part of the path; a sub-path arrives as `request.path`.
+
+| Status | Meaning |
+| --- | --- |
+| 403 | Plugin disabled or permissions unconfirmed |
+| 404 | Wrong installation ID or webhook name; reinstalling changes the ID |
+| 413 | Request body over 1 MiB |
+| 429 | Over the per-installation rate or in-flight limit |
+| 502 | `handle()` raised or returned an invalid response; read the plugin logs |
+| 503 | Runtime reconnecting or plugin not running |
+| 504 | `handle()` exceeded 30 seconds; it is cancelled |
+
+If the component is missing, check that its YAML has a `spec` key (`spec: {}` is enough). Config defaults in `manifest.yaml` are not stored until a member saves the config, so treat an empty token as "reject".
+
 ## Debugging Checklist
 
 When a plugin doesn't work:

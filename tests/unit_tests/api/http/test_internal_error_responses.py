@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -9,12 +10,18 @@ import quart
 
 from langbot.pkg.api.application.contracts import ApplicationAPIError, ApplicationAPIException
 from langbot.pkg.api.application.plugin_permissions import fail
+from langbot.pkg.api.authz import AuthenticationDeniedError, AuthorizationError
 from langbot.pkg.api.http.controller import group
 from langbot.pkg.api.http.controller.groups.webhooks import WebhookRouterGroup
+from langbot.pkg.cloud.entitlements import EntitlementUnavailableError
+from langbot.pkg.core.errors import TaskCapacityError
+from langbot.pkg.plugin.errors import PluginRuntimeNotConnectedError
 from langbot.pkg.utils.bounded_executor import (
     BlockingWorkCapacityError,
     current_blocking_work_scope,
 )
+from langbot.pkg.workspace.collaboration import MembershipPermissionError
+from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
 
 pytestmark = pytest.mark.asyncio
@@ -48,6 +55,16 @@ class _BlockingCapacityRouterGroup(group.RouterGroup):
         @self.route('', methods=['GET'], auth_type=group.AuthType.NONE)
         async def _():
             raise BlockingWorkCapacityError('Workspace blocking executor capacity reached')
+
+
+class _PluginRuntimeUnavailableRouterGroup(group.RouterGroup):
+    name = 'plugin-runtime-unavailable-test'
+    path = '/plugin-runtime-unavailable-test'
+
+    async def initialize(self) -> None:
+        @self.route('', methods=['GET'], auth_type=group.AuthType.NONE)
+        async def _():
+            raise PluginRuntimeNotConnectedError('Plugin runtime is not connected')
 
 
 class _DisabledPluginRouterGroup(group.RouterGroup):
@@ -145,6 +162,22 @@ async def test_blocking_work_capacity_maps_to_retryable_http_response():
         'code': 'blocking_work_capacity_exceeded',
         'msg': 'Workspace blocking executor capacity reached',
     }
+
+
+async def test_plugin_runtime_unavailable_maps_to_503_without_unhandled_error_log():
+    logger = Mock()
+    application = SimpleNamespace(logger=logger)
+    quart_app = quart.Quart(__name__)
+    await _PluginRuntimeUnavailableRouterGroup(application, quart_app).initialize()
+
+    response = await quart_app.test_client().get('/plugin-runtime-unavailable-test')
+
+    assert response.status_code == 503
+    assert await response.get_json() == {
+        'code': 'plugin_runtime_not_connected',
+        'msg': 'Plugin runtime is not connected',
+    }
+    logger.error.assert_not_called()
 
 
 async def test_application_api_client_errors_keep_their_status_instead_of_500():
@@ -284,6 +317,7 @@ async def test_authentication_failure_does_not_return_internal_exception_text():
     assert 'do-not-return' not in (await response.get_data(as_text=True))
     assert 'request_id=request-auth-test' in logger.warning.call_args.args[0]
     assert 'database password=do-not-return' in logger.warning.call_args.args[0]
+    assert 'error_type=RuntimeError' in logger.warning.call_args.args[0]
 
 
 async def test_account_token_route_cannot_declare_workspace_permission():
@@ -312,9 +346,13 @@ async def _auth_status_for(error: Exception):
     'error',
     [
         BlockingWorkCapacityError('Blocking executor capacity reached'),
+        TaskCapacityError('User task capacity reached'),
         __import__('socket').gaierror(-2, 'Name or service not known'),
         ConnectionResetError('connection reset'),
+        asyncio.TimeoutError('resolver timed out'),
         __import__('sqlalchemy').exc.OperationalError('SELECT 1', {}, Exception('server closed the connection')),
+        __import__('sqlalchemy').exc.InterfaceError('closed', {}, Exception('connection is closed')),
+        __import__('sqlalchemy').exc.TimeoutError('queue pool limit reached'),
     ],
 )
 async def test_transient_authentication_failure_is_retryable_not_401(error):
@@ -342,6 +380,69 @@ async def test_real_authentication_failure_still_401(error):
 
     assert response.status_code == 401
     assert (await response.get_json())['code'] == 'invalid_authentication'
+
+
+@pytest.mark.parametrize(
+    ('error', 'status_code', 'code', 'message'),
+    [
+        (AuthorizationError('workspace policy denied'), 403, 'forbidden', 'workspace policy denied'),
+        (AuthenticationDeniedError('bad token kind'), 401, 'invalid_authentication', 'bad token kind'),
+        (WorkspaceNotFoundError('missing workspace'), 404, 'resource_not_found', 'Resource not found'),
+        (MembershipPermissionError('not a member'), 403, 'permission_denied', 'not a member'),
+        (EntitlementUnavailableError('plan revoked'), 403, 'entitlement_unavailable', 'plan revoked'),
+    ],
+)
+async def test_authorization_error_classes_keep_their_http_contract(error, status_code, code, message):
+    response = await _auth_status_for(error)
+
+    assert response.status_code == status_code
+    assert await response.get_json() == {'code': code, 'msg': message}
+
+
+async def test_localized_auth_error_uses_resolved_workspace_language(monkeypatch):
+    resolved = []
+
+    async def resolve_language(application, workspace_uuid):
+        assert application is router_group.ap
+        resolved.append(workspace_uuid)
+        return 'zh-Hans'
+
+    monkeypatch.setattr(group, 'get_workspace_language', resolve_language)
+    application = SimpleNamespace(logger=Mock())
+    quart_app = quart.Quart(__name__)
+    router_group = _AuthenticatedRouterGroup(application, quart_app)
+
+    async with quart_app.test_request_context('/', headers={'X-Request-Id': 'request-localized'}):
+        quart.g.request_context = SimpleNamespace(workspace_uuid='workspace-localized')
+        response = await router_group._localized_auth_error_response(ValueError('bad credentials'))
+
+    assert resolved == ['workspace-localized']
+    assert group.language.get() == 'zh-Hans'
+    assert response[1] == 401
+    assert (await response[0].get_json())['code'] == 'invalid_authentication'
+
+
+async def test_transient_auth_log_records_concrete_error_type():
+    logger = Mock()
+    application = SimpleNamespace(
+        logger=logger,
+        user_service=SimpleNamespace(
+            get_authenticated_account=AsyncMock(side_effect=asyncio.TimeoutError('resolver timed out'))
+        ),
+    )
+    quart_app = quart.Quart(__name__)
+    await _AuthenticatedRouterGroup(application, quart_app).initialize()
+
+    response = await quart_app.test_client().get(
+        '/authenticated-test',
+        headers={'Authorization': 'Bearer valid-but-unlucky', 'X-Request-Id': 'request-auth-log'},
+    )
+
+    assert response.status_code == 503
+    log_message = logger.warning.call_args.args[0]
+    assert 'request_id=request-auth-log' in log_message
+    assert 'error_type=TimeoutError' in log_message
+    assert 'resolver timed out' in log_message
 
 
 def test_dns_pool_scales_with_main_pool():
