@@ -91,39 +91,6 @@
   display: grid;
   gap: 8px;
 }
-.prompt {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 10px;
-  text-align: left;
-  font-size: 12px;
-  line-height: 1.5;
-  background: var(--muted);
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition:
-    transform 160ms ease,
-    border-color 160ms ease;
-}
-.promptIcon {
-  display: flex;
-  flex-shrink: 0;
-  color: #2288ee;
-}
-.prompt:hover:not(:disabled) {
-  transform: translateY(-1px);
-  border-color: var(--border);
-}
-.prompt:focus-visible {
-  outline: 2px solid #2288ee;
-  outline-offset: 2px;
-}
-.prompt:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 .userMessage {
   background: color-mix(in srgb, #2288ee 8%, var(--background));
   border-bottom-right-radius: 0;
@@ -189,10 +156,6 @@
   background: var(--muted);
   border: 1px solid transparent;
 }
-.input {
-  border: 0;
-  box-shadow: none;
-}
 .send,
 .dock {
   background: #2288ee;
@@ -228,11 +191,7 @@
   .dock {
     animation: none;
   }
-  .prompt,
   .composer {
     transition: none;
-  }
-  .prompt:hover:not(:disabled) {
-    transform: none;
   }
 }

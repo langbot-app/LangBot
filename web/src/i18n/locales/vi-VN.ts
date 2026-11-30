@@ -247,6 +247,15 @@ const viVN = {
     close: 'Đóng',
   },
   assistant: {
+    steps: '{{count}} bước',
+    stepsFailed: '{{count}} thất bại',
+    openNamed: 'Mở “{{name}}”',
+    openUnsaved: 'Chưa mở: trang này có thay đổi chưa lưu',
+    queued: 'Sẽ đọc trước bước tiếp theo',
+    sendFailed: 'Chưa gửi được. Hãy thử lại.',
+    stopping: 'Đang dừng…',
+    interrupted:
+      'Đã bị gián đoạn, ví dụ do khởi động lại. Hãy kiểm tra những gì đã làm rồi nhắn để tiếp tục.',
     buildWorkflow: 'Tạo quy trình chào thành viên mới.',
     openBotConfig: 'Bot này không hỗ trợ quét; đang mở trang cấu hình…',
     botBindSuccess: 'Bot đã được kết nối và bật.',
@@ -318,8 +327,10 @@ const viVN = {
     openResource: 'Mở tài nguyên',
     sendUnconfirmed:
       'Chưa xác nhận gửi. Kiểm tra kết nối rồi mở lại cuộc trò chuyện.',
-    draftPlaceholder: 'Có thể soạn tin nhắn tiếp theo trong lúc chờ…',
+    draftPlaceholder:
+      'Bổ sung hoặc sửa yêu cầu; trợ lý sẽ đọc trước bước tiếp theo…',
     operations: {
+      open_page: 'Mở trang',
       save_workflow: 'Lưu quy trình',
       check_workflow: 'Kiểm tra bản nháp',
       get_workflow: 'Xem quy trình',
@@ -381,9 +392,7 @@ const viVN = {
     modelRequestFailed:
       'Yêu cầu tới mô hình đã chọn thất bại. Kiểm tra dịch vụ hoặc đổi mô hình và thử lại.',
     error:
-      'Lượt này chưa hoàn tất. Kiểm tra kết quả tài nguyên trước khi bắt đầu cuộc trò chuyện mới; hệ thống không tự động thử lại thay đổi.',
-    running:
-      'Lượt này vẫn đang chạy hoặc bị gián đoạn trước khi lưu kết quả. Mở lại trợ lý để làm mới; kiểm tra tài nguyên trước khi bắt đầu lại.',
+      'Lượt này chưa hoàn tất. Hãy kiểm tra tài nguyên và kết quả rồi nhắn để tiếp tục; thay đổi không được tự động thử lại.',
     placeholder: 'Mô tả ứng dụng của bạn…',
     send: 'Gửi',
   },
@@ -5222,6 +5231,9 @@ const viVN = {
       historyHint: 'Mô hình thấy 10 lượt gần nhất',
       images: 'Đọc hình ảnh',
       imagesHint: 'Gửi ảnh trong tin nhắn cho mô hình (cần mô hình đọc ảnh)',
+      removeThink: 'Bỏ phần suy nghĩ',
+      removeThinkHint:
+        'Bỏ thẻ <think> và nội dung bên trong, chỉ giữ câu trả lời',
       temperature: 'Nhiệt độ',
       maxTokens: 'Token tối đa',
     },

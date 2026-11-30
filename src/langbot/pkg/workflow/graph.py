@@ -17,6 +17,8 @@ from .values import number, yes_no
 
 
 RESERVED = {'memory', 'now', 'trigger', 'settings', '_render_budget', '_words', '_json'}
+# The levels of modelmgr.reasoning; which of them a model has is checked when it is called.
+REASONING_LEVELS = ('provider_default', 'disabled', 'enabled', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 RUN_VALUE = re.compile(r'\bmemory\.run\.(\w+)')
 
 
@@ -35,9 +37,13 @@ CATALOG = {
     'tool': _step('action', 'text result', 'tool source source_id params on_error retry'),
     'operation': _step('action', 'text result', 'operation params on_error'),
     'call': _step('ai', 'text', 'target_type target_uuid text deliver on_error'),
-    'llm': _step('ai', 'text error', 'model_uuid prompt use_history use_images temperature max_tokens on_error'),
-    'classify': _step('ai', 'category', 'model_uuid input instruction categories', 'categories'),
-    'extract': _step('ai', 'ok', 'model_uuid input instruction fields'),
+    'llm': _step(
+        'ai',
+        'text error',
+        'model_uuid reasoning prompt use_history use_images remove_think temperature max_tokens on_error',
+    ),
+    'classify': _step('ai', 'category', 'model_uuid reasoning input instruction categories', 'categories'),
+    'extract': _step('ai', 'ok', 'model_uuid reasoning input instruction fields'),
     'knowledge': _step('ai', 'text chunks', 'kb_uuid query top_k'),
     'random': _step('logic', 'value', 'mode items weights min max seed'),
     'code': _step('logic', '', 'language code inputs outputs'),
@@ -188,6 +194,8 @@ def validate(graph, *, models=None, targets=None):
         for key in required.get(kind, ()):
             if not config.get(key):
                 issue('required_missing', ident, key)
+        if config.get('reasoning') not in (None, '', *REASONING_LEVELS):
+            issue('unsupported_type', ident, 'reasoning')
         model = config.get('model_uuid')
         if models is not None and isinstance(model, str) and model and '{{' not in model and model not in models:
             issue('model_not_found', ident, 'model_uuid')

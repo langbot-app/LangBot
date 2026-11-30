@@ -238,6 +238,15 @@ const zhHans = {
     close: '关闭',
   },
   assistant: {
+    steps: '{{count}} 个步骤',
+    stepsFailed: '{{count}} 个失败',
+    openNamed: '打开「{{name}}」',
+    openUnsaved: '当前页面有未保存的修改，没有自动打开',
+    queued: '下一步开始前处理',
+    sendFailed: '没有发送成功，请重试。',
+    stopping: '正在停止…',
+    interrupted:
+      '执行被中断了（例如服务重启）。请先检查已完成的内容，再发消息继续。',
     buildWorkflow: '帮我搭一个入群欢迎的工作流。',
     openBotConfig: '这个机器人不支持扫码，正在打开配置页…',
     botBindSuccess: '机器人已绑定并启用。',
@@ -303,8 +312,9 @@ const zhHans = {
     operationDenied: '已拒绝，本批操作没有执行。',
     openResource: '打开资源',
     sendUnconfirmed: '发送状态未确认，请检查连接后重新打开会话。',
-    draftPlaceholder: '可以先写下一条，回复完成后发送…',
+    draftPlaceholder: '补充或修改要求，助手会在下一步前处理…',
     operations: {
+      open_page: '打开页面',
       save_workflow: '保存工作流',
       check_workflow: '检查草稿',
       get_workflow: '查看工作流',
@@ -364,9 +374,7 @@ const zhHans = {
       '所选模型的额度不足以完成本次请求。请充值或切换模型后重试。',
     modelRequestFailed: '所选模型请求失败。请检查模型服务或切换模型后重试。',
     error:
-      '本轮未完成。请先检查资源和操作结果，再开启新对话；系统不会自动重试变更。',
-    running:
-      '本轮仍在执行，或执行结果尚未保存时发生了中断。重新打开助手可刷新；重新开始前请检查资源。',
+      '本轮未完成。请先检查资源和操作结果，再发消息继续；系统不会自动重试变更。',
     placeholder: '描述你想构建的应用…',
     send: '发送',
   },
@@ -4963,6 +4971,8 @@ const zhHans = {
       historyHint: '让模型看到这个会话最近 10 轮',
       images: '读取图片',
       imagesHint: '把消息里的图片一起发给模型（需要支持识图的模型）',
+      removeThink: '删除思考内容',
+      removeThinkHint: '去掉 <think> 标签和里面的内容，只保留回答',
       temperature: '温度',
       maxTokens: '最大长度',
     },

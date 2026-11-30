@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import ShareMCPDialog from '@/app/home/components/space-share/ShareMCPDialog';
@@ -63,6 +64,7 @@ export default function MCPDetailContent({ id }: { id: string }) {
 
   // Track whether the form has unsaved changes
   const [formDirty, setFormDirty] = useState(false);
+  useUnsavedChanges(formDirty);
   // True when the form picked stdio mode but Box is disabled/unreachable —
   // saving would create a server that can never start, so block it.
   const [saveBlockedByBox, setSaveBlockedByBox] = useState(false);

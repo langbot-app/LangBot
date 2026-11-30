@@ -7,14 +7,23 @@ import {
   ClearableInput,
   ClearableTextarea,
 } from '@/components/ui/clearable-input';
+import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import ReasoningLevelPicker, {
+  REASONING_LEVELS,
+} from '@/app/home/components/reasoning/ReasoningLevelPicker';
+import { hasModelReasoningAbility } from '@/app/home/components/reasoning/model-reasoning';
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
-import type { Agent, WorkflowStep } from '@/app/infra/entities/api';
+import type {
+  Agent,
+  ReasoningLevel,
+  WorkflowStep,
+} from '@/app/infra/entities/api';
 import { outputKeys } from '../lib/ports';
 import { singleRef } from '../lib/template';
 import {
@@ -249,15 +258,77 @@ export function FailureOptions({ step, config, set }: FormProps) {
   );
 }
 
+/** A model, and how much it thinks when it lets that be chosen. */
+function ModelWithReasoning({
+  config,
+  set,
+  invalid,
+}: Pick<FormProps, 'config' | 'set'> & { invalid: boolean }) {
+  const { resources } = useEditor();
+  const model = resources.models.find(
+    (item) => item.uuid === config.model_uuid,
+  );
+  const level = (str(config.reasoning) || 'provider_default') as ReasoningLevel;
+  const offered = model?.reasoning_capabilities?.levels ?? [];
+  const levels = REASONING_LEVELS.filter(
+    (item) => offered.includes(item) || item === level,
+  );
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <div className="min-w-0 flex-1">
+        <ModelSelect
+          value={str(config.model_uuid)}
+          // Levels differ between models.
+          onChange={(value) => set({ model_uuid: value, reasoning: undefined })}
+          invalid={invalid}
+        />
+      </div>
+      {hasModelReasoningAbility(model) && (
+        <ReasoningLevelPicker
+          value={level}
+          levels={levels}
+          onChange={(value) =>
+            set({ reasoning: value === 'provider_default' ? undefined : value })
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function OptionSwitch({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <Label className="flex items-center justify-between gap-4 rounded-lg border px-3 py-2.5 font-normal">
+      <span className="min-w-0 space-y-1">
+        <span className="block font-medium">{label}</span>
+        <span className="block text-xs leading-normal text-muted-foreground">
+          {hint}
+        </span>
+      </span>
+      <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
+    </Label>
+  );
+}
+
 export function LlmForm({ step, config, set }: FormProps) {
   const { t } = useTranslation();
   const error = useFieldError(step.id);
   return (
     <>
       <Field label={t('workflows.form.model')} error={error('model_uuid')}>
-        <ModelSelect
-          value={str(config.model_uuid)}
-          onChange={(value) => set({ model_uuid: value })}
+        <ModelWithReasoning
+          config={config}
+          set={set}
           invalid={Boolean(error('model_uuid'))}
         />
       </Field>
@@ -275,30 +346,24 @@ export function LlmForm({ step, config, set }: FormProps) {
           ariaLabel={t('workflows.llm.prompt')}
         />
       </Field>
-      <div className="flex items-center justify-between gap-4 rounded-lg border px-3 py-2.5">
-        <div>
-          <p className="text-sm font-medium">{t('workflows.llm.history')}</p>
-          <p className="text-xs text-muted-foreground">
-            {t('workflows.llm.historyHint')}
-          </p>
-        </div>
-        <Switch
-          checked={config.use_history !== false}
-          onCheckedChange={(value) => set({ use_history: value })}
-        />
-      </div>
-      <div className="flex items-center justify-between gap-4 rounded-lg border px-3 py-2.5">
-        <div>
-          <p className="text-sm font-medium">{t('workflows.llm.images')}</p>
-          <p className="text-xs text-muted-foreground">
-            {t('workflows.llm.imagesHint')}
-          </p>
-        </div>
-        <Switch
-          checked={config.use_images === true}
-          onCheckedChange={(value) => set({ use_images: value })}
-        />
-      </div>
+      <OptionSwitch
+        label={t('workflows.llm.history')}
+        hint={t('workflows.llm.historyHint')}
+        checked={config.use_history !== false}
+        onChange={(value) => set({ use_history: value })}
+      />
+      <OptionSwitch
+        label={t('workflows.llm.images')}
+        hint={t('workflows.llm.imagesHint')}
+        checked={config.use_images === true}
+        onChange={(value) => set({ use_images: value })}
+      />
+      <OptionSwitch
+        label={t('workflows.llm.removeThink')}
+        hint={t('workflows.llm.removeThinkHint')}
+        checked={config.remove_think === true}
+        onChange={(value) => set({ remove_think: value })}
+      />
       <Advanced>
         <div className="grid grid-cols-2 gap-3">
           <Field label={t('workflows.llm.temperature')}>
@@ -360,9 +425,9 @@ export function ClassifyForm({ step, config, set }: FormProps) {
   return (
     <>
       <Field label={t('workflows.form.model')} error={error('model_uuid')}>
-        <ModelSelect
-          value={str(config.model_uuid)}
-          onChange={(value) => set({ model_uuid: value })}
+        <ModelWithReasoning
+          config={config}
+          set={set}
           invalid={Boolean(error('model_uuid'))}
         />
       </Field>
@@ -442,9 +507,9 @@ export function ExtractForm({ step, config, set }: FormProps) {
   return (
     <>
       <Field label={t('workflows.form.model')} error={error('model_uuid')}>
-        <ModelSelect
-          value={str(config.model_uuid)}
-          onChange={(value) => set({ model_uuid: value })}
+        <ModelWithReasoning
+          config={config}
+          set={set}
           invalid={Boolean(error('model_uuid'))}
         />
       </Field>

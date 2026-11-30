@@ -191,6 +191,8 @@ async def merge(ap, context, draft, stored=None) -> dict:
         node = {**copy.deepcopy(item), 'name': str(item.get('name') or before.get(item['id'], {}).get('name') or '')}
         config = node['config']
         old = before.get(node['id']) or {}
+        if node['type'] == 'llm':
+            config.setdefault('remove_think', (old.get('config') or {}).get('remove_think', True))
         if node['type'] in MODEL_STEPS or node['type'] == 'agent':
             model = model or await default_model(ap, context)
         if node['type'] == 'agent':

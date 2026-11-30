@@ -126,6 +126,7 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
       model_uuid: '',
       prompt: '{{ trigger.text }}',
       use_history: true,
+      remove_think: true,
       on_error: 'stop',
     }),
   },

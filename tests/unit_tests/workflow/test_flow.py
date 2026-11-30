@@ -367,3 +367,50 @@ def test_branches_may_merge_and_variables_of_one_branch_may_be_empty():
         ],
     }
     assert [(issue['code'], issue['severity']) for issue in validate(graph)] == [('ref_maybe_empty', 'warning')]
+
+
+@pytest.mark.parametrize(
+    'config,answer,expected,level,removes',
+    [
+        ({}, '<think>a</think>b', '<think>a</think>b', None, False),
+        ({'reasoning': 'provider_default'}, 'b', 'b', None, False),
+        ({'remove_think': True, 'reasoning': 'high'}, '<think>a</think>\nb', 'b', 'high', True),
+    ],
+)
+async def test_llm_thinking_options(monkeypatch, config, answer, expected, level, removes):
+    from langbot.pkg.workflow import steps
+
+    seen = {}
+
+    async def invoke(ap, runtime, action, payload):
+        seen.update(payload)
+        return {'message': {'role': 'assistant', 'content': answer}}
+
+    monkeypatch.setattr(steps.access, 'invoke', invoke)
+    output, _ = await steps.run_step(
+        'llm',
+        {'model_uuid': 'm', 'prompt': 'p', **config},
+        {},
+        ap=None,
+        runtime=None,
+        memory={},
+        save_memory=None,
+        history=[],
+    )
+    assert output == {'text': expected}
+    assert (seen['reasoning_level'], seen['remove_think']) == (level, removes)
+
+
+def test_unknown_thinking_level_is_reported():
+    from langbot.pkg.provider.modelmgr import reasoning
+    from langbot.pkg.workflow.graph import REASONING_LEVELS, validate
+
+    graph = {
+        'nodes': [
+            {'id': 'start', 'type': 'start', 'config': {}},
+            {'id': 'm', 'type': 'llm', 'config': {'model_uuid': 'x', 'prompt': 'p', 'reasoning': 'a lot'}},
+        ],
+        'edges': [{'from': 'start', 'to': 'm'}],
+    }
+    assert any('reasoning' in str(item) for item in validate(graph))
+    assert REASONING_LEVELS == reasoning.REASONING_LEVELS

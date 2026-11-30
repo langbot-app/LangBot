@@ -117,9 +117,11 @@ STEPS: dict[str, tuple[str, str, str, dict]] = {
     ),
     'llm': (
         'One prompt, one answer, no tools.',
-        'prompt, use_history?, use_images?, temperature?, max_tokens?, model_uuid?',
+        "prompt, use_history?, use_images?, remove_think? (true: without the model's thinking; usual for replies), reasoning? "
+        '(how much it thinks, if the model offers it: disabled, enabled, minimal, low, medium, high, xhigh, max), '
+        'temperature?, max_tokens?, model_uuid?',
         'text',
-        {'prompt': 'Summarize: {{ trigger.text }}', 'use_history': False},
+        {'prompt': 'Summarize: {{ trigger.text }}', 'use_history': False, 'remove_think': True},
     ),
     'call': (
         'Run an existing Agent, Chat, workflow or plugin processor and go on.',
