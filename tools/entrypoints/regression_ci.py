@@ -3,7 +3,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from hashlib import file_digest
 from html import escape
 import json
@@ -218,6 +218,31 @@ def ready(url, processes, timeout=120, *, predicate=None):
     raise RuntimeError(f'Service did not become ready: {url}')
 
 
+def _cleanup_process_group(pid):
+    """Remove children left behind after the process-group leader exits."""
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    with suppress(ProcessLookupError):
+        os.killpg(pid, signal.SIGKILL)
+
+
+def _stop_owned_process(process, timeout):
+    """Stop a service gracefully, then clean up its owned process group."""
+    if process.poll() is None:
+        with suppress(ProcessLookupError):
+            process.terminate()
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            return
+    _cleanup_process_group(process.pid)
+
+
 def _write_e2e_coverage_config(root):
     """Keep E2E coverage data inside the disposable run directory."""
     config = root / '.coveragerc'
@@ -394,12 +419,7 @@ def run(args):
         process, command = owned_services[name]
         old_pid = process.pid
         require(process.poll() is None, f'{name} exited before the planned restart')
-        os.killpg(process.pid, signal.SIGTERM)
-        try:
-            process.wait(timeout=min(15 if collect_coverage else 5, remaining()))
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=remaining())
+        _stop_owned_process(process, min(15 if collect_coverage else 5, remaining()))
         processes.remove(process)
         pids[name] = start(name, command)
         if name == 'runtime':
@@ -777,13 +797,7 @@ def run(args):
     finally:
         services.close()
         for process in reversed(processes):
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGTERM)
-                try:
-                    process.wait(timeout=15 if collect_coverage else 5)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait()
+            _stop_owned_process(process, 15 if collect_coverage else 5)
         for log in logs:
             log.close()
         # This is a disposable CI daemon; still delete only this run's mounted sandboxes.
