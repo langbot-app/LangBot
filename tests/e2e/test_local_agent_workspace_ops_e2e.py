@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -13,14 +18,17 @@ from tests.e2e.test_local_runner_fake_provider import (
     _binding,
     _content_text,
     _event,
+    _free_port,
     _inject_llm_model,
     _invoke_payload_texts,
     _message_text,
+    _package_local_agent_plugin,
     _run_local_agent_probe,
     _run_runner,
 )
+from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
+from langbot.pkg.agent.runner.persistent_state_store import reset_persistent_state_store
 
-pytest_plugins = ('tests.e2e.test_local_runner_fake_provider',)
 pytestmark = [pytest.mark.e2e, pytest.mark.local_agent]
 
 
@@ -61,6 +69,87 @@ DOMAIN_OVERVIEW_EXPECTATIONS = {
 }
 
 
+@pytest.fixture(scope='module')
+def workspace_ops_e2e_tmpdir():
+    """Create an isolated temporary directory for workspace operation E2E."""
+    tmpdir = Path(tempfile.mkdtemp(prefix='langbot_workspace_ops_e2e_'))
+    yield tmpdir
+    for path in tmpdir.rglob('*'):
+        if path.is_dir() and not path.is_symlink():
+            path.chmod(path.stat().st_mode | stat.S_IWUSR)
+    shutil.rmtree(tmpdir)
+
+
+@pytest.fixture(scope='module')
+def workspace_ops_e2e_port() -> int:
+    """HTTP port for the isolated LangBot application."""
+    return _free_port()
+
+
+@pytest.fixture(scope='module')
+def workspace_ops_runtime_ports() -> tuple[int, int]:
+    """Control and debug ports for the isolated Plugin Runtime."""
+    control_port = _free_port()
+    debug_port = _free_port()
+    while debug_port == control_port:
+        debug_port = _free_port()
+    return control_port, debug_port
+
+
+@pytest.fixture(scope='module')
+def workspace_ops_e2e_config_path(workspace_ops_e2e_tmpdir, workspace_ops_e2e_port, workspace_ops_runtime_ports):
+    """Create an isolated plugin-enabled config for the workspace operation E2E."""
+    import yaml
+
+    config_path = create_minimal_config(workspace_ops_e2e_tmpdir, port=workspace_ops_e2e_port)
+    create_test_directories(workspace_ops_e2e_tmpdir)
+    config = yaml.safe_load(config_path.read_text(encoding='utf-8'))
+    runtime_control_port, _runtime_debug_port = workspace_ops_runtime_ports
+    config['api']['global_api_key'] = 'e2e-workspace-ops-key'
+    config['plugin']['enable'] = True
+    config['plugin']['runtime_ws_url'] = f'ws://127.0.0.1:{runtime_control_port}/control/ws'
+    config['plugin']['enable_marketplace'] = False
+    config['box']['enabled'] = False
+    config['system']['jwt']['secret'] = 'e2e-workspace-ops-secret-key'
+    config_path.write_text(yaml.safe_dump(config, default_flow_style=False), encoding='utf-8')
+    _package_local_agent_plugin(workspace_ops_e2e_tmpdir)
+    return config_path
+
+
+@pytest.fixture(scope='module')
+def workspace_ops_runtime_process(workspace_ops_e2e_tmpdir, workspace_ops_runtime_ports, workspace_ops_e2e_config_path):
+    """Start the isolated SDK Plugin Runtime for this module."""
+    del workspace_ops_e2e_config_path
+    control_port, debug_port = workspace_ops_runtime_ports
+    stdout_file = open(workspace_ops_e2e_tmpdir / 'plugin-runtime.stdout.log', 'wb')
+    stderr_file = open(workspace_ops_e2e_tmpdir / 'plugin-runtime.stderr.log', 'wb')
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            '-m',
+            'langbot_plugin.cli.__init__',
+            'rt',
+            '--ws-control-port',
+            str(control_port),
+            '--ws-debug-port',
+            str(debug_port),
+        ],
+        cwd=workspace_ops_e2e_tmpdir,
+        stdout=stdout_file,
+        stderr=stderr_file,
+        start_new_session=True,
+    )
+    yield proc
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+    stdout_file.close()
+    stderr_file.close()
+
+
 def _workspace_tool_call(tool_name: str, arguments: dict[str, Any], call_id: str):
     """Build a scripted assistant message for a progressive workspace tool."""
     from langbot_plugin.api.entities.builtin.provider import message as provider_message
@@ -92,12 +181,12 @@ def _final_workspace_response(*, messages, **_kwargs):
 
 @pytest.mark.contract('agent_workspace_operations')
 def test_local_agent_progressive_workspace_operations_e2e(
-    local_agent_e2e_tmpdir: Path,
-    local_agent_e2e_config_path,
-    local_agent_runtime_process,
+    workspace_ops_e2e_tmpdir: Path,
+    workspace_ops_e2e_config_path,
+    workspace_ops_runtime_process,
 ):
     """Exercise real Host -> LocalAgent -> Host workspace disclosure and persistence."""
-    del local_agent_e2e_config_path, local_agent_runtime_process
+    del workspace_ops_e2e_config_path, workspace_ops_runtime_process
 
     async def _run_probe(ap):
         fake_requester = await _inject_llm_model(ap)
@@ -133,7 +222,10 @@ def test_local_agent_progressive_workspace_operations_e2e(
         messages = await _run_runner(ap, event, binding)
         return messages, _invoke_payload_texts(fake_requester)
 
-    messages, invoke_payload_texts = _run_local_agent_probe(local_agent_e2e_tmpdir, _run_probe)
+    try:
+        messages, invoke_payload_texts = _run_local_agent_probe(workspace_ops_e2e_tmpdir, _run_probe)
+    finally:
+        reset_persistent_state_store()
 
     assert len(messages) == 1
     final_text = _content_text(messages[0].content)
@@ -150,7 +242,7 @@ def test_local_agent_progressive_workspace_operations_e2e(
         assert any(f'- {domain} ({label},' in system_prompt for label in labels)
         assert any(summary in system_prompt for summary in summaries)
 
-    db_path = local_agent_e2e_tmpdir / 'data' / 'langbot.db'
+    db_path = workspace_ops_e2e_tmpdir / 'data' / 'langbot.db'
     with sqlite3.connect(str(db_path)) as connection:
         run_row = connection.execute(
             'SELECT run_id, status, status_reason FROM agent_run WHERE event_id = ?',
