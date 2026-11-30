@@ -343,6 +343,9 @@ const jaJP = {
       '送信を確認できません。接続を確認して会話を開き直してください。',
     draftPlaceholder: '追加や変更を送ると、次の手順の前に反映します…',
     operations: {
+      web_search: 'ウェブ検索',
+      web_fetch: 'ウェブページを読む',
+      repository_files: 'リポジトリを見る',
       start_workflow: 'ワークフローを作成',
       open_page: 'ページを開く',
       save_workflow: 'ワークフローを保存',

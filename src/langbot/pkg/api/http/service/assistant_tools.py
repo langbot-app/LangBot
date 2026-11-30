@@ -13,6 +13,7 @@ from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 from ....entity.persistence.plugin import PluginSetting
 from ....workflow import guide
 from ...application.contracts import ApplicationAPIException
+from ...application.web_operations import FetchInput, RepositoryInput, SearchInput
 from ..authz import Permission, require_permission
 from . import workflow_builder
 from ..context import ExecutionContext
@@ -263,6 +264,8 @@ class CreateKnowledgeBase(CreatePipeline):
     retrieval_settings: dict = Field(default_factory=dict)
 
 
+#: Tools that are one operation; their addresses are checked by the service.
+WEB_TOOLS = {'web_search': 'web.search', 'web_fetch': 'web.fetch', 'repository_files': 'web.repository.files'}
 #: Change something without being confirmed, because nothing depends on it yet.
 UNCONFIRMED_WRITES = frozenset({'start_workflow'})
 
@@ -285,6 +288,27 @@ TOOLS = {
         'whether it opened; when it did not, the user gets a button.',
         False,
         None,
+    ),
+    'web_search': (
+        SearchInput,
+        'Search the web. Each search costs the user credits: use it when the answer is not in the Workspace or the '
+        'conversation, with few, well chosen queries.',
+        False,
+        Permission.RUNTIME_OPERATE,
+    ),
+    'web_fetch': (
+        FetchInput,
+        'Read a public web page, or a file of a public GitHub repository. Only addresses the user gave, search results, '
+        'links of pages already read, and files of repositories the user named.',
+        False,
+        Permission.RUNTIME_OPERATE,
+    ),
+    'repository_files': (
+        RepositoryInput,
+        'List the files of a public GitHub repository the user named. Read a file with web_fetch of raw_prefix and its '
+        'path.',
+        False,
+        Permission.RUNTIME_OPERATE,
     ),
     'list_resources': (
         ListResources,
@@ -565,6 +589,11 @@ async def _save_workflow(ap, context, args):
 
 async def execute_tool(ap, context, name: str, arguments: dict):
     args = validate_call(context, name, arguments).model_dump(mode='json')
+    if name in WEB_TOOLS:
+        try:
+            return await ap.application_api.execute(WEB_TOOLS[name], context, args)
+        except ApplicationAPIException as exc:
+            return {'error': str(exc.error.message), 'code': exc.error.code}
     if name == 'workspace_search':
         return workspace_search(
             ap,

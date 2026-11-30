@@ -89,9 +89,11 @@ export default function AssistantToolResult({
       ? data.items
       : Array.isArray(data.records)
         ? data.records
-        : Array.isArray(nested.plugins)
-          ? nested.plugins
-          : null;
+        : Array.isArray(data.results)
+          ? data.results
+          : Array.isArray(nested.plugins)
+            ? nested.plugins
+            : null;
   const total =
     typeof data.total === 'number'
       ? data.total
@@ -176,6 +178,7 @@ export default function AssistantToolResult({
                     <li key={index} className="truncate">
                       {String(
                         entry.name ||
+                          entry.title ||
                           entry.summary ||
                           entry.action ||
                           entry.uuid ||

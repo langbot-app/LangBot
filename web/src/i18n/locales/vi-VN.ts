@@ -333,6 +333,9 @@ const viVN = {
     draftPlaceholder:
       'Bổ sung hoặc sửa yêu cầu; trợ lý sẽ đọc trước bước tiếp theo…',
     operations: {
+      web_search: 'Tìm trên web',
+      web_fetch: 'Đọc trang web',
+      repository_files: 'Xem kho mã',
       start_workflow: 'Tạo workflow',
       open_page: 'Mở trang',
       save_workflow: 'Lưu quy trình',

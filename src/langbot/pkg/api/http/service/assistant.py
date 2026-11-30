@@ -19,6 +19,7 @@ from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_writ
 from .assistant_context import model_context
 from .assistant_draft import DRAFT_TOOLS, advance
 from .assistant_pages import Viewers, describe, resolve
+from .assistant_web import may_list, may_read
 from .assistant_tools import (
     UNCONFIRMED_WRITES,
     execute_tool,
@@ -366,6 +367,20 @@ class AssistantService:
         else:
             self._scope(context, conversation_id)
         return self._viewers.report(context, conversation_id, viewer, active=active, focused=focused, done=done)
+
+    @staticmethod
+    def _may_access(name, arguments, messages) -> bool:
+        if name == 'workspace_call':
+            # The same operations by their own names.
+            name = {'web.fetch': 'web_fetch', 'web.repository.files': 'repository_files'}.get(
+                arguments.get('operation_id'), name
+            )
+            arguments = arguments.get('arguments') or {}
+        if name == 'web_fetch':
+            return may_read(str(arguments.get('url') or ''), messages)
+        if name == 'repository_files':
+            return may_list(str(arguments.get('owner') or ''), str(arguments.get('repo') or ''), messages)
+        return True
 
     async def _start_workflow(self, context, conversation, call, args, on_event):
         earlier = [
@@ -810,6 +825,11 @@ class AssistantService:
                                         self.ap, context, conversation['messages'], arguments
                                     )
                                 validate_call(context, function['name'], arguments)
+                                if not self._may_access(function['name'], arguments, conversation['messages']):
+                                    raise LookupError(
+                                        'This address was not given by the user, a search or a page already read. '
+                                        'Search for it, or ask the user to send it.'
+                                    )
                                 if function['name'] in DRAFT_TOOLS and on_event is not None:
                                     await on_event({'kind': 'draft', 'data': {'call': call['id'], 'final': arguments}})
                                 reviewed, problem = await review_call(self.ap, context, function['name'], arguments)

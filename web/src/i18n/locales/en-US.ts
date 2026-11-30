@@ -343,6 +343,9 @@ const enUS = {
     draftPlaceholder:
       'Add or change something; it is read before the next step…',
     operations: {
+      web_search: 'Search the web',
+      web_fetch: 'Read web page',
+      repository_files: 'Look through repository',
       start_workflow: 'Start workflow',
       open_page: 'Open page',
       save_workflow: 'Save the workflow',

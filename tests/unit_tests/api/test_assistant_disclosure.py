@@ -108,7 +108,7 @@ def test_tool_names_not_duplicated():
     names = [tool.name for tool in defs]
 
     assert len(names) == len(set(names)), f'Tool names contain duplicates: {names}'
-    assert len(names) == 17
+    assert len(names) == 20
 
     original_tools = {
         'present_setup_plan',
@@ -126,7 +126,7 @@ def test_tool_names_not_duplicated():
     assert meta_tools.issubset(set(names))
     assert original_tools.isdisjoint(meta_tools)
     workflow_tools = {'workflow_guide', 'get_workflow', 'check_workflow', 'save_workflow'}
-    assert set(TOOLS.keys()) == (original_tools | meta_tools | workflow_tools | {'open_page', 'start_workflow'})
+    assert set(TOOLS.keys()) == (original_tools | meta_tools | workflow_tools | {'open_page', 'start_workflow', 'web_search', 'web_fetch', 'repository_files'})
 
 
 # 2. 只有 view 权限的成员搜不到写操作
