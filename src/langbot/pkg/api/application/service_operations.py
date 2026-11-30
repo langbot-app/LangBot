@@ -6,6 +6,7 @@ import importlib
 import inspect
 import typing
 from functools import lru_cache
+from uuid import UUID
 
 from pydantic import Field, create_model
 
@@ -1078,6 +1079,32 @@ async def _route_preview(ap, context, payload):
     )
 
 
+class OperationLogInput(Input):
+    search: str | None = Field(default=None, max_length=100)
+    action: str | None = Field(default=None, max_length=64)
+    resource_type: str | None = Field(default=None, max_length=64)
+    actor: str | None = Field(default=None, max_length=64, description='Exact actor account UUID')
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+async def _operation_logs(ap, context, payload):
+    return await ap.workspace_settings_service.list_operation_summaries(context.workspace_uuid, **payload.model_dump())
+
+
+ResourceUUID = typing.Annotated[UUID, Field(strict=False)]
+
+
+class ConfigureLocalAgentInput(Input):
+    pipeline_uuid: ResourceUUID
+    model_uuid: ResourceUUID
+    system_prompt: str = Field(min_length=1, max_length=8000)
+    knowledge_base_uuids: list[ResourceUUID] = Field(max_length=8)
+
+
+async def _configure_local_agent(ap, context, payload):
+    return await ap.pipeline_service.configure_local_agent(context, **payload.model_dump(mode='json'))
+
+
 class MigrationInput(Input):
     body: dict
 
@@ -1143,6 +1170,23 @@ def _special_operations():
             _list_bot_plugin_registrations,
             BotPluginRegistrationsInput,
             dict,
+        ),
+        Operation(
+            'monitoring.operation_logs',
+            Permission.AUDIT_VIEW,
+            _operation_logs,
+            OperationLogInput,
+            dict,
+            principals=account,
+        ),
+        Operation(
+            'pipeline.configure_local_agent',
+            Permission.RESOURCE_MANAGE,
+            _configure_local_agent,
+            ConfigureLocalAgentInput,
+            str,
+            True,
+            principals=account,
         ),
         Operation('pipeline.run', Permission.RUNTIME_OPERATE, _pipeline_run, PipelineRunInput, dict, True),
         Operation('bot.routes.preview', Permission.RESOURCE_MANAGE, _route_preview, RoutePreviewInput, dict),
