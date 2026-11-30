@@ -25,6 +25,7 @@ from ...api.http.service import model as model_service
 from ...api.http.service import provider as provider_service
 from ...api.http.service import pipeline as pipeline_service
 from ...api.http.service import agent as agent_service
+from ...api.http.service import schedule as schedule_service
 from ...api.http.service import bot as bot_service
 from ...api.http.service import knowledge as knowledge_service
 from ...api.http.service import mcp as mcp_service
@@ -181,6 +182,7 @@ class BuildAppStage(stage.BootingStage):
         )
         ap.persistence_mgr = persistence_mgr_inst
         await persistence_mgr_inst.initialize()
+        ap.schedule_service = schedule_service.ScheduleService(ap)
 
         from ...persistence import bot_command_migration
 
@@ -394,6 +396,24 @@ class BuildAppStage(stage.BootingStage):
 
         agent_run_orchestrator_inst = AgentRunOrchestrator(ap, runner_registry_inst)
         ap.agent_run_orchestrator = agent_run_orchestrator_inst
+        from ...agent.schedule_executor import AgentScheduledExecutor
+        from ...platform.schedule_executor import BotMessageScheduledExecutor
+
+        ap.scheduler_mgr.registry.replace('agent', AgentScheduledExecutor(ap))
+        ap.scheduler_mgr.registry.replace('bot_message', BotMessageScheduledExecutor(ap))
+
+        def schedule_alert(workspace_uuid: str, event: str, details: dict) -> None:
+            if event == 'circuit_open' and getattr(ap, 'alert_service', None) is not None:
+                ap.alert_service.observe_failure(
+                    workspace_uuid,
+                    'scheduled_task_circuit_open',
+                    str(details.get('run_uuid') or ''),
+                    subject_name='Scheduled task',
+                    error_type='circuit_open',
+                    error_message=str(details.get('status_reason') or ''),
+                )
+
+        ap.scheduler_mgr.alert_notifier = schedule_alert
         await agent_run_orchestrator_inst.interaction_manager.store.cancel_orphaned_pending(set())
 
         ctrl = controller.Controller(ap)

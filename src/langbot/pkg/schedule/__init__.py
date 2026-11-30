@@ -7,6 +7,18 @@ Adapters provide the repository and action executors at composition time.
 from .clock import Clock, FakeClock, SystemClock
 from .engine import ScheduleManager, SchedulerEngine
 from .parser import CronParser, ScheduleParser, ScheduleSpec, parse_schedule, preview_next_runs
+from .schemas import (
+    ACTION_SPEC_ADAPTER,
+    ActionSpec,
+    AgentActionSpec,
+    BotMessageActionSpec,
+    BoxScriptActionSpec,
+    PluginHandlerActionSpec,
+    ResponseDelivery,
+    ScheduleTarget,
+    WorkflowActionSpec,
+    validate_action_spec,
+)
 from .spi import (
     AdmissionChecker,
     AlertNotifier,
@@ -22,17 +34,25 @@ from .wheel import WindowedTimingWheel, WheelEntry
 
 __all__ = [
     'AdmissionChecker',
+    'ActionSpec',
+    'ACTION_SPEC_ADAPTER',
+    'AgentActionSpec',
     'AlertNotifier',
     'DefaultAdmissionChecker',
     'Clock',
+    'BotMessageActionSpec',
+    'BoxScriptActionSpec',
     'ErrorBucket',
     'ExecutorRegistry',
     'CronParser',
     'FakeClock',
     'RecursionGuard',
+    'PluginHandlerActionSpec',
+    'ResponseDelivery',
     'ScheduleManager',
     'ScheduleParser',
     'ScheduleSpec',
+    'ScheduleTarget',
     'ScheduledActionExecutor',
     'ScheduledExecutionContext',
     'ScheduledExecutionResult',
@@ -40,6 +60,8 @@ __all__ = [
     'SystemClock',
     'WheelEntry',
     'WindowedTimingWheel',
+    'WorkflowActionSpec',
+    'validate_action_spec',
     'parse_schedule',
     'preview_next_runs',
 ]

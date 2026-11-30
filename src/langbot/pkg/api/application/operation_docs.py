@@ -73,6 +73,10 @@ DOMAINS: dict[str, dict] = {
         'label': {'zh_Hans': '聊天', 'en_US': 'Chat'},
         'summary': 'Manage data processing pipelines, execution configurations, and chat sessions.',
     },
+    'schedule': {
+        'label': {'zh_Hans': '定时任务', 'en_US': 'Scheduled Tasks'},
+        'summary': 'Create, inspect and operate tenant-scoped scheduled tasks.',
+    },
     'platform': {
         'label': {'zh_Hans': '平台', 'en_US': 'Platform'},
         'summary': 'Configure host-level platform settings and installation components.',

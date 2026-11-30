@@ -208,6 +208,8 @@ class Application:
 
     agent_service: agent_service.AgentService = None
 
+    schedule_service = None
+
     bot_service: bot_service.BotService = None
 
     knowledge_service: knowledge_service.KnowledgeService = None

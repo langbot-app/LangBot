@@ -687,6 +687,7 @@
         "persistence",
         "pipeline",
         "provider",
+        "schedule",
         "storage",
         "telemetry",
         "utils"
@@ -915,6 +916,7 @@
         "persistence",
         "pipeline",
         "platform",
+        "schedule",
         "plugin",
         "provider",
         "rag",
@@ -958,6 +960,7 @@
         "message_policy",
         "persistence",
         "pipeline",
+        "schedule",
         "plugin",
         "telemetry",
         "utils",
@@ -981,7 +984,7 @@
       }
     },
     "schedule": {
-      "layer": "orchestration",
+      "layer": "domain",
       "depends_on": []
     },
     "core": {

@@ -674,6 +674,100 @@ class SchedulerRepository:
             await uow.flush()
             return run
 
+    async def trigger_task(
+        self, workspace_uuid: str, task_uuid: str, *, occurrence_key: str | None = None
+    ) -> ScheduledTaskRun | None:
+        """Create a manually-triggered run using the same CAS safeguards."""
+        occurrence_key = occurrence_key or f'manual:{uuid.uuid4()}'
+        now = _now()
+        async with self._write_uow(workspace_uuid) as uow:
+            task = (
+                await uow.execute(
+                    sa.select(ScheduledTask)
+                    .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if task is None or task.status == 'archived' or not task.enabled:
+                return None
+            existing = (
+                await uow.execute(
+                    sa.select(ScheduledTaskRun).where(
+                        ScheduledTaskRun.task_uuid == task_uuid,
+                        ScheduledTaskRun.occurrence_key == occurrence_key,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                return existing
+            counter = await self._counter(uow, workspace_uuid)
+            if counter.running_count >= 5:
+                return await self._insert_skipped(
+                    uow,
+                    task,
+                    now,
+                    occurrence_key,
+                    'workspace_concurrency_limit',
+                    now,
+                    next_due_override=task.next_run_at,
+                )
+            run = ScheduledTaskRun(
+                uuid=str(uuid.uuid4()),
+                workspace_uuid=workspace_uuid,
+                task_uuid=task_uuid,
+                occurrence_key=occurrence_key,
+                trigger_source='manual',
+                scheduled_for=now,
+                started_at=now,
+                status='running',
+                execution_owner_id=str(uuid.uuid4()),
+                execution_lease_expires_at=now + datetime.timedelta(seconds=120),
+                created_at=now,
+            )
+            counter.running_count += 1
+            counter.updated_at = now
+            uow.session.add(run)
+            await uow.flush()
+        return run
+
+    async def list_runs(self, workspace_uuid: str, task_uuid: str, *, limit: int = 50) -> list[ScheduledTaskRun]:
+        async with self._read_uow(workspace_uuid) as uow:
+            result = await uow.execute(
+                sa.select(ScheduledTaskRun)
+                .where(
+                    ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                    ScheduledTaskRun.task_uuid == task_uuid,
+                )
+                .order_by(ScheduledTaskRun.created_at.desc())
+                .limit(max(1, min(limit, 1000)))
+            )
+            return list(result.scalars())
+
+    async def cancel_run(self, workspace_uuid: str, task_uuid: str, run_uuid: str) -> ScheduledTaskRun | None:
+        async with self._write_uow(workspace_uuid) as uow:
+            run = (
+                await uow.execute(
+                    sa.select(ScheduledTaskRun)
+                    .where(
+                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                        ScheduledTaskRun.task_uuid == task_uuid,
+                        ScheduledTaskRun.uuid == run_uuid,
+                        ScheduledTaskRun.status == 'running',
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if run is None:
+                return None
+            run.status = 'cancelled'
+            run.status_reason = 'user_cancelled'
+            run.finished_at = _now()
+            counter = await self._counter(uow, workspace_uuid)
+            counter.running_count = max(counter.running_count - 1, 0)
+            counter.updated_at = run.finished_at
+            await uow.flush()
+            return run
+
     async def record_target(
         self, workspace_uuid: str, run_uuid: str, target_index: int, **values: typing.Any
     ) -> ScheduledTaskRunTarget:
