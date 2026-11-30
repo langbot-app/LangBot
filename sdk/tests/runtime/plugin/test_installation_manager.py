@@ -3390,6 +3390,57 @@ async def test_stop_installation_worker_reaps_handler_process_and_task(
     assert runtime.launch_task is None
 
 
+async def test_stop_installation_worker_fences_stdio_before_shutdown_callback(
+    tmp_path,
+):
+    _, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+    binding = _binding(
+        "installation-a",
+        digest,
+        workspace_uuid="workspace-a",
+    )
+    await manager.apply_plugin_installation(
+        binding,
+        artifact_package=package,
+        enabled=False,
+    )
+    runtime = manager.installation_runtimes[binding]
+
+    class Writer:
+        def close(self):
+            return None
+
+        async def wait_closed(self):
+            return None
+
+    class Process:
+        returncode = 0
+
+        async def wait(self):
+            return self.returncode
+
+    connection = StdioConnection(asyncio.StreamReader(), Writer())
+    observed: list[bool] = []
+
+    async def shutdown_plugin():
+        observed.append(connection.expecting_eof)
+
+    handler = SimpleNamespace(
+        cancel_inflight_messages=mock.Mock(),
+        shutdown_plugin=shutdown_plugin,
+        conn=connection,
+        stdio_process=Process(),
+    )
+    runtime.plugin_handler = handler
+    manager.plugin_handlers.append(handler)
+
+    await manager._stop_installation_worker(runtime)
+
+    assert observed == [True]
+
+
 async def test_shutdown_fences_installation_stdio_and_skips_restart(
     tmp_path,
     caplog,

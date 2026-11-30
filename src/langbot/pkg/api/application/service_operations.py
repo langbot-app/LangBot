@@ -981,9 +981,10 @@ class WorkflowGetInput(WorkflowInput):
 
 class WorkflowCreateInput(Input):
     workflow_data: dict = Field(description='name, description, emoji, graph, timezone and is_enabled; all optional')
+    include_secret: bool = False
 
 
-class WorkflowUpdateInput(WorkflowInput):
+class WorkflowUpdateInput(WorkflowGetInput):
     workflow_data: dict = Field(description='Fields to change; a supplied graph replaces the whole graph')
 
 
@@ -1040,24 +1041,22 @@ async def _workflow_list(ap, context, payload):
 
 
 async def _workflow_create(ap, context, payload):
-    return await _workflow_response(
-        ap, context, await ap.workflow_service.create_workflow(context, payload.workflow_data)
-    )
+    workflow_uuid = await ap.workflow_service.create_workflow(context, payload.workflow_data)
+    return _workflow_result(context, payload, await _workflow_response(ap, context, workflow_uuid))
 
 
 async def _workflow_update(ap, context, payload):
     if await ap.workflow_service.get_workflow(context, payload.workflow_uuid) is None:
         raise WorkspaceNotFoundError('Workflow not found')
     await ap.workflow_service.update_workflow(context, payload.workflow_uuid, payload.workflow_data)
-    return await _workflow_response(ap, context, payload.workflow_uuid)
+    return _workflow_result(context, payload, await _workflow_response(ap, context, payload.workflow_uuid))
 
 
 async def _workflow_copy(ap, context, payload):
     if await ap.workflow_service.get_workflow(context, payload.workflow_uuid) is None:
         raise WorkspaceNotFoundError('Workflow not found')
-    return await _workflow_response(
-        ap, context, await ap.workflow_service.copy_workflow(context, payload.workflow_uuid)
-    )
+    workflow_uuid = await ap.workflow_service.copy_workflow(context, payload.workflow_uuid)
+    return _workflow_result(context, payload, await _workflow_response(ap, context, workflow_uuid))
 
 
 async def _workflow_delete(ap, context, payload):
@@ -1096,6 +1095,48 @@ async def _workflow_test(ap, context, payload):
     return _workflow_result(
         context, payload, await run_workflow(ap, context, payload.workflow_uuid, payload.text, **arguments)
     )
+
+
+class ModelListInput(Input):
+    include_secret: bool = False
+
+
+class BotUUIDInput(Input):
+    bot_uuid: str = Field(min_length=1, description='UUID of the bot; get it from bot.list')
+
+
+class BotPluginRegistrationsInput(BotUUIDInput):
+    route_id: str | None = None
+    include_disabled: bool = False
+
+
+async def _list_media_models(ap, context, payload, service_name: str, method_name: str):
+    if payload.include_secret:
+        require_permission(context, Permission.PROVIDER_SECRET_MANAGE)
+    service = getattr(ap, service_name)
+    return await getattr(service, method_name)(context, include_secret=payload.include_secret)
+
+
+async def _sync_platform_commands(ap, context, payload):
+    return await ap.bot_service.sync_platform_commands(context, payload.bot_uuid)
+
+
+async def _list_plugin_commands(ap, context, payload):
+    await ap.plugin_connector.require_workspace_context(context)
+    commands = await ap.plugin_connector.list_commands()
+    return {'commands': [command.model_dump() for command in commands]}
+
+
+async def _list_bot_plugin_registrations(ap, context, payload):
+    result = await ap.bot_service.get_plugin_registrations(
+        context,
+        payload.bot_uuid,
+        payload.route_id,
+        include_disabled=payload.include_disabled,
+    )
+    if result is None:
+        raise WorkspaceNotFoundError('Bot not found')
+    return result
 
 
 async def _pipeline_run(ap, context, payload):
@@ -1200,6 +1241,40 @@ async def _assistant_start(ap, context, payload):
 def _special_operations():
     account = frozenset({PrincipalType.ACCOUNT})
     result = [
+        Operation(
+            'model.asr.list',
+            Permission.RESOURCE_VIEW,
+            lambda ap, context, payload: _list_media_models(
+                ap, context, payload, 'asr_models_service', 'get_asr_models'
+            ),
+            ModelListInput,
+            list[dict],
+        ),
+        Operation(
+            'model.tts.list',
+            Permission.RESOURCE_VIEW,
+            lambda ap, context, payload: _list_media_models(
+                ap, context, payload, 'tts_models_service', 'get_tts_models'
+            ),
+            ModelListInput,
+            list[dict],
+        ),
+        Operation(
+            'bot.platform_commands.sync',
+            Permission.RESOURCE_MANAGE,
+            _sync_platform_commands,
+            BotUUIDInput,
+            dict,
+            True,
+        ),
+        Operation('plugin.commands.list', Permission.RESOURCE_VIEW, _list_plugin_commands, Input, dict),
+        Operation(
+            'bot.plugin.registrations.list',
+            Permission.RESOURCE_VIEW,
+            _list_bot_plugin_registrations,
+            BotPluginRegistrationsInput,
+            dict,
+        ),
         Operation('pipeline.run', Permission.RUNTIME_OPERATE, _pipeline_run, PipelineRunInput, dict, True),
         Operation('workflow.test', Permission.RUNTIME_OPERATE, _workflow_test, WorkflowTestInput, dict, True),
         Operation('workflow.get', Permission.RESOURCE_VIEW, _workflow_get, WorkflowGetInput, dict),
@@ -1207,7 +1282,7 @@ def _special_operations():
         Operation('workflow.options', Permission.RESOURCE_VIEW, _workflow_options, Input, dict),
         Operation('workflow.create', Permission.RESOURCE_MANAGE, _workflow_create, WorkflowCreateInput, dict, True),
         Operation('workflow.update', Permission.RESOURCE_MANAGE, _workflow_update, WorkflowUpdateInput, dict, True),
-        Operation('workflow.copy', Permission.RESOURCE_MANAGE, _workflow_copy, WorkflowInput, dict, True),
+        Operation('workflow.copy', Permission.RESOURCE_MANAGE, _workflow_copy, WorkflowGetInput, dict, True),
         Operation('workflow.delete', Permission.RESOURCE_MANAGE, _workflow_delete, WorkflowInput, type(None), True),
         Operation('workflow.execution.list', Permission.RESOURCE_VIEW, _workflow_runs, WorkflowRunsInput, dict),
         Operation('workflow.execution.get', Permission.RESOURCE_VIEW, _workflow_run_get, WorkflowRunGetInput, dict),

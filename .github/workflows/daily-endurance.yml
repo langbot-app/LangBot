@@ -172,7 +172,8 @@ jobs:
             printf 'contracts\n' > .qa/daily/contracts/daily-workload.txt
             set +e
             uv run --no-sync python -m tools.entrypoints.regression_ci \
-              "${args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/contracts/run
+              "${args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/contracts/run \
+              --collect-coverage
             contracts_rc=$?
             set -e
             if (( contracts_rc == 0 )); then
@@ -270,6 +271,21 @@ jobs:
             exit 1
           fi
           exit "$status"
+      - name: Publish E2E Core coverage report
+        if: always() && (github.event_name == 'schedule' || inputs.workload == 'all' || inputs.workload == 'both' || inputs.workload == 'contracts')
+        run: |
+          coverage_json=.qa/daily/contracts/run/gate/e2e-coverage.json
+          if [ ! -f "$coverage_json" ]; then
+            echo "E2E coverage JSON is missing: $coverage_json" >&2
+            exit 1
+          fi
+          uv run --no-sync python -m tools.entrypoints.e2e_coverage_report \
+            --coverage-json "$coverage_json" \
+            --module-graph scripts/module_graph.json \
+            --storage-boundaries scripts/storage_boundaries_readiness.json \
+            --output .qa/daily/e2e-coverage
+          printf '\n' >> "$GITHUB_STEP_SUMMARY"
+          cat .qa/daily/e2e-coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Scan service logs
         if: always()
         run: |
@@ -306,7 +322,8 @@ jobs:
             set +e
             uv run --no-sync python -m tools.entrypoints.log_scan \
               --input "${present_logs[@]}" \
-              --allowlist "$allowlist" --output "$run_dir"
+              --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+              --output "$run_dir"
             lane_rc=$?
             set -e
             if [ -f "$run_dir/log-anomalies.md" ]; then
@@ -331,6 +348,10 @@ jobs:
             .qa/daily/*/step-outcome.txt
             .qa/daily/coverage/coverage.json
             .qa/daily/coverage/coverage.md
+            .qa/daily/e2e-coverage/e2e-coverage-report.json
+            .qa/daily/e2e-coverage/e2e-coverage-report.md
+            .qa/daily/contracts/run/gate/e2e-coverage.json
+            .qa/daily/contracts/run/gate/e2e-coverage-errors.json
             .qa/daily/*/run/gate/mixed.json
             .qa/daily/*/run/gate/gate.json
             .qa/daily/*/run/gate/run-manifest.json
@@ -342,6 +363,7 @@ jobs:
             .qa/daily/*/run/gate/suite.log
             .qa/daily/*/run/gate/suite/summary.json
             .qa/daily/*/run/gate/suite/cases.json
+            .qa/daily/*/run/gate/suite/expected-log-anomalies.json
             .qa/daily/*/run/gate/suite/health.json
             .qa/daily/*/run/gate/suite/cleanup-checks.json
             .qa/daily/*/run/gate/suite/resources.jsonl
@@ -481,7 +503,8 @@ jobs:
             set +e
             uv run --no-sync python -m tools.entrypoints.log_scan \
               --input "${present_logs[@]}" \
-              --allowlist "$allowlist" --output "$run_dir"
+              --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+              --output "$run_dir"
             suite_rc=$?
             set -e
             if [ -f "$run_dir/log-anomalies.md" ]; then
@@ -514,6 +537,7 @@ jobs:
             .qa/daily-state-isolation/*/run/gate/suite.log
             .qa/daily-state-isolation/*/run/gate/suite/summary.json
             .qa/daily-state-isolation/*/run/gate/suite/cases.json
+            .qa/daily-state-isolation/*/run/gate/suite/expected-log-anomalies.json
             .qa/daily-state-isolation/*/run/gate/suite/health.json
             .qa/daily-state-isolation/*/run/gate/suite/cleanup-checks.json
             .qa/daily-state-isolation/*/run/gate/suite/resources.jsonl
@@ -681,7 +705,8 @@ jobs:
             set +e
             uv run --no-sync python -m tools.entrypoints.log_scan \
               --input "${present_logs[@]}" \
-              --allowlist "$allowlist" --output "$run_dir"
+              --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+              --output "$run_dir"
             lane_rc=$?
             set -e
             if [ -f "$run_dir/log-anomalies.md" ]; then
@@ -715,6 +740,7 @@ jobs:
             .qa/daily-pg/*/run/gate/suite.log
             .qa/daily-pg/*/run/gate/suite/summary.json
             .qa/daily-pg/*/run/gate/suite/cases.json
+            .qa/daily-pg/*/run/gate/suite/expected-log-anomalies.json
             .qa/daily-pg/*/run/gate/suite/health.json
             .qa/daily-pg/*/run/gate/suite/cleanup-checks.json
             .qa/daily-pg/*/run/gate/suite/resources.jsonl

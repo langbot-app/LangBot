@@ -117,7 +117,8 @@ jobs:
           set +e
           uv run --no-sync python -m tools.entrypoints.log_scan \
             --input "${present_logs[@]}" \
-            --allowlist tools/log_scan_allowlist.yaml --output "$out"
+            --allowlist tools/log_scan_allowlist.yaml \
+            --expected-anomalies "$out/gate/suite/expected-log-anomalies.json" --output "$out"
           status=$?
           set -e
           if [ -f "$out/log-anomalies.md" ]; then
@@ -142,6 +143,7 @@ jobs:
             .qa/core-smoke/gate/resources.jsonl
             .qa/core-smoke/gate/suite.log
             .qa/core-smoke/gate/suite/cases.json
+            .qa/core-smoke/gate/suite/expected-log-anomalies.json
             .qa/core-smoke/gate/suite/summary.json
             .qa/core-smoke/gate/suite/health.json
             .qa/core-smoke/gate/suite/cleanup-checks.json

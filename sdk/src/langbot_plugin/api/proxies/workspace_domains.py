@@ -51,6 +51,12 @@ class _Unset:
 _UNSET = _Unset()
 
 
+BotPluginRegistrationsListArguments = TypedDict('BotPluginRegistrationsListArguments', {
+    'bot_uuid': str,
+    'include_disabled': NotRequired[bool],
+    'route_id': NotRequired[Union[str, None]],
+})
+
 ModelLlmStarredSetArguments = TypedDict('ModelLlmStarredSetArguments', {
     'model_uuid': Union[str, None],
 })
@@ -89,6 +95,10 @@ BotMessageSendArguments = TypedDict('BotMessageSendArguments', {
 BotMessageTestArguments = TypedDict('BotMessageTestArguments', {
     'bot_uuid': str,
     'message': str,
+})
+
+BotPlatformCommandsSyncArguments = TypedDict('BotPlatformCommandsSyncArguments', {
+    'bot_uuid': str,
 })
 
 BotRoutesPreviewArguments = TypedDict('BotRoutesPreviewArguments', {
@@ -205,6 +215,10 @@ McpServerTestArguments = TypedDict('McpServerTestArguments', {
     'server_name': str,
 })
 
+ModelAsrListArguments = TypedDict('ModelAsrListArguments', {
+    'include_secret': NotRequired[bool],
+})
+
 ModelEmbeddingCreateArguments = TypedDict('ModelEmbeddingCreateArguments', {
     'model_data': dict[str, JSONValue],
 })
@@ -300,6 +314,10 @@ ModelRerankTestArguments = TypedDict('ModelRerankTestArguments', {
 ModelRerankUpdateArguments = TypedDict('ModelRerankUpdateArguments', {
     'model_data': dict[str, JSONValue],
     'model_uuid': str,
+})
+
+ModelTtsListArguments = TypedDict('ModelTtsListArguments', {
+    'include_secret': NotRequired[bool],
 })
 
 MonitoringExecutionDetailArguments = TypedDict('MonitoringExecutionDetailArguments', {
@@ -841,10 +859,12 @@ ToolListArguments = TypedDict('ToolListArguments', {
 })
 
 WorkflowCopyArguments = TypedDict('WorkflowCopyArguments', {
+    'include_secret': NotRequired[bool],
     'workflow_uuid': str,
 })
 
 WorkflowCreateArguments = TypedDict('WorkflowCreateArguments', {
+    'include_secret': NotRequired[bool],
     'workflow_data': dict[str, JSONValue],
 })
 
@@ -879,9 +899,19 @@ WorkflowTestArguments = TypedDict('WorkflowTestArguments', {
 })
 
 WorkflowUpdateArguments = TypedDict('WorkflowUpdateArguments', {
+    'include_secret': NotRequired[bool],
     'workflow_data': dict[str, JSONValue],
     'workflow_uuid': str,
 })
+
+class BotPluginRegistrationsDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def list(self, *, bot_uuid: str, include_disabled: bool = False, route_id: Union[str, None] = None) -> OperationResult[dict[str, JSONValue]]:
+        'bot.plugin.registrations.list: Inspect plugin registrations enabled for a bot or include disabled registrations for configuration discovery.\nParameters (Python -> wire): bot_uuid -> bot_uuid, include_disabled -> include_disabled, route_id -> route_id.'
+        arguments: BotPluginRegistrationsListArguments = {'bot_uuid': bot_uuid, 'include_disabled': include_disabled, 'route_id': route_id}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('bot.plugin.registrations.list', **arguments))
 
 class ModelLlmDefaultDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -954,6 +984,20 @@ class BotMessageDomain:
         'bot.message.test: Send a diagnostic test message through the bot to verify adapter credentials and connectivity. Prerequisites: Call bot.list to obtain bot_uuid. Side effect: Sends test message.\nParameters (Python -> wire): bot_uuid -> bot_uuid, message -> message.'
         arguments: BotMessageTestArguments = {'bot_uuid': bot_uuid, 'message': message}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('bot.message.test', **arguments))
+
+class BotPlatformCommandsDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def sync(self, *, bot_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'bot.platform_commands.sync: Refresh the configured command menu on a running supported bot platform.\nParameters (Python -> wire): bot_uuid -> bot_uuid.'
+        arguments: BotPlatformCommandsSyncArguments = {'bot_uuid': bot_uuid}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('bot.platform_commands.sync', **arguments))
+
+class BotPluginDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+        self.registrations = BotPluginRegistrationsDomain(workspace)
 
 class BotRoutesDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -1111,6 +1155,15 @@ class McpServerDomain:
         arguments: McpServerTestArguments = {'server_data': server_data, 'server_name': server_name}
         return cast(OperationResult[int], await self._workspace.call('mcp.server.test', **arguments))
 
+class ModelAsrDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def list(self, *, include_secret: bool = False) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
+        'model.asr.list: List configured ASR models with secret values redacted by default.\nParameters (Python -> wire): include_secret -> include_secret.'
+        arguments: ModelAsrListArguments = {'include_secret': include_secret}
+        return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('model.asr.list', **arguments))
+
 class ModelEmbeddingDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
@@ -1230,6 +1283,15 @@ class ModelRerankDomain:
         arguments: ModelRerankUpdateArguments = {'model_data': model_data, 'model_uuid': model_uuid}
         return cast(OperationResult[None], await self._workspace.call('model.rerank.update', **arguments))
 
+class ModelTtsDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def list(self, *, include_secret: bool = False) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
+        'model.tts.list: List configured TTS models with secret values redacted by default.\nParameters (Python -> wire): include_secret -> include_secret.'
+        arguments: ModelTtsListArguments = {'include_secret': include_secret}
+        return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('model.tts.list', **arguments))
+
 class MonitoringExecutionDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
@@ -1313,6 +1375,14 @@ class PipelineExtensionsDomain:
         'pipeline.extensions.update: Bind or unbind plugins, MCP servers, and tools to a pipeline. Prerequisites: Call pipeline.list to obtain pipeline_uuid. Side effect: Modifies pipeline tool attachments.\nParameters (Python -> wire): allowed_platform_tools -> allowed_platform_tools, bound_mcp_resources -> bound_mcp_resources, bound_mcp_servers -> bound_mcp_servers, bound_plugins -> bound_plugins, bound_skills -> bound_skills, enable_all_mcp_servers -> enable_all_mcp_servers, enable_all_plugins -> enable_all_plugins, enable_all_skills -> enable_all_skills, mcp_resource_agent_read_enabled -> mcp_resource_agent_read_enabled, pipeline_uuid -> pipeline_uuid, workspace_operations -> workspace_operations.'
         arguments: PipelineExtensionsUpdateArguments = {'allowed_platform_tools': allowed_platform_tools, 'bound_mcp_resources': bound_mcp_resources, 'bound_mcp_servers': bound_mcp_servers, 'bound_plugins': bound_plugins, 'bound_skills': bound_skills, 'enable_all_mcp_servers': enable_all_mcp_servers, 'enable_all_plugins': enable_all_plugins, 'enable_all_skills': enable_all_skills, 'mcp_resource_agent_read_enabled': mcp_resource_agent_read_enabled, 'pipeline_uuid': pipeline_uuid, 'workspace_operations': workspace_operations}
         return cast(OperationResult[None], await self._workspace.call('pipeline.extensions.update', **arguments))
+
+class PluginCommandsDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def list(self) -> OperationResult[dict[str, JSONValue]]:
+        'plugin.commands.list: List command components registered by installed plugins in the authenticated Workspace.'
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('plugin.commands.list'))
 
 class PluginConfigDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -1523,6 +1593,8 @@ class BotDomain:
         self.admins = BotAdminsDomain(workspace)
         self.group_filter = BotGroupFilterDomain(workspace)
         self.message = BotMessageDomain(workspace)
+        self.platform_commands = BotPlatformCommandsDomain(workspace)
+        self.plugin = BotPluginDomain(workspace)
         self.routes = BotRoutesDomain(workspace)
         self.runtime = BotRuntimeDomain(workspace)
 
@@ -1581,9 +1653,11 @@ class McpDomain:
 class ModelDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
+        self.asr = ModelAsrDomain(workspace)
         self.embedding = ModelEmbeddingDomain(workspace)
         self.llm = ModelLlmDomain(workspace)
         self.rerank = ModelRerankDomain(workspace)
+        self.tts = ModelTtsDomain(workspace)
 
 class MonitoringDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -1696,6 +1770,7 @@ class PipelineDomain:
 class PluginDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
+        self.commands = PluginCommandsDomain(workspace)
         self.config = PluginConfigDomain(workspace)
         self.github = PluginGithubDomain(workspace)
         self.install = PluginInstallDomain(workspace)
@@ -1815,6 +1890,14 @@ class StatsDomain:
         'stats.basic: Retrieve aggregate workspace statistics including total bot count, active pipelines, configured models, and knowledge bases.'
         return cast(OperationResult[dict[str, int]], await self._workspace.call('stats.basic'))
 
+class SystemDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def info(self) -> OperationResult[dict[str, JSONValue]]:
+        'system.info: Read the instance version, edition and instance identifier for the authenticated Workspace.'
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('system.info'))
+
 class TaskDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
@@ -1843,14 +1926,14 @@ class WorkflowDomain:
         self._workspace = workspace
         self.execution = WorkflowExecutionDomain(workspace)
 
-    async def copy(self, *, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
-        'workflow.copy: The copy is created disabled.\nParameters (Python -> wire): workflow_uuid -> workflow_uuid.'
-        arguments: WorkflowCopyArguments = {'workflow_uuid': workflow_uuid}
+    async def copy(self, *, include_secret: bool = False, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.copy: The copy is created disabled.\nParameters (Python -> wire): include_secret -> include_secret, workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowCopyArguments = {'include_secret': include_secret, 'workflow_uuid': workflow_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.copy', **arguments))
 
-    async def create(self, *, workflow_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
-        'workflow.create: Returns the workflow and its validation issues. Steps that use workspace operations require the permission of those operations.\nParameters (Python -> wire): workflow_data -> workflow_data.'
-        arguments: WorkflowCreateArguments = {'workflow_data': workflow_data}
+    async def create(self, *, include_secret: bool = False, workflow_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.create: Returns the workflow and its validation issues. Steps that use workspace operations require the permission of those operations.\nParameters (Python -> wire): include_secret -> include_secret, workflow_data -> workflow_data.'
+        arguments: WorkflowCreateArguments = {'include_secret': include_secret, 'workflow_data': workflow_data}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.create', **arguments))
 
     async def delete(self, *, workflow_uuid: str) -> OperationResult[None]:
@@ -1877,9 +1960,9 @@ class WorkflowDomain:
         arguments: WorkflowTestArguments = {'event': event, 'graph': graph, 'history': history, 'include_secret': include_secret, 'memory': memory, 'payload': payload, 'session_id': session_id, 'session_type': session_type, 'simulate': simulate, 'start': start, 'text': text, 'triggers': triggers, 'workflow_uuid': workflow_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.test', **arguments))
 
-    async def update(self, *, workflow_data: dict[str, JSONValue], workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
-        'workflow.update: Call workflow.get first; a supplied graph replaces the whole graph. Masked secrets sent back unchanged are kept. Adding workspace operations requires their permission.\nParameters (Python -> wire): workflow_data -> workflow_data, workflow_uuid -> workflow_uuid.'
-        arguments: WorkflowUpdateArguments = {'workflow_data': workflow_data, 'workflow_uuid': workflow_uuid}
+    async def update(self, *, include_secret: bool = False, workflow_data: dict[str, JSONValue], workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.update: Call workflow.get first; a supplied graph replaces the whole graph. Masked secrets sent back unchanged are kept. Adding workspace operations requires their permission.\nParameters (Python -> wire): include_secret -> include_secret, workflow_data -> workflow_data, workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowUpdateArguments = {'include_secret': include_secret, 'workflow_data': workflow_data, 'workflow_uuid': workflow_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.update', **arguments))
 
 class WorkspaceDomain:
@@ -1905,6 +1988,7 @@ class WorkspaceDomains:
         self.requester = RequesterDomain(workspace)
         self.skill = SkillDomain(workspace)
         self.stats = StatsDomain(workspace)
+        self.system = SystemDomain(workspace)
         self.task = TaskDomain(workspace)
         self.tool = ToolDomain(workspace)
         self.workflow = WorkflowDomain(workspace)

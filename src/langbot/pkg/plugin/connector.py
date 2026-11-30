@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import copy
+import dataclasses
 import datetime
 import hashlib
 import json
@@ -110,6 +112,31 @@ _RECONNECT_REQUEST_WAIT_SECONDS = 30.0
 # (MAX_MESSAGE_BYTES) is headroom for the event's other fields.
 _EVENT_INLINE_MEDIA_BUDGET_BYTES = base_connection.MAX_MESSAGE_BYTES - 4 * 1024 * 1024
 _INLINE_MEDIA_KEYS = ('base64', 'file_base64')
+
+
+@dataclasses.dataclass(frozen=True)
+class _PluginInstallationSnapshot:
+    """The durable installation state needed to recover a failed upgrade."""
+
+    installation_uuid: str
+    runtime_revision: int
+    artifact_digest: str
+    install_source: str
+    install_info: dict[str, Any]
+    enabled: bool
+    permission_declaration: Any
+    permission_grants: Any
+    permission_snapshot: Any
+    previous_was_durable: bool
+
+    def __eq__(self, other: object) -> bool:
+        # Keep the old helper's digest-like return value compatible for callers
+        # that only used the second tuple item for artifact cleanup.
+        if isinstance(other, str):
+            return self.artifact_digest == other
+        if not isinstance(other, _PluginInstallationSnapshot):
+            return NotImplemented
+        return dataclasses.astuple(self) == dataclasses.astuple(other)
 
 
 def _iter_inline_media(payload: Any) -> typing.Iterator[tuple[dict, str]]:
@@ -562,6 +589,25 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         return execution_mode_for_persisted_installation(
             artifact_digest=setting.artifact_digest,
             install_info=setting.install_info,
+        )
+
+    def _startup_timeout_for_execution_mode(self, execution_mode: PluginExecutionMode) -> float:
+        if execution_mode is not PluginExecutionMode.SHARED_CERTIFIED:
+            return 30.0
+        worker_policy = self.worker_policy or PluginWorkerPolicy(
+            max_cpus=1.0,
+            max_memory_mb=512,
+            max_pids=64,
+            max_open_files=1024,
+            max_file_size_mb=128,
+        )
+        return (
+            120.0
+            * (
+                math.ceil(worker_policy.max_workers / worker_policy.max_concurrent_restarts)
+                + worker_policy.max_installations
+            )
+            + 5.0
         )
 
     def _legacy_oss_bridge_binding(self, execution_context: ExecutionContext) -> InstallationBinding:
@@ -1784,7 +1830,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         install_source: PluginInstallSource,
         install_info: dict[str, Any],
         artifact_digest: str,
-    ) -> tuple[InstallationBinding, str | None, bool]:
+    ) -> tuple[InstallationBinding, _PluginInstallationSnapshot | None, bool]:
         safe_install_info = {
             key: value
             for key, value in install_info.items()
@@ -1798,6 +1844,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 persistence_plugin.PluginSetting.installation_uuid,
                 persistence_plugin.PluginSetting.runtime_revision,
                 persistence_plugin.PluginSetting.artifact_digest,
+                persistence_plugin.PluginSetting.install_source,
                 persistence_plugin.PluginSetting.install_info,
                 persistence_plugin.PluginSetting.enabled,
                 persistence_plugin.PluginSetting.permission_grants,
@@ -1819,7 +1866,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             if setting is None:
                 installation_uuid = str(uuid.uuid4())
                 runtime_revision = 1
-                previous_digest = None
+                previous_snapshot = None
                 previous_was_durable = False
                 await execute(
                     sqlalchemy.insert(persistence_plugin.PluginSetting).values(
@@ -1842,10 +1889,21 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             else:
                 installation_uuid = setting.installation_uuid
                 runtime_revision = setting.runtime_revision + 1
-                previous_digest = setting.artifact_digest
                 previous_was_durable = (
                     isinstance(setting.install_info, dict)
                     and setting.install_info.get('_artifact_storage') == _PLUGIN_ARTIFACT_STORAGE_MARKER
+                )
+                previous_snapshot = _PluginInstallationSnapshot(
+                    installation_uuid=setting.installation_uuid,
+                    runtime_revision=setting.runtime_revision,
+                    artifact_digest=setting.artifact_digest,
+                    install_source=getattr(setting, 'install_source', install_source.value),
+                    install_info=copy.deepcopy(setting.install_info),
+                    enabled=setting.enabled,
+                    permission_declaration=copy.deepcopy(setting.permission_declaration),
+                    permission_grants=copy.deepcopy(setting.permission_grants),
+                    permission_snapshot=copy.deepcopy(setting.permission_snapshot),
+                    previous_was_durable=previous_was_durable,
                 )
                 legacy = {'workspace_operations': [], 'capabilities': sorted(LEGACY_CAPABILITIES)}
                 grants = setting.permission_grants if setting.permission_grants is not None else legacy
@@ -1886,7 +1944,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                     runtime_revision=runtime_revision,
                     artifact_digest=artifact_digest,
                 ),
-                previous_digest,
+                previous_snapshot,
                 previous_was_durable,
             )
 
@@ -1895,6 +1953,151 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             async with tenant_uow(execution_context.workspace_uuid) as uow:
                 return await persist(uow.execute)
         return await persist(self.ap.persistence_mgr.execute_async)
+
+    async def _restore_installation_snapshot(
+        self,
+        execution_context: ExecutionContext,
+        plugin_author: str,
+        plugin_name: str,
+        snapshot: _PluginInstallationSnapshot,
+        runtime_revision: int,
+    ) -> None:
+        """Restore the durable setting after a failed plugin upgrade."""
+
+        values = {
+            'artifact_digest': snapshot.artifact_digest,
+            'runtime_revision': runtime_revision,
+            'install_source': snapshot.install_source,
+            'install_info': copy.deepcopy(snapshot.install_info),
+            'enabled': snapshot.enabled,
+            'permission_declaration': copy.deepcopy(snapshot.permission_declaration),
+            'permission_grants': copy.deepcopy(snapshot.permission_grants),
+            'permission_snapshot': copy.deepcopy(snapshot.permission_snapshot),
+        }
+
+        async def restore(execute) -> None:
+            await execute(
+                sqlalchemy.update(persistence_plugin.PluginSetting)
+                .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
+                .where(persistence_plugin.PluginSetting.plugin_author == plugin_author)
+                .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
+                .values(**values)
+            )
+
+        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
+        if callable(tenant_uow):
+            async with tenant_uow(execution_context.workspace_uuid) as uow:
+                await restore(uow.execute)
+        else:
+            await restore(self.ap.persistence_mgr.execute_async)
+
+    async def _rollback_failed_plugin_upgrade(
+        self,
+        execution_context: ExecutionContext,
+        plugin_author: str,
+        plugin_name: str,
+        binding: InstallationBinding,
+        previous_snapshot: _PluginInstallationSnapshot,
+        artifact_digest: str,
+        task_context: taskmgr.TaskContext | None,
+    ) -> None:
+        """Best-effort recovery of a durable installation after Runtime failure."""
+
+        runtime_handler = self._runtime_handler()
+        previous_bytes: bytes | None = None
+        restored = False
+        try:
+            previous_bytes = await self._load_artifact_package(
+                execution_context,
+                previous_snapshot.artifact_digest,
+            )
+            if previous_bytes is None:
+                raise RuntimeError(f'Previous plugin artifact {previous_snapshot.artifact_digest} is unavailable')
+            await self._restore_installation_snapshot(
+                execution_context,
+                plugin_author,
+                plugin_name,
+                previous_snapshot,
+                binding.runtime_revision + 1,
+            )
+            restored = True
+
+            rollback_binding = InstallationBinding(
+                instance_uuid=execution_context.instance_uuid,
+                workspace_uuid=execution_context.workspace_uuid,
+                placement_generation=execution_context.placement_generation,
+                installation_uuid=previous_snapshot.installation_uuid,
+                runtime_revision=binding.runtime_revision + 1,
+                artifact_digest=previous_snapshot.artifact_digest,
+            )
+            rollback_desired = PluginInstallationDesiredState(
+                binding=rollback_binding,
+                enabled=previous_snapshot.enabled,
+                execution_mode=execution_mode_for_persisted_installation(
+                    artifact_digest=previous_snapshot.artifact_digest,
+                    install_info=previous_snapshot.install_info,
+                ),
+            )
+            async with self._state_lock:
+                runtime_handler.unregister_installation_binding(binding)
+                runtime_handler.register_installation_binding(
+                    rollback_binding,
+                    plugin_author=plugin_author,
+                    plugin_name=plugin_name,
+                )
+                self._known_desired_states[rollback_binding.installation_uuid] = rollback_desired
+                self._workspace_installations.setdefault(
+                    rollback_binding.workspace_uuid,
+                    set(),
+                ).add(rollback_binding.installation_uuid)
+                self._invalidate_workspace_caches(rollback_binding.workspace_uuid)
+
+            await self._apply_desired_state(
+                rollback_desired,
+                artifact_package=previous_bytes,
+            )
+            if previous_snapshot.enabled:
+                await self._wait_for_installed_plugin_ready(
+                    plugin_author,
+                    plugin_name,
+                    task_context,
+                    timeout=self._startup_timeout_for_execution_mode(rollback_desired.execution_mode),
+                )
+        except BaseException as rollback_error:
+            try:
+                async with self._state_lock:
+                    self._known_desired_states.pop(binding.installation_uuid, None)
+                    self._invalidate_workspace_caches(execution_context.workspace_uuid)
+            except BaseException as state_cleanup_error:
+                self.ap.logger.warning(
+                    'Failed to clear in-memory plugin rollback state for %s/%s: %s',
+                    plugin_author,
+                    plugin_name,
+                    state_cleanup_error,
+                )
+            self.ap.logger.warning(
+                'Failed to restore plugin %s/%s after upgrade failure: %s',
+                plugin_author,
+                plugin_name,
+                rollback_error,
+            )
+        finally:
+            if restored and artifact_digest != previous_snapshot.artifact_digest:
+                try:
+                    await self._delete_artifact_if_unreferenced(execution_context, artifact_digest)
+                except BaseException as cleanup_error:
+                    self.ap.logger.warning(
+                        'Failed to clean failed plugin artifact %s: %s',
+                        artifact_digest,
+                        cleanup_error,
+                    )
+            try:
+                await self._refresh_runner_registry()
+            except BaseException as refresh_error:
+                self.ap.logger.warning(
+                    'Failed to refresh plugin components after rollback: %s',
+                    refresh_error,
+                )
 
     async def _download_github_package(
         self,
@@ -2411,13 +2614,16 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if task_context is not None:
             task_context.set_current_action('persisting the installation')
         binding: InstallationBinding | None = None
+        previous_snapshot: _PluginInstallationSnapshot | None = None
+        previous_was_durable = False
+        pending_permission_confirmation = False
         try:
             # Persist and publish the new desired generation under the same
             # gate used by request-time reconciliation. The guard below also
             # covers every interruption between the durable commit and Runtime
             # acceptance.
             async with self._state_lock:
-                binding, previous_digest, previous_was_durable = await self._persist_installation_package(
+                binding, previous_snapshot, previous_was_durable = await self._persist_installation_package(
                     execution_context,
                     plugin_author=plugin_author,
                     plugin_name=plugin_name,
@@ -2464,7 +2670,36 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 desired,
                 artifact_package=file_bytes,
             )
+            if not desired.enabled:
+                pending_permission_confirmation = True
+            else:
+                if task_context is not None:
+                    task_context.set_current_action('waiting for plugin initialization')
+                    task_context.metadata['progress_percent'] = 84
+                await self._wait_for_installed_plugin_ready(
+                    plugin_author,
+                    plugin_name,
+                    task_context,
+                    timeout=self._startup_timeout_for_execution_mode(desired.execution_mode),
+                )
         except BaseException:
+            if (
+                binding is not None
+                and previous_snapshot is not None
+                and previous_was_durable
+                and previous_snapshot.artifact_digest
+                and previous_snapshot.artifact_digest != artifact_digest
+            ):
+                await self._rollback_failed_plugin_upgrade(
+                    execution_context,
+                    plugin_author,
+                    plugin_name,
+                    binding,
+                    previous_snapshot,
+                    artifact_digest,
+                    task_context,
+                )
+                raise
             async with self._state_lock:
                 if binding is not None:
                     self._known_desired_states.pop(binding.installation_uuid, None)
@@ -2472,38 +2707,25 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             if binding is None:
                 await self._delete_artifact_if_unreferenced(execution_context, artifact_digest)
             raise
-        if previous_digest is not None and previous_digest != artifact_digest:
-            await self._delete_artifact_if_unreferenced(execution_context, previous_digest)
-        if not desired.enabled:
+        if pending_permission_confirmation:
+            if (
+                previous_snapshot is not None
+                and previous_snapshot.artifact_digest
+                and previous_snapshot.artifact_digest != artifact_digest
+            ):
+                await self._delete_artifact_if_unreferenced(
+                    execution_context,
+                    previous_snapshot.artifact_digest,
+                )
             if task_context is not None:
                 task_context.metadata['pending_permission_confirmation'] = True
             return
-        if task_context is not None:
-            task_context.set_current_action('waiting for plugin initialization')
-            task_context.metadata['progress_percent'] = 84
-        startup_timeout = 30.0
-        if desired.execution_mode is PluginExecutionMode.SHARED_CERTIFIED:
-            worker_policy = self.worker_policy or PluginWorkerPolicy(
-                max_cpus=1.0,
-                max_memory_mb=512,
-                max_pids=64,
-                max_open_files=1024,
-                max_file_size_mb=128,
-            )
-            startup_timeout = (
-                120.0
-                * (
-                    math.ceil(worker_policy.max_workers / worker_policy.max_concurrent_restarts)
-                    + worker_policy.max_installations
-                )
-                + 5.0
-            )
-        await self._wait_for_installed_plugin_ready(
-            plugin_author,
-            plugin_name,
-            task_context,
-            timeout=startup_timeout,
-        )
+        if (
+            previous_snapshot is not None
+            and previous_snapshot.artifact_digest
+            and previous_snapshot.artifact_digest != artifact_digest
+        ):
+            await self._delete_artifact_if_unreferenced(execution_context, previous_snapshot.artifact_digest)
         if task_context is not None:
             task_context.set_current_action('refreshing plugin components')
             task_context.metadata['progress_percent'] = 95

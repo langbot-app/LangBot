@@ -5,8 +5,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from mcp.server.fastmcp.exceptions import ToolError
-
 from langbot.pkg.api.mcp import server as mcp_server
 from langbot.pkg.api.mcp.server import LangBotMCPServer
 
@@ -84,29 +82,17 @@ async def test_mcp_server_exposes_bot_event_route_tools():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'filters', [{}, {'bot_ids': ['bot-1'], 'user_query': 'Alice'}, {'mode': 'real'}, {'execution_statuses': ['failed']}]
-)
+@pytest.mark.parametrize('filters', [{}, {'bot_ids': ['bot-1'], 'user_query': 'Alice'}, {'is_active': True}])
 async def test_monitoring_sessions_accept_only_conversation_filters(monkeypatch, filters):
     app = _make_app()
-    app.monitoring_service = SimpleNamespace(
-        normalize_page_window=lambda limit, offset: (limit, offset),
-        get_sessions=AsyncMock(return_value=([], 0)),
-    )
     context = SimpleNamespace(workspace_uuid='workspace-1')
     monkeypatch.setattr(mcp_server, 'get_request_context', lambda: context)
-    monkeypatch.setattr(mcp_server, '_authorized', lambda permission: context)
-    monkeypatch.setattr(mcp_server, 'get_workspace_language', AsyncMock(return_value='en_US'))
     server = LangBotMCPServer(app)
+    server.application_api.execute = AsyncMock(return_value={'items': [], 'total': 0})
 
-    arguments = {'kind': 'sessions', 'filters': filters}
-    if set(filters) & {'mode', 'execution_statuses'}:
-        with pytest.raises(ToolError, match='Unsupported monitoring filter'):
-            await server.mcp.call_tool('get_monitoring_records', arguments)
-        app.monitoring_service.get_sessions.assert_not_awaited()
-    else:
-        await server.mcp.call_tool('get_monitoring_records', arguments)
-        app.monitoring_service.get_sessions.assert_awaited_once_with(context, limit=100, offset=0, **filters)
+    await server.mcp.call_tool('get_monitoring_sessions', filters)
+    expected = server.application_api.operation('monitoring.sessions').input_type.model_validate(filters).model_dump()
+    server.application_api.execute.assert_awaited_once_with('monitoring.sessions', context, expected)
 
 
 @pytest.mark.asyncio
@@ -122,9 +108,8 @@ async def test_monitoring_sessions_accept_only_conversation_filters(monkeypatch,
 async def test_sandbox_mcp_uses_application_boundary(monkeypatch, tool, operation, args):
     app = _make_app()
     context = SimpleNamespace(workspace_uuid='workspace-1')
-    app.application_api = SimpleNamespace(execute=AsyncMock(return_value={'backend': 'docker'}))
     monkeypatch.setattr(mcp_server, 'get_request_context', lambda: context)
-    monkeypatch.setattr(mcp_server, '_authorized', lambda permission: context)
-    monkeypatch.setattr(mcp_server, 'get_workspace_language', AsyncMock(return_value='en_US'))
-    await LangBotMCPServer(app).mcp.call_tool(tool, args)
-    app.application_api.execute.assert_awaited_once_with('workspace.sandbox.' + operation, context, args)
+    server = LangBotMCPServer(app)
+    server.application_api.execute = AsyncMock(return_value={'backend': 'docker'})
+    await server.mcp.call_tool(tool, args)
+    server.application_api.execute.assert_awaited_once_with('workspace.sandbox.' + operation, context, args)

@@ -218,6 +218,58 @@ def ready(url, processes, timeout=120, *, predicate=None):
     raise RuntimeError(f'Service did not become ready: {url}')
 
 
+def _write_e2e_coverage_config(root):
+    """Keep E2E coverage data inside the disposable run directory."""
+    config = root / '.coveragerc'
+    config.write_text(
+        '[run]\n'
+        'branch = True\n'
+        'parallel = True\n'
+        'sigterm = True\n'
+        f'source = {ROOT / "src/langbot"}\n'
+        f'data_file = {root / ".coverage-e2e"}\n'
+    )
+    return config
+
+
+def _finish_e2e_coverage(root, config):
+    """Combine child-process coverage and leave an explicit error artifact."""
+    output = root / 'gate/e2e-coverage.json'
+    errors = []
+    root.joinpath('gate').mkdir(parents=True, exist_ok=True)
+    coverage_env = dict(os.environ, COVERAGE_RCFILE=str(config))
+    for command in (
+        [sys.executable, '-m', 'coverage', 'combine', str(root)],
+        [sys.executable, '-m', 'coverage', 'json', '-o', str(output)],
+    ):
+        try:
+            completed = subprocess.run(command, capture_output=True, text=True, timeout=120, env=coverage_env)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            errors.append(f'{command[3]} failed: {type(exc).__name__}: {exc}')
+            break
+        if completed.returncode:
+            detail = (completed.stderr or completed.stdout or '').strip().replace('\n', ' ')
+            errors.append(f'{command[3]} exited {completed.returncode}: {detail[:500]}')
+            break
+    if not errors and output.exists():
+        try:
+            coverage_files = json.loads(output.read_text()).get('files', {})
+        except (OSError, ValueError) as exc:
+            errors.append(f'coverage JSON could not be read: {type(exc).__name__}: {exc}')
+        else:
+            if not any('src/langbot/' in str(path).replace('\\', '/') for path in coverage_files):
+                errors.append('e2e coverage JSON contains no src/langbot files')
+    if errors:
+        (root / 'gate/e2e-coverage-errors.json').write_text(json.dumps(errors, indent=2) + '\n')
+        verdict = root / 'gate/gate.json'
+        if verdict.exists():
+            payload = json.loads(verdict.read_text())
+            payload['e2e_coverage_errors'] = errors
+            payload['passed'] = False
+            verdict.write_text(json.dumps(payload, indent=2) + '\n')
+    return errors
+
+
 def allocate_ports():
     # Keep reservations open together so this Job never selects the same port twice.
     with ExitStack() as reservations:
@@ -284,6 +336,7 @@ def host_environment(private, wheelhouse):
 
 def run(args):
     host = args.box_backend == 'host'
+    collect_coverage = getattr(args, 'collect_coverage', False)
     database_url = getattr(args, 'database_url', None)
     if database_url is None:
         database_url = os.environ.get('LANGBOT_REGRESSION_DATABASE_URL')
@@ -299,9 +352,11 @@ def run(args):
     root.mkdir(parents=True, exist_ok=False, mode=0o700)
     private = root / '.private'
     private.mkdir(mode=0o700)
+    coverage_config = _write_e2e_coverage_config(root) if collect_coverage else None
     processes, logs = [], []
     services = ExitStack()
     owned_services = {}
+    result = None
     key, runtime_token, box_token = (secrets.token_urlsafe(32) for _ in range(3))
     env = dict(
         host_environment(private, args.plugin_wheelhouse.resolve()) if host else os.environ,
@@ -341,7 +396,7 @@ def run(args):
         require(process.poll() is None, f'{name} exited before the planned restart')
         os.killpg(process.pid, signal.SIGTERM)
         try:
-            process.wait(timeout=min(5, remaining()))
+            process.wait(timeout=min(15 if collect_coverage else 5, remaining()))
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait(timeout=remaining())
@@ -542,9 +597,17 @@ def run(args):
                 str(ports['box']),
             ],
         )
-        pids['core'] = start(
-            'core', [sys.executable, str(ROOT / 'main.py'), '--standalone-runtime', '--standalone-box']
-        )
+        core_command = [sys.executable, str(ROOT / 'main.py'), '--standalone-runtime', '--standalone-box']
+        if collect_coverage:
+            core_command = [
+                sys.executable,
+                '-m',
+                'coverage',
+                'run',
+                f'--rcfile={coverage_config}',
+                *core_command[1:],
+            ]
+        pids['core'] = start('core', core_command)
         profile['observe'] = {
             'health': {
                 'core': f'http://127.0.0.1:{ports["core"]}/healthz',
@@ -717,7 +780,7 @@ def run(args):
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
                 try:
-                    process.wait(timeout=5)
+                    process.wait(timeout=15 if collect_coverage else 5)
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
@@ -733,6 +796,11 @@ def run(args):
                         cleanup_errors.append(f'{container}: {error}')
             if cleanup_errors:
                 (root / 'cleanup-errors.json').write_text(json.dumps(cleanup_errors, indent=2) + '\n')
+        if collect_coverage:
+            errors = _finish_e2e_coverage(root, coverage_config)
+            if errors and isinstance(result, dict):
+                result['e2e_coverage_errors'] = errors
+                result['passed'] = False
 
 
 def main():
@@ -782,6 +850,11 @@ def main():
     parser.add_argument('--api-seed', type=int, default=1, help='Replay the API suite chain shuffle (default: 1)')
     parser.add_argument('--api-fixed-only', action='store_true', help='Run one fixed pass of the API chains')
     parser.add_argument('--restart-services', action='store_true', help='Check owned Core/Runtime restarts once')
+    parser.add_argument(
+        '--collect-coverage',
+        action='store_true',
+        help='Collect source and branch coverage from the E2E Core process',
+    )
     args = parser.parse_args()
     if args.database_url is None:
         args.database_url = os.environ.get('LANGBOT_REGRESSION_DATABASE_URL')

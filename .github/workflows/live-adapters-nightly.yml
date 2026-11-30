@@ -98,7 +98,7 @@ jobs:
           uv run --no-sync python -m tools.entrypoints.log_scan \
             --input "${present_logs[@]}" \
             --allowlist tools/log_scan_allowlist.yaml \
-            --output "$run_dir"
+            --expected-anomalies "$run_dir/suite/expected-log-anomalies.json" --output "$run_dir"
           status=$?
           set -e
           if [ -f "$run_dir/log-anomalies.md" ]; then
@@ -145,6 +145,7 @@ jobs:
           path: |
             .qa/live/embedding/run/suite/profile.json
             .qa/live/embedding/run/suite/cases.json
+            .qa/live/embedding/run/suite/expected-log-anomalies.json
             .qa/live/embedding/run/suite/summary.json
             .qa/live/embedding/run/suite/coverage.json
             .qa/live/embedding/run/suite/coverage.md
@@ -232,7 +233,7 @@ jobs:
           uv run --no-sync python -m tools.entrypoints.log_scan \
             --input "${present_logs[@]}" \
             --allowlist tools/log_scan_allowlist.yaml \
-            --output "$run_dir"
+            --expected-anomalies "$run_dir/suite/expected-log-anomalies.json" --output "$run_dir"
           status=$?
           set -e
           if [ -f "$run_dir/log-anomalies.md" ]; then
@@ -283,6 +284,7 @@ jobs:
           path: |
             .qa/live/adapter/run/suite/profile.json
             .qa/live/adapter/run/suite/cases.json
+            .qa/live/adapter/run/suite/expected-log-anomalies.json
             .qa/live/adapter/run/suite/summary.json
             .qa/live/adapter/run/suite/coverage.json
             .qa/live/adapter/run/suite/coverage.md
