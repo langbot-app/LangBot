@@ -550,6 +550,12 @@ class BoxRuntime:
             raise BoxValidationError(
                 "Local mounts require a self-hosted Docker Box with a private network workspace"
             )
+        if spec.durable_workspace and (
+            not self.network_workspace or self.admission_required or context is None
+        ):
+            raise BoxValidationError(
+                "Durable workspaces require a self-hosted Box with private network workspaces"
+            )
         if not self.network_workspace:
             return
         if context is None:
@@ -643,6 +649,33 @@ class BoxRuntime:
         path = tempfile.mkdtemp(prefix=prefix, dir=resolved)
         info = os.stat(path, follow_symlinks=False)
         return path, info.st_dev, info.st_ino
+
+    def _durable_owner(self, context: ActionContext, name: str) -> str:
+        # Placements and sessions come and go; the Workspace and the name stay.
+        return hashlib.sha256(
+            (box_namespace(context) + ":" + name).encode()
+        ).hexdigest()[:40]
+
+    def _durable_path(self, context: ActionContext, name: str) -> Path:
+        root = self._default_workspace() or str(self._identity.data_dir / "workspaces")
+        parent = Path(root) / ".langbot-durable-workspaces"
+        parent.mkdir(parents=True, exist_ok=True)
+        resolved = parent.resolve()
+        if not self._path_is_under(str(resolved), os.path.realpath(root)):
+            raise BoxValidationError(
+                "Runtime workspace directory escapes its configured root"
+            )
+        return resolved / self._durable_owner(context, name)
+
+    def _allocate_durable_workspace(
+        self, context: ActionContext, name: str
+    ) -> tuple[str, int, int]:
+        path = self._durable_path(context, name)
+        path.mkdir(mode=0o700, exist_ok=True)
+        info = os.stat(path, follow_symlinks=False)
+        if not stat.S_ISDIR(info.st_mode):
+            raise BoxValidationError("Durable workspace is not a directory")
+        return str(path), info.st_dev, info.st_ino
 
     @property
     def admission_policy(self) -> SandboxAdmissionPolicy:
@@ -1754,7 +1787,8 @@ done
                             session, spec, "after execution"
                         )
                     except BoxValidationError:
-                        session.closing = True
+                        # A durable workspace would be just as full in a new session.
+                        session.closing = session.info.durable_workspace is None
                         raise
                 except asyncio.CancelledError:
                     execution_cancelled = True
@@ -1853,6 +1887,10 @@ done
         if not self.network_workspace or spec.workspace_quota_mb <= 0:
             return
         limit = spec.workspace_quota_mb * 1024 * 1024
+        if session.info.durable_workspace and phase == "before execution":
+            # What was kept can only be tidied up by running something; far beyond
+            # the limit nothing but deleting the workspace helps.
+            limit *= 2
         if session.backend.name == "e2b":
             await session.backend.check_workspace_quota(
                 session.info, limit, self.max_workspace_entries, phase
@@ -1870,9 +1908,18 @@ done
                 self.max_workspace_entries,
             )
         except OSError as exc:
-            raise BoxValidationError(
-                f"Cannot measure workspace quota {phase}: {exc}"
-            ) from exc
+            # Commands may run as another user than the Runtime and keep it out.
+            measured = (
+                await self._usage_from_inside(session)
+                if session.info.durable_workspace
+                else None
+            )
+            if measured is None:
+                raise BoxValidationError(
+                    f"Cannot measure workspace quota {phase}: {exc}"
+                ) from exc
+            used, entries = measured
+            exceeded = entries > self.max_workspace_entries
         if exceeded:
             raise BoxValidationError(
                 f"workspace entry limit exceeded {phase}: entries>{self.max_workspace_entries}"
@@ -1881,6 +1928,55 @@ done
             raise BoxValidationError(
                 f"workspace quota exceeded {phase}: used={used} bytes limit={limit} bytes entries={entries}"
             )
+
+    async def _run_inside(
+        self, session: _RuntimeSession, command: str, timeout_sec: int
+    ) -> BoxExecutionResult | None:
+        """Run something of the Runtime's own in a session the caller holds."""
+        try:
+            spec = BoxSpec(
+                session_id=session.info.session_id,
+                cmd=command,
+                workdir=session.info.mount_path,
+                timeout_sec=timeout_sec,
+                **{
+                    field: getattr(session.info, field)
+                    for field in (
+                        "host_path",
+                        "host_path_mode",
+                        "mount_path",
+                        "network",
+                        "cpus",
+                        "memory_mb",
+                        "pids_limit",
+                        "read_only_rootfs",
+                    )
+                },
+            )
+            result = await session.backend.exec(session.info, spec)
+        except (BoxError, ValueError):
+            return None
+        return result if result.ok else None
+
+    async def _usage_from_inside(
+        self, session: _RuntimeSession
+    ) -> tuple[int, int] | None:
+        """Bytes and entries of a workspace as its own commands see them.
+
+        What runs there can only misreport its own.
+        """
+        limit = self.max_workspace_entries + 2
+        result = await self._run_inside(
+            session,
+            "du -skx /workspace 2>/dev/null | cut -f1; "
+            f"find /workspace -xdev 2>/dev/null | head -n {limit} | wc -l",
+            30,
+        )
+        try:
+            kilobytes, entries = (int(value) for value in result.stdout.split())
+        except (AttributeError, ValueError):
+            return None
+        return kilobytes * 1024, entries - 1
 
     async def cleanup_run_files(
         self,
@@ -2215,6 +2311,92 @@ done
                     cleanup_task = self._drop_session_locked(session_id)
             if cleanup_task is not None:
                 await self._wait_for_session_cleanup(session_id, cleanup_task)
+
+    async def delete_durable_workspace(
+        self, spec: BoxSpec, action_context: ActionContext
+    ) -> None:
+        """Delete a durable workspace with everything in it.
+
+        Only a backend can remove what its commands left behind, so the session is
+        started for it when there is none.
+        """
+        if not spec.durable_workspace:
+            raise BoxValidationError("durable_workspace is required")
+        self._validate_network_spec(spec, action_context)
+        context = ActionContext.model_validate(action_context).without_installation()
+        async with self._lock:
+            others = [
+                session_id
+                for session_id in self._workspace_session_ids_locked(context)
+                if session_id != spec.session_id
+                and (session := self._sessions.get(session_id)) is not None
+                and session.info.durable_workspace == spec.durable_workspace
+            ]
+        for session_id in others:
+            with contextlib.suppress(BoxSessionNotFoundError):
+                await self.delete_session(session_id)
+        session = await self._get_or_create_session(spec, action_context=action_context)
+        async with session.lock:
+            if not session.closing and session.owned_workspace is not None:
+                # Files of another user go most surely the way they came.
+                await self._run_inside(
+                    session, "find /workspace -xdev -mindepth 1 -delete", 120
+                )
+        session.info._durable_purge = True
+        with contextlib.suppress(BoxSessionNotFoundError):
+            await self.delete_session(spec.session_id)
+
+    async def get_durable_workspace(
+        self, name: str, action_context: ActionContext
+    ) -> dict:
+        """Whether there is one and how large it is, as far as this Runtime can see."""
+        context = ActionContext.model_validate(action_context).without_installation()
+        async with self._lock:
+            session = next(
+                (
+                    item
+                    for session_id in self._workspace_session_ids_locked(context)
+                    if (item := self._sessions.get(session_id)) is not None
+                    and item.info.durable_workspace == name
+                ),
+                None,
+            )
+            awake = session is not None and not session.closing
+            running = session is not None and (
+                self._active_exec_counts.get(session.info.session_id, 0) > 0
+            )
+        result = {"awake": awake, "running": running, "exists": awake}
+        if not self.network_workspace or self.admission_required:
+            return result
+        path = self._durable_path(context, name)
+        if await asyncio.to_thread(path.is_dir):
+            from .file_io import workspace_usage
+
+            try:
+                used, entries, exceeded = await self._artifact_work(
+                    workspace_usage, str(path), 1 << 50, self.max_workspace_entries
+                )
+            except OSError:
+                result["exists"] = True
+                if session is None or not awake or running:
+                    return result
+                async with session.lock:
+                    measured = (
+                        None
+                        if session.closing
+                        else await self._usage_from_inside(session)
+                    )
+                if measured is None:
+                    return result
+                used, entries = measured
+                exceeded = entries > self.max_workspace_entries
+            result.update(
+                exists=True,
+                size_bytes=used,
+                entries=entries,
+                partial=bool(exceeded),
+            )
+        return result
 
     async def start_managed_process(
         self,
@@ -2723,6 +2905,9 @@ done
                 if mp.is_running
             ),
             "session_ttl_sec": self.session_ttl_sec,
+            "features": ["durable_workspace"]
+            if self.network_workspace and not self.admission_required
+            else [],
             "limits": {
                 "max_sessions": self.max_sessions,
                 "max_managed_processes": self.max_managed_processes,
@@ -2995,15 +3180,29 @@ done
                                 raise BoxValidationError(
                                     "Network workspace mount cannot be disabled"
                                 )
-                            owned_workspace = self._allocate_network_workspace(
-                                context, spec.session_id
+                            owned_workspace = (
+                                self._allocate_durable_workspace(
+                                    context, spec.durable_workspace
+                                )
+                                if spec.durable_workspace
+                                else self._allocate_network_workspace(
+                                    context, spec.session_id
+                                )
                             )
                             backend_spec = spec.model_copy(
                                 update={"host_path": owned_workspace[0]}
                             )
 
                     async def start_session():
-                        info = await backend.start_session(backend_spec)
+                        info = (
+                            await backend.start_durable_session(
+                                backend_spec,
+                                self._durable_owner(context, spec.durable_workspace),
+                            )
+                            if spec.durable_workspace
+                            else await backend.start_session(backend_spec)
+                        )
+                        info.durable_workspace = spec.durable_workspace
                         info.session_generation = uuid.uuid4().hex
                         info.local_mounts = sorted(spec.local_mounts)
                         info._runtime_workspace_owner = owned_workspace
@@ -3075,7 +3274,11 @@ done
                             raise asyncio.CancelledError
                         raise BoxRuntimeUnavailableError("Box runtime is shutting down")
                 except BaseException:
-                    if info is None and owned_workspace is not None:
+                    if (
+                        info is None
+                        and owned_workspace is not None
+                        and not spec.durable_workspace
+                    ):
                         # A failed start does not prove that every backend consumer exited.
                         self._failed_start_workspaces[spec.session_id] = (
                             owned_workspace,
@@ -3409,7 +3612,10 @@ done
                 self._managed_process_session_ids.discard(session_id)
                 if self._artifact_cache is not None:
                     await self._artifact_work(self._artifact_cache.release, session_id)
-                if runtime_session.owned_workspace is not None:
+                if runtime_session.owned_workspace is not None and (
+                    runtime_session.info.durable_workspace is None
+                    or runtime_session.info._durable_purge
+                ):
                     await backend.remove_owned_workspace(
                         runtime_session.info, runtime_session.owned_workspace
                     )
@@ -3468,6 +3674,7 @@ done
             "host_path_mode",
             "mount_path",
             "persistent",
+            "durable_workspace",
             "cpus",
             "memory_mb",
             "pids_limit",

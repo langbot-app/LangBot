@@ -33,6 +33,7 @@ from langbot.pkg.api.http.service.assistant_disclosure import (
     workspace_search,
 )
 from langbot.pkg.api.http.service.assistant_tools import (
+    SANDBOX_TOOLS,
     TOOLS,
     tool_definitions,
 )
@@ -107,7 +108,7 @@ def mock_app():
 # 1. 工具名不重复
 def test_tool_names_not_duplicated():
     ctx = make_context(manage=True, audit=True)
-    defs = tool_definitions(ctx)
+    defs = tool_definitions(ctx, sandbox=True)
     names = [tool.name for tool in defs]
 
     assert len(names) == len(set(names)), f'Tool names contain duplicates: {names}'
@@ -126,7 +127,9 @@ def test_tool_names_not_duplicated():
         'web_search',
         'web_fetch',
         'repository_files',
+        *SANDBOX_TOOLS,
     }
+    assert SANDBOX_TOOLS.isdisjoint(tool.name for tool in tool_definitions(ctx))
 
 
 def test_saving_a_workflow_is_always_confirmed():

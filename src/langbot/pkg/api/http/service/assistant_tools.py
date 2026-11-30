@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import Field
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
+from langbot_plugin.box.errors import BoxError
 
 from ....workflow import guide
 from ...application.contracts import ApplicationAPIException
@@ -94,6 +95,47 @@ class SaveWorkflow(WorkflowDraft):
     preview: dict | None = Field(default=None, description='Filled in by LangBot; leave it out.')
 
 
+class SandboxExec(Arguments):
+    command: str = Field(min_length=1, max_length=20_000)
+    workdir: str = Field(default='/workspace', max_length=1024)
+    timeout_sec: int = Field(default=60, ge=1, le=120)
+
+
+class SandboxRead(Arguments):
+    path: str = Field(min_length=1, max_length=1024)
+    offset: int = Field(default=1, ge=1, description='First line.')
+    limit: int = Field(default=400, ge=1, le=2000, description='Number of lines.')
+
+
+class SandboxWrite(Arguments):
+    path: str = Field(min_length=1, max_length=1024)
+    content: str = Field(max_length=100_000)
+    mode: Literal['overwrite', 'append'] = 'overwrite'
+
+
+class SandboxEdit(Arguments):
+    path: str = Field(min_length=1, max_length=1024)
+    old_string: str = Field(min_length=1, max_length=50_000, description='Must occur exactly once.')
+    new_string: str = Field(max_length=50_000)
+
+
+class SandboxGlob(Arguments):
+    pattern: str = Field(min_length=1, max_length=1024)
+    path: str = Field(default='/workspace', max_length=1024)
+
+
+class SandboxGrep(Arguments):
+    pattern: str = Field(min_length=1, max_length=1024)
+    path: str = Field(default='/workspace', max_length=1024)
+    include: str | None = Field(default=None, max_length=200, description='File pattern, e.g. *.py')
+
+
+class SandboxExport(Arguments):
+    paths: list[str] = Field(min_length=1, max_length=10)
+
+
+#: Only offered while there is a sandbox to run them in.
+SANDBOX_TOOLS = frozenset({'exec', 'read', 'write', 'edit', 'glob', 'grep', 'export_files'})
 #: Tools that are one operation; their addresses are checked by the service.
 WEB_TOOLS = {'web_search': 'web.search', 'web_fetch': 'web.fetch', 'repository_files': 'web.repository.files'}
 #: Change something without being confirmed, because nothing depends on it yet.
@@ -136,6 +178,25 @@ TOOLS = {
         RepositoryInput,
         'List the files of a public GitHub repository the user named. Read a file with web_fetch of raw_prefix and its '
         'path.',
+        False,
+        Permission.RUNTIME_OPERATE,
+    ),
+    'exec': (
+        SandboxExec,
+        'Run a shell command in the sandbox of the Workspace. Files below /workspace are kept between conversations; '
+        'at most 120 seconds.',
+        False,
+        Permission.RUNTIME_OPERATE,
+    ),
+    'read': (SandboxRead, 'Read a text file in the sandbox.', False, Permission.RUNTIME_OPERATE),
+    'write': (SandboxWrite, 'Write a text file in the sandbox.', False, Permission.RUNTIME_OPERATE),
+    'edit': (SandboxEdit, 'Replace a text in a file in the sandbox.', False, Permission.RUNTIME_OPERATE),
+    'glob': (SandboxGlob, 'Find files in the sandbox by name.', False, Permission.RUNTIME_OPERATE),
+    'grep': (SandboxGrep, 'Find text in files in the sandbox.', False, Permission.RUNTIME_OPERATE),
+    'export_files': (
+        SandboxExport,
+        'Hand files of the sandbox over as Artifacts, for the user to download or for plugin.install.artifact. '
+        'At most 10 files of 10 MB.',
         False,
         Permission.RUNTIME_OPERATE,
     ),
@@ -227,7 +288,7 @@ def validate_proposal(ap, context, name: str, arguments: dict) -> Arguments:
     return args
 
 
-def tool_definitions(context) -> list[LLMTool]:
+def tool_definitions(context, sandbox: bool = False) -> list[LLMTool]:
     return [
         LLMTool(
             name=name,
@@ -237,7 +298,7 @@ def tool_definitions(context) -> list[LLMTool]:
             func=execute_tool,
         )
         for name, (schema, description, _writes, _extra) in TOOLS.items()
-        if _authorized(context, name)
+        if _authorized(context, name) and (sandbox or name not in SANDBOX_TOOLS)
     ]
 
 
@@ -387,6 +448,16 @@ async def _save_workflow(ap, context, args):
     }
 
 
+async def _in_sandbox(ap, context, name: str, args: dict):
+    sandbox = ap.box_service.assistant
+    try:
+        if name == 'export_files':
+            return {'files': await sandbox.export(context, args['paths'])}
+        return await sandbox.call(context, name, {key: value for key, value in args.items() if value is not None})
+    except (BoxError, ValueError) as exc:
+        return {'ok': False, 'error': str(exc)[:2000]}
+
+
 async def execute_tool(ap, context, name: str, arguments: dict):
     args = validate_call(context, name, arguments).model_dump(mode='json')
     if name in WEB_TOOLS:
@@ -394,6 +465,8 @@ async def execute_tool(ap, context, name: str, arguments: dict):
             return await ap.application_api.execute(WEB_TOOLS[name], context, args)
         except ApplicationAPIException as exc:
             return {'error': str(exc.error.message), 'code': exc.error.code}
+    if name in SANDBOX_TOOLS:
+        return await _in_sandbox(ap, context, name, args)
     if name == 'workspace_search':
         return workspace_search(ap, context, **args)
     if name == 'workspace_describe':

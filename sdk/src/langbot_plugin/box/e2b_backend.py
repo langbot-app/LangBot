@@ -102,6 +102,12 @@ def _check_e2b_available(force: bool = False) -> bool:
     return _e2b_available
 
 
+#: Marks the sandbox that keeps a durable workspace with whose it is.
+_DURABLE_METADATA = "langbot-durable-workspace"
+#: Without a Runtime to pause it, a durable sandbox pauses by itself after this long.
+_DURABLE_TIMEOUT_SEC = 900
+
+
 def _reset_e2b_cache() -> None:
     """Reset the e2b availability cache, forcing re-check on next call."""
     global _e2b_available, _AsyncSandbox, _CommandResult
@@ -392,7 +398,64 @@ class E2BSandboxBackend(BaseSandboxBackend):
                     )
         return result
 
+    async def start_durable_session(self, spec: BoxSpec, owner: str) -> BoxSessionInfo:
+        """Resume the sandbox kept for this owner, or create one that pauses when idle.
+
+        The sandbox itself says whose it is, so nothing is lost with the Runtime.
+        """
+        validate_sandbox_security(spec)
+        if not _check_e2b_available():
+            raise BoxError("e2b package not installed")
+        from e2b import SandboxQuery, SandboxState
+
+        metadata = {_DURABLE_METADATA: owner}
+        try:
+            found = await _AsyncSandbox.list(
+                query=SandboxQuery(
+                    metadata=metadata,
+                    state=[SandboxState.RUNNING, SandboxState.PAUSED],
+                ),
+                limit=2,
+                **self._connection_kwargs(),
+            ).next_items()
+            kept = next(
+                (
+                    item
+                    for item in found
+                    if item.metadata.get(_DURABLE_METADATA) == owner
+                ),
+                None,
+            )
+            if kept is not None:
+                # Connecting resumes a paused sandbox.
+                await _AsyncSandbox.connect(
+                    sandbox_id=kept.sandbox_id,
+                    timeout=_DURABLE_TIMEOUT_SEC,
+                    **self._connection_kwargs(kept.sandbox_id),
+                )
+                session = self._session_info(spec, kept.sandbox_id)
+            else:
+                session = await self._create_session(
+                    spec,
+                    metadata=metadata,
+                    timeout=_DURABLE_TIMEOUT_SEC,
+                    lifecycle={"on_timeout": "pause"},
+                )
+        except BoxError:
+            raise
+        except Exception as exc:
+            raise BoxError(
+                f"Failed to resume E2B sandbox: {self._safe_error(exc)}"
+            ) from None
+        session._durable_owner = owner
+        return session
+
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
+        return await self._create_session(spec)
+
+    async def _create_session(
+        self, spec: BoxSpec, *, metadata: dict | None = None, **options
+    ) -> BoxSessionInfo:
         """Create a new E2B sandbox session.
 
         Maps BoxSpec fields to AsyncSandbox.create() parameters:
@@ -406,13 +469,11 @@ class E2BSandboxBackend(BaseSandboxBackend):
         if not _check_e2b_available():
             raise BoxError("e2b package not installed")
 
-        now = dt.datetime.now(dt.timezone.utc)
-
         # Adapt paths for E2B environment
         mount_path = _adapt_path_for_e2b(spec.mount_path)
 
         # Build create parameters
-        create_kwargs = {}
+        create_kwargs = dict(options)
 
         # Template - use spec.image if provided, otherwise configured template, otherwise E2B default
         if spec.image and spec.image != "rockchin/langbot-sandbox:latest":
@@ -428,7 +489,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         create_kwargs.update(self._connection_kwargs())
 
         # Build metadata for CubeSandbox host-mount
-        metadata = {}
+        metadata = dict(metadata or {})
         if spec.host_path and spec.host_path_mode != BoxHostMountMode.NONE:
             metadata["host-mount"] = json.dumps(
                 [
@@ -462,10 +523,14 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 f"Failed to create E2B sandbox: {self._safe_error(exc)}"
             ) from None
 
+        return self._session_info(spec, sandbox.sandbox_id)
+
+    def _session_info(self, spec: BoxSpec, sandbox_id: str) -> BoxSessionInfo:
+        now = dt.datetime.now(dt.timezone.utc)
         return BoxSessionInfo(
             session_id=spec.session_id,
             backend_name=self.name,
-            backend_session_id=sandbox.sandbox_id,
+            backend_session_id=sandbox_id,
             image=spec.image,
             network=spec.network,
             host_path=spec.host_path,
@@ -1365,12 +1430,23 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             return  # Nothing to do if package not available
 
         try:
+            if session._durable_owner is not None and not session._durable_purge:
+                # What is kept there is resumed next time.
+                await _AsyncSandbox.pause(
+                    sandbox_id=session.backend_session_id,
+                    **self._connection_kwargs(),
+                )
+                return
             await _AsyncSandbox.kill(
                 sandbox_id=session.backend_session_id,
                 **self._connection_kwargs(),
             )
         except Exception as exc:
-            self.logger.warning(f"Failed to kill E2B sandbox: {self._safe_error(exc)}")
+            if session._durable_purge:
+                raise BoxError(
+                    f"Failed to delete E2B sandbox: {self._safe_error(exc)}"
+                ) from None
+            self.logger.warning(f"Failed to stop E2B sandbox: {self._safe_error(exc)}")
 
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         """Probe the remote sandbox rather than trusting stale local metadata."""
