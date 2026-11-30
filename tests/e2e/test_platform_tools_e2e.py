@@ -32,8 +32,8 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-@pytest.fixture(scope='session')
-def local_agent_e2e_tmpdir():
+@pytest.fixture(scope='module')
+def platform_tools_e2e_tmpdir():
     tmpdir = Path(tempfile.mkdtemp(prefix='langbot_platform_tools_e2e_'))
     yield tmpdir
     for path in tmpdir.rglob('*'):
@@ -42,13 +42,13 @@ def local_agent_e2e_tmpdir():
     shutil.rmtree(tmpdir)
 
 
-@pytest.fixture(scope='session')
-def local_agent_e2e_port() -> int:
+@pytest.fixture(scope='module')
+def platform_tools_e2e_port() -> int:
     return _free_port()
 
 
-@pytest.fixture(scope='session')
-def local_agent_runtime_ports() -> tuple[int, int]:
+@pytest.fixture(scope='module')
+def platform_tools_runtime_ports() -> tuple[int, int]:
     control_port = _free_port()
     debug_port = _free_port()
     while debug_port == control_port:
@@ -56,16 +56,16 @@ def local_agent_runtime_ports() -> tuple[int, int]:
     return control_port, debug_port
 
 
-@pytest.fixture(scope='session')
-def local_agent_e2e_config_path(local_agent_e2e_tmpdir, local_agent_e2e_port, local_agent_runtime_ports):
-    config_path = create_minimal_config(local_agent_e2e_tmpdir, port=local_agent_e2e_port)
-    create_test_directories(local_agent_e2e_tmpdir)
+@pytest.fixture(scope='module')
+def platform_tools_e2e_config_path(platform_tools_e2e_tmpdir, platform_tools_e2e_port, platform_tools_runtime_ports):
+    config_path = create_minimal_config(platform_tools_e2e_tmpdir, port=platform_tools_e2e_port)
+    create_test_directories(platform_tools_e2e_tmpdir)
 
     import yaml
 
     with open(config_path, encoding='utf-8') as config_file:
         config = yaml.safe_load(config_file)
-    runtime_control_port, _runtime_debug_port = local_agent_runtime_ports
+    runtime_control_port, _runtime_debug_port = platform_tools_runtime_ports
     config['api']['global_api_key'] = 'e2e-platform-tools-key'
     config['plugin']['enable'] = True
     config['plugin']['runtime_ws_url'] = f'ws://127.0.0.1:{runtime_control_port}/control/ws'
@@ -75,16 +75,18 @@ def local_agent_e2e_config_path(local_agent_e2e_tmpdir, local_agent_e2e_port, lo
     with open(config_path, 'w', encoding='utf-8') as config_file:
         yaml.safe_dump(config, config_file, default_flow_style=False)
 
-    base._package_local_agent_plugin(local_agent_e2e_tmpdir)
+    base._package_local_agent_plugin(platform_tools_e2e_tmpdir)
     return config_path
 
 
-@pytest.fixture(scope='session')
-def local_agent_runtime_process(local_agent_e2e_tmpdir, local_agent_runtime_ports, local_agent_e2e_config_path):
-    del local_agent_e2e_config_path
-    control_port, debug_port = local_agent_runtime_ports
-    stdout_file = open(local_agent_e2e_tmpdir / 'plugin-runtime.stdout.log', 'wb')
-    stderr_file = open(local_agent_e2e_tmpdir / 'plugin-runtime.stderr.log', 'wb')
+@pytest.fixture(scope='module')
+def platform_tools_runtime_process(
+    platform_tools_e2e_tmpdir, platform_tools_runtime_ports, platform_tools_e2e_config_path
+):
+    del platform_tools_e2e_config_path
+    control_port, debug_port = platform_tools_runtime_ports
+    stdout_file = open(platform_tools_e2e_tmpdir / 'plugin-runtime.stdout.log', 'wb')
+    stderr_file = open(platform_tools_e2e_tmpdir / 'plugin-runtime.stderr.log', 'wb')
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -96,7 +98,7 @@ def local_agent_runtime_process(local_agent_e2e_tmpdir, local_agent_runtime_port
             '--ws-debug-port',
             str(debug_port),
         ],
-        cwd=local_agent_e2e_tmpdir,
+        cwd=platform_tools_e2e_tmpdir,
         stdout=stdout_file,
         stderr=stderr_file,
         start_new_session=True,
@@ -198,12 +200,12 @@ def _restore_recording_bot(ap: Any, original_get_bot: Any) -> None:
 
 @pytest.mark.contract('agent_platform_tools')
 def test_platform_tool_catalog_uses_real_tool_manager_and_filters_grants(
-    local_agent_e2e_tmpdir,
-    local_agent_e2e_config_path,
-    local_agent_runtime_process,
+    platform_tools_e2e_tmpdir,
+    platform_tools_e2e_config_path,
+    platform_tools_runtime_process,
 ):
     """Only the explicitly granted platform tool reaches the real LocalAgent model call."""
-    del local_agent_e2e_config_path, local_agent_runtime_process
+    del platform_tools_e2e_config_path, platform_tools_runtime_process
 
     async def probe(ap):
         fake = await base._inject_llm_model(ap)
@@ -219,7 +221,7 @@ def test_platform_tool_catalog_uses_real_tool_manager_and_filters_grants(
         funcs = fake._invoke_payloads[0]['funcs']
         return messages, [(tool.name, tool.parameters) for tool in funcs]
 
-    messages, tools = _run_isolated_probe(local_agent_e2e_tmpdir, probe)
+    messages, tools = _run_isolated_probe(platform_tools_e2e_tmpdir, probe)
 
     assert [message.content for message in messages] == ['catalog complete']
     names = {name for name, _ in tools}
@@ -232,12 +234,12 @@ def test_platform_tool_catalog_uses_real_tool_manager_and_filters_grants(
 
 @pytest.mark.contract('agent_platform_tools')
 def test_platform_tool_call_crosses_runtime_and_records_side_effect(
-    local_agent_e2e_tmpdir,
-    local_agent_e2e_config_path,
-    local_agent_runtime_process,
+    platform_tools_e2e_tmpdir,
+    platform_tools_e2e_config_path,
+    platform_tools_runtime_process,
 ):
     """A real LocalAgent tool call reaches the Host handler and the adapter."""
-    del local_agent_e2e_config_path, local_agent_runtime_process
+    del platform_tools_e2e_config_path, platform_tools_runtime_process
     event_id = 'e2e-platform-call-event'
 
     async def probe(ap):
@@ -263,13 +265,13 @@ def test_platform_tool_call_crosses_runtime_and_records_side_effect(
         finally:
             _restore_recording_bot(ap, original_get_bot)
 
-    messages, adapter_calls, payload_texts = _run_isolated_probe(local_agent_e2e_tmpdir, probe)
+    messages, adapter_calls, payload_texts = _run_isolated_probe(platform_tools_e2e_tmpdir, probe)
 
     assert [base._message_text(message) for message in messages] == ['final after platform tool']
     assert adapter_calls == [{'target_type': 'private', 'target_id': 'user-001', 'text': 'platform side effect'}]
     assert any('e2e-platform-message' in text for text in payload_texts[-1])
 
-    with sqlite3.connect(local_agent_e2e_tmpdir / 'data' / 'langbot.db') as connection:
+    with sqlite3.connect(platform_tools_e2e_tmpdir / 'data' / 'langbot.db') as connection:
         run_id, status = connection.execute(
             'SELECT run_id, status FROM agent_run WHERE event_id = ?',
             (event_id,),
@@ -291,12 +293,12 @@ def test_platform_tool_call_crosses_runtime_and_records_side_effect(
 
 @pytest.mark.contract('agent_platform_tools')
 def test_unauthorized_platform_tool_call_is_rejected_without_adapter_side_effect(
-    local_agent_e2e_tmpdir,
-    local_agent_e2e_config_path,
-    local_agent_runtime_process,
+    platform_tools_e2e_tmpdir,
+    platform_tools_e2e_config_path,
+    platform_tools_runtime_process,
 ):
     """A model-issued call for an ungranted platform tool is rejected by the Runner boundary."""
-    del local_agent_e2e_config_path, local_agent_runtime_process
+    del platform_tools_e2e_config_path, platform_tools_runtime_process
     event_id = 'e2e-platform-unauthorized-event'
 
     async def probe(ap):
@@ -322,7 +324,7 @@ def test_unauthorized_platform_tool_call_is_rejected_without_adapter_side_effect
         finally:
             _restore_recording_bot(ap, original_get_bot)
 
-    messages, adapter_calls, payloads = _run_isolated_probe(local_agent_e2e_tmpdir, probe)
+    messages, adapter_calls, payloads = _run_isolated_probe(platform_tools_e2e_tmpdir, probe)
 
     assert [base._message_text(message) for message in messages] == ['unauthorized call rejected']
     assert adapter_calls == []
@@ -330,7 +332,7 @@ def test_unauthorized_platform_tool_call_is_rejected_without_adapter_side_effect
     unauthorized_result = base._message_text(payloads[1]['messages'][-1])
     assert 'not authorized' in unauthorized_result
 
-    with sqlite3.connect(local_agent_e2e_tmpdir / 'data' / 'langbot.db') as connection:
+    with sqlite3.connect(platform_tools_e2e_tmpdir / 'data' / 'langbot.db') as connection:
         run_id, status = connection.execute(
             'SELECT run_id, status FROM agent_run WHERE event_id = ?',
             (event_id,),
