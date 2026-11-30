@@ -297,7 +297,7 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
         and not spec.side_effect
         and (spec.principals is None or PrincipalType.PROCESSOR in spec.principals)
     ]
-    assert len(read_op_ids) == 95
+    assert len(read_op_ids) == 99
 
     proc_ctx = await build_processor_request_context(
         sweep_app,
