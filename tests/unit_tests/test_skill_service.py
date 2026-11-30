@@ -105,6 +105,16 @@ class TestSkillRepositoryBoundary:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('payload', [None, [], 'x', 123])
+    async def test_create_and_update_reject_non_object_payloads(self, payload):
+        service = SkillService(self._ap_with_repository())
+
+        with pytest.raises(ValueError, match='JSON object required'):
+            await service.create_skill(_CONTEXT, payload)
+        with pytest.raises(ValueError, match='JSON object required'):
+            await service.update_skill(_CONTEXT, 'x', payload)
+
+    @pytest.mark.asyncio
     async def test_get_skill_returns_repository_revision(self):
         ap = self._ap_with_repository()
         service = SkillService(ap)

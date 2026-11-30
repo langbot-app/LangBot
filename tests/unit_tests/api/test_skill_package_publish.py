@@ -41,6 +41,13 @@ def package(version, name='packet', resource='current.bin'):
     return output.getvalue()
 
 
+def invalid_yaml_package():
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, 'w') as archive:
+        archive.writestr('SKILL.md', '---\nname: [\ndescription: Package\n---\n')
+    return output.getvalue()
+
+
 @pytest.fixture
 def service(tmp_path):
     repository = _repository(tmp_path)
@@ -181,3 +188,32 @@ async def test_http_package_transport_and_permissions(service, role):
             form={'base_revision': current},
         )
         assert missing.status_code == 400
+
+        assert (
+            await client.post(
+                '/api/v1/skills',
+                headers={'Authorization': 'Bearer test-token'},
+                json=[],
+            )
+        ).status_code == 400
+        assert (
+            await client.put(
+                '/api/v1/skills/packet',
+                headers={'Authorization': 'Bearer test-token'},
+                json=[],
+            )
+        ).status_code == 400
+
+        invalid = invalid_yaml_package()
+        assert (await post('/preview', invalid, current)).status_code == 400
+        assert (await post('', invalid, current)).status_code == 400
+
+        async def upload(path):
+            return await client.post(
+                path,
+                headers={'Authorization': 'Bearer test-token'},
+                files={'file': FileStorage(stream=io.BytesIO(invalid), filename='invalid.zip')},
+            )
+
+        assert (await upload('/api/v1/skills/install/upload/preview')).status_code == 400
+        assert (await upload('/api/v1/skills/install/upload')).status_code == 400
