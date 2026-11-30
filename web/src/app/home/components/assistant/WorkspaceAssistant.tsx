@@ -63,6 +63,7 @@ import {
 import AssistantPlan from './AssistantPlan';
 import { type AssistantTool, useToolLabel } from './AssistantToolResult';
 import { ShellBarContext } from '../app-shell/shell-bar';
+import AssistantSandbox from './AssistantSandbox';
 import AssistantTurn from './AssistantTurn';
 import { onAskAssistant, onStopAssistant } from './assistant-bridge';
 import PageChip, { useMessagePage } from './PageChip';
@@ -882,6 +883,8 @@ function AssistantPanel({
             if (event.target === event.currentTarget) setOpening(false);
           }}
           onKeyDown={(event) => {
+            // Menus and dialogs opened from here close by themselves.
+            if (!event.currentTarget.contains(event.target as Node)) return;
             if (event.key === 'Escape' && !event.defaultPrevented) {
               event.preventDefault();
               event.stopPropagation();
@@ -991,6 +994,7 @@ function AssistantPanel({
                   ))}
                 </SelectContent>
               </Select>
+              <AssistantSandbox />
               <Button
                 variant="ghost"
                 size="icon"

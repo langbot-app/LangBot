@@ -253,6 +253,51 @@ const enUS = {
     close: 'Close',
   },
   assistant: {
+    sandbox: {
+      title: 'Assistant sandbox',
+      about:
+        'Where the assistant runs code, works with files and builds plugins. The Workspace has one; its files and installed packages are kept, and members see each other’s files.',
+      enabled: 'Enabled',
+      network: 'Network access',
+      usage: 'Space used',
+      check: 'Check again',
+      reset: 'Empty the sandbox',
+      resetConfirm:
+        'All files and installed packages in it are deleted, for every member. This cannot be undone.',
+      failed: 'That did not work. Please try again.',
+      fileGone:
+        'The file has expired or cannot be downloaded. Ask the assistant to export it again.',
+      states: {
+        running: 'Running',
+        awake: 'Ready',
+        asleep: 'Asleep',
+        empty: 'Not used yet',
+        off: 'Turned off',
+        disabled: 'Not enabled',
+        unsupported: 'Not supported',
+        unreachable: 'Unreachable',
+        backend_unavailable: 'Unavailable',
+        unsafe: 'Not isolated',
+        shared_files: 'Needs a change',
+        outdated: 'Needs an update',
+      },
+      reasons: {
+        off: 'An administrator turned the assistant sandbox off.',
+        disabled:
+          'This instance has no sandbox. An administrator can turn box.enabled on in the configuration.',
+        unsupported: 'The assistant sandbox is not available in the cloud yet.',
+        unreachable:
+          'The sandbox service cannot be reached. Ask an administrator whether Box is running.',
+        backend_unavailable:
+          'The sandbox backend is not available. Ask an administrator to check Docker, or to choose another one in the sandbox settings.',
+        unsafe:
+          'The sandbox runs commands directly on the host, without isolation, so the assistant does not use it. Ask an administrator to switch to Docker or nsjail.',
+        shared_files:
+          'The sandbox shares its files with other features, so the assistant does not use it. Ask an administrator to set box.file_transfer_mode to network and box.workspace_mode to private.',
+        outdated:
+          'The sandbox service is too old. Ask an administrator to update Box.',
+      },
+    },
     ask: 'Ask assistant',
     needsYou: 'Needs you',
     resizeWidth: 'Resize assistant width',
@@ -339,6 +384,13 @@ const enUS = {
     draftPlaceholder:
       'Add or change something; it is read before the next step…',
     operations: {
+      exec: 'Run a command',
+      read: 'Read a sandbox file',
+      write: 'Write a sandbox file',
+      edit: 'Edit a sandbox file',
+      glob: 'Find sandbox files',
+      grep: 'Search the sandbox',
+      export_files: 'Export files',
       web_search: 'Search the web',
       web_fetch: 'Read web page',
       repository_files: 'Look through repository',

@@ -9,6 +9,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
+import AssistantFiles, { exportedFiles } from './AssistantFiles';
 import AssistantToolResult, { PAGE_URL } from './AssistantToolResult';
 import type { Message } from './types';
 import styles from './workspace-assistant.module.css';
@@ -111,6 +112,7 @@ export default function AssistantTurn({ messages, ...actions }: Props) {
   const tools = steps.filter((message) => message.role === 'tool');
   const failures = tools.filter(failedStep).length;
   const page = unopened(messages);
+  const files = exportedFiles(messages);
 
   return (
     <>
@@ -149,6 +151,7 @@ export default function AssistantTurn({ messages, ...actions }: Props) {
         </Collapsible>
       )}
       {answer && <Markdown content={answer.content} {...actions} />}
+      {files.length > 0 && <AssistantFiles files={files} />}
       {page && (
         <div className="flex flex-wrap items-center gap-2">
           <Button

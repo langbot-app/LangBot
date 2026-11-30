@@ -234,6 +234,48 @@ const zhHans = {
     close: '关闭',
   },
   assistant: {
+    sandbox: {
+      title: '助手沙盒',
+      about:
+        '助手在这里运行代码、处理文件、写插件。整个工作区共用一个，文件和装过的依赖会一直保留，成员之间看得到彼此的文件。',
+      enabled: '启用',
+      network: '允许联网',
+      usage: '已用空间',
+      check: '重新检测',
+      reset: '清空沙盒',
+      resetConfirm:
+        '里面的所有文件和装过的依赖都会删除，所有成员都受影响，无法恢复。',
+      failed: '操作没有成功，请重试。',
+      fileGone: '文件已过期或无法下载，可以让助手重新导出。',
+      states: {
+        running: '运行中',
+        awake: '就绪',
+        asleep: '休眠',
+        empty: '未使用',
+        off: '已停用',
+        disabled: '未启用',
+        unsupported: '暂不支持',
+        unreachable: '连不上',
+        backend_unavailable: '不可用',
+        unsafe: '不安全',
+        shared_files: '需要调整',
+        outdated: '需要升级',
+      },
+      reasons: {
+        off: '管理员停用了助手沙盒。',
+        disabled:
+          '这个实例没有启用沙盒。管理员在配置里打开 box.enabled 后即可使用。',
+        unsupported: '云端暂不支持助手沙盒。',
+        unreachable: '连不上沙盒服务，请管理员检查 Box 是否在运行。',
+        backend_unavailable:
+          '沙盒后端不可用，请管理员检查 Docker 等是否正常，或在沙盒设置里换一个。',
+        unsafe:
+          '当前沙盒直接在主机上运行命令，没有隔离，助手不会使用。请管理员改用 Docker 或 nsjail。',
+        shared_files:
+          '当前沙盒和其他功能共用文件目录，助手不会使用。请管理员把 box.file_transfer_mode 设为 network、box.workspace_mode 设为 private。',
+        outdated: '沙盒服务版本太旧，请管理员升级 Box。',
+      },
+    },
     ask: '询问助手',
     needsYou: '等你确认',
     resizeWidth: '调整助手宽度',
@@ -313,6 +355,13 @@ const zhHans = {
     sendUnconfirmed: '发送状态未确认，请检查连接后重新打开会话。',
     draftPlaceholder: '补充或修改要求，助手会在下一步前处理…',
     operations: {
+      exec: '运行命令',
+      read: '读取沙盒文件',
+      write: '写入沙盒文件',
+      edit: '修改沙盒文件',
+      glob: '查找沙盒文件',
+      grep: '搜索沙盒内容',
+      export_files: '导出文件',
       web_search: '联网搜索',
       web_fetch: '读取网页',
       repository_files: '查看代码仓库',

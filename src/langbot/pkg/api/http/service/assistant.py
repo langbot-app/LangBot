@@ -1111,7 +1111,12 @@ class AssistantService:
                     await self._save(context, conversation, 'failed', 'tool_failed')
                     raise AssistantError('tool_failed')
             self._append_result(conversation, call, result)
-            if approved and not read_only_batch and isinstance(result, dict) and result.get('ok') is False:
+            if (
+                approved
+                and isinstance(result, dict)
+                and result.get('ok') is False
+                and is_write(func['name'], json.loads(func['arguments'] or '{}'))
+            ):
                 for later in calls[calls.index(call) + 1 :]:
                     self._append_result(
                         conversation, later, {'error': 'Not executed, because an earlier call of the batch failed.'}

@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { installLangBotApiMocks } from './fixtures/langbot-api';
+import {
+  installLangBotApiMocks,
+  makeWorkspaceEntry,
+} from './fixtures/langbot-api';
 
 const chat = {
   uuid: 'assistant-test',
@@ -1697,4 +1700,114 @@ test('the canvas is free again even when stopping fails', async ({ page }) => {
   await page.getByRole('button', { name: 'Start blank' }).click();
   await page.getByTestId('step-start').click({ position: { x: 60, y: 12 } });
   await expect(page.getByTestId('step-panel')).toBeVisible();
+});
+
+const SANDBOX = {
+  state: 'ready',
+  backend: 'docker',
+  enabled: true,
+  network: true,
+  exists: true,
+  awake: false,
+  running: false,
+  size_bytes: 157286400,
+  quota_bytes: 2147483648,
+};
+
+test('the sandbox shows its state, is managed and says why it cannot be used', async ({
+  page,
+}) => {
+  const entry = makeWorkspaceEntry(
+    'workspace-playwright',
+    'Playwright',
+    'local',
+  );
+  entry.permissions = [...entry.permissions, 'workspace.update'];
+  await showChat(page, {}, { workspaces: [entry] });
+  let sandbox: Record<string, unknown> = { ...SANDBOX };
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/assistant/sandbox', (route) => {
+    if (route.request().method() === 'PUT') {
+      sent.push(route.request().postDataJSON());
+      sandbox = { ...sandbox, ...route.request().postDataJSON() };
+    }
+    return route.fulfill({ json: { code: 0, data: sandbox } });
+  });
+  let resets = 0;
+  await page.route('**/api/v1/assistant/sandbox/reset', (route) => {
+    resets += 1;
+    sandbox = { ...sandbox, exists: false, size_bytes: undefined };
+    return route.fulfill({ json: { code: 0, data: sandbox } });
+  });
+  await page.goto('/home/bots');
+  const open = page.getByRole('button', { name: 'Assistant sandbox' });
+  await open.click();
+  const panel = page.getByRole('dialog', { name: 'Assistant sandbox' });
+  await expect(panel.getByRole('status')).toHaveText('Asleep');
+  await expect(panel).toContainText('150.0 MB / 2.0 GB · docker');
+  await panel.getByRole('switch', { name: 'Network access' }).click();
+  await expect.poll(() => sent).toEqual([{ network: false }]);
+
+  // Deleting everything is asked about first.
+  await panel.getByRole('button', { name: 'Empty the sandbox' }).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('cannot be undone');
+  expect(resets).toBe(0);
+  await confirm.getByRole('button', { name: 'Confirm' }).click();
+  await expect.poll(() => resets).toBe(1);
+
+  for (const [state, label, reason] of [
+    ['disabled', 'Not enabled', 'box.enabled'],
+    ['unsafe', 'Not isolated', 'Docker or nsjail'],
+    ['unreachable', 'Unreachable', 'Box is running'],
+    ['something_new', '', 'Box is running'],
+  ]) {
+    sandbox = { ...SANDBOX, state };
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await open.click();
+    await expect(panel).toContainText(reason);
+    if (label) await expect(panel.getByRole('status')).toHaveText(label);
+    await expect(panel.getByRole('switch')).toHaveCount(0);
+  }
+});
+
+test('files handed over can be downloaded from the answer', async ({
+  page,
+}) => {
+  await showChat(page, {
+    messages: [
+      { role: 'user', content: 'Make a report' },
+      toolMessage(
+        'exec',
+        { command: 'python3 report.py' },
+        { ok: true, stdout: 'done', stderr: '' },
+      ),
+      toolMessage(
+        'export_files',
+        { paths: ['/workspace/projects/report.csv'] },
+        {
+          files: [
+            {
+              path: '/workspace/projects/report.csv',
+              artifact_id: 'art_1',
+              size: 3,
+            },
+          ],
+        },
+      ),
+      { role: 'assistant', content: 'Here it is' },
+    ],
+  });
+  await page.route('**/api/v1/artifacts/art_1/content', (route) =>
+    route.fulfill({ contentType: 'text/csv', body: 'a,b' }),
+  );
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const waiting = page.waitForEvent('download');
+  await assistant.getByRole('button', { name: 'report.csv' }).click();
+  expect((await waiting).suggestedFilename()).toBe('report.csv');
+  await assistant.getByTestId('assistant-steps').click();
+  await assistant.getByRole('button', { name: /Run a command/ }).click();
+  await expect(assistant.getByText('$ python3 report.py')).toBeVisible();
 });

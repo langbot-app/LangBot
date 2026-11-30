@@ -117,6 +117,7 @@ import {
   ApiRespWorkflowExecutions,
   ApiRespWorkflowExecution,
   ApiRespWorkflowTest,
+  AssistantSandboxState,
   CreateWorkflowRequest,
   UpdateWorkflowRequest,
   WorkflowTestRequest,
@@ -2988,6 +2989,22 @@ export class BackendClient extends BaseHttpClient {
     input: WorkflowTestRequest,
   ): Promise<ApiRespWorkflowTest> {
     return this.post(`/api/v1/workflows/${uuid}/test`, input);
+  }
+  public getAssistantSandbox(): Promise<AssistantSandboxState> {
+    return this.get('/api/v1/assistant/sandbox');
+  }
+  public updateAssistantSandbox(settings: {
+    enabled?: boolean;
+    network?: boolean;
+  }): Promise<AssistantSandboxState> {
+    return this.put('/api/v1/assistant/sandbox', settings);
+  }
+  public resetAssistantSandbox(): Promise<AssistantSandboxState> {
+    return this.post(
+      '/api/v1/assistant/sandbox/reset',
+      {},
+      { timeout: 180_000 },
+    );
   }
   public getWorkflowNodeTypes(): Promise<{
     node_types: { type: string; available?: boolean; reason?: string }[];

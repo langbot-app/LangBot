@@ -253,6 +253,51 @@ const jaJP = {
     close: '閉じる',
   },
   assistant: {
+    sandbox: {
+      title: 'アシスタントのサンドボックス',
+      about:
+        'アシスタントがコードの実行、ファイル処理、プラグイン作成に使います。ワークスペースに 1 つで、ファイルとインストールしたパッケージは保持され、メンバー同士でファイルが見えます。',
+      enabled: '有効',
+      network: 'ネットワーク接続',
+      usage: '使用容量',
+      check: '再確認',
+      reset: 'サンドボックスを空にする',
+      resetConfirm:
+        'すべてのファイルとパッケージが削除され、全メンバーに影響します。元に戻せません。',
+      failed: '操作できませんでした。もう一度お試しください。',
+      fileGone:
+        'ファイルの期限が切れたか、ダウンロードできません。アシスタントに再度書き出しを依頼してください。',
+      states: {
+        running: '実行中',
+        awake: '準備完了',
+        asleep: '休止中',
+        empty: '未使用',
+        off: 'オフ',
+        disabled: '無効',
+        unsupported: '未対応',
+        unreachable: '接続不可',
+        backend_unavailable: '利用不可',
+        unsafe: '隔離なし',
+        shared_files: '設定変更が必要',
+        outdated: '更新が必要',
+      },
+      reasons: {
+        off: '管理者がアシスタントのサンドボックスをオフにしています。',
+        disabled:
+          'このインスタンスではサンドボックスが無効です。管理者が設定で box.enabled を有効にすると使えます。',
+        unsupported: 'クラウドではまだ利用できません。',
+        unreachable:
+          'サンドボックスに接続できません。管理者に Box が動作しているか確認してください。',
+        backend_unavailable:
+          'サンドボックスのバックエンドを利用できません。管理者に Docker の確認、またはサンドボックス設定での変更を依頼してください。',
+        unsafe:
+          'ホスト上で隔離なしにコマンドを実行する設定のため、アシスタントは使用しません。管理者に Docker か nsjail への変更を依頼してください。',
+        shared_files:
+          '他の機能とファイルを共有しているため、アシスタントは使用しません。管理者に box.file_transfer_mode を network、box.workspace_mode を private にするよう依頼してください。',
+        outdated:
+          'サンドボックスのバージョンが古いため、管理者に Box の更新を依頼してください。',
+      },
+    },
     ask: 'アシスタントに聞く',
     needsYou: '確認待ち',
     resizeWidth: 'アシスタントの幅を調整',
@@ -339,6 +384,13 @@ const jaJP = {
       '送信を確認できません。接続を確認して会話を開き直してください。',
     draftPlaceholder: '追加や変更を送ると、次の手順の前に反映します…',
     operations: {
+      exec: 'コマンドを実行',
+      read: 'サンドボックスのファイルを読む',
+      write: 'サンドボックスのファイルを書く',
+      edit: 'サンドボックスのファイルを編集',
+      glob: 'サンドボックスのファイルを探す',
+      grep: 'サンドボックスを検索',
+      export_files: 'ファイルを書き出す',
       web_search: 'ウェブ検索',
       web_fetch: 'ウェブページを読む',
       repository_files: 'リポジトリを見る',
