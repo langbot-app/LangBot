@@ -10,6 +10,7 @@ import time
 from uuid import uuid4
 import zipfile
 
+from tools.regression.evidence import declare_expected_log_anomaly
 from tools.regression.regression_api_checks import (
     check,
     expected_access,
@@ -153,7 +154,30 @@ def runner_state(suite, row):
 
     rejected_request(suite, row, 'GET', plugin_path, expected=404)
     try:
+        started = datetime.now(timezone.utc)
         upload(suite, row, package.getvalue(), name, permissions_path=plugin_path + '/permissions')
+        ready = datetime.now(timezone.utc)
+        for pattern, reason in (
+            (
+                'runtime|RUNTIME.IO|_handle_action||Runtime action delete_plugin failed with ValueError',
+                'The installer checks for an old generation of the verified-absent probe.',
+            ),
+            (
+                'runtime|RUNTIME.IO|receive||Skipping non-JSON output on stdio connection',
+                'The fresh SDK worker emits a startup line before its protocol handshake.',
+            ),
+        ):
+            declare_expected_log_anomaly(
+                suite,
+                row,
+                pattern=pattern,
+                max_count=1,
+                case=row['case'],
+                reason=reason,
+                not_before=started,
+                not_after=ready,
+            )
+
         runner = f'plugin:regression-qa/{name}/default'
         body = {'name': unique_name(), 'config': {'ai': {'runner': {'id': runner}, 'runner_config': {runner: {}}}}}
         with owned_resource(
