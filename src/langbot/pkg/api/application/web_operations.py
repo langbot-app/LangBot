@@ -11,11 +11,12 @@ import asyncio
 import json
 import time
 from collections import OrderedDict, deque
-from typing import Any, TypedDict
+from typing import Any
 
 import httpx
 import sqlalchemy
 from pydantic import Field
+from typing_extensions import TypedDict
 
 from ...cloud.model_catalog import LANGBOT_MODELS_PROVIDER_REQUESTER
 from ...entity.persistence.model import ModelProvider
