@@ -2,6 +2,7 @@ import HomeSidebar from '@/app/home/components/home-sidebar/HomeSidebar';
 import SurveyWidget from '@/app/home/components/survey/SurveyWidget';
 import InFlightMonitor from '@/app/home/components/inflight/InFlightMonitor';
 import GitHubStarPrompt from '@/app/home/components/star-prompt/GitHubStarPrompt';
+import AppShell from '@/app/home/components/app-shell/AppShell';
 import WorkspaceAssistant from '@/app/home/components/assistant/WorkspaceAssistant';
 import React, {
   useState,
@@ -28,11 +29,7 @@ import { Link } from 'react-router-dom';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { CircleHelp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import {
-  SidebarInset,
-  SidebarProvider,
-  SidebarTrigger,
-} from '@/components/ui/sidebar';
+import { SidebarInset, SidebarTrigger } from '@/components/ui/sidebar';
 import { Separator } from '@/components/ui/separator';
 import {
   Breadcrumb,
@@ -243,7 +240,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
   }, [pathname, title, detailEntityName, t]);
 
   return (
-    <SidebarProvider>
+    <AppShell barStart={<InFlightMonitor />} side={<WorkspaceAssistant />}>
       <Suspense fallback={<div />}>
         <HomeSidebar onSelectedChangeAction={onSelectedChangeAction} />
       </Suspense>
@@ -309,10 +306,8 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
         </main>
 
         <SurveyWidget />
-        <WorkspaceAssistant />
-        <InFlightMonitor />
         <GitHubStarPrompt />
       </SidebarInset>
-    </SidebarProvider>
+    </AppShell>
   );
 }

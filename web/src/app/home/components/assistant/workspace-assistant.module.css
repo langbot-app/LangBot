@@ -1,102 +1,48 @@
-/* Brief gestures separated by long rests keep the collapsed dock quiet. */
-.magic {
-  animation: assistant-wave 9s ease-in-out infinite;
-  transform-origin: bottom center;
-}
-
-.sparkle {
-  animation: assistant-sparkle 9s ease-in-out infinite;
-}
-
-.dock:hover .magic,
-.dock:hover .sparkle,
-.dock:focus-visible .magic,
-.dock:focus-visible .sparkle {
-  animation-play-state: paused;
-}
-
-@keyframes assistant-wave {
-  0%,
-  84%,
-  100% {
-    transform: translateY(0) rotate(0);
-  }
-  87% {
-    transform: translateY(-2px) rotate(-10deg);
-  }
-  90% {
-    transform: translateY(-2px) rotate(8deg);
-  }
-  93% {
-    transform: translateY(-1px) rotate(-5deg);
-  }
-  96% {
-    transform: translateY(0) rotate(0);
-  }
-}
-
-@keyframes assistant-sparkle {
-  0%,
-  86%,
-  100% {
-    transform: scale(1);
-  }
-  90% {
-    transform: scale(1.2) rotate(12deg);
-  }
-  96% {
-    transform: scale(1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .magic,
-  .sparkle {
-    animation: none;
-  }
-}
-
-.panel {
-  border-color: var(--border);
-  background: var(--background);
-  box-shadow: 0 -4px 20px #0000000d;
-  transform-origin: bottom center;
-  animation: assistant-arrive 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-.closing {
-  animation: assistant-leave 180ms ease-in both;
-  pointer-events: none;
-}
-.dock {
-  animation: assistant-arrive 160ms ease-out both;
-}
-.conversationPanel {
-  height: min(420px, calc(100dvh - 48px));
-}
-.header {
-  background: var(--background);
-}
-.avatar {
-  display: grid;
-  place-items: center;
+/* The content keeps its width while the panel grows and shrinks around it. */
+.content {
+  display: flex;
+  flex-direction: column;
   flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  border-radius: 10px;
-  color: #2288ee;
-  background: color-mix(in srgb, #2288ee 8%, var(--background));
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+}
+@media (min-width: 1024px) {
+  .opening {
+    animation: assistant-widen 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .closing {
+    animation: assistant-narrow 200ms ease-in both;
+    pointer-events: none;
+  }
+  .opening .content,
+  .closing .content {
+    width: min(var(--assistant-width), calc(100vw - 32rem));
+  }
+}
+@media (max-width: 1023.98px) {
+  .opening {
+    animation: assistant-arrive 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .closing {
+    animation: assistant-leave 200ms ease-in both;
+    pointer-events: none;
+  }
 }
 .welcome {
-  padding: 6px 0;
   display: grid;
+  align-content: end;
   gap: 8px;
+  min-height: 100%;
+  padding: 6px 0;
 }
 .userMessage {
-  background: color-mix(in srgb, #2288ee 8%, var(--background));
+  background: color-mix(in srgb, #2288ee 10%, var(--background));
   border-bottom-right-radius: 0;
 }
 .assistantMessage {
-  background: var(--muted);
+  background: var(--background);
+  border: 1px solid var(--border);
   border-bottom-left-radius: 0;
 }
 
@@ -153,45 +99,44 @@
 }
 
 .composer {
-  background: var(--muted);
-  border: 1px solid transparent;
+  background: var(--background);
+  border: 1px solid var(--border);
 }
-.send,
-.dock {
+.composer:focus-within {
+  border-color: color-mix(in srgb, #2288ee 50%, var(--border));
+}
+.send {
   background: #2288ee;
   box-shadow: none;
 }
-.send:hover:not(:disabled),
-.dock:hover {
+.send:hover:not(:disabled) {
   background: #1878d8;
+}
+@keyframes assistant-widen {
+  from {
+    width: 0;
+  }
+}
+@keyframes assistant-narrow {
+  to {
+    width: 0;
+  }
 }
 @keyframes assistant-arrive {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateX(24px);
   }
 }
 @keyframes assistant-leave {
-  from {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
   to {
     opacity: 0;
-    transform: translateY(18px) scale(0.98);
+    transform: translateX(24px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .panel,
-  .closing,
-  .dock {
+  .opening,
+  .closing {
     animation: none;
-  }
-  .composer {
-    transition: none;
   }
 }

@@ -212,15 +212,11 @@ const viVN = {
     saveFailed: 'Không thể lưu ngôn ngữ',
   },
   inflight: {
-    autoCollapse: 'Tự thu gọn',
     empty: 'Không có sự kiện đang xử lý',
-    move: 'Kéo lên xuống hoặc dùng phím mũi tên',
     botLogs: 'Nhật ký bot',
     processorLogs: 'Nhật ký bộ xử lý',
 
     title: 'Đang thực hiện',
-    expand: 'Mở rộng',
-    collapse: 'Thu gọn',
     reconnecting: 'Đang kết nối lại; hiển thị trạng thái nhận được gần nhất.',
     details: 'Xem chi tiết',
     debug: 'Sự kiện gỡ lỗi',
@@ -247,6 +243,9 @@ const viVN = {
     close: 'Đóng',
   },
   assistant: {
+    ask: 'Hỏi trợ lý',
+    needsYou: 'Chờ bạn',
+    resizeWidth: 'Điều chỉnh chiều rộng trợ lý',
     viewing: 'Đang xem: {{name}}',
     leaveOutPage: 'Không kèm trang này',
     steps: '{{count}} bước',
@@ -295,8 +294,6 @@ const viVN = {
       capabilities: 'Quyền',
       event_bindings: 'Tuyến sự kiện',
     },
-    movePosition: 'Di chuyển trợ lý theo chiều ngang',
-    resizeHeight: 'Điều chỉnh chiều cao trợ lý',
     sessions: 'Cuộc trò chuyện',
     currentChat: 'Cuộc trò chuyện hiện tại',
     stop: 'Dừng tác vụ',
@@ -314,7 +311,6 @@ const viVN = {
     toolRunning: 'Đang chạy',
     recommendationFailed:
       'Không tải được mô hình đề xuất. Vui lòng chọn mô hình.',
-    expand: 'Mở rộng trợ lý không gian làm việc',
     collapse: 'Thu gọn trợ lý không gian làm việc',
     modelHint: 'Đổi mô hình trợ lý cho tin nhắn tiếp theo',
     details: 'Xem dữ liệu thô',

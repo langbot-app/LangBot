@@ -217,15 +217,11 @@ const esES = {
     saveFailed: 'No se pudo guardar el idioma',
   },
   inflight: {
-    autoCollapse: 'Plegar auto.',
     empty: 'No hay eventos en proceso',
-    move: 'Arrastra verticalmente o usa las flechas',
     botLogs: 'Registros del bot',
     processorLogs: 'Registros del procesador',
 
     title: 'En curso',
-    expand: 'Expandir',
-    collapse: 'Contraer',
     reconnecting: 'Reconectando; se muestra el último estado recibido.',
     details: 'Ver detalles',
     debug: 'Evento de depuración',
@@ -252,6 +248,9 @@ const esES = {
     close: 'Cerrar',
   },
   assistant: {
+    ask: 'Preguntar al asistente',
+    needsYou: 'Te espera',
+    resizeWidth: 'Ajustar el ancho del asistente',
     viewing: 'Viendo: {{name}}',
     leaveOutPage: 'No incluir esta página',
     steps: 'Pasos ({{count}})',
@@ -300,8 +299,6 @@ const esES = {
       capabilities: 'Permisos',
       event_bindings: 'Rutas de eventos',
     },
-    movePosition: 'Mover el asistente horizontalmente',
-    resizeHeight: 'Ajustar la altura del asistente',
     sessions: 'Conversaciones',
     currentChat: 'Conversación actual',
     stop: 'Detener tarea',
@@ -320,7 +317,6 @@ const esES = {
     toolRunning: 'En ejecución',
     recommendationFailed:
       'No se pudo cargar el modelo recomendado. Selecciona un modelo.',
-    expand: 'Expandir asistente del espacio de trabajo',
     collapse: 'Contraer asistente del espacio de trabajo',
     modelHint: 'Cambia el modelo del asistente para el próximo mensaje',
     details: 'Ver datos sin procesar',

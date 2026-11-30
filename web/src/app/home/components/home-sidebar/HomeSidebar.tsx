@@ -2185,7 +2185,7 @@ export default function HomeSidebar({
 
   return (
     <>
-      <Sidebar variant="inset" collapsible="icon">
+      <Sidebar collapsible="icon">
         {/* Header: Logo using sidebar-07 team-switcher pattern */}
         <SidebarHeader>
           <SidebarMenu>

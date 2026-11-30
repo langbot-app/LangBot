@@ -1538,8 +1538,11 @@ export async function installLangBotApiMocks(
   };
 
   await page.addInitScript(
-    ({ authenticated, language, storage }) => {
+    ({ authenticated, language, storage, withAssistant }) => {
       localStorage.setItem('langbot_language', language);
+      // Assistant tests start with it open, until they close it themselves.
+      if (withAssistant && !localStorage.getItem('langbot-assistant-open'))
+        localStorage.setItem('langbot-assistant-open', 'true');
       localStorage.setItem('extensions_group_by_type', 'false');
       if (!Object.hasOwn(storage, 'langbot_sidebar_guide_v1')) {
         localStorage.setItem('langbot_sidebar_guide_v1', 'completed');
@@ -1569,7 +1572,7 @@ export async function installLangBotApiMocks(
         localStorage.setItem(key, String(value));
       }
     },
-    { authenticated, language, storage },
+    { authenticated, language, storage, withAssistant },
   );
 
   await page.route('**/api/v1/**', (route) => handleBackendApi(route, state));

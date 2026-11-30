@@ -223,15 +223,11 @@ const enUS = {
   slackSetup,
   wxoaMenu,
   inflight: {
-    autoCollapse: 'Auto-collapse',
     empty: 'No events are being processed',
-    move: 'Drag vertically; use arrow keys to move',
     botLogs: 'Robot logs',
     processorLogs: 'Processor logs',
 
     title: 'In flight',
-    expand: 'Expand',
-    collapse: 'Collapse',
     reconnecting: 'Reconnecting; showing the last received state.',
     details: 'View details',
     debug: 'Debug event',
@@ -257,6 +253,9 @@ const enUS = {
     close: 'Close',
   },
   assistant: {
+    ask: 'Ask assistant',
+    needsYou: 'Needs you',
+    resizeWidth: 'Resize assistant width',
     viewing: 'Viewing: {{name}}',
     leaveOutPage: 'Leave this page out',
     steps: 'Steps ({{count}})',
@@ -306,8 +305,6 @@ const enUS = {
       capabilities: 'Permissions',
       event_bindings: 'Event routes',
     },
-    movePosition: 'Move assistant horizontally',
-    resizeHeight: 'Resize assistant height',
     sessions: 'Conversations',
     currentChat: 'Current conversation',
     stop: 'Stop task',
@@ -325,7 +322,6 @@ const enUS = {
     toolRunning: 'Running',
     recommendationFailed:
       'Could not load a recommended model. Please select a model.',
-    expand: 'Expand workspace assistant',
     collapse: 'Collapse workspace assistant',
     modelHint: 'Switch assistant model for your next message',
     details: 'View raw data',

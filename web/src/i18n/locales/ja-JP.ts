@@ -223,15 +223,11 @@ const jaJP = {
   slackSetup,
   wxoaMenu,
   inflight: {
-    autoCollapse: '自動折りたたみ',
     empty: '処理中のイベントはありません',
-    move: '上下にドラッグ、または矢印キーで移動',
     botLogs: 'ボットのログ',
     processorLogs: 'プロセッサーのログ',
 
     title: '実行中',
-    expand: '展開',
-    collapse: '折りたたむ',
     reconnecting: '再接続中。最後に受信した状態を表示しています。',
     details: '詳細を見る',
     debug: 'デバッグイベント',
@@ -257,6 +253,9 @@ const jaJP = {
     close: '閉じる',
   },
   assistant: {
+    ask: 'アシスタントに聞く',
+    needsYou: '確認待ち',
+    resizeWidth: 'アシスタントの幅を調整',
     viewing: '表示中：{{name}}',
     leaveOutPage: 'このページを含めない',
     steps: '手順 {{count}} 件',
@@ -306,8 +305,6 @@ const jaJP = {
       capabilities: '権限',
       event_bindings: 'イベントルート',
     },
-    movePosition: 'アシスタントを左右に移動',
-    resizeHeight: 'アシスタントの高さを調整',
     sessions: '会話を切り替え',
     currentChat: '現在の会話',
     stop: 'タスクを停止',
@@ -326,7 +323,6 @@ const jaJP = {
     toolRunning: '実行中',
     recommendationFailed:
       '推奨モデルを取得できません。モデルを選択してください。',
-    expand: 'ワークスペースアシスタントを展開',
     collapse: 'ワークスペースアシスタントを折りたたむ',
     modelHint: '次のメッセージからモデルを切り替え',
     details: '元のデータを見る',
