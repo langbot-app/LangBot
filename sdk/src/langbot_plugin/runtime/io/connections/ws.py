@@ -23,9 +23,13 @@ class WebSocketConnection(io_connection.Connection):
     @property
     def max_receive_frame_bytes(self) -> int | None:
         protocol = getattr(self.websocket, "protocol", None)
-        max_size = getattr(protocol, "max_size", None)
-        if isinstance(max_size, int) and max_size > 0:
-            return min(max_size, MAX_MESSAGE_BYTES)
+        limits = [
+            value
+            for attr in ("max_size", "max_message_size", "max_fragment_size")
+            if isinstance((value := getattr(protocol, attr, None)), int) and value > 0
+        ]
+        if limits:
+            return min(*limits, MAX_MESSAGE_BYTES)
         return None
 
     def __init__(

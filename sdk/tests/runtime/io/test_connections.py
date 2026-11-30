@@ -389,6 +389,24 @@ async def test_websocket_connection_rejects_mixed_text_and_binary_fragments():
     assert websocket.closed is True
 
 
+def test_websocket_connection_reads_max_receive_frame_bytes_across_websockets_versions():
+    from types import SimpleNamespace
+
+    ws_v15 = FakeWebSocket()
+    ws_v15.protocol = SimpleNamespace(max_size=1024 * 1024)
+    assert WebSocketConnection(ws_v15).max_receive_frame_bytes == 1024 * 1024
+
+    ws_v16 = FakeWebSocket()
+    ws_v16.protocol = SimpleNamespace(
+        max_message_size=1024 * 1024, max_fragment_size=512 * 1024
+    )
+    assert WebSocketConnection(ws_v16).max_receive_frame_bytes == 512 * 1024
+
+    ws_unlimited = FakeWebSocket()
+    ws_unlimited.protocol = SimpleNamespace(max_message_size=None)
+    assert WebSocketConnection(ws_unlimited).max_receive_frame_bytes is None
+
+
 async def test_websocket_connection_rejects_fragment_count_amplification(
     monkeypatch,
 ):
