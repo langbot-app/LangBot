@@ -198,18 +198,15 @@ async def _execute(service, context, query_id, command):
 
 
 async def _stack(tmp_path):
-    shared_root = tmp_path / 'shared-box'
-    workspace_root = shared_root / 'workspaces'
-    workspace_root.mkdir(parents=True)
+    core_root = tmp_path / 'core-data'
+    runtime_root = tmp_path / 'runtime-box'
+    runtime_root.mkdir(parents=True)
     box_config = {
         'enabled': True,
         'backend': 'nsjail',
         'runtime': {'endpoint': 'ws://langbot-box:5410'},
         'local': {
             'profile': 'default',
-            'host_root': str(shared_root),
-            'default_workspace': str(workspace_root),
-            'allowed_mount_roots': [str(shared_root)],
         },
         'admission': {
             'required': True,
@@ -229,7 +226,11 @@ async def _stack(tmp_path):
     }
     logger = Mock()
     backend = _AdmissionBackend(logger)
-    runtime = BoxRuntime(logger, backends=[backend])
+    runtime = BoxRuntime(
+        logger,
+        backends=[backend],
+        data_dir=runtime_root,
+    )
     runtime.init(box_config)
     await runtime.initialize()
     client, server_task, client_task = await _rpc_client(runtime)
@@ -252,7 +253,7 @@ async def _stack(tmp_path):
         workspace_service=workspace_service,
         instance_config=SimpleNamespace(
             data={
-                'skills': {'root': str(shared_root / 'skills')},
+                'skills': {'root': str(core_root / 'skills')},
                 'box': box_config,
                 'system': {'limitation': {}},
             }
@@ -395,12 +396,12 @@ async def test_cloud_core_skills_mount_generically_and_do_not_require_box_entitl
                 'workdir': '/workspace/.skills/runner',
             },
             query,
-            read_only_mounts=skill_loader.build_execution_mounts(service.ap, query),
         )
 
         mounted_spec = backend.executed_specs[-1]
         assert len(mounted_spec.extra_mounts) == 1
-        assert mounted_spec.extra_mounts[0].host_path == refreshed_skill['package_root']
+        assert mounted_spec.extra_mounts[0].host_path != refreshed_skill['package_root']
+        assert mounted_spec.extra_mounts[0].host_path.startswith(str(tmp_path / 'runtime-box'))
         assert mounted_spec.extra_mounts[0].mount_path == '/opt/langbot-artifacts/' + refreshed_skill['revision'][7:]
         assert mounted_spec.extra_mounts[0].mode.value == 'ro'
         assert mounted_spec.extra_mounts[0].content_digest == refreshed_skill['revision']
@@ -437,7 +438,6 @@ async def test_activated_skill_mount_changes_preserve_shared_box_session(tmp_pat
         await service.execute_tool(
             {'command': 'echo with skill'},
             second_query,
-            read_only_mounts=skill_loader.build_execution_mounts(service.ap, second_query),
         )
         assert len(backend.started_specs) == 1
         assert backend.stopped_sessions == []

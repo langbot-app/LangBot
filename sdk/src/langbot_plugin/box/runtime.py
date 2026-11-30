@@ -12,8 +12,6 @@ import logging
 import os
 from pathlib import Path
 import posixpath
-import re
-import stat
 import tempfile
 import time
 import uuid
@@ -55,7 +53,6 @@ from .models import (
     BoxManagedProcessInfo,
     BoxManagedProcessSpec,
     BoxManagedProcessStatus,
-    BoxMountSpec,
     BoxRunFilesCleanupRequest,
     BoxSessionInfo,
     BoxSpec,
@@ -66,7 +63,6 @@ from .models import (
     SandboxAdmissionPolicy,
     SandboxAdmissionRevocation,
 )
-from .security import validate_shared_workspace_probe_name
 from .tenancy import (
     box_namespace,
     box_runtime_namespace,
@@ -94,6 +90,17 @@ MAX_RUNTIME_ADMISSION_RECORDS = 250_000
 MAX_RUNTIME_RPC_FILE_BYTES = 100 * 1024 * 1024
 MAX_RUNTIME_COMPLETED_RETENTION_SEC = 86_400
 MAX_ADMITTED_READ_ONLY_MOUNTS = 256
+_DEPRECATED_TOP_LEVEL_BOX_KEYS = (
+    "file_transfer_mode",
+    "workspace_mode",
+    "local_mounts",
+)
+_DEPRECATED_LOCAL_BOX_KEYS = (
+    "host_root",
+    "default_workspace",
+    "allowed_mount_roots",
+    "skills_root",
+)
 
 
 def _unsafe_soft_storage_limits_enabled() -> bool:
@@ -213,19 +220,24 @@ class BoxRuntime:
             )
 
         # Load configuration from environment variable (passed by LangBot)
-        self._box_config: dict = {}
+        self._warned_deprecated_keys: set[str] = set()
+        self._warned_legacy_workspaces: set[str] = set()
+        self._legacy_workspace_candidates: list[str] = []
+        raw_box_config: dict = {}
         config_json = os.getenv("LANGBOT_BOX_CONFIG", "")
         if config_json:
             try:
-                self._box_config = json.loads(config_json)
+                parsed = json.loads(config_json)
+                if isinstance(parsed, dict):
+                    raw_box_config = parsed
+                else:
+                    logger.warning("LANGBOT_BOX_CONFIG must be a JSON object")
             except json.JSONDecodeError:
                 logger.warning(
                     f"Failed to parse LANGBOT_BOX_CONFIG: {config_json[:100]}"
                 )
 
-        self._local_mounts = self._box_config.get("local_mounts", {})
-        if not isinstance(self._local_mounts, dict):
-            raise BoxValidationError("Runtime local_mounts must be a mapping")
+        self._box_config: dict = self._sanitize_box_config(raw_box_config)
 
         # Build backend list
         if backends is None:
@@ -343,6 +355,8 @@ class BoxRuntime:
         for backend in self.backends:
             if backend is not None:
                 backend.instance_id = self.instance_id
+                if isinstance(backend, CLISandboxBackend):
+                    backend.artifact_cache_parent = self._docker_artifact_cache_parent()
         self._admission_policy = SandboxAdmissionPolicy()
         self._admission_config_error: str | None = None
         self._admission_grants: dict[tuple[str, str], SandboxAdmissionGrant] = {}
@@ -367,9 +381,8 @@ class BoxRuntime:
 
     async def initialize(self):
         # Apply configuration from env var to all backends
-        if self._box_config:
-            self._apply_config_to_backends(self._box_config)
-            self._ensure_default_workspace()
+        self._apply_config_to_backends(self._box_config)
+        self._warn_legacy_shared_workspace_once()
 
         self._backend = await self._select_backend()
         self._can_cleanup_orphans = self._identity.acquire()
@@ -418,24 +431,14 @@ class BoxRuntime:
                 "Box instance_id is fixed at startup; configure it before launching the runtime"
             )
         previous_admission_policy = self._admission_policy
+        sanitized_incoming = self._sanitize_box_config(config)
         candidate_config = dict(self._box_config)
-        candidate_config.update(
-            {key: value for key, value in config.items() if key != "local_mounts"}
-        )
-        mode = candidate_config.get("file_transfer_mode", "legacy")
-        if mode not in {"legacy", "network"}:
-            raise BoxValidationError("file_transfer_mode must be legacy or network")
-        if (
-            self._sessions
-            or self._creating_session_tasks
-            or self._failed_start_workspaces
-        ) and (mode == "network") != self.network_workspace:
-            raise BoxValidationError("Workspace mode requires a Box Runtime restart")
-        if mode == "network":
-            incoming_local = dict(config.get("local") or {})
-            for field in ("host_root", "default_workspace", "allowed_mount_roots"):
-                incoming_local.pop(field, None)
-            candidate_config["local"] = {**self._local_config(), **incoming_local}
+        candidate_config.update(sanitized_incoming)
+        if "local" in sanitized_incoming or "local" in self._box_config:
+            candidate_config["local"] = {
+                **(self._box_config.get("local") or {}),
+                **(sanitized_incoming.get("local") or {}),
+            }
         limits = candidate_config.get("limits") or {}
         if not isinstance(limits, dict):
             raise ValueError("box.limits must be an object")
@@ -519,7 +522,7 @@ class BoxRuntime:
         self.completed_process_retention_sec = completed_process_retention_sec
         self.max_artifact_cache_bytes = max_artifact_cache_bytes
         self.artifact_cache_ttl_sec = artifact_cache_ttl_sec
-        self._apply_config_to_backends(config)
+        self._apply_config_to_backends(sanitized_incoming)
         self._refresh_admission_policy()
         if previous_admission_policy.required and not self._admission_policy.required:
             self._admission_policy = previous_admission_policy
@@ -529,9 +532,93 @@ class BoxRuntime:
             )
         self._readiness_cache = None
         self._backends_cache = None
-        self._ensure_default_workspace()
+        self._warn_legacy_shared_workspace_once()
         if not self._sessions:
             self._backend = None
+
+    def _sanitize_box_config(self, raw_config: dict) -> dict:
+        """Warn and strip deprecated shared-filesystem and local-mount config keys."""
+        if not isinstance(raw_config, dict):
+            return {}
+        sanitized = dict(raw_config)
+        for key in _DEPRECATED_TOP_LEVEL_BOX_KEYS:
+            if key in sanitized:
+                sanitized.pop(key, None)
+                self._warn_deprecated_config_key(f"box.{key}")
+        raw_local = sanitized.get("local")
+        if isinstance(raw_local, dict):
+            local_copy = dict(raw_local)
+            legacy_host_root = str(local_copy.get("host_root", "") or "").strip()
+            legacy_default_ws = str(
+                local_copy.get("default_workspace", "") or ""
+            ).strip()
+            if legacy_default_ws:
+                resolved_base = (
+                    _resolve_local_path(legacy_host_root) if legacy_host_root else None
+                )
+                self._legacy_workspace_candidates.append(
+                    os.path.join(
+                        _resolve_local_path(legacy_default_ws, base=resolved_base),
+                        "tenants",
+                    )
+                )
+            elif legacy_host_root:
+                self._legacy_workspace_candidates.append(
+                    os.path.join(
+                        _resolve_local_path(legacy_host_root), "default", "tenants"
+                    )
+                )
+            for key in _DEPRECATED_LOCAL_BOX_KEYS:
+                if key in local_copy:
+                    local_copy.pop(key, None)
+                    self._warn_deprecated_config_key(f"box.local.{key}")
+            sanitized["local"] = local_copy
+        return sanitized
+
+    def _warn_deprecated_config_key(self, full_key: str) -> None:
+        if full_key in self._warned_deprecated_keys:
+            return
+        self._warned_deprecated_keys.add(full_key)
+        self.logger.warning(
+            "Box config key '%s' is deprecated and ignored; Box now runs "
+            "exclusively in network private workspace mode.",
+            full_key,
+        )
+
+    def _warn_legacy_shared_workspace_once(self) -> None:
+        """Warn once if a non-empty legacy shared tenants directory exists on disk."""
+        candidates = [
+            *self._legacy_workspace_candidates,
+            str(self._identity.data_dir / "default" / "tenants"),
+            _resolve_local_path("data/box/default/tenants"),
+        ]
+        for candidate in candidates:
+            try:
+                resolved = os.path.realpath(candidate)
+            except OSError:
+                continue
+            if resolved in self._warned_legacy_workspaces:
+                continue
+            try:
+                with os.scandir(resolved) as entries:
+                    has_entries = next(entries, None) is not None
+            except OSError:
+                continue
+            if has_entries:
+                self._warned_legacy_workspaces.add(resolved)
+                self.logger.warning(
+                    "Detected non-empty legacy shared Box workspace directory at %s. "
+                    "Box now uses Runtime-private workspaces under %s; existing files "
+                    "were not deleted. Migrate needed files manually into a new session.",
+                    resolved,
+                    self._runtime_workspace_root(),
+                )
+
+    def _runtime_workspace_root(self) -> str:
+        return str((self._identity.data_dir / "workspaces").resolve())
+
+    def _docker_artifact_cache_parent(self) -> str:
+        return str((self._identity.data_dir / "docker-artifacts").resolve())
 
     @property
     def admission_required(self) -> bool:
@@ -539,19 +626,11 @@ class BoxRuntime:
 
     @property
     def network_workspace(self) -> bool:
-        return self._box_config.get("file_transfer_mode", "legacy") == "network"
+        return True
 
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
     ) -> None:
-        if spec.local_mounts and (
-            not self.network_workspace or self.admission_required
-        ):
-            raise BoxValidationError(
-                "Local mounts require a self-hosted Docker Box with a private network workspace"
-            )
-        if not self.network_workspace:
-            return
         if context is None:
             raise BoxValidationError(
                 "Network workspaces require a trusted Workspace context"
@@ -563,65 +642,13 @@ class BoxRuntime:
         if spec.mount_path != DEFAULT_BOX_MOUNT_PATH:
             raise BoxValidationError("Network workspace mount_path must be /workspace")
 
-    def _resolve_local_mounts(
-        self, spec: BoxSpec, context: ActionContext | None
-    ) -> BoxSpec:
-        if not spec.local_mounts:
-            return spec
-        if len(set(spec.local_mounts)) != len(spec.local_mounts):
-            raise BoxValidationError("Duplicate local mount names")
-        mounts = []
-        for name in sorted(spec.local_mounts):
-            if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", name):
-                raise BoxValidationError(
-                    "Invalid local mount name: use lowercase letters, digits, underscores or hyphens, "
-                    "starting with a letter or digit (up to 63 characters)"
-                )
-            entry = self._local_mounts.get(name)
-            if (
-                not isinstance(entry, dict)
-                or not isinstance(entry.get("workspaces"), list)
-                or context is None
-                or context.workspace_uuid not in entry["workspaces"]
-            ):
-                raise BoxValidationError(
-                    f"Local mount '{name}' is unavailable for this Workspace. "
-                    "Ask the Box administrator to check the Runtime's local_mounts configuration "
-                    "and Workspace allowlist."
-                )
-            source = entry.get("path")
-            if not isinstance(source, str) or not os.path.isabs(source):
-                raise BoxValidationError(
-                    f"Local mount '{name}' needs an absolute directory path in the Box Runtime configuration."
-                )
-            try:
-                source = str(Path(source).resolve(strict=True))
-            except (OSError, RuntimeError, ValueError):
-                raise BoxValidationError(
-                    f"Local mount '{name}' source is unavailable. "
-                    "Check that the Box Runtime and Docker daemon can see the directory at the same absolute path."
-                ) from None
-            if source == "/" or not os.path.isdir(source):
-                raise BoxValidationError(
-                    f"Local mount '{name}' must point to a dedicated directory."
-                )
-            mounts.append(
-                BoxMountSpec(
-                    host_path=source,
-                    mount_path=f"/datasets/{name}",
-                    mode=BoxHostMountMode.READ_ONLY,
-                )
-            )
-        return spec.model_copy(update={"extra_mounts": mounts})
-
     def _allocate_network_workspace(
         self, context: ActionContext, session_id: str
     ) -> tuple[str, int, int]:
         root = (
             self._managed_workspace_root()
             if self.admission_required
-            else self._default_workspace()
-            or str(self._identity.data_dir / "workspaces")
+            else self._runtime_workspace_root()
         )
         parent = (
             Path(root)
@@ -663,78 +690,6 @@ class BoxRuntime:
             self._admission_policy = SandboxAdmissionPolicy(required=True)
             self._admission_config_error = str(exc)
 
-    def _local_config(self) -> dict:
-        return self._box_config.get("local") or {}
-
-    def _host_root(self) -> str | None:
-        host_root = str(self._local_config().get("host_root", "") or "").strip()
-        if not host_root:
-            return None
-        return _resolve_local_path(host_root)
-
-    def _default_workspace(self) -> str | None:
-        host_root = self._host_root()
-        default_workspace = str(
-            self._local_config().get("default_workspace", "") or ""
-        ).strip()
-        if not default_workspace:
-            if host_root is None:
-                return None
-            default_workspace = "default"
-        return _resolve_local_path(default_workspace, base=host_root)
-
-    def _allowed_mount_roots(self) -> list[str]:
-        configured_roots = self._local_config().get("allowed_mount_roots", [])
-        if isinstance(configured_roots, str):
-            configured_roots = [
-                item.strip() for item in configured_roots.split(",") if item.strip()
-            ]
-
-        host_root = self._host_root()
-        roots: list[str] = []
-        for root in configured_roots or []:
-            root_value = str(root or "").strip()
-            if root_value:
-                # Mount allow-list entries are host paths. Relative values in
-                # the shipped config (for example ``./data/box``) are relative
-                # to the runtime working directory, not nested under host_root.
-                roots.append(_resolve_local_path(root_value))
-
-        if not roots and host_root is not None:
-            roots.append(host_root)
-        return roots
-
-    def _ensure_default_workspace(self) -> None:
-        default_workspace = self._default_workspace()
-        if default_workspace is None:
-            return
-
-        if os.path.isdir(default_workspace):
-            return
-
-        if os.path.exists(default_workspace):
-            raise BoxValidationError(
-                "box.local.default_workspace must point to a directory on the Box runtime host"
-            )
-
-        allowed_roots = self._allowed_mount_roots()
-        if not allowed_roots:
-            raise BoxValidationError(
-                "box.local.default_workspace cannot be created because no allowed_mount_roots are configured"
-            )
-
-        for allowed_root in allowed_roots:
-            if default_workspace == allowed_root or default_workspace.startswith(
-                f"{allowed_root}{os.sep}"
-            ):
-                os.makedirs(default_workspace, exist_ok=True)
-                return
-
-        raise BoxValidationError(
-            "box.local.default_workspace is outside allowed_mount_roots: "
-            + ", ".join(allowed_roots)
-        )
-
     @staticmethod
     def _grant_context(grant: SandboxAdmissionGrant) -> ActionContext:
         return ActionContext(
@@ -751,31 +706,23 @@ class BoxRuntime:
             return False
 
     def _managed_workspace_root(self) -> str:
-        default_workspace = self._default_workspace()
-        if default_workspace is None:
+        root = self._runtime_workspace_root()
+        try:
+            os.makedirs(root, exist_ok=True)
+        except OSError as exc:
             raise BoxReadinessError(
-                "Managed sandbox admission requires box.local.default_workspace"
-            )
-        resolved_default = _resolve_local_path(default_workspace)
-        allowed_roots = self._allowed_mount_roots()
-        if not allowed_roots or not any(
-            self._path_is_under(resolved_default, allowed_root)
-            for allowed_root in allowed_roots
-        ):
-            raise BoxReadinessError(
-                "Managed sandbox workspace is outside box.local.allowed_mount_roots"
-            )
-        if not os.path.isdir(resolved_default):
+                f"Managed sandbox workspace path could not be created: {exc}"
+            ) from exc
+        if not os.path.isdir(root):
             raise BoxReadinessError("Managed sandbox workspace path is not a directory")
-        if not os.access(resolved_default, os.R_OK | os.W_OK | os.X_OK):
+        if not os.access(root, os.R_OK | os.W_OK | os.X_OK):
             raise BoxReadinessError("Managed sandbox workspace path is not writable")
-        return resolved_default
+        return root
 
     async def get_storage_analysis(self, action_context: ActionContext) -> dict:
         """Measure host-persistent and backend-internal Workspace storage."""
 
         context = ActionContext.model_validate(action_context).without_installation()
-        namespace = box_namespace(context)
         host_roots: list[tuple[str, Path, str, str | None]] = []
         async with self._lock:
             sessions = [
@@ -791,31 +738,9 @@ class BoxRuntime:
                 for owner, key in self._failed_start_workspaces.values()
                 if key == (context.instance_uuid, context.workspace_uuid)
             ]
-        if self.network_workspace:
-            owners = [
-                s.owned_workspace for s in sessions if s.owned_workspace is not None
-            ]
-            for index, owner in enumerate([*owners, *failed_workspaces]):
-                host_roots.append((f"workspace-{index}", Path(owner[0]), "root", None))
-        try:
-            managed_root = self._managed_workspace_root()
-        except BoxReadinessError:
-            managed_root = None
-        if managed_root is not None and not self.network_workspace:
-            tenants_root = _resolve_local_path(os.path.join(managed_root, "tenants"))
-            if not self._path_is_under(tenants_root, managed_root):
-                raise BoxAdmissionError(
-                    "Managed sandbox tenant directory escapes the configured workspace"
-                )
-            workspace_path = Path(tenants_root) / namespace
-            host_roots.extend(
-                (
-                    ("workspace", workspace_path, "root", None),
-                    ("mcp", workspace_path / ".mcp", "detail", "workspace"),
-                    ("inbox", workspace_path / "inbox", "detail", "workspace"),
-                    ("outbox", workspace_path / "outbox", "detail", "workspace"),
-                )
-            )
+        owners = [s.owned_workspace for s in sessions if s.owned_workspace is not None]
+        for index, owner in enumerate([*owners, *failed_workspaces]):
+            host_roots.append((f"workspace-{index}", Path(owner[0]), "root", None))
 
         directories = await asyncio.to_thread(collect_storage_directories, host_roots)
         for directory in directories:
@@ -980,192 +905,6 @@ done
             )
         return directories
 
-    def verify_shared_workspace(self, marker_name: str) -> dict:
-        """Digest one Core-created marker from the canonical shared root.
-
-        This host-control operation intentionally accepts only an opaque
-        basename. It never accepts a caller-supplied directory and never follows
-        the marker if an attacker replaces it with a symlink.
-        """
-
-        marker_name = validate_shared_workspace_probe_name(marker_name)
-        workspace_root = self._managed_workspace_root()
-        nofollow = getattr(os, "O_NOFOLLOW", 0)
-        root_fd: int | None = None
-        marker_fd: int | None = None
-        try:
-            if os.name == "nt":
-                # Windows does not allow opening a directory with os.open().
-                # Validate the marker itself before and after opening it so a
-                # reparse point or path swap cannot redirect the readiness probe.
-                marker_path = os.path.join(workspace_root, marker_name)
-                marker_lstat = os.lstat(marker_path)
-                file_attributes = getattr(marker_lstat, "st_file_attributes", 0)
-                reparse_point = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-                if stat.S_ISLNK(marker_lstat.st_mode) or (
-                    reparse_point and file_attributes & reparse_point
-                ):
-                    raise BoxReadinessError(
-                        "Box Runtime cannot read the Core shared Workspace probe"
-                    )
-                marker_fd = os.open(
-                    marker_path,
-                    os.O_RDONLY | getattr(os, "O_BINARY", 0),
-                )
-                marker_stat = os.fstat(marker_fd)
-                if (marker_lstat.st_dev, marker_lstat.st_ino) != (
-                    marker_stat.st_dev,
-                    marker_stat.st_ino,
-                ):
-                    raise BoxReadinessError(
-                        "Box shared Workspace probe changed while being verified"
-                    )
-            else:
-                directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-                root_fd = os.open(workspace_root, directory_flags | nofollow)
-                marker_fd = os.open(
-                    marker_name,
-                    os.O_RDONLY | nofollow,
-                    dir_fd=root_fd,
-                )
-                marker_stat = os.fstat(marker_fd)
-
-            if not stat.S_ISREG(marker_stat.st_mode):
-                raise BoxReadinessError(
-                    "Box shared Workspace probe is not a regular file"
-                )
-            if marker_stat.st_size <= 0 or marker_stat.st_size > 1024:
-                raise BoxReadinessError(
-                    "Box shared Workspace probe has an invalid size"
-                )
-            digest = hashlib.sha256()
-            total = 0
-            while True:
-                chunk = os.read(marker_fd, min(1024 - total + 1, 1024))
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > 1024:
-                    raise BoxReadinessError(
-                        "Box shared Workspace probe exceeds the size limit"
-                    )
-                digest.update(chunk)
-            if total != marker_stat.st_size:
-                raise BoxReadinessError(
-                    "Box shared Workspace probe changed while being verified"
-                )
-            return {
-                "marker_name": marker_name,
-                "sha256": digest.hexdigest(),
-                "size": total,
-            }
-        except (FileNotFoundError, NotADirectoryError, OSError) as exc:
-            if isinstance(exc, BoxReadinessError):
-                raise
-            raise BoxReadinessError(
-                "Box Runtime cannot read the Core shared Workspace probe"
-            ) from exc
-        finally:
-            if marker_fd is not None:
-                os.close(marker_fd)
-            if root_fd is not None:
-                os.close(root_fd)
-
-    def _canonical_workspace_path(self, context: ActionContext) -> str:
-        context = ActionContext.model_validate(context).without_installation()
-        default_workspace = self._managed_workspace_root()
-        raw_tenants_root = os.path.join(default_workspace, "tenants")
-        os.makedirs(raw_tenants_root, exist_ok=True)
-        tenants_root = _resolve_local_path(raw_tenants_root)
-        if not self._path_is_under(tenants_root, default_workspace):
-            raise BoxAdmissionError(
-                "Managed sandbox tenant directory escapes the configured workspace"
-            )
-
-        raw_workspace_path = os.path.join(tenants_root, box_namespace(context))
-        workspace_path = _resolve_local_path(raw_workspace_path)
-        if not self._path_is_under(workspace_path, tenants_root):
-            raise BoxAdmissionError(
-                "Managed sandbox Workspace path escapes its tenant directory"
-            )
-        os.makedirs(workspace_path, exist_ok=True)
-        return workspace_path
-
-    def _normalize_admitted_extra_mounts(
-        self,
-        mounts: list[BoxMountSpec],
-    ) -> list[BoxMountSpec]:
-        """Validate trusted Core-provided artifacts without domain semantics."""
-
-        if len(mounts) > MAX_ADMITTED_READ_ONLY_MOUNTS:
-            raise BoxAdmissionError(
-                f"Managed sandbox accepts at most {MAX_ADMITTED_READ_ONLY_MOUNTS} read-only mounts"
-            )
-        allowed_roots = self._allowed_mount_roots()
-        if mounts and not allowed_roots:
-            raise BoxAdmissionError(
-                "Managed sandbox read-only mounts require allowed_mount_roots"
-            )
-
-        normalized: list[BoxMountSpec] = []
-        destinations: set[str] = set()
-        for mount in mounts:
-            if mount.mode != BoxHostMountMode.READ_ONLY:
-                raise BoxAdmissionError(
-                    "Managed sandbox additional mounts must be read-only"
-                )
-            host_path = _resolve_local_path(mount.host_path)
-            if not os.path.isdir(host_path):
-                raise BoxAdmissionError(
-                    "Managed sandbox read-only mount source is unavailable"
-                )
-            if not any(
-                self._path_is_under(host_path, allowed_root)
-                for allowed_root in allowed_roots
-            ):
-                raise BoxAdmissionError(
-                    "Managed sandbox read-only mount source is outside allowed_mount_roots"
-                )
-            manifest_path = None
-            if mount.manifest_path is not None:
-                if mount.content_digest is None:
-                    raise BoxAdmissionError(
-                        "Managed sandbox mount manifests require content_digest"
-                    )
-                manifest_path = _resolve_local_path(mount.manifest_path)
-                if not os.path.isfile(manifest_path):
-                    raise BoxAdmissionError(
-                        "Managed sandbox read-only mount manifest is unavailable"
-                    )
-                if not any(
-                    self._path_is_under(manifest_path, allowed_root)
-                    for allowed_root in allowed_roots
-                ):
-                    raise BoxAdmissionError(
-                        "Managed sandbox read-only mount manifest is outside allowed_mount_roots"
-                    )
-            mount_path = mount.mount_path
-            if not mount.is_content_addressed and not mount_path.startswith(
-                f"{DEFAULT_BOX_MOUNT_PATH}/"
-            ):
-                raise BoxAdmissionError(
-                    "Managed sandbox additional mount targets must stay under /workspace"
-                )
-            if mount_path in destinations:
-                raise BoxAdmissionError(
-                    "Managed sandbox additional mount targets must be unique"
-                )
-            destinations.add(mount_path)
-            normalized.append(
-                mount.model_copy(
-                    update={
-                        "host_path": host_path,
-                        "manifest_path": manifest_path,
-                    }
-                )
-            )
-        return normalized
-
     def _normalize_admitted_spec(
         self,
         spec: BoxSpec,
@@ -1182,13 +921,16 @@ done
             raise BoxAdmissionError("Managed sandbox network access is disabled")
         if spec.mount_path != DEFAULT_BOX_MOUNT_PATH:
             raise BoxAdmissionError("Managed sandbox mount_path is runtime-owned")
+        if spec.host_path is not None:
+            raise BoxAdmissionError("Managed sandbox host_path is runtime-owned")
+        if spec.extra_mounts:
+            raise BoxAdmissionError("Managed sandbox does not support host mounts")
         workspace_workdir = (
             spec.workdir == DEFAULT_BOX_MOUNT_PATH
             or spec.workdir.startswith(f"{DEFAULT_BOX_MOUNT_PATH}/")
         )
         artifact_workdir = (
-            self.network_workspace
-            and posixpath.normpath(spec.workdir) == spec.workdir
+            posixpath.normpath(spec.workdir) == spec.workdir
             and "\\" not in spec.workdir
             and "\x00" not in spec.workdir
             and all(part not in {"", ".", ".."} for part in spec.workdir.split("/")[1:])
@@ -1203,25 +945,15 @@ done
                 "Managed sandbox workdir must stay under /workspace or a referenced artifact"
             )
 
-        workspace_path = (
-            None if self.network_workspace else self._canonical_workspace_path(context)
-        )
-        if spec.host_path is not None:
-            submitted_host_path = _resolve_local_path(spec.host_path)
-            if submitted_host_path != workspace_path:
-                raise BoxAdmissionError("Managed sandbox host_path is runtime-owned")
-
-        extra_mounts = self._normalize_admitted_extra_mounts(spec.extra_mounts)
-
         return spec.model_copy(
             update={
                 "session_id": namespace_session_id(context, policy.logical_session_id),
                 "network": BoxNetworkMode.OFF,
                 "image": DEFAULT_BOX_IMAGE,
-                "host_path": workspace_path,
+                "host_path": None,
                 "host_path_mode": BoxHostMountMode.READ_WRITE,
                 "mount_path": DEFAULT_BOX_MOUNT_PATH,
-                "extra_mounts": extra_mounts,
+                "extra_mounts": [],
                 "persistent": True,
                 "timeout_sec": min(spec.timeout_sec, policy.max_timeout_sec),
                 "cpus": policy.cpus,
@@ -1517,7 +1249,7 @@ done
             if backend is None:
                 continue
             if isinstance(backend, CLISandboxBackend):
-                backend.artifact_cache_parent = self._host_root()
+                backend.artifact_cache_parent = self._docker_artifact_cache_parent()
             backend_config = config.get(backend.name, {})
             if backend_config and hasattr(backend, "configure"):
                 backend.configure(backend_config)
@@ -1563,10 +1295,8 @@ done
         async with self._artifact_cache_init_lock:
             if self._artifact_cache is None:
                 root = self._artifact_cache_root()
-                workspace = self._default_workspace()
-                if workspace is not None and self._path_is_under(
-                    os.path.realpath(root), workspace
-                ):
+                workspace = self._runtime_workspace_root()
+                if self._path_is_under(os.path.realpath(root), workspace):
                     raise BoxValidationError(
                         "Artifact cache must stay outside the writable sandbox Workspace"
                     )
@@ -1678,8 +1408,6 @@ done
     ) -> BoxExecutionResult:
         if not spec.cmd:
             raise BoxValidationError("cmd must not be empty")
-        self._validate_network_spec(spec, action_context)
-        spec = self._resolve_local_mounts(spec, action_context)
         if self.admission_required:
             if action_context is None:
                 raise BoxAdmissionError(
@@ -1687,6 +1415,7 @@ done
                 )
             await self.require_sandbox_admission(action_context)
             spec = self._normalize_admitted_spec(spec, action_context)
+        self._validate_network_spec(spec, action_context)
         async with self._resolved_artifact_spec(spec, action_context) as (
             resolved,
             digests,
@@ -1710,8 +1439,7 @@ done
             action_context=action_context,
         )
         session_acquire_ms = (time.perf_counter() - execute_started) * 1000
-        if self.network_workspace:
-            spec = spec.model_copy(update={"host_path": session.info.host_path})
+        spec = spec.model_copy(update={"host_path": session.info.host_path})
 
         result: BoxExecutionResult | None = None
         cleanup_task: asyncio.Task[None] | None = None
@@ -1835,10 +1563,6 @@ done
         directory_archive: bool = False,
         expected_session_generation: str | None = None,
     ) -> bytes:
-        if directory_archive and not self.network_workspace:
-            raise BoxValidationError(
-                "Directory archives require network workspace mode"
-            )
         return await self._transfer_file(
             session_id,
             path,
@@ -1850,7 +1574,7 @@ done
     async def _enforce_network_workspace_quota(
         self, session: _RuntimeSession, spec: BoxSpec, phase: str
     ) -> None:
-        if not self.network_workspace or spec.workspace_quota_mb <= 0:
+        if spec.workspace_quota_mb <= 0:
             return
         limit = spec.workspace_quota_mb * 1024 * 1024
         if session.backend.name == "e2b":
@@ -1894,8 +1618,6 @@ done
         from .tenancy import session_belongs_to_placement
 
         request = BoxRunFilesCleanupRequest(session_id=session_id, io_scope=io_scope)
-        if not self.network_workspace:
-            raise BoxValidationError("Run IO cleanup requires network workspace mode")
         if not session_belongs_to_placement(action_context, session_id):
             raise BoxValidationError(
                 "Run cleanup session does not belong to this Workspace placement"
@@ -2173,8 +1895,6 @@ done
         spec: BoxSpec,
         action_context: ActionContext | None = None,
     ) -> dict:
-        self._validate_network_spec(spec, action_context)
-        spec = self._resolve_local_mounts(spec, action_context)
         if self.admission_required:
             if action_context is None:
                 raise BoxAdmissionError(
@@ -2182,6 +1902,7 @@ done
                 )
             await self.require_sandbox_admission(action_context)
             spec = self._normalize_admitted_spec(spec, action_context)
+        self._validate_network_spec(spec, action_context)
         async with self._resolved_artifact_spec(spec, action_context) as (
             resolved,
             digests,
@@ -2519,7 +2240,7 @@ done
             and bool(getattr(backend, "cpu_limit_enabled", True)),
             "memory_mb": hard_resources,
             "pids_limit": hard_resources,
-            "workspace_quota_mb": local or (name == "e2b" and self.network_workspace),
+            "workspace_quota_mb": local or name == "e2b",
         }
 
     async def _probe_backend(
@@ -2765,10 +2486,6 @@ done
                 )
         else:
             backend = await self._get_backend(spec.backend, spec.e2b_config)
-        if spec.local_mounts and backend.name != "docker":
-            raise BoxValidationError(
-                "Local mounts require a self-hosted Docker network Box"
-            )
         signature_spec = spec
         if backend.content_addressed_mounts:
             signature_spec = spec.model_copy(
@@ -2852,18 +2569,16 @@ done
                                     "E2B configuration cannot change after Box creation"
                                 )
                             backend = existing.backend
-                            comparison = spec
-                            if self.network_workspace:
-                                comparison = spec.model_copy(
-                                    update={
-                                        "host_path": existing.info.host_path,
-                                        "host_path_mode": (
-                                            BoxHostMountMode.NONE
-                                            if backend.name == "e2b"
-                                            else spec.host_path_mode
-                                        ),
-                                    }
-                                )
+                            comparison = spec.model_copy(
+                                update={
+                                    "host_path": existing.info.host_path,
+                                    "host_path_mode": (
+                                        BoxHostMountMode.NONE
+                                        if backend.name == "e2b"
+                                        else spec.host_path_mode
+                                    ),
+                                }
+                            )
                             self._assert_session_compatible(existing.info, comparison)
                             if (
                                 not backend.execution_scoped_mounts
@@ -2981,31 +2696,28 @@ done
                 owned_workspace = None
                 cancelled = False
                 try:
-                    backend_spec = spec
-                    if self.network_workspace:
-                        if backend.name == "e2b":
-                            backend_spec = spec.model_copy(
-                                update={
-                                    "host_path": None,
-                                    "host_path_mode": BoxHostMountMode.NONE,
-                                }
+                    if backend.name == "e2b":
+                        backend_spec = spec.model_copy(
+                            update={
+                                "host_path": None,
+                                "host_path_mode": BoxHostMountMode.NONE,
+                            }
+                        )
+                    else:
+                        if spec.host_path_mode == BoxHostMountMode.NONE:
+                            raise BoxValidationError(
+                                "Network workspace mount cannot be disabled"
                             )
-                        else:
-                            if spec.host_path_mode == BoxHostMountMode.NONE:
-                                raise BoxValidationError(
-                                    "Network workspace mount cannot be disabled"
-                                )
-                            owned_workspace = self._allocate_network_workspace(
-                                context, spec.session_id
-                            )
-                            backend_spec = spec.model_copy(
-                                update={"host_path": owned_workspace[0]}
-                            )
+                        owned_workspace = self._allocate_network_workspace(
+                            context, spec.session_id
+                        )
+                        backend_spec = spec.model_copy(
+                            update={"host_path": owned_workspace[0]}
+                        )
 
                     async def start_session():
                         info = await backend.start_session(backend_spec)
                         info.session_generation = uuid.uuid4().hex
-                        info.local_mounts = sorted(spec.local_mounts)
                         info._runtime_workspace_owner = owned_workspace
                         runtime_session = _RuntimeSession(
                             info=info,
@@ -3034,16 +2746,13 @@ done
                                 self._active_exec_counts[spec.session_id] += 1
                         return runtime_session
 
-                    if self.network_workspace:
-                        creation = asyncio.create_task(start_session())
-                        while not creation.done():
-                            try:
-                                await asyncio.shield(creation)
-                            except asyncio.CancelledError:
-                                cancelled = True
-                        runtime_session = creation.result()
-                    else:
-                        runtime_session = await start_session()
+                    creation = asyncio.create_task(start_session())
+                    while not creation.done():
+                        try:
+                            await asyncio.shield(creation)
+                        except asyncio.CancelledError:
+                            cancelled = True
+                    runtime_session = creation.result()
                     info = runtime_session.info
                     if cancelled or runtime_session.closing:
 
@@ -3629,8 +3338,7 @@ done
 
     def _session_to_dict(self, info: BoxSessionInfo) -> dict:
         result = info.model_dump(mode="json")
-        if self.network_workspace:
-            result["host_path"] = None
+        result["host_path"] = None
         session = self._sessions.get(info.session_id)
         result["status"] = (
             "closing"

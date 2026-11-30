@@ -1,7 +1,8 @@
 import base64
 import hashlib
+import io
+import zipfile
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 
@@ -96,7 +97,8 @@ async def test_filesystem_metadata_keeps_one_export_for_archive_reuse(tmp_path, 
     assert package['sha256'] == hashlib.sha256(package['content']).hexdigest()
 
 
-def test_repository_keeps_old_box_root_only_for_online_upgrade(tmp_path):
+def test_repository_defaults_to_data_skills_and_ignores_deprecated_box_local(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     app = SimpleNamespace(
         workspace_service=SimpleNamespace(get_execution_binding=_binding),
         instance_config=SimpleNamespace(
@@ -113,7 +115,7 @@ def test_repository_keeps_old_box_root_only_for_online_upgrade(tmp_path):
 
     repository = SkillRepository(app)
 
-    assert repository._store.root == str((tmp_path / 'box' / 'legacy-skills').resolve())
+    assert repository._store.root == str((tmp_path / 'data' / 'skills').resolve())
 
 
 @pytest.mark.asyncio
@@ -237,10 +239,11 @@ async def test_repository_rejects_stale_workspace_placement(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_repository_imports_only_from_the_fenced_workspace(tmp_path):
+async def test_repository_imports_only_from_the_fenced_workspace(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     repository = _repository(tmp_path)
     namespace = repository._namespace(_CONTEXT)
-    source = tmp_path / 'box' / 'default' / 'tenants' / namespace / 'draft'
+    source = tmp_path / 'data' / 'box' / 'default' / 'tenants' / namespace / 'draft'
     source.mkdir(parents=True)
     (source / 'SKILL.md').write_text(
         '---\nname: draft\ndescription: Draft skill\n---\n\nFollow the guide.',
@@ -314,16 +317,14 @@ async def test_existing_run_keeps_v1_while_new_run_resolves_v2(tmp_path):
         'scripts/main.py',
         expected_revision=v2['revision'],
     )
-    app = SimpleNamespace(logger=Mock())
-    old_mount = skill_loader.build_execution_mounts(app, old_run)[0]
-    new_mount = skill_loader.build_execution_mounts(app, new_run)[0]
+    old_activated = skill_loader.get_activated_skills(old_run)['runner']
+    new_activated = skill_loader.get_activated_skills(new_run)['runner']
 
     assert old_resource['content'] == "print('v1')"
     assert new_resource['content'] == "print('v2')"
-    assert old_mount['host_path'] == v1['package_root']
-    assert new_mount['host_path'] == v2['package_root']
-    assert old_mount['content_digest'] == v1['revision']
-    assert new_mount['content_digest'] == v2['revision']
+    assert old_activated['revision'] == v1['revision']
+    assert new_activated['revision'] == v2['revision']
+    assert old_activated['revision'] != new_activated['revision']
 
 
 @pytest.mark.asyncio
@@ -345,17 +346,27 @@ _PNG = (
 )
 
 
+def _zip_files(files: dict[str, bytes | str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data in files.items():
+            zf.writestr(name, data.encode('utf-8') if isinstance(data, str) else data)
+    return buf.getvalue()
+
+
 async def _package_with_binary(repository, tmp_path) -> tuple[str, str]:
     """Publish a skill holding a real PNG and a PDF, return (revision, skill)."""
 
-    source = tmp_path / 'box' / 'default' / 'tenants' / 'ws-695136eeae1cb9b6af4a8226' / 'pkg'
-    (source / 'assets').mkdir(parents=True)
-    (source / 'SKILL.md').write_text('---\nname: media\ndescription: d\n---\n\nUse the assets.\n')
-    (source / 'assets' / 'diagram.png').write_bytes(_PNG)
-    (source / 'assets' / 'spec.pdf').write_bytes(b'%PDF-1.4\n%%EOF\n')
-    skill = await repository.import_skill_directory(
+    archive = _zip_files(
+        {
+            'SKILL.md': '---\nname: media\ndescription: d\n---\n\nUse the assets.\n',
+            'assets/diagram.png': _PNG,
+            'assets/spec.pdf': b'%PDF-1.4\n%%EOF\n',
+        }
+    )
+    skill = await repository.import_skill_zip(
         _CONTEXT,
-        str(source),
+        archive,
         {'name': 'media', 'description': 'd'},
     )
     return skill['revision'], skill
@@ -400,13 +411,15 @@ async def test_binary_resource_requires_activation_and_pins_revision(tmp_path):
         )
 
     # A later publication must not change the bytes an existing run resolves.
-    rewritten = tmp_path / 'box' / 'default' / 'tenants' / 'ws-695136eeae1cb9b6af4a8226' / 'pkg2'
-    (rewritten / 'assets').mkdir(parents=True)
-    (rewritten / 'SKILL.md').write_text('---\nname: media\ndescription: d\n---\n\nUse the assets.\n')
-    (rewritten / 'assets' / 'diagram.png').write_bytes(_PNG + b'tail')
-    updated = await repository.import_skill_directory(
+    updated_archive = _zip_files(
+        {
+            'SKILL.md': '---\nname: media\ndescription: d\n---\n\nUse the assets.\n',
+            'assets/diagram.png': _PNG + b'tail',
+        }
+    )
+    updated = await repository.import_skill_zip(
         _CONTEXT,
-        str(rewritten),
+        updated_archive,
         {'name': 'media', 'description': 'd'},
         base_revision=first_revision,
     )
@@ -496,11 +509,13 @@ async def test_text_with_unknown_or_wrong_mime_stays_text(tmp_path, resource_pat
     """
 
     repository = _repository(tmp_path)
-    source = tmp_path / 'box' / 'default' / 'tenants' / 'ws-695136eeae1cb9b6af4a8226' / 'mixed'
-    (source / 'assets').mkdir(parents=True)
-    (source / 'SKILL.md').write_text('---\nname: mixed\ndescription: d\n---\n')
-    (source / resource_path).write_text(body)
-    skill = await repository.import_skill_directory(_CONTEXT, str(source), {'name': 'mixed', 'description': 'd'})
+    archive = _zip_files(
+        {
+            'SKILL.md': '---\nname: mixed\ndescription: d\n---\n',
+            resource_path: body,
+        }
+    )
+    skill = await repository.import_skill_zip(_CONTEXT, archive, {'name': 'mixed', 'description': 'd'})
 
     resource = await repository.read_skill_resource(
         _CONTEXT,
@@ -563,12 +578,14 @@ async def test_extensionless_and_yaml_files_stay_text(tmp_path):
     """
 
     repository = _repository(tmp_path)
-    source = tmp_path / 'box' / 'default' / 'tenants' / 'ws-695136eeae1cb9b6af4a8226' / 'txt'
-    (source / 'assets').mkdir(parents=True)
-    (source / 'SKILL.md').write_text('---\nname: txt\ndescription: d\n---\n')
-    (source / 'LICENSE').write_text('MIT License\n')
-    (source / 'assets' / 'cfg.yaml').write_text('a: 1\n')
-    skill = await repository.import_skill_directory(_CONTEXT, str(source), {'name': 'txt', 'description': 'd'})
+    archive = _zip_files(
+        {
+            'SKILL.md': '---\nname: txt\ndescription: d\n---\n',
+            'LICENSE': 'MIT License\n',
+            'assets/cfg.yaml': 'a: 1\n',
+        }
+    )
+    skill = await repository.import_skill_zip(_CONTEXT, archive, {'name': 'txt', 'description': 'd'})
 
     for path, expected in (('LICENSE', 'MIT License\n'), ('assets/cfg.yaml', 'a: 1\n')):
         resource = await repository.read_skill_resource(_CONTEXT, 'txt', path, expected_revision=skill['revision'])

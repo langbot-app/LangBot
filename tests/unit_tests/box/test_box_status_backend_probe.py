@@ -15,10 +15,9 @@ from langbot.pkg.box.service import BoxService
 from tests.unit_tests.box.test_box_service import _CONTEXT, FakeBackend, _InProcessBoxRuntimeClient, make_app
 
 
-def status_service(monkeypatch, selected, backend, mode='network', *, cloud_managed=False):
-    if mode == 'network' and (
-        not hasattr(sdk_box_errors, 'BoxArtifactNotPreparedError')
-        or not callable(getattr(SkillStore, 'list_publication_manifest_resources', None))
+def status_service(monkeypatch, selected, backend, *, cloud_managed=False):
+    if not hasattr(sdk_box_errors, 'BoxArtifactNotPreparedError') or not callable(
+        getattr(SkillStore, 'list_publication_manifest_resources', None)
     ):
         pytest.skip('requires network Skill execution capabilities from the in-tree SDK')
     get_settings_mock = AsyncMock(
@@ -34,7 +33,6 @@ def status_service(monkeypatch, selected, backend, mode='network', *, cloud_mana
         }
     )
     app = make_app(Mock(), enabled=True)
-    app.instance_config.data['box']['file_transfer_mode'] = mode
     service = BoxService(app, client=client)
     service._available = True
     if cloud_managed:
@@ -51,11 +49,10 @@ def status_service(monkeypatch, selected, backend, mode='network', *, cloud_mana
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['legacy', 'network'])
 @pytest.mark.parametrize('available', [True, False])
-async def test_matching_docker_uses_fresh_status_without_unrelated_probes(monkeypatch, mode, available):
+async def test_matching_docker_uses_fresh_status_without_unrelated_probes(monkeypatch, available):
     backend = {'name': 'docker', 'available': available}
-    service = status_service(monkeypatch, 'docker', backend, mode=mode)
+    service = status_service(monkeypatch, 'docker', backend)
     result = await service.get_status(_CONTEXT)
     assert result['available'] is available
     assert result['backend'] == backend
@@ -70,9 +67,8 @@ async def test_matching_docker_uses_fresh_status_without_unrelated_probes(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['legacy', 'network'])
-async def test_matching_docker_still_rejects_post_rpc_placement_cutover(monkeypatch, mode):
-    service = status_service(monkeypatch, 'docker', {'name': 'docker', 'available': True}, mode=mode)
+async def test_matching_docker_still_rejects_post_rpc_placement_cutover(monkeypatch):
+    service = status_service(monkeypatch, 'docker', {'name': 'docker', 'available': True})
     service._validated_execution_context.side_effect = [_CONTEXT, BoxValidationError('stale placement')]
     with pytest.raises(BoxValidationError, match='stale placement'):
         await service.get_status(_CONTEXT)
@@ -80,7 +76,6 @@ async def test_matching_docker_still_rejects_post_rpc_placement_cutover(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['legacy', 'network'])
 @pytest.mark.parametrize(
     'selected,backend',
     [
@@ -93,8 +88,8 @@ async def test_matching_docker_still_rejects_post_rpc_placement_cutover(monkeypa
         ('unknown-backend', {'name': 'docker', 'available': True}),
     ],
 )
-async def test_overrides_and_other_backends_retain_full_readiness_checks(monkeypatch, selected, backend, mode):
-    service = status_service(monkeypatch, selected, backend, mode=mode)
+async def test_overrides_and_other_backends_retain_full_readiness_checks(monkeypatch, selected, backend):
+    service = status_service(monkeypatch, selected, backend)
     result = await service.get_status(_CONTEXT)
     assert result['available'] is False
     assert result['backend'] == {'name': selected, 'available': False, 'reason': 'readiness_failed'}
@@ -105,18 +100,14 @@ async def test_overrides_and_other_backends_retain_full_readiness_checks(monkeyp
 @pytest.mark.asyncio
 @pytest.mark.parametrize('available', [True, False])
 async def test_cloud_managed_reuses_required_backend_and_blocks_disallowed_without_enumeration(monkeypatch, available):
-    service = status_service(
-        monkeypatch, 'nsjail', {'name': 'nsjail', 'available': available}, mode='network', cloud_managed=True
-    )
+    service = status_service(monkeypatch, 'nsjail', {'name': 'nsjail', 'available': available}, cloud_managed=True)
     result = await service.get_status(_CONTEXT)
     assert result['available'] is available
     assert result['backend'] == {'name': 'nsjail', 'available': available}
     service.get_workspace_backend_settings.assert_not_awaited()
     assert service._validated_execution_context.await_count == 2
 
-    disallowed = status_service(
-        monkeypatch, 'docker', {'name': 'nsjail', 'available': True}, mode='network', cloud_managed=True
-    )
+    disallowed = status_service(monkeypatch, 'docker', {'name': 'nsjail', 'available': True}, cloud_managed=True)
     disallowed_result = await disallowed.get_status(_CONTEXT)
     assert disallowed_result['available'] is False
     assert disallowed_result['backend'] == {'name': 'docker', 'available': False, 'reason': 'policy_restricted'}
@@ -125,11 +116,9 @@ async def test_cloud_managed_reuses_required_backend_and_blocks_disallowed_witho
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['legacy', 'network'])
-async def test_default_multi_backend_runtime_never_probes_unused_nsjail_for_docker_status(monkeypatch, tmp_path, mode):
-    if mode == 'network' and (
-        not hasattr(sdk_box_errors, 'BoxArtifactNotPreparedError')
-        or not callable(getattr(SkillStore, 'list_publication_manifest_resources', None))
+async def test_default_multi_backend_runtime_never_probes_unused_nsjail_for_docker_status(monkeypatch, tmp_path):
+    if not hasattr(sdk_box_errors, 'BoxArtifactNotPreparedError') or not callable(
+        getattr(SkillStore, 'list_publication_manifest_resources', None)
     ):
         pytest.skip('requires network Skill execution capabilities from the in-tree SDK')
 
@@ -153,8 +142,7 @@ async def test_default_multi_backend_runtime_never_probes_unused_nsjail_for_dock
         async def get_backends(self, *, refresh=False, **options):
             return await self._runtime.get_backends(refresh=refresh)
 
-    app = make_app(logger, [str(tmp_path)], host_root=str(tmp_path), enabled=True)
-    app.instance_config.data['box']['file_transfer_mode'] = mode
+    app = make_app(logger, enabled=True)
     service = BoxService(app, client=RuntimeClient(logger, runtime))
     await service.initialize()
 

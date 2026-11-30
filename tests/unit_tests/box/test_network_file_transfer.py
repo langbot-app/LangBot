@@ -93,22 +93,7 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
     action_context = _ACTION_CONTEXT.model_copy(update={'instance_uuid': instance_uuid})
     created_e2b = []
     e2b_connection = None
-    runtime_workspace_root = str(tmp_path / 'runtime-workspace-root')
-    monkeypatch.setenv(
-        'LANGBOT_BOX_CONFIG',
-        json.dumps({'local': {'host_root': runtime_workspace_root, 'default_workspace': 'default'}}),
-    )
-    config = {'backend': backend_name, 'file_transfer_mode': 'network', 'limits': {'max_sessions': 1}}
-    if backend_name == 'docker':
-        dataset = tmp_path / 'dataset'
-        dataset.mkdir()
-        (dataset / 'sample.txt').write_text('local data')
-        runtime_config = json.loads(os.environ['LANGBOT_BOX_CONFIG'])
-        runtime_config['local_mounts'] = {
-            'sample': {'path': str(dataset), 'workspaces': [context.workspace_uuid]},
-            'private': {'path': str(dataset), 'workspaces': ['another-workspace']},
-        }
-        monkeypatch.setenv('LANGBOT_BOX_CONFIG', json.dumps(runtime_config))
+    config = {'backend': backend_name, 'limits': {'max_sessions': 1}}
     if backend_name in {'docker', 'nsjail'}:
         output_root = '/tmp/core-network-files-' + uuid.uuid4().hex
         if backend_name == 'docker':
@@ -209,12 +194,8 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
             handler_task = asyncio.create_task(handler.run())
             client = ActionRPCBoxClient(logger)
             client.set_handler(handler)
-            await client.init({'file_transfer_mode': 'network'})
-            ap = make_app(
-                logger,
-                allowed_mount_roots=[],
-                host_root='',
-            )
+            await client.init({'backend': config['backend']})
+            ap = make_app(logger)
             ap.workspace_service.instance_uuid = instance_uuid
             ap.workspace_service.get_execution_binding.return_value = SimpleNamespace(
                 instance_uuid=instance_uuid,
@@ -222,12 +203,10 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
                 placement_generation=context.placement_generation,
             )
             ap.instance_config.data['box']['backend'] = config['backend']
-            ap.instance_config.data['box']['file_transfer_mode'] = 'network'
             ap.instance_config.data['box']['runtime']['endpoint'] = url
             await artifact_store(ap, context)
             service = BoxService(ap, client=client)
             service._available = True
-            assert service.default_workspace is None
             assert runtime.network_workspace is True
             query = make_query()
             object.__setattr__(query, 'instance_uuid', instance_uuid)
@@ -248,13 +227,12 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
                 image = e2b_connection.template
             acquire_request = {'reuse_key': 'network-file-fixture', 'options': {'image': image}}
             if backend_name == 'docker':
-                with pytest.raises(BoxError, match="Local mount 'private'.*Workspace allowlist"):
+                with pytest.raises(BoxError, match='no longer supported'):
                     await RunnerBoxService(service).acquire(
                         context,
-                        {**acquire_request, 'options': {'image': image, 'mounts': ['private']}},
+                        {**acquire_request, 'options': {'image': image, 'mounts': ['sample']}},
                         query,
                     )
-                acquire_request['options']['mounts'] = ['sample']
             box = SimpleNamespace(
                 service=service,
                 client=client,
@@ -267,10 +245,6 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
                 runtime=runtime,
             )
 
-            def reject_host_query_directory(*args, **kwargs):
-                raise AssertionError('Network file operations must not inspect a Core host directory')
-
-            monkeypatch.setattr(service, '_host_query_dir', reject_host_query_directory)
             acquired_session = None
             try:
                 acquired = await box.runner.acquire(context, acquire_request, query)
@@ -283,14 +257,10 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
                 assert query._box_binding.session_id == acquired_session
                 assert len(runtime._sessions) == 1
                 await _command(box, 'mkdir -p -- ' + shlex.quote(output_root))
-                if backend_name == 'docker':
-                    assert await _command(box, 'cat /datasets/sample/sample.txt') == 'local data'
-                    await _command(box, 'if touch /datasets/sample/blocked 2>/dev/null; then exit 1; fi')
                 if backend_name == 'e2b':
                     session = runtime._sessions[namespace_session_id(action_context, query._box_binding.session_id)]
                     assert runtime._backend is backend and session.info.backend_name == 'e2b'
                     assert session.backend.connection_config == e2b_connection
-                    assert service.default_workspace is None
                     assert session.info.host_path is None, 'Network mode must disable the writable E2B host mirror'
                     assert len(created_e2b) == 1
                     await require_e2b_presence(True)
@@ -299,9 +269,6 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
                 try:
                     if acquired_session is not None:
                         await client.delete_session(acquired_session, action_context=action_context)
-                    if backend_name == 'docker':
-                        assert (dataset / 'sample.txt').read_text() == 'local data'
-                        assert not (dataset / 'blocked').exists()
                 finally:
                     await handler.close()
                     await asyncio.gather(handler_task, return_exceptions=True)
@@ -316,7 +283,8 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
                     shutil.rmtree(output_root)
                 elif backend_name == 'e2b' and created_e2b:
                     await require_e2b_presence(False)
-                    assert not any(path.is_file() for path in Path(runtime_workspace_root).rglob('*'))
+                    workspaces_dir = tmp_path / 'runtime-identity' / 'workspaces'
+                    assert not workspaces_dir.exists() or not any(path.is_file() for path in workspaces_dir.rglob('*'))
                 elif backend_name == 'nsjail':
                     assert not any((tmp_path / 'nsjail-sessions').glob('*')), (
                         'nsjail session directories survived cleanup'
@@ -554,20 +522,6 @@ async def test_network_cleanup_warning_keeps_accepted_handles_and_changed_source
     assert item['id'] in box.query._box_binding.exported
     assert _decode((await exported_message(box.service.ap, box.query, [item['id']]))[0].base64) == b'original'
     assert await _command(box, f'cat {shlex.quote(path)}') == 'changed'
-    assert await _command(box, "find /workspace/.langbot-snapshots -name '.langbot-export-*'") == ''
-
-
-@pytest.mark.asyncio
-async def test_network_legacy_outbox_collection_supports_large_files(network_files):
-    box = network_files
-    path = f'/workspace/outbox/{box.query._box_binding.io_scope}/nested/large.bin'
-    await box.client.upload_file(box.query._box_binding.session_id, path, _CONTENT, box.action_context)
-    retained = await box.service.collect_outbound_attachments(box.query, clear=False)
-    assert len(retained) == 1 and _decode(retained[0]['base64']) == _CONTENT
-    assert await _command(box, f'test -f {shlex.quote(path)}') == ''
-    collected = await box.service.collect_outbound_attachments(box.query)
-    assert len(collected) == 1 and _decode(collected[0]['base64']) == _CONTENT
-    assert await box.service.collect_outbound_attachments(box.query) == []
     assert await _command(box, "find /workspace/.langbot-snapshots -name '.langbot-export-*'") == ''
 
 

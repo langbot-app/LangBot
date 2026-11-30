@@ -40,7 +40,10 @@ from langbot_plugin.entities.io.errors import ConnectionClosedError
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.runtime.io.connection import Connection, MAX_MESSAGE_BYTES
-from langbot_plugin.runtime.io.handler import Handler
+from langbot_plugin.runtime.io.handler import (
+    BOX_FILE_CHUNK_LENGTH,
+    Handler,
+)
 from langbot_plugin.runtime.bounded_executor import (
     configure_bounded_default_executor_from_env,
 )
@@ -337,6 +340,15 @@ class AiohttpWSConnection(Connection):
     an aiohttp WebSocket without any changes to the handler/IO layer.
     """
 
+    supports_binary_frames: bool = True
+
+    @property
+    def max_receive_frame_bytes(self) -> int | None:
+        max_size = getattr(self._ws, "_max_msg_size", None)
+        if isinstance(max_size, int) and max_size > 0:
+            return min(max_size, MAX_MESSAGE_BYTES)
+        return None
+
     def __init__(self, ws: web.WebSocketResponse) -> None:
         self._ws = ws
         self._send_lock = asyncio.Lock()
@@ -350,9 +362,22 @@ class AiohttpWSConnection(Connection):
             except ConnectionResetError:
                 raise ConnectionClosedError("Connection closed during send")
 
-    async def receive(self) -> str:
+    async def send_bytes(self, message: bytes) -> None:
+        if not isinstance(message, (bytes, bytearray, memoryview)):
+            raise TypeError("Binary WebSocket frame requires bytes")
+        if len(message) > MAX_MESSAGE_BYTES:
+            raise ValueError(f"Runtime message exceeds {MAX_MESSAGE_BYTES} byte limit")
+        async with self._send_lock:
+            try:
+                await self._ws.send_bytes(message)
+            except ConnectionResetError:
+                raise ConnectionClosedError("Connection closed during send")
+
+    async def receive(self) -> str | bytes:
         msg = await self._ws.receive()
         if msg.type == web.WSMsgType.TEXT:
+            return msg.data
+        if msg.type == web.WSMsgType.BINARY:
             return msg.data
         if msg.type in (
             web.WSMsgType.CLOSE,
@@ -384,7 +409,6 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.INIT.value,
             LangBotToBoxAction.UPSERT_SANDBOX_ADMISSION_GRANT.value,
             LangBotToBoxAction.REVOKE_SANDBOX_ADMISSION_GRANT.value,
-            LangBotToBoxAction.VERIFY_SHARED_WORKSPACE.value,
             LangBotToBoxAction.SHUTDOWN.value,
         }
     )
@@ -452,13 +476,6 @@ class BoxServerHandler(Handler):
                 _handler=action_handler,
                 _action=action,
             ) -> ActionResponse:
-                # Legacy instance-level transfers remain compatible; new file
-                # operations can consume only explicitly Workspace-owned payloads.
-                if (
-                    _action == CommonAction.FILE_CHUNK.value
-                    and self.current_action_context is None
-                ):
-                    return await _handler(data)
                 context = self._action_context()
                 lease_task = asyncio.current_task()
                 if (
@@ -505,8 +522,6 @@ class BoxServerHandler(Handler):
         """
 
         self._require_host_control()
-        if action == CommonAction.FILE_CHUNK.value and action_context is None:
-            return None
         if action in self._HOST_CONTROL_ACTIONS:
             if (
                 action_context is not None
@@ -890,18 +905,6 @@ class BoxServerHandler(Handler):
             result = await self._runtime.revoke_sandbox_admission_grant(revocation)
             return ActionResponse.success(result)
 
-        @self.action(LangBotToBoxAction.VERIFY_SHARED_WORKSPACE)
-        async def verify_shared_workspace(data: dict[str, Any]) -> ActionResponse:
-            self._require_host_control()
-            try:
-                result = await asyncio.to_thread(
-                    self._runtime.verify_shared_workspace,
-                    data.get("marker_name", ""),
-                )
-            except Exception as exc:
-                return ActionResponse.error(f"BoxReadinessError: {exc}")
-            return ActionResponse.success(result)
-
         @self.action(LangBotToBoxAction.INIT)
         async def init(data: dict[str, Any]) -> ActionResponse:
             self._require_host_control()
@@ -912,8 +915,32 @@ class BoxServerHandler(Handler):
                 )
             config = dict(data)
             large_chunks = config.pop("file_chunk_256k", False) is True
+            raw_max_bytes = config.pop("file_chunk_max_bytes", None)
+            raw_binary = config.pop("file_chunk_binary", False)
+            valid_max_offer = (
+                large_chunks
+                and type(raw_max_bytes) is int
+                and raw_max_bytes >= BOX_FILE_CHUNK_LENGTH
+            )
+            negotiated_binary = (
+                large_chunks
+                and raw_binary is True
+                and getattr(self.conn, "supports_binary_frames", False) is True
+            )
+            server_max_bytes = self._supported_box_file_chunk_max_bytes(
+                binary=negotiated_binary
+            )
+            negotiated_max = (
+                min(raw_max_bytes, server_max_bytes)
+                if valid_max_offer
+                else BOX_FILE_CHUNK_LENGTH
+            )
             self._runtime.init(config)
-            self._configure_box_file_chunks(large_chunks)
+            self._configure_box_file_chunks(
+                large_chunks,
+                max_chunk_bytes=negotiated_max,
+                binary=negotiated_binary,
+            )
             return ActionResponse.success(
                 {
                     "initialized": True,
@@ -921,6 +948,12 @@ class BoxServerHandler(Handler):
                     "directory_archive": True,
                     "artifact_cache_preflight": True,
                     **({"file_chunk_256k": True} if large_chunks else {}),
+                    **(
+                        {"file_chunk_max_bytes": negotiated_max}
+                        if valid_max_offer
+                        else {}
+                    ),
+                    **({"file_chunk_binary": True} if negotiated_binary else {}),
                 }
             )
 
@@ -1086,7 +1119,7 @@ async def handle_rpc_ws(request: web.Request) -> web.StreamResponse:
     if not isinstance(generation_fence, BoxGenerationFence):
         return _unauthorized_response()
 
-    ws = web.WebSocketResponse(max_msg_size=MAX_MESSAGE_BYTES)
+    ws = web.WebSocketResponse(max_msg_size=MAX_MESSAGE_BYTES, compress=False)
     await ws.prepare(request)
     active_websockets = request.app.setdefault(_ACTIVE_WEBSOCKETS_KEY, set())
     active_websockets.add(ws)

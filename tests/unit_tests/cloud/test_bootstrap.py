@@ -126,11 +126,6 @@ def _cloud_config() -> dict:
                 'max_grant_ttl_sec': 300,
                 'workspace_quota_mb': 32,
             },
-            'local': {
-                'host_root': '/var/lib/langbot/box',
-                'default_workspace': '/var/lib/langbot/box/workspaces',
-                'allowed_mount_roots': ['/var/lib/langbot/box'],
-            },
         },
         # Proves mutable product metadata does not participate in selection.
         'system': {'edition': 'community'},
@@ -271,16 +266,6 @@ async def test_cloud_runtime_allows_explicitly_disabled_box():
             lambda config: config['box']['admission'].update(workspace_quota_mb=True),
             'workspace_quota_mb must be a positive integer',
         ),
-        (
-            lambda config: config['box']['local'].update(default_workspace='relative/workspaces'),
-            'default_workspace must be an absolute',
-        ),
-        (
-            lambda config: config['box']['local'].update(
-                default_workspace='/other/workspaces',
-            ),
-            'under allowed_mount_roots',
-        ),
     ],
 )
 async def test_cloud_box_contract_is_fail_closed(mutate, message):
@@ -294,6 +279,29 @@ async def test_cloud_box_contract_is_fail_closed(mutate, message):
             entry_points=lambda: _EntryPoints([_EntryPoint(_Provider())]),
             now=1_000,
         )
+
+
+async def test_cloud_box_ignores_deprecated_local_workspace_keys_with_warning(caplog):
+    import logging
+
+    config = _cloud_config()
+    config['box']['local'] = {
+        'host_root': '/var/lib/langbot/box',
+        'default_workspace': 'relative/workspaces',
+        'allowed_mount_roots': ['/other/workspaces'],
+    }
+
+    with caplog.at_level(logging.WARNING):
+        deployment = await resolve_deployment(
+            instance_uuid='instance-a',
+            instance_config=config,
+            entry_points=lambda: _EntryPoints([_EntryPoint(_Provider())]),
+            now=1_000,
+        )
+
+    assert isinstance(deployment, VerifiedCloudDeployment)
+    assert 'box.local.default_workspace' in caplog.text
+    assert 'box.local.allowed_mount_roots' in caplog.text
 
 
 async def test_invalid_provider_never_falls_back_to_oss():

@@ -451,7 +451,7 @@ skills:
     # Metadata and retained versions live in the DB; content uses storage.content.
     # Existing filesystem configurations remain explicit upgrade choices.
     persistence: database
-    # Legacy import source and disposable legacy-mode cache, never DB authority.
+    # Legacy import source and filesystem-mode storage root, never DB authority.
     root: './data/skills'
     migration:
         # For a populated upgrade, keep root pointing to the old Skill volume
@@ -470,10 +470,6 @@ box:
     # isolation. It is never auto-selected and is only for trusted local
     # development. Can be written via BOX__BACKEND.
     backend: 'local'  # 'local' (Docker/nsjail), 'docker', 'nsjail', 'e2b', or explicit unsafe 'host'.
-    # Requires a compatible Core SDK and Runtime; startup checks the handshake.
-    # 'legacy' explicitly preserves shared Core/Box transfer paths.
-    file_transfer_mode: 'network'
-    workspace_mode: 'private'
     runtime:
         # LANGBOT_BOX_CONTROL_TOKEN is optional for OSS external WebSocket
         # runtimes. To protect an exposed endpoint, set the same strong secret
@@ -483,8 +479,8 @@ box:
         max_sessions: 64
         max_managed_processes: 64
         max_completed_processes: 256
-        # Core scans a Workspace before and after quota-enforced executions.
-        # Fail closed instead of repeatedly walking an inode bomb.
+        # Box Runtime scans a private Workspace before and after quota-enforced
+        # executions. Fail closed instead of repeatedly walking an inode bomb.
         # Supports BOX__LIMITS__MAX_WORKSPACE_ENTRIES (hard cap: 1000000).
         max_workspace_entries: 100000
         # Retained admission fences prevent replay after entitlement expiry or
@@ -521,11 +517,6 @@ box:
     local:
         profile: 'default'  # Network enabled by default. Use 'offline' to disable network by default.
         image: ''  # Custom local sandbox image. Leave empty to use the profile default.
-        host_root: './data/box'  # Base host directory for local workspace mounts. Docker deployments should override this with an absolute host path.
-        default_workspace: ''  # Defaults to '<host_root>/default'. Relative paths are resolved under host_root.
-        allowed_mount_roots:  # Defaults to ['<host_root>'] when left empty.
-            - './data/box'
-            - '/tmp'
         workspace_quota_mb: null  # Optional disk quota override (>= 0). null = profile default.
         # Extra environment variables injected into every Box exec payload.
         # The agent-supplied per-call env overrides matching keys. Values must be strings.

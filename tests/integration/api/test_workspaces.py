@@ -41,6 +41,17 @@ from langbot.pkg.workspace.policy import CloudWorkspacePolicy
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
+def _network_stub_client(**attrs):
+    defaults = {
+        'upload_file': AsyncMock(),
+        'download_file': AsyncMock(return_value=b''),
+        'prepare_artifact': AsyncMock(return_value={}),
+        'cleanup_run_files': AsyncMock(),
+    }
+    defaults.update(attrs)
+    return SimpleNamespace(**defaults)
+
+
 @pytest.fixture
 async def workspace_api(tmp_path):
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "workspace-api.db"}')
@@ -286,7 +297,7 @@ async def test_workspace_sandbox_reset_clears_only_its_overrides_and_is_idempote
     ap.instance_config.data['box'] = {'e2b': {'api_key': 'deployment-private-key'}}
     box = BoxService(
         ap,
-        client=SimpleNamespace(
+        client=_network_stub_client(
             get_backends=AsyncMock(return_value=[{'name': 'docker', 'available': True}]),
             get_backend_info=AsyncMock(return_value={'name': 'docker'}),
         ),
@@ -334,7 +345,7 @@ async def test_workspace_sandbox_reset_rolls_back_and_masks_storage_errors(works
     current = (await (await client.get('/api/v1/workspaces/current', headers=_auth(token))).get_json())['data']
     workspace_uuid = current['workspace']['uuid']
     headers = _auth(token, workspace_uuid)
-    ap.box_service = BoxService(ap, client=SimpleNamespace())
+    ap.box_service = BoxService(ap, client=_network_stub_client())
     await set_backend(
         ap, workspace_uuid, 'docker', e2b_config={'api_key': 'saved-private-key'}, limits={'timeout_sec': 60}
     )
@@ -1318,7 +1329,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         async def get_backends(self, *, refresh=False, **options):
             return await self._runtime.get_backends(refresh=refresh)
 
-    application.instance_config.data['box'] = {'local': {'host_root': str(tmp_path / 'boxes')}}
+    application.instance_config.data['box'] = {}
     box = BoxService(application, client=Client(application.logger, runtime))
     application.box_service = box
     await box.initialize()
@@ -1355,7 +1366,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
                     'cmd': 'still-running',
                 }
             )
-            assert (await runtime.execute(spec)).backend_name == expected
+            assert (await runtime.execute(spec, action_context=box._action_context(context))).backend_name == expected
         assert (await box.get_status(context))['backend']['name'] == 'e2b'
 
         unavailable = await client.put(
@@ -1417,7 +1428,7 @@ async def test_workspace_e2b_drafts_are_private_and_only_saved_after_confirmatio
             {'name': 'nsjail', 'available': False, 'reason': 'nsjail_missing'},
         ]
 
-    rpc = SimpleNamespace(
+    rpc = _network_stub_client(
         get_backends=AsyncMock(side_effect=probe),
         get_backend_info=AsyncMock(return_value={'name': 'docker', 'available': True}),
     )
@@ -1514,7 +1525,7 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
             },
         ]
 
-    rpc = SimpleNamespace(
+    rpc = _network_stub_client(
         get_backends=AsyncMock(side_effect=probe), get_backend_info=AsyncMock(return_value={'name': 'docker'})
     )
     ap.box_service = box = BoxService(ap, client=rpc)
@@ -1586,8 +1597,8 @@ async def test_workspace_sandbox_requires_supported_sdk_without_exposing_draft(w
     from langbot.pkg.box import service
 
     ap, http, _, token = workspace_api
+    ap.box_service = BoxService(ap, client=_network_stub_client())
     monkeypatch.setattr(service, 'BoxSpec', SimpleNamespace(model_fields={}))
-    ap.box_service = BoxService(ap, client=SimpleNamespace())
     response = await http.post(
         '/api/v1/workspaces/current/sandbox/check', headers=_auth(token), json={'e2b': {'api_key': 'private-draft-key'}}
     )

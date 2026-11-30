@@ -26,8 +26,8 @@ from langbot_plugin.box.models import (
     SandboxAdmissionGrant,
     SandboxAdmissionRevocation,
 )
-from langbot_plugin.box.runtime import MAX_ADMITTED_READ_ONLY_MOUNTS, BoxRuntime
-from langbot_plugin.box.tenancy import box_namespace, namespace_session_id
+from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.tenancy import namespace_session_id
 from langbot_plugin.entities.io.context import ActionContext
 
 
@@ -143,14 +143,10 @@ def _runtime(
             else default
         ),
     ):
-        runtime = BoxRuntime(logger, backends=[backend])
+        runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / "box")
     runtime.init(
         {
             "backend": "nsjail",
-            "local": {
-                "host_root": str(tmp_path / "box"),
-                "allowed_mount_roots": [str(tmp_path / "box")],
-            },
             "admission": {
                 "required": True,
                 "readiness_cache_sec": readiness_cache_sec,
@@ -160,13 +156,27 @@ def _runtime(
     return runtime, backend
 
 
-def test_managed_read_only_mount_limit_is_256(tmp_path):
-    runtime, _ = _runtime(tmp_path)
-    assert MAX_ADMITTED_READ_ONLY_MOUNTS == 256
-    with pytest.raises(BoxAdmissionError, match="at most 256"):
-        runtime._normalize_admitted_extra_mounts(
-            [mock.MagicMock() for _ in range(MAX_ADMITTED_READ_ONLY_MOUNTS + 1)]
+@pytest.mark.anyio
+async def test_managed_rejects_caller_extra_mounts_and_host_path(tmp_path):
+    runtime, backend = _runtime(tmp_path)
+    context = _context()
+    await runtime.upsert_sandbox_admission_grant(_grant(context))
+    with pytest.raises(BoxAdmissionError, match="does not support host mounts"):
+        await runtime.execute(
+            BoxSpec(
+                session_id="global",
+                cmd="true",
+                extra_mounts=[
+                    BoxMountSpec(
+                        host_path=str(tmp_path / "artifact"),
+                        mount_path="/workspace/.skills/demo",
+                        mode=BoxHostMountMode.READ_ONLY,
+                    )
+                ],
+            ),
+            context,
         )
+    assert backend.started_specs == []
 
 
 @pytest.mark.anyio
@@ -260,10 +270,13 @@ async def test_concurrent_requests_create_one_global_persistent_offline_session(
     assert effective_spec.persistent is True
     assert effective_spec.network is BoxNetworkMode.OFF
     assert effective_spec.extra_mounts == []
-    assert effective_spec.host_path == str(
-        tmp_path / "box" / "default" / "tenants" / box_namespace(context)
+    assert effective_spec.host_path is not None
+    assert ".langbot-network-workspaces" in effective_spec.host_path
+    assert effective_spec.host_path.startswith(
+        str((tmp_path / "box" / "workspaces").resolve())
     )
     assert runtime.get_sessions()[0]["persistent"] is True
+    assert runtime.get_sessions()[0]["host_path"] is None
 
 
 @pytest.mark.anyio
@@ -305,40 +318,9 @@ async def test_network_and_arbitrary_host_mount_requests_fail_closed(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_managed_generic_read_only_mount_is_accepted(tmp_path):
+async def test_managed_rejects_all_caller_extra_mounts(tmp_path):
     runtime, backend = _runtime(tmp_path)
     assert not hasattr(runtime, "skill_store")
-    context = _context()
-    package_root = tmp_path / "box" / "artifacts" / "demo"
-    package_root.mkdir(parents=True)
-    await runtime.upsert_sandbox_admission_grant(_grant(context))
-
-    await runtime.execute(
-        BoxSpec(
-            session_id="caller-owned",
-            cmd="python /workspace/.skills/demo/scripts/demo.py",
-            extra_mounts=[
-                BoxMountSpec(
-                    host_path=str(package_root),
-                    mount_path="/workspace/.skills/demo",
-                    mode=BoxHostMountMode.READ_ONLY,
-                )
-            ],
-        ),
-        context,
-    )
-
-    effective = backend.started_specs[0]
-    assert len(effective.extra_mounts) == 1
-    mount = effective.extra_mounts[0]
-    assert mount.host_path == str(package_root)
-    assert mount.mount_path == "/workspace/.skills/demo"
-    assert mount.mode.value == "ro"
-
-
-@pytest.mark.anyio
-async def test_managed_generic_mount_rejects_writable_or_disallowed_sources(tmp_path):
-    runtime, backend = _runtime(tmp_path)
     context = _context(workspace="workspace-a")
     allowed_source = tmp_path / "box" / "artifacts" / "allowed"
     allowed_source.mkdir(parents=True)
@@ -346,36 +328,26 @@ async def test_managed_generic_mount_rejects_writable_or_disallowed_sources(tmp_
     outside_source.mkdir()
     await runtime.upsert_sandbox_admission_grant(_grant(context))
 
-    with pytest.raises(BoxAdmissionError, match="must be read-only"):
-        await runtime.execute(
-            BoxSpec(
-                session_id="global",
-                cmd="true",
-                extra_mounts=[
-                    BoxMountSpec(
-                        host_path=str(allowed_source),
-                        mount_path="/workspace/artifact",
-                        mode=BoxHostMountMode.READ_WRITE,
-                    )
-                ],
-            ),
-            context,
-        )
-    with pytest.raises(BoxAdmissionError, match="outside allowed_mount_roots"):
-        await runtime.execute(
-            BoxSpec(
-                session_id="global",
-                cmd="true",
-                extra_mounts=[
-                    BoxMountSpec(
-                        host_path=str(outside_source),
-                        mount_path="/workspace/artifact",
-                        mode=BoxHostMountMode.READ_ONLY,
-                    )
-                ],
-            ),
-            context,
-        )
+    for source, mode in (
+        (allowed_source, BoxHostMountMode.READ_ONLY),
+        (allowed_source, BoxHostMountMode.READ_WRITE),
+        (outside_source, BoxHostMountMode.READ_ONLY),
+    ):
+        with pytest.raises(BoxAdmissionError, match="does not support host mounts"):
+            await runtime.execute(
+                BoxSpec(
+                    session_id="global",
+                    cmd="true",
+                    extra_mounts=[
+                        BoxMountSpec(
+                            host_path=str(source),
+                            mount_path="/workspace/artifact",
+                            mode=mode,
+                        )
+                    ],
+                ),
+                context,
+            )
 
     assert backend.started_specs == []
 

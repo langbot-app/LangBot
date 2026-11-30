@@ -24,7 +24,7 @@ _MAX_STATE_BYTES = 1024 * 1024
 
 def require_import_runtime(ap):
     runtime = getattr(ap, 'box_service', None)
-    if runtime is not None and runtime.enabled and runtime.file_transfer_mode == 'network' and not runtime.available:
+    if runtime is not None and runtime.enabled and not runtime.available:
         raise RuntimeError('Complete the network Box handshake before importing legacy content')
 
 

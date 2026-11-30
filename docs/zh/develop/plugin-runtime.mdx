@@ -117,7 +117,6 @@ LangBot 的 `data/config.yaml` 使用本地 Box 地址：
 box:
   enabled: true
   backend: local
-  file_transfer_mode: network
   runtime:
     endpoint: ws://127.0.0.1:5410
 ```
@@ -135,11 +134,11 @@ export LANGBOT_BOX_CONTROL_TOKEN='<两端完全相同的高熵密钥>'
 
 Box Runtime 端一旦配置 token，就会拒绝未携带相同 token 的 LangBot。只在 LangBot 端设置不会启用 Box Runtime 端认证；显式配置但不足 32 位的值仍会被两端拒绝。不要把真实密钥提交到配置文件或 Git。
 
-设置 `box.file_transfer_mode: network`，即可通过鉴权后的 Box 连接传输附件，无需 Core 与 Runtime 共享附件目录。两端需要支持文件传输动作的 SDK/Runtime。逐步接入期间默认值为 `legacy`，沿用现有传输路径。网络模式通过分块 RPC 传输文件内容，使用小型沙箱命令准备产物快照和确认清理，支持导出 `/workspace` 之外的文件。临时产物快照需要占用工作目录空间。Cloud 启动还会检查共享工作目录，其迁移由 #3010 第 5 阶段跟踪。 网络模式的产物导出需要可写工作目录来准备临时快照；`offline_readonly` 导出请使用 `legacy`。OSS 网络模式下，E2B 的可写工作区文件保留在沙箱中，不再与宿主目录双向镜像。
+Core 与 Box 始终通过认证后的 Box 连接传输附件、Skill 包/草稿与导出产物，无需共享宿主机目录。文件字节使用分块 RPC 传输；小型沙箱命令负责准备产物快照和确认清理，支持导出 `/workspace` 之外的文件。临时产物快照需要可写工作目录空间（`offline_readonly` 不支持导出）。E2B 的工作区文件保留在沙箱中，不与宿主目录镜像。
 
 ### Runtime 包缓存
 
-使用配套的 Core 与 SDK 源码时，Host 可以通过鉴权后的 Box 连接准备不可变包。Runtime 校验压缩包及文件树 digest 后，才会发布只读缓存。缓存命中仍须携带当前 Workspace 上下文，digest 本身不授予访问权。这提供后续网络执行所需的基础接口；逐步接入期间，现有 Skill 工具仍使用原来的挂载路径。
+使用配套的 Core 与 SDK 源码时，Core 通过认证后的 Box 连接传输不可变 Skill 包。Runtime 校验压缩包及文件树 digest 后，才会发布只读缓存。缓存命中仍须携带当前 Workspace 上下文，digest 本身不授予访问权。
 
 ```yaml
 box:

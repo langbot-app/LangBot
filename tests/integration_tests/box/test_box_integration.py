@@ -366,13 +366,10 @@ async def test_backend_unavailable_returns_error():
 @pytest.mark.asyncio
 async def test_full_service_to_remote_runtime(tmp_path):
     """BoxService -> ActionRPCBoxClient -> RPC -> BoxRuntime -> real backend."""
-    runtime = BoxRuntime(logger=_logger)
+    runtime = BoxRuntime(logger=_logger, data_dir=tmp_path / 'runtime-data')
     await runtime.initialize()
     client, server_task, client_task = await _make_rpc_pair(runtime)
     try:
-        host_dir = tmp_path / 'workspace'
-        host_dir.mkdir()
-
         mock_ap = SimpleNamespace(
             logger=_logger,
             workspace_service=SimpleNamespace(
@@ -392,8 +389,6 @@ async def test_full_service_to_remote_runtime(tmp_path):
                         'runtime': {'endpoint': ''},
                         'local': {
                             'profile': 'default',
-                            'allowed_mount_roots': [str(tmp_path)],
-                            'default_workspace': str(host_dir),
                         },
                         'e2b': {'api_key': '', 'api_url': '', 'template': ''},
                     }

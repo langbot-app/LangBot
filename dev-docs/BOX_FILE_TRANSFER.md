@@ -63,10 +63,9 @@ descriptor-relative no-follow filesystem operations and a Runtime-visible
 workspace. E2B transfers bytes with its native files API and uses private staging
 plus bounded remote commands for safe workspace publication and download snapshots.
 
-Core attachment and export operations use these actions when
-`box.file_transfer_mode` is `network`. Skill execution transport is tracked in
-stage 5 of #3010. A caller using these methods needs a Runtime SDK containing the three
-new Box actions; an older Runtime reports an unsupported action.
+Core attachment and export operations always use these actions. A caller using
+these methods needs a Runtime SDK containing the Box file transfer actions; an
+older Runtime reports an unsupported action or fails the INIT handshake.
 
 ## Opt-in live verification
 
@@ -91,12 +90,13 @@ created sandbox and then confirm its absence after deletion. This avoids
 mistaking an unsupported detail endpoint's 404 for successful cleanup.
 
 
-## Core network mode
+## Core network-only mode
 
-The default `box.file_transfer_mode: legacy` keeps the existing rollout behavior.
-Explicit `network` mode requires a compatible SDK and Runtime and reports transfer
-failures directly. Core does not read or purge local inbox/outbox directories in
-this mode.
+Network RPC is the sole Core↔Box file contract. Startup requires a compatible
+SDK and Runtime and reports transfer failures directly. Core never reads,
+writes, or purges Box host directories, and deprecated `file_transfer_mode` /
+`workspace_mode` / `local_mounts` / `local.host_root` keys are logged as
+warnings and ignored.
 
 Inbound files use Workspace-scoped upload calls. Each input reference retains its
 own directory. A failed or cancelled batch removes attempted files only when their
@@ -111,8 +111,7 @@ request position, so backend path rewriting does not change file identity.
 
 Core verifies the complete batch before registering output handles. Accepted
 files use the existing digest-checked cleanup acknowledgement; a cleanup warning
-keeps the accepted handles valid. The legacy outbox collection entrypoint lists
-only metadata and uses the same network download path.
+keeps the accepted handles valid.
 
 Temporary snapshots consume workspace disk space. Cloud startup still performs
 its shared-workspace readiness challenge, with its migration tracked in stage 5.
