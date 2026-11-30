@@ -127,7 +127,9 @@ def validate_grant_change(
             continue
 
         doc = get_operation_doc(spec.operation_id, side_effect=spec.side_effect)
-        if doc.exposure != 'all':
+        if doc.exposure != 'all' and not (
+            principal_type == PrincipalType.PLUGIN and spec.principals == frozenset({PrincipalType.PLUGIN})
+        ):
             invalid_ids.append(op_id)
             continue
 
