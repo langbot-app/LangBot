@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import datetime as dt
+import logging
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from langbot.pkg.api.authz import permissions_for_role
+from langbot.pkg.api.context import ExecutionContext, PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from langbot.pkg.cloud.directory import (
+    DirectoryMember,
+    DirectoryProjectionLimits,
+    DirectoryProjectionUnavailableError,
+    DirectoryWorkspace,
+)
+from langbot.pkg.cloud.directory_projection import DirectoryProjectionService
+from langbot.pkg.entity.persistence.agent_run import AgentRun
+from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
+from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.content import ContentObject
+from langbot.pkg.entity.persistence.workspace import Workspace
+from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
+from langbot.pkg.storage.artifacts import ArtifactError, ArtifactService, MAX_ARTIFACT_BYTES
+from langbot.pkg.storage.content import ContentStore
+
+
+WORKSPACE = '00000000-0000-0000-0000-0000000000aa'
+INSTANCE = 'instance-hardening'
+ACCOUNT = '10000000-0000-0000-0000-0000000000aa'
+
+
+class _DirectoryProvider:
+    async def fetch_snapshot(self, instance_uuid):
+        del instance_uuid
+        raise AssertionError('invalid input must be rejected before provider access')
+
+    async def fetch_events(self, instance_uuid, after_cursor, limit):
+        del instance_uuid, after_cursor, limit
+        raise AssertionError('invalid input must be rejected before provider access')
+
+    async def fetch_workspaces(self, instance_uuid, workspace_uuids):
+        del instance_uuid, workspace_uuids
+        raise AssertionError('invalid input must be rejected before provider access')
+
+
+def _context() -> RequestContext:
+    return RequestContext(
+        instance_uuid=INSTANCE,
+        placement_generation=1,
+        request_id='hardening-request',
+        auth_type='session',
+        principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid=ACCOUNT),
+        workspace=WorkspaceContext(
+            workspace_uuid=WORKSPACE,
+            membership_uuid='membership-hardening',
+            role='owner',
+            permissions=permissions_for_role('owner'),
+        ),
+    )
+
+
+def _execution_context() -> ExecutionContext:
+    return ExecutionContext(
+        instance_uuid=INSTANCE,
+        workspace_uuid=WORKSPACE,
+        placement_generation=1,
+        trigger_principal=PrincipalContext(PrincipalType.SYSTEM),
+    )
+
+
+def _member() -> DirectoryMember:
+    return DirectoryMember(
+        membership_uuid='30000000-0000-0000-0000-000000000001',
+        account_uuid='20000000-0000-0000-0000-000000000001',
+        normalized_email='owner@example.com',
+        display_name='Owner',
+        account_status='active',
+        role='owner',
+        membership_status='active',
+        projection_revision=1,
+    )
+
+
+def _workspace(*, status='active', members=(_member(),)) -> DirectoryWorkspace:
+    return DirectoryWorkspace(
+        uuid='40000000-0000-0000-0000-000000000001',
+        name='Workspace',
+        slug='workspace',
+        type='personal',
+        status=status,
+        created_by_account_uuid=members[0].account_uuid,
+        projection_revision=1,
+        execution_generation=1,
+        members=members,
+    )
+
+
+@pytest.mark.parametrize('artifact_id', ['', 'art_../escape', 'art_' + 'A' * 32, 'ct1_' + 'a' * 64])
+def test_artifact_scope_rejects_non_artifact_ids(artifact_id):
+    with pytest.raises(FileNotFoundError, match='Resource not found'):
+        ArtifactService._scope(_context(), artifact_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('filename', ['../escape', r'..\escape', '.', '..', 'line\nfeed', ''])
+async def test_artifact_creation_rejects_path_and_control_character_names(filename):
+    service = ArtifactService(SimpleNamespace())
+
+    with pytest.raises(ValueError, match='Invalid artifact filename'):
+        await service._create_owned(_context(), ('account', ACCOUNT), filename, b'payload', 'text/plain', 60)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('mime_type', 'content', 'ttl_seconds', 'message'),
+    [
+        ('text/plain\n', b'payload', 60, 'Invalid artifact MIME type'),
+        ('text/plain', 'payload', 60, 'Artifact content must be bytes'),
+        ('text/plain', b'payload', 0, 'Artifact TTL must be between'),
+    ],
+)
+async def test_artifact_creation_rejects_malformed_metadata_before_storage_access(
+    mime_type, content, ttl_seconds, message
+):
+    content_store = SimpleNamespace(put=AsyncMock())
+    service = ArtifactService(SimpleNamespace(storage_mgr=SimpleNamespace(content_store=content_store)))
+
+    with pytest.raises((ValueError, ArtifactError), match=message):
+        await service._create_owned(_context(), ('account', ACCOUNT), 'payload.txt', content, mime_type, ttl_seconds)
+    content_store.put.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_artifact_creation_rejects_unbounded_bytes_before_storage_access():
+    content_store = SimpleNamespace(put=AsyncMock())
+    service = ArtifactService(SimpleNamespace(storage_mgr=SimpleNamespace(content_store=content_store)))
+
+    with pytest.raises(ArtifactError, match='exceeds the size limit'):
+        await service._create_owned(
+            _context(),
+            ('account', ACCOUNT),
+            'payload.bin',
+            b'x' * (MAX_ARTIFACT_BYTES + 1),
+            'application/octet-stream',
+            60,
+        )
+    content_store.put.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_artifact_read_and_business_reference_limits_are_strict():
+    service = ArtifactService(SimpleNamespace())
+
+    with pytest.raises(ValueError, match='read limit'):
+        await service._read_owned(_context(), ('account', ACCOUNT), 'art_' + 'a' * 32, 0)
+    with pytest.raises(ValueError, match='Invalid artifact reference'):
+        service._business_holder('knowledge_file', 'x' * 256)
+
+
+def test_directory_reconciliation_rejects_non_string_and_oversized_workspace_ids():
+    service = DirectoryProjectionService(SimpleNamespace(), _DirectoryProvider(), INSTANCE)
+
+    with pytest.raises(DirectoryProjectionUnavailableError, match='string Workspaces'):
+        _run(service.reconcile_workspaces((WORKSPACE, 1)))
+    with pytest.raises(DirectoryProjectionUnavailableError, match='Workspace IDs'):
+        _run(service.reconcile_workspaces(None))
+    with pytest.raises(DirectoryProjectionUnavailableError, match='invalid Workspace'):
+        _run(service.reconcile_workspaces(('x' * 37,)))
+
+
+def test_directory_capacity_rejects_membership_overflow_without_truncation():
+    service = DirectoryProjectionService(
+        SimpleNamespace(),
+        _DirectoryProvider(),
+        INSTANCE,
+        limits=DirectoryProjectionLimits(
+            max_active_workspaces=1,
+            max_snapshot_workspaces=1,
+            max_snapshot_memberships=1,
+        ),
+    )
+    service._validate_batch_capacity((_workspace(),), full_snapshot=True)
+    second_member = _member().model_copy(
+        update={
+            'membership_uuid': '30000000-0000-0000-0000-000000000002',
+            'account_uuid': '20000000-0000-0000-0000-000000000002',
+            'normalized_email': 'second@example.com',
+        }
+    )
+    with pytest.raises(DirectoryProjectionUnavailableError, match='membership capacity exceeded'):
+        service._validate_batch_capacity(
+            (_workspace(members=(_member(), second_member)),),
+            full_snapshot=True,
+        )
+
+
+def test_directory_projection_models_reject_duplicate_membership_identity():
+    with pytest.raises(ValueError, match='duplicate membership UUIDs'):
+        _workspace(
+            members=(
+                _member(),
+                _member().model_copy(update={'account_uuid': '20000000-0000-0000-0000-000000000002'}),
+            )
+        )
+
+
+@pytest.fixture
+async def external_artifact_service(tmp_path):
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "artifact-cleanup.db"}')
+    async with engine.begin() as connection:
+        await connection.run_sync(
+            Base.metadata.create_all,
+            tables=[
+                Workspace.__table__,
+                ContentObject.__table__,
+                Artifact.__table__,
+                ArtifactReference.__table__,
+                AgentRun.__table__,
+            ],
+        )
+        await connection.execute(
+            sa.insert(Workspace).values(uuid=WORKSPACE, instance_uuid=INSTANCE, name='Workspace', slug='workspace')
+        )
+    manager = PersistenceManager(object(), mode=PersistenceMode.OSS_COMPAT)
+    manager.db = SimpleNamespace(get_engine=lambda: engine)
+    application = SimpleNamespace(
+        persistence_mgr=manager,
+        logger=logging.getLogger('artifact-hardening'),
+        instance_config=SimpleNamespace(data={'storage': {'content': {'backend': 'database'}}}),
+    )
+    content = ContentStore(application)
+    service = ArtifactService(
+        SimpleNamespace(persistence_mgr=manager, storage_mgr=SimpleNamespace(content_store=content))
+    )
+    try:
+        yield service, content, engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_external_artifact_cleanup_is_commit_deferred(external_artifact_service):
+    service, content, engine = external_artifact_service
+    artifact_id = 'art_' + 'a' * 32
+    content_ref = 'ct1_' + 'b' * 64
+    observed_transaction_state = []
+
+    async def delete(_key):
+        observed_transaction_state.append(service.ap.persistence_mgr.current_session() is not None)
+
+    provider = SimpleNamespace(delete=delete)
+    content._s3 = AsyncMock(return_value=(provider, {}))
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.insert(ContentObject).values(
+                ref=content_ref,
+                workspace_uuid=WORKSPACE,
+                owner_type='artifact',
+                owner=artifact_id,
+                key=artifact_id,
+                digest='a' * 64,
+                size=3,
+                backend='s3',
+                locator={'key': 'content/test'},
+                value=None,
+            )
+        )
+        await connection.execute(
+            sa.insert(Artifact).values(
+                id=artifact_id,
+                workspace_uuid=WORKSPACE,
+                owner_type='account',
+                owner_id=ACCOUNT,
+                name='payload.bin',
+                mime_type='application/octet-stream',
+                size=3,
+                digest='a' * 64,
+                content_ref=content_ref,
+                expires_at=dt.datetime.now(dt.UTC) - dt.timedelta(seconds=1),
+            )
+        )
+
+    assert await service._collect_one(_execution_context(), artifact_id) is True
+    assert observed_transaction_state == [False]
+    async with engine.connect() as connection:
+        assert await connection.scalar(sa.select(Artifact.id).where(Artifact.id == artifact_id)) is None
+        assert await connection.scalar(sa.select(ContentObject.ref).where(ContentObject.ref == content_ref)) is None
+
+
+def _run(awaitable):
+    import asyncio
+
+    return asyncio.run(awaitable)
