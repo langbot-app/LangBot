@@ -591,52 +591,72 @@ test.describe('on a phone', () => {
   });
 });
 
-test('workflow activity settings survive save, reload and undo', async ({
+test('Agent activity settings are independent and survive save, reload and undo', async ({
   page,
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
-  const calls = await mockWorkflow(page, twoFlows());
+  const graph = {
+    nodes: [
+      step('start', 'start', {}, 0, 0),
+      step('first', 'agent', { agent: { runner: { id: '' } } }, 300, 0),
+      step('second', 'agent', { agent: { runner: { id: '' } } }, 600, 0),
+      step('reply', 'reply', { text: 'done' }, 900, 0),
+    ],
+    edges: [
+      { from: 'start', to: 'first' },
+      { from: 'first', to: 'second' },
+      { from: 'second', to: 'reply' },
+    ],
+  };
+  const calls = await mockWorkflow(page, graph);
   await page.goto('/home/workflows?id=workflow-1');
-  await page
-    .getByRole('button', { name: 'Activity notices', exact: true })
-    .click();
-  const dialog = page.getByRole('dialog');
   await expect(
-    dialog.getByRole('switch', { name: 'Enable activity notices' }),
+    page.getByRole('button', { name: 'Activity notices', exact: true }),
+  ).toHaveCount(0);
+  const panel = page.getByTestId('agent-activity-settings');
+  const select = async (id: string) =>
+    page.getByTestId(`step-${id}`).click({ position: { x: 100, y: 20 } });
+  await select('first');
+  await expect(
+    panel.getByRole('switch', { name: 'Enable activity notices' }),
   ).not.toBeChecked();
-  await dialog.getByRole('switch', { name: 'Enable activity notices' }).click();
-  await dialog.getByRole('switch', { name: 'Show source' }).click();
-  await dialog.getByRole('switch', { name: 'Tool calls' }).click();
-  await page.keyboard.press('Escape');
+  await panel.getByRole('switch', { name: 'Enable activity notices' }).click();
+  await panel.getByRole('switch', { name: 'Show source' }).click();
+  await panel.getByRole('switch', { name: 'Tool calls' }).click();
+  await select('second');
+  await expect(
+    panel.getByRole('switch', { name: 'Enable activity notices' }),
+  ).not.toBeChecked();
+  await select('reply');
+  await expect(panel).toHaveCount(0);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect
-    .poll(() => (calls.saved?.graph as Graph & { activity?: object })?.activity)
-    .toEqual({
-      'activity-enabled': true,
-      'activity-knowledge': true,
-      'activity-tool': false,
-      'activity-show-source': true,
+    .poll(
+      () =>
+        calls.saved?.graph.nodes.find((n) => n.id === 'first')?.config.agent,
+    )
+    .toMatchObject({
+      activity: {
+        'activity-enabled': true,
+        'activity-knowledge': true,
+        'activity-tool': false,
+        'activity-show-source': true,
+      },
     });
   await page.reload();
-  await page
-    .getByRole('button', { name: 'Activity notices', exact: true })
-    .click();
+  await select('first');
   await expect(
-    dialog.getByRole('switch', { name: 'Show source' }),
+    panel.getByRole('switch', { name: 'Show source' }),
   ).toBeChecked();
   await expect(
-    dialog.getByRole('switch', { name: 'Tool calls' }),
+    panel.getByRole('switch', { name: 'Tool calls' }),
   ).not.toBeChecked();
-  await dialog.getByRole('switch', { name: 'Knowledge searches' }).click();
+  await panel.getByRole('switch', { name: 'Knowledge searches' }).click();
   await expect(
-    dialog.getByRole('switch', { name: 'Enable activity notices' }),
+    panel.getByRole('switch', { name: 'Enable activity notices' }),
   ).not.toBeChecked();
-  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  await page
-    .getByRole('button', { name: 'Activity notices', exact: true })
-    .click();
   await expect(
-    dialog.getByRole('switch', { name: 'Enable activity notices' }),
+    panel.getByRole('switch', { name: 'Enable activity notices' }),
   ).toBeChecked();
 });

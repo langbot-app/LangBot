@@ -81,7 +81,7 @@ async def smoke(base_url, api_key, screenshot=None):
             {'text': 'manual', 'graph': graph, 'session_type': 'person'},
         )
         assert run['status'] == 'completed' and run['replies'][-1] == 'Echo manual (1)', run
-        assert len(run['replies']) == 2 and 'get_group_info' in run['replies'][0], run
+        assert run['replies'] == ['Echo manual (1)'], run
         disabled = await request(
             'POST',
             f'/api/v1/workflows/{workflow_uuid}/test',
@@ -153,10 +153,9 @@ async def smoke(base_url, api_key, screenshot=None):
                 else:
                     raise AssertionError('No reply received over OneBot WebSocket')
                 assert 'Echo hello' in json.dumps(replies), replies
-                assert 'get_group_info' in json.dumps(replies[0]), replies
-                notice_index = peer.requests.index(replies[0])
+                assert 'get_group_info' not in json.dumps(replies), replies
                 action_index = next(i for i, item in enumerate(peer.requests) if item['action'] == 'get_group_info')
-                assert notice_index < action_index < peer.requests.index(replies[-1]), peer.requests
+                assert action_index < peer.requests.index(replies[-1]), peer.requests
                 for attempt in range(50):
                     result = await request('GET', f'/api/v1/workflows/{workflow_uuid}/executions')
                     completed = [item for item in result['executions'] if item['status'] == 'completed']

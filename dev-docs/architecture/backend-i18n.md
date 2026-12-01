@@ -63,13 +63,17 @@ Delivery uses the resolved bot policy for mentions and quotes and rechecks the W
 legacy `track-function-calls` output. An explicit false disables notices; legacy
 behavior remains only for configurations without the new master switch.
 
-Workflow settings live in `graph.activity` and are loaded separately for each run.
-The Execution API emits retrieval notices; platform operations and plugin/MCP tool
-nodes emit notices after resolving the operation. They reuse the Workspace
-translations without attaching Chat configuration to workflow queries or duplicating
-ToolManager notices. Nested workflows inherit a progress sender only when delivery
-is enabled and load their own activity settings. Scheduled runs use their configured
-bot target; runs without a reply destination stay silent. MCP guidance comes from
+Workflow activity settings live in each `graph.nodes[].config.agent.activity`.
+The workflow Agent passes its settings and progress sender through a Host-only
+adapter context. The orchestrator copies them onto that run's execution query;
+they are not part of the runner protocol or shared workflow state. Common
+ToolManager and knowledge-retrieval hooks use these overrides before Chat defaults.
+Standalone workflow tool and knowledge nodes do not emit Agent notices, and the
+former `graph.activity` setting is ignored. Each Agent defaults to off.
+Progress delivery is independent of collecting the Agent's final answer. Nested
+workflows inherit a sender only when delivery is enabled and use their own Agent
+settings. Manual runs collect notices; scheduled runs use their configured bot
+target; runs without a reply destination stay silent. MCP guidance comes from
 `api/application/operation_docs.py` through the shared operation catalog.
 
 Use `pkg.i18n.t()` with a stable English template and named parameters. Add the

@@ -625,7 +625,6 @@ class WorkflowService:
         secrets = [value for value in secret_settings(graph).values() if len(value) >= 4]
         runtime = runtime or WorkflowRuntime(execution_context)
         runtime.session_id = session_id
-        runtime.activity_config = graph.get('activity', {})
         runtime.user_id = str(user_id or '')
         runtime.workflow_uuid = workflow_uuid
         runtime.run_id = execution_uuid

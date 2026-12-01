@@ -5343,7 +5343,7 @@ const viVN = {
     activity: {
       title: 'Thông báo hoạt động',
       description:
-        'Gửi thông báo trước khi tìm kiếm tri thức và gọi công cụ. Sử dụng ngôn ngữ không gian làm việc và cài đặt trả lời của bot.',
+        'Thông báo tiến độ tìm kiếm kiến thức và gọi công cụ bên trong Agent này. Mỗi Agent có cài đặt riêng.',
       'activity-enabled': 'Bật thông báo hoạt động',
       'activity-knowledge': 'Tìm kiếm tri thức',
       'activity-tool': 'Gọi công cụ',

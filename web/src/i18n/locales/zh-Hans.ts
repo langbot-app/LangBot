@@ -5074,7 +5074,7 @@ const zhHans = {
     activity: {
       title: '行为可视化',
       description:
-        '在知识库检索、工具调用前发送进度提示。提示沿用工作空间语言和机器人的回复设置。',
+        '仅展示当前 Agent 内部的知识库检索和工具调用进度，每个 Agent 独立设置。',
       'activity-enabled': '启用行为可视化',
       'activity-knowledge': '知识库检索提示',
       'activity-tool': '工具调用提示',

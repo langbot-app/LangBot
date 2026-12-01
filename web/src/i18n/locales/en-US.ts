@@ -5379,7 +5379,7 @@ const enUS = {
     activity: {
       title: 'Activity notices',
       description:
-        'Send progress messages before knowledge searches and tool calls. Notices use the Workspace language and the bot’s reply settings.',
+        'Send progress messages for knowledge searches and tool calls inside this Agent only. Each Agent has its own settings.',
       'activity-enabled': 'Enable activity notices',
       'activity-knowledge': 'Knowledge searches',
       'activity-tool': 'Tool calls',

@@ -5448,7 +5448,7 @@ const esES = {
     activity: {
       title: 'Avisos de actividad',
       description:
-        'Envía avisos antes de buscar conocimiento o llamar herramientas. Usa el idioma del espacio y los ajustes de respuesta del bot.',
+        'Envía avisos de búsquedas de conocimiento y llamadas a herramientas dentro de este Agent. Cada Agent tiene sus propios ajustes.',
       'activity-enabled': 'Activar avisos',
       'activity-knowledge': 'Búsquedas de conocimiento',
       'activity-tool': 'Herramientas',

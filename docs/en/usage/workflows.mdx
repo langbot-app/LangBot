@@ -142,6 +142,6 @@ Inserted variables look like `{{ step_id.result }}`. Remembered values are `{{ m
 
 ## Activity notices
 
-Open **Activity notices** above the canvas to enable knowledge-search notices, tool-call notices (platform, plugin and MCP) and source labels separately. Notices are off by default. Settings are saved, copied and exported with the workflow and support undo. Notices precede the operation and use the bot’s quoting and mention settings. Delivery failures do not stop the node; cancellation still propagates.
+Select an **Agent** node and configure **Activity notices** in its settings panel. Each Agent independently controls knowledge-search notices, tool-call notices and source labels for its internal operations. Notices are off by default; standalone knowledge and tool nodes do not use these settings. Settings are saved, copied and exported with the node and support undo.
 
-Manual tests collect notices in their replies without contacting a real platform. Scheduled runs send them to the configured conversation; webhooks without a reply target stay silent. A handoff uses the destination Chat or workflow’s own activity settings.
+Notices precede operations and use the bot’s quoting and mention settings, even when the Agent’s final answer is only collected for a later node. Delivery failures do not stop execution; cancellation still propagates. Manual tests collect notices in replies without contacting a real platform. Scheduled runs use the configured conversation; runs without a reply target stay silent. A handoff uses the destination processor’s settings. The former canvas-level `graph.activity` setting is ignored.

@@ -2425,3 +2425,76 @@ async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregister
     assert expired == [run_id]
     assert not hasattr(query, '_box_binding')
     assert await get_session_registry().get(run_id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled', [True, False])
+async def test_workflow_activity_reaches_host_tool_query_without_entering_runner_protocol(
+    clean_agent_state, monkeypatch, enabled
+):
+    from langbot.pkg.pipeline import activity
+    from langbot.pkg.provider.tools.toolmgr import ToolManager
+
+    monkeypatch.setattr(activity, 'get_workspace_language', AsyncMock(return_value='zh_Hans'))
+    monkeypatch.setattr(activity, 'ensure_execution_binding_active', AsyncMock())
+    sender = AsyncMock()
+    settings = {'activity-enabled': enabled, 'activity-show-source': True}
+    queries = []
+
+    class CallingRunner(FakePluginConnector):
+        async def run_runner(self, plugin_author, plugin_name, runner_name, context):
+            # The private sender must remain in the Host; the SDK context is JSON-compatible.
+            import json
+
+            assert '_activity_' not in json.dumps(context)
+            session = await get_session_registry().get(context['run_id'])
+            query = session['execution_query']
+            queries.append(query)
+            assert query._activity_config == settings
+            assert query._activity_config is not settings
+            assert query._activity_notice_sender is sender
+            manager = types.SimpleNamespace(ap=ap, _record_tool_call=AsyncMock(), _trace_tool_call=Mock())
+
+            async def invoke():
+                assert sender.await_count == int(enabled)
+                await activity.notify_activity(ap, query, 'knowledge', 'Docs')
+                return 'found'
+
+            assert (
+                await ToolManager._invoke_tool_with_monitoring(
+                    manager,
+                    source='mcp',
+                    source_id='catalog',
+                    name='search',
+                    parameters={},
+                    query=query,
+                    invoke=invoke,
+                )
+                == 'found'
+            )
+            yield {'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': 'answer'}}}
+
+    ap = FakeApplication(CallingRunner(), clean_agent_state)
+    ap.logger = Mock()
+    orchestrator = AgentRunOrchestrator(ap, FakeRegistry(make_descriptor()))
+    plan = orchestrator.query_bridge.build_plan(make_query())
+    outputs = [
+        output
+        async for output in orchestrator.run(
+            plan.event,
+            plan.binding,
+            bound_plugins=plan.bound_plugins,
+            adapter_context={
+                '_execution_context': TEST_CONTEXT,
+                '_activity_config': settings,
+                '_activity_notice_sender': sender,
+            },
+        )
+    ]
+    assert outputs[0].content == 'answer'
+    assert sender.await_count == (2 if enabled else 0)
+    if enabled:
+        assert 'search' in str(sender.await_args_list[0].args[0])
+        assert 'Docs' in str(sender.await_args_list[1].args[0])
+    settings['activity-enabled'] = not enabled
+    assert queries[0]._activity_config['activity-enabled'] is enabled

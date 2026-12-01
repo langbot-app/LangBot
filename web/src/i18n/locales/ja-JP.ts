@@ -5389,7 +5389,7 @@ const jaJP = {
     activity: {
       title: '動作通知',
       description:
-        'ナレッジ検索とツール呼び出しの前に進捗を通知します。ワークスペースの言語とボットの返信設定を使用します。',
+        'この Agent 内のナレッジ検索とツール呼び出しの進捗を通知します。Agent ごとに設定できます。',
       'activity-enabled': '動作通知を有効にする',
       'activity-knowledge': 'ナレッジ検索',
       'activity-tool': 'ツール呼び出し',

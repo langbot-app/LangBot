@@ -136,12 +136,6 @@ def validate(graph, *, models=None, targets=None):
     if not isinstance(graph, dict) or not all(isinstance(graph.get(key), list) for key in ('nodes', 'edges')):
         issue('invalid_graph')
         return issues
-    activity = graph.get('activity', {})
-    if not isinstance(activity, dict) or any(
-        key in activity and not isinstance(activity[key], bool)
-        for key in ('activity-enabled', 'activity-tool', 'activity-knowledge', 'activity-show-source')
-    ):
-        issue('invalid_graph', field='activity')
     nodes = {}
     outputs = {}
     branches = {}
@@ -245,6 +239,13 @@ def validate(graph, *, models=None, targets=None):
                         branches[ident].add(key)
         if config.get('on_error') == 'continue':
             outputs[ident].add('error')
+        if kind == 'agent' and isinstance(config.get('agent'), dict):
+            activity = config['agent'].get('activity', {})
+            if not isinstance(activity, dict) or any(
+                key in activity and not isinstance(activity[key], bool)
+                for key in ('activity-enabled', 'activity-tool', 'activity-knowledge', 'activity-show-source')
+            ):
+                issue('invalid_graph', ident, 'agent.activity')
         if kind == 'agent' and not (((config.get('agent') or {}).get('runner') or {}).get('id')):
             issue('required_missing', ident, 'agent')
         if kind == 'agent' and config.get('fields'):

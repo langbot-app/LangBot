@@ -123,13 +123,30 @@ async def run_agent(ap, runtime, message, *, config, text, deliver, use_history,
         processor_type='agent',
         processor_id=processor_id,
     )
+
+    async def send_activity(chain):
+        if runtime.notice_sender is not None:
+            await runtime.notice_sender(chain)
+        elif runtime.test:
+            runtime.replies.append(chain)
+
+    # This Host-only context is attached to this run's query, never the shared workflow runtime.
+    activity = config.get('activity', {})
+    activity_context = {
+        '_activity_config': dict(activity) if isinstance(activity, dict) else {},
+        '_activity_notice_sender': send_activity if runtime.notice_sender is not None or runtime.test else None,
+    }
     answer = ''
     parts: list[str] = []
     async with aclosing(
         ap.agent_run_orchestrator.run(
             envelope,
             binding,
-            adapter_context={'_execution_context': runtime.execution_context, **(runtime.delivery if live else {})},
+            adapter_context={
+                '_execution_context': runtime.execution_context,
+                **(runtime.delivery if live else {}),
+                **activity_context,
+            },
         )
     ) as stream:
         async for output in stream:
@@ -267,16 +284,6 @@ async def call_tool(ap, context, data) -> dict:
     envelope.workspace_id = context.execution.workspace_uuid
     query = build_execution_query(envelope, [], context.execution)
     object.__setattr__(query, '_execution_context', context.execution)
-    from .activity import notify_activity
-
-    await notify_activity(
-        ap,
-        runtime,
-        'tool',
-        data.tool_name,
-        source=item['source'],
-        source_name=str(item.get('source_name') or item.get('source_id') or ''),
-    )
     result = await ap.tool_mgr.execute_func_call(
         data.tool_name,
         data.parameters,

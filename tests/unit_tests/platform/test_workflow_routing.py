@@ -295,7 +295,7 @@ async def test_workflow_dry_run_previews_route_policy():
 
 
 @pytest.mark.parametrize('deliver', [True, False])
-async def test_nested_workflow_progress_follows_delivery_without_inheriting_settings(deliver):
+async def test_nested_workflow_progress_sender_follows_delivery(deliver):
     from langbot.pkg.workflow.entities import MessageContext
     from langbot.pkg.workflow.runtime import WorkflowRuntime
 
@@ -305,13 +305,11 @@ async def test_nested_workflow_progress_follows_delivery_without_inheriting_sett
         bot.execution_context,
         reply_sender=AsyncMock(return_value=None),
         notice_sender=sender,
-        activity_config={'activity-enabled': True},
         message=MessageContext(message_id='m', sender_id='u', message_content='original'),
     )
 
     async def execute(context, target, *, runtime, **kwargs):
         assert target == 'child'
-        assert runtime.activity_config == {}
         assert runtime.notice_sender is (sender if deliver else None)
         if runtime.notice_sender:
             await runtime.notice_sender(message.MessageChain([message.Plain(text='progress')]))

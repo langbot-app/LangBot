@@ -5074,7 +5074,7 @@ const zhHant = {
     activity: {
       title: '行為視覺化',
       description:
-        '在知識庫檢索、工具呼叫前傳送進度提示。提示沿用工作空間語言和機器人的回覆設定。',
+        '僅顯示目前 Agent 內部的知識庫檢索和工具呼叫進度，每個 Agent 獨立設定。',
       'activity-enabled': '啟用行為視覺化',
       'activity-knowledge': '知識庫檢索提示',
       'activity-tool': '工具呼叫提示',

@@ -223,6 +223,11 @@ class AgentRunOrchestrator:
             project_mcp_resource_config(execution_query, binding.runner_config)
         object.__setattr__(execution_query, '_execution_context', execution_context)
         object.__setattr__(execution_query, '_run_files_closing', False)
+        if '_activity_config' in (adapter_context or {}):
+            object.__setattr__(execution_query, '_activity_config', copy.deepcopy(adapter_context['_activity_config']))
+            object.__setattr__(
+                execution_query, '_activity_notice_sender', adapter_context.get('_activity_notice_sender')
+            )
         publication_service = getattr(self.ap, 'artifact_publication_service', None)
         publication = (
             await publication_service.snapshot_for_run(
