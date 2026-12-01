@@ -127,6 +127,7 @@ export default function PipelineExtension({
     [],
   );
   const savedPlatformToolsRef = useRef<string[]>([]);
+  const [allowReminders, setAllowReminders] = useState(true);
   const savedWorkspaceOperationsRef = useRef<string[]>([]);
   const [availableWorkspaceOperations, setAvailableWorkspaceOperations] =
     useState<WorkspaceOperationItem[]>([]);
@@ -222,6 +223,7 @@ export default function PipelineExtension({
       // Load Workspace Operations
       const loadedOps = data.workspace_operations || [];
       setPlatformTools(data.available_platform_tools || []);
+      setAllowReminders(data.allow_reminders !== false);
       setAllowedPlatformTools(data.allowed_platform_tools || []);
       savedPlatformToolsRef.current = data.allowed_platform_tools || [];
       setWorkspaceOperations(loadedOps);
@@ -277,6 +279,33 @@ export default function PipelineExtension({
       toast.error(t('pipelines.extensions.saveError'));
       // Reload on error to restore correct state
       loadExtensions();
+    }
+  };
+
+  const saveAllowReminders = async (value: boolean) => {
+    setAllowReminders(value);
+    try {
+      await backendClient.updatePipelineExtensions(
+        pipelineId,
+        selectedPlugins.map((plugin) => ({
+          author: plugin.manifest.manifest.metadata.author || '',
+          name: plugin.manifest.manifest.metadata.name,
+        })),
+        selectedMCPServers.map((server) => server.uuid || ''),
+        enableAllPlugins,
+        enableAllMCPServers,
+        selectedSkills.map((skill) => skill.name),
+        enableAllSkills,
+        undefined,
+        undefined,
+        savedWorkspaceOperationsRef.current,
+        savedPlatformToolsRef.current,
+        value,
+      );
+      toast.success(t('pipelines.extensions.saveSuccess'));
+    } catch {
+      setAllowReminders(!value);
+      toast.error(t('pipelines.extensions.saveError'));
     }
   };
 
@@ -828,6 +857,21 @@ export default function PipelineExtension({
           </div>
         </div>
 
+        <label className="flex items-center justify-between gap-4 rounded-lg border p-3">
+          <span>
+            <span className="block text-sm font-medium">
+              {t('schedules.allowReminders')}
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              {t('schedules.allowRemindersHint')}
+            </span>
+          </span>
+          <Switch
+            checked={allowReminders}
+            onCheckedChange={(value) => void saveAllowReminders(value)}
+            aria-label={t('schedules.allowReminders')}
+          />
+        </label>
         <AgentApiToolPicker
           platformTools={platformTools}
           platformValue={allowedPlatformTools}

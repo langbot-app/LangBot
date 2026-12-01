@@ -78,6 +78,7 @@ class Controller:
             query.variables['_pipeline_bound_mcp_servers'] = pipeline.bound_mcp_servers
             query.variables['_pipeline_workspace_operations'] = getattr(pipeline, 'workspace_operations', [])
             query.variables['_pipeline_allowed_platform_tools'] = getattr(pipeline, 'allowed_platform_tools', [])
+            query.variables['_pipeline_allow_reminders'] = getattr(pipeline, 'allow_reminders', True)
             command = await self._command_name(query)
             if getattr(getattr(query, 'launcher_type', None), 'value', None) == 'group':
                 from .resprule.resprule import GroupRespondRuleCheckStage

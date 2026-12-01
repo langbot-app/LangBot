@@ -110,8 +110,11 @@ export function ActionSummary({ task }: { task: ScheduledTask }) {
           {targetText(action.target, t)}
         </Detail>
         <Detail label={t('schedules.handledBy')}>
-          {processor.mode === 'agent'
-            ? named(agents[processor.agent_uuid]?.name, processor.agent_uuid)
+          {processor.mode === 'agent' || processor.mode === 'pipeline'
+            ? named(
+                agents[processor.agent_uuid ?? processor.pipeline_uuid]?.name,
+                processor.agent_uuid ?? processor.pipeline_uuid,
+              )
             : t('schedules.handledByRoute')}
         </Detail>
         <Detail label={t('schedules.prompt')}>
@@ -119,6 +122,16 @@ export function ActionSummary({ task }: { task: ScheduledTask }) {
             {action.instruction || '—'}
           </span>
         </Detail>
+        {asRecord(action.reminder).user_request_excerpt && (
+          <Detail label={t('schedules.userRequest')}>
+            {asRecord(action.reminder).user_request_excerpt}
+          </Detail>
+        )}
+        {asRecord(action.reminder).creator_id && (
+          <Detail label={t('schedules.setBy')}>
+            {asRecord(action.reminder).creator_id}
+          </Detail>
+        )}
         <Detail label={t('schedules.allowSkip')}>
           {action.allow_skip === false ? t('schedules.no') : t('schedules.yes')}
         </Detail>
@@ -518,6 +531,8 @@ export default function ScheduleSheet({
                       </Link>
                     ) : task.owner_type === 'plugin' ? (
                       `${t('schedules.owners.plugin')} · ${task.owner_plugin_id || task.owner_ref}`
+                    ) : task.owner_type === 'conversation' ? (
+                      t('schedules.owners.conversation')
                     ) : (
                       t('schedules.owners.user')
                     )}

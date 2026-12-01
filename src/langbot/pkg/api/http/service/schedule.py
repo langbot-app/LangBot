@@ -296,7 +296,13 @@ class ScheduleService:
                 max_tasks = int(configured)
         except (ImportError, TypeError, ValueError):
             pass
-        if max_tasks >= 0 and len(await self.list_schedules(context, include_archived=False)) >= max_tasks:
+        # Reminders people set in chats have their own limits.
+        configured_tasks = [
+            row
+            for row in await self.list_schedules(context, include_archived=False)
+            if row.get('owner_type') != 'conversation'
+        ]
+        if max_tasks >= 0 and len(configured_tasks) >= max_tasks:
             raise ValueError(f'Maximum number of schedules ({max_tasks}) reached')
         data = _user_input(schedule_data)
         if not data.get('timezone'):
@@ -325,12 +331,22 @@ class ScheduleService:
             return 'end_user'
         return 'member'
 
-    async def _check_conversation(self, context: TenantContext, values: dict[str, Any]) -> None:
+    async def _check_conversation(self, context: TenantContext, values: dict[str, Any], previous: Any = None) -> None:
         """A conversation task must name an existing bot and, when fixed, an existing Agent."""
         action = values.get('action_spec_json')
         if not isinstance(action, dict) or action.get('type') != 'conversation':
             return
-        action['instruction_author'] = self._instruction_author(context)
+        previous = previous if isinstance(previous, dict) and previous.get('type') == 'conversation' else {}
+        if previous.get('instruction') == action.get('instruction') and previous.get('instruction_author'):
+            # Changing the time of a task does not make someone else's words one's own.
+            action['instruction_author'] = previous['instruction_author']
+        else:
+            action['instruction_author'] = self._instruction_author(context)
+        # Reminder facts come from the run that created it, never from input.
+        if previous.get('reminder'):
+            action['reminder'] = previous['reminder']
+        else:
+            action.pop('reminder', None)
         bot_service = getattr(self.ap, 'bot_service', None)
         if bot_service is not None and callable(getattr(bot_service, 'get_bot', None)):
             bot = bot_service.get_bot(context, action['bot_uuid'], include_secret=False)
@@ -345,8 +361,17 @@ class ScheduleService:
                 agent = agent_service.get_agent(context, processor['agent_uuid'])
                 if inspect.isawaitable(agent):
                     agent = await agent
-                if not agent or agent.get('kind') not in {'agent', 'event_processor'}:
+                # An unchanged processor may be gone: a reminder then follows the route.
+                if processor != previous.get('processor') and (
+                    not agent or agent.get('kind') not in {'agent', 'event_processor'}
+                ):
                     raise ValueError('agent not found')
+        if processor.get('mode') == 'pipeline' and processor != previous.get('processor'):
+            pipeline_service = getattr(self.ap, 'pipeline_service', None)
+            if pipeline_service is not None and not await pipeline_service.get_pipeline(
+                context, processor['pipeline_uuid']
+            ):
+                raise ValueError('chat not found')
 
     @staticmethod
     def _pin_caller_plugin(context: TenantContext, values: dict[str, Any]) -> None:
@@ -372,7 +397,7 @@ class ScheduleService:
             values = self._schedule_values(merged)
         values = _stored(values)
         self._pin_caller_plugin(context, values)
-        await self._check_conversation(context, values)
+        await self._check_conversation(context, values, _value(existing, 'action_spec_json'))
         if (
             any(
                 key in schedule_data

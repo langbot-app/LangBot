@@ -705,6 +705,7 @@ const zhHans = {
     allSources: '全部来源',
     owner: '来源',
     owners: {
+      conversation: '会话提醒',
       user: '手动创建',
       plugin: '插件',
       workflow: '工作流',
@@ -798,6 +799,15 @@ const zhHans = {
     allowSkipHint: '没有值得说的内容时，它可以选择这次不打扰。',
     yes: '是',
     no: '否',
+    allowReminders: '允许设提醒',
+    allowRemindersHint:
+      '有人在聊天里要求时，它可以设提醒，到点后在那个聊天里说话。',
+    reminderManaged: '这是在聊天里设的提醒，这里只能修改时间。',
+    userRequest: '用户原话',
+    setBy: '设置人',
+    reminders_one: '{{count}} 条提醒',
+    reminders_other: '{{count}} 条提醒',
+    cancelReminder: '取消提醒',
     handler: '处理器',
     startStatus: {
       notSaved: '保存工作流后开始按时间运行。',
@@ -918,6 +928,8 @@ const zhHans = {
       retry: '重试',
     },
     reasons: {
+      quiet_hours: '静默时段内不打扰，已跳过。',
+      reminder_expired: '提醒已过期。',
       agent_skipped: '它判断这次不需要发送。',
       agent_sent: '它自己把消息发出去了。',
       no_route: '机器人没有处理这个聊天的路由。',

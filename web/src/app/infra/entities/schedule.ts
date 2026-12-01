@@ -1,7 +1,7 @@
 export type ScheduleStatus =
   'active' | 'paused' | 'completed' | 'needs_rebind' | 'archived';
 
-export type ScheduleOwnerType = 'user' | 'plugin' | 'workflow';
+export type ScheduleOwnerType = 'user' | 'plugin' | 'workflow' | 'conversation';
 export type ScheduleActionType =
   | 'conversation'
   | 'agent'
@@ -44,10 +44,18 @@ export interface ConversationActionSpec {
   type: 'conversation';
   bot_uuid: string;
   target: ScheduleTarget;
-  processor: { mode: 'route' } | { mode: 'agent'; agent_uuid: string };
+  processor:
+    | { mode: 'route' }
+    | { mode: 'agent'; agent_uuid: string }
+    | { mode: 'pipeline'; pipeline_uuid: string };
   instruction: string;
   allow_skip: boolean;
   instruction_author?: 'member' | 'agent' | 'end_user';
+  /** Set on reminders an Agent created inside a chat. */
+  reminder?: {
+    creator_id?: string | null;
+    user_request_excerpt?: string | null;
+  } | null;
 }
 
 export interface WorkflowActionSpec {

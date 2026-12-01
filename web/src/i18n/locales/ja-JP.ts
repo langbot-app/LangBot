@@ -754,6 +754,7 @@ const jaJP = {
     allSources: 'すべての作成元',
     owner: '作成元',
     owners: {
+      conversation: 'チャットのリマインダー',
       user: '手動作成',
       plugin: 'プラグイン',
       workflow: 'ワークフロー',
@@ -849,6 +850,16 @@ const jaJP = {
     allowSkipHint: '伝えることがなければ、今回は送らずに済ませられます。',
     yes: 'はい',
     no: 'いいえ',
+    allowReminders: 'リマインダーの設定を許可',
+    allowRemindersHint:
+      'チャットで頼まれたときにリマインダーを設定し、時刻になるとそのチャットで発言します。',
+    reminderManaged:
+      'チャットで設定されたリマインダーです。ここでは時刻のみ変更できます。',
+    userRequest: 'ユーザーの依頼',
+    setBy: '設定した人',
+    reminders_one: 'リマインダー {{count}} 件',
+    reminders_other: 'リマインダー {{count}} 件',
+    cancelReminder: 'リマインダーを取り消す',
     handler: 'ハンドラー',
     startStatus: {
       notSaved: 'ワークフローを保存するとこのスケジュールで実行されます。',
@@ -971,6 +982,8 @@ const jaJP = {
       retry: '再試行',
     },
     reasons: {
+      quiet_hours: 'おやすみ時間帯のためスキップしました。',
+      reminder_expired: 'リマインダーの期限が切れました。',
       agent_skipped: '今回は送らないと判断しました。',
       agent_sent: '自分でメッセージを送信しました。',
       no_route: 'このチャットを処理するボットのルートがありません。',

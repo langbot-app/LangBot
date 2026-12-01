@@ -182,5 +182,15 @@
   "Artifact knowledge ingestion requires an account or API key": "Artifact 知识库导入需要账户或 API 密钥",
   "Artifact ZIP ingestion is not supported; use the existing document upload entrypoint": "不支持通过 Artifact 导入 ZIP；请使用现有的文档上传入口",
   "Knowledge base deletion is pending; retry deletion before admitting new files": "知识库删除尚未完成；请重试删除后再添加新文件",
-  "Usage: /{command} {usage}": "用法：/{command} {usage}"
+  "Usage: /{command} {usage}": "用法：/{command} {usage}",
+  "List or cancel reminders in this chat": "查看或取消本会话的提醒",
+  "No reminders in this chat": "本会话没有提醒",
+  "Paused": "已暂停",
+  "Cancel with {command} <id>": "取消：{command} <编号>",
+  "Cancelled {count} reminder(s)": "已取消 {count} 条提醒",
+  "Paused {count} reminder(s)": "已暂停 {count} 条提醒",
+  "Resumed {count} reminder(s)": "已恢复 {count} 条提醒",
+  "You can only manage reminders you set yourself": "你只能管理自己设置的提醒",
+  "No such reminder in this chat": "本会话没有这条提醒",
+  "Usage: {command} [list | cancel <id|all> | off | on]": "用法：{command} [list | cancel <编号|all> | off | on]"
 }

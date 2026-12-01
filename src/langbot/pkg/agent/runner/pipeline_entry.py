@@ -42,6 +42,7 @@ async def build_pipeline_query(
     query.variables['_pipeline_bound_skills'] = None if prefs['enable_all_skills'] else prefs['skills']
     query.variables['_pipeline_workspace_operations'] = prefs['workspace_operations']
     query.variables['_pipeline_allowed_platform_tools'] = prefs['allowed_platform_tools']
+    query.variables['_pipeline_allow_reminders'] = prefs['allow_reminders']
     runner_id = RunnerConfigResolver.resolve_runner_id(pipeline['config'])
     if not runner_id:
         raise ValueError('The Chat has no Runner')

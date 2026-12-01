@@ -597,6 +597,7 @@ PipelineExtensionsGetArguments = TypedDict(
 PipelineExtensionsUpdateArguments = TypedDict(
     "PipelineExtensionsUpdateArguments",
     {
+        "allow_reminders": NotRequired[Union[bool, None]],
         "allowed_platform_tools": NotRequired[Union[builtins.list[str], None]],
         "bound_mcp_resources": NotRequired[
             Union[builtins.list[dict[str, JSONValue]], None]
@@ -2580,6 +2581,7 @@ class PipelineExtensionsDomain:
     async def update(
         self,
         *,
+        allow_reminders: Union[bool, None] = None,
         allowed_platform_tools: Union[builtins.list[str], None] = None,
         bound_mcp_resources: Union[builtins.list[dict[str, JSONValue]], None] = None,
         bound_mcp_servers: Union[builtins.list[str], None] = None,
@@ -2592,8 +2594,9 @@ class PipelineExtensionsDomain:
         pipeline_uuid: str,
         workspace_operations: Union[builtins.list[str], None] = None,
     ) -> OperationResult[None]:
-        "pipeline.extensions.update: Bind or unbind plugins, MCP servers, and tools to a pipeline. Prerequisites: Call pipeline.list to obtain pipeline_uuid. Side effect: Modifies pipeline tool attachments.\nParameters (Python -> wire): allowed_platform_tools -> allowed_platform_tools, bound_mcp_resources -> bound_mcp_resources, bound_mcp_servers -> bound_mcp_servers, bound_plugins -> bound_plugins, bound_skills -> bound_skills, enable_all_mcp_servers -> enable_all_mcp_servers, enable_all_plugins -> enable_all_plugins, enable_all_skills -> enable_all_skills, mcp_resource_agent_read_enabled -> mcp_resource_agent_read_enabled, pipeline_uuid -> pipeline_uuid, workspace_operations -> workspace_operations."
+        "pipeline.extensions.update: Bind or unbind plugins, MCP servers, and tools to a pipeline. Prerequisites: Call pipeline.list to obtain pipeline_uuid. Side effect: Modifies pipeline tool attachments.\nParameters (Python -> wire): allow_reminders -> allow_reminders, allowed_platform_tools -> allowed_platform_tools, bound_mcp_resources -> bound_mcp_resources, bound_mcp_servers -> bound_mcp_servers, bound_plugins -> bound_plugins, bound_skills -> bound_skills, enable_all_mcp_servers -> enable_all_mcp_servers, enable_all_plugins -> enable_all_plugins, enable_all_skills -> enable_all_skills, mcp_resource_agent_read_enabled -> mcp_resource_agent_read_enabled, pipeline_uuid -> pipeline_uuid, workspace_operations -> workspace_operations."
         arguments: PipelineExtensionsUpdateArguments = {
+            "allow_reminders": allow_reminders,
             "allowed_platform_tools": allowed_platform_tools,
             "bound_mcp_resources": bound_mcp_resources,
             "bound_mcp_servers": bound_mcp_servers,

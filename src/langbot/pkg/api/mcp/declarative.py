@@ -144,6 +144,8 @@ MCP_EXPOSURES: tuple[MCPExposure, ...] = tuple(
         'schedule.trigger': 'trigger_schedule',
         'schedule.runs': 'list_schedule_runs',
         'schedule.run_cancel': 'cancel_schedule_run',
+        'schedule.reminder.list': 'list_reminders',
+        'schedule.reminder.cancel': 'cancel_reminder',
     }.items()
 )
 

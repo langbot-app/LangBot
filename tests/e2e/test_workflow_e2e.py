@@ -814,8 +814,9 @@ def test_workflow_schedule_trigger_bridge_e2e(
             projected = _data(client.get(SCHEDULES, headers=owner, params={'owner_type': 'workflow'}))['schedules']
             interval_sched = next((row for row in projected if row['owner_ref'] == interval_wf_uuid), None)
             assert interval_sched is not None, projected
-            assert interval_sched['schedule_type'] == 'interval'
-            assert interval_sched['interval_seconds'] == 900
+            # "Every 15 minutes" keeps its minute-of-day grid in the workflow time zone.
+            assert interval_sched['schedule_type'] == 'cron'
+            assert interval_sched['cron_expression'] == '*/15 * * * *'
         finally:
             _data(client.delete(f'{WORKFLOWS}/{interval_wf_uuid}', headers=owner))
 

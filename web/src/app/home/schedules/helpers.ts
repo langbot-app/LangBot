@@ -345,6 +345,16 @@ export const PRESERVED_ACTION_TYPES: ScheduleActionType[] = [
   'box_script',
 ];
 
+/** Whether only the time can be edited: the action belongs to its creator. */
+export function keepsAction(
+  task: Pick<ScheduledTask, 'owner_type' | 'action_type'>,
+): boolean {
+  return (
+    task.owner_type === 'conversation' ||
+    PRESERVED_ACTION_TYPES.includes(task.action_type)
+  );
+}
+
 /** The cadence part of a request body for create, update and preview. */
 export function cadencePayload(draft: Cadence): Record<string, unknown> {
   const timezone = draft.timezone || 'UTC';
@@ -385,7 +395,7 @@ export function buildSchedulePayload(
   };
   schedule.misfire_policy = draft.catch_up ? 'fire_once' : 'skip';
 
-  if (existing && PRESERVED_ACTION_TYPES.includes(existing.action_type)) {
+  if (existing && keepsAction(existing)) {
     schedule.action_type = existing.action_type;
     schedule.action_spec = existing.action_spec;
     return schedule;
@@ -447,8 +457,7 @@ export function draftProblem(
     return 'schedules.errors.cron';
   if (draft.frequency === 'interval' && draftIntervalSeconds(draft) < 60)
     return 'schedules.errors.interval';
-  if (existing && PRESERVED_ACTION_TYPES.includes(existing.action_type))
-    return null;
+  if (existing && keepsAction(existing)) return null;
   const needsTarget = draft.action_type !== 'agent';
   const needsAgent =
     draft.action_type === 'agent' ||
@@ -594,6 +603,8 @@ export function targetsForDisplay(
 /** Known machine reasons get a sentence; unknown ones are shown as-is. */
 export const KNOWN_REASONS = [
   'agent_skipped',
+  'quiet_hours',
+  'reminder_expired',
   'agent_sent',
   'no_route',
   'route_processor_unsupported',

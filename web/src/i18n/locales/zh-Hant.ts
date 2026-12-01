@@ -700,6 +700,7 @@ const zhHant = {
     allSources: '全部來源',
     owner: '來源',
     owners: {
+      conversation: '會話提醒',
       user: '手動創建',
       plugin: '插件',
       workflow: '工作流',
@@ -793,6 +794,15 @@ const zhHant = {
     allowSkipHint: '沒有值得說的內容時，它可以選擇這次不打擾。',
     yes: '是',
     no: '否',
+    allowReminders: '允許設提醒',
+    allowRemindersHint:
+      '有人在聊天裡要求時，它可以設提醒，到點後在那個聊天裡說話。',
+    reminderManaged: '這是在聊天裡設的提醒，這裡只能修改時間。',
+    userRequest: '用戶原話',
+    setBy: '設置人',
+    reminders_one: '{{count}} 條提醒',
+    reminders_other: '{{count}} 條提醒',
+    cancelReminder: '取消提醒',
     handler: '處理器',
     startStatus: {
       notSaved: '保存工作流後開始按時間運行。',
@@ -913,6 +923,8 @@ const zhHant = {
       retry: '重試',
     },
     reasons: {
+      quiet_hours: '靜默時段內不打擾，已跳過。',
+      reminder_expired: '提醒已過期。',
       agent_skipped: '它判斷這次不需要發送。',
       agent_sent: '它自己把消息發出去了。',
       no_route: '機器人沒有處理這個聊天的路由。',

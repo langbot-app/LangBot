@@ -182,5 +182,15 @@
   "Artifact knowledge ingestion requires an account or API key": "การนำเข้า Artifact ลงฐานความรู้ต้องใช้บัญชีหรือคีย์ API",
   "Artifact ZIP ingestion is not supported; use the existing document upload entrypoint": "ไม่รองรับการนำเข้า ZIP ผ่าน Artifact โปรดใช้ช่องทางอัปโหลดเอกสารที่มีอยู่",
   "Knowledge base deletion is pending; retry deletion before admitting new files": "การลบฐานความรู้ยังไม่เสร็จสิ้น โปรดลองลบอีกครั้งก่อนเพิ่มไฟล์ใหม่",
-  "Usage: /{command} {usage}": "วิธีใช้: /{command} {usage}"
+  "Usage: /{command} {usage}": "วิธีใช้: /{command} {usage}",
+  "List or cancel reminders in this chat": "ดูหรือยกเลิกการเตือนในแชตนี้",
+  "No reminders in this chat": "ไม่มีการเตือนในแชตนี้",
+  "Paused": "หยุดชั่วคราว",
+  "Cancel with {command} <id>": "ยกเลิก: {command} <id>",
+  "Cancelled {count} reminder(s)": "ยกเลิกการเตือนแล้ว {count} รายการ",
+  "Paused {count} reminder(s)": "หยุดการเตือนชั่วคราวแล้ว {count} รายการ",
+  "Resumed {count} reminder(s)": "เปิดการเตือนอีกครั้ง {count} รายการ",
+  "You can only manage reminders you set yourself": "คุณจัดการได้เฉพาะการเตือนที่คุณตั้งไว้เอง",
+  "No such reminder in this chat": "ไม่พบการเตือนนี้ในแชตนี้",
+  "Usage: {command} [list | cancel <id|all> | off | on]": "วิธีใช้: {command} [list | cancel <id|all> | off | on]"
 }
