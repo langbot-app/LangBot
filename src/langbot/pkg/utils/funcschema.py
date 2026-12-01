@@ -3,6 +3,10 @@ import inspect
 import typing
 
 
+_ARG_DOC_PATTERN = re.compile(r'(\w+)(\(([\w\[\]]+)\))?:\s*(.*)')
+_ARRAY_TYPE_PATTERN = re.compile(r'list\[(\w+)\]')
+
+
 def get_func_schema(function: typing.Callable) -> dict:
     """
     Return the data schema of a function.
@@ -47,7 +51,7 @@ def get_func_schema(function: typing.Callable) -> dict:
     # arg_doc_list = re.findall(r'(\w+)(\((\w+)\))?:\s*(.*)', args)
     args_doc = {}
     for arg_line in arg_lines:
-        doc_tuple = re.findall(r'(\w+)(\(([\w\[\]]+)\))?:\s*(.*)', arg_line)
+        doc_tuple = _ARG_DOC_PATTERN.findall(arg_line)
         if len(doc_tuple) == 0:
             continue
         args_doc[doc_tuple[0][0]] = doc_tuple[0][3]
@@ -90,7 +94,7 @@ def get_func_schema(function: typing.Callable) -> dict:
         if param_type == 'array':
             # extract type of array, the int of list[int]
             # use re
-            array_type_tuple = re.findall(r'list\[(\w+)\]', str(param.annotation))
+            array_type_tuple = _ARRAY_TYPE_PATTERN.findall(str(param.annotation))
 
             array_type = 'string'
 
