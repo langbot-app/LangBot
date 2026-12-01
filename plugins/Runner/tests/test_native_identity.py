@@ -7,7 +7,7 @@ from langbot_plugin.api.entities.builtin.runner import ActorContext, AdapterCont
 
 from tests.test_native_parity_external import collect, ctx, kind, load_runner
 
-PLUGINS = ("dify", "coze", "n8n", "tbox")
+PLUGINS = ("dify", "n8n")
 
 
 def deny_upstream(module, name, monkeypatch):
@@ -16,9 +16,7 @@ def deny_upstream(module, name, monkeypatch):
 
     monkeypatch.setattr(
         module,
-        {"dify": "AsyncDifyClient", "coze": "AsyncCozeClient", "n8n": "AsyncN8nClient", "tbox": "AsyncTboxClient"}[
-            name
-        ],
+        {"dify": "AsyncDifyClient", "n8n": "AsyncN8nClient"}[name],
         denied,
     )
 
@@ -51,10 +49,9 @@ def identity(runner, context):
 @pytest.mark.parametrize("name", PLUGINS)
 @pytest.mark.parametrize("scope", ["group", "person"])
 def test_native_identity_exact_and_default_unchanged(name, scope):
-    source = "legacy-bot" if name == "tbox" else "legacy-session"
     with load_runner(name + "-agent") as (_, runner):
-        context = make_context(name, source, scope)
-        assert identity(runner, context) == ("trusted-bot" if name == "tbox" else f"{scope}_target-7")
+        context = make_context(name, "legacy-session", scope)
+        assert identity(runner, context) == f"{scope}_target-7"
         context.config.pop("user-id-source")
         assert identity(runner, context) == "user_sender-9"
 
@@ -62,8 +59,7 @@ def test_native_identity_exact_and_default_unchanged(name, scope):
 @pytest.mark.parametrize("name", PLUGINS)
 @pytest.mark.parametrize("bad", [None, "", "unknown", "legacy-bot", "legacy-session", 7, True])
 def test_invalid_mode_fails_before_upstream(name, bad, monkeypatch):
-    valid = "legacy-bot" if name == "tbox" else "legacy-session"
-    if bad == valid:
+    if bad == "legacy-session":
         with load_runner(name + "-agent") as (_, runner):
             assert runner._validate_config(make_context(name, bad))
         return
@@ -77,14 +73,11 @@ def test_invalid_mode_fails_before_upstream(name, bad, monkeypatch):
 @pytest.mark.parametrize("name", PLUGINS)
 @pytest.mark.parametrize("missing", ["conversation", "id", "type"])
 def test_missing_identity_fails_safe_without_sender_or_params_fallback(name, missing, monkeypatch):
-    source = "legacy-bot" if name == "tbox" else "legacy-session"
     with load_runner(name + "-agent") as (module, runner):
         deny_upstream(module, name, monkeypatch)
-        context = make_context(name, source)
+        context = make_context(name, "legacy-session")
         if missing == "conversation":
             context.conversation = None
-        elif name == "tbox":
-            context.conversation.bot_id = None
         elif missing == "id":
             context.conversation.launcher_id = ""
         else:
@@ -110,30 +103,20 @@ def test_actual_runner_sends_selected_identity_and_keeps_modern_state(name, scop
 
         async def chat_messages(self, **kwargs):
             captured.update(kwargs)
-            if name == "dify":
-                yield {"event": "message", "answer": "answer"}
-                yield {"event": "message_end"}
-            else:
-                yield {"event": "conversation.message.delta", "data": {"content": "answer"}}
-                yield {"event": "conversation.chat.completed", "data": {}}
+            yield {"event": "message", "answer": "answer"}
+            yield {"event": "message_end"}
 
         async def call_webhook(self, **kwargs):
             captured.update(kwargs["payload"])
             yield {"type": "json", "content": "answer"}
 
-        async def chat(self, **kwargs):
-            captured.update(kwargs)
-            yield {"type": "chunk", "payload": {"text": "answer"}}
-
     with load_runner(name + "-agent") as (module, runner):
         monkeypatch.setattr(
             module,
-            {"dify": "AsyncDifyClient", "coze": "AsyncCozeClient", "n8n": "AsyncN8nClient", "tbox": "AsyncTboxClient"}[
-                name
-            ],
+            {"dify": "AsyncDifyClient", "n8n": "AsyncN8nClient"}[name],
             Upstream,
         )
-        context = make_context(name, "legacy-bot" if name == "tbox" else "legacy-session", scope)
+        context = make_context(name, "legacy-session", scope)
         saved = "89a463f6-0656-4b6d-8bb0-279ee47cd8b1"
         if persisted:
             context.state.conversation.update(
@@ -142,9 +125,7 @@ def test_actual_runner_sends_selected_identity_and_keeps_modern_state(name, scop
         events = collect(runner.run(context))
         assert "run.failed" not in [kind(e) for e in events], events
         assert "run.completed" in [kind(e) for e in events]
-        assert captured["user" if name == "dify" else "user_id"] == (
-            "trusted-bot" if name == "tbox" else f"{scope}_target-7"
-        )
+        assert captured["user" if name == "dify" else "user_id"] == f"{scope}_target-7"
         if persisted:
             assert captured["conversation_id"] == saved
             if name == "n8n":
@@ -154,12 +135,3 @@ def test_actual_runner_sends_selected_identity_and_keeps_modern_state(name, scop
             if name == "n8n":
                 assert captured["conversation_id"].startswith("n8n_conversation_")
                 assert captured["session_id"].startswith("n8n_session_")
-
-
-def test_tbox_nonconversation_run_uses_host_runtime_bot_not_config():
-    with load_runner("tbox-agent") as (_, runner):
-        context = make_context("tbox", "legacy-bot")
-        context.conversation = None
-        context.runtime.metadata["bot_id"] = "host-bot"
-        context.config["bot_id"] = "forged-bot"
-        assert identity(runner, context) == "host-bot"

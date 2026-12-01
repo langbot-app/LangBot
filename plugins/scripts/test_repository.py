@@ -183,7 +183,9 @@ class RepositoryTests(unittest.TestCase):
                     self.assertNotIn('src/langbot/**', paths, path.name)
                     self.assertTrue(
                         all(
-                            pattern.startswith(('plugins/', '.github/workflows/plugins-')) or pattern in consumer_paths
+                            # ``!plugins/...`` excludes community-maintained plugins from official CI.
+                            pattern.startswith(('plugins/', '!plugins/', '.github/workflows/plugins-'))
+                            or pattern in consumer_paths
                             for pattern in paths
                         ),
                         path.name,

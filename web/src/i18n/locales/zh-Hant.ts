@@ -1466,6 +1466,9 @@ const zhHant = {
     noMatchingAdapters: '找不到符合條件的適配器',
     legacyAdapters: '舊版適配器',
     legacyAdapterBadge: '過時',
+    communityMaintainedBadge: '社群維護',
+    communityMaintainedHint:
+      '由社群維護，LangBot 官方不負責維護，也不在官方測試範圍內。',
     legacyAdaptersHint:
       '舊版主要用於訊息收發，保留以相容現有機器人設定。\n新版是同一平台的事件驅動接入，除訊息外，也可處理平台支援的好友請求、群成員變化等事件，透過事件路由交給處理器。\n新建機器人優先選新版。現有機器人可繼續使用舊版；切換時請依新版要求檢查連線參數和事件路由，並非直接升級平台帳號。',
     adapterConfig: '適配器設定',

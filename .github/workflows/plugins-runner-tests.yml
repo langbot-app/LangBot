@@ -19,6 +19,14 @@ on:
       - ".github/workflows/plugins-local-agent-tests.yml"
       - "plugins/pytest.ini"
       - "plugins/Runner/**"
+      # Community-maintained Runners stay in the repo but are not covered by
+      # official tests or certification, so their changes do not trigger this job.
+      - "!plugins/Runner/coze-agent/**"
+      - "!plugins/Runner/dashscope-agent/**"
+      - "!plugins/Runner/deerflow-agent/**"
+      - "!plugins/Runner/langflow-agent/**"
+      - "!plugins/Runner/tbox-agent/**"
+      - "!plugins/Runner/weknora-agent/**"
       - ".github/workflows/plugins-runner-tests.yml"
   workflow_dispatch:
   workflow_call:
@@ -34,6 +42,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      OFFICIAL_EXTERNAL_RUNNERS: acp-agent-runner claude-code-agent codex-agent dify-agent multica-agent n8n-agent
     defaults:
       run:
         working-directory: plugins/Runner
@@ -73,11 +83,12 @@ jobs:
           "$RUNNER_TEMP/localagent-latest/bin/python" -c 'from importlib.metadata import version; print("langbot-plugin", version("langbot-plugin")); from inspect import signature; from langbot_plugin.api.entities.builtin.runner.context import RunnerContext; assert "paths" in signature(RunnerContext.export_box_files).parameters'
           printf 'LOCALAGENT_TEST_PYTHON=%s/localagent-latest/bin/python\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       # Preserve the external Runner lint scope; LocalAgent has its own Ruff config.
-      # RunnerDemo did not have a Ruff gate before consolidation.
+      # RunnerDemo did not have a Ruff gate before consolidation. Community-maintained
+      # Runners (coze, dashscope, deerflow, langflow, tbox, weknora) are not linted here.
       - name: Ruff check
-        run: uv run --no-sync ruff check tests http-certification-tests ./*-agent acp-agent-runner
+        run: uv run --no-sync ruff check tests http-certification-tests $OFFICIAL_EXTERNAL_RUNNERS
       - name: Ruff format check
-        run: uv run --no-sync ruff format --check tests http-certification-tests ./*-agent acp-agent-runner
+        run: uv run --no-sync ruff format --check tests http-certification-tests $OFFICIAL_EXTERNAL_RUNNERS
       - name: LocalAgent Ruff check
         working-directory: plugins/Runner/LocalAgent
         run: |

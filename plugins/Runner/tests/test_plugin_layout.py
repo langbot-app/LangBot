@@ -1895,7 +1895,7 @@ def test_acp_resource_summary_includes_run_scoped_bridge_tools() -> None:
 
 
 def test_multimodal_runners_decode_data_url_attachments_and_derive_from_contents() -> None:
-    for plugin_dir in {"coze-agent", "dify-agent", "tbox-agent"}:
+    for plugin_dir in ("dify-agent",):
         module = _load_runner_module(plugin_dir)
 
         assert module._decode_content("data:text/plain;base64,aGk=") == b"hi"
@@ -1921,16 +1921,6 @@ def test_multimodal_runners_decode_data_url_attachments_and_derive_from_contents
 
 
 def test_external_runner_usage_normalizers_preserve_provider_usage() -> None:
-    coze = _load_runner_module("coze-agent")
-    assert coze._usage_from_payload({"usage": {"input_count": 11, "output_count": 7, "token_count": 18}}) == {
-        "input_count": 11,
-        "output_count": 7,
-        "token_count": 18,
-        "prompt_tokens": 11,
-        "completion_tokens": 7,
-        "total_tokens": 18,
-    }
-
     dify = _load_runner_module("dify-agent")
     assert dify._usage_from_payload(
         {
@@ -1948,29 +1938,6 @@ def test_external_runner_usage_normalizers_preserve_provider_usage() -> None:
         "completion_tokens": 5,
         "total_tokens": 18,
         "total_price": "0.0001",
-    }
-
-    remove_dashscope_stub = "dashscope" not in sys.modules
-    if remove_dashscope_stub:
-        sys.modules["dashscope"] = types.SimpleNamespace(Application=object())
-    try:
-        dashscope = _load_runner_module("dashscope-agent")
-    finally:
-        if remove_dashscope_stub:
-            sys.modules.pop("dashscope", None)
-    assert dashscope._usage_from_payload({"usage": {"input_tokens": 3, "output_tokens": 4}}) == {
-        "input_tokens": 3,
-        "output_tokens": 4,
-        "prompt_tokens": 3,
-        "completion_tokens": 4,
-        "total_tokens": 7,
-    }
-
-    tbox = _load_runner_module("tbox-agent")
-    assert tbox._usage_from_payload({"data": {}}, {"usage": {"prompt_tokens": "2", "completion_tokens": "8"}}) == {
-        "prompt_tokens": 2,
-        "completion_tokens": 8,
-        "total_tokens": 10,
     }
 
 
@@ -2002,55 +1969,9 @@ def test_runners_use_protocol_v1_actor_fields_for_user_identity() -> None:
     )
 
     for plugin_dir, method_name in {
-        "coze-agent": "_get_user_id",
         "dify-agent": "_get_user_tag",
         "n8n-agent": "_get_user_tag",
-        "tbox-agent": "_get_user_id",
-        "weknora-agent": "_get_user_tag",
     }.items():
         module = _load_runner_module(plugin_dir)
         runner = object.__new__(module.DefaultRunner)
         assert getattr(runner, method_name)(ctx) == "user_user_1"
-
-
-def test_deerflow_and_langflow_runners_derive_no_upstream_identity() -> None:
-    # These runners send no upstream user identity (unlike coze/dify/n8n/tbox/
-    # weknora), so they must not carry an identity helper. The removed
-    # `_get_user_tag` returned an unscoped tag with a per-run `user_{run_id}`
-    # fallback, which is exactly what shared placement forbids; nothing called it.
-    for plugin_dir in ("deerflow-agent", "langflow-agent"):
-        module = _load_runner_module(plugin_dir)
-        assert not hasattr(module.DefaultRunner, "_get_user_tag")
-        assert not hasattr(module.DefaultRunner, "_get_user_id")
-
-
-def test_non_streaming_capability_metadata_is_honored_when_supported() -> None:
-    from langbot_plugin.api.entities.builtin.runner import (
-        AgentEventContext,
-        AgentInput,
-        AgentResources,
-        AgentRuntimeContext,
-        AgentTrigger,
-        DeliveryContext,
-        RunnerContext,
-    )
-
-    for plugin_dir in {"langflow-agent", "tbox-agent"}:
-        module = _load_runner_module(plugin_dir)
-        runner = object.__new__(module.DefaultRunner)
-        ctx = RunnerContext(
-            run_id="run_1",
-            trigger=AgentTrigger(type="message.received"),
-            event=AgentEventContext(
-                event_id="evt_1",
-                event_type="message.received",
-                source="host_adapter",
-            ),
-            input=AgentInput(text="hello"),
-            delivery=DeliveryContext(surface="pipeline"),
-            resources=AgentResources(),
-            runtime=AgentRuntimeContext(metadata={"streaming_supported": False}),
-            config={},
-        )
-
-        assert runner._should_stream(ctx) is False

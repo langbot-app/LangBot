@@ -87,7 +87,6 @@ class CoverageWorkflowTests(unittest.TestCase):
 
     def test_source_changes_include_existing_root_level_regressions(self):
         for source, regression in (
-            ('src/langbot/pkg/platform/sources/matrix.py', 'tests/unit_tests/test_matrix_relogin.py'),
             (
                 'src/langbot/pkg/provider/modelmgr/requesters/litellmchat.py',
                 'tests/unit_tests/test_speech_models_api.py',

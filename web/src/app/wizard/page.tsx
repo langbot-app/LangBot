@@ -95,6 +95,7 @@ type AIChoice = 'more-features' | 'external' | 'own-model';
 
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import CommunityMaintainedBadge from '@/app/home/bots/components/bot-form/CommunityMaintainedBadge';
 import type { AsyncTask } from '@/app/infra/entities/api';
 import {
   InstallStage,
@@ -1411,10 +1412,13 @@ function StepPlatform({
                       alt=""
                       className="w-10 h-10 rounded-lg shrink-0"
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 space-y-1">
                       <CardTitle className="text-base truncate">
                         {extractI18nObject(adapter.label)}
                       </CardTitle>
+                      {adapter.spec.community_maintained && (
+                        <CommunityMaintainedBadge />
+                      )}
                     </div>
                     {selected === adapter.name && (
                       <div className="ml-auto shrink-0">
@@ -1492,10 +1496,13 @@ function StepPlatform({
                           alt=""
                           className="w-10 h-10 rounded-lg shrink-0 grayscale"
                         />
-                        <div className="min-w-0">
+                        <div className="min-w-0 space-y-1">
                           <CardTitle className="text-base truncate">
                             {extractI18nObject(adapter.label)}
                           </CardTitle>
+                          {adapter.spec.community_maintained && (
+                            <CommunityMaintainedBadge />
+                          )}
                         </div>
                         {selected === adapter.name && (
                           <div className="ml-auto shrink-0">

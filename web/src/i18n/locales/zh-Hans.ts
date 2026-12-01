@@ -1470,6 +1470,9 @@ const zhHans = {
     noMatchingAdapters: '未找到匹配的适配器',
     legacyAdapters: '旧版适配器',
     legacyAdapterBadge: '过时',
+    communityMaintainedBadge: '社区维护',
+    communityMaintainedHint:
+      '由社区维护，LangBot 官方不负责维护，也不在官方测试范围内。',
     legacyAdaptersHint:
       '旧版主要用于消息收发，保留用于兼容已有机器人配置。\n新版是同一平台的事件驱动接入，除消息外，还可处理该平台支持的好友请求、群成员变化等事件，并通过事件路由交给处理器。\n新建机器人优先选择新版。已有机器人可继续使用旧版；切换时请按新版接入要求重新检查连接参数和事件路由，并非直接升级平台账号。',
     adapterConfig: '适配器配置',
