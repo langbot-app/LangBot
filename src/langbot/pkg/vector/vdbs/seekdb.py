@@ -185,6 +185,22 @@ class SeekDBVectorDatabase(VectorDatabase):
         return {k: v if isinstance(v, (str, int, float, bool)) else str(v) for k, v in meta.items() if v is not None}
 
     @staticmethod
+    def _sanitize_full_text_query(query_text: str) -> str:
+        """Replace '%' in full-text $contains queries to work around pyseekdb#304.
+
+        pyseekdb <= 1.4.1 passes ``params=[]`` (rather than ``None``) to PyMySQL's
+        ``cursor.execute`` inside ``_collection_hybrid_search``, causing ``%``
+        followed by a format specifier (e.g. ``5% of`` -> ``% o``) to raise
+        ``TypeError`` / ``ValueError`` in ``pymysql.cursors.Cursor.mogrify``.
+        Full-text tokenizers discard ``%`` punctuation anyway, so replacing it
+        with whitespace preserves lexical terms and remains safe once upstream
+        fixes the issue.
+        """
+        if '%' not in query_text:
+            return query_text
+        return ' '.join(query_text.replace('%', ' ').split())
+
+    @staticmethod
     def _relevance_scores_to_distances(results: Dict[str, Any]) -> None:
         """Convert SeekDB hybrid relevance scores to lower-is-better distances."""
         distances = results.get('distances')
@@ -285,11 +301,12 @@ class SeekDBVectorDatabase(VectorDatabase):
         # and returns relevance scores in the nested ``distances`` field.
         returns_relevance_scores = False
         if search_type == SearchType.FULL_TEXT:
-            if not query_text:
+            sanitized_query = self._sanitize_full_text_query(query_text) if query_text else ''
+            if not sanitized_query:
                 return {'ids': [[]], 'metadatas': [[]], 'distances': [[]]}
 
             query_cfg: Dict[str, Any] = {
-                'where_document': {'$contains': query_text},
+                'where_document': {'$contains': sanitized_query},
                 'n_results': k,
             }
             if filter:
@@ -308,7 +325,8 @@ class SeekDBVectorDatabase(VectorDatabase):
             returns_relevance_scores = True
 
         elif search_type == SearchType.HYBRID:
-            if not query_text:
+            sanitized_query = self._sanitize_full_text_query(query_text) if query_text else ''
+            if not sanitized_query:
                 # Fall back to pure vector search when no text is provided
                 query_kwargs: Dict[str, Any] = {
                     'n_results': k,
@@ -319,7 +337,7 @@ class SeekDBVectorDatabase(VectorDatabase):
                 results = await asyncio.to_thread(coll.query, **query_kwargs)
             else:
                 query_cfg = {
-                    'where_document': {'$contains': query_text},
+                    'where_document': {'$contains': sanitized_query},
                     'n_results': k,
                 }
                 knn_cfg: Dict[str, Any] = {
