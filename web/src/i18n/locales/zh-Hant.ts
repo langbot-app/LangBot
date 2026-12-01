@@ -120,6 +120,44 @@ const zhHant = {
     },
   },
   workspaceSandbox: {
+    available: '可用',
+    activeBadge: '使用中',
+    selectTitle: '選擇執行環境',
+    testConnection: '測試連線',
+    connectionOk: '連線正常',
+    noStdioMcpShort: '不支援 stdio MCP',
+    customizeLimits: '自訂',
+    collapseLimits: '收起',
+    saveConfig: '儲存設定',
+    saveAndSwitch: '儲存並切換為 {{backend}}',
+    unsavedChanges: '有未儲存的變更',
+    backendDescriptions: {
+      docker: '本機容器隔離',
+      e2b: '雲端遠端沙箱',
+      nsjail: '輕量核心隔離',
+    },
+    limitGroups: {
+      perSandbox: '單個沙箱資源',
+      runtimePolicy: '執行與並行',
+    },
+    limitSummary: {
+      cpus: '{{value}} 核心',
+      memory: '{{value}} MiB',
+      quota: '磁碟 {{value}} MiB',
+      timeout: '逾時 {{value}}s',
+      idle: '閒置 {{value}}s',
+      sessions: '最多 {{value}} 沙箱',
+    },
+    e2bHints: {
+      apiUrl:
+        'E2B 控制面 API 位址，用於建立與管理沙箱（對應 E2B_API_URL）。使用官方服務通常為 https://api.e2b.app；自建或第三方相容服務請從服務商主控台或部署文件取得。',
+      sandboxUrl:
+        '沙箱代理入口位址，用於執行命令與傳輸檔案（對應 E2B_SANDBOX_URL）。可在服務商主控台或自建代理設定中取得。',
+      apiKey:
+        '用於驗證身分的 E2B API Key，可在 E2B 主控台或服務商後台建立。儲存後不回顯；修改服務位址時需重新填寫。',
+      template:
+        '啟動沙箱使用的範本名稱或範本 ID，決定沙箱預裝環境（預設 base）。可在服務商主控台的範本清單或透過 e2b template ls 查看。',
+    },
     quotaCheck: '磁碟配額於命令執行前後檢查，並非持續生效的檔案系統硬配額。',
     testRun: '測試執行',
     testRunCost: '會建立暫時沙箱、占用一個名額，並可能產生費用。',
@@ -132,6 +170,8 @@ const zhHant = {
     limitMax: '上限：{{value}}',
     limitUnsupported: '此後端或部署原則不支援此項',
     e2bLimitUnsupported: '由 E2B 範本或服務控制，不支援此設定',
+    nsjailCgroupUnsupported:
+      '目前主機未啟用 nsjail cgroup 限制；主機啟用 cgroup v2（或設定 box.nsjail.cgroup_v1_parent）後自動支援',
     invalidLimits: '請輸入顯示範圍內的有效數值',
 
     confirm: '確認儲存',
@@ -162,7 +202,20 @@ const zhHant = {
       cpus: 'CPU 核心數',
       memory_mb: '記憶體（MiB）',
       pids_limit: '處理程序上限',
-      workspace_quota_mb: '工作區磁碟配額（MiB）',
+      workspace_quota_mb: '沙箱磁碟配額（MiB）',
+    },
+    limitHints: {
+      timeout_sec: '單次命令的最長執行時間；逾時會終止命令並重設該沙箱。',
+      idle_ttl_sec:
+        '單個沙箱無操作後的自動回收時間；到期後自動停止並釋放資源。',
+      max_sessions: '目前工作區允許同時運行的沙箱執行個體總數上限。',
+      cpus: '單個沙箱可使用的 CPU 核心數上限（支援小數，如 0.5 表示半核）。',
+      memory_mb:
+        '單個沙箱可使用的最大記憶體（MiB）；超限時處理程序可能被 OOM 終止。',
+      pids_limit:
+        '單個沙箱內允許同時運行的處理程序與執行緒總數上限，用於防止 fork 炸彈等資源耗盡。',
+      workspace_quota_mb:
+        '單個沙箱內工作目錄（/workspace）的磁碟空間上限；在命令執行前後檢查，不是持續生效的檔案系統硬配額。',
     },
     reasons: {
       resource_not_found: '请求的服务资源不存在',

@@ -121,18 +121,59 @@ const zhHans = {
     },
   },
   workspaceSandbox: {
+    available: '可用',
+    activeBadge: '使用中',
+    selectTitle: '选择执行环境',
+    testConnection: '测试连接',
+    connectionOk: '连接正常',
+    noStdioMcpShort: '不支持 stdio MCP',
+    customizeLimits: '自定义',
+    collapseLimits: '收起',
+    saveConfig: '保存配置',
+    saveAndSwitch: '保存并切换为 {{backend}}',
+    unsavedChanges: '有未保存的更改',
+    backendDescriptions: {
+      docker: '本地容器隔离',
+      e2b: '云端远程沙箱',
+      nsjail: '轻量内核隔离',
+    },
+    limitGroups: {
+      perSandbox: '单个沙箱资源',
+      runtimePolicy: '运行与并发',
+    },
+    limitSummary: {
+      cpus: '{{value}} 核',
+      memory: '{{value}} MiB',
+      quota: '磁盘 {{value}} MiB',
+      timeout: '超时 {{value}}s',
+      idle: '空闲 {{value}}s',
+      sessions: '最多 {{value}} 沙箱',
+    },
+    e2bHints: {
+      apiUrl:
+        'E2B 控制面 API 地址，用于创建和管理沙箱（对应 E2B_API_URL）。使用 E2B 官方服务通常为 https://api.e2b.app；自建或第三方兼容服务请从服务商控制台或部署文档获取。',
+      sandboxUrl:
+        '沙箱实例代理入口地址，用于执行命令和传输文件（对应 E2B_SANDBOX_URL）。可在服务商控制台或自建 E2B 代理配置中获取。',
+      apiKey:
+        '用于鉴权的 E2B API Key，可在 E2B 控制台或服务商管理后台创建。保存后不回显；修改服务地址时需重新填写。',
+      template:
+        '启动沙箱使用的模板名称或模板 ID，决定沙箱预装的运行环境（默认 base）。可在服务商控制台的模板列表或通过 e2b template ls 查看。',
+    },
     quotaCheck: '磁盘配额在命令执行前后检查，不是持续生效的文件系统硬配额。',
     testRun: '测试运行',
     testRunCost: '会创建临时沙箱，占用一个名额，并可能产生费用。',
-    checkHint: '重新检测和保存只做轻量校验，不创建沙箱；测试运行为可选操作。',
+    checkHint:
+      '保存只做轻量校验，不创建沙箱；可点击「测试连接」验证真实创建与执行。',
     queryUnsupported:
-      '此服务未开放模板查询接口，模板尚未验证。可以保存，也可选择测试运行。',
+      '此服务未开放模板查询接口，模板尚未验证。可以直接保存，或点击「测试连接」验证。',
     limitsTitle: '工作区限额',
     limitsHelp: '留空继承部署默认值；修改只对新任务生效。',
     inherit: '继承默认值',
     limitMax: '上限：{{value}}',
     limitUnsupported: '此后端或部署策略不支持此项',
     e2bLimitUnsupported: '由 E2B 模板或服务控制，不支持此配置项',
+    nsjailCgroupUnsupported:
+      '当前宿主机未启用 nsjail cgroup 限制；宿主机启用 cgroup v2（或配置 box.nsjail.cgroup_v1_parent）后自动支持',
     invalidLimits: '请输入显示范围内的有效数值',
 
     confirm: '确认保存',
@@ -163,7 +204,19 @@ const zhHans = {
       cpus: 'CPU 核数',
       memory_mb: '内存（MiB）',
       pids_limit: '最大进程数',
-      workspace_quota_mb: '工作区磁盘配额（MiB）',
+      workspace_quota_mb: '沙箱磁盘配额（MiB）',
+    },
+    limitHints: {
+      timeout_sec: '单次命令的最长执行时间；超时会终止命令并重置该沙箱。',
+      idle_ttl_sec:
+        '单个沙箱无操作后的自动回收时间；到期后自动停止并释放资源。',
+      max_sessions: '当前工作区允许同时运行的沙箱实例总数上限。',
+      cpus: '单个沙箱可使用的 CPU 核数上限（支持小数，如 0.5 表示半核）。',
+      memory_mb: '单个沙箱可使用的最大内存（MiB）；超限时进程可能被 OOM 终止。',
+      pids_limit:
+        '单个沙箱内允许同时运行的进程与线程总数上限，用于防止 fork 炸弹等资源耗尽。',
+      workspace_quota_mb:
+        '单个沙箱内工作目录（/workspace）的磁盘空间上限；在命令执行前后检查，不是持续生效的文件系统硬配额。',
     },
     reasons: {
       resource_not_found: '请求的服务资源不存在',
