@@ -7,24 +7,232 @@ import type {
   ScheduleType,
 } from '@/app/infra/entities/schedule';
 
+type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+/** How the editor asks "when": what people say, mapped to cron/interval/once. */
+export type Frequency = 'daily' | 'weekly' | 'interval' | 'once' | 'cron';
+export type IntervalUnit = 'minutes' | 'hours';
+
 export interface ScheduleDraft {
   name: string;
   description: string;
-  schedule_type: ScheduleType;
-  cron_expression: string;
-  interval_seconds: string;
+  frequency: Frequency;
+  /** HH:MM for daily and weekly. */
+  time: string;
+  /** Cron weekdays (0 = Sunday) for weekly. */
+  weekdays: number[];
+  interval_value: string;
+  interval_unit: IntervalUnit;
   run_at: string;
+  cron_expression: string;
   timezone: string;
   action_type: 'agent' | 'bot_message';
   agent_uuid: string;
   prompt_template: string;
-  conversation_mode: 'isolated' | 'target_session';
-  delivery_mode: 'none' | 'bot_target';
+  /** Send what the Agent produced to a chat. */
+  deliver: boolean;
+  /** Continue the target chat's conversation instead of a private one. */
+  continue_session: boolean;
   delivery_condition: 'always' | 'on_failure' | 'on_non_empty';
   bot_uuid: string;
   target_type: string;
   target_id: string;
   message: string;
+  timeout_minutes: string;
+  max_attempts: string;
+  catch_up: boolean;
+}
+
+export const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+export function localTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+export function emptyDraft(): ScheduleDraft {
+  return {
+    name: '',
+    description: '',
+    frequency: 'daily',
+    time: '09:00',
+    weekdays: [1, 2, 3, 4, 5],
+    interval_value: '1',
+    interval_unit: 'hours',
+    run_at: '',
+    cron_expression: '0 9 * * *',
+    timezone: localTimezone(),
+    action_type: 'agent',
+    agent_uuid: '',
+    prompt_template: '',
+    deliver: true,
+    continue_session: false,
+    delivery_condition: 'always',
+    bot_uuid: '',
+    target_type: 'group',
+    target_id: '',
+    message: '',
+    timeout_minutes: '5',
+    max_attempts: '0',
+    catch_up: false,
+  };
+}
+
+const pad = (value: number | string) => String(value).padStart(2, '0');
+
+/** Expand a cron weekday field such as `1-5` or `1,3,5` (0/7 = Sunday). */
+function parseWeekdays(field: string): number[] | null {
+  const days = new Set<number>();
+  for (const part of field.split(',')) {
+    const range = /^(\d)(?:-(\d))?$/.exec(part);
+    if (!range) return null;
+    const start = Number(range[1]);
+    const end = range[2] === undefined ? start : Number(range[2]);
+    if (start > 7 || end > 7 || end < start) return null;
+    for (let day = start; day <= end; day += 1) days.add(day % 7);
+  }
+  return WEEKDAY_ORDER.filter((day) => days.has(day));
+}
+
+/** Compact cron weekday field: consecutive days become ranges. */
+function weekdayField(days: number[]): string {
+  const sorted = [...new Set(days)].sort((a, b) => a - b);
+  const parts: string[] = [];
+  for (let index = 0; index < sorted.length;) {
+    let end = index;
+    while (end + 1 < sorted.length && sorted[end + 1] === sorted[end] + 1)
+      end += 1;
+    parts.push(
+      end - index >= 2
+        ? `${sorted[index]}-${sorted[end]}`
+        : sorted.slice(index, end + 1).join(','),
+    );
+    index = end + 1;
+  }
+  return parts.join(',');
+}
+
+interface CronShape {
+  frequency: 'daily' | 'weekly';
+  time: string;
+  weekdays: number[];
+}
+
+/** Recognize the cron expressions the friendly builder writes. */
+export function cronShape(expression?: string | null): CronShape | null {
+  const fields = (expression || '').trim().split(/\s+/);
+  if (fields.length !== 5) return null;
+  const [minute, hour, day, month, weekday] = fields;
+  if (!/^\d{1,2}$/.test(minute) || !/^\d{1,2}$/.test(hour)) return null;
+  if (Number(minute) > 59 || Number(hour) > 23) return null;
+  if (day !== '*' || month !== '*') return null;
+  const time = `${pad(hour)}:${pad(minute)}`;
+  if (weekday === '*')
+    return { frequency: 'daily', time, weekdays: [...WEEKDAY_ORDER] };
+  const weekdays = parseWeekdays(weekday);
+  return weekdays && weekdays.length
+    ? { frequency: 'weekly', time, weekdays }
+    : null;
+}
+
+export function draftCron(draft: ScheduleDraft): string {
+  const [hour = '9', minute = '0'] = draft.time.split(':');
+  const prefix = `${Number(minute) || 0} ${Number(hour) || 0} * *`;
+  if (draft.frequency === 'daily') return `${prefix} *`;
+  if (draft.frequency === 'weekly')
+    return `${prefix} ${weekdayField(draft.weekdays) || '*'}`;
+  return draft.cron_expression.trim();
+}
+
+export function draftIntervalSeconds(draft: ScheduleDraft): number {
+  const value = Math.max(1, Math.floor(Number(draft.interval_value) || 0));
+  return value * (draft.interval_unit === 'hours' ? 3600 : 60);
+}
+
+/**
+ * Parse a server timestamp. The scheduler stores UTC without an offset
+ * (`2026-12-01T09:00:00`); a browser would read that as local time.
+ */
+export function serverDate(value?: string | null): Date | null {
+  if (!value) return null;
+  const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value}Z`;
+  const date = new Date(zoned);
+  return Number.isNaN(date.valueOf()) ? null : date;
+}
+
+/** `datetime-local` value (wall clock in the browser) for an ISO instant. */
+function toLocalInput(value?: string | null): string {
+  const date = serverDate(value);
+  if (!date) return '';
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function validIsoDate(value: string): string | undefined {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? undefined : date.toISOString();
+}
+
+function messageText(chain: unknown): string {
+  const items = Array.isArray(chain) ? chain : chain ? [chain] : [];
+  return items
+    .map((item) =>
+      item && typeof item === 'object' && 'text' in item
+        ? String((item as { text?: unknown }).text ?? '')
+        : '',
+    )
+    .join('');
+}
+
+export function draftFromTask(task?: ScheduledTask | null): ScheduleDraft {
+  const draft = emptyDraft();
+  if (!task) return draft;
+  const action = (task.action_spec || {}) as Record<string, any>;
+  const delivery = action.response_delivery || {};
+  const target = action.target || delivery.target || {};
+  const shape =
+    task.schedule_type === 'cron' ? cronShape(task.cron_expression) : null;
+  const seconds = task.interval_seconds || 3600;
+  const retry = (task.retry_policy_json || {}) as { max_attempts?: number };
+  return {
+    ...draft,
+    name: task.name,
+    description: task.description || '',
+    frequency:
+      task.schedule_type === 'interval'
+        ? 'interval'
+        : task.schedule_type === 'once'
+          ? 'once'
+          : shape?.frequency || 'cron',
+    time: shape?.time || draft.time,
+    weekdays: shape?.frequency === 'weekly' ? shape.weekdays : draft.weekdays,
+    interval_value: String(
+      seconds % 3600 === 0 ? seconds / 3600 : Math.round(seconds / 60),
+    ),
+    interval_unit: seconds % 3600 === 0 ? 'hours' : 'minutes',
+    run_at: toLocalInput(task.run_at),
+    cron_expression: task.cron_expression || draft.cron_expression,
+    timezone: task.timezone || 'UTC',
+    action_type: task.action_type === 'bot_message' ? 'bot_message' : 'agent',
+    agent_uuid: action.agent_uuid || '',
+    prompt_template: action.prompt_template || '',
+    deliver:
+      task.action_type === 'agent' ? delivery.mode === 'bot_target' : true,
+    continue_session: action.conversation_mode === 'target_session',
+    delivery_condition: delivery.condition || 'always',
+    bot_uuid: action.bot_uuid || delivery.bot_uuid || '',
+    target_type: target.target_type || 'group',
+    target_id: target.target_id || '',
+    message: messageText(action.message_chain),
+    timeout_minutes: String(
+      Math.max(1, Math.round((task.timeout_seconds || 300) / 60)),
+    ),
+    max_attempts: String(retry.max_attempts ?? 0),
+    catch_up: task.misfire_policy === 'fire_once',
+  };
 }
 
 type ExistingScheduleForEdit = Pick<
@@ -37,16 +245,31 @@ type ExistingScheduleForEdit = Pick<
   | 'action_spec'
 >;
 
-const PRESERVED_ACTION_TYPES: ScheduleActionType[] = [
+/** Actions the editor shows read-only; editing keeps them exactly. */
+export const PRESERVED_ACTION_TYPES: ScheduleActionType[] = [
   'plugin_handler',
   'workflow',
   'box_script',
 ];
 
-function validIsoDate(value: string): string | undefined {
-  if (!value) return undefined;
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? undefined : date.toISOString();
+/** The cadence part of a request body for create, update and preview. */
+export function cadencePayload(draft: ScheduleDraft): Record<string, unknown> {
+  const timezone = draft.timezone || 'UTC';
+  if (draft.frequency === 'interval')
+    return {
+      schedule_type: 'interval',
+      interval_seconds: draftIntervalSeconds(draft),
+      timezone,
+    };
+  if (draft.frequency === 'once') {
+    const runAt = validIsoDate(draft.run_at);
+    return {
+      schedule_type: 'once',
+      timezone,
+      ...(runAt ? { run_at: runAt } : {}),
+    };
+  }
+  return { schedule_type: 'cron', cron_expression: draftCron(draft), timezone };
 }
 
 export function buildSchedulePayload(
@@ -58,23 +281,16 @@ export function buildSchedulePayload(
     description: draft.description,
   };
 
+  // A workflow's start step owns its cadence and action.
   if (existing?.owner_type === 'workflow') return schedule;
 
-  if (!existing) schedule.owner_type = 'user';
-  if (draft.schedule_type === 'cron') {
-    schedule.schedule_type = draft.schedule_type;
-    schedule.cron_expression = draft.cron_expression;
-    schedule.timezone = draft.timezone;
-  } else if (draft.schedule_type === 'interval') {
-    schedule.schedule_type = draft.schedule_type;
-    schedule.interval_seconds = Number(draft.interval_seconds);
-    schedule.timezone = draft.timezone;
-  } else {
-    schedule.schedule_type = draft.schedule_type;
-    schedule.timezone = draft.timezone;
-    const runAt = validIsoDate(draft.run_at);
-    if (runAt) schedule.run_at = runAt;
-  }
+  Object.assign(schedule, cadencePayload(draft));
+  schedule.timeout_seconds =
+    Math.max(1, Number(draft.timeout_minutes) || 5) * 60;
+  schedule.retry_policy = {
+    max_attempts: Math.min(3, Math.max(0, Number(draft.max_attempts) || 0)),
+  };
+  schedule.misfire_policy = draft.catch_up ? 'fire_once' : 'skip';
 
   if (existing && PRESERVED_ACTION_TYPES.includes(existing.action_type)) {
     schedule.action_type = existing.action_type;
@@ -82,37 +298,67 @@ export function buildSchedulePayload(
     return schedule;
   }
 
+  const target = {
+    target_type: draft.target_type,
+    target_id: draft.target_id.trim(),
+  };
   if (draft.action_type === 'agent') {
     schedule.action_type = 'agent';
     schedule.action_spec = {
       type: 'agent',
       agent_uuid: draft.agent_uuid,
       prompt_template: draft.prompt_template,
-      conversation_mode: draft.conversation_mode,
-      response_delivery: {
-        mode: draft.delivery_mode,
-        condition: draft.delivery_condition,
-        ...(draft.delivery_mode === 'bot_target'
-          ? {
-              bot_uuid: draft.bot_uuid,
-              target: {
-                target_type: draft.target_type,
-                target_id: draft.target_id,
-              },
-            }
-          : {}),
-      },
+      conversation_mode:
+        draft.deliver && draft.continue_session ? 'target_session' : 'isolated',
+      response_delivery: draft.deliver
+        ? {
+            mode: 'bot_target',
+            condition: draft.delivery_condition,
+            bot_uuid: draft.bot_uuid,
+            target,
+          }
+        : { mode: 'none', condition: 'always' },
     };
   } else {
     schedule.action_type = 'bot_message';
     schedule.action_spec = {
       type: 'bot_message',
       bot_uuid: draft.bot_uuid,
-      target: { target_type: draft.target_type, target_id: draft.target_id },
-      message_chain: [{ type: 'text', text: draft.message }],
+      target,
+      message_chain: [{ type: 'Plain', text: draft.message }],
     };
   }
   return schedule;
+}
+
+/** First problem that keeps the draft from being saved, as an i18n key. */
+export function draftProblem(
+  draft: ScheduleDraft,
+  existing?: ExistingScheduleForEdit | null,
+): string | null {
+  if (!draft.name.trim()) return 'schedules.errors.name';
+  if (existing?.owner_type === 'workflow') return null;
+  if (draft.frequency === 'weekly' && !draft.weekdays.length)
+    return 'schedules.errors.weekdays';
+  if (draft.frequency === 'once') {
+    const runAt = validIsoDate(draft.run_at);
+    if (!runAt || new Date(runAt) <= new Date())
+      return 'schedules.errors.runAt';
+  }
+  if (draft.frequency === 'cron' && !draft.cron_expression.trim())
+    return 'schedules.errors.cron';
+  if (draft.frequency === 'interval' && draftIntervalSeconds(draft) < 60)
+    return 'schedules.errors.interval';
+  if (existing && PRESERVED_ACTION_TYPES.includes(existing.action_type))
+    return null;
+  const needsTarget = draft.action_type === 'bot_message' || draft.deliver;
+  if (draft.action_type === 'agent') {
+    if (!draft.agent_uuid) return 'schedules.errors.agent';
+    if (!draft.prompt_template.trim()) return 'schedules.errors.prompt';
+  } else if (!draft.message.trim()) return 'schedules.errors.message';
+  if (needsTarget && !draft.bot_uuid) return 'schedules.errors.bot';
+  if (needsTarget && !draft.target_id.trim()) return 'schedules.errors.target';
+  return null;
 }
 
 export function recentRunsForDisplay(task: ScheduledTask): RecentRun[] {
@@ -121,6 +367,33 @@ export function recentRunsForDisplay(task: ScheduledTask): RecentRun[] {
     : [];
 }
 
+function weekdayList(days: number[], t: Translate): string {
+  const set = new Set(days);
+  if (set.size === 7) return t('schedules.when.everyDay');
+  if (set.size === 5 && [1, 2, 3, 4, 5].every((day) => set.has(day)))
+    return t('schedules.when.weekdays');
+  if (set.size === 2 && set.has(0) && set.has(6))
+    return t('schedules.when.weekends');
+  return WEEKDAY_ORDER.filter((day) => set.has(day))
+    .map((day) => t(`schedules.weekdayShort.${day}`))
+    .join(t('schedules.when.separator'));
+}
+
+export function formatDateTime(value?: string | null): string {
+  if (!value) return '—';
+  const date = serverDate(value);
+  return !date
+    ? value
+    : date.toLocaleString(undefined, {
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+}
+
+/** "Every day at 09:00", "Every 15 minutes", "Once · 4/1/2030, 12:00". */
 export function scheduleDescription(
   task: Pick<
     ScheduledTask,
@@ -130,17 +403,67 @@ export function scheduleDescription(
     | 'run_at'
     | 'timezone'
   >,
+  t?: Translate,
 ): string {
-  if (task.schedule_type === 'cron') return task.cron_expression || '—';
+  if (!t) {
+    if (task.schedule_type === 'cron') return task.cron_expression || '—';
+    if (task.schedule_type === 'interval') {
+      const seconds = task.interval_seconds || 0;
+      if (seconds % 3600 === 0) return `Every ${seconds / 3600}h`;
+      if (seconds % 60 === 0) return `Every ${seconds / 60}m`;
+      return `Every ${seconds}s`;
+    }
+    return task.run_at
+      ? `Once · ${serverDate(task.run_at)?.toLocaleString()}`
+      : 'Once';
+  }
   if (task.schedule_type === 'interval') {
     const seconds = task.interval_seconds || 0;
-    if (seconds % 3600 === 0) return `Every ${seconds / 3600}h`;
-    if (seconds % 60 === 0) return `Every ${seconds / 60}m`;
-    return `Every ${seconds}s`;
+    if (seconds === 3600) return t('schedules.when.everyHour');
+    if (seconds === 60) return t('schedules.when.everyMinute');
+    return seconds % 3600 === 0
+      ? t('schedules.when.everyHours', { count: seconds / 3600 })
+      : t('schedules.when.everyMinutes', { count: Math.round(seconds / 60) });
   }
-  return task.run_at
-    ? `Once · ${new Date(task.run_at).toLocaleString()}`
-    : 'Once';
+  if (task.schedule_type === 'once')
+    return t('schedules.when.once', { time: formatDateTime(task.run_at) });
+  const shape = cronShape(task.cron_expression);
+  const monthly = /^(\d{1,2}) (\d{1,2}) (\d{1,2}) \* \*$/.exec(
+    (task.cron_expression || '').trim(),
+  );
+  if (!shape && monthly)
+    return t('schedules.when.monthly', {
+      day: Number(monthly[3]),
+      time: `${pad(monthly[2])}:${pad(monthly[1])}`,
+    });
+  if (!shape)
+    return t('schedules.when.cron', {
+      expression: task.cron_expression || '—',
+    });
+  return t('schedules.when.at', {
+    days: weekdayList(shape.weekdays, t),
+    time: shape.time,
+  });
+}
+
+/** "in 5 minutes" / "3 hours ago" in the UI language. */
+export function relativeTime(
+  value: string | null | undefined,
+  language: string,
+): string {
+  const date = serverDate(value);
+  if (!date) return '';
+  const seconds = Math.round((date.valueOf() - Date.now()) / 1000);
+  const format = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
+  const steps: Array<[Intl.RelativeTimeFormatUnit, number]> = [
+    ['day', 86400],
+    ['hour', 3600],
+    ['minute', 60],
+  ];
+  for (const [unit, size] of steps)
+    if (Math.abs(seconds) >= size)
+      return format.format(Math.round(seconds / size), unit);
+  return format.format(seconds, 'second');
 }
 
 export function scheduleTypeForPreview(type: ScheduleType): string {
@@ -161,4 +484,34 @@ export function targetsForDisplay(
   run: Pick<ScheduledTaskRun, 'targets'>,
 ): NonNullable<ScheduledTaskRun['targets']> {
   return run.targets ?? [];
+}
+
+/** Known machine reasons get a sentence; unknown ones are shown as-is. */
+export const KNOWN_REASONS = [
+  'bot_not_found',
+  'bot_disabled',
+  'agent_not_found',
+  'workspace_concurrency_limit',
+  'task_concurrency_limit',
+  'circuit_open',
+  'misfire_grace_exceeded',
+  'user_cancelled',
+  'host_lease_expired',
+  'host_shutdown',
+  'timeout',
+  'executor_error',
+  'executor_unavailable',
+  'delivery_failed',
+  'task_not_active',
+  'invalid_action_spec',
+  'workflow_delivery_failed',
+];
+
+export function runReason(
+  run: Pick<ScheduledTaskRun, 'status_reason' | 'error_message'>,
+  t: Translate,
+): string | null {
+  const reason = run.status_reason || '';
+  if (KNOWN_REASONS.includes(reason)) return t(`schedules.reasons.${reason}`);
+  return reason || run.error_message || null;
 }

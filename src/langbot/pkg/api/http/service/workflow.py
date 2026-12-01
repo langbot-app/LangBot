@@ -354,11 +354,21 @@ class WorkflowService:
         if workflow is not None and workflow.get('is_enabled', True):
             timezone_name = str(workflow.get('timezone') or 'UTC')
             workflow_name = str(workflow.get('name') or 'Workflow')
-            for index, trigger in enumerate(triggers_of(workflow, 'schedule')):
+            schedules = triggers_of(workflow, 'schedule')
+            graph = workflow.get('graph') if isinstance(workflow.get('graph'), dict) else {}
+            start_names = {
+                node.get('id'): str(node.get('name') or '').strip()
+                for node in graph.get('nodes') or []
+                if isinstance(node, dict)
+            }
+            for index, trigger in enumerate(schedules):
                 step_id = str(trigger.get('start') or f'schedule-{index}').strip()
+                # One schedule start: the workflow name says it all. Several:
+                # tell them apart by the start's own name, never its id.
+                label = start_names.get(step_id) or f'#{index + 1}'
                 node: dict = {
                     'start_step_id': step_id,
-                    'name': f'{workflow_name} ({step_id})',
+                    'name': workflow_name if len(schedules) == 1 else f'{workflow_name} · {label}',
                     'timezone': timezone_name,
                     'action_spec': {
                         'type': 'workflow',
