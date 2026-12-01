@@ -1802,9 +1802,9 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if not plugin_author or not plugin_name:
             return
 
-        deadline = time.time() + timeout
+        deadline = time.monotonic() + timeout
         last_error: Exception | None = None
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             try:
                 plugin = await self.get_plugin_info(plugin_author, plugin_name)
                 if plugin is not None:
