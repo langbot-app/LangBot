@@ -220,6 +220,37 @@ class PgvectorTeardownTest(unittest.TestCase):
         self.assertEqual(cases[0]['assertions']['pgvector_teardown'], 'passed')
         self.assertEqual(result['outcome'], 'PASS')
 
+    def test_exhausted_budget_still_grants_cleanup_a_positive_window(self):
+        observed = {}
+
+        def cleanup(suite):
+            observed['window'] = suite.timeout(30)
+            return []
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch('tools.regression.regression_state._state_lifecycle') as lifecycle,
+            patch('tools.entrypoints.regression_suite.Suite.cleanup', autospec=True, side_effect=cleanup),
+        ):
+            root = Path(folder)
+            profile, _ = suite_profile('state', 'budget-test')
+            profile_path = root / 'state.json'
+            profile_path.write_text('{}')
+
+            def lifecycle_body(suite, result, row, *_):
+                suite.variables['workspace_uuid'] = 'ws-budget'
+                suite.write('owned.json', {'workspace_uuid': 'ws-budget', 'resources': []})
+                raise TimeoutError('state budget exhausted')
+
+            lifecycle.side_effect = lifecycle_body
+            result = run_state_checks(
+                profile, profile_path, root / 'gate' / 'suite', {}, lambda *args, **kwargs: {}, budget=30
+            )
+        self.assertGreater(observed['window'], 0)
+        self.assertEqual(result['outcome'], 'INCOMPLETE')
+        self.assertEqual(result['cases'][0]['status'], 'unknown')
+        self.assertEqual(result['errors'], result['incomplete'])
+
 
 class _LifecycleSuite:
     def __init__(self, output):

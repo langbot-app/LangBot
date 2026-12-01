@@ -139,6 +139,8 @@ def run_state_checks(
                 pgvector_teardown(suite, row, result, profile)
                 suite.write('cases.json', result['cases'])
 
+        # Keep a bounded cleanup window even when the business chain reaches its deadline.
+        deadline = time.monotonic() + 30
         suite.finish(result, before_report=before_report)
     return result
 
