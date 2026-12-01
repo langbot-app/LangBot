@@ -65,6 +65,24 @@ class SchedulerRepository:
             if inspect.isawaitable(result):
                 await result
 
+    async def _lease(self, workspace_uuid: str, owner_id: str | None = None) -> dict[str, typing.Any]:
+        """Register this host's lease scope, then return fields for a running row.
+
+        Running rows share the Host execution lease: the lease tick renews them
+        while this process lives and reaps them (as ``interrupted``) once it
+        dies. A per-row random owner would never be renewed, so long runs would
+        be reaped after one lease period while still executing.
+        """
+        from ...utils import execution_lease
+
+        if callable(getattr(self.engine, 'begin', None)):
+            await execution_lease.register_execution_scope(self.engine, workspace_uuid)
+        lease = execution_lease.host_execution_lease()
+        if owner_id:
+            lease['execution_owner_id'] = owner_id
+        lease['execution_lease_expires_at'] = as_naive_utc(lease['execution_lease_expires_at'])
+        return lease
+
     def _write_uow(self, workspace_uuid: str):
         if callable(getattr(self.persistence, 'tenant_write_uow', None)):
             return self.persistence.tenant_write_uow(workspace_uuid, operation='schedule')
@@ -228,6 +246,9 @@ class SchedulerRepository:
         values: dict[str, typing.Any] = {
             'manual_paused': False,
             'status': 'active',
+            # A once task that fired (or a completed bounded task) was disabled by
+            # _finish_task_if_exhausted; resuming it must make it dispatchable.
+            'enabled': True,
             'next_run_at': next_run_at,
         }
         if run_at is not _UNSET:
@@ -491,7 +512,7 @@ class SchedulerRepository:
         due_utc = as_naive_utc(due_utc)
         now = as_naive_utc(now or _now())
         occurrence_key = occurrence_key or f'sched:{due_utc.isoformat()}'
-        execution_owner_id = execution_owner_id or str(uuid.uuid4())
+        lease = await self._lease(workspace_uuid, execution_owner_id)
         async with self._write_uow(workspace_uuid) as uow:
             task = (
                 await uow.execute(
@@ -601,8 +622,7 @@ class SchedulerRepository:
                 started_at=now,
                 status='running',
                 attempt=1,
-                execution_owner_id=execution_owner_id,
-                execution_lease_expires_at=now + datetime.timedelta(seconds=120),
+                **lease,
                 created_at=now,
             )
             counter.running_count += 1
@@ -650,6 +670,7 @@ class SchedulerRepository:
             if run is None:
                 return None
             was_running = run.status == 'running'
+            setattr(run, '_completion_applied', was_running)
             if not was_running:
                 return run
             run.status = status
@@ -743,7 +764,44 @@ class SchedulerRepository:
 
     async def claim_retry(self, workspace_uuid: str, run_uuid: str) -> ScheduledTaskRun | None:
         now = _now()
+        lease = await self._lease(workspace_uuid)
         async with self._write_uow(workspace_uuid) as uow:
+            pending = (
+                await uow.execute(
+                    sa.select(ScheduledTaskRun.task_uuid).where(
+                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                        ScheduledTaskRun.uuid == run_uuid,
+                        ScheduledTaskRun.status == 'retry_scheduled',
+                    )
+                )
+            ).scalar_one_or_none()
+            if pending is None:
+                return None
+            task = (
+                await uow.execute(
+                    sa.select(ScheduledTask)
+                    .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == pending)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            # A finished once/bounded task is disabled as ``completed`` but its
+            # last occurrence may still retry; a user stop must not.
+            stopped = task is None or task.manual_paused or task.status in {'archived', 'paused'}
+            if not stopped and not task.enabled and task.status != 'completed':
+                stopped = True
+            if stopped:
+                # Paused, archived or deleted after the failure: the retry is
+                # dropped instead of running a snapshot the user stopped.
+                await uow.execute(
+                    sa.update(ScheduledTaskRun)
+                    .where(
+                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                        ScheduledTaskRun.uuid == run_uuid,
+                        ScheduledTaskRun.status == 'retry_scheduled',
+                    )
+                    .values(status='skipped', error_bucket='skipped', status_reason='task_not_active', finished_at=now)
+                )
+                return None
             run = (
                 await uow.execute(
                     sa.update(ScheduledTaskRun)
@@ -755,7 +813,7 @@ class SchedulerRepository:
                     .values(
                         status='running',
                         started_at=now,
-                        execution_lease_expires_at=now + datetime.timedelta(seconds=120),
+                        **lease,
                     )
                     .returning(ScheduledTaskRun)
                 )
@@ -774,6 +832,7 @@ class SchedulerRepository:
         """Create a manually-triggered run using the same CAS safeguards."""
         occurrence_key = occurrence_key or f'manual:{uuid.uuid4()}'
         now = _now()
+        lease = await self._lease(workspace_uuid)
         async with self._write_uow(workspace_uuid) as uow:
             task = (
                 await uow.execute(
@@ -796,7 +855,7 @@ class SchedulerRepository:
                 return existing
             counter = await self._counter(uow, workspace_uuid)
             if counter.running_count >= 5:
-                return await self._insert_skipped(
+                skipped = await self._insert_skipped(
                     uow,
                     task,
                     now,
@@ -805,23 +864,31 @@ class SchedulerRepository:
                     now,
                     next_due_override=task.next_run_at,
                 )
-            run = ScheduledTaskRun(
-                uuid=str(uuid.uuid4()),
-                workspace_uuid=workspace_uuid,
-                task_uuid=task_uuid,
-                occurrence_key=occurrence_key,
-                trigger_source='manual',
-                scheduled_for=now,
-                started_at=now,
-                status='running',
-                execution_owner_id=str(uuid.uuid4()),
-                execution_lease_expires_at=now + datetime.timedelta(seconds=120),
-                created_at=now,
-            )
-            counter.running_count += 1
-            counter.updated_at = now
-            uow.session.add(run)
+                skipped.trigger_source = 'manual'
+                run = None
+            else:
+                skipped = None
+                run = ScheduledTaskRun(
+                    uuid=str(uuid.uuid4()),
+                    workspace_uuid=workspace_uuid,
+                    task_uuid=task_uuid,
+                    occurrence_key=occurrence_key,
+                    trigger_source='manual',
+                    scheduled_for=now,
+                    started_at=now,
+                    status='running',
+                    **lease,
+                    created_at=now,
+                )
+                counter.running_count += 1
+                counter.updated_at = now
+                uow.session.add(run)
             await uow.flush()
+        if skipped is not None:
+            # The skip bumped schedule_version; the wheel must reload the
+            # pending occurrence or its versioned claim would silently fail.
+            await self._notify(task)
+            return skipped
         return run
 
     async def create_run_targets(

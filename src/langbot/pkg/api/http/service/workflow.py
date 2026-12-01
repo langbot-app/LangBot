@@ -21,6 +21,8 @@ from ...secrets import SECRET_MASK
 from ....workflow.graph import CATALOG, validate
 from ....workflow.flow import blocking_issue, execute_flow
 from ....workflow.triggers import (
+    every_as_cron,
+    next_every_slot,
     derive_triggers,
     event_patterns,
     start_for_event,
@@ -311,6 +313,36 @@ class WorkflowService:
             trigger_principal=PrincipalContext(PrincipalType.SYSTEM),
         )
 
+    async def reconcile_all_schedules(self) -> int:
+        """Project the schedule triggers of every workflow on this instance.
+
+        Run once at startup: workflows saved before scheduled tasks existed (or
+        while the scheduler was unavailable) would otherwise never fire until
+        their next edit. Reconciliation is idempotent and keeps future
+        occurrences of unchanged schedules.
+        """
+        scheduler_mgr = getattr(self.ap, 'scheduler_mgr', None)
+        service = getattr(self.ap, 'workspace_service', None)
+        if getattr(scheduler_mgr, 'repository', None) is None or service is None:
+            return 0
+        model = persistence_workflow.Workflow
+        count = 0
+        for binding in await service.list_active_execution_bindings():
+            workspace_uuid = binding.workspace_uuid
+            context = await self.execution_context_for_workspace(workspace_uuid)
+            rows = await self.ap.persistence_mgr.execute_async(
+                scope_statement(sqlalchemy.select(model), model, context)
+            )
+            for row in rows.all():
+                try:
+                    await self._reconcile_schedules(workspace_uuid, row.uuid, self._serialize(row))
+                    count += 1
+                except Exception as exc:  # one bad workflow must not stop the others
+                    self.ap.logger.warning(
+                        f'Projecting schedules of workflow {row.uuid} failed: {type(exc).__name__}: {exc}'
+                    )
+        return count
+
     async def _reconcile_schedules(self, workspace_uuid: str, workflow_uuid: str, workflow: dict | None) -> None:
         scheduler_mgr = getattr(self.ap, 'scheduler_mgr', None)
         repository = getattr(scheduler_mgr, 'repository', None) if scheduler_mgr is not None else None
@@ -337,8 +369,17 @@ class WorkflowService:
                     },
                 }
                 if trigger.get('every'):
-                    node['schedule_type'] = 'interval'
-                    node['interval_seconds'] = int(trigger['every']) * 60
+                    every = int(trigger['every'])
+                    cron = every_as_cron(every)
+                    if cron is not None:
+                        node['schedule_type'] = 'cron'
+                        node['cron_expression'] = cron
+                    else:
+                        # Not expressible as cron: keep the occurrences on the
+                        # same minute-of-day grid the trigger always used.
+                        node['schedule_type'] = 'interval'
+                        node['interval_seconds'] = every * 60
+                        node['next_run_at'] = next_every_slot(every, timezone_name)
                 else:
                     node['schedule_type'] = 'cron'
                     node['cron_expression'] = str(trigger['cron'])

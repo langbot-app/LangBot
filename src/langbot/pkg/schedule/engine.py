@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import datetime as dt
 import inspect
 import logging
@@ -113,6 +114,9 @@ class SchedulerEngine:
         self._pending: OrderedDict[WheelEntry | _RetryEntry, None] = OrderedDict()
         self._retry_timers: dict[str, asyncio.TimerHandle] = {}
         self._in_flight: set[asyncio.Task[Any]] = set()
+        # run_uuid -> executing action, so a user cancel can stop the work itself.
+        self._running_actions: dict[str, asyncio.Future[Any]] = {}
+        self._user_cancelled: set[str] = set()
         self._loop_task: asyncio.Task[Any] | None = None
         self._rebuild_task: asyncio.Task[Any] | None = None
         self._ready = asyncio.Event()
@@ -380,10 +384,22 @@ class SchedulerEngine:
             action_type=action_type,
             action_spec=action_spec,
         )
+        run_uuid = context.run_uuid
+        action = asyncio.ensure_future(
+            asyncio.wait_for(self.registry.execute(action_type, context), timeout=context.timeout_seconds)
+        )
+        if run_uuid:
+            self._running_actions[run_uuid] = action
         try:
-            result = await asyncio.wait_for(
-                self.registry.execute(action_type, context), timeout=context.timeout_seconds
-            )
+            result = await action
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            outer_cancelled = current is not None and current.cancelling() > 0
+            if run_uuid in self._user_cancelled and not outer_cancelled:
+                # The run row is already ``cancelled``; only stop here.
+                return ScheduledExecutionResult(status='cancelled', status_reason='user_cancelled')
+            await self._interrupt(run, task)
+            raise
         except asyncio.TimeoutError:
             result = ScheduledExecutionResult.failure(
                 ErrorBucket.DELIVERY_UNKNOWN, reason='timeout', error_code='timeout'
@@ -392,22 +408,46 @@ class SchedulerEngine:
             result = ScheduledExecutionResult.failure(
                 ErrorBucket.PERMANENT_INVALID, reason='executor_unavailable', error_message=str(exc)
             )
-        except asyncio.CancelledError:
-            await self._interrupt(run, task)
-            raise
         except Exception as exc:
             self.logger.exception('scheduled action failed')
             result = ScheduledExecutionResult.failure(
                 ErrorBucket.TEMPORARY_UNAVAILABLE, reason='executor_error', error_message=str(exc)
             )
-        await self._complete(workspace_uuid, run, result)
-        await self._maybe_retry(task, run, result)
+        finally:
+            if run_uuid:
+                self._running_actions.pop(run_uuid, None)
+                self._user_cancelled.discard(run_uuid)
+        if await self._complete(workspace_uuid, run, result):
+            await self._maybe_retry(task, run, result)
         return result
 
-    async def _complete(self, workspace_uuid: str, run: Any, result: ScheduledExecutionResult) -> None:
+    def cancel_run(self, run_uuid: str) -> bool:
+        """Stop the in-process action of a run the repository already cancelled."""
+        action = self._running_actions.get(run_uuid)
+        if action is None or action.done():
+            return False
+        self._user_cancelled.add(run_uuid)
+        action.cancel()
+        return True
+
+    def start_run(self, run: Any, task: Any = None) -> asyncio.Task[Any]:
+        """Execute an already-claimed run in the background (manual triggers)."""
+        # A fresh context: the caller is usually an HTTP request whose scoped
+        # persistence boundary must not leak into work that outlives it.
+        worker = asyncio.create_task(
+            self.execute_run(run, task),
+            name=f'scheduled-run-{self._value(run, "uuid", "")}',
+            context=contextvars.Context(),
+        )
+        self._in_flight.add(worker)
+        worker.add_done_callback(self._in_flight.discard)
+        return worker
+
+    async def _complete(self, workspace_uuid: str, run: Any, result: ScheduledExecutionResult) -> bool:
+        """Persist the outcome; False when the run had already left ``running``."""
         complete = getattr(self.repository, 'complete_run', None)
         if not callable(complete):
-            return
+            return True
         status = (
             result.status
             if result.status in {'completed', 'failed', 'skipped', 'interrupted', 'cancelled'}
@@ -432,6 +472,7 @@ class SchedulerEngine:
             notified = self.alert_notifier(workspace_uuid, 'circuit_open', details)
             if inspect.isawaitable(notified):
                 await notified
+        return bool(self._value(outcome, '_completion_applied', True))
 
     async def _maybe_retry(self, task: Any, run: Any, result: ScheduledExecutionResult) -> None:
         if task is None or result.error_bucket != ErrorBucket.TEMPORARY_UNAVAILABLE:
@@ -475,11 +516,6 @@ class SchedulerEngine:
     async def _execute_retry(self, entry: _RetryEntry) -> ScheduledExecutionResult | None:
         if not await self._admitted(entry.workspace_uuid):
             return None
-        task = entry.task
-        if task is None:
-            task = await self.repository.get_task(entry.workspace_uuid, entry.task_uuid)
-            if task is None:
-                return None
         run = entry.run
         claim_retry = getattr(self.repository, 'claim_retry', None)
         if callable(claim_retry):
@@ -490,6 +526,16 @@ class SchedulerEngine:
             if run is None or self._value(run, 'status') != 'running':
                 return None
         elif run is None or self._value(run, 'status') not in {'running', 'retry_scheduled', None}:
+            return None
+        # Re-read after the claim: the retry must run the task as it is now
+        # (edited action, timeout, retry policy), not the snapshot of the failure.
+        get_task = getattr(self.repository, 'get_task', None)
+        task = get_task(entry.workspace_uuid, entry.task_uuid) if callable(get_task) else None
+        if inspect.isawaitable(task):
+            task = await task
+        if task is None:
+            task = entry.task
+        if task is None:
             return None
         return await self.execute_run(run, task)
 

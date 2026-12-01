@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 # Register the Workspace foreign-key target before creating the isolated table.
 from langbot.pkg.entity.persistence import user  # noqa: F401
 from langbot.pkg.entity.persistence import agent_run, monitoring  # noqa: F401
+from langbot.pkg.entity.persistence.execution_lease import ExecutionLeaseScope
 from langbot.pkg.entity.persistence.schedule import (
     ScheduledTask,
     ScheduledTaskDispatchIndex,
@@ -38,6 +39,7 @@ async def _repository():
         await connection.run_sync(ScheduledTaskRun.__table__.create)
         await connection.run_sync(ScheduledWorkspaceCounter.__table__.create)
         await connection.run_sync(ScheduledTaskDispatchIndex.__table__.create)
+        await connection.run_sync(ExecutionLeaseScope.__table__.create)
         await connection.execute(
             sa.insert(Workspace),
             [
@@ -87,9 +89,12 @@ async def test_claim_due_is_idempotent_and_completes_once_tasks():
             now=NOW,
         )
         assert run is not None
-        assert await repository.claim_due(
-            WORKSPACE_A, task.uuid, 1, NOW, occurrence_key='occurrence-1', next_run_at=None, now=NOW
-        ) is None
+        assert (
+            await repository.claim_due(
+                WORKSPACE_A, task.uuid, 1, NOW, occurrence_key='occurrence-1', next_run_at=None, now=NOW
+            )
+            is None
+        )
         claimed_task = await repository.get_task(WORKSPACE_A, task.uuid)
         assert claimed_task.status == 'completed'
         assert claimed_task.enabled is False
@@ -182,18 +187,26 @@ async def test_expired_scheduled_run_is_interrupted_with_delivery_unknown_and_hi
         assert await reconcile_execution_leases(engine, WORKSPACE_A, now=now, owner_id='other-host') == 1
         async with engine.connect() as connection:
             stored_run = (
-                await connection.execute(sa.select(ScheduledTaskRun).where(ScheduledTaskRun.uuid == run.uuid))
-            ).mappings().one()
+                (await connection.execute(sa.select(ScheduledTaskRun).where(ScheduledTaskRun.uuid == run.uuid)))
+                .mappings()
+                .one()
+            )
             stored_task = (
-                await connection.execute(sa.select(ScheduledTask).where(ScheduledTask.uuid == task.uuid))
-            ).mappings().one()
+                (await connection.execute(sa.select(ScheduledTask).where(ScheduledTask.uuid == task.uuid)))
+                .mappings()
+                .one()
+            )
             counter = (
-                await connection.execute(
-                    sa.select(ScheduledWorkspaceCounter).where(
-                        ScheduledWorkspaceCounter.workspace_uuid == WORKSPACE_A
+                (
+                    await connection.execute(
+                        sa.select(ScheduledWorkspaceCounter).where(
+                            ScheduledWorkspaceCounter.workspace_uuid == WORKSPACE_A
+                        )
                     )
                 )
-            ).mappings().one()
+                .mappings()
+                .one()
+            )
         assert stored_run['status'] == 'interrupted'
         assert stored_run['error_bucket'] == 'delivery_unknown'
         assert counter['running_count'] == 0

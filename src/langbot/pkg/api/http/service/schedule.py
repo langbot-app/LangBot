@@ -14,6 +14,51 @@ from ....api.context import PrincipalType, RequestContext
 from .tenant import TenantContext, require_workspace_uuid
 
 
+# Fields a caller may set on a schedule. Everything else (status, owner,
+# circuit/run bookkeeping, versions) is owned by the scheduler itself.
+_USER_FIELDS = frozenset(
+    {
+        'name',
+        'description',
+        'enabled',
+        'schedule_type',
+        'type',
+        'cron_expression',
+        'interval_seconds',
+        'run_at',
+        'timezone',
+        'jitter_seconds',
+        'remaining_runs',
+        'misfire_policy',
+        'concurrency_policy',
+        'timeout_seconds',
+        'retry_policy',
+        'action_spec',
+        'action_spec_json',
+        'action_type',
+    }
+)
+# Columns a create/update may write after validation.
+_STORED_FIELDS = (_USER_FIELDS - {'type', 'retry_policy', 'action_spec'}) | {
+    'retry_policy_json',
+    'next_run_at',
+    'user_overridden_schedule',
+}
+_PLUGIN_OWNER_FIELDS = frozenset({'owner_type', 'owner_ref', 'owner_key'})
+
+
+def _user_input(data: dict[str, Any] | None) -> dict[str, Any]:
+    data = dict(data or {})
+    unknown = sorted(key for key in data if key not in _USER_FIELDS)
+    if unknown:
+        raise ValueError(f'unsupported schedule fields: {", ".join(unknown)}')
+    return data
+
+
+def _stored(values: dict[str, Any], extra: frozenset[str] = frozenset()) -> dict[str, Any]:
+    return {key: value for key, value in values.items() if key in _STORED_FIELDS or key in extra}
+
+
 def _value(row: Any, key: str, default: Any = None) -> Any:
     return row.get(key, default) if isinstance(row, dict) else getattr(row, key, default)
 
@@ -203,6 +248,8 @@ class ScheduleService:
         values['schedule_type'] = spec.schedule_type
         values['timezone'] = spec.timezone
         values['next_run_at'] = spec.next_run(dt.datetime.now(dt.timezone.utc))
+        values.pop('retry_policy', None)
+        values['retry_policy_json'] = dict(spec.retry_policy)
         if spec.schedule_type == 'cron':
             values['cron_expression'] = spec.cron_expression
         elif spec.schedule_type == 'interval':
@@ -247,25 +294,36 @@ class ScheduleService:
             pass
         if max_tasks >= 0 and len(await self.list_schedules(context, include_archived=False)) >= max_tasks:
             raise ValueError(f'Maximum number of schedules ({max_tasks}) reached')
-        values = self._schedule_values(schedule_data)
+        values = _stored(self._schedule_values(_user_input(schedule_data)))
+        self._pin_caller_plugin(context, values)
         row = await self.repository.create_task(workspace_uuid, values)
         await self._audit(workspace_uuid, 'create', _value(row, 'uuid'))
         return _dump(row)
+
+    @staticmethod
+    def _pin_caller_plugin(context: TenantContext, values: dict[str, Any]) -> None:
+        """A plugin may only schedule its own handlers, never another plugin's."""
+        if not isinstance(context, RequestContext) or context.principal.principal_type is not PrincipalType.PLUGIN:
+            return
+        action = values.get('action_spec_json')
+        if not isinstance(action, dict) or action.get('type') != 'plugin_handler':
+            return
+        own = str(context.principal.installation_uuid or '').strip()
+        if not own or action.get('installation_uuid') != own:
+            raise PermissionError('plugins can only schedule their own handlers')
 
     async def update_schedule(self, context: TenantContext, schedule_uuid: str, schedule_data: dict) -> dict:
         existing = await self.repository.get_task(require_workspace_uuid(context), schedule_uuid)
         if existing is None:
             return None
-        values = dict(schedule_data)
-        if any(
-            key in values
-            for key in ('schedule_type', 'type', 'cron_expression', 'interval_seconds', 'run_at', 'timezone')
-        ):
+        values = _user_input(schedule_data)
+        if any(key in values for key in _USER_FIELDS - {'name', 'description', 'enabled'}):
             merged = _dump(existing)
+            merged['retry_policy'] = merged.pop('retry_policy_json', None) or {}
             merged.update(values)
             values = self._schedule_values(merged)
-        elif 'action_spec' in values or 'action_spec_json' in values:
-            values = self._schedule_values({**_dump(existing), **values})
+        values = _stored(values)
+        self._pin_caller_plugin(context, values)
         if (
             any(
                 key in schedule_data
@@ -335,11 +393,14 @@ class ScheduleService:
         workspace_uuid, installation_uuid, existing = await self._self_task(context, key)
         data = self._plugin_schedule_data(installation_uuid, key, schedule_data)
         if existing is None:
-            row = await self.repository.create_task(workspace_uuid, self._schedule_values(data))
+            row = await self.repository.create_task(
+                workspace_uuid, _stored(self._schedule_values(data), _PLUGIN_OWNER_FIELDS)
+            )
         else:
             merged = _dump(existing)
+            merged['retry_policy'] = merged.pop('retry_policy_json', None) or {}
             merged.update(data)
-            values = self._schedule_values(merged)
+            values = _stored(self._schedule_values(merged))
             if _value(existing, 'user_overridden_schedule'):
                 for field in (
                     'schedule_type',
@@ -425,6 +486,8 @@ class ScheduleService:
         existing = await self.repository.get_task(workspace_uuid, schedule_uuid)
         if existing is None:
             return None
+        if _value(existing, 'status') == 'archived':
+            raise ValueError('archived schedules cannot be resumed')
         now = _utc_now()
         now_naive = _naive_utc(now)
         schedule_type = _value(existing, 'schedule_type')
@@ -511,8 +574,13 @@ class ScheduleService:
             )
         if run is not None and _value(run, 'status') == 'running':
             scheduler = getattr(self.ap, 'scheduler_mgr', None)
+            start = getattr(scheduler, 'start_run', None)
             execute = getattr(scheduler, 'execute_run', None)
-            if callable(execute):
+            if callable(start):
+                # Runs may take minutes (agents, workflows); the request only
+                # starts it. Progress is read from the run list.
+                start(run, task)
+            elif callable(execute):
                 result = await execute(run, task)
                 if _value(run, 'status') == 'running' and result is not None:
                     try:
@@ -551,6 +619,9 @@ class ScheduleService:
         row = method(require_workspace_uuid(context), schedule_uuid, run_uuid)
         row = await row if inspect.isawaitable(row) else row
         if row is not None:
+            stop = getattr(getattr(self.ap, 'scheduler_mgr', None), 'cancel_run', None)
+            if callable(stop):
+                stop(run_uuid)
             await self._audit(
                 require_workspace_uuid(context),
                 'cancel_run',

@@ -113,8 +113,10 @@ async def test_workflow_service_reconciles_cron_and_interval_triggers():
     assert by_key['start-cron']['cron_expression'] == '0 9 * * 1-5'
     assert by_key['start-cron']['timezone'] == 'Asia/Shanghai'
     assert by_key['start-cron']['action_spec_json']['bot_uuid'] == 'bot-1'
-    assert by_key['start-every']['schedule_type'] == 'interval'
-    assert by_key['start-every']['interval_seconds'] == 900
+    # ``every`` keeps its minute-of-day meaning in the workflow time zone.
+    assert by_key['start-every']['schedule_type'] == 'cron'
+    assert by_key['start-every']['cron_expression'] == '*/15 * * * *'
+    assert by_key['start-every']['timezone'] == 'Asia/Shanghai'
 
     # Disabling archives projected tasks; re-enabling reactivates them cleanly.
     await service._reconcile_schedules('ws-1', 'wf-1', {**workflow, 'is_enabled': False})
@@ -130,6 +132,56 @@ async def test_workflow_service_reconciles_cron_and_interval_triggers():
     # Deleting archives all projected tasks.
     await service._reconcile_schedules('ws-1', 'wf-1', None)
     assert await repo.list_tasks('ws-1') == []
+
+
+@pytest.mark.asyncio
+async def test_startup_projects_schedules_of_workflows_saved_before_the_scheduler():
+    repo = _MemoryRepo()
+    rows = {
+        'ws-1': [SimpleNamespace(uuid='wf-1'), SimpleNamespace(uuid='wf-2')],
+        'ws-2': [SimpleNamespace(uuid='wf-3')],
+    }
+    workflows = {
+        'wf-1': {'name': 'A', 'is_enabled': True, 'triggers': [{'type': 'schedule', 'start': 's', 'every': 45}]},
+        'wf-2': {'name': 'B', 'is_enabled': True, 'triggers': [{'type': 'message', 'start': 'm'}]},
+        'wf-3': {
+            'name': 'C',
+            'is_enabled': True,
+            'triggers': [{'type': 'schedule', 'start': 's', 'cron': '0 8 * * *'}],
+        },
+    }
+    current = {}
+
+    async def execute_async(statement):
+        return SimpleNamespace(all=lambda: rows[current['workspace']])
+
+    bindings = [SimpleNamespace(workspace_uuid='ws-1'), SimpleNamespace(workspace_uuid='ws-2')]
+    ap = SimpleNamespace(
+        scheduler_mgr=SimpleNamespace(repository=repo),
+        workspace_service=SimpleNamespace(list_active_execution_bindings=AsyncMock(return_value=bindings)),
+        persistence_mgr=SimpleNamespace(execute_async=execute_async),
+        logger=SimpleNamespace(warning=lambda *_: None),
+    )
+    service = WorkflowService(ap)
+
+    async def context_for(workspace_uuid):
+        current['workspace'] = workspace_uuid
+        return workspace_uuid
+
+    service.execution_context_for_workspace = context_for
+    service._serialize = lambda row: {'uuid': row.uuid, **workflows[row.uuid]}
+
+    assert await service.reconcile_all_schedules() == 3
+    (interval,) = await repo.list_tasks('ws-1')
+    # 45 minutes has no cron form: an interval aligned to the minute-of-day grid.
+    assert (interval['schedule_type'], interval['interval_seconds']) == ('interval', 2700)
+    assert interval['next_run_at'].minute % 15 == 0
+    (cron,) = await repo.list_tasks('ws-2')
+    assert (cron['owner_ref'], cron['cron_expression']) == ('wf-3', '0 8 * * *')
+
+    # Idempotent: a second startup keeps the same tasks and pending occurrences.
+    await service.reconcile_all_schedules()
+    assert [row['next_run_at'] for row in await repo.list_tasks('ws-1')] == [interval['next_run_at']]
 
 
 @pytest.mark.asyncio
