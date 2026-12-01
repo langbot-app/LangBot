@@ -14,7 +14,6 @@ from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestCont
 from langbot.pkg.api.http.controller.groups.apikeys import ApiKeysRouterGroup
 from langbot.pkg.api.http.controller.groups.files import FilesRouterGroup, _storage_owner
 from langbot.pkg.api.http.controller.groups.plugins import (
-    PluginsRouterGroup,
     _get_request_origin,
     _is_plugin_not_installed,
 )
