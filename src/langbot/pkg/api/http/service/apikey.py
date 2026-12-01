@@ -154,7 +154,11 @@ class ApiKeyService:
             return None
 
         global_secret = self.ap.instance_config.data.get('api', {}).get('global_api_key', '')
-        if global_secret and secrets.compare_digest(secret, global_secret):
+        if (
+            isinstance(global_secret, str)
+            and global_secret
+            and secrets.compare_digest(secret.encode('utf-8'), global_secret.encode('utf-8'))
+        ):
             workspace_service = getattr(self.ap, 'workspace_service', None)
             if workspace_service is None or workspace_service.policy.multi_workspace_enabled:
                 return None
@@ -186,7 +190,6 @@ class ApiKeyService:
             return None
         discovered_workspace_uuid = key.workspace_uuid
         discovered_key_id = key.id
-        now = self._utcnow()
 
         async def bind_and_record_use() -> tuple[typing.Any, typing.Any] | None:
             # Re-read inside the tenant transaction. A revoke/expiry racing
@@ -211,10 +214,13 @@ class ApiKeyService:
                 scoped_key = scoped_result.first()
             if scoped_key is None or scoped_key.status != apikey.ApiKeyStatus.ACTIVE.value:
                 return None
-            if scoped_key.expires_at is not None and scoped_key.expires_at <= now:
+            if scoped_key.expires_at is not None and scoped_key.expires_at <= self._utcnow():
                 return None
 
             binding = await self.ap.workspace_service.get_execution_binding(discovered_workspace_uuid)
+            now = self._utcnow()
+            if scoped_key.expires_at is not None and scoped_key.expires_at <= now:
+                return None
             updated = await self.ap.persistence_mgr.execute_async(
                 sqlalchemy.update(apikey.ApiKey)
                 .where(
