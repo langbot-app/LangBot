@@ -113,6 +113,39 @@ async def test_current_checks_and_workspace_confirmations(service, monkeypatch):
     assert (payload.author, payload.plugin_name, payload.delete_data) == ('langbot-team', 'EssentialCommands', False)
 
 
+async def test_fresh_workspaces_and_bots_created_after_the_upgrade_have_no_checks(service):
+    admin_only = {'builtin': {'model': {'enabled': True, 'permission': 'admins'}}}
+
+    async def add_bot(ws, uuid):
+        await service.ap.persistence_mgr.execute_async(
+            sa.insert(Bot).values(
+                uuid=uuid,
+                workspace_uuid=ws,
+                name=uuid,
+                description='',
+                adapter='http',
+                adapter_config={},
+                event_bindings=[],
+                command_settings=admin_only,
+            )
+        )
+
+    # A workspace that never went through the upgrade (fresh deployment, new Cloud workspace).
+    await add_bot('other', 'fresh')
+    assert await service.list_upgrade_checks('other') == {'items': [], 'reports': []}
+
+    # An upgraded workspace whose 0059 report lists the bots that existed back then.
+    await service.ap.persistence_mgr.execute_async(
+        sa.update(WorkspaceMetadata)
+        .where(WorkspaceMetadata.workspace_uuid == 'own', WorkspaceMetadata.key == REPORT_PREFIX + '0059')
+        .values(value=json.dumps({'route_overrides': [{'bot_uuid': 'own', 'route_id': 'chat'}], 'bots': ['own']}))
+    )
+    await add_bot('own', 'later')
+    checks = await service.list_upgrade_checks('own')
+    assert {item['params'].get('bot_uuid') for item in checks['items']} == {None, 'own'}
+    assert all('bots' not in report for report in checks['reports'])
+
+
 async def test_promotion_is_workspace_scoped_and_rechecks(service):
     with pytest.raises(WorkspaceNotFoundError):
         await service.promote_route_policy('other', 'own')
