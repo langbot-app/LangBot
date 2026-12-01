@@ -639,6 +639,42 @@ class BotService:
             if isinstance(binding, dict) and binding.get('id') and isinstance(binding.get('policy'), dict):
                 current_policies[str(binding['id'])] = binding['policy']
 
+        pipeline_uuids = set()
+        agent_uuids = set()
+        for raw_binding in bindings:
+            if not isinstance(raw_binding, dict):
+                continue
+            target_type = str(raw_binding.get('target_type') or '').strip()
+            target_uuid = str(raw_binding.get('target_uuid') or '').strip()
+            if target_type == 'pipeline' and target_uuid:
+                pipeline_uuids.add(target_uuid)
+            elif target_type == 'agent' and target_uuid:
+                agent_uuids.add(target_uuid)
+
+        pipelines = {}
+        if pipeline_uuids:
+            result = await self.ap.persistence_mgr.execute_async(
+                scope_statement(
+                    sqlalchemy.select(persistence_pipeline.LegacyPipeline).where(
+                        persistence_pipeline.LegacyPipeline.uuid.in_(pipeline_uuids)
+                    ),
+                    persistence_pipeline.LegacyPipeline,
+                    context,
+                )
+            )
+            pipelines = {pipeline.uuid: pipeline for pipeline in result.scalars().all()}
+
+        agents = {}
+        if agent_uuids:
+            result = await self.ap.persistence_mgr.execute_async(
+                scope_statement(
+                    sqlalchemy.select(persistence_agent.Agent).where(persistence_agent.Agent.uuid.in_(agent_uuids)),
+                    persistence_agent.Agent,
+                    context,
+                )
+            )
+            agents = {agent.uuid: agent for agent in result.scalars().all()}
+
         normalized: list[dict] = []
         for index, raw_binding in enumerate(bindings):
             if not isinstance(raw_binding, dict):
@@ -653,26 +689,10 @@ class BotService:
             if target_type == 'pipeline':
                 if not self._is_message_event_pattern(event_pattern):
                     raise ValueError('Pipeline can only be bound to message.received')
-                result = await self.ap.persistence_mgr.execute_async(
-                    scope_statement(
-                        sqlalchemy.select(persistence_pipeline.LegacyPipeline.uuid).where(
-                            persistence_pipeline.LegacyPipeline.uuid == target_uuid
-                        ),
-                        persistence_pipeline.LegacyPipeline,
-                        context,
-                    )
-                )
-                if result.first() is None:
+                if target_uuid not in pipelines:
                     raise ValueError('Pipeline not found')
             elif target_type == 'agent':
-                result = await self.ap.persistence_mgr.execute_async(
-                    scope_statement(
-                        sqlalchemy.select(persistence_agent.Agent).where(persistence_agent.Agent.uuid == target_uuid),
-                        persistence_agent.Agent,
-                        context,
-                    )
-                )
-                agent = result.first()
+                agent = agents.get(target_uuid)
                 if agent is None or agent.kind != target_type:
                     raise ValueError('Processor not found')
                 if not self._agent_supports_event_pattern(agent.supported_event_patterns, event_pattern):
