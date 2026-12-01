@@ -1,0 +1,215 @@
+"""Unit tests bridging workflow schedule triggers to SchedulerEngine."""
+
+from __future__ import annotations
+
+import datetime as dt
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from langbot.pkg.api.http.service.workflow import WorkflowService
+from langbot.pkg.schedule.spi import ErrorBucket, ScheduledExecutionContext
+from langbot.pkg.workflow.schedule_executor import WorkflowScheduledExecutor
+
+
+class _MemoryRepo:
+    def __init__(self) -> None:
+        self.tasks: dict[str, dict] = {}
+        self.targets: dict[tuple[str, int], dict] = {}
+        self._seq = 0
+
+    async def list_tasks(self, workspace_uuid: str, *, include_archived: bool = False):
+        return [
+            dict(row)
+            for row in self.tasks.values()
+            if row['workspace_uuid'] == workspace_uuid and (include_archived or row.get('status') != 'archived')
+        ]
+
+    async def create_task(self, workspace_uuid: str, values: dict):
+        self._seq += 1
+        row = {'uuid': f'task-{self._seq}', 'workspace_uuid': workspace_uuid, **values}
+        self.tasks[row['uuid']] = row
+        return dict(row)
+
+    async def update_task(self, workspace_uuid: str, task_uuid: str, values: dict):
+        row = self.tasks[task_uuid]
+        row.update(values)
+        return dict(row)
+
+    async def archive_task(self, workspace_uuid: str, task_uuid: str, *, reason: str | None = None):
+        row = self.tasks[task_uuid]
+        row['status'] = 'archived'
+        row['enabled'] = False
+        row['archive_reason'] = reason
+        return dict(row)
+
+    async def create_run_targets(self, workspace_uuid: str, run_uuid: str, targets: list[dict]):
+        rows = []
+        for item in targets:
+            row = {'workspace_uuid': workspace_uuid, 'run_uuid': run_uuid, **item}
+            self.targets[(run_uuid, int(item['target_index']))] = row
+            rows.append(row)
+        return rows
+
+    async def record_target(self, workspace_uuid: str, run_uuid: str, target_index: int, **values):
+        row = self.targets.setdefault(
+            (run_uuid, target_index),
+            {'workspace_uuid': workspace_uuid, 'run_uuid': run_uuid, 'target_index': target_index},
+        )
+        row.update(values)
+        return dict(row)
+
+
+def _ctx(action_spec: dict, *, workspace_uuid: str = 'ws-1', task_uuid: str = 'task-1', run_uuid: str = 'run-1'):
+    return ScheduledExecutionContext(
+        workspace_uuid=workspace_uuid,
+        task_uuid=task_uuid,
+        run_uuid=run_uuid,
+        occurrence_key='sched:2026-12-01T09:00:00',
+        trigger_source='schedule',
+        scheduled_for=dt.datetime(2026, 12, 1, 9, 0, 0),
+        attempt=1,
+        action_type='workflow',
+        action_spec=action_spec,
+        timeout_seconds=60,
+    )
+
+
+@pytest.mark.asyncio
+async def test_workflow_service_reconciles_cron_and_interval_triggers():
+    repo = _MemoryRepo()
+    ap = SimpleNamespace(scheduler_mgr=SimpleNamespace(repository=repo))
+    service = WorkflowService(ap)
+
+    workflow = {
+        'uuid': 'wf-1',
+        'name': 'Daily digest',
+        'timezone': 'Asia/Shanghai',
+        'is_enabled': True,
+        'triggers': [
+            {
+                'type': 'schedule',
+                'start': 'start-cron',
+                'cron': '0 9 * * 1-5',
+                'bot_uuid': 'bot-1',
+                'targets': [{'type': 'group', 'id': 'g-1'}],
+            },
+            {
+                'type': 'schedule',
+                'start': 'start-every',
+                'every': 15,
+                'bot_uuid': 'bot-1',
+                'targets': [{'type': 'person', 'id': 'u-1'}],
+            },
+        ],
+    }
+
+    await service._reconcile_schedules('ws-1', 'wf-1', workflow)
+    active = await repo.list_tasks('ws-1')
+    assert len(active) == 2
+    by_key = {row['owner_key']: row for row in active}
+    assert by_key['start-cron']['schedule_type'] == 'cron'
+    assert by_key['start-cron']['cron_expression'] == '0 9 * * 1-5'
+    assert by_key['start-cron']['timezone'] == 'Asia/Shanghai'
+    assert by_key['start-cron']['action_spec_json']['bot_uuid'] == 'bot-1'
+    assert by_key['start-every']['schedule_type'] == 'interval'
+    assert by_key['start-every']['interval_seconds'] == 900
+
+    # Disabling archives projected tasks; re-enabling reactivates them cleanly.
+    await service._reconcile_schedules('ws-1', 'wf-1', {**workflow, 'is_enabled': False})
+    assert await repo.list_tasks('ws-1') == []
+    archived = await repo.list_tasks('ws-1', include_archived=True)
+    assert all(row['status'] == 'archived' and row['archive_reason'] == 'workflow_start_deleted' for row in archived)
+
+    await service._reconcile_schedules('ws-1', 'wf-1', workflow)
+    reactivated = await repo.list_tasks('ws-1')
+    assert len(reactivated) == 2
+    assert all(row['status'] == 'active' and row['archive_reason'] is None for row in reactivated)
+
+    # Deleting archives all projected tasks.
+    await service._reconcile_schedules('ws-1', 'wf-1', None)
+    assert await repo.list_tasks('ws-1') == []
+
+
+@pytest.mark.asyncio
+async def test_workflow_scheduled_executor_fans_out_bot_targets_and_isolates_failures():
+    repo = _MemoryRepo()
+    delivered: list[tuple[dict, str]] = []
+
+    async def run_triggered(workflow, trigger_type, data, target=None, start=None):
+        if target['id'] == 'g-bad':
+            raise RuntimeError('rate limited')
+        delivered.append((target, start))
+
+    async def run_event_delivery(fn, *args, **kwargs):
+        return await fn(*args, **kwargs)
+
+    bot = SimpleNamespace(
+        enable=True,
+        workspace_uuid='ws-1',
+        bot_entity=SimpleNamespace(uuid='bot-1'),
+        _run_event_delivery=run_event_delivery,
+        run_triggered_workflow=run_triggered,
+    )
+    workflow_service = SimpleNamespace(
+        get_workflow=AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': True}),
+    )
+    ap = SimpleNamespace(
+        workflow_service=workflow_service,
+        platform_mgr=SimpleNamespace(bots=[bot]),
+        scheduler_mgr=SimpleNamespace(repository=repo),
+    )
+
+    executor = WorkflowScheduledExecutor(ap)
+    result = await executor.execute(
+        _ctx(
+            {
+                'type': 'workflow',
+                'workflow_uuid': 'wf-1',
+                'start_step_id': 'start-1',
+                'bot_uuid': 'bot-1',
+                'targets': [{'type': 'group', 'id': 'g-ok'}, {'type': 'group', 'id': 'g-bad'}],
+            }
+        )
+    )
+
+    assert result.status == 'completed'
+    assert result.status_reason == 'partial_target_failure'
+    assert delivered == [({'type': 'group', 'id': 'g-ok'}, 'start-1')]
+    assert repo.targets[('run-1', 0)]['status'] == 'completed'
+    assert repo.targets[('run-1', 1)]['status'] == 'failed'
+    assert 'rate limited' in repo.targets[('run-1', 1)]['error_message']
+
+
+@pytest.mark.asyncio
+async def test_workflow_scheduled_executor_standalone_and_error_classification():
+    execute_workflow = AsyncMock(return_value={'uuid': 'exec-9', 'status': 'completed'})
+    workflow_service = SimpleNamespace(
+        get_workflow=AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': True}),
+        execute_workflow=execute_workflow,
+    )
+    ap = SimpleNamespace(workflow_service=workflow_service, platform_mgr=SimpleNamespace(bots=[]))
+    executor = WorkflowScheduledExecutor(ap)
+
+    ok = await executor.execute(_ctx({'type': 'workflow', 'workflow_uuid': 'wf-1', 'start_step_id': 'start-1'}))
+    assert ok.status == 'completed'
+    assert ok.result_summary == 'workflow execution exec-9'
+    assert execute_workflow.await_count == 1
+
+    # Missing workflow -> PERMANENT_INVALID
+    workflow_service.get_workflow = AsyncMock(return_value=None)
+    missing = await executor.execute(_ctx({'type': 'workflow', 'workflow_uuid': 'wf-404', 'start_step_id': 'start-1'}))
+    assert missing.error_bucket == ErrorBucket.PERMANENT_INVALID
+
+    # Disabled workflow -> SKIPPED
+    workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': False})
+    disabled = await executor.execute(_ctx({'type': 'workflow', 'workflow_uuid': 'wf-1', 'start_step_id': 'start-1'}))
+    assert disabled.error_bucket == ErrorBucket.SKIPPED
+
+    # Unavailable bot -> TEMPORARY_UNAVAILABLE
+    workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': True})
+    no_bot = await executor.execute(
+        _ctx({'type': 'workflow', 'workflow_uuid': 'wf-1', 'start_step_id': 'start-1', 'bot_uuid': 'bot-missing'})
+    )
+    assert no_bot.error_bucket == ErrorBucket.TEMPORARY_UNAVAILABLE

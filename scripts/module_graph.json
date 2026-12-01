@@ -907,6 +907,7 @@
         "agent",
         "entity",
         "persistence",
+        "schedule",
         "storage",
         "utils"
       ]

@@ -132,6 +132,7 @@ class WorkflowScheduleReconciler:
             'source_revision': source_revision,
             'enabled': True,
             'status': 'active',
+            'archive_reason': None,
         }
         if existing is not None and bool(_value(existing, 'manual_paused', False)):
             values['manual_paused'] = True

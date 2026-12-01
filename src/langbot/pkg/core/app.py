@@ -444,7 +444,7 @@ class Application:
                     core_entities.LifecycleControlScope.PLATFORM,
                 ],
             )
-            if getattr(self, 'workflow_scheduler', None) is not None:
+            if getattr(self, 'workflow_scheduler', None) is not None and self.scheduler_mgr is None:
                 self.task_mgr.create_task(
                     self.workflow_scheduler.run(),
                     name='workflow-scheduler',
