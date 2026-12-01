@@ -36,6 +36,30 @@ def png_attachment_data():
     return base64.b64encode(image.getvalue()).decode()
 
 
+def pdf_with_text(text: str) -> bytes:
+    stream = f'BT /F1 12 Tf 20 100 Td ({text}) Tj ET'.encode()
+    objects = [
+        b'<< /Type /Catalog /Pages 2 0 R >>',
+        b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] '
+        b'/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+        b'<< /Length ' + str(len(stream)).encode() + b' >>\nstream\n' + stream + b'\nendstream',
+        b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]
+    output = bytearray(b'%PDF-1.4\n')
+    offsets = []
+    for index, obj in enumerate(objects, 1):
+        offsets.append(len(output))
+        output.extend(f'{index} 0 obj\n'.encode() + obj + b'\nendobj\n')
+    xref_offset = len(output)
+    output.extend(f'xref\n0 {len(objects) + 1}\n'.encode() + b'0000000000 65535 f \n')
+    output.extend(b''.join(f'{offset:010} 00000 n \n'.encode() for offset in offsets))
+    output.extend(
+        f'trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n'.encode()
+    )
+    return bytes(output)
+
+
 def context(account='alice', workspace='workspace-a', manage=True):
     permissions = {Permission.RESOURCE_VIEW, Permission.RUNTIME_OPERATE}
     if manage:
@@ -237,6 +261,7 @@ def test_assistant_extracts_pdf_and_rejects_encrypted_pdf():
     writer.write(output)
     mime = 'application/pdf'
     assert _extract_document('blank.pdf', mime, output.getvalue()) == ''
+    assert 'PDF_TEXT_PROBE' in _extract_document('readable.pdf', mime, pdf_with_text('PDF_TEXT_PROBE'))
 
     encrypted = io.BytesIO()
     writer = PdfWriter()
