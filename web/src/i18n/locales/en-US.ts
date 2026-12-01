@@ -357,7 +357,8 @@ const enUS = {
     addAttachment: 'Add attachment',
     removeAttachment: 'Remove attachment',
     dropFiles: 'Drop files to attach',
-    attachmentUnsupported: 'Supported: JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF, and WebP',
+    attachmentUnsupported:
+      'Supported: JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF, and WebP',
     attachmentTooLarge: 'Attachment exceeds the size limit',
     send: 'Send',
   },

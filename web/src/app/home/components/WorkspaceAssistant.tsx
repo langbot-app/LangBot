@@ -116,10 +116,13 @@ type AssistantAttachment = {
 
 function attachmentIcon(name: string) {
   const extension = name.split('.').pop()?.toLowerCase();
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(extension || '')) return FileImage;
-  if (['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(extension || '')) return FileAudio;
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(extension || ''))
+    return FileImage;
+  if (['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(extension || ''))
+    return FileAudio;
   if (['mp4', 'mov', 'webm', 'mkv'].includes(extension || '')) return FileVideo;
-  if (['zip', '7z', 'tar', 'gz', 'rar'].includes(extension || '')) return FileArchive;
+  if (['zip', '7z', 'tar', 'gz', 'rar'].includes(extension || ''))
+    return FileArchive;
   if (['csv', 'xls', 'xlsx'].includes(extension || '')) return FileSpreadsheet;
   if (['json', 'yaml', 'yml', 'xml'].includes(extension || '')) return FileCode;
   return FileText;
@@ -127,39 +130,74 @@ function attachmentIcon(name: string) {
 
 function UserMessageContent({ content }: { content: unknown }) {
   const blocks = Array.isArray(content) ? content : null;
-  const text = typeof content === 'string'
-    ? content
-    : blocks?.filter((block) => block?.type === 'text').map((block) => block.text || '').join('') || '';
+  const text =
+    typeof content === 'string'
+      ? content
+      : blocks
+          ?.filter((block) => block?.type === 'text')
+          .map((block) => block.text || '')
+          .join('') || '';
   const names: string[] = [];
-  const marker = /Extracted text from attachment\s+("(?:\\.|[^"\\])*"|[^:\n]+):/g;
+  const marker =
+    /Extracted text from attachment\s+("(?:\\.|[^"\\])*"|[^:\n]+):/g;
   for (const match of text.matchAll(marker)) {
     try {
-      names.push(match[1].startsWith('"') ? JSON.parse(match[1]) : match[1].trim());
+      names.push(
+        match[1].startsWith('"') ? JSON.parse(match[1]) : match[1].trim(),
+      );
     } catch {
       names.push(match[1].trim());
     }
   }
-  for (const match of text.matchAll(/\[Attached image: ([^\]]+)\]/g)) names.push(match[1]);
+  for (const match of text.matchAll(/\[Attached image: ([^\]]+)\]/g))
+    names.push(match[1]);
   const cleanText = text
-    .replace(/\n\nExtracted text from attachment [\s\S]*?(?=\n\nExtracted text from attachment |$)/g, '')
+    .replace(
+      /\n\nExtracted text from attachment [\s\S]*?(?=\n\nExtracted text from attachment |$)/g,
+      '',
+    )
     .replace(/\n?\[Attached image: [^\]]+\]/g, '')
     .trim();
-  const imageBlocks = blocks?.filter((block) => block?.type === 'image_base64') || [];
-  const attachments = [...names, ...imageBlocks.map((block) => block.file_name).filter(Boolean)];
+  const imageBlocks =
+    blocks?.filter((block) => block?.type === 'image_base64') || [];
+  const attachments = [
+    ...names,
+    ...imageBlocks.map((block) => block.file_name).filter(Boolean),
+  ];
   const uniqueNames = [...new Set(attachments)];
   return (
     <div className="space-y-2">
-      {cleanText && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">{cleanText}</p>}
+      {cleanText && (
+        <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+          {cleanText}
+        </p>
+      )}
       {uniqueNames.map((name) => {
         const Icon = attachmentIcon(name);
         const image = imageBlocks.find((block) => block.file_name === name);
-        return <div key={name} className="w-48 max-w-full overflow-hidden rounded-lg border border-border/60 bg-background/50">
-          {image?.image_base64 && <img src={image.image_base64} alt={name} className="h-24 w-full object-cover" />}
-          <div className="flex items-center gap-2 px-2.5 py-2">
-            <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="truncate text-xs" title={name}>{name}</span>
+        return (
+          <div
+            key={name}
+            className="w-48 max-w-full overflow-hidden rounded-lg border border-border/60 bg-background/50"
+          >
+            {image?.image_base64 && (
+              <img
+                src={image.image_base64}
+                alt={name}
+                className="h-24 w-full object-cover"
+              />
+            )}
+            <div className="flex items-center gap-2 px-2.5 py-2">
+              <Icon
+                className="size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <span className="truncate text-xs" title={name}>
+                {name}
+              </span>
+            </div>
           </div>
-        </div>;
+        );
       })}
     </div>
   );
@@ -848,13 +886,18 @@ function AssistantPanel({
         '.yml': 'application/yaml',
         '.txt': 'text/plain',
         '.csv': 'text/csv',
-        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.docx':
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.xlsx':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         '.pdf': 'application/pdf',
       };
-      const extension = Object.keys(extensionMime).find((value) => lower.endsWith(value));
+      const extension = Object.keys(extensionMime).find((value) =>
+        lower.endsWith(value),
+      );
       const isDocument = !!extension;
-      const isText = !!extension && !['.docx', '.xlsx', '.pdf'].includes(extension);
+      const isText =
+        !!extension && !['.docx', '.xlsx', '.pdf'].includes(extension);
       const mime = extension ? extensionMime[extension] : file.type;
       const isImage = [
         'image/png',
@@ -870,7 +913,12 @@ function AssistantPanel({
         toast.error(t('assistant.attachmentTooLarge'));
         continue;
       }
-      if (attachments.reduce((total, item) => total + item.size, 0) + accepted.reduce((total, item) => total + item.size, 0) + file.size > 10 * 1024 * 1024) {
+      if (
+        attachments.reduce((total, item) => total + item.size, 0) +
+          accepted.reduce((total, item) => total + item.size, 0) +
+          file.size >
+        10 * 1024 * 1024
+      ) {
         toast.error(t('assistant.attachmentTooLarge'));
         continue;
       }
@@ -1436,7 +1484,9 @@ function AssistantPanel({
                           defaultCollapsed
                         />
                       ) : message.role === 'user' ? (
-                        <div key={index} className="min-w-0 max-w-full"><UserMessageContent content={message.content} /></div>
+                        <div key={index} className="min-w-0 max-w-full">
+                          <UserMessageContent content={message.content} />
+                        </div>
                       ) : (
                         <div
                           key={index}

@@ -358,7 +358,8 @@ const jaJP = {
     addAttachment: '添付ファイルを追加',
     removeAttachment: '添付ファイルを削除',
     dropFiles: 'ドロップして添付',
-    attachmentUnsupported: 'JSON、YAML、TXT、CSV、DOCX、XLSX、PDF、PNG、JPEG、GIF、WebP に対応しています',
+    attachmentUnsupported:
+      'JSON、YAML、TXT、CSV、DOCX、XLSX、PDF、PNG、JPEG、GIF、WebP に対応しています',
     attachmentTooLarge: '添付ファイルのサイズが上限を超えています',
     send: '送信',
   },

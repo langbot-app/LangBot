@@ -331,7 +331,8 @@ const zhHans = {
     addAttachment: '添加附件',
     removeAttachment: '移除附件',
     dropFiles: '松开以添加附件',
-    attachmentUnsupported: '支持 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 和 PNG/JPEG/GIF/WebP 图片',
+    attachmentUnsupported:
+      '支持 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 和 PNG/JPEG/GIF/WebP 图片',
     attachmentTooLarge: '附件超出大小限制',
     send: '发送',
   },

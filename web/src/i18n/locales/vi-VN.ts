@@ -348,7 +348,8 @@ const viVN = {
     addAttachment: 'Thêm tệp đính kèm',
     removeAttachment: 'Xóa tệp đính kèm',
     dropFiles: 'Thả tệp để đính kèm',
-    attachmentUnsupported: 'Hỗ trợ JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF và WebP',
+    attachmentUnsupported:
+      'Hỗ trợ JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF và WebP',
     attachmentTooLarge: 'Tệp đính kèm vượt quá giới hạn kích thước',
     send: 'Gửi',
   },

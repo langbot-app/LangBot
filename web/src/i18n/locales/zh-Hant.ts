@@ -330,7 +330,8 @@ const zhHant = {
     addAttachment: '新增附件',
     removeAttachment: '移除附件',
     dropFiles: '放開以新增附件',
-    attachmentUnsupported: '支援 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 和 PNG/JPEG/GIF/WebP 圖片',
+    attachmentUnsupported:
+      '支援 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 和 PNG/JPEG/GIF/WebP 圖片',
     attachmentTooLarge: '附件超出大小限制',
     send: '傳送',
   },
