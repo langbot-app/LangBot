@@ -209,8 +209,10 @@ def package(runner_e2e_tmpdir):  # noqa: F811
 
 
 @pytest.mark.skipif(not sys.platform.startswith('linux'), reason='reads /proc')
-@pytest.mark.parametrize('target', ['pipeline', 'agent'])
-@pytest.mark.parametrize('adapter', ['lark-omni', 'lark'])
+# The legacy adapter only routes messages to pipelines.
+@pytest.mark.parametrize(
+    ('adapter', 'target'), [('lark-omni', 'pipeline'), ('lark-omni', 'agent'), ('lark', 'pipeline')]
+)
 def test_feishu_video_reaches_the_codex_workspace(
     runner_client,  # noqa: F811
     runner_e2e_tmpdir,  # noqa: F811
@@ -221,8 +223,6 @@ def test_feishu_video_reaches_the_codex_workspace(
     adapter,
     target,
 ):
-    if adapter == 'lark' and target == 'agent':
-        pytest.skip('legacy adapters only route messages to pipelines')
     client = runner_client
     token = _init_and_auth(client)
     headers = {'Authorization': f'Bearer {token}'}
