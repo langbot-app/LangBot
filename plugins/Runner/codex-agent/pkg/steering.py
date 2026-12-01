@@ -75,6 +75,12 @@ async def _pull_followup_prompts(api: RunnerAPIProxy, mode: str) -> list[str]:
             text = item.input.to_text().strip()
         except Exception:
             text = ""
+        if getattr(item.input, "attachments", None):
+            # A follow-up's files are not addressable from the active run.
+            text = (
+                f"{text}\n\n[The attachments of this follow-up message were not received. "
+                "Ask the user to send them again after this task finishes; do not guess their content.]"
+            ).strip()
         if text:
             prompts.append(text)
             if claim and item.delivery_id:

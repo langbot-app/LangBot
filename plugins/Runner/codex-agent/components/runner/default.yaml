@@ -39,6 +39,16 @@ spec:
       type: string
       required: false
       default: ''
+    - name: session-prompt
+      label:
+        en_US: Session Prompt
+        zh_Hans: 会话开场提示词
+      description:
+        en_US: Fixed instructions added at the start of every new Codex session. A resumed session keeps the prompt it started with.
+        zh_Hans: 每个新 Codex 会话开始时注入的固定指令。恢复的会话沿用它开始时的提示词。
+      type: text
+      required: false
+      default: ''
     - name: advanced-settings
       label:
         en_US: Advanced Settings

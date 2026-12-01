@@ -518,7 +518,12 @@ EXECUTION_OPERATIONS = (
     ),
     ExecutionOperation(
         'read_input_attachment',
-        _input('ExecutionReadInputAttachmentInput', ref=(Text, ...)),
+        _input(
+            'ExecutionReadInputAttachmentInput',
+            ref=(Text, ...),
+            offset=(Nonnegative | None, None),
+            length=(Positive | None, None),
+        ),
         _output(
             'ExecutionInputAttachmentOutput',
             ref=(str, ...),
@@ -526,6 +531,7 @@ EXECUTION_OPERATIONS = (
             mime_type=(str | None, None),
             size=(int, ...),
             content=(str, ...),
+            offset=(int | None, None),
         ),
         'run',
     ),
