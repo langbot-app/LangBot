@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import inspect
 from typing import Any
 
-from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
-from langbot_plugin.api.entities.builtin.runner.input import AgentInput
-
 from .runner.host_models import AgentBinding, AgentEventEnvelope, BindingScope
+from .schedule_event import build_schedule_event, is_skip
 from ..schedule.schemas import AgentActionSpec
 from ..schedule.spi import ErrorBucket, ScheduledExecutionContext, ScheduledExecutionResult
 from ..platform.schedule_delivery import ScheduleDeliveryError, ScheduleDeliveryService
@@ -28,12 +25,15 @@ class AgentScheduledExecutor:
         orchestrator: Any | None = None,
         runner: Any | None = None,
         delivery_service: ScheduleDeliveryService | None = None,
+        conversation_executor: Any | None = None,
     ):
         self.ap = ap
         self.agent_service = agent_service or getattr(ap, 'agent_service', None)
         self.orchestrator = orchestrator or getattr(ap, 'agent_run_orchestrator', None)
         self.runner = runner
         self.delivery = delivery_service or ScheduleDeliveryService(ap)
+        # Runs whose answer goes to a bot conversation use the conversation path.
+        self.conversation_executor = conversation_executor
 
     async def _agent(self, workspace_uuid: str, agent_uuid: str) -> Any:
         service = self.agent_service
@@ -64,30 +64,22 @@ class AgentScheduledExecutor:
 
     @staticmethod
     def _event(context: ScheduledExecutionContext, spec: AgentActionSpec) -> AgentEventEnvelope:
-        return AgentEventEnvelope(
-            event_id=f'schedule:{context.run_uuid}',
-            event_type='schedule.triggered',
-            event_time=int(dt.datetime.now(dt.timezone.utc).timestamp()),
-            source='scheduler',
-            bot_id=spec.response_delivery.bot_uuid,
-            workspace_id=context.workspace_uuid,
-            conversation_id=(
-                spec.response_delivery.target.target_id
-                if spec.conversation_mode == 'target_session' and spec.response_delivery.target
-                else f'schedule:{context.task_uuid}'
-            ),
-            input=AgentInput(text=spec.prompt_template),
-            delivery=DeliveryContext(
-                surface='scheduler',
-                automatic_reply=False,
-                supports_streaming=False,
-                reply_target=(spec.response_delivery.target.model_dump() if spec.response_delivery.target else None),
-            ),
-            data={
-                'origin_schedule_task_uuid': context.origin_schedule_task_uuid or context.task_uuid,
-                'trigger_depth': context.trigger_depth,
-                'artifact_ids': list(spec.artifact_ids),
-            },
+        """A ``schedule.triggered`` event in the task's own conversation; never a user message."""
+        return build_schedule_event(
+            workspace_uuid=context.workspace_uuid,
+            task_uuid=context.task_uuid,
+            run_uuid=context.run_uuid,
+            task_name=context.task_name,
+            trigger_source=context.trigger_source,
+            scheduled_for=context.scheduled_for,
+            timezone_name=context.timezone,
+            instruction=spec.prompt_template,
+            # Only members create Agent tasks in this phase.
+            instruction_author='member',
+            allow_skip=False,
+            origin_schedule_task_uuid=context.origin_schedule_task_uuid,
+            trigger_depth=context.trigger_depth,
+            extra={'artifact_ids': list(spec.artifact_ids)},
         )
 
     async def _invoke(
@@ -99,7 +91,14 @@ class AgentScheduledExecutor:
         else:
             if self.orchestrator is None or not callable(getattr(self.orchestrator, 'run', None)):
                 raise RuntimeError('agent orchestrator is unavailable')
-            result = self.orchestrator.run(event, binding)
+            execution_context = await self.delivery._execution_context(context.workspace_uuid, '')
+            if not hasattr(execution_context, 'workspace_uuid'):
+                raise RuntimeError('Workspace execution binding is unavailable')
+            result = self.orchestrator.run(
+                event,
+                binding,
+                adapter_context={'_execution_context': execution_context},
+            )
         if inspect.isawaitable(result):
             return await result
         if hasattr(result, '__aiter__'):
@@ -173,6 +172,32 @@ class AgentScheduledExecutor:
                 ErrorBucket.PERMANENT_INVALID, reason='invalid_action_spec', error_message=str(exc)
             )
 
+        delivery = spec.response_delivery
+        if delivery.mode == 'bot_target' and delivery.condition != 'on_failure' and self.runner is None:
+            # Legacy tasks that answer into a bot conversation now run as a
+            # ``conversation`` task with a fixed Agent: the event enters that
+            # conversation, and the bot's policy, transcript and monitoring apply.
+            executor = self.conversation_executor
+            if executor is None:
+                from ..platform.schedule_conversation import ConversationScheduledExecutor
+
+                executor = self.conversation_executor = ConversationScheduledExecutor(
+                    self.ap, delivery_service=self.delivery
+                )
+            if not delivery.target or not delivery.bot_uuid:
+                return ScheduledExecutionResult.failure(ErrorBucket.PERMANENT_INVALID, reason='invalid_action_spec')
+            if await self._agent(context.workspace_uuid, spec.agent_uuid) is None:
+                return ScheduledExecutionResult.failure(ErrorBucket.PERMANENT_INVALID, reason='agent_not_found')
+            return await executor.run(
+                context,
+                bot_uuid=delivery.bot_uuid,
+                target_type=delivery.target.target_type,
+                target_id=delivery.target.target_id,
+                agent_uuid=spec.agent_uuid,
+                instruction=spec.prompt_template,
+                allow_skip=delivery.condition == 'on_non_empty',
+            )
+
         result: Any = None
         try:
             agent = await self._agent(context.workspace_uuid, spec.agent_uuid)
@@ -186,7 +211,7 @@ class AgentScheduledExecutor:
             delivery = spec.response_delivery
             should_deliver = delivery.mode == 'bot_target' and delivery.target is not None
             if delivery.condition == 'on_non_empty':
-                should_deliver = should_deliver and bool(text) and text != '[NO_REPLY]'
+                should_deliver = should_deliver and not is_skip(text)
             elif delivery.condition == 'on_failure':
                 should_deliver = False
             target_key = (

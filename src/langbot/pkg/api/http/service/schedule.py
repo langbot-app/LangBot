@@ -303,6 +303,7 @@ class ScheduleService:
             data['timezone'] = await self._workspace_timezone(workspace_uuid)
         values = _stored(self._schedule_values(data))
         self._pin_caller_plugin(context, values)
+        await self._check_conversation(context, values)
         row = await self.repository.create_task(workspace_uuid, values)
         await self._audit(workspace_uuid, 'create', _value(row, 'uuid'))
         return _dump(row)
@@ -311,6 +312,41 @@ class ScheduleService:
         from ....i18n.workspace import get_workspace_timezone
 
         return await get_workspace_timezone(self.ap, workspace_uuid)
+
+    @staticmethod
+    def _instruction_author(context: TenantContext) -> str:
+        """Who wrote a conversation task's instruction, from the caller, never from input."""
+        if not isinstance(context, RequestContext):
+            return 'member'
+        kind = context.principal.principal_type
+        if kind in (PrincipalType.PLUGIN, PrincipalType.PROCESSOR):
+            return 'agent'
+        if kind is PrincipalType.PUBLIC_BOT:
+            return 'end_user'
+        return 'member'
+
+    async def _check_conversation(self, context: TenantContext, values: dict[str, Any]) -> None:
+        """A conversation task must name an existing bot and, when fixed, an existing Agent."""
+        action = values.get('action_spec_json')
+        if not isinstance(action, dict) or action.get('type') != 'conversation':
+            return
+        action['instruction_author'] = self._instruction_author(context)
+        bot_service = getattr(self.ap, 'bot_service', None)
+        if bot_service is not None and callable(getattr(bot_service, 'get_bot', None)):
+            bot = bot_service.get_bot(context, action['bot_uuid'], include_secret=False)
+            if inspect.isawaitable(bot):
+                bot = await bot
+            if bot is None:
+                raise ValueError('bot not found')
+        processor = action.get('processor') or {}
+        if processor.get('mode') == 'agent':
+            agent_service = getattr(self.ap, 'agent_service', None)
+            if agent_service is not None and callable(getattr(agent_service, 'get_agent', None)):
+                agent = agent_service.get_agent(context, processor['agent_uuid'])
+                if inspect.isawaitable(agent):
+                    agent = await agent
+                if not agent or agent.get('kind') not in {'agent', 'event_processor'}:
+                    raise ValueError('agent not found')
 
     @staticmethod
     def _pin_caller_plugin(context: TenantContext, values: dict[str, Any]) -> None:
@@ -336,6 +372,7 @@ class ScheduleService:
             values = self._schedule_values(merged)
         values = _stored(values)
         self._pin_caller_plugin(context, values)
+        await self._check_conversation(context, values)
         if (
             any(
                 key in schedule_data
