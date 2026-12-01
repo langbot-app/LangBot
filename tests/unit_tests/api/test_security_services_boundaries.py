@@ -63,7 +63,7 @@ def factor(monkeypatch):
 
 def _session_for(service, monkeypatch):
     session = MagicMock()
-    session.execute = AsyncMock()
+    session.execute = AsyncMock(return_value=SimpleNamespace(rowcount=1))
     session.begin.return_value = nullcontext()
     monkeypatch.setattr(service, '_session_factory', lambda: lambda: nullcontext(session))
     return session
@@ -112,6 +112,7 @@ async def test_totp_stores_the_matched_counter(factor, monkeypatch):
     assert update.whereclause.compare(
         sqlalchemy.and_(
             TotpCredential.uuid == 'credential-a',
+            TotpCredential.disabled_at.is_(None),
             sqlalchemy.or_(TotpCredential.last_used_counter.is_(None), TotpCredential.last_used_counter < 4),
         )
     )
@@ -183,7 +184,11 @@ async def test_confirmation_activates_only_pending_factor_and_returns_backup_cod
     confirmed = await service.confirm_enrollment('account-a', '359152')
     update = session.execute.await_args.args[0]
     assert update.whereclause.compare(
-        sqlalchemy.and_(TotpCredential.uuid == 'credential-a', TotpCredential.confirmed_at.is_(None))
+        sqlalchemy.and_(
+            TotpCredential.uuid == 'credential-a',
+            TotpCredential.confirmed_at.is_(None),
+            TotpCredential.disabled_at.is_(None),
+        )
     )
     params = update.compile().params
     assert (params['confirmed_at'], params['last_used_at'], params['last_used_counter']) == (NOW, NOW, 2)
@@ -213,7 +218,9 @@ async def test_disable_retires_factor_and_removes_only_account_recovery_codes(fa
     assert await service.disable('account-a', code='proof') is True
     verify.assert_awaited_once_with('account-a', 'proof', allow_recovery=True)
     update, delete = [call.args[0] for call in session.execute.await_args_list]
-    assert update.is_update and update.whereclause.compare(TotpCredential.account_uuid == 'account-a')
+    assert update.is_update and update.whereclause.compare(
+        sqlalchemy.and_(TotpCredential.uuid == 'credential-a', TotpCredential.disabled_at.is_(None))
+    )
     assert update.compile().params['disabled_at'] == NOW
     assert delete.is_delete and delete.whereclause.compare(TotpRecoveryCode.account_uuid == 'account-a')
 
