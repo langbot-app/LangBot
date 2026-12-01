@@ -36,6 +36,7 @@ from pkg.daemon_relay import (
     agent_runtime_daemon_config_from_plugin_config,
     get_agent_runtime_daemon_hub,
 )
+from pkg.input_files import deliver_attachments
 from pkg.runtime_support import local_workspace, serialize_codex_session, terminate_process_group
 from pkg.steering import resume_checkpoint, run_with_steering
 
@@ -729,6 +730,7 @@ class NativeCodexRunner(Runner):
             "daemon_connect_timeout": _to_float(data.get("daemon-connect-timeout"), 30.0),
             "timeout": _to_float(data.get("timeout"), DEFAULT_TIMEOUT_SECONDS),
             "streaming": _to_bool(data.get("streaming"), True),
+            "session_prompt": str(data.get("session-prompt") or "").strip(),
             "reuse_session": _to_bool(data.get("reuse-session"), True),
             "approval_policy": None if approval_policy == "inherit" else approval_policy,
             "sandbox_mode": None if sandbox_mode == "inherit" else sandbox_mode,
@@ -794,6 +796,8 @@ class NativeCodexRunner(Runner):
         try:
             config = self._validate_config(ctx)
             prompt = _input_text(ctx)
+            attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
+            prompt = "\n\n".join(part for part in (prompt, attachments) if part)
             if not prompt:
                 raise NativeCliError("input text is required", code="codex.empty_input")
 
@@ -876,6 +880,7 @@ class NativeCodexRunner(Runner):
                     sandbox_mode=config["sandbox_mode"],
                     approval_grant=approval_grant,
                     initial_stdin=initial_stdin,
+                    session_prompt=config["session_prompt"],
                 )
             ) as event_stream:
                 async for result in event_stream:
@@ -920,6 +925,7 @@ class NativeCodexRunner(Runner):
                 "streaming": config["streaming"],
                 "approval_policy": config["approval_policy"],
                 "sandbox_mode": config["sandbox_mode"],
+                "session_prompt": config["session_prompt"],
                 "mcp_servers": config["mcp_servers"],
                 "langbot_assets_enabled": config["langbot_assets_enabled"],
                 "require_resume": ctx.runtime.metadata.get("recovery", {}).get("mode") == "resume",
@@ -990,6 +996,7 @@ class NativeCodexDaemon(AgentRuntimeDaemonClient):
                             dict(payload["approval_grant"]) if isinstance(payload.get("approval_grant"), dict) else None
                         ),
                         initial_stdin=b"",
+                        session_prompt=str(config.get("session_prompt") or ""),
                     )
                 ) as event_stream:
                     async for event in event_stream:
@@ -1023,6 +1030,7 @@ async def _run_cli_process(
     sandbox_mode: str | None = None,
     approval_grant: dict[str, str] | None = None,
     initial_stdin: bytes = b"",
+    session_prompt: str = "",
 ) -> typing.AsyncGenerator[RunnerResult, None]:
     try:
         async with contextlib.aclosing(
@@ -1041,6 +1049,7 @@ async def _run_cli_process(
                 sandbox_mode=sandbox_mode,
                 approval_grant=approval_grant,
                 initial_stdin=initial_stdin,
+                session_prompt=session_prompt,
             )
         ) as event_stream:
             async for event in event_stream:
@@ -1166,6 +1175,7 @@ class _CodexAppServerClient:
         approval_policy: str | None,
         sandbox_mode: str | None,
         require_resume: bool = False,
+        session_prompt: str = "",
     ) -> str:
         if resume_session_id:
             try:
@@ -1211,7 +1221,8 @@ class _CodexAppServerClient:
                 "sandbox": sandbox_mode,
                 "config": None,
                 "baseInstructions": None,
-                "developerInstructions": None,
+                # Only a new thread starts with the prompt; a resumed one already has it.
+                "developerInstructions": session_prompt or None,
                 "compactPrompt": None,
                 "includeApplyPatchTool": None,
                 "experimentalRawEvents": False,
@@ -1501,6 +1512,7 @@ async def _run_cli_process_events(
     sandbox_mode: str | None = None,
     approval_grant: dict[str, str] | None = None,
     initial_stdin: bytes = b"",
+    session_prompt: str = "",
 ) -> typing.AsyncGenerator[dict[str, typing.Any], None]:
     try:
         process = await asyncio.create_subprocess_exec(
@@ -1548,6 +1560,7 @@ async def _run_cli_process_events(
                 sandbox_mode=sandbox_mode,
                 require_resume=require_resume
                 or bool(ctx and ctx.runtime.metadata.get("recovery", {}).get("mode") == "resume"),
+                session_prompt=session_prompt,
             )
             if thread_id:
                 result_sequence += 1

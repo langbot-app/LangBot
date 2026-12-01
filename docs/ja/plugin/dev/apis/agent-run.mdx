@@ -212,6 +212,8 @@ if data is None:
 
 `await ctx.read_input_attachment_content(ref, mode="auto", offset=0, max_chars=8192, page_start=1, page_end=None)` は同じrun権限で、制限付きテキストまたは構造化メディアを返します。モードと制限は [Artifactの読み取り](/ja/develop/artifacts) を参照してください。新メソッドには対応するCore、SDK、Runtimeが必要です。LocalAgentと一緒に更新してください。
 
+`await ctx.api.read_input_attachment_chunk(ref, offset=0, length=4194304)` は添付ファイルの一部を読み取ります。Runner は最大 100 MiB のファイルを、全体をメモリに保持せずに保存できます。`chunk.is_last` になるまで `offset + len(chunk.data)` から続けて読み取ります。先に `ctx.context.available_apis.input_attachment_chunks` を確認し、古い Host では 10 MiB までの `read_input_attachment` を使用してください。
+
 ### Box と添付ファイル
 
 Box の有効化、取得、再利用方針は Runner が決めます。リソースの取得には [LangBot API](/ja/plugin/dev/apis/common#box-サンドボックス)、実行中の操作には以下を使います。

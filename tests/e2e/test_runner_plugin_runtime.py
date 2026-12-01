@@ -448,7 +448,7 @@ def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_po
     config['system']['disabled_adapters'] = [
         yaml.safe_load(path.read_text(encoding='utf-8'))['metadata']['name']
         for path in sorted(adapters.glob('*.yaml'))
-        if path.stem not in {'websocket', 'http_bot'}
+        if path.stem not in {'websocket', 'http_bot', 'lark'}
     ]
     with open(config_path, 'w', encoding='utf-8') as f:
         yaml.safe_dump(config, f, default_flow_style=False)

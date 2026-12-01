@@ -25,6 +25,7 @@ from lark_oapi.api.im.v1 import (
 )
 
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
+from langbot.pkg.platform import lark_resource
 from langbot.pkg.utils import httpclient
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
@@ -219,17 +220,14 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     )
                 )
             elif tag == 'file':
-                file_key = ele.get('file_key') or ''
-                file_name = ele.get('file_name') or 'file'
-                file_data = await LarkMessageConverter._download_resource(
-                    api_client, message.message_id, file_key, 'file'
-                )
+                components.append(await LarkMessageConverter._inbound_file(api_client, message.message_id, ele))
+            elif tag == 'media':
                 components.append(
-                    platform_message.File(
-                        id=file_key,
-                        name=file_name,
-                        size=file_data.pop('size', 0),
-                        **file_data,
+                    lark_resource.deferred_file(
+                        message.message_id,
+                        ele.get('file_key') or '',
+                        ele.get('file_name') or '',
+                        default_name='video.mp4',
                     )
                 )
 
@@ -274,7 +272,33 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     'duration': content.get('duration', 0),
                 }
             ]
+        if message.message_type == 'media':
+            return [
+                {
+                    'tag': 'media',
+                    'file_key': content.get('file_key', ''),
+                    'file_name': content.get('file_name', ''),
+                }
+            ]
         return [{'tag': 'text', 'text': json.dumps(content, ensure_ascii=False), 'style': []}]
+
+    @staticmethod
+    async def _inbound_file(
+        api_client: lark_oapi.Client, message_id: str, ele: dict
+    ) -> platform_message.MessageComponent:
+        file_key = ele.get('file_key') or ''
+        file_name = ele.get('file_name') or 'file'
+        data = await lark_resource.read_inline_file(api_client, message_id, file_key)
+        if data is None:
+            return lark_resource.deferred_file(message_id, file_key, file_name, default_name='file')
+        mime_type = mimetypes.guess_type(file_name)[0] or 'application/octet-stream'
+        encoded = (await asyncio.to_thread(base64.b64encode, data)).decode()
+        return platform_message.File(
+            id=file_key,
+            name=file_name,
+            size=len(data),
+            base64=f'data:{mime_type};base64,{encoded}',
+        )
 
     @staticmethod
     def _split_text_mentions(text: str, mentions: list) -> list[dict]:

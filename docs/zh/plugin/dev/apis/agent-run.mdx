@@ -214,6 +214,8 @@ if data is None:
 
 `await ctx.read_input_attachment_content(ref, mode="auto", offset=0, max_chars=8192, page_start=1, page_end=None)` 使用同一冻结 run 权限，返回有界文本或结构化媒体。模式和限额见 [Artifact 读取](/zh/develop/artifacts)。该新方法要求匹配的 Core、SDK 和 Runtime，应与 LocalAgent 插件一同升级。
 
+`await ctx.api.read_input_attachment_chunk(ref, offset=0, length=4194304)` 读取附件的一部分，Runner 可以保存最大 100 MiB 的文件而不必整份放进内存。从 `offset + len(chunk.data)` 继续读，直到 `chunk.is_last`。先检查 `ctx.context.available_apis.input_attachment_chunks`；旧版 Host 请退回到限 10 MiB 的 `read_input_attachment`。
+
 ### Box 与附件
 
 Box 是否启用、何时创建以及如何复用，由运行器决定。获取状态和申请 Box 使用 [LangBot API](/zh/plugin/dev/apis/common#box-沙箱)；当前运行的绑定和附件操作使用下列方法。
