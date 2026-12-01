@@ -644,6 +644,9 @@ class WebSocketAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter)
             owner_bot: Optional RuntimeBot that owns this pipeline (e.g. a web_page_bot).
                        When provided, its identity is used for logging and session tracking.
         """
+        if not isinstance(message_data, dict):
+            raise ValueError('message payload must be an object')
+
         pipeline_uuid = connection.pipeline_uuid
         session_type = connection.session_type
         conversation_key = self._conversation_key(pipeline_uuid, connection.session_id)
@@ -653,6 +656,10 @@ class WebSocketAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter)
         use_session = self.websocket_group_session if session_type == 'group' else self.websocket_person_session
 
         message_chain_obj = message_data.get('message', [])
+        if not isinstance(message_chain_obj, list) or any(
+            not isinstance(component, dict) for component in message_chain_obj
+        ):
+            raise ValueError('message must be a list of objects')
 
         await self._process_image_components(connection, message_chain_obj)
 

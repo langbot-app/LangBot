@@ -315,8 +315,13 @@ class HttpBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
 
         Returns (event, session_id, session_type, message_id).
         """
-        session_id = str(data['session_id'])
+        raw_session_id = data['session_id']
+        if raw_session_id is None or not str(raw_session_id):
+            raise ValueError('session_id must not be empty')
+        session_id = str(raw_session_id)
         session_type = data.get('session_type') or self.config.get('default_session_type', 'person')
+        if session_type not in ('person', 'group'):
+            raise ValueError('session_type must be person or group')
         sender_meta = data.get('sender') or {}
         sender_name = str(sender_meta.get('name', 'User'))
 
@@ -362,8 +367,8 @@ class HttpBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
 
         try:
             event, session_id, session_type, message_id = self._build_event(data)
-        except Exception as e:  # noqa: BLE001
-            return self._err('bad_request', f'failed to parse message: {e}')
+        except Exception:  # noqa: BLE001
+            return self._err('bad_request', 'message is invalid')
 
         listener = self.listeners.get(type(event))
         if listener is None:
@@ -394,8 +399,13 @@ class HttpBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         if 'session_id' not in data:
             return self._err('bad_request', 'session_id is required')
 
-        session_id = str(data['session_id'])
+        raw_session_id = data['session_id']
+        if raw_session_id is None or not str(raw_session_id):
+            return self._err('bad_request', 'session_id must not be empty')
+        session_id = str(raw_session_id)
         session_type = data.get('session_type') or self.config.get('default_session_type', 'person')
+        if session_type not in ('person', 'group'):
+            return self._err('bad_request', 'session_type must be person or group')
         launcher_type = 'group' if session_type == 'group' else 'person'
 
         removed = await self._reset_session(launcher_type, session_id)
@@ -492,7 +502,7 @@ class HttpBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
                 state.queue.get_nowait()
             except asyncio.QueueEmpty:
                 pass
-            await self.logger.warning(f'http_bot outbound queue full for session {session_id}; dropped oldest')
+            await self.logger.warning('http_bot outbound queue full; dropped oldest')
             state.queue.put_nowait(payload)
 
     async def _outbound_worker(self, session_id: str, state: _SessionOutbound) -> None:
@@ -510,7 +520,7 @@ class HttpBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
             try:
                 await self._deliver_callback(payload)
             except Exception as e:  # noqa: BLE001
-                await self.logger.error(f'http_bot callback delivery failed for {session_id}: {e}')
+                await self.logger.error(f'http_bot callback delivery failed ({type(e).__name__})')
             finally:
                 state.queue.task_done()
                 state.last_active = time.monotonic()
@@ -541,11 +551,11 @@ class HttpBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
                     if resp.status < 400:
                         return
                     if resp.status < 500 or attempt > max_retries:
-                        await self.logger.warning(f'http_bot callback {callback_url} -> {resp.status}, giving up')
+                        await self.logger.warning(f'http_bot callback failed with status {resp.status}, giving up')
                         return
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 if attempt > max_retries:
-                    await self.logger.warning(f'http_bot callback {callback_url} failed after {attempt} tries: {e}')
+                    await self.logger.warning(f'http_bot callback failed after {attempt} tries ({type(e).__name__})')
                     return
             await asyncio.sleep(min(2 ** (attempt - 1), 30))
 
@@ -663,9 +673,9 @@ class HttpBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
             try:
                 await asyncio.wait_for(wait_for_turn(), timeout=timeout)
             except asyncio.TimeoutError:
-                await self.logger.warning(f'http_bot sync wait timed out for session {session_id}')
+                await self.logger.warning('http_bot sync wait timed out')
             except Exception:
-                await self.logger.warning(f'http_bot sync listener failed for session {session_id}')
+                await self.logger.warning('http_bot sync listener failed')
         finally:
             self.sync_waiters.pop(session_id, None)
             state = self.outbound_states.get(session_id)

@@ -25,7 +25,12 @@ from ......i18n import language, t
 from ......i18n.workspace import get_workspace_language
 from ......utils import httpclient, paths
 from ......platform.sources.websocket_manager import WebSocketScope, is_valid_session_id, ws_connection_manager
-from .websocket_chat import create_scoped_duplex_tasks, wait_for_duplex_tasks
+from .websocket_chat import (
+    WebSocketMessageError,
+    create_scoped_duplex_tasks,
+    decode_websocket_message,
+    wait_for_duplex_tasks,
+)
 
 logger = logging.getLogger(__name__)
 _AUTH_TIMEOUT_SECONDS = 10.0
@@ -107,7 +112,7 @@ class EmbedRouterGroup(group.RouterGroup):
         """Require the embed session token as the first WebSocket frame."""
 
         raw_message = await asyncio.wait_for(quart.websocket.receive(), timeout=_AUTH_TIMEOUT_SECONDS)
-        payload = await asyncio.to_thread(json.loads, raw_message)
+        payload = await asyncio.to_thread(decode_websocket_message, raw_message)
         if not isinstance(payload, dict) or payload.get('type') != 'authenticate':
             raise ValueError('Authentication is required')
         token = str(payload.get('token') or '')
@@ -447,7 +452,7 @@ class EmbedRouterGroup(group.RouterGroup):
                 message = await quart.websocket.receive()
                 await ws_connection_manager.update_activity(connection.connection_id)
                 try:
-                    data = await asyncio.to_thread(json.loads, message)
+                    data = await asyncio.to_thread(decode_websocket_message, message)
                     message_type = data.get('type', 'message')
 
                     if message_type == 'ping':
@@ -466,8 +471,10 @@ class EmbedRouterGroup(group.RouterGroup):
                     else:
                         pass
 
-                except json.JSONDecodeError:
-                    await connection.send_queue.put({'type': 'error', 'message': t('Invalid JSON format')})
+                except WebSocketMessageError as exc:
+                    await connection.send_queue.put({'type': 'error', 'message': str(exc)})
+                except ValueError:
+                    await connection.send_queue.put({'type': 'error', 'message': 'Invalid WebSocket message'})
 
         except Exception as e:
             logger.error(f'Embed receive error: {e}', exc_info=True)

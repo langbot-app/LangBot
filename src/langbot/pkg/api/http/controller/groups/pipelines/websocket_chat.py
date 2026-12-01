@@ -24,6 +24,32 @@ from ......utils import bounded_executor
 logger = logging.getLogger(__name__)
 _AUTH_TIMEOUT_SECONDS = 10.0
 _DUPLEX_DRAIN_TIMEOUT_SECONDS = 0.25
+_MAX_WEBSOCKET_FRAME_BYTES = 1 * 1024 * 1024
+
+
+class WebSocketMessageError(ValueError):
+    """A malformed WebSocket frame with a safe client-facing message."""
+
+
+def decode_websocket_message(raw_message: str | bytes | bytearray) -> dict:
+    """Decode one bounded JSON object received from a chat WebSocket."""
+
+    if isinstance(raw_message, str):
+        raw_size = len(raw_message.encode('utf-8'))
+    elif isinstance(raw_message, (bytes, bytearray)):
+        raw_size = len(raw_message)
+    else:
+        raise WebSocketMessageError('Invalid WebSocket frame')
+    if raw_size > _MAX_WEBSOCKET_FRAME_BYTES:
+        raise WebSocketMessageError('WebSocket message exceeds 1 MiB')
+
+    try:
+        payload = json.loads(raw_message)
+    except (TypeError, ValueError, RecursionError):
+        raise WebSocketMessageError('Invalid JSON format') from None
+    if not isinstance(payload, dict):
+        raise WebSocketMessageError('WebSocket message must be a JSON object')
+    return payload
 
 
 def create_scoped_duplex_tasks(
@@ -91,7 +117,7 @@ class WebSocketChatRouterGroup(group.RouterGroup):
         """
 
         raw_message = await asyncio.wait_for(quart.websocket.receive(), timeout=_AUTH_TIMEOUT_SECONDS)
-        payload = await asyncio.to_thread(json.loads, raw_message)
+        payload = await asyncio.to_thread(decode_websocket_message, raw_message)
         if not isinstance(payload, dict) or payload.get('type') != 'authenticate':
             raise ValueError('Authentication is required')
 
@@ -413,7 +439,7 @@ class WebSocketChatRouterGroup(group.RouterGroup):
                 message = await quart.websocket.receive()
                 await ws_connection_manager.update_activity(connection.connection_id)
                 try:
-                    data = await asyncio.to_thread(json.loads, message)
+                    data = await asyncio.to_thread(decode_websocket_message, message)
                     message_type = data.get('type', 'message')
                     if message_type == 'ping':
                         await connection.send_queue.put(
@@ -430,8 +456,10 @@ class WebSocketChatRouterGroup(group.RouterGroup):
                         break
                     else:
                         logger.warning(f'Unknown WebSocket message type: {message_type}')
-                except json.JSONDecodeError:
-                    await connection.send_queue.put({'type': 'error', 'message': t('Invalid JSON format')})
+                except WebSocketMessageError as exc:
+                    await connection.send_queue.put({'type': 'error', 'message': str(exc)})
+                except ValueError:
+                    await connection.send_queue.put({'type': 'error', 'message': 'Invalid WebSocket message'})
 
         except Exception:
             logger.error('Dashboard WebSocket receive error', exc_info=True)
