@@ -406,11 +406,13 @@ class BuildAppStage(stage.BootingStage):
         from ...box.schedule_executor import BoxScriptScheduledExecutor
         from ...platform.schedule_executor import BotMessageScheduledExecutor
         from ...plugin.schedule_executor import PluginScheduledExecutor
+        from ...workflow.schedule_executor import WorkflowScheduledExecutor
 
         ap.scheduler_mgr.registry.replace('agent', AgentScheduledExecutor(ap))
         ap.scheduler_mgr.registry.replace('box_script', BoxScriptScheduledExecutor(ap))
         ap.scheduler_mgr.registry.replace('bot_message', BotMessageScheduledExecutor(ap))
         ap.scheduler_mgr.registry.replace('plugin_handler', PluginScheduledExecutor(ap))
+        ap.scheduler_mgr.registry.replace('workflow', WorkflowScheduledExecutor(ap))
 
         def schedule_alert(workspace_uuid: str, event: str, details: dict) -> None:
             if event == 'circuit_open' and getattr(ap, 'alert_service', None) is not None:

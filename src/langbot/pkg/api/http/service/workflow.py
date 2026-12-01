@@ -24,6 +24,7 @@ from ....workflow.triggers import (
     derive_triggers,
     event_patterns,
     start_for_event,
+    triggers_of,
     upgrade_graph,
     validate_triggers,
 )
@@ -232,6 +233,7 @@ class WorkflowService:
                 **values, uuid=workflow_uuid, workspace_uuid=workspace_uuid
             )
         )
+        await self._reconcile_schedules(workspace_uuid, workflow_uuid, await self.get_workflow(context, workflow_uuid))
         return workflow_uuid
 
     @staticmethod
@@ -278,6 +280,44 @@ class WorkflowService:
                     **values
                 )
             )
+            workspace_uuid = require_workspace_uuid(context)
+            await self._reconcile_schedules(
+                workspace_uuid, workflow_uuid, await self.get_workflow(context, workflow_uuid)
+            )
+
+    async def _reconcile_schedules(self, workspace_uuid: str, workflow_uuid: str, workflow: dict | None) -> None:
+        scheduler_mgr = getattr(self.ap, 'scheduler_mgr', None)
+        repository = getattr(scheduler_mgr, 'repository', None) if scheduler_mgr is not None else None
+        if repository is None:
+            return
+        from ....schedule.reconciler import WorkflowScheduleReconciler
+
+        nodes: list[dict] = []
+        if workflow is not None and workflow.get('is_enabled', True):
+            timezone_name = str(workflow.get('timezone') or 'UTC')
+            workflow_name = str(workflow.get('name') or 'Workflow')
+            for index, trigger in enumerate(triggers_of(workflow, 'schedule')):
+                step_id = str(trigger.get('start') or f'schedule-{index}').strip()
+                node: dict = {
+                    'start_step_id': step_id,
+                    'name': f'{workflow_name} ({step_id})',
+                    'timezone': timezone_name,
+                    'action_spec': {
+                        'type': 'workflow',
+                        'workflow_uuid': workflow_uuid,
+                        'start_step_id': step_id,
+                        'bot_uuid': trigger.get('bot_uuid'),
+                        'targets': list(trigger.get('targets') or []),
+                    },
+                }
+                if trigger.get('every'):
+                    node['schedule_type'] = 'interval'
+                    node['interval_seconds'] = int(trigger['every']) * 60
+                else:
+                    node['schedule_type'] = 'cron'
+                    node['cron_expression'] = str(trigger['cron'])
+                nodes.append(node)
+        await WorkflowScheduleReconciler(repository).reconcile_workflow(workspace_uuid, workflow_uuid, nodes)
 
     @staticmethod
     def check_masked(graph):
@@ -322,6 +362,7 @@ class WorkflowService:
         await self.ap.persistence_mgr.execute_async(
             scope_statement(sqlalchemy.delete(model).where(model.uuid == workflow_uuid), model, context)
         )
+        await self._reconcile_schedules(require_workspace_uuid(context), workflow_uuid, None)
 
     async def copy_workflow(self, context: TenantContext, workflow_uuid: str) -> str:
         original = await self.get_workflow(context, workflow_uuid)
