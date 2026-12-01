@@ -18,6 +18,13 @@ class StopInput(BaseModel):
     revision: int = Field(ge=0, strict=True)
 
 
+class AttachmentInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(min_length=1, max_length=100)
+    data: str = Field(min_length=1, max_length=7 * 1024 * 1024)
+
+
 class TurnInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     revision: int = Field(ge=0, strict=True)
@@ -26,6 +33,7 @@ class TurnInput(BaseModel):
     choices: dict[str, str] | None = Field(default=None, max_length=10)
     continue_run: bool | None = Field(default=None, strict=True)
     model_uuid: UUID | None = None
+    attachments: list[AttachmentInput] = Field(default_factory=list, max_length=5)
 
 
 @group.group_class('assistant', '/api/v1/assistant')
@@ -76,6 +84,7 @@ class AssistantRouterGroup(group.RouterGroup):
                     sum(value is not None for value in (body.text, body.approved, body.choices, body.continue_run)) != 1
                     or (body.text is not None and not body.text.strip())
                     or body.continue_run is False
+                    or (body.attachments and body.text is None)
                 ):
                     return self.http_status(
                         400, 'invalid_input', 'Provide text, approval, setup choices or continuation'
@@ -89,6 +98,7 @@ class AssistantRouterGroup(group.RouterGroup):
                     str(body.model_uuid) if body.model_uuid else None,
                     choices=body.choices,
                     continue_run=body.continue_run is True,
+                    attachments=[item.model_dump() for item in body.attachments],
                 )
                 return self.success(data=service.public_view(conversation))
             except ValidationError:
@@ -106,6 +116,7 @@ class AssistantRouterGroup(group.RouterGroup):
                     sum(value is not None for value in (body.text, body.approved, body.choices, body.continue_run)) != 1
                     or (body.text is not None and not body.text.strip())
                     or body.continue_run is False
+                    or (body.attachments and body.text is None)
                 ):
                     return self.http_status(
                         400, 'invalid_input', 'Provide text, approval, setup choices or continuation'

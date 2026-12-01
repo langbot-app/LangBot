@@ -355,6 +355,11 @@ const jaJP = {
     running:
       '処理中、または結果の保存前に中断されました。アシスタントを開き直して更新してください。',
     placeholder: '作りたいアプリを説明…',
+    addAttachment: '添付ファイルを追加',
+    removeAttachment: '添付ファイルを削除',
+    dropFiles: 'ドロップして添付',
+    attachmentUnsupported: 'JSON、YAML、PNG、JPEG、GIF、WebP に対応しています',
+    attachmentTooLarge: '添付ファイルのサイズが上限を超えています',
     send: '送信',
   },
   sidebarGuide: {

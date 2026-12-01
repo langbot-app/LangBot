@@ -1,6 +1,7 @@
 """In-process management assistant using the existing model and resource services."""
 
 import asyncio
+import base64
 import contextlib
 import json
 import uuid
@@ -27,6 +28,38 @@ class AssistantError(Exception):
         self.code = code
         self.status = status
         super().__init__(code)
+
+
+def _validate_attachments(attachments):
+    if len(attachments or []) > 5 or sum(len(item.get('data', '')) for item in attachments or []) > 14_000_000:
+        raise AssistantError('invalid_attachment', 400)
+    for item in attachments or []:
+        mime = item.get('mime_type')
+        encoded = item.get('data', '')
+        try:
+            if len(encoded) > 7 * 1024 * 1024:
+                raise ValueError
+            content = base64.b64decode(encoded, validate=True)
+            if mime in {'application/json', 'application/yaml', 'text/yaml', 'text/plain', 'application/x-yaml'}:
+                if len(content) > 1024 * 1024:
+                    raise ValueError
+                content.decode('utf-8')
+            elif mime == 'image/png':
+                if len(content) > 5 * 1024 * 1024 or not content.startswith(b'\x89PNG\r\n\x1a\n'):
+                    raise ValueError
+            elif mime == 'image/jpeg':
+                if len(content) > 5 * 1024 * 1024 or not content.startswith(b'\xff\xd8\xff'):
+                    raise ValueError
+            elif mime == 'image/gif':
+                if len(content) > 5 * 1024 * 1024 or not content.startswith((b'GIF87a', b'GIF89a')):
+                    raise ValueError
+            elif mime == 'image/webp':
+                if len(content) > 5 * 1024 * 1024 or content[:4] != b'RIFF' or content[8:12] != b'WEBP':
+                    raise ValueError
+            else:
+                raise ValueError
+        except (ValueError, UnicodeDecodeError):
+            raise AssistantError('invalid_attachment', 400) from None
 
 
 class AssistantService:
@@ -117,6 +150,7 @@ class AssistantService:
                             on_event=emit,
                             choices=getattr(body, 'choices', None),
                             continue_run=getattr(body, 'continue_run', None) is True,
+                            attachments=getattr(body, 'attachments', []),
                         )
                     except asyncio.CancelledError:
                         conversation = await self.get(context, conversation_id)
@@ -351,8 +385,10 @@ class AssistantService:
         on_event=None,
         choices=None,
         continue_run=False,
+        attachments=None,
     ):
         require_permission(context, Permission.RUNTIME_OPERATE)
+        _validate_attachments(attachments)
         if model_uuid is not None and text is None and not continue_run:
             raise AssistantError('invalid_input', 400)
         if self._slots.locked():
@@ -428,7 +464,60 @@ class AssistantService:
                             {'selected': choices} if choices is not None else {'status': 'revised'},
                         )
                     if text is not None:
-                        conversation['messages'].append(Message(role='user', content=text).model_dump(mode='json'))
+                        content = []
+                        if text:
+                            content.append({'type': 'text', 'text': text})
+                        for item in attachments or []:
+                            name = str(item.get('name', 'attachment'))[:255]
+                            mime = str(item.get('mime_type', ''))
+                            data = str(item.get('data', ''))
+                            if mime in {
+                                'application/json',
+                                'application/yaml',
+                                'text/yaml',
+                                'text/plain',
+                                'application/x-yaml',
+                            }:
+                                import base64
+
+                                try:
+                                    if len(data) > 1400000:
+                                        raise ValueError
+                                    raw = base64.b64decode(data, validate=True)
+                                    if len(raw) > 1024 * 1024:
+                                        raise ValueError
+                                    source = raw.decode('utf-8')
+                                except (ValueError, UnicodeDecodeError):
+                                    raise AssistantError('invalid_attachment', 400)
+                                content.append(
+                                    {
+                                        'type': 'text',
+                                        'text': f'\n\nAttached file `{name}`:\n```\n{source}\n```',
+                                    }
+                                )
+                            elif mime in {'image/png', 'image/jpeg', 'image/gif', 'image/webp'}:
+                                if len(data) > 7 * 1024 * 1024:
+                                    raise AssistantError('invalid_attachment', 400)
+                                content.append(
+                                    {
+                                        'type': 'text',
+                                        'text': f'\n[Attached image: {name}]',
+                                    }
+                                )
+                                content.append(
+                                    {
+                                        'type': 'image_base64',
+                                        'image_base64': f'data:{mime};base64,{data}',
+                                        'file_name': name,
+                                    }
+                                )
+                            else:
+                                raise AssistantError('invalid_attachment', 400)
+                        message = Message(role='user', content=content if attachments else text)
+                        serialized = message.model_dump(mode='json')
+                        if attachments:
+                            serialized = await self.ap.storage_mgr.media_cache.externalize_chain_dump(serialized)
+                        conversation['messages'].append(serialized)
                     await self._save(context, conversation, 'running')
                     try:
                         if not conversation['model_uuid']:

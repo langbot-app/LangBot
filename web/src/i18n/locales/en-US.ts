@@ -354,6 +354,11 @@ const enUS = {
     running:
       'This turn is running, or was interrupted before its result was saved. Reopen the assistant to refresh; check resources before starting over.',
     placeholder: 'Describe your application…',
+    addAttachment: 'Add attachment',
+    removeAttachment: 'Remove attachment',
+    dropFiles: 'Drop files to attach',
+    attachmentUnsupported: 'Supported: JSON, YAML, PNG, JPEG, GIF, and WebP',
+    attachmentTooLarge: 'Attachment exceeds the size limit',
     send: 'Send',
   },
   sidebarGuide: {

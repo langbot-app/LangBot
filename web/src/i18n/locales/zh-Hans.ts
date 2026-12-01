@@ -328,6 +328,11 @@ const zhHans = {
     running:
       '本轮仍在执行，或执行结果尚未保存时发生了中断。重新打开助手可刷新；重新开始前请检查资源。',
     placeholder: '描述你想构建的应用…',
+    addAttachment: '添加附件',
+    removeAttachment: '移除附件',
+    dropFiles: '松开以添加附件',
+    attachmentUnsupported: '仅支持 JSON、YAML 和 PNG/JPEG/GIF/WebP 图片',
+    attachmentTooLarge: '附件超出大小限制',
     send: '发送',
   },
   sidebarGuide: {

@@ -339,6 +339,11 @@ const thTH = {
     running:
       'รอบนี้ยังทำงานอยู่ หรือถูกขัดจังหวะก่อนบันทึกผลลัพธ์ เปิดผู้ช่วยใหม่เพื่อรีเฟรช และตรวจสอบทรัพยากรก่อนเริ่มใหม่',
     placeholder: 'อธิบายแอปที่คุณต้องการ…',
+    addAttachment: 'เพิ่มไฟล์แนบ',
+    removeAttachment: 'นำไฟล์แนบออก',
+    dropFiles: 'วางไฟล์เพื่อแนบ',
+    attachmentUnsupported: 'รองรับ JSON, YAML, PNG, JPEG, GIF และ WebP',
+    attachmentTooLarge: 'ไฟล์แนบมีขนาดเกินกำหนด',
     send: 'ส่ง',
   },
   sidebarGuide: {

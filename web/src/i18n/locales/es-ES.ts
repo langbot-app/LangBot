@@ -351,6 +351,11 @@ const esES = {
     running:
       'Este turno sigue en ejecución o se interrumpió antes de guardar su resultado. Vuelve a abrir el asistente para actualizar; revisa los recursos antes de empezar de nuevo.',
     placeholder: 'Describe tu aplicación…',
+    addAttachment: 'Añadir archivo adjunto',
+    removeAttachment: 'Quitar archivo adjunto',
+    dropFiles: 'Suelta los archivos para adjuntarlos',
+    attachmentUnsupported: 'Se admiten JSON, YAML, PNG, JPEG, GIF y WebP',
+    attachmentTooLarge: 'El archivo adjunto supera el tamaño máximo',
     send: 'Enviar',
   },
   sidebarGuide: {

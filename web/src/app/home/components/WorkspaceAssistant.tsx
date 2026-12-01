@@ -15,6 +15,8 @@ import {
   Square,
   CircleAlert,
   QrCode,
+  Paperclip,
+  X,
 } from 'lucide-react';
 import QrCodeLoginDialog, {
   QrLoginPlatform,
@@ -95,6 +97,14 @@ type Conversation = {
     round?: number;
     tool?: Omit<AssistantTool, 'result'>;
   };
+};
+
+type AssistantAttachment = {
+  name: string;
+  mime_type: string;
+  data: string;
+  size: number;
+  preview?: string;
 };
 
 function HumanReadableArgs({ args }: { args: unknown }) {
@@ -598,6 +608,8 @@ function AssistantPanel({
   const closeTimer = useRef<number | null>(null);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [text, setText] = useState('');
+  const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const [sending, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const busy = sending || loading || conversation?.status === 'running';
@@ -768,6 +780,56 @@ function AssistantPanel({
     }
   }
 
+  async function addFiles(files: FileList | File[]) {
+    const accepted: AssistantAttachment[] = [];
+    for (const file of Array.from(files)) {
+      const lower = file.name.toLowerCase();
+      const yaml = /\.(yaml|yml)$/.test(lower);
+      const isText =
+        /\.(json|yaml|yml)$/.test(lower) || file.type === 'application/json';
+      const mime = yaml ? 'application/yaml' : file.type;
+      const isImage = [
+        'image/png',
+        'image/jpeg',
+        'image/gif',
+        'image/webp',
+      ].includes(mime);
+      if (!isText && !isImage) {
+        toast.error(t('assistant.attachmentUnsupported'));
+        continue;
+      }
+      if (file.size > (isText ? 1024 * 1024 : 5 * 1024 * 1024)) {
+        toast.error(t('assistant.attachmentTooLarge'));
+        continue;
+      }
+      if (attachments.reduce((total, item) => total + item.size, 0) + accepted.reduce((total, item) => total + item.size, 0) + file.size > 10 * 1024 * 1024) {
+        toast.error(t('assistant.attachmentTooLarge'));
+        continue;
+      }
+      if (attachments.length + accepted.length >= 5) break;
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string' ? resolve(reader.result) : reject();
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      accepted.push({
+        name: file.name,
+        mime_type: isText
+          ? lower.endsWith('.json')
+            ? 'application/json'
+            : 'application/yaml'
+          : mime,
+        data: dataUrl.split(',')[1] ?? '',
+        size: file.size,
+        ...(isImage ? { preview: dataUrl } : {}),
+      });
+    }
+    if (accepted.length)
+      setAttachments((current) => [...current, ...accepted].slice(0, 5));
+  }
+
   // Restore the reading position when reopening; new conversations start at the bottom.
   useEffect(() => {
     if (open && messageList.current && !followLatest.current) {
@@ -799,7 +861,7 @@ function AssistantPanel({
       busy ||
       (continueRun && !resumable) ||
       (sendingText &&
-        (!text.trim() ||
+        ((!text.trim() && attachments.length === 0) ||
           !modelUuid ||
           (conversation &&
             !['ready', 'choice'].includes(conversation.status) &&
@@ -807,10 +869,12 @@ function AssistantPanel({
     )
       return;
     const sentText = sendingText ? text.trim() : null;
+    const sentAttachments = sendingText ? attachments : [];
     const sentRevision = conversation?.revision ?? 0;
-    if (sentText) {
+    if (sentText || sentAttachments.length) {
       setPendingText(sentText);
       setText('');
+      setAttachments([]);
     }
     setBusy(true);
     setError(false);
@@ -831,7 +895,13 @@ function AssistantPanel({
         {
           revision: current.revision,
           ...(sendingText
-            ? { text: sentText!, model_uuid: modelUuid }
+            ? {
+                text: sentText || 'Please inspect the attached file(s).',
+                attachments: sentAttachments.map(
+                  ({ name, mime_type, data }) => ({ name, mime_type, data }),
+                ),
+                model_uuid: modelUuid,
+              }
             : continueRun
               ? {
                   continue_run: true,
@@ -1570,11 +1640,67 @@ function AssistantPanel({
             {canUseModels ? (
               <form
                 className={`mx-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] flex shrink-0 flex-col gap-1 rounded-xl p-1.5 ${styles.composer}`}
+                onDragOver={(event) => {
+                  if (event.dataTransfer.types.includes('Files')) {
+                    event.preventDefault();
+                    setDraggingFiles(true);
+                  }
+                }}
+                onDragLeave={(event) => {
+                  if (
+                    !event.currentTarget.contains(
+                      event.relatedTarget as Node | null,
+                    )
+                  )
+                    setDraggingFiles(false);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDraggingFiles(false);
+                  void addFiles(event.dataTransfer.files);
+                }}
                 onSubmit={(event) => {
                   event.preventDefault();
                   void submit();
                 }}
               >
+                {draggingFiles && (
+                  <div className="rounded-md border border-dashed border-primary p-2 text-center text-xs text-primary">
+                    {t('assistant.dropFiles')}
+                  </div>
+                )}
+                {!!attachments.length && (
+                  <div className="flex flex-wrap gap-2 px-1 pt-1">
+                    {attachments.map((file, index) => (
+                      <div
+                        key={`${file.name}-${index}`}
+                        className="flex items-center gap-2 rounded-md border bg-background px-2 py-1 text-xs"
+                      >
+                        {file.preview ? (
+                          <img
+                            src={file.preview}
+                            alt=""
+                            className="size-8 rounded object-cover"
+                          />
+                        ) : (
+                          <Paperclip className="size-3" />
+                        )}
+                        <span className="max-w-32 truncate">{file.name}</span>
+                        <button
+                          type="button"
+                          aria-label={t('assistant.removeAttachment')}
+                          onClick={() =>
+                            setAttachments((current) =>
+                              current.filter((_, i) => i !== index),
+                            )
+                          }
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <textarea
                   ref={input}
                   value={text}
@@ -1643,6 +1769,23 @@ function AssistantPanel({
                       />
                     </div>
                   )}
+                  <label
+                    className="cursor-pointer rounded-md p-1.5 text-muted-foreground hover:bg-muted"
+                    title={t('assistant.addAttachment')}
+                  >
+                    <Paperclip className="size-4" />
+                    <input
+                      type="file"
+                      multiple
+                      accept=".json,.yaml,.yml,image/png,image/jpeg,image/gif,image/webp"
+                      className="sr-only"
+                      onChange={(event) => {
+                        if (event.target.files)
+                          void addFiles(event.target.files);
+                        event.target.value = '';
+                      }}
+                    />
+                  </label>
                   {conversation?.status === 'running' ? (
                     <Button
                       type="button"
@@ -1663,7 +1806,7 @@ function AssistantPanel({
                       aria-label={t('assistant.send')}
                       disabled={
                         busy ||
-                        !text.trim() ||
+                        (!text.trim() && attachments.length === 0) ||
                         !modelUuid ||
                         (!!conversation &&
                           !['ready', 'choice'].includes(conversation.status) &&

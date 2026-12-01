@@ -348,6 +348,11 @@ const ruRU = {
     running:
       'Этот ход ещё выполняется или был прерван до сохранения результата. Откройте ассистента заново для обновления; проверьте ресурсы перед повтором.',
     placeholder: 'Опишите ваше приложение…',
+    addAttachment: 'Добавить вложение',
+    removeAttachment: 'Удалить вложение',
+    dropFiles: 'Перетащите файлы сюда',
+    attachmentUnsupported: 'Поддерживаются JSON, YAML, PNG, JPEG, GIF и WebP',
+    attachmentTooLarge: 'Размер файла превышает ограничение',
     send: 'Отправить',
   },
   sidebarGuide: {

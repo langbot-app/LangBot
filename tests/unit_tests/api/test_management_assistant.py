@@ -15,7 +15,7 @@ from langbot_plugin.api.entities.builtin.provider.message import Message
 from langbot.pkg.api.application.api import ApplicationAPI
 from langbot.pkg.api.http.authz import Permission
 from langbot.pkg.api.http.context import RequestContext, PrincipalContext, PrincipalType, WorkspaceContext
-from langbot.pkg.api.http.service.assistant import AssistantError, AssistantService
+from langbot.pkg.api.http.service.assistant import AssistantError, AssistantService, _validate_attachments
 from langbot.pkg.api.http.service.assistant_tools import execute_tool, validate_call
 from langbot.pkg.entity.persistence.assistant import AssistantConversation
 from langbot.pkg.provider.modelmgr.errors import RequesterError
@@ -115,8 +115,25 @@ async def assistant(tmp_path):
     model = SimpleNamespace(
         provider=provider, model_entity=SimpleNamespace(name='test-model', abilities=['func_call'], extra_args={})
     )
+
+    async def externalize(value):
+        if isinstance(value, list):
+            return [await externalize(item) for item in value]
+        if isinstance(value, dict):
+            if value.get('type') == 'image_base64':
+                return {
+                    **{key: item for key, item in value.items() if key != 'image_base64'},
+                    'image_url': {'url': '/api/v1/files/media/test.png'},
+                    'image_base64': None,
+                }
+            return {
+                key: await externalize(item) if isinstance(item, (dict, list)) else item for key, item in value.items()
+            }
+        return value
+
     ap = SimpleNamespace(
         persistence_mgr=SimpleNamespace(execute_async=execute, tenant_scope=lambda _: nullcontext()),
+        storage_mgr=SimpleNamespace(media_cache=SimpleNamespace(externalize_chain_dump=externalize)),
         workspace_service=SimpleNamespace(
             get_execution_binding=AsyncMock(return_value=SimpleNamespace(instance_uuid='instance'))
         ),
@@ -128,6 +145,38 @@ async def assistant(tmp_path):
     ap.application_api = ApplicationAPI(ap)
     yield AssistantService(ap), ap, provider
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_assistant_accepts_yaml_and_image_attachments(assistant):
+    service, _, provider = assistant
+    provider.invoke_llm.side_effect = None
+    provider.invoke_llm.return_value = Message(role='assistant', content='I can read both attachments.')
+    ctx = context()
+    conversation = await service.create(ctx)
+    result = await service.turn(
+        ctx,
+        conversation['uuid'],
+        0,
+        text='Review these files',
+        attachments=[
+            {'name': 'settings.yaml', 'mime_type': 'application/yaml', 'data': 'Zm9vOiBiYXI='},
+            {'name': 'diagram.png', 'mime_type': 'image/png', 'data': 'iVBORw0KGgo='},
+        ],
+    )
+
+    assert result['status'] == 'ready'
+    user_message = provider.invoke_llm.await_args.kwargs['messages'][-1]
+    payload = user_message.model_dump(mode='json')
+    assert any('foo: bar' in (item.get('text') or '') for item in payload['content'])
+    assert any(
+        (item.get('image_url') or {}).get('url') == '/api/v1/files/media/test.png' for item in payload['content']
+    )
+
+
+def test_assistant_rejects_mime_spoofed_image_attachment():
+    with pytest.raises(AssistantError, match='invalid_attachment'):
+        _validate_attachments([{'name': 'fake.png', 'mime_type': 'image/png', 'data': 'Zm9v'}])
 
 
 @pytest.mark.asyncio

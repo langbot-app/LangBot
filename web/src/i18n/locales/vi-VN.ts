@@ -345,6 +345,11 @@ const viVN = {
     running:
       'Lượt này vẫn đang chạy hoặc bị gián đoạn trước khi lưu kết quả. Mở lại trợ lý để làm mới; kiểm tra tài nguyên trước khi bắt đầu lại.',
     placeholder: 'Mô tả ứng dụng của bạn…',
+    addAttachment: 'Thêm tệp đính kèm',
+    removeAttachment: 'Xóa tệp đính kèm',
+    dropFiles: 'Thả tệp để đính kèm',
+    attachmentUnsupported: 'Hỗ trợ JSON, YAML, PNG, JPEG, GIF và WebP',
+    attachmentTooLarge: 'Tệp đính kèm vượt quá giới hạn kích thước',
     send: 'Gửi',
   },
   sidebarGuide: {

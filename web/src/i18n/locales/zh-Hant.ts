@@ -327,6 +327,11 @@ const zhHant = {
     running:
       '本輪仍在執行，或執行結果尚未儲存時發生了中斷。重新開啟助手可重新整理；重新開始前請檢查資源。',
     placeholder: '描述你想建構的應用…',
+    addAttachment: '新增附件',
+    removeAttachment: '移除附件',
+    dropFiles: '放開以新增附件',
+    attachmentUnsupported: '僅支援 JSON、YAML 和 PNG/JPEG/GIF/WebP 圖片',
+    attachmentTooLarge: '附件超出大小限制',
     send: '傳送',
   },
   sidebarGuide: {
