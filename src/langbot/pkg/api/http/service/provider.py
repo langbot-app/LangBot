@@ -105,7 +105,9 @@ class ModelProviderService:
         return normalized_keys
 
     @staticmethod
-    def _validate_provider_data(provider_data: object, *, require_requester: bool = False) -> dict:
+    def _validate_provider_data(
+        provider_data: object, *, require_requester: bool = False, allow_masked_api_keys: bool = False
+    ) -> dict:
         if not isinstance(provider_data, dict):
             raise ValueError('JSON object required')
         for field in ('name', 'requester', 'base_url'):
@@ -114,7 +116,12 @@ class ModelProviderService:
         if require_requester and not provider_data.get('requester', '').strip():
             raise ValueError('requester is required')
         if 'api_keys' in provider_data:
-            ModelProviderService._normalize_api_keys(provider_data['api_keys'])
+            api_keys = provider_data['api_keys']
+            if allow_masked_api_keys:
+                if api_keys is not None and not isinstance(api_keys, (str, list)):
+                    raise ValueError('api_keys must be a string or list')
+            else:
+                ModelProviderService._normalize_api_keys(api_keys)
         return provider_data
 
     async def get_providers(self, context: TenantContext, include_secret: bool = False) -> list[dict]:
@@ -215,7 +222,7 @@ class ModelProviderService:
 
     async def update_provider(self, context: TenantContext, provider_uuid: str, provider_data: dict) -> None:
         """Update an existing provider"""
-        self._validate_provider_data(provider_data)
+        self._validate_provider_data(provider_data, allow_masked_api_keys=True)
         await self._assert_provider_mutable(context, provider_uuid)
         provider_data = provider_data.copy()
         if self._system_requester_is_reserved(provider_data.get('requester')):

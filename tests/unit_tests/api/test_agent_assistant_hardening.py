@@ -13,6 +13,7 @@ from langbot.pkg.api.http.service import assistant_disclosure
 from langbot.pkg.api.http.service.agent import AgentService
 from langbot.pkg.api.http.service.assistant import AssistantError
 from langbot.pkg.entity.persistence.agent import Agent
+from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 from tests.unit_tests.api.service.test_agent_service import _make_app
 from tests.unit_tests.api.service.test_command_processor_service import DRAW_SCHEMA, manifest
 from tests.unit_tests.api.test_management_assistant import context, proposal
@@ -64,7 +65,7 @@ async def test_agent_config_round_trip_and_workspace_ownership(agents):
     assert await agents.get_agents(foreign) == []
     with pytest.raises(ValueError, match='not found'):
         await agents.update_agent(foreign, agent_id, {'name': 'foreign edit'})
-    with pytest.raises(ValueError, match='not found'):
+    with pytest.raises(WorkspaceNotFoundError, match='not found'):
         await agents.delete_agent(foreign, agent_id)
     with pytest.raises(ValueError, match='not found'):
         await agents.debug_agent(foreign, agent_id, {})
@@ -161,7 +162,7 @@ async def test_empty_array_debug_request_returns_http_400():
         '/api/v1/agents/example/debug', json=[], headers={'Authorization': 'Bearer test-token'}
     )
     assert response.status_code == 400
-    assert (await response.get_json())['msg'] == 'Debug payload must be an object'
+    assert (await response.get_json())['msg'] == 'Expected a JSON object'
 
 
 @pytest.mark.parametrize('encoded', [False, True])
