@@ -1075,3 +1075,32 @@ async def test_lark_stream_card_creation_is_async_and_branded():
     )
     assert card['config']['streaming_mode'] is True
     assert card['body']['elements'][0]['element_id'] == 'streaming_txt'
+
+
+@pytest.mark.parametrize('thread_id', [None, 'omt_1'])
+@pytest.mark.parametrize('chat_type', ['group', 'p2p'])
+def test_each_topic_has_its_own_session(thread_id, chat_type):
+    """Core keys sessions with the legacy event, so both event forms must agree."""
+    from types import SimpleNamespace as NS
+
+    from langbot.pkg.platform.adapters.lark.adapter import LarkAdapter
+    from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
+    from langbot_plugin.api.entities.builtin.platform import events as platform_events
+    from langbot_plugin.api.entities.builtin.platform import message as platform_message
+
+    group = chat_type == 'group'
+    event = platform_events.MessageReceivedEvent(
+        type='message.received',
+        adapter_name='lark-omni',
+        message_id='om_1',
+        message_chain=platform_message.MessageChain([platform_message.Plain(text='hi')]),
+        sender=platform_entities.User(id='ou_1'),
+        chat_type=platform_entities.ChatType.GROUP if group else platform_entities.ChatType.PRIVATE,
+        chat_id='oc_1' if group else 'ou_1',
+        group=platform_entities.UserGroup(id='oc_1', name='') if group else None,
+        timestamp=0,
+        source_platform_object=NS(event=NS(message=NS(thread_id=thread_id))),
+    )
+    expected = 'oc_1_omt_1' if group and thread_id else None
+    for form in (event, event.to_legacy_event()):
+        assert LarkAdapter.get_launcher_id(None, form) == expected

@@ -734,8 +734,10 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
         source_event = getattr(event.source_platform_object, 'event', None)
         message = getattr(source_event, 'message', None) if source_event else None
         thread_id = getattr(message, 'thread_id', None)
-        if thread_id and isinstance(event, platform_events.MessageReceivedEvent) and event.group:
-            return f'{event.group.id}_{thread_id}'
+        # Core keys sessions with the legacy event; both forms carry the group.
+        if thread_id and isinstance(event, (platform_events.MessageReceivedEvent, platform_events.GroupMessage)):
+            if event.group:
+                return f'{event.group.id}_{thread_id}'
         return None
 
     def _verify_webhook_signature(self, request, raw_body: bytes) -> bool:
