@@ -362,7 +362,10 @@ def test_workflow_onebot_message_policy_monitoring_and_delete_guard(
     try:
 
         async def _drive():
-            async with _onebot_peer(workflow_base_url, bot_uuid, token, '42') as peer:
+            async with (
+                _onebot_peer(workflow_base_url, bot_uuid, token, '42') as peer,
+                httpx.AsyncClient(base_url=workflow_base_url, timeout=30.0, trust_env=False) as aclient,
+            ):
                 await peer.emit(peer.message('private', 'friend'))
                 await _wait_peer_text(peer, 'Echo hello (1)', actions=('send_msg', 'send_private_msg'))
 
@@ -375,44 +378,54 @@ def test_workflow_onebot_message_policy_monitoring_and_delete_guard(
                 await peer.emit(group_msg | {'message_id': 11})
                 await _wait_peer_text(peer, 'a longer message for the group', actions=('send_msg', 'send_group_msg'))
 
-        asyncio.run(_drive())
+                # Keep the OneBot socket open until the server receives the echo and persists
+                # both workflow execution records and monitoring traces.
+                deadline = time.monotonic() + 20.0
+                completed: list[dict[str, Any]] = []
+                while time.monotonic() < deadline:
+                    rows = _data(await aclient.get(f'{WORKFLOWS}/{workflow_uuid}/executions', headers=owner))[
+                        'executions'
+                    ]
+                    completed = [row for row in rows if row['status'] == 'completed']
+                    if len(completed) >= 2:
+                        break
+                    await asyncio.sleep(0.1)
+                assert len(completed) >= 2, completed
 
-        deadline = time.monotonic() + 20.0
-        completed: list[dict[str, Any]] = []
-        while time.monotonic() < deadline:
-            rows = _data(client.get(f'{WORKFLOWS}/{workflow_uuid}/executions', headers=owner))['executions']
-            completed = [row for row in rows if row['status'] == 'completed']
-            if len(completed) >= 2:
-                break
-            time.sleep(0.1)
-        assert len(completed) >= 2, completed
-
-        detail = _data(client.get(f'{WORKFLOWS}/{workflow_uuid}/executions/{completed[0]["uuid"]}', headers=owner))
-        assert [step['node_id'] for step in detail['execution']['steps']] == ['start', 'remember', 'reply'], detail
-
-        delivered: list[dict[str, Any]] = []
-        dropped: list[dict[str, Any]] = []
-        deadline = time.monotonic() + 20.0
-        while time.monotonic() < deadline:
-            page = _data(
-                client.get(
-                    f'/api/v1/monitoring/executions?botId={bot_uuid}&summary=false',
-                    headers=owner,
+                detail = _data(
+                    await aclient.get(f'{WORKFLOWS}/{workflow_uuid}/executions/{completed[0]["uuid"]}', headers=owner)
                 )
-            )
-            delivered = [row for row in page['items'] if row.get('handled_by') == f'workflow:{workflow_uuid}']
-            dropped = [row for row in page['items'] if row.get('handling') == 'policy']
-            if len(delivered) >= 2 and dropped:
-                break
-            time.sleep(0.1)
-        assert len(delivered) >= 2 and dropped, (delivered, dropped)
+                assert [step['node_id'] for step in detail['execution']['steps']] == ['start', 'remember', 'reply'], (
+                    detail
+                )
 
-        traces = [
-            _data(client.get(f'/api/v1/monitoring/executions/{row["source"]}/{row["id"]}', headers=owner))
-            for row in [*delivered, dropped[0]]
-        ]
-        trace_blob = json.dumps(traces)
-        assert 'long_text' in trace_blob and 'message_policy' in trace_blob, traces
+                delivered: list[dict[str, Any]] = []
+                dropped: list[dict[str, Any]] = []
+                deadline = time.monotonic() + 20.0
+                while time.monotonic() < deadline:
+                    page = _data(
+                        await aclient.get(
+                            f'/api/v1/monitoring/executions?botId={bot_uuid}&summary=false',
+                            headers=owner,
+                        )
+                    )
+                    delivered = [row for row in page['items'] if row.get('handled_by') == f'workflow:{workflow_uuid}']
+                    dropped = [row for row in page['items'] if row.get('handling') == 'policy']
+                    if len(delivered) >= 2 and dropped:
+                        break
+                    await asyncio.sleep(0.1)
+                assert len(delivered) >= 2 and dropped, (delivered, dropped)
+
+                traces = [
+                    _data(
+                        await aclient.get(f'/api/v1/monitoring/executions/{row["source"]}/{row["id"]}', headers=owner)
+                    )
+                    for row in [*delivered, dropped[0]]
+                ]
+                trace_blob = json.dumps(traces)
+                assert 'long_text' in trace_blob and 'message_policy' in trace_blob, traces
+
+        asyncio.run(_drive())
 
         # Referenced workflow cannot be deleted while still bound to a bot.
         blocked = client.delete(f'{WORKFLOWS}/{workflow_uuid}', headers=owner)
@@ -527,18 +540,28 @@ def test_workflow_platform_events_and_friend_action(
                             },
                         )
                     )
-                assert sim['status'] == 'completed', sim
-                assert sim['replies'] == ['hi u-sim (friend.request_received: simulated)'], sim
-                platform_out = next(step for step in sim['steps'] if step['node_type'] == 'platform')['outputs']
-                assert platform_out['simulated'] is True, platform_out
-                assert platform_out['parameters']['request_id'] == 'sim-1', platform_out
-                assert sum(row['action'] == 'set_friend_add_request' for row in peer.requests) == 1
+                    assert sim['status'] == 'completed', sim
+                    assert sim['replies'] == ['hi u-sim (friend.request_received: simulated)'], sim
+                    platform_out = next(step for step in sim['steps'] if step['node_type'] == 'platform')['outputs']
+                    assert platform_out['simulated'] is True, platform_out
+                    assert platform_out['parameters']['request_id'] == 'sim-1', platform_out
+                    assert sum(row['action'] == 'set_friend_add_request' for row in peer.requests) == 1
+
+                    deadline = time.monotonic() + 20.0
+                    event_execs: list[dict[str, Any]] = []
+                    while time.monotonic() < deadline:
+                        executions = _data(await aclient.get(f'{WORKFLOWS}/{workflow_uuid}/executions', headers=owner))[
+                            'executions'
+                        ]
+                        event_execs = [
+                            row for row in executions if row['status'] == 'completed' and row['trigger'] == 'event'
+                        ]
+                        if len(event_execs) >= 2:
+                            break
+                        await asyncio.sleep(0.1)
+                    assert len(event_execs) >= 2, executions
 
         asyncio.run(_drive())
-
-        executions = _data(client.get(f'{WORKFLOWS}/{workflow_uuid}/executions', headers=owner))['executions']
-        event_execs = [row for row in executions if row['status'] == 'completed' and row['trigger'] == 'event']
-        assert len(event_execs) >= 2, executions
     finally:
         _data(client.delete(f'/api/v1/platform/bots/{bot_uuid}', headers=owner))
         _data(client.delete(f'{WORKFLOWS}/{workflow_uuid}', headers=owner))
