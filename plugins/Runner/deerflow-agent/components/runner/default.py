@@ -31,8 +31,8 @@ class _StreamState:
     """State used while consuming a DeerFlow stream."""
 
     def __init__(self) -> None:
-        self.latest_text = ""
-        self.clarification_text = ""
+        self.latest_text = ''
+        self.clarification_text = ''
         self.task_failures: list[str] = []
         self.seen_message_ids: set[str] = set()
         self.seen_message_order: deque[str] = deque()
@@ -58,8 +58,8 @@ def _image_url_value(value: typing.Any) -> str:
     if isinstance(value, str):
         return value
     if isinstance(value, dict):
-        return str(value.get("url", ""))
-    return str(getattr(value, "url", "") or "")
+        return str(value.get('url', ''))
+    return str(getattr(value, 'url', '') or '')
 
 
 class DefaultRunner(Runner):
@@ -75,58 +75,58 @@ class DefaultRunner(Runner):
     def _validate_config(self, ctx: RunnerContext) -> dict[str, typing.Any]:
         config = ctx.config or {}
 
-        api_base = self._as_string(config, "api-base", "").strip()
-        if not api_base or not api_base.startswith(("http://", "https://")):
-            raise DeerFlowConfigError("api-base must start with http:// or https://")
+        api_base = self._as_string(config, 'api-base', '').strip()
+        if not api_base or not api_base.startswith(('http://', 'https://')):
+            raise DeerFlowConfigError('api-base must start with http:// or https://')
 
         return {
-            "api_base": api_base,
-            "api_key": self._as_string(config, "api-key", ""),
-            "auth_header": self._as_string(config, "auth-header", ""),
-            "assistant_id": self._as_string(config, "assistant-id", "lead_agent"),
-            "model_name": self._as_string(config, "model-name", ""),
-            "thinking_enabled": self._as_bool(config, "thinking-enabled", False),
-            "plan_mode": self._as_bool(config, "plan-mode", False),
-            "subagent_enabled": self._as_bool(config, "subagent-enabled", False),
-            "max_concurrent_subagents": self._as_int(config, "max-concurrent-subagents", 3),
-            "timeout": self._as_int(config, "timeout", 300),
-            "recursion_limit": self._as_int(config, "recursion-limit", 1000),
+            'api_base': api_base,
+            'api_key': self._as_string(config, 'api-key', ''),
+            'auth_header': self._as_string(config, 'auth-header', ''),
+            'assistant_id': self._as_string(config, 'assistant-id', 'lead_agent'),
+            'model_name': self._as_string(config, 'model-name', ''),
+            'thinking_enabled': self._as_bool(config, 'thinking-enabled', False),
+            'plan_mode': self._as_bool(config, 'plan-mode', False),
+            'subagent_enabled': self._as_bool(config, 'subagent-enabled', False),
+            'max_concurrent_subagents': self._as_int(config, 'max-concurrent-subagents', 3),
+            'timeout': self._as_int(config, 'timeout', 300),
+            'recursion_limit': self._as_int(config, 'recursion-limit', 1000),
         }
 
     def _as_string(self, config: dict[str, typing.Any], name: str, default: str) -> str:
         value = config.get(name, default)
         if not isinstance(value, str):
-            raise DeerFlowConfigError(f"{name} must be a string")
+            raise DeerFlowConfigError(f'{name} must be a string')
         # Credentials and provider identifiers are opaque, including whitespace.
         return value
 
     def _as_bool(self, config: dict[str, typing.Any], name: str, default: bool) -> bool:
         value = config.get(name, default)
         if not isinstance(value, bool):
-            raise DeerFlowConfigError(f"{name} must be a boolean")
+            raise DeerFlowConfigError(f'{name} must be a boolean')
         return value
 
     def _as_int(self, config: dict[str, typing.Any], name: str, default: int) -> int:
         raw_value = config.get(name, default)
         if isinstance(raw_value, bool) or not isinstance(raw_value, (int, str)):
-            raise DeerFlowConfigError(f"{name} must be an integer")
+            raise DeerFlowConfigError(f'{name} must be an integer')
         try:
             return int(raw_value)
         except (TypeError, ValueError):
-            raise DeerFlowConfigError(f"{name} must be an integer") from None
+            raise DeerFlowConfigError(f'{name} must be an integer') from None
 
     def _should_stream(self, ctx: RunnerContext) -> bool:
-        configured = (ctx.config or {}).get("streaming")
+        configured = (ctx.config or {}).get('streaming')
         if configured is not None:
             return bool(configured)
-        return bool(ctx.delivery.supports_streaming or ctx.runtime.metadata.get("streaming_supported", False))
+        return bool(ctx.delivery.supports_streaming or ctx.runtime.metadata.get('streaming_supported', False))
 
     def _fingerprint_message(self, message: dict[str, typing.Any]) -> str:
         try:
             raw = json.dumps(message, sort_keys=True, ensure_ascii=False, default=str)
         except (TypeError, ValueError):
             raw = repr(message)
-        return hashlib.sha1(raw.encode("utf-8", errors="ignore")).hexdigest()
+        return hashlib.sha1(raw.encode('utf-8', errors='ignore')).hexdigest()
 
     def _remember_seen_message_id(self, state: _StreamState, msg_id: str) -> None:
         if not msg_id or msg_id in state.seen_message_ids:
@@ -177,53 +177,53 @@ class DefaultRunner(Runner):
 
         content: list[dict[str, typing.Any]] = []
         if prompt:
-            content.append({"type": "text", "text": prompt})
+            content.append({'type': 'text', 'text': prompt})
         for url in image_urls:
             url = url.strip()
             if not url:
                 continue
-            if url.startswith(("http://", "https://", "data:")):
-                content.append({"type": "image_url", "image_url": {"url": url}})
+            if url.startswith(('http://', 'https://', 'data:')):
+                content.append({'type': 'image_url', 'image_url': {'url': url}})
         return content if content else prompt
 
     def _extract_image_urls(self, ctx: RunnerContext) -> list[str]:
         image_urls: list[str] = []
 
         for item in ctx.input.contents or []:
-            item_type = _content_get(item, "type")
-            if item_type == "image_base64":
-                value = _content_get(item, "image_base64")
+            item_type = _content_get(item, 'type')
+            if item_type == 'image_base64':
+                value = _content_get(item, 'image_base64')
                 if isinstance(value, str) and value:
-                    if not value.startswith("data:"):
-                        value = f"data:image/png;base64,{value}"
+                    if not value.startswith('data:'):
+                        value = f'data:image/png;base64,{value}'
                     image_urls.append(value)
-            elif item_type == "image_url":
-                value = _image_url_value(_content_get(item, "image_url"))
+            elif item_type == 'image_url':
+                value = _image_url_value(_content_get(item, 'image_url'))
                 if value:
                     image_urls.append(value)
 
-        available_apis = getattr(getattr(ctx, "context", None), "available_apis", None)
-        if getattr(available_apis, "input_attachments", False):
+        available_apis = getattr(getattr(ctx, 'context', None), 'available_apis', None)
+        if getattr(available_apis, 'input_attachments', False):
             # Current Hosts put every image in contents at its [attachment att-N] marker;
             # attachments describe the same media and would duplicate them.
             return image_urls
 
         for attachment in ctx.input.attachments or []:
-            url = _attachment_get(attachment, "url")
+            url = _attachment_get(attachment, 'url')
             if isinstance(url, str) and url:
                 image_urls.append(url)
                 continue
 
-            content = _attachment_get(attachment, "content")
-            mime_type = _attachment_get(attachment, "mime_type") or "image/png"
-            artifact_type = str(_attachment_get(attachment, "artifact_type") or "").lower()
+            content = _attachment_get(attachment, 'content')
+            mime_type = _attachment_get(attachment, 'mime_type') or 'image/png'
+            artifact_type = str(_attachment_get(attachment, 'artifact_type') or '').lower()
             if (
                 isinstance(content, str)
                 and content
-                and (artifact_type == "image" or str(mime_type).startswith("image/"))
+                and (artifact_type == 'image' or str(mime_type).startswith('image/'))
             ):
-                if not content.startswith("data:"):
-                    content = f"data:{mime_type};base64,{content}"
+                if not content.startswith('data:'):
+                    content = f'data:{mime_type};base64,{content}'
                 image_urls.append(content)
 
         return image_urls
@@ -232,30 +232,30 @@ class DefaultRunner(Runner):
         self,
         prompt: str,
         image_urls: list[str],
-        system_prompt: str = "",
+        system_prompt: str = '',
     ) -> list[dict[str, typing.Any]]:
         messages: list[dict[str, typing.Any]] = []
         if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
+            messages.append({'role': 'system', 'content': system_prompt})
         messages.append(
             {
-                "role": "user",
-                "content": self._build_user_content(prompt, image_urls),
+                'role': 'user',
+                'content': self._build_user_content(prompt, image_urls),
             }
         )
         return messages
 
     def _build_runtime_configurable(self, config: dict[str, typing.Any], thread_id: str) -> dict[str, typing.Any]:
         runtime_configurable: dict[str, typing.Any] = {
-            "thread_id": thread_id,
-            "thinking_enabled": config["thinking_enabled"],
-            "is_plan_mode": config["plan_mode"],
-            "subagent_enabled": config["subagent_enabled"],
+            'thread_id': thread_id,
+            'thinking_enabled': config['thinking_enabled'],
+            'is_plan_mode': config['plan_mode'],
+            'subagent_enabled': config['subagent_enabled'],
         }
-        if config["subagent_enabled"]:
-            runtime_configurable["max_concurrent_subagents"] = config["max_concurrent_subagents"]
-        if config["model_name"]:
-            runtime_configurable["model_name"] = config["model_name"]
+        if config['subagent_enabled']:
+            runtime_configurable['max_concurrent_subagents'] = config['max_concurrent_subagents']
+        if config['model_name']:
+            runtime_configurable['model_name'] = config['model_name']
         return runtime_configurable
 
     def _build_payload(
@@ -264,19 +264,19 @@ class DefaultRunner(Runner):
         thread_id: str,
         prompt: str,
         image_urls: list[str],
-        system_prompt: str = "",
+        system_prompt: str = '',
     ) -> dict[str, typing.Any]:
         runtime_configurable = self._build_runtime_configurable(config, thread_id)
         return {
-            "assistant_id": config["assistant_id"],
-            "input": {
-                "messages": self._build_messages(prompt, image_urls, system_prompt),
+            'assistant_id': config['assistant_id'],
+            'input': {
+                'messages': self._build_messages(prompt, image_urls, system_prompt),
             },
-            "stream_mode": ["values", "messages-tuple", "custom"],
-            "context": dict(runtime_configurable),
-            "config": {
-                "recursion_limit": config["recursion_limit"],
-                "configurable": runtime_configurable,
+            'stream_mode': ['values', 'messages-tuple', 'custom'],
+            'context': dict(runtime_configurable),
+            'config': {
+                'recursion_limit': config['recursion_limit'],
+                'configurable': runtime_configurable,
             },
         }
 
@@ -286,16 +286,16 @@ class DefaultRunner(Runner):
         client: AsyncDeerFlowClient,
         timeout: int,
     ) -> tuple[str, bool]:
-        thread_id = ctx.state.conversation.get("external.thread_id")
+        thread_id = ctx.state.conversation.get('external.thread_id')
         if thread_id:
             return str(thread_id), False
 
         thread = await client.create_thread(timeout=min(30, timeout))
-        thread_id = thread.get("thread_id", "")
+        thread_id = thread.get('thread_id', '')
         if not thread_id:
             raise DeerFlowAPIError(
-                f"DeerFlow create thread response missing thread_id: {thread}",
-                code="deerflow.api_error",
+                'DeerFlow create thread response missing thread_id',
+                code='deerflow.api_error',
             )
         return str(thread_id), True
 
@@ -323,7 +323,7 @@ class DefaultRunner(Runner):
         else:
             new_messages = self._extract_new_messages_from_values(values_messages, state)
 
-        latest_text = ""
+        latest_text = ''
         if new_messages:
             state.run_values_messages.extend(new_messages)
             if len(state.run_values_messages) > _MAX_VALUES_HISTORY:
@@ -358,7 +358,7 @@ class DefaultRunner(Runner):
 
         latest_ai = stream_utils.extract_latest_ai_message(state.run_values_messages)
         if latest_ai:
-            text = stream_utils.extract_text(latest_ai.get("content"))
+            text = stream_utils.extract_text(latest_ai.get('content'))
             if text:
                 return text
 
@@ -369,7 +369,7 @@ class DefaultRunner(Runner):
         if failure_text:
             return failure_text
 
-        return "DeerFlow returned an empty response"
+        return 'DeerFlow returned an empty response'
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
         """Run the DeerFlow LangGraph agent."""
@@ -380,19 +380,19 @@ class DefaultRunner(Runner):
                 ctx.run_id,
                 error=e.message,
                 code=e.code,
-                retryable=getattr(e, "retryable", False),
+                retryable=getattr(e, 'retryable', False),
             )
             return
 
         client = AsyncDeerFlowClient(
-            api_base=config["api_base"],
-            api_key=config["api_key"],
-            auth_header=config["auth_header"],
+            api_base=config['api_base'],
+            api_key=config['api_key'],
+            auth_header=config['auth_header'],
         )
 
         try:
-            thread_id, _created = await self._ensure_thread_id(ctx, client, config["timeout"])
-            prompt = ctx.input.to_text() or "continue"
+            thread_id, _created = await self._ensure_thread_id(ctx, client, config['timeout'])
+            prompt = ctx.input.to_text() or 'continue'
             image_urls = self._extract_image_urls(ctx)
             payload = self._build_payload(
                 config=config,
@@ -410,9 +410,9 @@ class DefaultRunner(Runner):
 
             yield RunnerResult.state_updated(
                 ctx.run_id,
-                "external.thread_id",
+                'external.thread_id',
                 thread_id,
-                scope="conversation",
+                scope='conversation',
             )
             yield RunnerResult.run_completed(ctx.run_id)
         except DeerFlowAPIError as e:
@@ -420,15 +420,15 @@ class DefaultRunner(Runner):
                 ctx.run_id,
                 error=e.message,
                 code=e.code,
-                retryable=getattr(e, "retryable", False),
+                retryable=getattr(e, 'retryable', False),
             )
             return
         except Exception as e:
-            logger.exception(f"DeerFlow runner unexpected error: {e}")
+            logger.exception(f'DeerFlow runner unexpected error: {e}')
             yield RunnerResult.run_failed(
                 ctx.run_id,
-                error=f"DeerFlow runner error: {e}",
-                code="deerflow.unexpected_error",
+                error=f'DeerFlow runner error: {e}',
+                code='deerflow.unexpected_error',
             )
             return
 
@@ -441,18 +441,18 @@ class DefaultRunner(Runner):
         payload: dict[str, typing.Any],
     ) -> typing.AsyncGenerator[RunnerResult, None]:
         state = _StreamState()
-        prev_text = ""
+        prev_text = ''
 
         try:
             async for event in client.stream_run(
                 thread_id=thread_id,
                 payload=payload,
-                timeout=config["timeout"],
+                timeout=config['timeout'],
             ):
-                event_type = event.get("event")
-                data = event.get("data")
+                event_type = event.get('event')
+                data = event.get('data')
 
-                if event_type == "values":
+                if event_type == 'values':
                     new_full = self._handle_values_event(data, state)
                     if new_full and new_full != prev_text:
                         changed_text = new_full[len(prev_text) :] if new_full.startswith(prev_text) else new_full
@@ -460,41 +460,41 @@ class DefaultRunner(Runner):
                         if changed_text:
                             yield RunnerResult.message_delta(
                                 ctx.run_id,
-                                MessageChunk(role="assistant", content=new_full, is_final=False),
+                                MessageChunk(role='assistant', content=new_full, is_final=False),
                             )
                     continue
 
-                if event_type in {"messages-tuple", "messages", "message"}:
+                if event_type in {'messages-tuple', 'messages', 'message'}:
                     delta = self._handle_message_event(data, state)
                     if delta:
                         prev_text = state.latest_text
                         yield RunnerResult.message_delta(
                             ctx.run_id,
-                            MessageChunk(role="assistant", content=prev_text, is_final=False),
+                            MessageChunk(role='assistant', content=prev_text, is_final=False),
                         )
                     continue
 
-                if event_type == "custom":
+                if event_type == 'custom':
                     state.task_failures.extend(stream_utils.extract_task_failures_from_custom_event(data))
                     continue
 
-                if event_type == "error":
-                    raise DeerFlowAPIError(f"DeerFlow stream error event: {data}", code="deerflow.api_error")
+                if event_type == 'error':
+                    raise DeerFlowAPIError('DeerFlow stream returned an error event', code='deerflow.api_error')
 
-                if event_type == "end":
+                if event_type == 'end':
                     break
         except TimeoutError:
-            logger.warning(f"DeerFlow stream timed out after {config['timeout']}s for thread_id={thread_id}")
+            logger.warning(f'DeerFlow stream timed out after {config["timeout"]}s for thread_id={thread_id}')
             raise DeerFlowAPIError(
-                f"DeerFlow stream timed out after {config['timeout']}s",
-                code="deerflow.timeout",
+                f'DeerFlow stream timed out after {config["timeout"]}s',
+                code='deerflow.timeout',
                 retryable=True,
             ) from None
 
         final_text = self._build_final_text(state)
         yield RunnerResult.message_delta(
             ctx.run_id,
-            MessageChunk(role="assistant", content=final_text, is_final=True),
+            MessageChunk(role='assistant', content=final_text, is_final=True),
         )
 
     async def _complete_run(
@@ -510,35 +510,35 @@ class DefaultRunner(Runner):
             async for event in client.stream_run(
                 thread_id=thread_id,
                 payload=payload,
-                timeout=config["timeout"],
+                timeout=config['timeout'],
             ):
-                event_type = event.get("event")
-                data = event.get("data")
+                event_type = event.get('event')
+                data = event.get('data')
 
-                if event_type == "values":
+                if event_type == 'values':
                     self._handle_values_event(data, state)
                     continue
 
-                if event_type in {"messages-tuple", "messages", "message"}:
+                if event_type in {'messages-tuple', 'messages', 'message'}:
                     self._handle_message_event(data, state)
                     continue
 
-                if event_type == "custom":
+                if event_type == 'custom':
                     state.task_failures.extend(stream_utils.extract_task_failures_from_custom_event(data))
                     continue
 
-                if event_type == "error":
-                    raise DeerFlowAPIError(f"DeerFlow stream error event: {data}", code="deerflow.api_error")
+                if event_type == 'error':
+                    raise DeerFlowAPIError('DeerFlow stream returned an error event', code='deerflow.api_error')
 
-                if event_type == "end":
+                if event_type == 'end':
                     break
         except TimeoutError:
-            logger.warning(f"DeerFlow stream timed out after {config['timeout']}s for thread_id={thread_id}")
+            logger.warning(f'DeerFlow stream timed out after {config["timeout"]}s for thread_id={thread_id}')
             raise DeerFlowAPIError(
-                f"DeerFlow stream timed out after {config['timeout']}s",
-                code="deerflow.timeout",
+                f'DeerFlow stream timed out after {config["timeout"]}s',
+                code='deerflow.timeout',
                 retryable=True,
             ) from None
 
         final_text = self._build_final_text(state)
-        return Message(role="assistant", content=final_text)
+        return Message(role='assistant', content=final_text)

@@ -8,14 +8,14 @@ class DeerFlowAPIError(Exception):
 
     def __init__(
         self,
-        message: str = "",
+        message: str = '',
         *,
-        operation: str = "",
+        operation: str = '',
         status: int = 0,
-        body: str = "",
-        url: str = "",
+        body: str = '',
+        url: str = '',
         thread_id: str | None = None,
-        code: str = "deerflow.api_error",
+        code: str = 'deerflow.api_error',
         retryable: bool = False,
     ) -> None:
         self.message = message
@@ -31,9 +31,9 @@ class DeerFlowAPIError(Exception):
             super().__init__(message)
             return
 
-        text = f"DeerFlow {operation} failed: status={status}, url={url}, body={body}"
+        text = f'DeerFlow {operation} failed: status={status}'
         if thread_id is not None:
-            text = f"DeerFlow {operation} failed: thread_id={thread_id}, status={status}, url={url}, body={body}"
+            text = f'DeerFlow {operation} failed: thread_id={thread_id}, status={status}'
         self.message = text
         super().__init__(text)
 
@@ -41,5 +41,5 @@ class DeerFlowAPIError(Exception):
 class DeerFlowConfigError(DeerFlowAPIError):
     """DeerFlow runner configuration is invalid."""
 
-    def __init__(self, message: str, code: str = "deerflow.config_invalid"):
+    def __init__(self, message: str, code: str = 'deerflow.config_invalid'):
         super().__init__(message, code=code)

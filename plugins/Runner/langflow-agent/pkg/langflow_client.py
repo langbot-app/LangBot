@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class LangflowAPIError(Exception):
     """Langflow API error."""
 
-    def __init__(self, message: str, code: str = "langflow.api_error"):
+    def __init__(self, message: str, code: str = 'langflow.api_error'):
         self.message = message
         self.code = code
         super().__init__(message)
@@ -31,7 +31,7 @@ class LangflowAPIError(Exception):
 class LangflowConfigError(Exception):
     """Langflow configuration error."""
 
-    def __init__(self, message: str, code: str = "langflow.config_invalid"):
+    def __init__(self, message: str, code: str = 'langflow.config_invalid'):
         self.message = message
         self.code = code
         super().__init__(message)
@@ -48,42 +48,42 @@ class AsyncLangflowClient:
     def __init__(
         self,
         api_key: str,
-        base_url: str = "http://localhost:7860",
+        base_url: str = 'http://localhost:7860',
         timeout: float = 120.0,
     ):
         self.api_key = api_key
-        self.base_url = endpoint(base_url).rstrip("/")
+        self.base_url = endpoint(base_url).rstrip('/')
         self.timeout = timeout
 
     def _get_headers(self) -> dict[str, str]:
         """Get common request headers."""
         return {
-            "Content-Type": "application/json",
-            "x-api-key": self.api_key,
+            'Content-Type': 'application/json',
+            'x-api-key': self.api_key,
         }
 
     def _build_payload(
         self,
         input_value: str,
-        input_type: str = "chat",
-        output_type: str = "chat",
+        input_type: str = 'chat',
+        output_type: str = 'chat',
         tweaks: dict[str, typing.Any] = None,
         session_id: str = None,
     ) -> dict[str, typing.Any]:
         """Build request payload for Langflow API."""
         payload = {
-            "output_type": output_type,
-            "input_type": input_type,
-            "input_value": input_value,
+            'output_type': output_type,
+            'input_type': input_type,
+            'input_value': input_value,
         }
 
         if session_id:
-            payload["session_id"] = session_id
+            payload['session_id'] = session_id
         else:
-            payload["session_id"] = str(uuid.uuid4())
+            payload['session_id'] = str(uuid.uuid4())
 
         if tweaks:
-            payload["tweaks"] = tweaks
+            payload['tweaks'] = tweaks
 
         return payload
 
@@ -92,8 +92,8 @@ class AsyncLangflowClient:
         self,
         flow_id: str,
         input_value: str,
-        input_type: str = "chat",
-        output_type: str = "chat",
+        input_type: str = 'chat',
+        output_type: str = 'chat',
         tweaks: dict[str, typing.Any] = None,
         session_id: str = None,
         stream: bool = True,
@@ -114,7 +114,7 @@ class AsyncLangflowClient:
         Yields:
             Parsed event data as dict
         """
-        url = f"{self.base_url}/api/v1/run/{flow_id}"
+        url = f'{self.base_url}/api/v1/run/{flow_id}'
         payload = self._build_payload(
             input_value=input_value,
             input_type=input_type,
@@ -127,36 +127,29 @@ class AsyncLangflowClient:
             try:
                 if stream:
                     async with client.stream(
-                        "POST",
+                        'POST',
                         url,
                         headers=self._get_headers(),
                         json=payload,
                     ) as response:
                         if response.status_code != 200:
-                            error_body = await limited_body(response, LangflowAPIError)
-                            error_text = error_body.decode("utf-8", errors="replace")
+                            await limited_body(response, LangflowAPIError)
                             raise LangflowAPIError(
-                                f"Langflow API error: {response.status_code} - {error_text[:200]}",
-                                code="langflow.http_error",
+                                f'Langflow API error: {response.status_code}',
+                                code='langflow.http_error',
                             )
 
                         async for line in limited_lines(response, LangflowAPIError):
-                            if not line or not line.strip():
+                            data = line.removeprefix('data:').strip()
+                            if not data:
                                 continue
-
-                            data_str = line
-                            if data_str.startswith("data: "):
-                                data_str = data_str[6:]  # Remove "data: " prefix
-
-                            if not data_str.strip():
-                                continue
-
                             try:
-                                yield json.loads(data_str)
-                            except json.JSONDecodeError as e:
-                                logger.warning(f"Failed to parse Langflow SSE data: {e}")
-                                # Skip malformed lines instead of failing
+                                event = json.loads(data)
+                            except ValueError:
+                                logger.warning('Failed to parse Langflow SSE data')
                                 continue
+                            if isinstance(event, dict):
+                                yield event
                 else:
                     # Non-streaming mode
                     response = await limited_post(
@@ -168,23 +161,30 @@ class AsyncLangflowClient:
                     )
 
                     if response.status_code != 200:
-                        error_text = response.text[:200]
                         raise LangflowAPIError(
-                            f"Langflow API error: {response.status_code} - {error_text}",
-                            code="langflow.http_error",
+                            f'Langflow API error: {response.status_code}',
+                            code='langflow.http_error',
                         )
 
-                    yield response.json()
+                    try:
+                        result = response.json()
+                    except ValueError:
+                        raise LangflowAPIError(
+                            'Langflow response is not valid JSON', code='langflow.api_error'
+                        ) from None
+                    if not isinstance(result, dict):
+                        raise LangflowAPIError('Langflow response is not an object', code='langflow.api_error')
+                    yield result
 
             except httpx.TimeoutException:
                 raise LangflowAPIError(
-                    f"Langflow API request timed out after {self.timeout}s",
-                    code="langflow.timeout",
+                    f'Langflow API request timed out after {self.timeout}s',
+                    code='langflow.timeout',
                 ) from None
             except httpx.HTTPStatusError as e:
                 raise LangflowAPIError(
-                    f"Langflow HTTP error: {e.response.status_code}",
-                    code="langflow.http_error",
+                    f'Langflow HTTP error: {e.response.status_code}',
+                    code='langflow.http_error',
                 ) from None
 
 
@@ -201,24 +201,20 @@ def extract_message_from_response(response_data: dict[str, typing.Any]) -> str:
     Returns:
         Extracted message text, or empty string if not found
     """
-    message_text = ""
+    outputs = response_data.get('outputs')
+    if isinstance(outputs, list) and outputs and isinstance(outputs[0], dict):
+        outputs = outputs[0].get('outputs')
+        if isinstance(outputs, list) and outputs and isinstance(outputs[0], dict):
+            inner = outputs[0].get('outputs')
+            message = inner.get('message') if isinstance(inner, dict) else None
+            if isinstance(message, dict):
+                text = message.get('message')
+                if isinstance(text, str) and text:
+                    return text
 
-    # Primary path: outputs[0].outputs[0].outputs.message.message
-    if "outputs" in response_data and len(response_data["outputs"]) > 0:
-        output = response_data["outputs"][0]
-        if isinstance(output, dict) and "outputs" in output and len(output["outputs"]) > 0:
-            inner_output = output["outputs"][0]
-            if isinstance(inner_output, dict):
-                inner_outputs = inner_output.get("outputs", {})
-                if isinstance(inner_outputs, dict) and "message" in inner_outputs:
-                    message_data = inner_outputs["message"]
-                    if isinstance(message_data, dict) and "message" in message_data:
-                        message_text = message_data["message"]
-
-    # Fallback path: messages[0].message
-    if not message_text and "messages" in response_data:
-        messages = response_data["messages"]
-        if messages and len(messages) > 0:
-            message_text = messages[0].get("message", "")
-
-    return message_text
+    messages = response_data.get('messages')
+    if isinstance(messages, list) and messages and isinstance(messages[0], dict):
+        text = messages[0].get('message')
+        if isinstance(text, str):
+            return text
+    return ''

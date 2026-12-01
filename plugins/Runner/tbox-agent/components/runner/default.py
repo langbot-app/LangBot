@@ -43,8 +43,8 @@ def _content_get(content: typing.Any, key: str, default: typing.Any = None) -> t
 
 
 def _content_type_from_base64(value: typing.Any, default: str) -> str:
-    if isinstance(value, str) and value.startswith("data:") and ";base64," in value:
-        return value[5 : value.find(";base64,")] or default
+    if isinstance(value, str) and value.startswith('data:') and ';base64,' in value:
+        return value[5 : value.find(';base64,')] or default
     return default
 
 
@@ -53,13 +53,13 @@ def _decode_content(value: typing.Any) -> bytes | None:
 
     def check_size(size: int) -> None:
         if size > max_bytes:
-            raise TboxAPIError("Input attachment exceeds the 10 MiB size limit", code="tbox.input_error")
+            raise TboxAPIError('Input attachment exceeds the 10 MiB size limit', code='tbox.input_error')
 
     if isinstance(value, (bytes, bytearray)):
         check_size(len(value))
         return bytes(value)
     if isinstance(value, str):
-        start = value.find(",") + 1 if value.startswith("data:") else 0
+        start = value.find(',') + 1 if value.startswith('data:') else 0
         # Check before slicing or decoding: decoding itself allocates memory.
         if len(value) - start > 4 * ((max_bytes + 2) // 3) + 4:
             check_size(max_bytes + 1)
@@ -69,7 +69,7 @@ def _decode_content(value: typing.Any) -> bytes | None:
         except (ValueError, base64.binascii.Error):
             # Retain the existing plain-text attachment fallback, also bounded.
             check_size(len(value))
-            decoded = value.encode("utf-8")
+            decoded = value.encode('utf-8')
         check_size(len(decoded))
         return decoded
     return None
@@ -77,11 +77,11 @@ def _decode_content(value: typing.Any) -> bytes | None:
 
 def _host_reads_attachments(ctx: typing.Any) -> bool:
     """Whether the Host serves attachment bytes by ref (SDK and Host support both)."""
-    available_apis = getattr(getattr(ctx, "context", None), "available_apis", None)
+    available_apis = getattr(getattr(ctx, 'context', None), 'available_apis', None)
     return (
-        hasattr(ctx, "read_input_attachment")
-        and bool(getattr(available_apis, "input_attachments", False))
-        and any(_attachment_get(attachment, "ref") for attachment in ctx.input.attachments or [])
+        hasattr(ctx, 'read_input_attachment')
+        and bool(getattr(available_apis, 'input_attachments', False))
+        and any(_attachment_get(attachment, 'ref') for attachment in ctx.input.attachments or [])
     )
 
 
@@ -89,27 +89,27 @@ async def _read_host_attachments(ctx: typing.Any) -> list[dict[str, typing.Any]]
     """Read every input attachment by ref; unreadable ones are skipped, not fatal."""
     attachments: list[dict[str, typing.Any]] = []
     for attachment in ctx.input.attachments or []:
-        ref = _attachment_get(attachment, "ref")
+        ref = _attachment_get(attachment, 'ref')
         try:
             data = await ctx.read_input_attachment(attachment)
         except Exception as e:
-            logger.warning(f"Skipping input attachment {ref}: {e}")
+            logger.warning(f'Skipping input attachment {ref}: {e}')
             continue
         if data is None or not data.data:
             continue
-        mime_type = data.mime_type or _attachment_get(attachment, "mime_type") or "application/octet-stream"
-        base = os.path.basename(data.name or _attachment_get(attachment, "name") or "") or (
-            _attachment_get(attachment, "type") or "file"
+        mime_type = data.mime_type or _attachment_get(attachment, 'mime_type') or 'application/octet-stream'
+        base = os.path.basename(data.name or _attachment_get(attachment, 'name') or '') or (
+            _attachment_get(attachment, 'type') or 'file'
         )
         if not os.path.splitext(base)[1]:
-            base += mimetypes.guess_extension(mime_type) or ""
+            base += mimetypes.guess_extension(mime_type) or ''
         attachments.append(
             {
-                "type": "image" if mime_type.startswith("image/") else "file",
+                'type': 'image' if mime_type.startswith('image/') else 'file',
                 # Keep the ref in the name so it matches [attachment att-N: ...] in the text.
-                "name": f"{ref}_{base}" if ref else base,
-                "content": data.data,
-                "content_type": mime_type,
+                'name': f'{ref}_{base}' if ref else base,
+                'content': data.data,
+                'content_type': mime_type,
             }
         )
     return attachments
@@ -118,25 +118,25 @@ async def _read_host_attachments(ctx: typing.Any) -> list[dict[str, typing.Any]]
 def _attachments_from_contents(contents: list[typing.Any]) -> list[dict[str, typing.Any]]:
     attachments: list[dict[str, typing.Any]] = []
     for item in contents or []:
-        item_type = _content_get(item, "type")
-        if item_type == "image_base64":
-            content = _content_get(item, "image_base64")
+        item_type = _content_get(item, 'type')
+        if item_type == 'image_base64':
+            content = _content_get(item, 'image_base64')
             attachments.append(
                 {
-                    "type": "image",
-                    "name": "image.png",
-                    "content": content,
-                    "content_type": _content_type_from_base64(content, "image/jpeg"),
+                    'type': 'image',
+                    'name': 'image.png',
+                    'content': content,
+                    'content_type': _content_type_from_base64(content, 'image/jpeg'),
                 }
             )
-        elif item_type == "file_base64":
-            content = _content_get(item, "file_base64")
+        elif item_type == 'file_base64':
+            content = _content_get(item, 'file_base64')
             attachments.append(
                 {
-                    "type": "file",
-                    "name": _content_get(item, "file_name") or "file",
-                    "content": content,
-                    "content_type": _content_type_from_base64(content, "application/octet-stream"),
+                    'type': 'file',
+                    'name': _content_get(item, 'file_name') or 'file',
+                    'content': content,
+                    'content_type': _content_type_from_base64(content, 'application/octet-stream'),
                 }
             )
     return attachments
@@ -169,25 +169,25 @@ def _usage_from_payload(*payloads: typing.Any) -> dict[str, typing.Any] | None:
         if not isinstance(payload, dict):
             continue
 
-        usage = payload.get("usage")
+        usage = payload.get('usage')
         if not isinstance(usage, dict):
-            metadata = payload.get("metadata")
+            metadata = payload.get('metadata')
             if isinstance(metadata, dict):
-                usage = metadata.get("usage")
+                usage = metadata.get('usage')
         if not isinstance(usage, dict):
-            data = payload.get("data")
+            data = payload.get('data')
             if isinstance(data, dict):
-                usage = data.get("usage")
+                usage = data.get('usage')
         token_keys = {
-            "prompt_tokens",
-            "completion_tokens",
-            "total_tokens",
-            "input_tokens",
-            "output_tokens",
-            "input_count",
-            "output_count",
-            "token_count",
-            "total_count",
+            'prompt_tokens',
+            'completion_tokens',
+            'total_tokens',
+            'input_tokens',
+            'output_tokens',
+            'input_count',
+            'output_count',
+            'token_count',
+            'total_count',
         }
         if not isinstance(usage, dict) and token_keys.intersection(payload):
             usage = payload
@@ -195,18 +195,18 @@ def _usage_from_payload(*payloads: typing.Any) -> dict[str, typing.Any] | None:
             continue
 
         normalized = dict(usage)
-        prompt_tokens = _first_int(usage, "prompt_tokens", "input_tokens", "input_count")
-        completion_tokens = _first_int(usage, "completion_tokens", "output_tokens", "output_count")
-        total_tokens = _first_int(usage, "total_tokens", "token_count", "total_count")
+        prompt_tokens = _first_int(usage, 'prompt_tokens', 'input_tokens', 'input_count')
+        completion_tokens = _first_int(usage, 'completion_tokens', 'output_tokens', 'output_count')
+        total_tokens = _first_int(usage, 'total_tokens', 'token_count', 'total_count')
 
         if prompt_tokens is not None:
-            normalized["prompt_tokens"] = prompt_tokens
+            normalized['prompt_tokens'] = prompt_tokens
         if completion_tokens is not None:
-            normalized["completion_tokens"] = completion_tokens
+            normalized['completion_tokens'] = completion_tokens
         if total_tokens is None and (prompt_tokens is not None or completion_tokens is not None):
             total_tokens = (prompt_tokens or 0) + (completion_tokens or 0)
         if total_tokens is not None:
-            normalized["total_tokens"] = total_tokens
+            normalized['total_tokens'] = total_tokens
 
         return normalized or None
     return None
@@ -237,45 +237,45 @@ class DefaultRunner(Runner):
         config = ctx.config or {}
         self._get_user_id(ctx)  # Validate identity before constructing any upstream client.
         try:
-            remove_think = strict_bool(config, "remove-think")
+            remove_think = strict_bool(config, 'remove-think')
             timeout = positive_timeout(config)
-            if "streaming" in config:
-                strict_bool(config, "streaming")
+            if 'streaming' in config:
+                strict_bool(config, 'streaming')
         except ValueError as exc:
-            raise TboxConfigError(str(exc), code="tbox.config_invalid") from None
+            raise TboxConfigError(str(exc), code='tbox.config_invalid') from None
 
-        app_id = config.get("app-id", "")
+        app_id = config.get('app-id', '')
         if not app_id:
-            raise TboxConfigError("app-id is required", code="tbox.config_invalid")
+            raise TboxConfigError('app-id is required', code='tbox.config_invalid')
 
-        api_key = config.get("api-key", "")
+        api_key = config.get('api-key', '')
         if not api_key:
-            raise TboxConfigError("api-key is required", code="tbox.config_invalid")
+            raise TboxConfigError('api-key is required', code='tbox.config_invalid')
 
         return {
-            "app_id": app_id,
-            "api_key": api_key,
-            "timeout": timeout,
-            "remove_think": remove_think,
+            'app_id': app_id,
+            'api_key': api_key,
+            'timeout': timeout,
+            'remove_think': remove_think,
         }
 
     def _get_user_id(self, ctx: RunnerContext) -> str:
         """Get user identifier for Tbox API."""
-        source = ctx.config.get("user-id-source", "sender")
-        if source not in ("sender", "legacy-bot"):
-            raise TboxConfigError("user-id-source is invalid", code="tbox.config_invalid")
-        if source == "legacy-bot":
+        source = ctx.config.get('user-id-source', 'sender')
+        if source not in ('sender', 'legacy-bot'):
+            raise TboxConfigError('user-id-source is invalid', code='tbox.config_invalid')
+        if source == 'legacy-bot':
             conversation = ctx.conversation
-            bot_id = conversation.bot_id if conversation else ctx.runtime.metadata.get("bot_id")
+            bot_id = conversation.bot_id if conversation else ctx.runtime.metadata.get('bot_id')
             if isinstance(bot_id, str) and bot_id:
                 return scoped_identity(self, ctx, bot_id)
-            raise TboxConfigError("user-id-source requires trusted Host identity", code="tbox.identity_unavailable")
+            raise TboxConfigError('user-id-source requires trusted Host identity', code='tbox.identity_unavailable')
         actor = ctx.actor
         if actor and actor.actor_id:
-            return scoped_identity(self, ctx, f"{actor.actor_type}_{actor.actor_id}")
+            return scoped_identity(self, ctx, f'{actor.actor_type}_{actor.actor_id}')
         raise TboxConfigError(
-            "user-id-source=sender requires a trusted Host actor identity",
-            code="tbox.identity_unavailable",
+            'user-id-source=sender requires a trusted Host actor identity',
+            code='tbox.identity_unavailable',
         )
 
     def _get_external_conversation_id(self, ctx: RunnerContext) -> str | None:
@@ -286,7 +286,7 @@ class DefaultRunner(Runner):
         2. None (start new conversation)
         """
         # State (persistent external conversation ID)
-        external_conv_id = ctx.state.conversation.get("external.conversation_id")
+        external_conv_id = ctx.state.conversation.get('external.conversation_id')
         if external_conv_id:
             return external_conv_id
 
@@ -311,65 +311,65 @@ class DefaultRunner(Runner):
             attachments = [
                 attachment
                 for attachment in ctx.input.attachments or []
-                if _attachment_get(attachment, "content") or _attachment_get(attachment, "url")
+                if _attachment_get(attachment, 'content') or _attachment_get(attachment, 'url')
             ]
             payloads = [
-                _attachment_get(attachment, "content") or _attachment_get(attachment, "url")
+                _attachment_get(attachment, 'content') or _attachment_get(attachment, 'url')
                 for attachment in attachments
             ]
             attachments.extend(
                 attachment
                 for attachment in _attachments_from_contents(ctx.input.contents)
-                if (attachment.get("content") or attachment.get("url")) not in payloads
+                if (attachment.get('content') or attachment.get('url')) not in payloads
             )
 
         for attachment in attachments:
             try:
-                file_bytes = _decode_content(_attachment_get(attachment, "content"))
+                file_bytes = _decode_content(_attachment_get(attachment, 'content'))
                 if not file_bytes:
                     raise TboxAPIError(
-                        f"Input attachment {_attachment_get(attachment, 'name', 'file')} has no uploadable content",
-                        code="tbox.input_error",
+                        f'Input attachment {_attachment_get(attachment, "name", "file")} has no uploadable content',
+                        code='tbox.input_error',
                     )
 
-                file_name = _attachment_get(attachment, "name") or "file"
+                file_name = _attachment_get(attachment, 'name') or 'file'
                 content_type = (
-                    _attachment_get(attachment, "content_type")
-                    or _attachment_get(attachment, "mime_type")
-                    or "application/octet-stream"
+                    _attachment_get(attachment, 'content_type')
+                    or _attachment_get(attachment, 'mime_type')
+                    or 'application/octet-stream'
                 )
 
                 # Tbox primarily supports images
-                if content_type.startswith("image/"):
+                if content_type.startswith('image/'):
                     file_id = await client.upload_file(file_bytes, file_name)
                     if file_id:
                         uploaded_files.append(
                             {
-                                "file_id": file_id,
-                                "type": "image",
+                                'file_id': file_id,
+                                'type': 'image',
                             }
                         )
                     else:
                         raise TboxAPIError(
-                            f"Tbox file upload response missing file id for {file_name}",
-                            code="tbox.input_error",
+                            f'Tbox file upload response missing file id for {file_name}',
+                            code='tbox.input_error',
                         )
                 elif content_type:
                     raise TboxAPIError(
-                        f"Tbox only supports image attachments, got {content_type}",
-                        code="tbox.input_error",
+                        f'Tbox only supports image attachments, got {content_type}',
+                        code='tbox.input_error',
                     )
             except TboxAPIError as e:
-                if e.code in {"tbox.input_error", "tbox.timeout"}:
+                if e.code in {'tbox.input_error', 'tbox.timeout'}:
                     raise
                 raise TboxAPIError(
-                    f"Failed to upload input attachment {_attachment_get(attachment, 'name', 'file')}: {e.message}",
-                    code="tbox.input_error",
+                    f'Failed to upload input attachment {_attachment_get(attachment, "name", "file")}: {e.message}',
+                    code='tbox.input_error',
                 ) from None
             except Exception as e:
                 raise TboxAPIError(
-                    f"Failed to upload input attachment {_attachment_get(attachment, 'name', 'file')}: {e}",
-                    code="tbox.input_error",
+                    f'Failed to upload input attachment {_attachment_get(attachment, "name", "file")}: {e}',
+                    code='tbox.input_error',
                 ) from None
 
         return uploaded_files
@@ -380,9 +380,9 @@ class DefaultRunner(Runner):
 
     def _should_stream(self, ctx: RunnerContext) -> bool:
         """Decide whether to request streaming from Tbox."""
-        if "streaming" in ctx.config:
-            return strict_bool(ctx.config, "streaming")
-        return bool(ctx.runtime.metadata.get("streaming_supported", ctx.delivery.supports_streaming))
+        if 'streaming' in ctx.config:
+            return strict_bool(ctx.config, 'streaming')
+        return bool(ctx.runtime.metadata.get('streaming_supported', ctx.delivery.supports_streaming))
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
         """Run the Tbox agent.
@@ -399,11 +399,11 @@ class DefaultRunner(Runner):
             )
             return
 
-        client = AsyncTboxClient(api_key=config["api_key"], timeout=config["timeout"])
+        client = AsyncTboxClient(api_key=config['api_key'], timeout=config['timeout'])
 
         user_id = self._get_user_id(ctx)
         input_text = self._get_input_text(ctx)
-        app_id = config["app_id"]
+        app_id = config['app_id']
 
         # Get conversation_id from state (not from config!)
         conversation_id = self._get_external_conversation_id(ctx)
@@ -426,15 +426,15 @@ class DefaultRunner(Runner):
                 ctx.run_id,
                 error=e.message,
                 code=e.code,
-                retryable=getattr(e, "retryable", False),
+                retryable=getattr(e, 'retryable', False),
             )
             return
         except Exception as e:
-            logger.exception(f"Tbox runner unexpected error: {e}")
+            logger.exception(f'Tbox runner unexpected error: {e}')
             yield RunnerResult.run_failed(
                 ctx.run_id,
-                error=f"Tbox runner error: {e}",
-                code="tbox.unexpected_error",
+                error=f'Tbox runner error: {e}',
+                code='tbox.unexpected_error',
             )
             return
 
@@ -453,9 +453,9 @@ class DefaultRunner(Runner):
 
         Streams message_delta chunks and handles streaming/non-streaming responses.
         """
-        budget = ResponseBudget(TboxAPIError, "tbox.response_limit")
-        pending_content = ""
-        remove_think = strict_bool(ctx.config, "remove-think")
+        budget = ResponseBudget(TboxAPIError, 'tbox.response_limit')
+        pending_content = ''
+        remove_think = strict_bool(ctx.config, 'remove-think')
         text_filter = ThinkingFilter(remove_think)
         final_conversation_id = conversation_id
         has_response = False
@@ -475,58 +475,62 @@ class DefaultRunner(Runner):
             )
         ) as chunks:
             async for chunk in chunks:
-                chunk_type = chunk.get("type", "")
-                usage = _usage_from_payload(chunk, chunk.get("payload"), chunk.get("data")) or usage
+                chunk_type = chunk.get('type', '')
+                usage = _usage_from_payload(chunk, chunk.get('payload'), chunk.get('data')) or usage
 
                 if is_stream:
                     # Handle streaming chunks
-                    if chunk_type == "chunk":
+                    if chunk_type == 'chunk':
                         """
                         Tbox chunk structure:
                         {'lane': 'default', 'payload': {'conversationId': '...', 'messageId': '...', 'text': '...'}, 'type': 'chunk'}
                         """
                         # If thinking started but not ended, add closing tag
                         if think_start and not think_end:
-                            pending_content += "\n viewport\n"
+                            pending_content += '\n viewport\n'
                             think_end = True
 
-                        payload = chunk.get("payload", {})
+                        payload = chunk.get('payload') if isinstance(chunk.get('payload'), dict) else {}
                         if not final_conversation_id:
-                            final_conversation_id = payload.get("conversationId")
+                            final_conversation_id = payload.get('conversationId')
 
-                        budget.add(payload.get("text", ""))
-                        if payload.get("text"):
+                        budget.add(payload.get('text', ''))
+                        if payload.get('text'):
                             idx_msg += 1
                             has_response = True
-                            pending_content += text_filter.feed(payload.get("text"))
+                            pending_content += text_filter.feed(payload.get('text'))
 
-                    elif chunk_type == "thinking":
+                    elif chunk_type == 'thinking':
                         """
                         Tbox thinking chunk structure:
                         {'payload': '{"ext_data":{"text":"..."},"event":"flow.node.llm.thinking",...}', 'type': 'thinking'}
                         """
                         try:
-                            payload = json.loads(chunk.get("payload", "{}"))
-                            budget.add(payload.get("ext_data", {}).get("text", ""))
-                            if payload.get("ext_data", {}).get("text"):
+                            raw_payload = chunk.get('payload')
+                            payload = json.loads(
+                                raw_payload if isinstance(raw_payload, (str, bytes, bytearray)) else '{}'
+                            )
+                            ext_data = payload.get('ext_data') if isinstance(payload, dict) else {}
+                            ext_data = ext_data if isinstance(ext_data, dict) else {}
+                            budget.add(ext_data.get('text', ''))
+                            if ext_data.get('text'):
                                 has_response = True
                                 if remove_think:
                                     continue
                                 idx_msg += 1
-                                content = payload.get("ext_data", {}).get("text")
+                                content = ext_data.get('text')
                                 if not think_start:
                                     think_start = True
-                                    pending_content += f"<tool_call>\n{content}"
+                                    pending_content += f'<tool_call>\n{content}'
                                 else:
                                     pending_content += content
-                        except json.JSONDecodeError:
-                            logger.warning(f"Failed to parse Tbox thinking payload: {chunk}")
+                        except (TypeError, json.JSONDecodeError):
+                            logger.warning('Failed to parse Tbox thinking payload')
 
-                    elif chunk_type == "error":
+                    elif chunk_type == 'error':
                         raise TboxAPIError(
-                            f"Tbox API error: status_code={chunk.get('status_code')} "
-                            f"message={chunk.get('message')} request_id={chunk.get('request_id')}",
-                            code="tbox.api_error",
+                            'Tbox API request failed',
+                            code='tbox.api_error',
                         )
 
                     budget.check_rendered(pending_content)
@@ -537,7 +541,7 @@ class DefaultRunner(Runner):
                         yield RunnerResult.message_delta(
                             ctx.run_id,
                             MessageChunk(
-                                role="assistant",
+                                role='assistant',
                                 content=pending_content,
                                 is_final=False,
                             ),
@@ -549,34 +553,34 @@ class DefaultRunner(Runner):
                     Tbox non-stream response:
                     {'errorCode': '0', 'data': {'conversationId': '...', 'reasoningContent': [...], 'result': [...]}}
                     """
-                    if chunk.get("errorCode") != "0":
+                    if chunk.get('errorCode') != '0':
                         raise TboxAPIError(
-                            f"Tbox API request failed: {chunk.get('errorMsg', '')}",
-                            code="tbox.api_error",
+                            'Tbox API request failed',
+                            code='tbox.api_error',
                         )
 
-                    payload = chunk.get("data", {})
-                    final_conversation_id = payload.get("conversationId", "")
+                    payload = chunk.get('data') if isinstance(chunk.get('data'), dict) else {}
+                    final_conversation_id = payload.get('conversationId', '')
 
                     budget.add(
-                        *(item.get("text", "") for item in payload.get("reasoningContent", [])),
-                        *(item.get("chunk", "") for item in payload.get("result", [])),
+                        *(item.get('text', '') for item in payload.get('reasoningContent', [])),
+                        *(item.get('chunk', '') for item in payload.get('result', [])),
                     )
-                    result = ""
-                    thinking_content = payload.get("reasoningContent", [])
+                    result = ''
+                    thinking_content = payload.get('reasoningContent', [])
                     if thinking_content and not remove_think:
-                        result += f"<tool_call>\n{thinking_content[0].get('text', '')}\n viewport\n"
+                        result += f'<tool_call>\n{thinking_content[0].get("text", "")}\n viewport\n'
 
-                    content = payload.get("result", [])
+                    content = payload.get('result', [])
                     if content:
-                        result += text_filter.feed(content[0].get("chunk", ""), final=True)
+                        result += text_filter.feed(content[0].get('chunk', ''), final=True)
 
                     budget.check_rendered(result)
                     has_response = True
                     yield RunnerResult.message_delta(
                         ctx.run_id,
                         MessageChunk(
-                            role="assistant",
+                            role='assistant',
                             content=result,
                             is_final=True,
                         ),
@@ -584,14 +588,14 @@ class DefaultRunner(Runner):
 
         # Flush literal partial delimiters only at EOF. Hidden-only responses
         # still complete successfully with an empty final chunk.
-        pending_content += text_filter.feed("", final=True)
+        pending_content += text_filter.feed('', final=True)
         budget.check_rendered(pending_content)
         if is_stream and (pending_content or has_response):
             has_response = True
             yield RunnerResult.message_delta(
                 ctx.run_id,
                 MessageChunk(
-                    role="assistant",
+                    role='assistant',
                     content=pending_content,
                     is_final=True,
                 ),
@@ -599,17 +603,17 @@ class DefaultRunner(Runner):
 
         if not has_response:
             raise TboxAPIError(
-                "Tbox API returned no response",
-                code="tbox.api_error",
+                'Tbox API returned no response',
+                code='tbox.api_error',
             )
 
         # Update state with conversation_id for next run (scoped state)
         if final_conversation_id:
             yield RunnerResult.state_updated(
                 ctx.run_id,
-                "external.conversation_id",
+                'external.conversation_id',
                 final_conversation_id,
-                scope="conversation",
+                scope='conversation',
             )
 
         yield RunnerResult.run_completed(ctx.run_id, usage=usage)
