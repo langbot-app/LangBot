@@ -33,6 +33,7 @@ UNIT_AREAS = {
     'survey': ('survey', 'api'),
     'telemetry': ('telemetry', 'api'),
     'vector': ('vector', 'rag'),
+    'workflow': ('workflow', 'platform', 'schedule', 'api'),
     'workspace': (
         'workspace',
         'api',
@@ -71,6 +72,7 @@ INTEGRATION_AREAS = {
     'survey': ('api',),
     'telemetry': ('api',),
     'vector': ('vector', 'persistence'),
+    'workflow': ('persistence', 'api'),
     'workspace': ('api', 'persistence', 'pipeline', 'plugin', 'skill', 'storage', 'vector'),
 }
 TEST_ROOTS = ('tests/unit_tests', 'tests/integration', 'tests/smoke', 'tests/e2e', 'tests/integration_tests')
@@ -152,13 +154,15 @@ def build_plan():
         'src/langbot/pkg/schedule/',
         'src/langbot/pkg/persistence/repositories/schedule.py',
         'src/langbot/pkg/entity/persistence/schedule.py',
-        'src/langbot/pkg/persistence/alembic/versions/0061_scheduled_tasks.py',
+        'src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py',
         'src/langbot/pkg/api/http/service/schedule.py',
+        'src/langbot/pkg/api/http/service/workflow.py',
         'src/langbot/pkg/api/http/controller/groups/schedules.py',
         'src/langbot/pkg/agent/schedule_executor.py',
         'src/langbot/pkg/platform/schedule_',
         'src/langbot/pkg/plugin/schedule_executor.py',
         'src/langbot/pkg/box/schedule_executor.py',
+        'src/langbot/pkg/workflow/schedule_executor.py',
         'tests/unit_tests/schedule/',
         'tests/unit_tests/persistence/test_schedule_repository.py',
         'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py',

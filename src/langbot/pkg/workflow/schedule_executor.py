@@ -82,7 +82,13 @@ class WorkflowScheduledExecutor:
                 execution_context,
                 spec.workflow_uuid,
                 trigger_type='schedule',
-                message_context=MessageContext(),
+                message_context=MessageContext(
+                    message_id=str(context.run_uuid or ''),
+                    message_content='',
+                    sender_id=f'schedule:{context.task_uuid}',
+                    platform='schedule',
+                    conversation_id=f'schedule:{context.task_uuid}',
+                ),
                 session_id=f'schedule:{context.task_uuid}',
                 trigger_data={
                     'scheduled_at': slot,
@@ -107,7 +113,9 @@ class WorkflowScheduledExecutor:
                 error_message=str(execution.get('error') or 'Workflow execution failed'),
             )
         summary = None
-        if isinstance(execution, dict) and execution.get('uuid'):
+        if isinstance(execution, tuple) and execution and execution[0]:
+            summary = f'workflow execution {execution[0]}'
+        elif isinstance(execution, dict) and execution.get('uuid'):
             summary = f'workflow execution {execution["uuid"]}'
         return ScheduledExecutionResult.success(summary)
 

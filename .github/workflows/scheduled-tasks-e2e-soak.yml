@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - 'src/langbot/pkg/schedule/**'
+      - 'src/langbot/pkg/workflow/schedule_executor.py'
       - 'src/langbot/pkg/persistence/repositories/schedule.py'
       - 'tests/e2e/test_scheduled_tasks_*.py'
       - 'web/src/app/home/schedules/**'
