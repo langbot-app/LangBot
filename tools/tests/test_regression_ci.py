@@ -21,8 +21,11 @@ from tools.entrypoints.regression_ci import (
     _stop_owned_process,
     apply_thread_drift_allowance,
     main,
+    merge_skill_exec_scenarios,
     merge_restart_log_anomalies,
     mixed_scenarios,
+    skill_exec_scenarios,
+    state_pgvector_config,
     suite_profile,
 )
 from tools.entrypoints.regression_coverage import load_catalog
@@ -76,6 +79,29 @@ class PipelinePermissionProfileTests(unittest.TestCase):
 
 
 class CIProfileTest(unittest.TestCase):
+    def test_state_pgvector_backend_is_scoped_to_postgresql_state(self):
+        for database_url, suite in ((None, 'state'), ('postgresql+asyncpg://user@host/db', 'endurance')):
+            with self.subTest(database_url=database_url, suite=suite):
+                config = {'vdb': {'use': 'chroma'}}
+                self.assertIs(state_pgvector_config(config, database_url, suite), config)
+                self.assertEqual(config['vdb'], {'use': 'chroma'})
+        config = {'vdb': {'use': 'chroma', 'pgvector': {'index_type': 'hnsw'}}}
+        state_pgvector_config(config, 'postgresql+asyncpg://user@host/db', 'state')
+        self.assertEqual(config['vdb']['use'], 'pgvector')
+        self.assertTrue(config['vdb']['pgvector']['use_business_database'])
+        self.assertEqual(config['vdb']['pgvector']['index_type'], 'hnsw')
+        self.assertEqual(
+            config['vdb']['pgvector']['allowed_dimensions'],
+            [384, 512, 768, 1024, 1536, 2048, 3072],
+        )
+
+    def test_skill_exec_scenarios_merge_and_fail_closed_on_collision(self):
+        merged = skill_exec_scenarios()
+        self.assertIn('mock-skill-exec', merged)
+        self.assertIn('mock-chat', merged)
+        with self.assertRaises(ValueError):
+            merge_skill_exec_scenarios({'mock-chat': {}}, {'mock-chat': {}})
+
     def test_merge_restart_log_anomalies_preserves_both_evidence_sources(self):
         with tempfile.TemporaryDirectory() as folder:
             restart = Path(folder) / 'restart-checks'

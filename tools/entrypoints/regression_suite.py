@@ -636,7 +636,7 @@ class Suite:
         path.chmod(0o600)
         return str(path)
 
-    def finish(self, result):
+    def finish(self, result, before_report=None):
         policy = self.profile.get('cleanup', 'on-success')
         if policy == 'always' or (policy == 'on-success' and not result['errors']):
             if (self.output / 'owned.json').exists():
@@ -646,6 +646,8 @@ class Suite:
                     result['errors'].append(f'cleanup failed: {exc}')
         if self.execution:
             self.execution.finish(result)
+        if before_report is not None:
+            before_report()
         if self.profile.get('coverage_suite'):
             from tools.entrypoints.regression_coverage import write_report
 
