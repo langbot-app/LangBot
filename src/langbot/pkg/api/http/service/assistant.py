@@ -31,6 +31,7 @@ class AssistantError(Exception):
 
 
 def _validate_attachments(attachments):
+    attachments = [item.model_dump() if hasattr(item, 'model_dump') else item for item in attachments or []]
     if len(attachments or []) > 5 or sum(len(item.get('data', '')) for item in attachments or []) > 14_000_000:
         raise AssistantError('invalid_attachment', 400)
     for item in attachments or []:
@@ -388,6 +389,7 @@ class AssistantService:
         attachments=None,
     ):
         require_permission(context, Permission.RUNTIME_OPERATE)
+        attachments = [item.model_dump() if hasattr(item, 'model_dump') else item for item in attachments or []]
         _validate_attachments(attachments)
         if model_uuid is not None and text is None and not continue_run:
             raise AssistantError('invalid_input', 400)
