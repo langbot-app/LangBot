@@ -44,6 +44,7 @@ from ..entity.persistence import workspace as persistence_workspace
 
 from ..api.http.context import ExecutionContext, PrincipalContext, PrincipalType, RequestContext
 from ..api.http.authz import WorkspaceRequiredError
+from ..api.http.service.bot_errors import bot_error_message
 from ..workspace.errors import WorkspaceInvariantError
 
 from .logger import EventLogger
@@ -121,9 +122,9 @@ class RuntimeBot:
         self.adapter = adapter
         self.task_wrapper = None
         self.task_context = taskmgr.TaskContext()
-        self.task_wrapper = None
         self.logger = logger
         self._shutdown_lock = asyncio.Lock()
+        self._shutdown_started = False
         self._shutdown_complete = False
         self._platform_command_sync_lock = asyncio.Lock()
 
@@ -2527,7 +2528,9 @@ class RuntimeBot:
                 settings.get('prefixes', ['/'])[0], tenant_scoped_listener(sync_commands)
             )
 
-    def _observe_alert(self, *, error: Exception | None = None, recovered: bool = False) -> None:
+    def _observe_alert(
+        self, *, error_type: str | None = None, error_message: str | None = None, recovered: bool = False
+    ) -> None:
         """Report adapter crashes and restarts to Workspace alerts."""
 
         alert_service = getattr(self.ap, 'alert_service', None)
@@ -2544,28 +2547,31 @@ class RuntimeBot:
                     'bot_offline',
                     bot_entity.uuid,
                     getattr(bot_entity, 'name', None) or bot_entity.uuid,
-                    error_type=type(error).__name__ if error else None,
-                    error_message=str(error) if error else None,
+                    error_type=error_type,
+                    error_message=error_message,
                 )
         except Exception:
             pass
 
     async def run(self):
+        # run_async may return while adapter-owned listeners are still active.
+        if self.task_wrapper is not None or self._shutdown_started:
+            return
+
         async def exception_wrapper():
             try:
                 self.task_context.set_current_action('Running...')
                 self._observe_alert(recovered=True)
                 await self.adapter.run_async()
                 self.task_context.set_current_action('Exited.')
+            except asyncio.CancelledError:
+                self.task_context.set_current_action('Exited.')
+                raise
             except Exception as e:
-                if isinstance(e, asyncio.CancelledError):
-                    self.task_context.set_current_action('Exited.')
-                    return
-
-                traceback_str = traceback.format_exc()
                 self.task_context.set_current_action('Exited with error.')
-                self._observe_alert(error=e)
-                await self.logger.error(f'平台适配器运行出错:\n{e}\n{traceback_str}')
+                message = bot_error_message(e, self.bot_entity.adapter_config)
+                self._observe_alert(error_type=type(e).__name__, error_message=message)
+                await self.logger.error(f'平台适配器运行出错:\n{type(e).__name__}: {message}')
 
         self.task_wrapper = self.ap.task_mgr.create_task(
             exception_wrapper(),
@@ -2578,7 +2584,7 @@ class RuntimeBot:
             ],
             instance_uuid=self.execution_context.instance_uuid,
             workspace_uuid=self.execution_context.workspace_uuid,
-            placement_generation=(self.execution_context.placement_generation),
+            placement_generation=self.execution_context.placement_generation,
         )
 
     async def shutdown(self):
@@ -2586,6 +2592,7 @@ class RuntimeBot:
             if self._shutdown_complete:
                 return
 
+            self._shutdown_started = True
             wrapper = self.task_wrapper
             self.task_wrapper = None
             try:
@@ -3048,7 +3055,8 @@ class PlatformManager:
             except platform_errors.AdapterNotFoundError as e:
                 self.ap.logger.warning(f'Adapter {e.adapter_name} not found, skipping bot {bot.uuid}')
             except Exception as e:
-                self.ap.logger.error(f'Failed to load bot {bot.uuid}: {e}\n{traceback.format_exc()}')
+                message = bot_error_message(e, bot.adapter_config)
+                self.ap.logger.error(f'Failed to load bot {bot.uuid}: {type(e).__name__}: {message}')
 
     async def load_bot(
         self,
@@ -3109,21 +3117,20 @@ class PlatformManager:
                 execution_context=execution_context,
             )
 
-            if hasattr(adapter_inst, 'bind_runtime'):
-                adapter_inst.bind_runtime(runtime_bot)
-
-            await runtime_bot.initialize()
-
-            bot_key = self._runtime_bot_key(runtime_bot)
-            existing_bot = self._bots_by_key.get(bot_key)
-            if existing_bot is not None and existing_bot is not runtime_bot:
-                try:
-                    if existing_bot.enable:
-                        await existing_bot.shutdown()
-                except BaseException:
-                    if runtime_bot.enable:
+            try:
+                if hasattr(adapter_inst, 'bind_runtime'):
+                    adapter_inst.bind_runtime(runtime_bot)
+                await runtime_bot.initialize()
+                existing_bot = self._bots_by_key.get(self._runtime_bot_key(runtime_bot))
+                if existing_bot is not None and existing_bot.enable:
+                    await existing_bot.shutdown()
+            except BaseException:
+                if runtime_bot.enable:
+                    try:
                         await runtime_bot.shutdown()
-                    raise
+                    except Exception as exc:
+                        self.ap.logger.warning(f'Failed to clean up bot {bot_entity.uuid}: {type(exc).__name__}')
+                raise
             self._register_runtime_bot(runtime_bot)
 
             return runtime_bot
@@ -3144,17 +3151,12 @@ class PlatformManager:
             if proxy_bot.placement_generation != execution_context.placement_generation:
                 return None
             return proxy_bot
-        bot = self._bots_by_key.get(
-            (
-                execution_context.instance_uuid,
-                execution_context.workspace_uuid,
-                bot_uuid,
-            )
-        )
+        key = (execution_context.instance_uuid, execution_context.workspace_uuid, bot_uuid)
+        bot = self._bots_by_key.get(key)
         if bot is None or bot.placement_generation != execution_context.placement_generation:
             return None
         await require_workspace_platform(self.ap, execution_context.workspace_uuid, bot.bot_entity.adapter)
-        return bot
+        return bot if self._bots_by_key.get(key) is bot else None
 
     async def resolve_public_bot(self, route_key: str) -> RuntimeBot | None:
         """Resolve an opaque public bot UUID without consulting request headers."""
@@ -3177,7 +3179,7 @@ class PlatformManager:
             )
         except Exception:
             return None
-        if self._bots_by_key.get(key) is bot:
+        if self._bots_by_key.get(key) is bot and not bot._shutdown_started:
             return bot
         return None
 

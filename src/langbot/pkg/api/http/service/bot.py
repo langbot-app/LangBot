@@ -1188,10 +1188,12 @@ class BotService:
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_bot.Bot).values(bot_data))
 
         bot = await self.get_bot(context, bot_data['uuid'], include_secret=True)
-
+        if bot is None:
+            raise WorkspaceNotFoundError('Bot not found')
         try:
             if bot.get('enable'):
-                await self.ap.platform_mgr.load_bot(context, bot)
+                runtime_bot = await self.ap.platform_mgr.load_bot(context, bot)
+                await runtime_bot.run()
         except Exception as exc:
             raise BotApplyError(bot_error_message(exc, bot), bot['uuid']) from exc
 
@@ -1223,15 +1225,17 @@ class BotService:
             context, bot_data, include_uuid=False, current_bindings=current_bindings
         )
         update_data.pop('workspace_uuid', None)
-        if 'adapter' in update_data or 'adapter_config' in update_data:
+        if 'adapter' in update_data or 'adapter_config' in update_data or update_data.get('enable'):
             current = await self.get_bot(context, bot_uuid, include_secret=True)
-            if current is not None and any(
+            if current is None:
+                raise WorkspaceNotFoundError('Bot not found')
+            if any(
                 key in update_data and update_data[key] != current.get(key) for key in ('adapter', 'adapter_config')
             ):
                 update_data['platform_command_sync'] = {}
-        if 'adapter' in update_data or update_data.get('enable'):
-            current = await self.get_bot(context, bot_uuid, include_secret=True)
-            await require_workspace_platform(self.ap, workspace_uuid, update_data.get('adapter', current['adapter']))
+            if 'adapter' in update_data or update_data.get('enable'):
+                adapter = update_data['adapter'] if 'adapter' in update_data else current['adapter']
+                await require_workspace_platform(self.ap, workspace_uuid, adapter)
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
@@ -1392,6 +1396,8 @@ class BotService:
         # Persisted configuration is distinct from applying it to the running adapter.
         workspace_uuid = require_workspace_uuid(context)
         bot = await self.get_bot(context, bot_uuid, include_secret=True)
+        if bot is None:
+            raise WorkspaceNotFoundError('Bot not found')
         try:
             await self.ap.platform_mgr.remove_bot(context, bot_uuid)
             if bot.get('enable'):
@@ -1405,7 +1411,7 @@ class BotService:
             if (
                 session.using_conversation is not None
                 and session.using_conversation.bot_uuid == bot_uuid
-                and getattr(session, 'workspace_uuid', workspace_uuid) == workspace_uuid
+                and getattr(session, 'workspace_uuid', None) == workspace_uuid
             ):
                 session.using_conversation = None
 

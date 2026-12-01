@@ -20,6 +20,8 @@ _SENSITIVE_NAMES = frozenset(
         'credentials',
         'database_url',
         'dsn',
+        'encoding_aeskey',
+        'encrypt_key',
         'header_value',
         'key',
         'proxy_authorization',
