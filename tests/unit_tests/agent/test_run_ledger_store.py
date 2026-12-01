@@ -963,24 +963,30 @@ async def test_terminal_claim_release_records_finished_at(store) -> None:
     assert released['finished_at'] is None
 
 
-async def test_release_expired_claims_records_finished_at_only_for_terminal_status(store) -> None:
-    await _queued_run(store, 'run-expired-terminal')
+@pytest.mark.parametrize(('offset_us', 'status'), [(-1, 'queued'), (0, 'failed'), (1, 'queued')])
+async def test_claim_validity_and_release_at_expiry(store, monkeypatch, offset_us, status) -> None:
+    started = datetime.datetime(2025, 1, 1, tzinfo=UTC)
+    now = started
+    monkeypatch.setattr('langbot.pkg.agent.runner.run_ledger_store._utc_now', lambda: now)
+    run_id = 'run-expiry'
+    await _queued_run(store, run_id)
     claim = await store.claim_next_run(runtime_id='runtime-a', queue_name='default', lease_seconds=1)
-    now = datetime.datetime.fromtimestamp(claim['claim_lease_expires_at'] + 60, datetime.timezone.utc).replace(
-        tzinfo=None
-    )
-    released = await store.release_expired_claims(now=now, status='failed', limit=10)
-    assert [item['run_id'] for item in released] == ['run-expired-terminal']
-    assert released[0]['finished_at'] is not None
+    now = started + datetime.timedelta(seconds=1, microseconds=offset_us)
 
-    await _queued_run(store, 'run-expired-requeue')
-    claim = await store.claim_next_run(runtime_id='runtime-a', queue_name='default', lease_seconds=1)
-    now = datetime.datetime.fromtimestamp(claim['claim_lease_expires_at'] + 60, datetime.timezone.utc).replace(
-        tzinfo=None
-    )
-    released = await store.release_expired_claims(now=now, status='queued', limit=10)
-    assert [item['run_id'] for item in released] == ['run-expired-requeue']
-    assert released[0]['finished_at'] is None
+    active = await store.validate_active_claim(run_id=run_id, runtime_id='runtime-a', claim_token=claim['claim_token'])
+    assert active is (offset_us < 0)
+    released = await store.release_expired_claims(now=now, status=status)
+    current = await store.get_run(run_id)
+    if offset_us < 0:
+        assert released == []
+        assert current['status'] == 'claimed'
+        assert current['claimed_by_runtime_id'] == 'runtime-a'
+    else:
+        assert [item['run_id'] for item in released] == [run_id]
+        assert current['status'] == status
+        assert current['claimed_by_runtime_id'] is None
+        assert current['claim_lease_expires_at'] is None
+        assert current['finished_at'] == (int(now.timestamp()) if status == 'failed' else None)
 
 
 async def test_finalize_run_persists_cost_and_usage(store) -> None:
