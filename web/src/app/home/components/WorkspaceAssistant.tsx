@@ -784,17 +784,27 @@ function AssistantPanel({
     const accepted: AssistantAttachment[] = [];
     for (const file of Array.from(files)) {
       const lower = file.name.toLowerCase();
-      const yaml = /\.(yaml|yml)$/.test(lower);
-      const isText =
-        /\.(json|yaml|yml)$/.test(lower) || file.type === 'application/json';
-      const mime = yaml ? 'application/yaml' : file.type;
+      const extensionMime: Record<string, string> = {
+        '.json': 'application/json',
+        '.yaml': 'application/yaml',
+        '.yml': 'application/yaml',
+        '.txt': 'text/plain',
+        '.csv': 'text/csv',
+        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.pdf': 'application/pdf',
+      };
+      const extension = Object.keys(extensionMime).find((value) => lower.endsWith(value));
+      const isDocument = !!extension;
+      const isText = !!extension && !['.docx', '.xlsx', '.pdf'].includes(extension);
+      const mime = extension ? extensionMime[extension] : file.type;
       const isImage = [
         'image/png',
         'image/jpeg',
         'image/gif',
         'image/webp',
       ].includes(mime);
-      if (!isText && !isImage) {
+      if (!isDocument && !isImage) {
         toast.error(t('assistant.attachmentUnsupported'));
         continue;
       }
@@ -816,11 +826,7 @@ function AssistantPanel({
       });
       accepted.push({
         name: file.name,
-        mime_type: isText
-          ? lower.endsWith('.json')
-            ? 'application/json'
-            : 'application/yaml'
-          : mime,
+        mime_type: mime,
         data: dataUrl.split(',')[1] ?? '',
         size: file.size,
         ...(isImage ? { preview: dataUrl } : {}),
@@ -1726,66 +1732,68 @@ function AssistantPanel({
                   className={`w-full min-w-0 resize-none rounded-lg bg-transparent px-2 py-1.5 text-sm outline-none focus-visible:outline-none ${styles.input}`}
                 />
                 <div className="flex w-full items-center justify-between gap-3">
-                  {open && (
-                    <div
-                      className="w-28 min-w-0 shrink-0"
-                      title={t('assistant.modelHint')}
+                  <div className="flex min-w-0 items-center gap-1">
+                    {open && (
+                      <div
+                        className="w-28 min-w-0 shrink-0"
+                        title={t('assistant.modelHint')}
+                      >
+                        <DynamicFormItemComponent
+                          config={{
+                            id: 'assistant-model',
+                            name: 'assistant-model',
+                            type: DynamicFormItemType.LLM_MODEL_SELECTOR,
+                            default: '',
+                            required: false,
+                            label: {
+                              en_US: 'Assistant model',
+                              zh_Hans: '助手模型',
+                            },
+                          }}
+                          field={{
+                            name: 'assistant-model',
+                            value: modelUuid,
+                            onChange: (value: string) => {
+                              // Radix's native form bridge can emit an empty value while
+                              // async options mount. It is not a user model selection.
+                              if (!value) return;
+                              manualModel.current = true;
+                              setModelUuid(value);
+                              setModelName(undefined);
+                              setModelError(false);
+                            },
+                            onBlur: () => {},
+                            ref: () => {},
+                            disabled:
+                              sending ||
+                              (!!conversation &&
+                                conversation.status !== 'ready' &&
+                                !resumable),
+                          }}
+                          requiredModelAbility="func_call"
+                          compactModelSelector
+                          selectedModelLabel={modelName}
+                        />
+                      </div>
+                    )}
+                    <label
+                      className="cursor-pointer rounded-md p-1.5 text-muted-foreground hover:bg-muted"
+                      title={t('assistant.addAttachment')}
                     >
-                      <DynamicFormItemComponent
-                        config={{
-                          id: 'assistant-model',
-                          name: 'assistant-model',
-                          type: DynamicFormItemType.LLM_MODEL_SELECTOR,
-                          default: '',
-                          required: false,
-                          label: {
-                            en_US: 'Assistant model',
-                            zh_Hans: '助手模型',
-                          },
+                      <Paperclip className="size-4" />
+                      <input
+                        type="file"
+                        multiple
+                        accept=".json,.yaml,.yml,.txt,.csv,.docx,.xlsx,.pdf,image/png,image/jpeg,image/gif,image/webp"
+                        className="sr-only"
+                        onChange={(event) => {
+                          if (event.target.files)
+                            void addFiles(event.target.files);
+                          event.target.value = '';
                         }}
-                        field={{
-                          name: 'assistant-model',
-                          value: modelUuid,
-                          onChange: (value: string) => {
-                            // Radix's native form bridge can emit an empty value while
-                            // async options mount. It is not a user model selection.
-                            if (!value) return;
-                            manualModel.current = true;
-                            setModelUuid(value);
-                            setModelName(undefined);
-                            setModelError(false);
-                          },
-                          onBlur: () => {},
-                          ref: () => {},
-                          disabled:
-                            sending ||
-                            (!!conversation &&
-                              conversation.status !== 'ready' &&
-                              !resumable),
-                        }}
-                        requiredModelAbility="func_call"
-                        compactModelSelector
-                        selectedModelLabel={modelName}
                       />
-                    </div>
-                  )}
-                  <label
-                    className="cursor-pointer rounded-md p-1.5 text-muted-foreground hover:bg-muted"
-                    title={t('assistant.addAttachment')}
-                  >
-                    <Paperclip className="size-4" />
-                    <input
-                      type="file"
-                      multiple
-                      accept=".json,.yaml,.yml,image/png,image/jpeg,image/gif,image/webp"
-                      className="sr-only"
-                      onChange={(event) => {
-                        if (event.target.files)
-                          void addFiles(event.target.files);
-                        event.target.value = '';
-                      }}
-                    />
-                  </label>
+                    </label>
+                  </div>
                   {conversation?.status === 'running' ? (
                     <Button
                       type="button"

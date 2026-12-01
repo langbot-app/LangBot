@@ -342,7 +342,7 @@ const thTH = {
     addAttachment: 'เพิ่มไฟล์แนบ',
     removeAttachment: 'นำไฟล์แนบออก',
     dropFiles: 'วางไฟล์เพื่อแนบ',
-    attachmentUnsupported: 'รองรับ JSON, YAML, PNG, JPEG, GIF และ WebP',
+    attachmentUnsupported: 'รองรับ JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF และ WebP',
     attachmentTooLarge: 'ไฟล์แนบมีขนาดเกินกำหนด',
     send: 'ส่ง',
   },

@@ -354,7 +354,7 @@ const esES = {
     addAttachment: 'Añadir archivo adjunto',
     removeAttachment: 'Quitar archivo adjunto',
     dropFiles: 'Suelta los archivos para adjuntarlos',
-    attachmentUnsupported: 'Se admiten JSON, YAML, PNG, JPEG, GIF y WebP',
+    attachmentUnsupported: 'Se admiten JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF y WebP',
     attachmentTooLarge: 'El archivo adjunto supera el tamaño máximo',
     send: 'Enviar',
   },

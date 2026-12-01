@@ -2,7 +2,10 @@
 
 import asyncio
 import json
+import base64
 import logging
+import io
+import zipfile
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -11,14 +14,26 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 from langbot_plugin.api.entities.builtin.provider.message import Message
+from PIL import Image
 
 from langbot.pkg.api.application.api import ApplicationAPI
 from langbot.pkg.api.http.authz import Permission
 from langbot.pkg.api.http.context import RequestContext, PrincipalContext, PrincipalType, WorkspaceContext
-from langbot.pkg.api.http.service.assistant import AssistantError, AssistantService, _validate_attachments
+from langbot.pkg.api.http.service.assistant import (
+    AssistantError,
+    AssistantService,
+    _extract_document,
+    _validate_attachments,
+)
 from langbot.pkg.api.http.service.assistant_tools import execute_tool, validate_call
 from langbot.pkg.entity.persistence.assistant import AssistantConversation
 from langbot.pkg.provider.modelmgr.errors import RequesterError
+
+
+def png_attachment_data():
+    image = io.BytesIO()
+    Image.new('RGB', (1, 1), color='white').save(image, format='PNG')
+    return base64.b64encode(image.getvalue()).decode()
 
 
 def context(account='alice', workspace='workspace-a', manage=True):
@@ -161,7 +176,7 @@ async def test_assistant_accepts_yaml_and_image_attachments(assistant):
         text='Review these files',
         attachments=[
             {'name': 'settings.yaml', 'mime_type': 'application/yaml', 'data': 'Zm9vOiBiYXI='},
-            {'name': 'diagram.png', 'mime_type': 'image/png', 'data': 'iVBORw0KGgo='},
+            {'name': 'diagram.png', 'mime_type': 'image/png', 'data': png_attachment_data()},
         ],
     )
 
@@ -177,6 +192,76 @@ async def test_assistant_accepts_yaml_and_image_attachments(assistant):
 def test_assistant_rejects_mime_spoofed_image_attachment():
     with pytest.raises(AssistantError, match='invalid_attachment'):
         _validate_attachments([{'name': 'fake.png', 'mime_type': 'image/png', 'data': 'Zm9v'}])
+
+
+def test_assistant_extracts_docx_attachment_text():
+    from docx import Document
+
+    output = io.BytesIO()
+    document = Document()
+    document.add_paragraph('safe document text')
+    document.save(output)
+    extracted = _extract_document(
+        'notes.docx',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        output.getvalue(),
+    )
+    assert extracted == 'safe document text'
+
+
+def test_assistant_extracts_xlsx_shared_and_inline_strings():
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('[Content_Types].xml', '<Types/>')
+        archive.writestr('xl/workbook.xml', '<workbook/>')
+        archive.writestr('xl/sharedStrings.xml', '<sst><si><t>Shared</t></si></sst>')
+        archive.writestr(
+            'xl/worksheets/sheet1.xml',
+            '<worksheet><sheetData><row><c t="s"><v>0</v></c>'
+            '<c t="inlineStr"><is><t>Inline</t></is></c></row></sheetData></worksheet>',
+        )
+    extracted = _extract_document(
+        'data.xlsx',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        output.getvalue(),
+    )
+    assert 'Shared\tInline' in extracted
+
+
+def test_assistant_extracts_pdf_and_rejects_encrypted_pdf():
+    from pypdf import PdfWriter
+
+    output = io.BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.write(output)
+    mime = 'application/pdf'
+    assert _extract_document('blank.pdf', mime, output.getvalue()) == ''
+
+    encrypted = io.BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.encrypt('password')
+    writer.write(encrypted)
+    with pytest.raises(ValueError):
+        _extract_document('locked.pdf', mime, encrypted.getvalue())
+
+
+def test_assistant_rejects_compressed_document_bomb():
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('[Content_Types].xml', '<Types/>')
+        archive.writestr('word/document.xml', 'A' * (17 * 1024 * 1024))
+    with pytest.raises(AssistantError, match='invalid_attachment'):
+        _validate_attachments(
+            [
+                {
+                    'name': 'oversized.docx',
+                    'mime_type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    'data': base64.b64encode(output.getvalue()).decode(),
+                }
+            ]
+        )
 
 
 @pytest.mark.asyncio

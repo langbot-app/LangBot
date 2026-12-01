@@ -351,7 +351,7 @@ const ruRU = {
     addAttachment: 'Добавить вложение',
     removeAttachment: 'Удалить вложение',
     dropFiles: 'Перетащите файлы сюда',
-    attachmentUnsupported: 'Поддерживаются JSON, YAML, PNG, JPEG, GIF и WebP',
+    attachmentUnsupported: 'Поддерживаются JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF и WebP',
     attachmentTooLarge: 'Размер файла превышает ограничение',
     send: 'Отправить',
   },
