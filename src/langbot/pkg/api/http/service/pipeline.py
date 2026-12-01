@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 import json
 import sqlalchemy
@@ -64,8 +65,12 @@ class PipelineService:
         from ....utils import paths as path_utils
 
         template_path = path_utils.get_resource_path('templates/default-pipeline-config.json')
-        with open(template_path, 'r', encoding='utf-8') as f:
-            config = json.load(f)
+
+        def load_template(path):
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+
+        config = await asyncio.to_thread(load_template, template_path)
 
         registry = getattr(self.ap, 'runner_registry', None)
         if registry is None:

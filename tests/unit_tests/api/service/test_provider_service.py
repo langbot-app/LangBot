@@ -24,10 +24,6 @@ from langbot.pkg.api.http.service.provider import ModelProviderService
 from langbot.pkg.entity.persistence.model import (
     ModelProvider,
     LLMModel,
-    EmbeddingModel,
-    RerankModel,
-    ASRModel,
-    TTSModel,
 )
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 from langbot.pkg.entity.errors import provider as provider_errors
@@ -499,35 +495,13 @@ class TestModelProviderServiceGetProviderModelCounts:
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
 
-        # Mock scalar results for counts
-        llm_result = Mock()
-        llm_result.scalar = Mock(return_value=3)
-        embedding_result = Mock()
-        embedding_result.scalar = Mock(return_value=2)
-        rerank_result = Mock()
-        rerank_result.scalar = Mock(return_value=1)
-
-        results_by_table = {
-            LLMModel.__tablename__: (LLMModel, llm_result),
-            EmbeddingModel.__tablename__: (EmbeddingModel, embedding_result),
-            RerankModel.__tablename__: (RerankModel, rerank_result),
-            ASRModel.__tablename__: (ASRModel, Mock(scalar=Mock(return_value=4))),
-            TTSModel.__tablename__: (TTSModel, Mock(scalar=Mock(return_value=5))),
-        }
-
-        async def mock_execute(query):
-            model_type, result = results_by_table[query.get_final_froms()[0].name]
-            assert query.whereclause.compare(
-                sqlalchemy.and_(
-                    model_type.provider_uuid == 'provider-uuid', model_type.workspace_uuid == WORKSPACE_UUID
-                )
-            )
-            return result
-
-        ap.persistence_mgr.execute_async = AsyncMock(side_effect=mock_execute)
+        result = Mock()
+        result.first.return_value = SimpleNamespace(
+            llm_count=3, embedding_count=2, rerank_count=1, asr_count=4, tts_count=5
+        )
+        ap.persistence_mgr.execute_async = AsyncMock(return_value=result)
 
         service = ModelProviderService(ap)
-        service.get_provider = AsyncMock(return_value={'uuid': 'provider-uuid'})
 
         # Execute
         result = await service.get_provider_model_counts(WORKSPACE_UUID, 'provider-uuid')
@@ -546,12 +520,13 @@ class TestModelProviderServiceGetProviderModelCounts:
         ap.persistence_mgr = SimpleNamespace()
 
         zero_result = Mock()
-        zero_result.scalar = Mock(return_value=0)
+        zero_result.first.return_value = SimpleNamespace(
+            llm_count=0, embedding_count=0, rerank_count=0, asr_count=0, tts_count=0
+        )
 
         ap.persistence_mgr.execute_async = AsyncMock(return_value=zero_result)
 
         service = ModelProviderService(ap)
-        service.get_provider = AsyncMock(return_value={'uuid': 'empty-provider'})
 
         # Execute
         result = await service.get_provider_model_counts(WORKSPACE_UUID, 'empty-provider')

@@ -323,69 +323,40 @@ class ModelProviderService:
     async def get_provider_model_counts(self, context: TenantContext, provider_uuid: str) -> dict:
         """Get count of models using this provider"""
         workspace_uuid = require_workspace_uuid(context)
-        if await self.get_provider(context, provider_uuid) is None:
+        model_types = (
+            ('llm_count', persistence_model.LLMModel),
+            ('embedding_count', persistence_model.EmbeddingModel),
+            ('rerank_count', persistence_model.RerankModel),
+            ('asr_count', persistence_model.ASRModel),
+            ('tts_count', persistence_model.TTSModel),
+        )
+        count_columns = [
+            sqlalchemy.select(sqlalchemy.func.count())
+            .select_from(model_type)
+            .where(
+                model_type.workspace_uuid == workspace_uuid,
+                model_type.provider_uuid == provider_uuid,
+            )
+            .scalar_subquery()
+            .label(label)
+            for label, model_type in model_types
+        ]
+        result = await self.ap.persistence_mgr.execute_async(
+            scope_statement(
+                sqlalchemy.select(persistence_model.ModelProvider.uuid, *count_columns).where(
+                    persistence_model.ModelProvider.uuid == provider_uuid
+                ),
+                persistence_model.ModelProvider,
+                workspace_uuid,
+            )
+        )
+        row = result.first()
+        if row is None:
             raise WorkspaceNotFoundError('Provider not found')
-        llm_result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(sqlalchemy.func.count())
-                .select_from(persistence_model.LLMModel)
-                .where(persistence_model.LLMModel.provider_uuid == provider_uuid),
-                persistence_model.LLMModel,
-                workspace_uuid,
-            )
-        )
-        llm_count = llm_result.scalar() or 0
-
-        embedding_result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(sqlalchemy.func.count())
-                .select_from(persistence_model.EmbeddingModel)
-                .where(persistence_model.EmbeddingModel.provider_uuid == provider_uuid),
-                persistence_model.EmbeddingModel,
-                workspace_uuid,
-            )
-        )
-        embedding_count = embedding_result.scalar() or 0
-
-        rerank_result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(sqlalchemy.func.count())
-                .select_from(persistence_model.RerankModel)
-                .where(persistence_model.RerankModel.provider_uuid == provider_uuid),
-                persistence_model.RerankModel,
-                workspace_uuid,
-            )
-        )
-        rerank_count = rerank_result.scalar() or 0
-
-        asr_result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(sqlalchemy.func.count())
-                .select_from(persistence_model.ASRModel)
-                .where(persistence_model.ASRModel.provider_uuid == provider_uuid),
-                persistence_model.ASRModel,
-                workspace_uuid,
-            )
-        )
-        asr_count = asr_result.scalar() or 0
-
-        tts_result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(sqlalchemy.func.count())
-                .select_from(persistence_model.TTSModel)
-                .where(persistence_model.TTSModel.provider_uuid == provider_uuid),
-                persistence_model.TTSModel,
-                workspace_uuid,
-            )
-        )
-        tts_count = tts_result.scalar() or 0
 
         return {
-            'llm_count': llm_count,
-            'embedding_count': embedding_count,
-            'rerank_count': rerank_count,
-            'asr_count': asr_count,
-            'tts_count': tts_count,
+            label: getattr(row, label) or 0
+            for label, _model_type in model_types
         }
 
     async def find_or_create_provider(
