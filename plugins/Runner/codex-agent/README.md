@@ -25,6 +25,7 @@ Run Codex CLI as a LangBot Runner.
 | `daemon-token` | `secret` | No | Empty |
 | `location` | `select` | Yes | `local` |
 | `workspace` | `string` | No | Empty |
+| `session-prompt` | `text` | No | Empty |
 | `advanced-settings` | `boolean` | No | false |
 | `command` | `string` | No | `codex` |
 | `args-json` | `string` | No | `[]` |
@@ -129,3 +130,7 @@ Agent configurations sharing an external account are separate security tenants.
 ## Attachments
 
 With `location=local`, attachments of the current and quoted message are written to `<workspace>/.langbot-attachments/` and Codex receives their paths. Files can be up to 100 MiB on a LangBot version with chunked attachment reads, and up to 10 MiB on older versions. They are kept for at most 7 days; above 2 GiB, older files are removed first. `remote-ssh` and `daemon` do not transfer files.
+
+## Session prompt
+
+`session-prompt` is added as Codex developer instructions at the start of every new Codex session, before the first user message. A resumed session keeps the prompt it started with, so a changed prompt applies to new sessions only.
