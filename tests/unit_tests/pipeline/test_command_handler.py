@@ -196,40 +196,30 @@ class TestCommandHandlerReal:
         assert executed[0] == 'run action'
 
     @pytest.mark.asyncio
-    async def test_command_reads_from_platform_mgr_without_db(self, fake_app):
+    async def test_command_reads_from_platform_mgr_without_db(self, fake_app, mock_execute_factory):
         """CommandHandler reads prefixes from in-memory RuntimeBot in platform_mgr without hitting bot_service."""
         command = get_command_handler()
-        executed = []
-
-        async def track_execute(*args, **kwargs):
-            executed.append(kwargs.get('command_text'))
-            ret = Mock()
-            ret.error = None
-            ret.text = 'ok'
-            ret.image_url = None
-            ret.image_base64 = None
-            ret.file_url = None
-            yield ret
-
-        fake_app.cmd_mgr.execute = track_execute
+        fake_app.cmd_mgr.execute = Mock(wraps=mock_execute_factory(text='ok'))
         mock_runtime_bot = Mock()
         mock_runtime_bot.bot_entity = Mock(command_settings={'enabled': True, 'prefixes': ['#']})
         fake_app.platform_mgr = Mock(get_bot_by_uuid=AsyncMock(return_value=mock_runtime_bot))
         fake_app.bot_service = Mock(get_bot=AsyncMock())
 
         handler = command.CommandHandler(fake_app)
-        query = command_query('test')
-        query.bot_uuid = 'bot-runtime'
-        from tests.factories.message import text_chain
+        query = command_query('run task', prefix='#', bot_uuid='bot-runtime')
+        (result,) = [result async for result in handler.handle(query)]
 
-        query.message_chain = text_chain('#run task')
-
-        async for _ in handler.handle(query):
-            pass
-
-        assert executed[0] == 'run task'
-        fake_app.platform_mgr.get_bot_by_uuid.assert_awaited_once()
+        fake_app.platform_mgr.get_bot_by_uuid.assert_awaited_once_with(query._execution_context, 'bot-runtime')
         fake_app.bot_service.get_bot.assert_not_called()
+        fake_app.cmd_mgr.execute.assert_called_once_with(
+            command_text='run task',
+            full_command_text='#run task',
+            query=query,
+            session=fake_app.sess_mgr.get_session.return_value,
+        )
+        assert result.new_query is query
+        assert result.result_type == get_entities().ResultType.CONTINUE
+        assert query.resp_messages[0].content[0].text == 'ok'
 
     @pytest.mark.asyncio
     async def test_group_mention_command_strips_at_for_dispatch(self, fake_app):
