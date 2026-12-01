@@ -1,0 +1,46 @@
+src/langbot/pkg/box/service.py
+  h_646b9ba2de3fc4 45-53,136,155,175,244,272,274,723-725,727,731,833-841,849-851,1334,1343-1360,1368-1373,1382,1392,1394,1475-1485,1491,1496-1540,1546,1563,1567,1571-1596,1683-1691,1700,1724,1786-1794,1802-1804,2061,2091-2097,2224-2232,2234-2236
+src/langbot/templates/config.yaml
+  h_646b9ba2de3fc4 514-523
+tests/integration/api/test_workspaces.py
+  h_646b9ba2de3fc4 1538-1540,1543,1549-1559
+tests/unit_tests/box/test_box_service.py
+  h_646b9ba2de3fc4 1983-2053
+web/src/app/home/components/settings-dialog/SettingsDialog.tsx
+  h_646b9ba2de3fc4 5,34,44,57,123-129,302-306
+web/src/app/home/components/workspace-settings/ExecutionEnvironmentPanel.tsx
+  h_646b9ba2de3fc4 1-979
+web/src/app/home/components/workspace-settings/WorkspaceSettingsPanel.tsx
+  h_646b9ba2de3fc4 121,144
+web/src/app/infra/entities/workspace.ts
+  h_646b9ba2de3fc4 111
+web/src/i18n/locales/en-US.ts
+  h_646b9ba2de3fc4 129-166,173,175,184-185,220-235
+web/src/i18n/locales/es-ES.ts
+  h_646b9ba2de3fc4 126-163,181-182,217-232
+web/src/i18n/locales/ja-JP.ts
+  h_646b9ba2de3fc4 128-165,183-184,219-234
+web/src/i18n/locales/ru-RU.ts
+  h_646b9ba2de3fc4 126-163,180-181,215-230
+web/src/i18n/locales/th-TH.ts
+  h_646b9ba2de3fc4 123-160,175-176,209-224
+web/src/i18n/locales/vi-VN.ts
+  h_646b9ba2de3fc4 125-162,177-178,212-227
+web/src/i18n/locales/zh-Hans.ts
+  h_646b9ba2de3fc4 124-161,165-166,168,175-176,207-219
+web/src/i18n/locales/zh-Hant.ts
+  h_646b9ba2de3fc4 123-160,173-174,205-218
+web/tests/e2e/workspace-sandbox.spec.ts
+  h_646b9ba2de3fc4 77-85,110,128,136-139,147-148,151-152,159-161,171-172,178-180,182-184,186-190,197,201-211,214,216,219-222,230,237,246,250-251,254,257-259,268,274-276,283,289-290,292,295,300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c09493db39a6408a05e33e942c8fdf41d77e1537",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
