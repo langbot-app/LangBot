@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from tools.regression import regression_storage_cases as storage
 from tools.regression import regression_platform_storage_cases as platform_storage
+from tools.regression import regression_skill_exec_cases as skill_execution
 from tools.regression import regression_vector_skill_cases as publications
 from tools.regression.evidence import checked
 from tools.regression.regression_api_checks import rejection_probe
@@ -23,6 +24,7 @@ CASE_NAMES = {
     *storage.CASES,
     *platform_storage.CASES,
     *publications.CASES,
+    *skill_execution.CASES,
     'auth_revocation',
     'agent_direct_execution',
     'retrieval_delete_visibility',
@@ -35,6 +37,11 @@ CASE_NAMES = {
 
 def add_cases(profile):
     resources = {item['id']: item for item in profile['resources']}
+    if 'skill_exec_model' not in resources:
+        model = copy.deepcopy(resources['chat_model'])
+        model.update(id='skill_exec_model')
+        model['body']['name'] = 'mock-skill-exec'
+        profile['resources'].append(model)
     base = copy.deepcopy(resources['empty_knowledge_base'])
     base.update(id='resource_knowledge_base')
     base['body']['name'] = 'regression document lifecycle'
@@ -43,6 +50,7 @@ def add_cases(profile):
     for name, stage, expected in (
         ('vector_lifecycle', 'retrieval', 'LANGBOT_VECTOR_LIFECYCLE_OK'),
         ('audited_skill_publication', 'skill', 'LANGBOT_AUDITED_SKILL_OK'),
+        ('skill_exec_pipeline', 'skill', 'LANGBOT_SKILL_EXEC_OK'),
         ('auth_revocation', 'auth', 'LANGBOT_AUTH_REVOCATION_OK'),
         ('agent_direct_execution', 'agent', 'LANGBOT_CHAT_OK'),
         ('retrieval_delete_visibility', 'retrieval', 'LANGBOT_DOCUMENT_DELETE_OK'),
@@ -1032,6 +1040,8 @@ def run_case(suite, case, row):
     if case['scenario'] in publications.CASES:
         publications.CASES[case['scenario']](suite, row)
         return {'result': case['expect']}
+    if case['scenario'] in skill_execution.CASES:
+        return skill_execution.CASES[case['scenario']](suite, row)
     if case['scenario'] in storage.CASES:
         storage.CASES[case['scenario']](suite, row)
         return {'result': case['expect']}
