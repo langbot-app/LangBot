@@ -37,7 +37,7 @@ export const KNOWN_ADAPTERS = [
     icon: '/platforms/discord.svg',
   },
   {
-    name: 'http_bot',
+    name: 'http-bot-omni',
     label: 'HTTP Bot',
     icon: '/platforms/http_bot.svg',
   },

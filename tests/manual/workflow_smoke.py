@@ -41,6 +41,8 @@ async def smoke(base_url, api_key, screenshot=None):
         client.headers['Authorization'] = f'Bearer {authentication["token"]}'
         await request('POST', '/api/v1/system/wizard/completed', {'status': 'skipped'})
 
+        await http_bot_smoke(request, client)
+
         graph = {
             'activity': {'activity-enabled': True, 'activity-show-source': True},
             'nodes': [
@@ -223,6 +225,77 @@ async def smoke(base_url, api_key, screenshot=None):
             finally:
                 peer_task.cancel()
                 await asyncio.gather(peer_task, return_exceptions=True)
+
+
+async def http_bot_smoke(request, client):
+    """Exercise legacy config loading through signed HTTP ingress and real workflow dispatch."""
+    from langbot.pkg.platform.sources import http_bot_signing as signing
+
+    workflow = await request(
+        'POST',
+        '/api/v1/workflows',
+        {
+            'name': 'HTTP progress boundary',
+            'graph': {
+                'nodes': [
+                    {'id': 'start', 'type': 'start', 'config': {'type': 'message'}},
+                    {'id': 'reply', 'type': 'reply', 'config': {'text': 'HTTP {{start.text}}'}},
+                ],
+                'edges': [{'from': 'start', 'to': 'reply'}],
+            },
+        },
+    )
+    secret = secrets.token_urlsafe(24)
+    bot = await request(
+        'POST',
+        '/api/v1/platform/bots',
+        {
+            'name': 'HTTP signed smoke',
+            'adapter': 'http_bot',
+            'enable': True,
+            'adapter_config': {'inbound_secret': secret, 'signature_required': True, 'callback_timeout': 1},
+            'message_policy': {'trigger': {'group-respond-rules': {'enabled': False}}},
+            'event_bindings': [
+                {
+                    'id': 'http',
+                    'event_pattern': 'message.received',
+                    'target_type': 'workflow',
+                    'target_uuid': workflow['workflow']['uuid'],
+                    'enabled': True,
+                }
+            ],
+        },
+    )
+    try:
+        saved = await request('GET', f'/api/v1/platform/bots/{bot["uuid"]}')
+        assert saved['bot']['adapter'] == 'http-bot-omni', saved
+        for session_type in ('person', 'group'):
+            for enabled in (False, True):
+                body = json.dumps(
+                    {
+                        'session_id': f'http-{session_type}-{enabled}',
+                        'session_type': session_type,
+                        'message': [{'type': 'Plain', 'text': 'proof'}],
+                        'activity_events': enabled,
+                    }
+                ).encode()
+                timestamp, signature = signing.sign(secret, body)
+                response = await client.post(
+                    f'/bots/{bot["uuid"]}/sync',
+                    content=body,
+                    headers={
+                        signing.HEADER_TIMESTAMP: timestamp,
+                        signing.HEADER_SIGNATURE: signature,
+                    },
+                )
+                response.raise_for_status()
+                data = response.json()['data']
+                assert data['message'] == [{'type': 'Plain', 'text': 'HTTP proof'}], data
+                assert ('activities' in data) is enabled, data
+        print(json.dumps({'http_bot': 'signed unified workflow passed', 'sessions': 4}))
+    finally:
+        await request('DELETE', f'/api/v1/platform/bots/{bot["uuid"]}')
+        await request('DELETE', f'/api/v1/workflows/{workflow["workflow"]["uuid"]}')
 
 
 async def create_event_workflow(request):

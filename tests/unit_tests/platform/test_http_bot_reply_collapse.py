@@ -17,7 +17,7 @@ from langbot_plugin.api.definition.abstract.platform.event_logger import Abstrac
 from langbot_plugin.api.entities.builtin.platform import message
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
 
-from langbot.pkg.platform.sources.http_bot import HttpBotAdapter
+from langbot.pkg.platform.adapters.http_bot.adapter import HttpBotAdapter
 
 
 def make_adapter():

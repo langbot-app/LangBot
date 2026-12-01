@@ -3386,7 +3386,11 @@ class PlatformManager:
             for name in (self.ap.instance_config.data.get('system', {}).get('disabled_adapters', []) or [])
         }
 
-        self.adapter_components = self.ap.discover.get_components_by_kind('MessagePlatformAdapter')
+        self.adapter_components = [
+            component
+            for component in self.ap.discover.get_components_by_kind('MessagePlatformAdapter')
+            if canonical_adapter_name(component.metadata.name) == component.metadata.name
+        ]
         self.adapter_dict = {}
 
         # Filter out disabled adapters from components list (for API responses)
