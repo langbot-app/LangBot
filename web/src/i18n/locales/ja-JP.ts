@@ -5386,6 +5386,15 @@ const jaJP = {
     dismiss: '閉じる',
   },
   workflows: {
+    activity: {
+      title: '動作通知',
+      description:
+        'ナレッジ検索とツール呼び出しの前に進捗を通知します。ワークスペースの言語とボットの返信設定を使用します。',
+      'activity-enabled': '動作通知を有効にする',
+      'activity-knowledge': 'ナレッジ検索',
+      'activity-tool': 'ツール呼び出し',
+      'activity-show-source': '呼び出し元を表示',
+    },
     badge: 'ワークフロー',
     title: 'ワークフロー',
     description:

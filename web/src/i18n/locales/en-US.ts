@@ -5376,6 +5376,15 @@ const enUS = {
     dismiss: 'Dismiss',
   },
   workflows: {
+    activity: {
+      title: 'Activity notices',
+      description:
+        'Send progress messages before knowledge searches and tool calls. Notices use the Workspace language and the bot’s reply settings.',
+      'activity-enabled': 'Enable activity notices',
+      'activity-knowledge': 'Knowledge searches',
+      'activity-tool': 'Tool calls',
+      'activity-show-source': 'Show source',
+    },
     badge: 'Workflow',
     title: 'Workflow',
     description:

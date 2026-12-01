@@ -227,7 +227,9 @@ for (const kind of ['json', 'prompt', 'prompt-omitted'] as const) {
       .getByRole('button')
       .first()
       .click();
-    await switchField(page, 'Track Function Calls').click();
+    await page
+      .getByRole('switch', { name: 'Activity visualization', exact: true })
+      .click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForTimeout(400);
     expect(writes).toHaveLength(1);

@@ -267,6 +267,16 @@ async def call_tool(ap, context, data) -> dict:
     envelope.workspace_id = context.execution.workspace_uuid
     query = build_execution_query(envelope, [], context.execution)
     object.__setattr__(query, '_execution_context', context.execution)
+    from .activity import notify_activity
+
+    await notify_activity(
+        ap,
+        runtime,
+        'tool',
+        data.tool_name,
+        source=item['source'],
+        source_name=str(item.get('source_name') or item.get('source_id') or ''),
+    )
     result = await ap.tool_mgr.execute_func_call(
         data.tool_name,
         data.parameters,

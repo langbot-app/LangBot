@@ -1298,6 +1298,7 @@ export interface WorkflowSetting {
 }
 
 export interface WorkflowGraph {
+  activity?: Record<string, unknown>;
   nodes: WorkflowStep[];
   edges: WorkflowEdge[];
   settings?: WorkflowSetting[];

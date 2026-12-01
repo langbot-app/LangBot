@@ -38,6 +38,7 @@ The output `misc` section accepts these optional string settings:
 | `content-filter-hint` | Message rejected by content filter | none |
 | `content-filter-error-hint` | Content check failed | none |
 | `tool-call-hint` | Tool call notification | `{tools}` |
+| `knowledge-retrieval-hint` | Knowledge retrieval activity notification | `{name}` |
 | `runner-not-found-hint` | Configured runner missing | `{runner}` |
 | `runner-not-authorized-hint` | Runner authorization failure | none |
 | `runner-unavailable-hint` | Runner temporarily unavailable | none |
@@ -49,6 +50,27 @@ migration. Existing output switches (including tool-call visibility and exceptio
 handling) retain their behavior.
 
 ## Adding messages
+
+Pipeline output `misc.activity-enabled` enables sequential Host activity notices.
+`activity-show-source` optionally includes the translated origin category and known
+source name. `activity-knowledge` and `activity-tool` default to true and independently
+control notices without changing execution. Tool calls and nested knowledge retrieval
+emit separate notices without plugin-specific suppression. Defaults use 🛠️ for tools
+and 🔍 for retrieval; custom text stays literal. Each real
+operation emits a separate notice, including repeated names. A query-owned lock
+serializes delivery; awaited sends have a bounded timeout and cancellation propagates.
+Delivery uses the resolved bot policy for mentions and quotes and rechecks the Workspace execution binding immediately before sending. WeCom uses a non-final progress update; terminal pipeline interruptions explicitly close the stream. Notices never enter model history or final answer chunks. When enabled this replaces
+legacy `track-function-calls` output. An explicit false disables notices; legacy
+behavior remains only for configurations without the new master switch.
+
+Workflow settings live in `graph.activity` and are loaded separately for each run.
+The Execution API emits retrieval notices; platform operations and plugin/MCP tool
+nodes emit notices after resolving the operation. They reuse the Workspace
+translations without attaching Chat configuration to workflow queries or duplicating
+ToolManager notices. Nested workflows inherit a progress sender only when delivery
+is enabled and load their own activity settings. Scheduled runs use their configured
+bot target; runs without a reply destination stay silent. MCP guidance comes from
+`api/application/operation_docs.py` through the shared operation catalog.
 
 Use `pkg.i18n.t()` with a stable English template and named parameters. Add the
 same key and placeholders to all eight JSON catalogs. The catalog parity test

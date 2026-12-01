@@ -5269,6 +5269,15 @@ const thTH = {
     dismiss: 'ปิด',
   },
   workflows: {
+    activity: {
+      title: 'การแจ้งเตือนกิจกรรม',
+      description:
+        'ส่งข้อความก่อนค้นหาความรู้และเรียกใช้เครื่องมือ โดยใช้ภาษาของพื้นที่ทำงานและการตั้งค่าตอบกลับของบอต',
+      'activity-enabled': 'เปิดการแจ้งเตือนกิจกรรม',
+      'activity-knowledge': 'การค้นหาความรู้',
+      'activity-tool': 'การเรียกเครื่องมือ',
+      'activity-show-source': 'แสดงแหล่งที่มา',
+    },
     badge: 'เวิร์กโฟลว์',
     title: 'เวิร์กโฟลว์',
     description:

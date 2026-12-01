@@ -906,6 +906,7 @@
       "depends_on": [
         "agent",
         "entity",
+        "i18n",
         "persistence",
         "schedule",
         "storage",

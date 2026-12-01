@@ -136,6 +136,12 @@ def validate(graph, *, models=None, targets=None):
     if not isinstance(graph, dict) or not all(isinstance(graph.get(key), list) for key in ('nodes', 'edges')):
         issue('invalid_graph')
         return issues
+    activity = graph.get('activity', {})
+    if not isinstance(activity, dict) or any(
+        key in activity and not isinstance(activity[key], bool)
+        for key in ('activity-enabled', 'activity-tool', 'activity-knowledge', 'activity-show-source')
+    ):
+        issue('invalid_graph', field='activity')
     nodes = {}
     outputs = {}
     branches = {}

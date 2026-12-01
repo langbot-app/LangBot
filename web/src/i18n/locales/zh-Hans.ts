@@ -5071,6 +5071,15 @@ const zhHans = {
     dismiss: '关闭横幅',
   },
   workflows: {
+    activity: {
+      title: '行为可视化',
+      description:
+        '在知识库检索、工具调用前发送进度提示。提示沿用工作空间语言和机器人的回复设置。',
+      'activity-enabled': '启用行为可视化',
+      'activity-knowledge': '知识库检索提示',
+      'activity-tool': '工具调用提示',
+      'activity-show-source': '显示调用来源',
+    },
     badge: '工作流',
     title: '工作流',
     description: '收到消息后按固定步骤处理：判断、调用模型或接口，然后回复。',

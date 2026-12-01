@@ -139,3 +139,9 @@ Inserted variables look like `{{ step_id.result }}`. Remembered values are `{{ m
 - A run follows one path; there is no parallel execution and no loops. A problem in one flow does not stop the others.
 - A run lasts at most 600 seconds.
 - The **Code** step needs the Box sandbox enabled on the instance.
+
+## Activity notices
+
+Open **Activity notices** above the canvas to enable knowledge-search notices, tool-call notices (platform, plugin and MCP) and source labels separately. Notices are off by default. Settings are saved, copied and exported with the workflow and support undo. Notices precede the operation and use the bot’s quoting and mention settings. Delivery failures do not stop the node; cancellation still propagates.
+
+Manual tests collect notices in their replies without contacting a real platform. Scheduled runs send them to the configured conversation; webhooks without a reply target stay silent. A handoff uses the destination Chat or workflow’s own activity settings.

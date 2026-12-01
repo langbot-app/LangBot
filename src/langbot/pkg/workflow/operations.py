@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
 
 from ..entity.persistence.monitoring import MonitoringMessage
+from .activity import notify_activity
 
 MAX_HISTORY = 1000
 
@@ -333,9 +334,9 @@ async def platform(config, ap, runtime, call):
             session = {**session, 'authorization': {**session['authorization'], 'bot_id': config['bot_uuid']}}
         if definition.scope == 'event':
             check_event_action(definition, context)
-        result = await execute_platform_tool(
-            ap, runtime.execution_context, session, action, _tool_params(definition, raw)
-        )
+        params = _tool_params(definition, raw)
+        await notify_activity(ap, runtime, 'tool', action, source='platform')
+        result = await execute_platform_tool(ap, runtime.execution_context, session, action, params)
         if mock:
             if result.get('error'):
                 raise ValueError(str(result['error']))
@@ -345,9 +346,12 @@ async def platform(config, ap, runtime, call):
     if action not in PLATFORM_APIS:
         raise ValueError(f'{action} cannot be called from a workflow')
     if mock:
+        await notify_activity(ap, runtime, 'tool', action, source='platform')
         return {'result': None, 'simulated': True, 'parameters': raw}
     bot_uuid = config.get('bot_uuid') or session['authorization'].get('bot_id')
     if not bot_uuid:
         raise ValueError('Choose the bot that performs this action')
-    result = await call(ap, runtime.execution_context, bot_uuid, action, await _platform_params(ap, action, raw))
+    params = await _platform_params(ap, action, raw)
+    await notify_activity(ap, runtime, 'tool', action, source='platform')
+    result = await call(ap, runtime.execution_context, bot_uuid, action, params)
     return {'result': result}

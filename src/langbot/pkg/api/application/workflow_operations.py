@@ -164,7 +164,16 @@ async def list_knowledge_bases(ap, context, data):
 
 @shared('retrieve_knowledge')
 async def retrieve_knowledge(ap, context, data):
+    from ...workflow.activity import notify_activity
+
     kb = await capabilities.knowledge_base(ap, context.execution, data.kb_id)
+    await notify_activity(
+        ap,
+        context.runtime,
+        'knowledge',
+        kb.get_name() if callable(getattr(kb, 'get_name', None)) else getattr(kb, 'name', None) or data.kb_id,
+        source='knowledge',
+    )
     entries = await kb.retrieve(
         context.execution, data.query_text, settings={'top_k': data.top_k, 'filters': data.filters or {}}
     )

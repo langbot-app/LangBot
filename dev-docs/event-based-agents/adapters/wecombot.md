@@ -156,3 +156,7 @@ Blocked or limited items:
 - Outbound image/voice/file are flattened as textual markers because the WeComBot SDK reply/proactive path used here is markdown/text oriented.
 - Group member APIs are cache-backed and only know members observed in received messages.
 - Destructive or moderation APIs are not declared because the current WeComBot protocol surface does not provide safe common equivalents.
+
+## Chat activity progress
+
+`reply_progress` delegates to `reply_message_chunk` with `is_final=False`, preserving the pending stream for subsequent tool, retrieval and answer output. The bot message policy supplies the quote option. Coverage: `tests/unit_tests/test_pipeline_activity.py` exercises this adapter boundary with a mocked chunk sender. Real WeCom UI and standalone Runtime activity-notice acceptance remain unverified for this change.
