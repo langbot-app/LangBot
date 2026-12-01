@@ -55,16 +55,11 @@ def _extract_xlsx(content: bytes) -> str:
         if 'xl/sharedStrings.xml' in archive.namelist():
             root = ET.fromstring(archive.read('xl/sharedStrings.xml'))
             shared_strings = [
-                ''.join(node.text or '' for node in item.iter() if node.tag.rsplit('}', 1)[-1] == 't')
-                for item in root
+                ''.join(node.text or '' for node in item.iter() if node.tag.rsplit('}', 1)[-1] == 't') for item in root
             ]
 
         lines = []
-        worksheets = sorted(
-            name
-            for name in archive.namelist()
-            if re.fullmatch(r'xl/worksheets/sheet\d+\.xml', name)
-        )
+        worksheets = sorted(name for name in archive.namelist() if re.fullmatch(r'xl/worksheets/sheet\d+\.xml', name))
         if not worksheets:
             raise ValueError('Workbook contains no worksheets')
         total_text_size = 0
@@ -84,9 +79,7 @@ def _extract_xlsx(content: bytes) -> str:
                     if total_cell_count > 100_000:
                         raise ValueError('Workbook cell limit exceeded')
                     value = next((node.text or '' for node in cell if node.tag.rsplit('}', 1)[-1] == 'v'), '')
-                    inline = ''.join(
-                        node.text or '' for node in cell.iter() if node.tag.rsplit('}', 1)[-1] == 't'
-                    )
+                    inline = ''.join(node.text or '' for node in cell.iter() if node.tag.rsplit('}', 1)[-1] == 't')
                     cell_type = cell.attrib.get('t')
                     if cell_type == 's' and value:
                         index = int(value)
@@ -109,9 +102,13 @@ def _extract_document(name: str, mime: str, content: bytes) -> str:
     lower = name.lower()
     if lower.endswith(('.json', '.yaml', '.yml', '.txt', '.csv')):
         expected_mime = (
-            'application/json' if lower.endswith('.json') else
-            'application/yaml' if lower.endswith(('.yaml', '.yml')) else
-            'text/csv' if lower.endswith('.csv') else 'text/plain'
+            'application/json'
+            if lower.endswith('.json')
+            else 'application/yaml'
+            if lower.endswith(('.yaml', '.yml'))
+            else 'text/csv'
+            if lower.endswith('.csv')
+            else 'text/plain'
         )
         if mime != expected_mime:
             raise ValueError('MIME type does not match the file extension')
@@ -168,11 +165,19 @@ def _validate_attachments(attachments):
             if len(content) > MAX_ATTACHMENT_BYTES:
                 raise ValueError
             if mime in {
-                'application/json', 'application/yaml', 'text/yaml', 'text/plain', 'application/x-yaml',
-                'text/csv', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/pdf',
+                'application/json',
+                'application/yaml',
+                'text/yaml',
+                'text/plain',
+                'application/x-yaml',
+                'text/csv',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'application/pdf',
             }:
-                if len(content) > (MAX_ATTACHMENT_BYTES if name.lower().endswith(('.docx', '.xlsx', '.pdf')) else 1024 * 1024):
+                if len(content) > (
+                    MAX_ATTACHMENT_BYTES if name.lower().endswith(('.docx', '.xlsx', '.pdf')) else 1024 * 1024
+                ):
                     raise ValueError
                 if name.lower().endswith(('.docx', '.xlsx', '.pdf')):
                     extracted_text = _extract_document(name, mime, content)
