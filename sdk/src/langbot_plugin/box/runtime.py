@@ -683,7 +683,7 @@ class BoxRuntime:
         ).hexdigest()[:40]
 
     def _durable_path(self, context: ActionContext, name: str) -> Path:
-        root = self._default_workspace() or str(self._identity.data_dir / "workspaces")
+        root = self._runtime_workspace_root()
         parent = Path(root) / ".langbot-durable-workspaces"
         parent.mkdir(parents=True, exist_ok=True)
         resolved = parent.resolve()
