@@ -12,6 +12,7 @@ import re
 import time
 import typing
 import ipaddress
+from functools import lru_cache
 from urllib.parse import unquote, urlparse
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
@@ -70,6 +71,8 @@ MCP_RESOURCE_LINKS_QUERY_KEY = '_mcp_resource_links'
 MCP_RESOURCE_CONTEXT_QUERY_KEY = '_mcp_resource_context'
 MCP_TRANSPORT_CLEANUP_TIMEOUT_SECONDS = 5.0
 MCP_TOOL_CALL_TIMEOUT_DEFAULT_SECONDS = 300.0
+
+_MCP_URI_PLACEHOLDER_PATTERN = re.compile(r'\{[^{}]+\}')
 
 TEXT_LIKE_MIME_TYPES = {
     'application/json',
@@ -188,15 +191,30 @@ def _is_text_like_mime(mime_type: str) -> bool:
     return normalized.startswith('text/') or normalized in TEXT_LIKE_MIME_TYPES or normalized.endswith('+json')
 
 
+@lru_cache(maxsize=256)
+def _compile_uri_template(uri_template: str) -> re.Pattern[str]:
+    pattern_parts: list[str] = []
+    pos = 0
+    for match in _MCP_URI_PLACEHOLDER_PATTERN.finditer(uri_template):
+        pattern_parts.append(re.escape(uri_template[pos : match.start()]))
+        pattern_parts.append(r'[^\s]+')
+        pos = match.end()
+    pattern_parts.append(re.escape(uri_template[pos:]))
+    return re.compile(''.join(pattern_parts))
+
+
 def _uri_matches_template(uri: str, uri_template: str) -> bool:
     if uri_template == uri:
         return True
     if not uri_template or '{' not in uri_template:
         return False
 
+    if type(uri_template) is str:
+        return _compile_uri_template(uri_template).fullmatch(uri) is not None
+
     pattern_parts: list[str] = []
     pos = 0
-    for match in re.finditer(r'\{[^{}]+\}', uri_template):
+    for match in _MCP_URI_PLACEHOLDER_PATTERN.finditer(uri_template):
         pattern_parts.append(re.escape(uri_template[pos : match.start()]))
         pattern_parts.append(r'[^\s]+')
         pos = match.end()
