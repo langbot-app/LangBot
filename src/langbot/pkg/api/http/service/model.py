@@ -224,6 +224,40 @@ async def _require_runtime_provider(
         raise Exception('provider not found') from exc
 
 
+async def _prepare_new_model(
+    ap: app.Application, context: TenantContext, model_data: dict, preserve_uuid: bool, model_type: str
+) -> dict:
+    workspace_uuid = require_workspace_uuid(context)
+    if not isinstance(model_data.get('name'), str) or not model_data['name'].strip():
+        raise ValueError('name is required and must be a non-empty string')
+
+    data = model_data.copy()
+    if not preserve_uuid:
+        data['uuid'] = str(uuid.uuid4())
+    data['workspace_uuid'] = workspace_uuid
+    if 'extra_args' in data:
+        data['extra_args'] = restore_secret_placeholders(data['extra_args'])
+
+    if 'provider' in data:
+        provider = data.pop('provider')
+        if not isinstance(provider, dict):
+            raise ValueError('provider must be an object')
+        data['provider_uuid'] = provider.get('uuid') or await ap.provider_service.find_or_create_provider(
+            context,
+            requester=provider.get('requester', ''),
+            base_url=provider.get('base_url', ''),
+            api_keys=provider.get('api_keys', []),
+        )
+
+    provider_uuid = data.get('provider_uuid')
+    if not isinstance(provider_uuid, str) or not provider_uuid.strip():
+        raise ValueError('provider_uuid or provider is required')
+    await _require_workspace_provider(ap, context, provider_uuid)
+    await _assert_cloud_managed_provider_mutable(ap, context, provider_uuid)
+    await _validate_provider_supports(ap, context, provider_uuid, model_type)
+    return data
+
+
 class LLMModelsService:
     ap: app.Application
 
@@ -363,32 +397,7 @@ class LLMModelsService:
         auto_set_to_default_pipeline: bool = True,
     ) -> str:
         """Create a new LLM model"""
-        workspace_uuid = require_workspace_uuid(context)
-        model_data = model_data.copy()
-        if not preserve_uuid:
-            model_data['uuid'] = str(uuid.uuid4())
-        model_data['workspace_uuid'] = workspace_uuid
-        if 'extra_args' in model_data:
-            model_data['extra_args'] = restore_secret_placeholders(model_data['extra_args'])
-
-        # Handle provider creation if needed
-        if 'provider' in model_data:
-            provider_data = model_data.pop('provider')
-            if provider_data.get('uuid'):
-                model_data['provider_uuid'] = provider_data['uuid']
-            else:
-                # Create new provider
-                provider_uuid = await self.ap.provider_service.find_or_create_provider(
-                    context,
-                    requester=provider_data.get('requester', ''),
-                    base_url=provider_data.get('base_url', ''),
-                    api_keys=provider_data.get('api_keys', []),
-                )
-                model_data['provider_uuid'] = provider_uuid
-
-        await _require_workspace_provider(self.ap, context, model_data['provider_uuid'])
-        await _assert_cloud_managed_provider_mutable(self.ap, context, model_data['provider_uuid'])
-        await _validate_provider_supports(self.ap, context, model_data['provider_uuid'], 'llm')
+        model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'llm')
         _normalize_llm_reasoning(model_data)
 
         runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
@@ -412,7 +421,7 @@ class LLMModelsService:
                         persistence_pipeline.LegacyPipeline.is_default == True
                     ),
                     persistence_pipeline.LegacyPipeline,
-                    workspace_uuid,
+                    context,
                 )
             )
             pipeline = result.first()
@@ -670,29 +679,7 @@ class EmbeddingModelsService:
         preserve_uuid: bool = False,
     ) -> str:
         """Create a new embedding model"""
-        model_data = model_data.copy()
-        if not preserve_uuid:
-            model_data['uuid'] = str(uuid.uuid4())
-        model_data['workspace_uuid'] = require_workspace_uuid(context)
-        if 'extra_args' in model_data:
-            model_data['extra_args'] = restore_secret_placeholders(model_data['extra_args'])
-
-        if 'provider' in model_data:
-            provider_data = model_data.pop('provider')
-            if provider_data.get('uuid'):
-                model_data['provider_uuid'] = provider_data['uuid']
-            else:
-                provider_uuid = await self.ap.provider_service.find_or_create_provider(
-                    context,
-                    requester=provider_data.get('requester', ''),
-                    base_url=provider_data.get('base_url', ''),
-                    api_keys=provider_data.get('api_keys', []),
-                )
-                model_data['provider_uuid'] = provider_uuid
-
-        await _require_workspace_provider(self.ap, context, model_data['provider_uuid'])
-        await _assert_cloud_managed_provider_mutable(self.ap, context, model_data['provider_uuid'])
-        await _validate_provider_supports(self.ap, context, model_data['provider_uuid'], 'text-embedding')
+        model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'text-embedding')
 
         await self.ap.persistence_mgr.execute_async(
             sqlalchemy.insert(persistence_model.EmbeddingModel).values(**model_data)
@@ -924,29 +911,7 @@ class RerankModelsService:
         preserve_uuid: bool = False,
     ) -> str:
         """Create a new rerank model"""
-        model_data = model_data.copy()
-        if not preserve_uuid:
-            model_data['uuid'] = str(uuid.uuid4())
-        model_data['workspace_uuid'] = require_workspace_uuid(context)
-        if 'extra_args' in model_data:
-            model_data['extra_args'] = restore_secret_placeholders(model_data['extra_args'])
-
-        if 'provider' in model_data:
-            provider_data = model_data.pop('provider')
-            if provider_data.get('uuid'):
-                model_data['provider_uuid'] = provider_data['uuid']
-            else:
-                provider_uuid = await self.ap.provider_service.find_or_create_provider(
-                    context,
-                    requester=provider_data.get('requester', ''),
-                    base_url=provider_data.get('base_url', ''),
-                    api_keys=provider_data.get('api_keys', []),
-                )
-                model_data['provider_uuid'] = provider_uuid
-
-        await _require_workspace_provider(self.ap, context, model_data['provider_uuid'])
-        await _assert_cloud_managed_provider_mutable(self.ap, context, model_data['provider_uuid'])
-        await _validate_provider_supports(self.ap, context, model_data['provider_uuid'], 'rerank')
+        model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'rerank')
 
         await self.ap.persistence_mgr.execute_async(
             sqlalchemy.insert(persistence_model.RerankModel).values(**model_data)
@@ -1194,29 +1159,7 @@ class ASRModelsService:
         preserve_uuid: bool = False,
     ) -> str:
         """Create a new ASR model"""
-        model_data = model_data.copy()
-        if not preserve_uuid:
-            model_data['uuid'] = str(uuid.uuid4())
-        model_data['workspace_uuid'] = require_workspace_uuid(context)
-        if 'extra_args' in model_data:
-            model_data['extra_args'] = restore_secret_placeholders(model_data['extra_args'])
-
-        if 'provider' in model_data:
-            provider_data = model_data.pop('provider')
-            if provider_data.get('uuid'):
-                model_data['provider_uuid'] = provider_data['uuid']
-            else:
-                provider_uuid = await self.ap.provider_service.find_or_create_provider(
-                    context,
-                    requester=provider_data.get('requester', ''),
-                    base_url=provider_data.get('base_url', ''),
-                    api_keys=provider_data.get('api_keys', []),
-                )
-                model_data['provider_uuid'] = provider_uuid
-
-        await _require_workspace_provider(self.ap, context, model_data['provider_uuid'])
-        await _assert_cloud_managed_provider_mutable(self.ap, context, model_data['provider_uuid'])
-        await _validate_provider_supports(self.ap, context, model_data['provider_uuid'], 'asr')
+        model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'asr')
 
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_model.ASRModel).values(**model_data))
 
@@ -1442,29 +1385,7 @@ class TTSModelsService:
         preserve_uuid: bool = False,
     ) -> str:
         """Create a new TTS model"""
-        model_data = model_data.copy()
-        if not preserve_uuid:
-            model_data['uuid'] = str(uuid.uuid4())
-        model_data['workspace_uuid'] = require_workspace_uuid(context)
-        if 'extra_args' in model_data:
-            model_data['extra_args'] = restore_secret_placeholders(model_data['extra_args'])
-
-        if 'provider' in model_data:
-            provider_data = model_data.pop('provider')
-            if provider_data.get('uuid'):
-                model_data['provider_uuid'] = provider_data['uuid']
-            else:
-                provider_uuid = await self.ap.provider_service.find_or_create_provider(
-                    context,
-                    requester=provider_data.get('requester', ''),
-                    base_url=provider_data.get('base_url', ''),
-                    api_keys=provider_data.get('api_keys', []),
-                )
-                model_data['provider_uuid'] = provider_uuid
-
-        await _require_workspace_provider(self.ap, context, model_data['provider_uuid'])
-        await _assert_cloud_managed_provider_mutable(self.ap, context, model_data['provider_uuid'])
-        await _validate_provider_supports(self.ap, context, model_data['provider_uuid'], 'tts')
+        model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'tts')
 
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_model.TTSModel).values(**model_data))
 
