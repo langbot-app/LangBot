@@ -159,6 +159,30 @@ class TestProviderEndpoints:
     """Tests for /api/v1/provider endpoints."""
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ('method', 'path', 'service_method'),
+        [
+            ('post', '/api/v1/provider/providers', 'create_provider'),
+            ('put', '/api/v1/provider/providers/test-provider-uuid', 'update_provider'),
+        ],
+    )
+    async def test_provider_object_payload_errors_are_bad_request(
+        self, quart_test_client, fake_provider_app, method, path, service_method
+    ):
+        service = getattr(fake_provider_app.provider_service, service_method)
+        service.side_effect = ValueError('JSON object required')
+        try:
+            response = await getattr(quart_test_client, method)(
+                path,
+                headers={'Authorization': 'Bearer test_token'},
+                json=[],
+            )
+        finally:
+            service.side_effect = None
+
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
     async def test_get_providers_success(self, quart_test_client):
         """GET /api/v1/provider/providers returns provider list with complete structure."""
         response = await quart_test_client.get(

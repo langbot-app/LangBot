@@ -74,6 +74,8 @@ class SkillsRouterGroup(group.RouterGroup):
         )
         async def create_skill(request_context: RequestContext) -> quart.Response:
             data = await quart.request.json
+            if not isinstance(data, dict):
+                return self.http_status(400, -1, 'JSON object required')
             if 'name' not in data or not data['name']:
                 return self.http_status(400, -1, 'Missing required field: name')
 
@@ -138,6 +140,8 @@ class SkillsRouterGroup(group.RouterGroup):
             quart.g.operation_log_resource_id = skill_name
             if quart.request.method == 'PUT':
                 data = await quart.request.json
+                if not isinstance(data, dict):
+                    return self.http_status(400, -1, 'JSON object required')
                 try:
                     previous = await self.ap.skill_service.get_skill(request_context, skill_name)
                 except ValueError:
