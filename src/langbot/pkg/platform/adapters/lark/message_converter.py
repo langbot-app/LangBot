@@ -29,6 +29,11 @@ from langbot.pkg.platform import lark_resource
 from langbot.pkg.utils import httpclient
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
+_LARK_MARKDOWN_IMAGE_PATTERN = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
+_LARK_PARAGRAPH_PATTERN = re.compile(r'\n\s*\n')
+_LARK_MULTIPLE_NEWLINES_PATTERN = re.compile(r'\n{3,}')
+_LARK_MENTION_PATTERN = re.compile(r'@_user_\d+')
+
 
 class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
     upload_image_to_lark = staticmethod(LegacyLarkMessageConverter.upload_image_to_lark)
@@ -87,10 +92,8 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         message_elements: list[list[dict]] = []
         media_items: list[dict] = []
         pending_paragraph: list[dict] = []
-        markdown_image_pattern = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
-
         async def process_text_with_images(text: str) -> tuple[str, list[str]]:
-            matches = list(markdown_image_pattern.finditer(text))
+            matches = list(_LARK_MARKDOWN_IMAGE_PATTERN.finditer(text))
             if not matches:
                 return text, []
             cleaned_text = text
@@ -98,7 +101,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
             for match in reversed(matches):
                 extracted_urls.insert(0, match.group(2))
                 cleaned_text = cleaned_text[: match.start()] + cleaned_text[match.end() :]
-            cleaned_text = re.sub(r'\n{3,}', '\n\n', cleaned_text).strip()
+            cleaned_text = _LARK_MULTIPLE_NEWLINES_PATTERN.sub('\n\n', cleaned_text).strip()
             return cleaned_text, extracted_urls
 
         for msg in message_chain:
@@ -107,7 +110,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
             if isinstance(msg, platform_message.Plain):
                 cleaned_text, extracted_urls = await process_text_with_images(msg.text)
                 if cleaned_text:
-                    segments = re.split(r'\n\s*\n', cleaned_text)
+                    segments = _LARK_PARAGRAPH_PATTERN.split(cleaned_text)
                     for i, segment in enumerate(segments):
                         segment = segment.strip()
                         if not segment:
@@ -305,10 +308,9 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         if not text:
             return []
         mention_by_key = {getattr(m, 'key', ''): m for m in mentions}
-        pattern = re.compile(r'@_user_\d+')
         result: list[dict] = []
         pos = 0
-        for match in pattern.finditer(text):
+        for match in _LARK_MENTION_PATTERN.finditer(text):
             if match.start() > pos:
                 result.append({'tag': 'text', 'text': text[pos : match.start()], 'style': []})
             mention = mention_by_key.get(match.group(0))

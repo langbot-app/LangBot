@@ -40,6 +40,12 @@ import langbot_plugin.api.entities.builtin.provider.session as provider_session
 
 
 _MAX_LARK_MEDIA_BYTES = 10 * 1024 * 1024
+_LARK_MARKDOWN_IMAGE_PATTERN = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
+_LARK_PARAGRAPH_PATTERN = re.compile(r'\n\s*\n')
+_LARK_MULTIPLE_NEWLINES_PATTERN = re.compile(r'\n{3,}')
+_LARK_MENTION_PATTERN = re.compile(r'@_user_[\d]+')
+_LARK_TABLE_PATTERN = re.compile(r'^\s*\|.+\|\s*$', re.MULTILINE)
+_LARK_TABLE_SEPARATOR_PATTERN = re.compile(r'^\s*\|\s*-+(\s*\|\s*-+)*\s*\|\s*$', re.MULTILINE)
 
 
 async def _cancel_lark_ws_cache_task(client: typing.Any) -> None:
@@ -531,14 +537,12 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         pending_paragraph = []
 
         # Regex pattern to match Markdown image syntax: ![alt](url)
-        markdown_image_pattern = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
-
         async def process_text_with_images(text: str) -> typing.Tuple[str, list]:
             """Extract Markdown images from text and return cleaned text + image URLs."""
             extracted_urls = []
 
             # Find all Markdown images
-            matches = list(markdown_image_pattern.finditer(text))
+            matches = list(_LARK_MARKDOWN_IMAGE_PATTERN.finditer(text))
             if not matches:
                 return text, []
 
@@ -551,7 +555,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                 cleaned_text = cleaned_text[: match.start()] + cleaned_text[match.end() :]
 
             # Clean up multiple consecutive newlines that might result from removing images
-            cleaned_text = re.sub(r'\n{3,}', '\n\n', cleaned_text)
+            cleaned_text = _LARK_MULTIPLE_NEWLINES_PATTERN.sub('\n\n', cleaned_text)
             cleaned_text = cleaned_text.strip()
 
             return cleaned_text, extracted_urls
@@ -574,7 +578,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                 # Lark truncates md elements at the first \n\n, so we must use the
                 # post format's native paragraph structure instead.
                 if cleaned_text:
-                    segments = re.split(r'\n\s*\n', cleaned_text)
+                    segments = _LARK_PARAGRAPH_PATTERN.split(cleaned_text)
                     for i, segment in enumerate(segments):
                         segment = segment.strip()
                         if not segment:
@@ -669,8 +673,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                 if text_ele['text'] == '':
                     return []
 
-                at_pattern = re.compile(r'@_user_[\d]+')
-                at_matches = at_pattern.findall(text_ele['text'])
+                at_matches = _LARK_MENTION_PATTERN.findall(text_ele['text'])
 
                 name_mapping = {}
                 for mathc in at_matches:
@@ -1565,15 +1568,12 @@ class LarkAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         - A separator line with pipes and dashes (|---|)
         """
         # Regex to detect markdown table: lines with pipes and separator lines with dashes
-        table_pattern = re.compile(r'^\s*\|.+\|\s*$', re.MULTILINE)
-        separator_pattern = re.compile(r'^\s*\|\s*-+(\s*\|\s*-+)*\s*\|\s*$', re.MULTILINE)
-
         for paragraph in text_elements:
             for ele in paragraph:
                 if ele.get('tag') == 'md':
                     text = ele.get('text', '')
                     # Quick check: if has pipes and separator line, it's likely a table
-                    if '|' in text and table_pattern.search(text) and separator_pattern.search(text):
+                    if '|' in text and _LARK_TABLE_PATTERN.search(text) and _LARK_TABLE_SEPARATOR_PATTERN.search(text):
                         return True
         return False
 
