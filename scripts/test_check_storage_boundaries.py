@@ -338,6 +338,7 @@ class StorageBoundaryRulesTests(unittest.TestCase):
         permanent = {
             'src/langbot/pkg/persistence/**',
             'src/langbot/pkg/vector/vdbs/pgvector_db.py',
+            'src/langbot/pkg/vector/vdbs/chroma_fts.py',
             'tests/**',
             'tools/**',
             'scripts/**',

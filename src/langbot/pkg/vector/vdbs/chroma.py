@@ -9,13 +9,13 @@ import chromadb.errors
 from chromadb import PersistentClient
 
 from langbot.pkg.core import app
-from langbot.pkg.persistence.sqlite_fts import SQLiteFTSIndex, build_fts_query
 from langbot.pkg.vector.vdb import (
     SearchType,
     VectorDatabase,
     remember_bounded_mapping,
     runtime_cache_limit,
 )
+from langbot.pkg.vector.vdbs.chroma_fts import SQLiteFTSIndex, build_fts_query
 
 # RRF smoothing constant (standard value from the literature)
 _RRF_K = 60
