@@ -242,6 +242,27 @@ class CoverageWorkflowTests(unittest.TestCase):
                 self.assertIn('tools.entrypoints.regression_ci', args)
                 self.assertEqual(args[suite + 1 : args.index('--lbctl')], ['api', *expected])
 
+    def test_daily_fuzz_seed_and_coverage_share_the_state_artifact(self):
+        jobs = yaml.safe_load((ROOT / '.github/workflows/daily-endurance.yml').read_text())['jobs']
+        job = jobs['state-isolation-contracts']
+        command = next(step['run'] for step in job['steps'] if step.get('id') == 'execute')
+        with tempfile.TemporaryDirectory() as directory:
+            capture = 'uv() { printf "%s\\n" "$*" >> calls.txt; }\n'
+            subprocess.run(
+                ['bash', '-e', '-c', capture + command],
+                cwd=directory,
+                check=True,
+                env={**os.environ, 'GITHUB_RUN_ID': '123456', 'LBCTL_BIN': 'lbctl'},
+            )
+            calls = [shlex.split(line) for line in (Path(directory) / 'calls.txt').read_text().splitlines()]
+        seeded = [args for args in calls if '--fuzz-seed' in args]
+        self.assertEqual(len(seeded), 1)
+        args = seeded[0]
+        self.assertEqual(args[args.index('--suite') + 1], 'fuzz')
+        self.assertEqual(args[args.index('--fuzz-seed') + 1], '123456')
+        self.assertIn('--collect-coverage', args)
+        self.assertEqual(args[args.index('--output') + 1], '.qa/daily-state-isolation/fuzz/run')
+
     def test_summary_gate_matches_selected_jobs_and_fails_closed(self):
         command = next(
             step['run'] for step in JOBS['coverage']['steps'] if step.get('name') == 'Verify required test jobs'

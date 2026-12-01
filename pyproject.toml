@@ -144,6 +144,7 @@ include = ["langbot", "langbot.*"]
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.100.0",
     "moto>=5.2.1",
     "mypy>=1.16.0",
     "pre-commit>=4.2.0",
