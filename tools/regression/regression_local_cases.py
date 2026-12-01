@@ -48,7 +48,7 @@ def auth_headers(suite):
 headers = auth_headers
 
 
-def api(suite, method, path, body=None, headers=None):
+def api(suite, method, path, body=None, headers=None, *, timeout=90):
     request_headers = dict(auth_headers(suite) if headers is None else headers)
     request_headers.setdefault('X-Workspace-Id', suite.variables['workspace_uuid'])
     if body is not None:
@@ -61,7 +61,7 @@ def api(suite, method, path, body=None, headers=None):
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        response = opener.open(request, timeout=suite.timeout(90))
+        response = opener.open(request, timeout=suite.timeout(timeout))
     except urllib.error.HTTPError as exc:
         response = exc
     with response:

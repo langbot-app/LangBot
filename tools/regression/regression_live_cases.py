@@ -647,6 +647,11 @@ def _run_onebot_turn(socket_peer, peer: OneBotSandboxPeer, kind: str, sentinel: 
         if action in ('send_msg', 'send_private_msg', 'send_group_msg'):
             params = frame.get('params', {})
             delivered_text = extract_onebot_message_text(params.get('message'))
+            if action == 'send_msg':
+                require(
+                    params.get('message_type') == kind,
+                    f'OneBot send_msg used the wrong message_type: {params.get("message_type")}',
+                )
             if kind == 'private':
                 require(
                     int(params.get('user_id', -1)) == peer.user_id,
@@ -663,6 +668,7 @@ def _run_onebot_turn(socket_peer, peer: OneBotSandboxPeer, kind: str, sentinel: 
             )
             return {
                 'action': action,
+                'message_type': params.get('message_type'),
                 'kind': kind,
                 'delivered_text': delivered_text,
                 'sentinel': sentinel,
