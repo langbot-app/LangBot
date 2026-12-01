@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 
@@ -28,8 +30,12 @@ class SQLiteDatabaseManager(database.BaseDatabaseManager):
 
     async def initialize(self) -> None:
         config = self.ap.instance_config.data.get('database', {}).get('sqlite', {})
+        if not isinstance(config, dict):
+            raise ValueError('database.sqlite must be an object')
         db_file_path = config.get('path', 'data/langbot.db')
-        engine_url = f'sqlite+aiosqlite:///{db_file_path}'
+        if not isinstance(db_file_path, str) or not db_file_path:
+            raise ValueError('database.sqlite.path must be a non-empty string')
+        engine_url = sqlalchemy.URL.create('sqlite+aiosqlite', database=db_file_path)
         self.engine = sqlalchemy_asyncio.create_async_engine(engine_url)
         mode = config.get('experimental_write_queue', False)
         if mode is True or mode == 'artifact_ledger':
@@ -44,3 +50,5 @@ class SQLiteDatabaseManager(database.BaseDatabaseManager):
             await connection.execute(sqlalchemy.text('PRAGMA auto_vacuum=INCREMENTAL'))
             await connection.execute(sqlalchemy.text('PRAGMA journal_mode=WAL'))
             await connection.commit()
+        if db_file_path != ':memory:':
+            os.chmod(db_file_path, 0o600)

@@ -1,6 +1,7 @@
 import os
 import yaml
 import importlib.resources as resources
+from collections.abc import Mapping
 
 from langbot.pkg.config import model as file_model
 
@@ -31,12 +32,13 @@ class YAMLConfigFile(file_model.ConfigFile):
             return f.read()
 
     async def create(self):
-        if await self.get_template_file_str() is not None:
-            with open(self.config_file_name, 'w', encoding='utf-8') as f:
-                f.write(await self.get_template_file_str())
+        template_file_str = await self.get_template_file_str()
+        if template_file_str is not None:
+            with file_model.open_secure_text(self.config_file_name) as f:
+                f.write(template_file_str)
         elif self.template_data is not None:
-            with open(self.config_file_name, 'w', encoding='utf-8') as f:
-                yaml.dump(self.template_data, f, indent=4, allow_unicode=True)
+            with file_model.open_secure_text(self.config_file_name) as f:
+                yaml.safe_dump(self.template_data, f, indent=4, allow_unicode=True)
         else:
             raise ValueError('template_file_name or template_data must be provided')
 
@@ -47,15 +49,20 @@ class YAMLConfigFile(file_model.ConfigFile):
         template_file_str = await self.get_template_file_str()
 
         if template_file_str is not None:
-            self.template_data = yaml.load(template_file_str, Loader=yaml.FullLoader)
+            self.template_data = yaml.safe_load(template_file_str)
 
         with open(self.config_file_name, 'r', encoding='utf-8') as f:
             try:
-                cfg = yaml.load(f, Loader=yaml.FullLoader)
+                cfg = yaml.safe_load(f)
             except yaml.YAMLError as e:
                 raise Exception(f'Syntax error in config file {self.config_file_name}: {e}')
 
-        if completion:
+        if not isinstance(cfg, Mapping):
+            raise ValueError(f'Config file {self.config_file_name} must contain a YAML mapping')
+        if self.template_data is not None and not isinstance(self.template_data, Mapping):
+            raise ValueError('template_data must be a mapping')
+
+        if completion and self.template_data is not None:
             for key in self.template_data:
                 if key not in cfg:
                     cfg[key] = self.template_data[key]
@@ -63,9 +70,9 @@ class YAMLConfigFile(file_model.ConfigFile):
         return cfg
 
     async def save(self, cfg: dict):
-        with open(self.config_file_name, 'w', encoding='utf-8') as f:
-            yaml.dump(cfg, f, indent=4, allow_unicode=True)
+        with file_model.open_secure_text(self.config_file_name) as f:
+            yaml.safe_dump(cfg, f, indent=4, allow_unicode=True)
 
     def save_sync(self, cfg: dict):
-        with open(self.config_file_name, 'w', encoding='utf-8') as f:
-            yaml.dump(cfg, f, indent=4, allow_unicode=True)
+        with file_model.open_secure_text(self.config_file_name) as f:
+            yaml.safe_dump(cfg, f, indent=4, allow_unicode=True)

@@ -1769,7 +1769,7 @@ class PersistenceManager:
             await alembic_runner.run_alembic_upgrade(engine, target_revision)
             self.ap.logger.info(f'Alembic migrations completed at {target_revision}.')
         except Exception as e:
-            self.ap.logger.error(f'Alembic migration failed: {e}', exc_info=True)
+            self.ap.logger.error('Alembic migration failed: %s', type(e).__name__)
             raise
 
     async def _run_verified_sqlite_migration(

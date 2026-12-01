@@ -23,10 +23,15 @@ class ProxyManager:
             'https://': os.getenv('HTTPS_PROXY') or os.getenv('https_proxy'),
         }
 
-        if 'http' in self.ap.instance_config.data['proxy'] and self.ap.instance_config.data['proxy']['http']:
-            self.forward_proxies['http://'] = self.ap.instance_config.data['proxy']['http']
-        if 'https' in self.ap.instance_config.data['proxy'] and self.ap.instance_config.data['proxy']['https']:
-            self.forward_proxies['https://'] = self.ap.instance_config.data['proxy']['https']
+        proxy_config = self.ap.instance_config.data.get('proxy', {})
+        if not isinstance(proxy_config, dict):
+            raise ValueError('proxy configuration must be an object')
+        for config_key, proxy_key in (('http', 'http://'), ('https', 'https://')):
+            value = proxy_config.get(config_key)
+            if value and not isinstance(value, str):
+                raise ValueError(f'proxy.{config_key} must be a string')
+            if value:
+                self.forward_proxies[proxy_key] = value
 
         # 设置到环境变量
         os.environ['HTTP_PROXY'] = self.forward_proxies['http://'] or ''

@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+import sqlalchemy
 from alembic.config import Config
 from alembic import command
 from alembic.runtime.migration import MigrationContext
@@ -26,6 +27,22 @@ if TYPE_CHECKING:
 
 
 _ALEMBIC_DIR = os.path.join(os.path.dirname(__file__), 'alembic')
+
+
+def _database_url_from_config(config: dict) -> sqlalchemy.engine.URL:
+    """Build a database URL without interpolating credentials into a DSN."""
+    db_cfg = config.get('database', {})
+    if db_cfg.get('use', 'sqlite') == 'postgresql':
+        pg = db_cfg.get('postgresql', {})
+        return sqlalchemy.URL.create(
+            'postgresql+asyncpg',
+            username=pg.get('user', 'postgres'),
+            password=pg.get('password', 'postgres'),
+            host=pg.get('host', '127.0.0.1'),
+            port=pg.get('port', 5432),
+            database=pg.get('database', 'postgres'),
+        )
+    return sqlalchemy.URL.create('sqlite+aiosqlite', database=db_cfg.get('sqlite', {}).get('path', 'data/langbot.db'))
 
 
 def _build_config(connection: Connection) -> Config:
@@ -130,19 +147,9 @@ if __name__ == '__main__':
 
             with open('data/config.yaml') as f:
                 config = yaml.safe_load(f)
-            db_cfg = config.get('database', {})
-            db_type = db_cfg.get('use', 'sqlite')
-            if db_type == 'postgresql':
-                pg = db_cfg.get('postgresql', {})
-                url = (
-                    f'postgresql+asyncpg://{pg.get("user", "postgres")}:{pg.get("password", "postgres")}'
-                    f'@{pg.get("host", "127.0.0.1")}:{pg.get("port", 5432)}/{pg.get("database", "postgres")}'
-                )
-            else:
-                path = db_cfg.get('sqlite', {}).get('path', 'data/langbot.db')
-                url = f'sqlite+aiosqlite:///{path}'
+            url = _database_url_from_config(config)
         except Exception:
-            url = 'sqlite+aiosqlite:///data/langbot.db'
+            url = sqlalchemy.URL.create('sqlite+aiosqlite', database='data/langbot.db')
 
         return create_async_engine(url)
 

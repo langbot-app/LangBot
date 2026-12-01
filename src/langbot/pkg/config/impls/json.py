@@ -1,6 +1,7 @@
 import os
 import json
 import importlib.resources as resources
+from collections.abc import Mapping
 
 from langbot.pkg.config import model as file_model
 
@@ -31,11 +32,12 @@ class JSONConfigFile(file_model.ConfigFile):
             return f.read()
 
     async def create(self):
-        if await self.get_template_file_str() is not None:
-            with open(self.config_file_name, 'w', encoding='utf-8') as f:
-                f.write(await self.get_template_file_str())
+        template_file_str = await self.get_template_file_str()
+        if template_file_str is not None:
+            with file_model.open_secure_text(self.config_file_name) as f:
+                f.write(template_file_str)
         elif self.template_data is not None:
-            with open(self.config_file_name, 'w', encoding='utf-8') as f:
+            with file_model.open_secure_text(self.config_file_name) as f:
                 json.dump(self.template_data, f, indent=4, ensure_ascii=False)
         else:
             raise ValueError('template_file_name or template_data must be provided')
@@ -55,7 +57,12 @@ class JSONConfigFile(file_model.ConfigFile):
             except json.JSONDecodeError as e:
                 raise Exception(f'Syntax error in config file {self.config_file_name}: {e}')
 
-        if completion:
+        if not isinstance(cfg, Mapping):
+            raise ValueError(f'Config file {self.config_file_name} must contain a JSON object')
+        if self.template_data is not None and not isinstance(self.template_data, Mapping):
+            raise ValueError('template_data must be a mapping')
+
+        if completion and self.template_data is not None:
             for key in self.template_data:
                 if key not in cfg:
                     cfg[key] = self.template_data[key]
@@ -63,9 +70,9 @@ class JSONConfigFile(file_model.ConfigFile):
         return cfg
 
     async def save(self, cfg: dict):
-        with open(self.config_file_name, 'w', encoding='utf-8') as f:
+        with file_model.open_secure_text(self.config_file_name) as f:
             json.dump(cfg, f, indent=4, ensure_ascii=False)
 
     def save_sync(self, cfg: dict):
-        with open(self.config_file_name, 'w', encoding='utf-8') as f:
+        with file_model.open_secure_text(self.config_file_name) as f:
             json.dump(cfg, f, indent=4, ensure_ascii=False)

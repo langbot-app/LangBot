@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import typing
 import logging
+import re
 
 import requests
 
@@ -40,7 +41,7 @@ class VersionManager:
             self.ap.logger.warning(f'Failed to fetch release list: unexpected response: {resp_json.get("msg", "")}')
             return []
         except Exception as e:
-            self.ap.logger.warning(f'Failed to fetch release list: {e}')
+            self.ap.logger.warning('Failed to fetch release list: %s', type(e).__name__)
         return []
 
     async def is_new_version_available(self) -> bool:
@@ -64,20 +65,20 @@ class VersionManager:
         Compares the first three segments (major.minor.patch) only.
         Returns False if the major version differs (breaking change boundary).
         """
-        if not new_tag or not old_tag or new_tag == old_tag:
+        if not isinstance(new_tag, str) or not isinstance(old_tag, str):
             return False
 
-        new_parts = new_tag.split('.')
-        old_parts = old_tag.split('.')
+        def version_parts(tag: str) -> tuple[int, int, int] | None:
+            parts = tag.split('.')
+            if len(parts) < 3 or any(re.fullmatch(r'\d+', part) is None for part in parts[:3]):
+                return None
+            return tuple(int(part) for part in parts[:3])
 
-        # Different major version — not considered an upgrade
-        if new_parts[0] != old_parts[0]:
+        new_parts = version_parts(new_tag)
+        old_parts = version_parts(old_tag)
+        if new_parts is None or old_parts is None:
             return False
-
-        if len(new_parts) < 4:
-            return True
-
-        return '.'.join(new_parts[:3]) != '.'.join(old_parts[:3])
+        return new_parts[0] == old_parts[0] and new_parts > old_parts
 
     async def show_version_update(self) -> typing.Tuple[str, int]:
         try:

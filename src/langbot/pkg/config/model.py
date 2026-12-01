@@ -1,4 +1,16 @@
 import abc
+import os
+
+
+def open_secure_text(path: str):
+    """Open a configuration file for writing with owner-only permissions."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.chmod(path, 0o600)
+        return os.fdopen(descriptor, 'w', encoding='utf-8')
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 class ConfigFile(metaclass=abc.ABCMeta):
