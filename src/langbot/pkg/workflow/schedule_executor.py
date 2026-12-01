@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-from types import SimpleNamespace
 from typing import Any
 
 from ..schedule.reconciler import WorkflowScheduleReconciler
@@ -19,19 +18,16 @@ class WorkflowScheduledExecutor:
         self.ap = ap
 
     async def _execution_context(self, workspace_uuid: str) -> Any:
-        workspace_service = getattr(self.ap, 'workspace_service', None)
-        getter = getattr(workspace_service, 'get_execution_binding', None) if workspace_service is not None else None
-        if callable(getter):
-            binding = getter(workspace_uuid)
-            binding = await binding if inspect.isawaitable(binding) else binding
-            if binding is not None:
-                return binding
-        return SimpleNamespace(
-            instance_uuid=str(getattr(self.ap, 'instance_uuid', '') or 'local'),
-            workspace_uuid=workspace_uuid,
-            placement_generation=int(getattr(self.ap, 'placement_generation', 1) or 1),
-            bot_uuid=None,
+        workflow_service = getattr(self.ap, 'workflow_service', None)
+        builder = (
+            getattr(workflow_service, 'execution_context_for_workspace', None) if workflow_service is not None else None
         )
+        if callable(builder):
+            ctx = builder(workspace_uuid)
+            ctx = await ctx if inspect.isawaitable(ctx) else ctx
+            if ctx is not None:
+                return ctx
+        return workspace_uuid
 
     def _find_bot(self, workspace_uuid: str, bot_uuid: str) -> Any | None:
         platform_mgr = getattr(self.ap, 'platform_mgr', None)

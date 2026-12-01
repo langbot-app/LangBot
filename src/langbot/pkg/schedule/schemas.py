@@ -56,7 +56,7 @@ class WorkflowActionSpec(BaseModel):
 
     type: Literal['workflow']
     workflow_uuid: str = Field(min_length=1, max_length=255)
-    start_step_id: str = Field(min_length=1, max_length=255)
+    start_step_id: str | None = Field(default=None, min_length=1, max_length=255)
     bot_uuid: str | None = Field(default=None, max_length=255)
     targets: list[dict] = Field(default_factory=list)
 

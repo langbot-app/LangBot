@@ -37,6 +37,7 @@ from ....workflow.values import YES_NO
 from ....i18n.workspace import get_workspace_language
 from ....entity.persistence.model import ASRModel, LLMModel, TTSModel
 from ....storage.media import MediaCache
+from ...context import ExecutionContext, PrincipalContext, PrincipalType
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 
 BASIC_STEPS = tuple(CATALOG)
@@ -284,6 +285,31 @@ class WorkflowService:
             await self._reconcile_schedules(
                 workspace_uuid, workflow_uuid, await self.get_workflow(context, workflow_uuid)
             )
+
+    async def execution_context_for_workspace(self, workspace_uuid: str) -> ExecutionContext:
+        """Build an ``ExecutionContext`` for background/scheduled workflow execution."""
+        import inspect
+
+        service = getattr(self.ap, 'workspace_service', None)
+        binding = None
+        if service is not None:
+            getter = getattr(service, 'get_execution_binding', None)
+            if callable(getter):
+                binding = getter(workspace_uuid)
+                binding = await binding if inspect.isawaitable(binding) else binding
+            if binding is None and callable(getattr(service, 'get_local_execution_binding', None)):
+                binding = service.get_local_execution_binding()
+                binding = await binding if inspect.isawaitable(binding) else binding
+        instance_uuid = str(getattr(binding, 'instance_uuid', None) or getattr(self.ap, 'instance_uuid', '') or 'local')
+        generation = int(
+            getattr(binding, 'placement_generation', None) or getattr(self.ap, 'placement_generation', 1) or 1
+        )
+        return ExecutionContext(
+            instance_uuid=instance_uuid,
+            workspace_uuid=workspace_uuid,
+            placement_generation=generation,
+            trigger_principal=PrincipalContext(PrincipalType.SYSTEM),
+        )
 
     async def _reconcile_schedules(self, workspace_uuid: str, workflow_uuid: str, workflow: dict | None) -> None:
         scheduler_mgr = getattr(self.ap, 'scheduler_mgr', None)
