@@ -78,11 +78,28 @@ def check_release_migration(database_url, env, python_command, row, timeout):
         # No target database exists yet. A connection error cannot satisfy the guard oracle.
         marker = secrets.token_hex(16)
         malformed = 'invalid-dsn-' + marker
+        # The same database on an aliased host is still a different configured
+        # endpoint: accepting it would migrate an endpoint the runtime is not
+        # pointed at. The vdb backend must also stay on the business database,
+        # otherwise vectors land outside the release-created schema.
+        reference = urlsplit(dsn)
+        userinfo, _, authority = reference.netloc.rpartition('@')
+        _, separator, port = authority.rpartition(':')
+        suffix = separator + port if separator else ''
+        alias_netloc = (userinfo + '@' if userinfo else '') + 'localhost' + suffix
+        aliased = reference._replace(netloc=alias_netloc).geturl()
         for name, operator_dsn, overrides, diagnostic in (
             ('sqlite', dsn, {'DATABASE__USE': 'sqlite'}, 'SQLite fallback is forbidden'),
             ('blank_dsn', ' ', {}, 'requires the operator DSN in environment variable'),
+            ('vdb_use', dsn, {'VDB__USE': 'chroma'}, 'requires vdb.use=pgvector'),
             ('dimensions', dsn, {'VDB__PGVECTOR__ALLOWED_DIMENSIONS': '1'}, 'outside the release-created index set'),
             ('separate_database', dsn, {'VDB__PGVECTOR__USE_BUSINESS_DATABASE': 'false'}, 'use_business_database=true'),
+            (
+                'endpoint_alias',
+                aliased,
+                {},
+                'must target the configured runtime PostgreSQL endpoint',
+            ),
             ('malformed_dsn', malformed, {}, 'operator DSN is invalid'),
         ):
             process = invoke(operator_dsn, **overrides)
