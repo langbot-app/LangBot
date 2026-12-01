@@ -18,6 +18,22 @@ ROOT = Path(__file__).resolve().parents[2]
 OPERATOR_ENV = 'LANGBOT_CLOUD_MIGRATION_DSN'
 
 
+def _aliased_operator_dsn(database_url, host):
+    """Return the same operator DSN addressed through an equivalent host.
+
+    ``host`` is the configured runtime endpoint host. The alias is the other
+    loopback spelling, so the alias is reachable but still a distinct endpoint
+    string for the release-migration identity guard.
+    """
+
+    reference = urlsplit(database_url)
+    alias_host = '127.0.0.1' if host.casefold() == 'localhost' else 'localhost'
+    userinfo, separator, _ = reference.netloc.rpartition('@')
+    credentials = userinfo + separator
+    port = f':{reference.port}' if reference.port is not None else ''
+    return reference._replace(netloc=f'{credentials}{alias_host}{port}').geturl()
+
+
 async def _check_database(options, database, role, invoke, row):
     import asyncpg
     from alembic.script import ScriptDirectory
@@ -82,12 +98,7 @@ def check_release_migration(database_url, env, python_command, row, timeout):
         # endpoint: accepting it would migrate an endpoint the runtime is not
         # pointed at. The vdb backend must also stay on the business database,
         # otherwise vectors land outside the release-created schema.
-        reference = urlsplit(dsn)
-        userinfo, _, authority = reference.netloc.rpartition('@')
-        _, separator, port = authority.rpartition(':')
-        suffix = separator + port if separator else ''
-        alias_netloc = (userinfo + '@' if userinfo else '') + 'localhost' + suffix
-        aliased = reference._replace(netloc=alias_netloc).geturl()
+        aliased = _aliased_operator_dsn(dsn, options['host'])
         for name, operator_dsn, overrides, diagnostic in (
             ('sqlite', dsn, {'DATABASE__USE': 'sqlite'}, 'SQLite fallback is forbidden'),
             ('blank_dsn', ' ', {}, 'requires the operator DSN in environment variable'),

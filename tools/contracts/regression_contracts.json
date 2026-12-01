@@ -611,7 +611,7 @@
     {"id": "state.cloud_release_migration",
      "area": "state", "kind": "blackbox", "priority": "P1",
      "description": "The operator CLI rejects unsafe inputs without exposing its DSN and migrates a fresh PostgreSQL database to the exact release head with pgvector on both runs",
-     "bindings": [{"profile": "state", "database_backend": "postgresql", "case": "durable_state_lifecycle", "checks": ["sqlite_rejected", "blank_dsn_rejected", "dimensions_rejected", "separate_database_rejected", "malformed_dsn_rejected", "dsn_redacted", "migration_exit", "migration_head", "migration_pgvector", "repeat_migration_exit", "repeat_migration_head", "repeat_migration_pgvector"]}]
+     "bindings": [{"profile": "state", "database_backend": "postgresql", "case": "durable_state_lifecycle", "checks": ["sqlite_rejected", "blank_dsn_rejected", "vdb_use_rejected", "dimensions_rejected", "separate_database_rejected", "endpoint_alias_rejected", "malformed_dsn_rejected", "dsn_redacted", "migration_exit", "migration_head", "migration_pgvector", "repeat_migration_exit", "repeat_migration_head", "repeat_migration_pgvector"]}]
     },
     {"id": "state.configuration_persistence",
      "area": "state", "kind": "blackbox", "priority": "P1",
