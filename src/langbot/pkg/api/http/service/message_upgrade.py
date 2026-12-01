@@ -37,6 +37,12 @@ async def checks(service, context):
             )
         ).all()
     }
+    # Only migrations write upgrade reports: a workspace without any was created on
+    # this version (a fresh deployment or a new Cloud workspace) and has nothing to review.
+    if not any(key != ACK for key in records):
+        return {'items': [], 'reports': []}
+    # Bots present when the upgrade ran; reports from earlier builds of 0059 lack the list.
+    upgraded_bots = records.get(REPORT_PREFIX + '0059', {}).get('bots')
     confirmed = set(records.get(ACK, []))
     items = []
 
@@ -79,6 +85,8 @@ async def checks(service, context):
     prefixes = records.get(REPORT_PREFIX + 'commands', {}).get('original_prefixes', [])
     for bot in await service.get_bots(context):
         uuid = bot['uuid']
+        if upgraded_bots is not None and uuid not in upgraded_bots:
+            continue
         settings = bot.get('command_settings') or {}
         default = bot.get('message_policy') or {}
         routes = bot.get('event_bindings') or []
@@ -121,7 +129,9 @@ async def checks(service, context):
     return {
         'items': items,
         'reports': [
-            dict(stage=key.removeprefix(REPORT_PREFIX), **value) for key, value in records.items() if key != ACK
+            dict(stage=key.removeprefix(REPORT_PREFIX), **{k: v for k, v in value.items() if k != 'bots'})
+            for key, value in records.items()
+            if key != ACK
         ],
     }
 
