@@ -1170,6 +1170,8 @@ class ArtifactService:
                 await uow.execute(
                     sa.update(Artifact).where(*self._scope(context, artifact_id)).values(deleted_at=_now())
                 )
+        external_provider = None
+        external_key = None
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             try:
                 row = await self._row(uow, context, artifact_id, lock=True, live=False)
@@ -1182,7 +1184,26 @@ class ArtifactService:
                 return True
             if content['owner_type'] != 'artifact' or content['owner'] != artifact_id:
                 raise RuntimeError('Artifact cannot collect content owned by another business')
-            # Check FK protection before external deletion; rollback restores only the committed tombstone.
+            if content['backend'] != 'database':
+                external_provider, _ = await self.content._s3(content['backend'], content['locator'])
+                external_key = content['locator']['key']
+        if external_provider is not None:
+            # The committed tombstone fences new readers and retainers while external I/O runs.
+            try:
+                await external_provider.delete(external_key)
+            except Exception:
+                self.ap.logger.exception('Artifact object deletion failed; its tombstone is retained')
+                return False
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            try:
+                row = await self._row(uow, context, artifact_id, lock=True, live=False)
+            except FileNotFoundError:
+                return False
+            if row['deleted_at'] is None or await self._has_references(uow, context, artifact_id):
+                return False
+            content = await self.content._row(uow, context.workspace_uuid, row['content_ref'])
+            if content['owner_type'] != 'artifact' or content['owner'] != artifact_id:
+                raise RuntimeError('Artifact cannot collect content owned by another business')
             await uow.execute(sa.delete(Artifact).where(*self._scope(context, artifact_id)))
             await uow.execute(
                 sa.delete(ContentObject).where(
@@ -1190,8 +1211,4 @@ class ArtifactService:
                     ContentObject.ref == row['content_ref'],
                 )
             )
-            if content['backend'] != 'database':
-                provider, _ = await self.content._s3(content['backend'], content['locator'])
-                # Tombstones retain the locator until deletion succeeds; retry is idempotent after a crash.
-                await provider.delete(content['locator']['key'])
         return True
