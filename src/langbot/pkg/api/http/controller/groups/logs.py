@@ -20,8 +20,13 @@ class LogsRouterGroup(group.RouterGroup):
                 request_context.workspace_uuid,
                 expected_generation=request_context.placement_generation,
             )
-            start_page_number = int(quart.request.args.get('start_page_number', 0))
-            start_offset = int(quart.request.args.get('start_offset', 0))
+            try:
+                start_page_number = int(quart.request.args.get('start_page_number', 0))
+                start_offset = int(quart.request.args.get('start_offset', 0))
+            except (TypeError, ValueError):
+                return self.http_status(400, 'invalid_pagination', 'Log pagination values must be integers')
+            if start_page_number < 0 or start_offset < 0:
+                return self.http_status(400, 'invalid_pagination', 'Log pagination values must be non-negative')
 
             logs_str, end_page_number, end_offset = self.ap.log_cache.get_log_by_pointer(
                 start_page_number=start_page_number, start_offset=start_offset

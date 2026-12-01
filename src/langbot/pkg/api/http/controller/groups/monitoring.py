@@ -448,7 +448,12 @@ class MonitoringRouterGroup(group.RouterGroup):
             pipeline_ids = quart.request.args.getlist('pipelineId')
             start_time_str = quart.request.args.get('startTime')
             end_time_str = quart.request.args.get('endTime')
-            limit = int(quart.request.args.get('limit', 50))
+            try:
+                limit = int(quart.request.args.get('limit', 50))
+            except (TypeError, ValueError):
+                return self.http_status(400, 'invalid_pagination', 'limit must be an integer')
+            if limit < 1:
+                return self.http_status(400, 'invalid_pagination', 'limit must be positive')
 
             # Parse datetime
             start_time = parse_iso_datetime(start_time_str)
@@ -636,7 +641,12 @@ class MonitoringRouterGroup(group.RouterGroup):
             pipeline_ids = quart.request.args.getlist('pipelineId')
             start_time_str = quart.request.args.get('startTime')
             end_time_str = quart.request.args.get('endTime')
-            limit = int(quart.request.args.get('limit', 100000))
+            try:
+                limit = int(quart.request.args.get('limit', 100000))
+            except (TypeError, ValueError):
+                return self.http_status(400, 'invalid_pagination', 'limit must be an integer')
+            if limit < 1:
+                return self.http_status(400, 'invalid_pagination', 'limit must be positive')
 
             # Parse datetime
             start_time = parse_iso_datetime(start_time_str)
@@ -856,8 +866,13 @@ class MonitoringRouterGroup(group.RouterGroup):
             feedback_type_str = quart.request.args.get('feedbackType')
             start_time_str = quart.request.args.get('startTime')
             end_time_str = quart.request.args.get('endTime')
-            limit = int(quart.request.args.get('limit', 100))
-            offset = int(quart.request.args.get('offset', 0))
+            try:
+                limit = int(quart.request.args.get('limit', 100))
+                offset = int(quart.request.args.get('offset', 0))
+            except (TypeError, ValueError):
+                return self.http_status(400, 'invalid_pagination', 'limit and offset must be integers')
+            if limit < 1 or offset < 0:
+                return self.http_status(400, 'invalid_pagination', 'limit must be positive and offset non-negative')
 
             # Parse datetime
             start_time = parse_iso_datetime(start_time_str)

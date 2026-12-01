@@ -139,10 +139,8 @@ class RouterGroup(abc.ABC):
                 request_context: RequestContext | None = None
                 if auth_type == AuthType.ACCOUNT_TOKEN:
                     authorization = quart.request.headers.get('Authorization', '')
-                    if not authorization.startswith('Bearer '):
-                        return self.http_status(401, -1, 'No valid user token provided')
-                    token = authorization.removeprefix('Bearer ')
-                    if not token:
+                    token = self._extract_bearer_token(authorization)
+                    if token is None:
                         return self.http_status(401, -1, 'No valid user token provided')
 
                     try:
@@ -160,9 +158,9 @@ class RouterGroup(abc.ABC):
 
                 elif auth_type == AuthType.USER_TOKEN:
                     # get token from Authorization header
-                    token = quart.request.headers.get('Authorization', '').replace('Bearer ', '')
+                    token = self._extract_bearer_token(quart.request.headers.get('Authorization', ''))
 
-                    if not token:
+                    if token is None:
                         return self.http_status(401, -1, 'No valid user token provided')
 
                     try:
@@ -186,8 +184,7 @@ class RouterGroup(abc.ABC):
                     api_key = quart.request.headers.get('X-API-Key', '')
                     if not api_key:
                         auth_header = quart.request.headers.get('Authorization', '')
-                        if auth_header.startswith('Bearer '):
-                            api_key = auth_header.replace('Bearer ', '')
+                        api_key = self._extract_bearer_token(auth_header) or ''
 
                     if not api_key:
                         return self.http_status(401, -1, 'No valid API key provided')
@@ -201,7 +198,7 @@ class RouterGroup(abc.ABC):
                         return await self._localized_auth_error_response(e)
 
                 elif auth_type == AuthType.USER_TOKEN_OR_API_KEY:
-                    token = quart.request.headers.get('Authorization', '').replace('Bearer ', '')
+                    token = self._extract_bearer_token(quart.request.headers.get('Authorization', ''))
                     if token and self._is_support_admin_token(token):
                         try:
                             request_context = await self._authenticate_support_admin(token, auth_type)
@@ -225,7 +222,7 @@ class RouterGroup(abc.ABC):
                             return await self._localized_auth_error_response(e)
                     else:
                         # Try user token authentication (Authorization header)
-                        if not token:
+                        if token is None:
                             return self.http_status(
                                 401, -1, 'No valid authentication provided (user token or API key required)'
                             )
@@ -281,11 +278,11 @@ class RouterGroup(abc.ABC):
                                 # runtimes, uploads, or streamed clients.
                                 # Services that need atomic writes open a UoW.
                                 async with persistence_mgr.tenant_scope(request_context.workspace_uuid):
-                                    response = await f(*args, **kwargs)
+                                    response = await self._invoke_handler(f, args, kwargs)
                             else:
-                                response = await f(*args, **kwargs)
+                                response = await self._invoke_handler(f, args, kwargs)
                     else:
-                        response = await f(*args, **kwargs)
+                        response = await self._invoke_handler(f, args, kwargs)
 
                     if request_context is not None:
                         # Trace after the handler released its tenant scope so
@@ -499,6 +496,20 @@ class RouterGroup(abc.ABC):
         except Exception as exc:  # pragma: no cover - auditing is best effort
             logger = getattr(self.ap, 'logger', self.quart_app.logger)
             logger.debug(f'Operation trace skipped for {route}: {exc}')
+
+    async def _invoke_handler(self, handler: RouteCallable, args: tuple, kwargs: dict) -> typing.Any:
+        """Reject malformed JSON objects before controller code can turn them into 500s."""
+
+        if (
+            str(quart.request.method or '').upper() not in ('GET', 'HEAD', 'OPTIONS')
+            and quart.request.path.startswith('/api/v1/')
+            and not quart.request.path.startswith('/api/v1/operations')
+            and quart.request.is_json
+        ):
+            payload = await quart.request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                return self.http_status(400, 'invalid_request', 'Expected a JSON object')
+        return await handler(*args, **kwargs)
 
     @staticmethod
     def _extract_status_code(response: typing.Any, failure: BaseException | None) -> int:
@@ -733,6 +744,17 @@ class RouterGroup(abc.ABC):
                 kwargs['request_context'] = request_context
             elif 'ctx' in parameters:
                 kwargs['ctx'] = request_context
+
+    @staticmethod
+    def _extract_bearer_token(authorization: str) -> str | None:
+        """Extract one RFC 6750 bearer credential without accepting embedded schemes."""
+
+        if not authorization.startswith('Bearer '):
+            return None
+        token = authorization[7:].strip()
+        if not token or any(char.isspace() for char in token):
+            return None
+        return token
 
     @staticmethod
     def _is_transient_auth_failure(error: Exception) -> bool:

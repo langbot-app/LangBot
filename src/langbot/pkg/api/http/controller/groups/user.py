@@ -50,6 +50,10 @@ def _admit_reset_attempt(now: float) -> bool:
 class UserRouterGroup(group.RouterGroup):
     def _validate_space_redirect_uri(self, redirect_uri: str, *, bind: bool) -> str:
         parsed = urlsplit(redirect_uri)
+        configured_origin, _ = self._resolve_server_origin()
+        configured = urlsplit(configured_origin)
+        parsed_port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+        configured_port = configured.port or (443 if configured.scheme == 'https' else 80)
         if (
             parsed.scheme not in {'http', 'https'}
             or not parsed.hostname
@@ -57,6 +61,9 @@ class UserRouterGroup(group.RouterGroup):
             or parsed.password is not None
             or parsed.fragment
             or parsed.path != '/auth/space/callback'
+            or parsed.scheme != configured.scheme
+            or parsed.hostname.casefold() != configured.hostname.casefold()
+            or parsed_port != configured_port
         ):
             raise ValueError('Invalid redirect_uri parameter')
 
