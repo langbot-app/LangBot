@@ -60,7 +60,12 @@ class S3StorageProvider(provider.StorageProvider):
         """Run one blocking boto3 operation behind a bounded concurrency gate."""
 
         async with self._io_semaphore:
-            return await asyncio.to_thread(operation, *args, **kwargs)
+            return await bounded_executor.run_blocking_atomic(operation, *args, **kwargs)
+
+    def _log_failure(self, operation: str, error: BaseException) -> None:
+        """Keep provider credentials and request details out of application logs."""
+
+        self.ap.logger.error('%s failed (%s)', operation, type(error).__name__)
 
     def _ensure_bucket(self) -> None:
         """Probe/create the bucket without blocking the application event loop."""
@@ -75,10 +80,10 @@ class S3StorageProvider(provider.StorageProvider):
                     self.s3_client.create_bucket(Bucket=self.bucket_name)
                     self.ap.logger.info(f'Created S3 bucket: {self.bucket_name}')
                 except Exception as create_error:
-                    self.ap.logger.error(f'Failed to create S3 bucket: {create_error}')
+                    self._log_failure('S3 bucket creation', create_error)
                     raise
             else:
-                self.ap.logger.error(f'Failed to access S3 bucket: {e}')
+                self._log_failure('S3 bucket access', e)
                 raise
 
     async def save(
@@ -95,7 +100,7 @@ class S3StorageProvider(provider.StorageProvider):
                 Body=value,
             )
         except Exception as e:
-            self.ap.logger.error(f'Failed to save to S3: {e}')
+            self._log_failure('S3 save', e)
             raise
 
     async def load(
@@ -115,7 +120,7 @@ class S3StorageProvider(provider.StorageProvider):
         try:
             return await self._run_io(self._load_sync, key, max_bytes)
         except Exception as e:
-            self.ap.logger.error(f'Failed to load from S3: {e}')
+            self._log_failure('S3 load', e)
             raise
 
     def _load_sync(self, key: str, max_bytes: int) -> bytes:
@@ -151,7 +156,7 @@ class S3StorageProvider(provider.StorageProvider):
             if e.response['Error']['Code'] == '404':
                 return False
             else:
-                self.ap.logger.error(f'Failed to check existence in S3: {e}')
+                self._log_failure('S3 existence check', e)
                 raise
 
     async def delete(
@@ -166,7 +171,7 @@ class S3StorageProvider(provider.StorageProvider):
                 Key=key,
             )
         except Exception as e:
-            self.ap.logger.error(f'Failed to delete from S3: {e}')
+            self._log_failure('S3 delete', e)
             raise
 
     async def size(
@@ -182,7 +187,7 @@ class S3StorageProvider(provider.StorageProvider):
             )
             return response['ContentLength']
         except Exception as e:
-            self.ap.logger.error(f'Failed to get size from S3: {e}')
+            self._log_failure('S3 size lookup', e)
             raise
 
     async def delete_dir_recursive(
@@ -193,7 +198,7 @@ class S3StorageProvider(provider.StorageProvider):
         try:
             await self._run_io(self._delete_dir_recursive_sync, dir_path)
         except Exception as e:
-            self.ap.logger.error(f'Failed to delete directory from S3: {e}')
+            self._log_failure('S3 directory delete', e)
             raise
 
     def _delete_dir_recursive_sync(self, dir_path: str) -> None:
@@ -207,7 +212,10 @@ class S3StorageProvider(provider.StorageProvider):
                 continue
             objects_to_delete = [{'Key': obj['Key']} for obj in page['Contents']]
             if objects_to_delete:
-                self.s3_client.delete_objects(
+                response = self.s3_client.delete_objects(
                     Bucket=self.bucket_name,
                     Delete={'Objects': objects_to_delete},
                 )
+                errors = response.get('Errors', [])
+                if errors:
+                    raise RuntimeError(f'S3 directory delete failed for {len(errors)} object(s)')
