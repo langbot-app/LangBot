@@ -184,7 +184,7 @@ async def test_workflow_scheduled_executor_fans_out_bot_targets_and_isolates_fai
 
 @pytest.mark.asyncio
 async def test_workflow_scheduled_executor_standalone_and_error_classification():
-    execute_workflow = AsyncMock(return_value={'uuid': 'exec-9', 'status': 'completed'})
+    execute_workflow = AsyncMock(return_value=('exec-9', SimpleNamespace(replies=[])))
     workflow_service = SimpleNamespace(
         get_workflow=AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': True}),
         execute_workflow=execute_workflow,
