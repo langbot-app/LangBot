@@ -791,18 +791,14 @@ class WecomBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
                     chat_id=routing_chat_id,
                 )
                 await self.bot.send_template_card(chat_id, payload)
-                await self.logger.info(
-                    f'WeComBot ws: proactively sent template_card for synthetic event '
-                    f'chat_id={chat_id} form_token={form_data.get("form_token")!r} '
-                    f'workflow_run_id={form_data.get("workflow_run_id")!r}'
-                )
+                await self.logger.info('WeComBot ws: proactively sent template_card for synthetic event')
             elif final_content:
                 await self.bot.send_message(chat_id, final_content)
                 await self.logger.info(
                     f'WeComBot ws: proactively sent text for synthetic event chat_id={chat_id} len={len(final_content)}'
                 )
-        except Exception:
-            await self.logger.error(f'WeComBot: synthetic event proactive send failed: {traceback.format_exc()}')
+        except Exception as exc:
+            await self.logger.error(f'WeComBot: synthetic event proactive send failed: {type(exc).__name__}')
             return {'stream': False, 'synthetic': True, 'error': True}
 
         return {'stream': True, 'synthetic': True}
@@ -863,9 +859,8 @@ class WecomBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
             lb_event = await self.event_converter.target2yiri(event)
             if lb_event:
                 await self.listeners[type(lb_event)](lb_event, self)
-        except Exception:
-            await self.logger.error(f'Error in wecombot callback: {traceback.format_exc()}')
-            print(traceback.format_exc())
+        except Exception as exc:
+            await self.logger.error(f'Error in wecombot callback: {type(exc).__name__}')
 
     def register_listener(
         self,
@@ -1014,25 +1009,14 @@ class WecomBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         import langbot_plugin.api.entities.builtin.provider.session as provider_session
 
         form = session.pending_form or {}
-        await self.logger.info(
-            f'WeComBot _on_card_action: task_id={task_id} action_id={action_id!r} '
-            f'form_token={form.get("form_token")!r} workflow_run_id={form.get("workflow_run_id")!r} '
-            f'session.user_id={session.user_id!r} session.chat_id={session.chat_id!r}'
-        )
-
         actions = form.get('actions') or []
         tce = extract_template_card_event_payload(raw_event) if isinstance(raw_event, dict) else {}
         _, _, card_type = extract_template_card_action(tce)
         selections = extract_template_card_selections(tce, form)
         if not selections:
             selections = parse_select_button_action(action_id, form)
-        await self.logger.info(
-            f'WeComBot template_card selections: task_id={task_id} card_type={card_type} selections={selections}'
-        )
         if card_type == 'multiple_interaction' and not selections:
-            await self.logger.warning(
-                f'WeComBot: multiple_interaction callback has no parseable selections; raw={str(tce)[:1000]}'
-            )
+            await self.logger.warning('WeComBot: multiple_interaction callback has no parseable selections')
             return
         is_select_submit = card_type == 'multiple_interaction' or bool(selections)
 
@@ -1090,9 +1074,9 @@ class WecomBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
                             f'WeComBot: sent action-select button card after select submit '
                             f'task_id={task_id} action_count={len(actions)}'
                         )
-                    except Exception:
+                    except Exception as exc:
                         await self.logger.error(
-                            f'WeComBot: failed to send action-select button card: {traceback.format_exc()}'
+                            f'WeComBot: failed to send action-select button card: {type(exc).__name__}'
                         )
                     return
                 await self.logger.warning(
@@ -1184,6 +1168,6 @@ class WecomBotAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
                     '_routed_by_rule': True,
                 },
             )
-            await self.logger.info(f'WeComBot: button-click query enqueued action_id={clean_action_id!r}')
-        except Exception:
-            await self.logger.error(f'WeComBot: enqueue button-click query failed: {traceback.format_exc()}')
+            await self.logger.info('WeComBot: button-click query enqueued')
+        except Exception as exc:
+            await self.logger.error(f'WeComBot: enqueue button-click query failed: {type(exc).__name__}')

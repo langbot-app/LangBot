@@ -263,13 +263,7 @@ async def extract_b64_and_format(image_base64_data: str) -> typing.Tuple[str, st
 
 
 async def get_slack_image_to_base64(pic_url: str, bot_token: str):
-    headers = {'Authorization': f'Bearer {bot_token}'}
-    try:
-        session = httpclient.get_session()
-        async with session.get(pic_url, headers=headers) as resp:
-            mime_type = resp.headers.get('Content-Type', 'application/octet-stream')
-            file_bytes = await httpclient.read_limited(resp)
-            base64_str = await encode_base64(file_bytes)
-        return f'data:{mime_type};base64,{base64_str}'
-    except Exception as e:
-        raise (e)
+    from langbot.libs.slack_api.media import download_media
+
+    data, mime = await download_media(pic_url, bot_token, max_bytes=httpclient.DEFAULT_REMOTE_BODY_LIMIT)
+    return f'data:{mime};base64,{await encode_base64(data)}'

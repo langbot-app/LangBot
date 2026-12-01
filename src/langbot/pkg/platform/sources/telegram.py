@@ -7,16 +7,19 @@ from telegram import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup, Upd
 from telegram.ext import ApplicationBuilder, ContextTypes, MessageHandler, CallbackQueryHandler, filters
 import telegramify_markdown
 import typing
-import traceback
 import json
 import base64
 import asyncio
 import os
 import time
 import uuid
+from urllib.parse import urljoin
+
+import aiohttp
 import pydantic
 
 from langbot.pkg.utils import httpclient
+from langbot.pkg.utils.outbound_url import assert_safe_outbound_url
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 import langbot_plugin.api.entities.builtin.platform.events as platform_events
@@ -47,6 +50,41 @@ def _read_telegram_file_limited(path: str) -> bytes:
     if len(body) > _MAX_TELEGRAM_MEDIA_BYTES:
         raise ValueError('Telegram media exceeds the size limit')
     return body
+
+
+async def _download_telegram_document(url: str) -> bytes:
+    session = httpclient.get_session()
+    async with asyncio.timeout(30):
+        for _ in range(10):
+            url = await asyncio.to_thread(assert_safe_outbound_url, url)
+            async with session.get(url, allow_redirects=False) as response:
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.headers.get('Location')
+                    if not location:
+                        raise ValueError('Telegram document redirect has no location')
+                    url = urljoin(url, location)
+                    continue
+                if not 200 <= response.status < 300:
+                    raise ValueError(f'Telegram document download failed (HTTP {response.status})')
+                return await httpclient.read_limited(response, max_bytes=_MAX_TELEGRAM_MEDIA_BYTES)
+    raise ValueError('Telegram document download exceeded the redirect limit')
+
+
+async def _read_telegram_attachment(file: telegram.File) -> bytes:
+    # Telegram embeds the bot token in the file URL, including in aiohttp errors.
+    try:
+        async with httpclient.get_session(trust_env=True).get(file.file_path) as response:
+            raise_for_status = getattr(response, 'raise_for_status', None)
+            if callable(raise_for_status):
+                raise_for_status()
+            status = getattr(response, 'status', None)
+            if isinstance(status, int) and not 200 <= status < 300:
+                raise ValueError(f'Telegram attachment download failed (HTTP {status})')
+            return await httpclient.read_limited(response, max_bytes=_MAX_TELEGRAM_MEDIA_BYTES)
+    except aiohttp.ClientResponseError as exc:
+        raise ValueError(f'Telegram attachment download failed (HTTP {exc.status})') from None
+    except aiohttp.ClientError as exc:
+        raise ValueError(f'Telegram attachment download failed ({type(exc).__name__})') from None
 
 
 def _telegram_select_field_options(form_data: dict) -> tuple[str, list[str]]:
@@ -143,12 +181,7 @@ class TelegramMessageConverter(abstract_platform_adapter.AbstractMessageConverte
                         component.base64,
                     )
                 elif component.url:
-                    session = httpclient.get_session()
-                    async with session.get(component.url) as response:
-                        file_bytes = await httpclient.read_limited(
-                            response,
-                            max_bytes=_MAX_TELEGRAM_MEDIA_BYTES,
-                        )
+                    file_bytes = await _download_telegram_document(component.url)
                 elif component.path:
                     file_bytes = await asyncio.to_thread(
                         _read_telegram_file_limited,
@@ -202,15 +235,7 @@ class TelegramMessageConverter(abstract_platform_adapter.AbstractMessageConverte
 
             file = await message.photo[-1].get_file()
 
-            file_bytes = None
-            file_format = ''
-
-            async with httpclient.get_session(trust_env=True).get(file.file_path) as response:
-                file_bytes = await httpclient.read_limited(
-                    response,
-                    max_bytes=_MAX_TELEGRAM_MEDIA_BYTES,
-                )
-                file_format = 'image/jpeg'
+            file_bytes = await _read_telegram_attachment(file)
 
             # NOTE: Telegram's file.file_path is a full URL of the form
             # https://api.telegram.org/file/bot<TOKEN>/<path> which embeds the
@@ -219,7 +244,7 @@ class TelegramMessageConverter(abstract_platform_adapter.AbstractMessageConverte
             encoded = await asyncio.to_thread(base64.b64encode, file_bytes)
             message_components.append(
                 platform_message.Image(
-                    base64=f'data:{file_format};base64,{encoded.decode("utf-8")}',
+                    base64=f'data:image/jpeg;base64,{encoded.decode("utf-8")}',
                 )
             )
 
@@ -229,14 +254,8 @@ class TelegramMessageConverter(abstract_platform_adapter.AbstractMessageConverte
 
             file = await message.voice.get_file()
 
-            file_bytes = None
             file_format = message.voice.mime_type or 'audio/ogg'
-
-            async with httpclient.get_session(trust_env=True).get(file.file_path) as response:
-                file_bytes = await httpclient.read_limited(
-                    response,
-                    max_bytes=_MAX_TELEGRAM_MEDIA_BYTES,
-                )
+            file_bytes = await _read_telegram_attachment(file)
 
             encoded = await asyncio.to_thread(base64.b64encode, file_bytes)
             message_components.append(
@@ -257,12 +276,7 @@ class TelegramMessageConverter(abstract_platform_adapter.AbstractMessageConverte
             if file_size > _MAX_TELEGRAM_MEDIA_BYTES:
                 raise ValueError('Telegram media exceeds the size limit')
 
-            file_bytes = None
-            async with httpclient.get_session(trust_env=True).get(file.file_path) as response:
-                file_bytes = await httpclient.read_limited(
-                    response,
-                    max_bytes=_MAX_TELEGRAM_MEDIA_BYTES,
-                )
+            file_bytes = await _read_telegram_attachment(file)
 
             encoded = await asyncio.to_thread(base64.b64encode, file_bytes)
             message_components.append(
@@ -382,15 +396,15 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
 
     def __init__(self, config: dict, logger: abstract_platform_logger.AbstractEventLogger):
         async def telegram_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-            if update.message.from_user.is_bot:
+            if update.message is None or update.message.from_user is None or update.message.from_user.is_bot:
                 return
 
             try:
                 lb_event = await self.event_converter.target2yiri(update, self.bot, self.bot_account_id)
                 await self.listeners[type(lb_event)](lb_event, self)
                 await self.is_stream_output_supported()
-            except Exception:
-                await self.logger.error(f'Error in telegram callback: {traceback.format_exc()}')
+            except Exception as exc:
+                await self.logger.error(f'Error in telegram callback: {type(exc).__name__}')
 
         application = ApplicationBuilder().token(config['token']).build()
         bot = application.bot
@@ -403,9 +417,11 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
 
         async def callback_query_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             query = update.callback_query
-            await query.answer()
             try:
+                await query.answer()
                 data = json.loads(query.data)
+                if not isinstance(data, dict):
+                    return
                 if data.get('form_action') or data.get('f'):
                     import langbot_plugin.api.entities.builtin.provider.session as provider_session
 
@@ -417,7 +433,7 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
                     callback_action = _telegram_form_action_from_callback(data)
                     action_context = self._take_form_action_context(query.data) if callback_action is not None else None
                     if callback_action is None or action_context is None:
-                        await self.logger.warning(f'Invalid or stale Telegram form callback: {query.data!r}')
+                        await self.logger.warning('Invalid or stale Telegram form callback')
                         return
                     action_title, pipeline_uuid = action_context
                     # Show selected action feedback by editing the original message
@@ -507,8 +523,8 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
                             '_routed_by_rule': True,
                         },
                     )
-            except Exception:
-                await self.logger.error(f'Error in telegram callback query: {traceback.format_exc()}')
+            except Exception as exc:
+                await self.logger.error(f'Error in telegram callback query: {type(exc).__name__}')
 
         application.add_handler(CallbackQueryHandler(callback_query_handler))
         super().__init__(
@@ -975,11 +991,12 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         await self.logger.info('Telegram adapter running')
 
     async def kill(self) -> bool:
+        if self.application.updater and self.application.updater.running:
+            await self.application.updater.stop()
         if self.application.running:
             await self.application.stop()
-            if self.application.updater:
-                await self.application.updater.stop()
             await self.logger.info('Telegram adapter stopped')
+        await self.application.shutdown()
         self.msg_stream_id.clear()
         self._form_action_titles.clear()
         return True

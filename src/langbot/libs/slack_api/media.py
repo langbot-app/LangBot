@@ -16,7 +16,7 @@ _MAX_REDIRECT_HOPS = 5
 MEDIA_TYPES = (pm.Image, pm.File, pm.Voice)
 
 
-async def download_media(url: str, token: str = '') -> tuple[bytes, str]:
+async def download_media(url: str, token: str = '', *, max_bytes: int = MAX_MEDIA_BYTES) -> tuple[bytes, str]:
     parsed = urlparse(url)
     if parsed.scheme not in {'http', 'https'}:
         raise ValueError('Slack media requires an HTTP(S) URL')
@@ -43,7 +43,7 @@ async def download_media(url: str, token: str = '') -> tuple[bytes, str]:
                 continue
             if response.status != 200:
                 raise ValueError(f'Slack media download failed (HTTP {response.status})')
-            data = await httpclient.read_limited(response, max_bytes=MAX_MEDIA_BYTES)
+            data = await httpclient.read_limited(response, max_bytes=max_bytes)
             return data, response.headers.get('Content-Type', 'application/octet-stream').split(';')[0]
     raise ValueError('Slack media download exceeded the redirect limit')
 

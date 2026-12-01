@@ -1,7 +1,6 @@
 from __future__ import annotations
 import typing
 import asyncio
-import traceback
 
 import datetime
 
@@ -116,7 +115,7 @@ class SlackAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
             config=config,
             logger=logger,
             bot=bot,
-            bot_account_id=config['bot_token'],
+            bot_account_id='SlackBot',
         )
 
     async def reply_message(
@@ -143,11 +142,10 @@ class SlackAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         ],
     ):
         async def on_message(event: SlackEvent):
-            self.bot_account_id = 'SlackBot'
             try:
                 return await callback(await self.event_converter.target2yiri(event, self.bot), self)
-            except Exception:
-                await self.logger.error(f'Error in slack callback: {traceback.format_exc()}')
+            except Exception as exc:
+                await self.logger.error(f'Error in slack callback: {type(exc).__name__}')
 
         if event_type == platform_events.FriendMessage:
             self.bot.on_message('im')(on_message)
@@ -169,6 +167,8 @@ class SlackAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         Returns:
             响应数据
         """
+        if self.config.get('socket_mode', False):
+            return {'error': 'Socket Mode is enabled'}, 409
         return await self.bot.handle_unified_webhook(request)
 
     async def run_async(self):
