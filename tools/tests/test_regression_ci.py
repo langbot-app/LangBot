@@ -4,6 +4,7 @@ from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -1263,6 +1264,15 @@ class MixedScheduleTest(unittest.TestCase):
             bindir = root / 'bin'
             bindir.mkdir()
             (bindir / 'python').symlink_to(sys.executable)
+
+            # Run the real aggregation entrypoints against the same tiny source tree as the coverage inputs.
+            shutil.copytree(repo_root / 'tools', root / 'tools', ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+            (root / 'scripts').mkdir()
+            (root / 'scripts/module_graph.json').write_text('{"modules": {}}')
+            (root / 'scripts/storage_boundaries_readiness.json').write_text('{}')
+            source = root / 'src/langbot/a.py'
+            source.parent.mkdir(parents=True)
+            source.write_text('value = 1\n')
 
             suite_specs = [
                 (root / '.qa/artifacts/daily/daily/mixed/run', 'endurance', (), 'sqlite'),
