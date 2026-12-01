@@ -15,30 +15,42 @@ from ..pool import get_query_execution_context
 
 logger = logging.getLogger(__name__)
 
+_CODE_BLOCK_PATTERN = re.compile(r'```[\s\S]*?```')
+_INLINE_CODE_PATTERN = re.compile(r'`([^`]+)`')
+_IMAGE_PATTERN = re.compile(r'!\[([^\]]*)\]\([^\)]+\)')
+_LINK_PATTERN = re.compile(r'\[([^\]]+)\]\([^\)]+\)')
+_HEADER_PATTERN = re.compile(r'^\s*#{1,6}\s*', re.MULTILINE)
+_EMPHASIS_PATTERN = re.compile(r'(\*\*|__)(.*?)\1')
+_ITALIC_PATTERN = re.compile(r'(\*|_)(.*?)\1')
+_STRIKETHROUGH_PATTERN = re.compile(r'~~(.*?)~~')
+_BLOCKQUOTE_PATTERN = re.compile(r'^\s*>\s*', re.MULTILINE)
+_HORIZONTAL_RULE_PATTERN = re.compile(r'^\s*[-*_]{3,}\s*$', re.MULTILINE)
+_EXCESS_NEWLINES_PATTERN = re.compile(r'\n{3,}')
+
 
 def strip_markdown(text: str) -> str:
     """Strip markdown formatting from text for TTS input."""
     # Remove code blocks
-    text = re.sub(r'```[\s\S]*?```', '', text)
+    text = _CODE_BLOCK_PATTERN.sub('', text)
     # Remove inline code
-    text = re.sub(r'`([^`]+)`', r'\1', text)
+    text = _INLINE_CODE_PATTERN.sub(r'\1', text)
     # Remove images: ![alt](url) -> ''
-    text = re.sub(r'!\[([^\]]*)\]\([^\)]+\)', '', text)
+    text = _IMAGE_PATTERN.sub('', text)
     # Replace links: [text](url) -> text
-    text = re.sub(r'\[([^\]]+)\]\([^\)]+\)', r'\1', text)
+    text = _LINK_PATTERN.sub(r'\1', text)
     # Remove headers (# Heading)
-    text = re.sub(r'^\s*#{1,6}\s*', '', text, flags=re.MULTILINE)
+    text = _HEADER_PATTERN.sub('', text)
     # Remove bold/italic (**text**, *text*, __text__, _text_)
-    text = re.sub(r'(\*\*|__)(.*?)\1', r'\2', text)
-    text = re.sub(r'(\*|_)(.*?)\1', r'\2', text)
+    text = _EMPHASIS_PATTERN.sub(r'\2', text)
+    text = _ITALIC_PATTERN.sub(r'\2', text)
     # Remove strikethrough (~~text~~)
-    text = re.sub(r'~~(.*?)~~', r'\1', text)
+    text = _STRIKETHROUGH_PATTERN.sub(r'\1', text)
     # Remove blockquotes
-    text = re.sub(r'^\s*>\s*', '', text, flags=re.MULTILINE)
+    text = _BLOCKQUOTE_PATTERN.sub('', text)
     # Remove horizontal rules
-    text = re.sub(r'^\s*[-*_]{3,}\s*$', '', text, flags=re.MULTILINE)
+    text = _HORIZONTAL_RULE_PATTERN.sub('', text)
     # Normalize whitespace
-    text = re.sub(r'\n{3,}', '\n\n', text).strip()
+    text = _EXCESS_NEWLINES_PATTERN.sub('\n\n', text).strip()
     return text
 
 
