@@ -199,6 +199,33 @@ def mixed_scenarios(box_command_delay_seconds=1):
     return scenarios
 
 
+def state_pgvector_config(config, database_url, suite):
+    """Select the shared pgvector backend only for the PostgreSQL durable-state lane."""
+    if database_url is None or suite != 'state':
+        return config
+    config['vdb'].update(
+        use='pgvector',
+        pgvector={
+            **config['vdb'].get('pgvector', {}),
+            'use_business_database': True,
+            'allowed_dimensions': [384, 512, 768, 1024, 1536, 2048, 3072],
+        },
+    )
+    return config
+
+
+def merge_skill_exec_scenarios(base, extra):
+    """Merge the Skill execution mock model into the shared scenario fixture."""
+    require(not set(base) & set(extra), 'Skill execution scenarios collide with existing mock models')
+    return {**base, **extra}
+
+
+def skill_exec_scenarios():
+    base = json.loads((ROOT / 'tools/fixtures/mock_llm_scenarios.json').read_text())
+    extra = json.loads((ROOT / 'tools/fixtures/mock_llm_skill_exec_scenarios.json').read_text())
+    return merge_skill_exec_scenarios(base, extra)
+
+
 def _core_plugin_runtime_connected(snapshot):
     return snapshot.get('body.resources.runtimes.plugin_runtime_connected') == 1.0
 
@@ -499,17 +526,7 @@ def run(args):
             allowed_mount_roots=[str(private / 'box')],
             image='' if host else 'python:3.12-alpine',
         )
-        if database_url is not None and args.suite == 'state':
-            # The PostgreSQL durable-state lane selects the shared pgvector backend;
-            # other PostgreSQL lanes keep their existing vector configuration.
-            config['vdb'].update(
-                use='pgvector',
-                pgvector={
-                    **config['vdb'].get('pgvector', {}),
-                    'use_business_database': True,
-                    'allowed_dimensions': [384, 512, 768, 1024, 1536, 2048, 3072],
-                },
-            )
+        state_pgvector_config(config, database_url, args.suite)
         sqlite_queue = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE')
         sqlite_timing = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_TIMING')
         validate_database_options(database_url, sqlite_queue=sqlite_queue, sqlite_timing=sqlite_timing)
@@ -612,10 +629,7 @@ def run(args):
             profile['vars']['mock_scenarios_file'] = str(scenario_path)
             mock_args = ['--scenarios', str(scenario_path)]
         elif args.suite in ('scenarios', 'daily') and 'resources' in groups:
-            scenarios = json.loads((ROOT / 'tools/fixtures/mock_llm_scenarios.json').read_text())
-            extra = json.loads((ROOT / 'tools/fixtures/mock_llm_skill_exec_scenarios.json').read_text())
-            require(not set(scenarios) & set(extra), 'Skill execution scenarios collide with existing mock models')
-            scenarios.update(extra)
+            scenarios = skill_exec_scenarios()
             scenario_path = private / 'scenarios.json'
             scenario_path.write_text(json.dumps(scenarios, indent=2))
             profile['vars']['mock_scenarios_file'] = str(scenario_path)

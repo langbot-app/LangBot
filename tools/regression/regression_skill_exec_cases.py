@@ -33,13 +33,12 @@ def skill_exec_pipeline(suite, row):
     def remove_skill():
         if skill_owned['state'] == 'deleted':
             return
-        if 'uuid' not in skill_owned:
-            catalog = call('GET', '/api/v1/skills')['skills']
-            matches = [item for item in catalog if item.get('name') == skill_name]
-            require(len(matches) <= 1, 'Ambiguous owned Skill identity')
-            if not matches:
-                skill_owned['state'] = 'absent'
-                return
+        catalog = call('GET', '/api/v1/skills')['skills']
+        matches = [item for item in catalog if item.get('name') == skill_name]
+        require(len(matches) <= 1, 'Ambiguous owned Skill identity')
+        if not matches:
+            skill_owned['state'] = 'absent'
+            return
         status, _ = api(suite, 'GET', skill_path, headers=headers)
         if status == 404:
             skill_owned['state'] = 'deleted'
