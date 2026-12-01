@@ -97,6 +97,17 @@ class _InvalidAccountRouterGroup(group.RouterGroup):
             return self.success()
 
 
+class _MalformedJsonRouterGroup(group.RouterGroup):
+    name = 'malformed-json-test'
+    path = '/malformed-json-test'
+
+    async def initialize(self) -> None:
+        @self.route('', methods=['POST'], auth_type=group.AuthType.NONE)
+        async def _():
+            await quart.request.json
+            return self.success()
+
+
 async def test_unhandled_http_error_returns_generic_body_and_correlated_request_id():
     logger = Mock()
     application = SimpleNamespace(logger=logger)
@@ -119,6 +130,23 @@ async def test_unhandled_http_error_returns_generic_body_and_correlated_request_
     assert 'request_id=request-http-test' in log_message
     assert 'database password=do-not-return' in log_message
     assert 'do-not-return' not in (await response.get_data(as_text=True))
+
+
+async def test_malformed_json_returns_bad_request_without_internal_error_log():
+    logger = Mock()
+    application = SimpleNamespace(logger=logger)
+    quart_app = quart.Quart(__name__)
+    await _MalformedJsonRouterGroup(application, quart_app).initialize()
+
+    response = await quart_app.test_client().post(
+        '/malformed-json-test',
+        data=b'{',
+        headers={'Content-Type': 'application/json'},
+    )
+
+    assert response.status_code == 400
+    assert (await response.get_json())['code'] == -1
+    logger.error.assert_not_called()
 
 
 async def test_public_webhook_error_uses_same_generic_error_contract():

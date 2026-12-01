@@ -10,6 +10,7 @@ from ....cloud.model_catalog import LANGBOT_MODELS_PROVIDER_REQUESTER
 from ....core import app
 from ....core.task_boundary import create_detached_task
 from ....entity.persistence import model as persistence_model
+from ....entity.errors import provider as provider_errors
 from ....workspace.errors import WorkspaceNotFoundError
 from ....provider.modelmgr.codex_auth import CodexAuth, REQUESTER as CODEX_REQUESTER, validate_config
 from .secrets import contains_secret_placeholder, redact_secrets, restore_secret_placeholders
@@ -44,6 +45,8 @@ class ModelProviderService:
     def _normalize_api_keys(api_keys: str | list[str] | tuple[str, ...] | None) -> list[str]:
         if api_keys is None:
             return []
+        if not isinstance(api_keys, (str, list, tuple)):
+            raise ValueError('api_keys must be a string or list')
 
         raw_keys = [api_keys] if isinstance(api_keys, str) else list(api_keys)
         normalized_keys = []
@@ -57,6 +60,19 @@ class ModelProviderService:
             seen_keys.add(normalized_key)
 
         return normalized_keys
+
+    @staticmethod
+    def _validate_provider_data(provider_data: object, *, require_requester: bool = False) -> dict:
+        if not isinstance(provider_data, dict):
+            raise ValueError('JSON object required')
+        for field in ('name', 'requester', 'base_url'):
+            if field in provider_data and not isinstance(provider_data[field], str):
+                raise ValueError(f'{field} must be a string')
+        if require_requester and not provider_data.get('requester', '').strip():
+            raise ValueError('requester is required')
+        if 'api_keys' in provider_data:
+            ModelProviderService._normalize_api_keys(provider_data['api_keys'])
+        return provider_data
 
     async def get_providers(self, context: TenantContext, include_secret: bool = False) -> list[dict]:
         """Get all providers"""
@@ -118,6 +134,7 @@ class ModelProviderService:
 
     async def create_provider(self, context: TenantContext, provider_data: dict) -> str:
         """Create a new provider"""
+        self._validate_provider_data(provider_data, require_requester=True)
         provider_data = provider_data.copy()
         if self._system_requester_is_reserved(provider_data.get('requester')):
             raise ValueError('space-chat-completions is reserved for the Cloud-managed LangBot Models provider')
@@ -153,6 +170,7 @@ class ModelProviderService:
 
     async def update_provider(self, context: TenantContext, provider_uuid: str, provider_data: dict) -> None:
         """Update an existing provider"""
+        self._validate_provider_data(provider_data)
         await self._assert_provider_mutable(context, provider_uuid)
         provider_data = provider_data.copy()
         if self._system_requester_is_reserved(provider_data.get('requester')):
@@ -193,7 +211,10 @@ class ModelProviderService:
         )
         if getattr(result, 'rowcount', None) == 0:
             raise WorkspaceNotFoundError('Provider not found')
-        await self.ap.model_mgr.reload_provider(context, provider_uuid)
+        try:
+            await self.ap.model_mgr.reload_provider(context, provider_uuid)
+        except provider_errors.ProviderNotFoundError as exc:
+            raise WorkspaceNotFoundError('Provider not found') from exc
 
     async def delete_provider(self, context: TenantContext, provider_uuid: str, cascade: bool = False) -> None:
         """Delete a provider, optionally deleting all its Workspace-scoped models."""

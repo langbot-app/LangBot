@@ -30,6 +30,7 @@ from langbot.pkg.entity.persistence.model import (
     TTSModel,
 )
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
+from langbot.pkg.entity.errors import provider as provider_errors
 
 
 pytestmark = pytest.mark.asyncio
@@ -327,6 +328,26 @@ class TestModelProviderServiceCreateProvider:
         ap.model_mgr.load_provider.assert_awaited_once_with(WORKSPACE_UUID, expected)
         ap.model_mgr.cache_provider.assert_awaited_once_with(WORKSPACE_UUID, runtime_provider)
 
+    @pytest.mark.parametrize('payload', [None, [], 'x', 123])
+    async def test_create_provider_rejects_non_object_payload(self, payload):
+        with pytest.raises(ValueError, match='JSON object required'):
+            await ModelProviderService(SimpleNamespace()).create_provider(WORKSPACE_UUID, payload)
+
+    @pytest.mark.parametrize(
+        'payload',
+        [
+            {'name': [], 'requester': 'openai'},
+            {'name': 'Provider', 'requester': {}, 'base_url': ''},
+            {'name': 'Provider', 'requester': 'openai', 'base_url': {}},
+            {'name': 'Provider', 'requester': 'openai', 'api_keys': 1},
+            {'name': 'Provider'},
+            {'name': 'Provider', 'requester': ''},
+        ],
+    )
+    async def test_create_provider_rejects_invalid_fields(self, payload):
+        with pytest.raises(ValueError):
+            await ModelProviderService(SimpleNamespace()).create_provider(WORKSPACE_UUID, payload)
+
     async def test_create_provider_loads_to_runtime(self):
         """Loads provider to runtime model_mgr."""
         # Setup
@@ -388,14 +409,35 @@ class TestModelProviderServiceUpdateProvider:
 
         # Verify - reload called
         ap.model_mgr.reload_provider.assert_awaited_once_with(WORKSPACE_UUID, 'existing-uuid')
-        ap.persistence_mgr.execute_async.assert_awaited_once()
-        statement = ap.persistence_mgr.execute_async.await_args.args[0]
-        assert statement.is_update
-        assert 'uuid' not in statement.compile().params
-        assert statement.compile().params.get('name') == 'Updated Name'
-        assert statement.whereclause.compare(
+        result = ap.persistence_mgr.execute_async.await_args.args[0]
+        assert result.is_update
+        assert 'uuid' not in result.compile().params
+        assert result.compile().params.get('name') == 'Updated Name'
+        assert result.whereclause.compare(
             sqlalchemy.and_(ModelProvider.uuid == 'existing-uuid', ModelProvider.workspace_uuid == WORKSPACE_UUID)
         )
+
+    @pytest.mark.parametrize('payload', [None, [], 'x', 123])
+    async def test_update_provider_rejects_non_object_payload(self, payload):
+        with pytest.raises(ValueError, match='JSON object required'):
+            await ModelProviderService(SimpleNamespace()).update_provider(WORKSPACE_UUID, 'provider', payload)
+
+    @pytest.mark.parametrize('payload', [{'name': []}, {'requester': {}}, {'base_url': {}}, {'api_keys': True}])
+    async def test_update_provider_rejects_invalid_fields(self, payload):
+        with pytest.raises(ValueError):
+            await ModelProviderService(SimpleNamespace()).update_provider(WORKSPACE_UUID, 'provider', payload)
+
+    async def test_update_provider_maps_concurrent_reload_delete_to_not_found(self):
+        ap = SimpleNamespace(
+            persistence_mgr=SimpleNamespace(execute_async=AsyncMock()),
+            model_mgr=SimpleNamespace(
+                reload_provider=AsyncMock(side_effect=provider_errors.ProviderNotFoundError('provider'))
+            ),
+        )
+
+        with pytest.raises(WorkspaceNotFoundError, match='Provider not found'):
+            await ModelProviderService(ap).update_provider(WORKSPACE_UUID, 'provider', {'name': 'Updated'})
+        ap.model_mgr.reload_provider.assert_awaited_once_with(WORKSPACE_UUID, 'provider')
 
     async def test_update_provider_reloads_runtime(self):
         """Reloads provider in runtime after update."""
