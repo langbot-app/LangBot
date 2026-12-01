@@ -35,6 +35,8 @@ class ScheduledExecutionContext:
     trigger_depth: int = 0
     action_type: str = ''
     action_spec: Mapping[str, Any] = field(default_factory=dict)
+    task_name: str = ''
+    timezone: str = 'UTC'
 
 
 @dataclass(slots=True)

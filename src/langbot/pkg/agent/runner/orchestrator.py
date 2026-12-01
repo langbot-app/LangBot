@@ -644,7 +644,13 @@ class AgentRunOrchestrator:
                             and isinstance(result_dict.get('data'), dict)
                             and bool(result_dict['data'].get('message'))
                         )
-                        if has_completed_message and event.conversation_id and not assistant_transcript_written:
+                        if (
+                            has_completed_message
+                            and event.conversation_id
+                            and not assistant_transcript_written
+                            # Proactive (scheduled) runs record only what was actually delivered.
+                            and not (adapter_context or {}).get('_host_writes_transcript')
+                        ):
                             await self.journal.write_assistant_transcript(
                                 result_dict=result_dict,
                                 event=event,

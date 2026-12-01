@@ -3855,7 +3855,7 @@ class ScheduleDomain:
     async def create(
         self, *, schedule_data: dict[str, JSONValue]
     ) -> OperationResult[dict[str, JSONValue]]:
-        "schedule.create: Create a validated schedule and action specification in the authenticated Workspace. Actions later run without further confirmation and may send bot messages or run Box scripts, agents, workflows or plugin handlers; a plugin caller can only target its own handlers. Side effect: Adds a task to the scheduler.\nParameters (Python -> wire): schedule_data -> schedule_data."
+        'schedule.create: Create a validated schedule and action specification in the authenticated Workspace. Actions later run without further confirmation and may send bot messages or run Box scripts, agents, workflows or plugin handlers; a plugin caller can only target its own handlers. A `conversation` action ({"type": "conversation", "bot_uuid", "target": {"target_type": "group|person", "target_id"}, "processor": {"mode": "route"} or {"mode": "agent", "agent_uuid"}, "instruction", "allow_skip"}) lets the bot act in that chat when due: a schedule.triggered system event reaches the processor its route picks (or the Agent), which may answer [NO_REPLY] to stay silent; the bot and Agent must exist. Side effect: Adds a task to the scheduler.\nParameters (Python -> wire): schedule_data -> schedule_data.'
         arguments: ScheduleCreateArguments = {"schedule_data": schedule_data}
         return cast(
             OperationResult[dict[str, JSONValue]],
@@ -3975,7 +3975,7 @@ class ScheduleDomain:
     async def update(
         self, *, schedule_data: dict[str, JSONValue], schedule_uuid: str
     ) -> OperationResult[dict[str, JSONValue]]:
-        "schedule.update: Change a task name, schedule or action specification. Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: Recalculates its next occurrence.\nParameters (Python -> wire): schedule_data -> schedule_data, schedule_uuid -> schedule_uuid."
+        "schedule.update: Change a task name, schedule or action specification (same action types as schedule.create, including `conversation`). Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: Recalculates its next occurrence.\nParameters (Python -> wire): schedule_data -> schedule_data, schedule_uuid -> schedule_uuid."
         arguments: ScheduleUpdateArguments = {
             "schedule_data": schedule_data,
             "schedule_uuid": schedule_uuid,

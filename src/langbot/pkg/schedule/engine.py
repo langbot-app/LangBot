@@ -383,6 +383,8 @@ class SchedulerEngine:
             trigger_depth=int(self._value(run, 'trigger_depth', 0) or 0),
             action_type=action_type,
             action_spec=action_spec,
+            task_name=str(self._value(task, 'name', '') or ''),
+            timezone=str(self._value(task, 'timezone', 'UTC') or 'UTC'),
         )
         run_uuid = context.run_uuid
         action = asyncio.ensure_future(
