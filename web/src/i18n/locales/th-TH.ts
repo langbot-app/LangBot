@@ -120,6 +120,44 @@ const thTH = {
     },
   },
   workspaceSandbox: {
+    available: 'พร้อมใช้งาน',
+    activeBadge: 'กำลังใช้งาน',
+    selectTitle: 'เลือกสภาพแวดล้อมการทำงาน',
+    testConnection: 'ทดสอบการเชื่อมต่อ',
+    connectionOk: 'เชื่อมต่อแล้ว',
+    noStdioMcpShort: 'ไม่รองรับ stdio MCP',
+    customizeLimits: 'ปรับแต่ง',
+    collapseLimits: 'ย่อ',
+    saveConfig: 'บันทึกการตั้งค่า',
+    saveAndSwitch: 'บันทึกและสลับเป็น {{backend}}',
+    unsavedChanges: 'มีการเปลี่ยนแปลงที่ยังไม่บันทึก',
+    backendDescriptions: {
+      docker: 'แยกคอนเทนเนอร์ในเครื่อง',
+      e2b: 'แซนด์บ็อกซ์ระยะไกลบนคลาวด์',
+      nsjail: 'แยกเคอร์เนลน้ำหนักเบา',
+    },
+    limitGroups: {
+      perSandbox: 'ทรัพยากรต่อแซนด์บ็อกซ์',
+      runtimePolicy: 'การทำงานและการรันพร้อมกัน',
+    },
+    limitSummary: {
+      cpus: '{{value}} vCPU',
+      memory: '{{value}} MiB',
+      quota: 'ดิสก์ {{value}} MiB',
+      timeout: 'หมดเวลา {{value}}วิ',
+      idle: 'ว่าง {{value}}วิ',
+      sessions: 'สูงสุด {{value}} แซนด์บ็อกซ์',
+    },
+    e2bHints: {
+      apiUrl:
+        'URL ของ E2B Control API สำหรับสร้างและจัดการแซนด์บ็อกซ์ (E2B_API_URL) สำหรับ E2B Cloud มักเป็น https://api.e2b.app ส่วนเซิร์ฟเวอร์ที่โฮสต์เองดูได้จากคอนโซลหรือเอกสารผู้ให้บริการ',
+      sandboxUrl:
+        'URL ของพร็อกซีแซนด์บ็อกซ์สำหรับรันคำสั่งและส่งไฟล์ (E2B_SANDBOX_URL) ดูได้จากคอนโซลผู้ให้บริการหรือการตั้งค่าพร็อกซี',
+      apiKey:
+        'E2B API Key สำหรับยืนยันตัวตน สร้างได้จากแดชบอร์ดของ E2B หรือผู้ให้บริการ หลังบันทึกจะไม่แสดงซ้ำ และต้องกรอกใหม่หากเปลี่ยน URL',
+      template:
+        'ชื่อหรือ ID ของเทมเพลตแซนด์บ็อกซ์ (ค่าเริ่มต้น: base) ดูรายการเทมเพลตได้จากแดชบอร์ดผู้ให้บริการหรือคำสั่ง `e2b template ls`',
+    },
     quotaCheck:
       'ตรวจโควตาดิสก์ก่อนและหลังคำสั่ง ไม่ใช่การจำกัดระบบไฟล์อย่างต่อเนื่อง',
     testRun: 'ทดสอบการทำงาน',
@@ -134,6 +172,8 @@ const thTH = {
     limitUnsupported: 'สภาพแวดล้อมหรือนโยบายไม่รองรับ',
     e2bLimitUnsupported:
       'ควบคุมโดยเทมเพลตหรือบริการ E2B ไม่รองรับการตั้งค่านี้',
+    nsjailCgroupUnsupported:
+      'โฮสต์นี้ยังไม่ได้เปิดใช้ขีดจำกัด cgroup ของ nsjail จะรองรับอัตโนมัติเมื่อเปิดใช้ cgroup v2 (หรือตั้งค่า box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'กรอกค่าภายในขอบเขตที่แสดง',
 
     confirm: 'ยืนยันและบันทึก',
@@ -166,7 +206,22 @@ const thTH = {
       cpus: 'แกน CPU',
       memory_mb: 'หน่วยความจำ (MiB)',
       pids_limit: 'จำนวนโปรเซสสูงสุด',
-      workspace_quota_mb: 'โควตาดิสก์ (MiB)',
+      workspace_quota_mb: 'โควตาดิสก์แซนด์บ็อกซ์ (MiB)',
+    },
+    limitHints: {
+      timeout_sec:
+        'เวลาสูงสุดในการรันคำสั่งแต่ละครั้ง หากเกินเวลาคำสั่งจะถูกยุติและรีเซ็ตแซนด์บ็อกซ์',
+      idle_ttl_sec:
+        'ระยะเวลาที่แซนด์บ็อกซ์ว่างก่อนจะถูกหยุดและคืนทรัพยากรโดยอัตโนมัติ',
+      max_sessions:
+        'จำนวนแซนด์บ็อกซ์ที่ทำงานพร้อมกันได้สูงสุดในพื้นที่ทำงานนี้',
+      cpus: 'จำนวนแกน CPU สูงสุดต่อแซนด์บ็อกซ์ (รองรับทศนิยม เช่น 0.5)',
+      memory_mb:
+        'หน่วยความจำสูงสุดต่อแซนด์บ็อกซ์ (MiB) หากเกินอาจถูกยุติด้วย OOM',
+      pids_limit:
+        'จำนวนโปรเซสและเธรดสูงสุดต่อแซนด์บ็อกซ์ เพื่อป้องกันการใช้โปรเซสจนเต็ม',
+      workspace_quota_mb:
+        'ขีดจำกัดพื้นที่ดิสก์ของโฟลเดอร์ /workspace ต่อแซนด์บ็อกซ์ ตรวจสอบก่อนและหลังรันคำสั่ง',
     },
     reasons: {
       resource_not_found: 'Requested service resource not found',
