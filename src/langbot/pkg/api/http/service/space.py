@@ -88,7 +88,13 @@ class SpaceService:
 
         # Check if token is expired (with 60s buffer)
         if user_obj.space_access_token_expires_at:
-            if datetime.datetime.now() >= user_obj.space_access_token_expires_at - datetime.timedelta(seconds=60):
+            expires_at = user_obj.space_access_token_expires_at
+            now = (
+                datetime.datetime.now(datetime.timezone.utc)
+                if expires_at.tzinfo is not None
+                else datetime.datetime.now()
+            )
+            if now >= expires_at - datetime.timedelta(seconds=60):
                 # Token expired, try to refresh
                 if user_obj.space_refresh_token:
                     try:

@@ -2968,11 +2968,27 @@ class MonitoringService(ExecutionDetailsMixin):
             field = str(field)
         # Replace common escape sequences
         field = field.replace('\r\n', '\n').replace('\r', '\n')
+        if field.lstrip().startswith(('=', '+', '-', '@')):
+            field = "'" + field
         # If field contains comma, double quote, or newline, wrap in quotes
         if ',' in field or '"' in field or '\n' in field:
             # Escape double quotes by doubling them
             field = '"' + field.replace('"', '""') + '"'
         return field
+
+    def _redact_export_text(self, value: str | None) -> str | None:
+        """Remove common bearer and key assignments from exported diagnostics."""
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            value = str(value)
+        value = re.sub(r'(?i)(\bbearer\s+)[^\s,;]+', r'\1***', value)
+        return re.sub(
+            r'(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|token)\b'
+            r'\s*[:=]\s*)[^\s,;]+',
+            r'\1***',
+            value,
+        )
 
     def _format_timestamp(self, dt: datetime.datetime) -> str:
         """Format datetime to ISO format string"""
@@ -2997,7 +3013,8 @@ class MonitoringService(ExecutionDetailsMixin):
                 component_type = component.get('type')
                 if component_type == 'Plain':
                     text = component.get('text', '')
-                    text_parts.append(text)
+                    if isinstance(text, str):
+                        text_parts.append(text)
                 elif component_type == 'At':
                     display = component.get('display', '')
                     target = component.get('target', '')
@@ -3149,7 +3166,9 @@ class MonitoringService(ExecutionDetailsMixin):
                 'pipeline_name': row[0].pipeline_name if isinstance(row, tuple) else row.pipeline_name,
                 'session_id': row[0].session_id if isinstance(row, tuple) else row.session_id,
                 'message_id': row[0].message_id if isinstance(row, tuple) else row.message_id,
-                'error_message': row[0].error_message if isinstance(row, tuple) else row.error_message,
+                'error_message': self._redact_export_text(
+                    row[0].error_message if isinstance(row, tuple) else row.error_message
+                ),
             }
             for row in rows
         ]
@@ -3195,7 +3214,9 @@ class MonitoringService(ExecutionDetailsMixin):
                 'duration_ms': row[0].duration if isinstance(row, tuple) else row.duration,
                 'input_count': row[0].input_count if isinstance(row, tuple) else row.input_count,
                 'status': row[0].status if isinstance(row, tuple) else row.status,
-                'error_message': row[0].error_message if isinstance(row, tuple) else row.error_message,
+                'error_message': self._redact_export_text(
+                    row[0].error_message if isinstance(row, tuple) else row.error_message
+                ),
                 'knowledge_base_id': row[0].knowledge_base_id if isinstance(row, tuple) else row.knowledge_base_id,
                 'query_text': row[0].query_text if isinstance(row, tuple) else row.query_text,
                 'session_id': row[0].session_id if isinstance(row, tuple) else row.session_id,
@@ -3248,14 +3269,18 @@ class MonitoringService(ExecutionDetailsMixin):
                 'id': row[0].id if isinstance(row, tuple) else row.id,
                 'timestamp': self._format_timestamp(row[0].timestamp if isinstance(row, tuple) else row.timestamp),
                 'error_type': row[0].error_type if isinstance(row, tuple) else row.error_type,
-                'error_message': row[0].error_message if isinstance(row, tuple) else row.error_message,
+                'error_message': self._redact_export_text(
+                    row[0].error_message if isinstance(row, tuple) else row.error_message
+                ),
                 'bot_id': row[0].bot_id if isinstance(row, tuple) else row.bot_id,
                 'bot_name': row[0].bot_name if isinstance(row, tuple) else row.bot_name,
                 'pipeline_id': row[0].pipeline_id if isinstance(row, tuple) else row.pipeline_id,
                 'pipeline_name': row[0].pipeline_name if isinstance(row, tuple) else row.pipeline_name,
                 'session_id': row[0].session_id if isinstance(row, tuple) else row.session_id,
                 'message_id': row[0].message_id if isinstance(row, tuple) else row.message_id,
-                'stack_trace': row[0].stack_trace if isinstance(row, tuple) else row.stack_trace,
+                'stack_trace': self._redact_export_text(
+                    row[0].stack_trace if isinstance(row, tuple) else row.stack_trace
+                ),
             }
             for row in rows
         ]

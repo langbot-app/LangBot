@@ -21,6 +21,9 @@ from .tenant import TenantContext, require_workspace_uuid, scope_statement
 
 
 _SECRET_MASK = '***'
+_DEFAULT_MCP_LOG_ROWS = 200
+_HARD_MAX_MCP_LOG_ROWS = 2000
+_MCP_RESOURCE_PREVIEW_MAX_BYTES = 64 * 1024
 _MISSING_SECRET = object()
 _SENSITIVE_CONFIG_NAMES = frozenset(
     {
@@ -65,6 +68,28 @@ _SENSITIVE_KEY_QUALIFIERS = frozenset(
 def _validate_mcp_mode(mode: object) -> None:
     if mode not in ('stdio', 'remote', 'sse', 'http'):
         raise ValueError('MCP server mode must be one of: stdio, remote, sse, http')
+
+
+def _normalize_mcp_log_limit(value: object) -> int:
+    if isinstance(value, bool):
+        return _DEFAULT_MCP_LOG_ROWS
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return _DEFAULT_MCP_LOG_ROWS
+    return min(max(value, 0), _HARD_MAX_MCP_LOG_ROWS)
+
+
+def _normalize_mcp_resource_limit(value: object) -> int:
+    if isinstance(value, bool):
+        raise ValueError('max_bytes must be a positive integer')
+    try:
+        value = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('max_bytes must be a positive integer') from exc
+    if value <= 0:
+        raise ValueError('max_bytes must be a positive integer')
+    return min(value, _MCP_RESOURCE_PREVIEW_MAX_BYTES)
 
 
 def _normalize_config_key(key: object) -> str:
@@ -458,7 +483,7 @@ class MCPService:
         execution_context, _ = await self._require_server(context, server_name)
         kwargs = {'include_blob': include_blob, 'source': 'ui_preview'}
         if max_bytes is not None:
-            kwargs['max_bytes'] = max_bytes
+            kwargs['max_bytes'] = _normalize_mcp_resource_limit(max_bytes)
         return await self.ap.tool_mgr.mcp_tool_loader.read_resource_envelope(
             execution_context,
             server_name,
@@ -566,4 +591,5 @@ class MCPService:
         logs = list(session._log_buffer)
         if level:
             logs = [log for log in logs if log.get('level') == level]
-        return logs[-limit:]
+        limit = _normalize_mcp_log_limit(limit)
+        return logs[-limit:] if limit else []
