@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import datetime
 
-import quart
-
 from ...authz import Permission
 from ...context import RequestContext
 from .. import group
@@ -48,7 +46,7 @@ class ApiKeysRouterGroup(group.RouterGroup):
 
         @self.route('/<int:key_id>', methods=['PUT'], permission=Permission.API_KEY_MANAGE)
         async def _(key_id: int, request_context: RequestContext) -> str:
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             try:
                 await self.ap.apikey_service.update_api_key(
                     request_context,

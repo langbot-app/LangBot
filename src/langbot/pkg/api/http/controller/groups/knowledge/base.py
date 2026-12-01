@@ -187,11 +187,22 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             json_data = await group.require_json_object()
             query = json_data.get('query')
 
-            if not query or not query.strip():
+            if not isinstance(query, str) or not query.strip():
                 return self.http_status(400, -1, 'Query is required and cannot be empty')
 
             # Extract retrieval_settings to allow dynamic control over Knowledge Engine behavior (e.g. top_k, filters)
-            retrieval_settings = json_data.get('retrieval_settings', {})
+            retrieval_settings = json_data.get('retrieval_settings')
+            if retrieval_settings is None:
+                retrieval_settings = {}
+            elif not isinstance(retrieval_settings, dict):
+                return self.http_status(400, -1, 'retrieval_settings must be a JSON object')
+            if 'filters' in retrieval_settings and retrieval_settings['filters'] is not None:
+                if not isinstance(retrieval_settings['filters'], dict):
+                    return self.http_status(400, -1, 'retrieval_settings.filters must be a JSON object')
+            if 'top_k' in retrieval_settings and retrieval_settings['top_k'] is not None:
+                top_k = retrieval_settings['top_k']
+                if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
+                    return self.http_status(400, -1, 'retrieval_settings.top_k must be a positive integer')
             results = await self.ap.knowledge_service.retrieve_knowledge_base(
                 request_context,
                 knowledge_base_uuid,
