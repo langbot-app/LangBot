@@ -9,7 +9,7 @@ import time
 from uuid import uuid4
 
 from tools.regression.evidence import checked
-from tools.regression.regression_api_checks import check, expected_access, owned_resource, request
+from tools.regression.regression_api_checks import check, expected_access, owned_resource, request, user_headers
 from tools.regression.regression_live_cases import (
     OneBotSandboxPeer,
     _onebot_ws_uri,
@@ -121,6 +121,81 @@ def file_upload_roundtrip(suite, case, row):
             status == 200 and artifact_bytes == content,
             'Artifact content differs from file download',
         )
+
+        invalid = multipart_upload(
+            suite,
+            '/api/v1/files/images',
+            marker + '.exe',
+            content,
+            headers=headers,
+            mime_type='application/octet-stream',
+        )
+        check(
+            row,
+            'image_invalid_extension_rejected',
+            invalid[0] == 200 and isinstance(invalid[2], dict) and invalid[2].get('code') == 400,
+            'Image upload accepted a filename outside the allowed image extensions',
+        )
+        traversal = multipart_upload(
+            suite,
+            '/api/v1/files/images',
+            'qa/' + filename,
+            content,
+            headers=headers,
+            mime_type='image/png',
+        )
+        check(
+            row,
+            'image_path_separator_rejected',
+            traversal[0] == 200 and isinstance(traversal[2], dict) and traversal[2].get('code') == 400,
+            'Image upload accepted a filename with a path separator',
+        )
+
+        # Account-token callers take the same legacy route through a different storage owner.
+        account_headers = user_headers(suite)
+        account_name = marker + '-account.png'
+        account_status, _, account_upload = multipart_upload(
+            suite,
+            '/api/v1/files/images',
+            account_name,
+            content,
+            headers=account_headers,
+            mime_type='image/png',
+        )
+        require(
+            account_status == 200 and isinstance(account_upload, dict) and account_upload.get('code') == 0,
+            f'Account image upload failed (HTTP {account_status})',
+        )
+        account_receipt = account_upload['data']
+        account_owned = {
+            'kind': 'legacy-image',
+            'name': account_name,
+            'state': 'created',
+            'file_key': account_receipt.get('file_key'),
+            'artifact_id': account_receipt.get('artifact_id'),
+        }
+        row.setdefault('owned_resources', []).append(account_owned)
+        journal(suite, row)
+        check(
+            row,
+            'image_account_artifact',
+            bool(account_receipt.get('artifact_id')),
+            'Account upload omitted artifact_id',
+        )
+        account_metadata = request(
+            suite,
+            row,
+            'GET',
+            f'/api/v1/artifacts/{account_receipt.get("artifact_id")}',
+            headers=account_headers,
+        )
+        check(
+            row,
+            'image_account_metadata',
+            account_metadata.get('name') == account_name and account_metadata.get('digest') == digest,
+            'Account upload metadata does not match the uploaded bytes',
+        )
+        account_owned['state'] = 'pinned_by_legacy_alias'
 
         delete_started = datetime.now(timezone.utc)
         delete_response = request(suite, row, 'DELETE', artifact_path, expected=409, headers=headers)
