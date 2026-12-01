@@ -23,6 +23,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from ..utils import constants, httpclient
+from ..telemetry.execution import redact_text
 
 _CONTROL_PLANE_TOKEN_ENV = 'LANGBOT_SPACE_CONTROL_PLANE_TOKEN'
 _RUNTIME_OPS_PATH = '/api/v1/cloud/v2/internal/runtime-ops'
@@ -64,7 +65,7 @@ def _sanitize_failure_message(value: typing.Any) -> str:
     characters, unbounded payloads, or newline-injected log content.
     """
 
-    candidate = str(value or '').replace('\r', ' ').replace('\n', ' ').strip()
+    candidate = redact_text(str(value or '')).replace('\r', ' ').replace('\n', ' ').strip()
     return candidate[:_MAX_FAILURE_MESSAGE_CHARS]
 
 

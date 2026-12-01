@@ -23,6 +23,7 @@ from langbot_plugin.api.entities.builtin.pipeline.query import provider_session
 
 from ..core import app
 from ..telemetry import usage
+from ..telemetry.execution import redact_text
 from . import handler
 from . import runtime_ops
 from langbot import __version__
@@ -367,6 +368,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         self._control_token = str(os.environ.get(PLUGIN_RUNTIME_CONTROL_TOKEN_ENV) or '').strip()
         self._transport_task: asyncio.Task | None = None
         self._reconnect_task: asyncio.Task | None = None
+        self._marketplace_upgrade_task: asyncio.Task | None = None
         self._generation = 0
         self._connected = asyncio.Event()
         self.runtime_ops_reporter = runtime_ops.RuntimeOpsReporter(ap)
@@ -860,7 +862,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         ):
             error_code = 'runtime_installation_failed'
         message = 'Plugin Runtime failed to apply the desired installation'
-        candidate = str(value.get('message') or '').replace('\r', ' ').replace('\n', ' ').strip()
+        candidate = redact_text(str(value.get('message') or '')).replace('\r', ' ').replace('\n', ' ').strip()
         if candidate:
             message = candidate[:512]
         return installation_uuid, error_code, message
@@ -1454,6 +1456,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
     async def aclose(self) -> None:
         self._closing = True
         self._generation += 1
+        marketplace_task = self._marketplace_upgrade_task
+        self._marketplace_upgrade_task = None
+        if marketplace_task is not None and marketplace_task is not asyncio.current_task():
+            marketplace_task.cancel()
+            await asyncio.gather(marketplace_task, return_exceptions=True)
         reconnect_task = self._reconnect_task
         self._reconnect_task = None
         if reconnect_task is not None and reconnect_task is not asyncio.current_task():

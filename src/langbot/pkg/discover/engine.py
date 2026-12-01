@@ -150,9 +150,15 @@ class Component(pydantic.BaseModel):
         self._execution = Execution(**manifest['execution']) if 'execution' in manifest else None
 
     @classmethod
-    def is_component_manifest(cls, manifest: typing.Dict[str, typing.Any]) -> bool:
+    def is_component_manifest(cls, manifest: typing.Any) -> bool:
         """判断是否为组件清单"""
-        return 'apiVersion' in manifest and 'kind' in manifest and 'metadata' in manifest and 'spec' in manifest
+        return (
+            isinstance(manifest, dict)
+            and 'apiVersion' in manifest
+            and 'kind' in manifest
+            and 'metadata' in manifest
+            and 'spec' in manifest
+        )
 
     @property
     def kind(self) -> str:
@@ -220,10 +226,17 @@ class ComponentDiscoveryEngine:
         """加载组件清单"""
         # with open(path, 'r', encoding='utf-8') as f:
         #     manifest = yaml.safe_load(f)
-        manifest = yaml.safe_load(importutil.read_resource_file(path))
-        if not Component.is_component_manifest(manifest):
+        try:
+            manifest = yaml.safe_load(importutil.read_resource_file(path))
+            if not Component.is_component_manifest(manifest):
+                return None
+            comp = Component(owner=owner, manifest=manifest, rel_path=path)
+        except (OSError, TypeError, ValueError, KeyError, yaml.YAMLError, pydantic.ValidationError) as exc:
+            logger = getattr(self.ap, 'logger', None)
+            warning = getattr(logger, 'warning', None)
+            if callable(warning):
+                warning('Failed to load component manifest %s: %s', path, exc)
             return None
-        comp = Component(owner=owner, manifest=manifest, rel_path=path)
         if not no_save:
             if comp.kind not in self.components:
                 self.components[comp.kind] = []

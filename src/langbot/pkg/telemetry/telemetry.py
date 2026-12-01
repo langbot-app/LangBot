@@ -4,12 +4,28 @@ import asyncio
 import contextlib
 import os
 import typing
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
 from ..core import app as core_app
 from ..utils import httpclient
-from .execution import ExecutionCounters
+from .execution import ExecutionCounters, redact_text
+
+
+def _safe_log_url(url: str) -> str:
+    """Keep endpoint diagnostics useful without logging URL credentials or queries."""
+    try:
+        parts = urlsplit(url)
+        if not parts.scheme or not parts.hostname:
+            return '<redacted-url>'
+        hostname = parts.hostname
+        if ':' in hostname and not hostname.startswith('['):
+            hostname = f'[{hostname}]'
+        port = f':{parts.port}' if parts.port is not None else ''
+        return urlunsplit((parts.scheme, f'{hostname}{port}', parts.path, '', ''))
+    except ValueError:
+        return '<redacted-url>'
 
 
 class TelemetryManager:
@@ -70,6 +86,7 @@ class TelemetryManager:
 
             # Normalize URL
             url = server.rstrip('/') + '/api/v1/telemetry'
+            log_url = _safe_log_url(url)
 
             try:
                 # Two payload shapes exist: a batch envelope of v2 execution
@@ -115,7 +132,9 @@ class TelemetryManager:
 
                         if resp.status_code >= 400:
                             body = await httpclient.response_text(resp, max_chars=200)
-                            self.ap.logger.debug(f'Telemetry post to {url} returned status {resp.status_code} - {body}')
+                            self.ap.logger.debug(
+                                f'Telemetry post to {log_url} returned status {resp.status_code} - {redact_text(body)}'
+                            )
                         else:
                             # Detect application-level errors inside HTTP 200 responses
                             app_err = False
@@ -126,7 +145,8 @@ class TelemetryManager:
                                 if app_code is not None and int(app_code) >= 400:
                                     app_err = True
                                     self.ap.logger.debug(
-                                        f'Telemetry post to {url} returned application error code {j.get("code")} - {j.get("msg")}'
+                                        f'Telemetry post to {log_url} returned application error code '
+                                        f'{j.get("code")} - {redact_text(str(j.get("msg") or ""))}'
                                     )
                             except Exception:
                                 pass
@@ -134,12 +154,14 @@ class TelemetryManager:
                             if app_err:
                                 body = await httpclient.response_text(resp, max_chars=200)
                                 self.ap.logger.debug(
-                                    f'Telemetry post to {url} returned app-level error - response: {body}'
+                                    f'Telemetry post to {log_url} returned app-level error - '
+                                    f'response: {redact_text(body)}'
                                 )
                             else:
                                 body = await httpclient.response_text(resp, max_chars=200)
                                 self.ap.logger.debug(
-                                    f'Telemetry posted to {url}, status {resp.status_code} - response: {body}'
+                                    f'Telemetry posted to {log_url}, status {resp.status_code} - '
+                                    f'response: {redact_text(body)}'
                                 )
                             if not app_err:
                                 if isinstance(sanitized.get('records'), list):
@@ -157,19 +179,22 @@ class TelemetryManager:
                                         return False
                                 return True
                     except asyncio.TimeoutError:
-                        self.ap.logger.debug(f'Telemetry post to {url} timed out')
+                        self.ap.logger.debug(f'Telemetry post to {log_url} timed out')
                     except Exception as e:
-                        self.ap.logger.debug(f'Failed to post telemetry to {url}: {e}', exc_info=True)
+                        self.ap.logger.debug(
+                            f'Failed to post telemetry to {log_url}: {redact_text(str(e))}', exc_info=True
+                        )
             except Exception as e:
                 try:
                     self.ap.logger.debug(
-                        f'Failed to create HTTP client for telemetry or sanitize payload: {e}', exc_info=True
+                        f'Failed to create HTTP client for telemetry or sanitize payload: {redact_text(str(e))}',
+                        exc_info=True,
                     )
                 except Exception:
                     pass
         except Exception as e:
             # Never raise from telemetry; diagnostics are debug-only.
             try:
-                self.ap.logger.debug(f'Unexpected telemetry error: {e}', exc_info=True)
+                self.ap.logger.debug(f'Unexpected telemetry error: {redact_text(str(e))}', exc_info=True)
             except Exception:
                 pass
