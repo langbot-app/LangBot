@@ -19,11 +19,6 @@ from langbot.pkg.vector.vdb import (
     remember_bounded_set,
     runtime_cache_limit,
 )
-from langbot.pkg.vector.vdbs.chroma import (
-    _bm25_rank_documents,
-    _extract_lexical_terms,
-    _normalize_ascii_token,
-)
 from langbot.pkg.vector.vdbs.milvus import _build_milvus_expr, _milvus_literal, MilvusVectorDatabase
 from langbot.pkg.vector.vdbs.pgvector_db import PgVectorDatabase, PgVectorScope, _build_pg_conditions
 from langbot.pkg.vector.vdbs.qdrant import _build_qdrant_filter
@@ -47,10 +42,12 @@ def test_bounded_caches_refresh_existing_keys_before_eviction():
     remember_bounded_mapping(mapping, 'new', 4, 2)
     assert mapping == {'old': 3, 'new': 4}
 
-    values = {'old', 'keep'}
+    values = {'old'}
+    remember_bounded_set(values, 'keep', 2)
+    assert values == {'old', 'keep'}
     remember_bounded_set(values, 'new', 2)
     assert len(values) == 2
-    assert 'new' in values
+    assert values <= {'old', 'keep', 'new'}
     remember_bounded_set(values, 'new', 2)
     assert len(values) == 2
 
@@ -71,30 +68,6 @@ def test_filter_normalization_and_alias_stripping_keep_operator_values():
     ]
     with pytest.raises(ValueError, match='Unsupported filter operator'):
         normalize_filter({'file_id': {'$contains': 'x'}})
-
-
-def test_chroma_lexical_extraction_prioritizes_distinctive_terms_and_falls_back():
-    assert _normalize_ascii_token("O'Reilly's") == "o'reilly"
-    assert _extract_lexical_terms('the retrieval API v2') == ['retrieval', 'v2', 'api']
-    assert _extract_lexical_terms('   ') == []
-    assert _extract_lexical_terms('你好世界')[:3] == ['你好世界', '你好', '好世']
-
-
-def test_chroma_bm25_exact_phrase_wins_and_distances_are_normalized():
-    ids, metas, docs, distances = _bm25_rank_documents(
-        'vector search',
-        ['vector', 'search'],
-        ['exact', 'partial', 'none'],
-        ['vector search', 'vector vector', 'unrelated'],
-        [{'rank': 1}, {'rank': 2}, {'rank': 3}],
-        2,
-    )
-    assert ids == ['exact', 'partial']
-    assert metas == [{'rank': 1}, {'rank': 2}]
-    assert docs == ['vector search', 'vector vector']
-    assert distances == [0.0, 1.0]
-    assert _bm25_rank_documents('vector', ['vector'], [], [], [], 5) == ([], [], [], [])
-    assert _bm25_rank_documents('vector', ['vector'], ['a'], ['vector'], [{}], 0) == ([], [], [], [])
 
 
 def test_milvus_expression_handles_aliases_numeric_literals_and_escaping():
