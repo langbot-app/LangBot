@@ -777,6 +777,7 @@ const jaJP = {
     circuitOpen: 'クールダウン中',
     action: '動作',
     actions: {
+      conversation: 'チャット',
       all: 'すべて',
       agent: 'Agent',
       bot_message: 'メッセージ',
@@ -785,13 +786,17 @@ const jaJP = {
       box_script: 'サンドボックススクリプト',
     },
     kinds: {
-      agent: {
-        title: 'Agent に任せる',
-        hint: '毎回 Agent にタスクを渡し、回答をチャットに送ることもできます。',
+      conversation: {
+        title: 'チャットで話す',
+        hint: 'ボットがいつもの返信と同じ方法で、チャットに自分から発言します。',
       },
       bot_message: {
-        title: 'メッセージを送る',
-        hint: 'ボットが決まった内容をグループや個人に送ります。',
+        title: '決まったメッセージを送る',
+        hint: 'ボットが同じ内容をグループや個人に送ります。',
+      },
+      agent: {
+        title: 'バックグラウンドで実行',
+        hint: 'Agent がチャットに投稿せずにタスクを実行します。',
       },
     },
     sections: {
@@ -807,19 +812,13 @@ const jaJP = {
     agent: 'Agent',
     selectAgent: 'Agent を選択',
     prompt: 'タスク',
-    promptHint: '実行ごとにメッセージとして Agent に送られます。',
     promptPlaceholder: '例：今日の AI ニュースを 5 つの要点にまとめて。',
-    deliverResult: '回答をチャットに送る',
-    deliverResultHint: 'オフの場合、回答は実行履歴にのみ保存されます。',
     deliveryCondition: '送るタイミング',
     conditions: {
       always: '毎回',
       on_non_empty: '内容があるときだけ',
       on_failure: '失敗したときだけ通知',
     },
-    continueSession: 'そのチャットの会話を引き継ぐ',
-    continueSessionHint:
-      'オンにすると Agent はチャットの過去のメッセージを参照します。オフなら毎回新しく始まります。',
     bot: 'ボット',
     selectBot: 'ボットを選択',
     noBots: 'メッセージを送るには先にボットを作成してください。',
@@ -833,6 +832,23 @@ const jaJP = {
     targetIdPlaceholder: 'グループ ID またはユーザー ID',
     message: 'メッセージ',
     messagePlaceholder: '例：10 分後に定例会議が始まります。',
+    recentChats: '最近の会話',
+    noRecentChats: 'このボットの最近の会話はありません。',
+    inChat: 'どのチャットで',
+    handledBy: '処理するもの',
+    handledByRoute: 'このチャットにいつも返信している処理',
+    handledByRouteHint:
+      'ボットのルートを使うので、ペルソナと履歴はいつもと同じです。',
+    handledByAgent: '指定した Agent',
+    instructionHint:
+      'その時刻にしてほしいこと。ユーザーのメッセージではなく指示として渡されます。',
+    instructionPlaceholder: '例：みんなに挨拶して、今日の会議を一覧にして。',
+    backgroundHint:
+      'チャットには投稿されません。結果は実行履歴で確認できます。',
+    allowSkip: '今回は送らない判断を許可',
+    allowSkipHint: '伝えることがなければ、今回は送らずに済ませられます。',
+    yes: 'はい',
+    no: 'いいえ',
     handler: 'ハンドラー',
     startStatus: {
       notSaved: 'ワークフローを保存するとこのスケジュールで実行されます。',
@@ -955,6 +971,18 @@ const jaJP = {
       retry: '再試行',
     },
     reasons: {
+      agent_skipped: '今回は送らないと判断しました。',
+      agent_sent: '自分でメッセージを送信しました。',
+      no_route: 'このチャットを処理するボットのルートがありません。',
+      route_processor_unsupported:
+        'このチャットはワークフローかコマンドで処理されます。ワークフローの定期実行の起点を使ってください。',
+      session_banned: 'ボットはこのチャットで発言しません（アクセス制御）。',
+      outbound_blocked: 'ボットの出力ルールでメッセージがブロックされました。',
+      bot_not_running: 'ボットが動作していません。',
+      processor_not_found: 'Agent または Chat が存在しません。',
+      agent_execution_failed: 'Agent の実行中にエラーが発生しました。',
+      execution_binding_unavailable:
+        'このワークスペースは現在このインスタンスで動作していません。',
       bot_not_found: 'ボットが存在しません。',
       bot_disabled: 'ボットが無効です。',
       agent_not_found: 'Agent が存在しません。',

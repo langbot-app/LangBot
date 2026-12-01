@@ -101,6 +101,30 @@ export function ActionSummary({ task }: { task: ScheduledTask }) {
       : '—');
   const action = asRecord(task.action_spec);
   const botName = (uuid?: string) => named(uuid && bots[uuid]?.name, uuid);
+  if (task.action_type === 'conversation') {
+    const processor = asRecord(action.processor);
+    return (
+      <div className="grid">
+        <Detail label={t('schedules.bot')}>{botName(action.bot_uuid)}</Detail>
+        <Detail label={t('schedules.inChat')}>
+          {targetText(action.target, t)}
+        </Detail>
+        <Detail label={t('schedules.handledBy')}>
+          {processor.mode === 'agent'
+            ? named(agents[processor.agent_uuid]?.name, processor.agent_uuid)
+            : t('schedules.handledByRoute')}
+        </Detail>
+        <Detail label={t('schedules.prompt')}>
+          <span className="line-clamp-4 whitespace-pre-wrap">
+            {action.instruction || '—'}
+          </span>
+        </Detail>
+        <Detail label={t('schedules.allowSkip')}>
+          {action.allow_skip === false ? t('schedules.no') : t('schedules.yes')}
+        </Detail>
+      </div>
+    );
+  }
   if (task.action_type === 'agent') {
     const delivery = asRecord(action.response_delivery);
     return (

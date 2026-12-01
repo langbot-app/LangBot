@@ -5,6 +5,7 @@ import {
   Check,
   ChevronsUpDown,
   MessageSquareText,
+  MessagesSquare,
   Puzzle,
   SquareTerminal,
   Waypoints,
@@ -45,6 +46,7 @@ import type {
 import { formatDateTime, localTimezone, recentRunsForDisplay } from './helpers';
 
 export const ACTION_ICONS: Record<ScheduleActionType, LucideIcon> = {
+  conversation: MessagesSquare,
   agent: Bot,
   bot_message: MessageSquareText,
   workflow: Waypoints,

@@ -25,18 +25,15 @@ import { backendClient } from '@/app/infra/http';
 import type { Agent, Bot } from '@/app/infra/entities/api';
 import type { ScheduledTask } from '@/app/infra/entities/schedule';
 import {
-  BotOption,
-  ProcessorOption,
-} from '@/app/home/components/entity-select/EntityOptions';
-import {
   PRESERVED_ACTION_TYPES,
   buildSchedulePayload,
   draftFromTask,
   draftProblem,
   type ScheduleDraft,
 } from './helpers';
-import { ACTION_ICONS, Choice, Field } from './parts';
+import { Choice, Field } from './parts';
 import CadenceFields from './CadenceFields';
+import ActionFields from './ActionFields';
 import { ActionSummary } from './ScheduleSheet';
 
 function Section({
@@ -134,12 +131,6 @@ export default function ScheduleEditor({
     }
   }
 
-  const botOptions = bots.map((bot) => ({
-    value: bot.uuid || '',
-    label: <BotOption bot={bot} />,
-  }));
-  const needsTarget = draft.action_type === 'bot_message' || draft.deliver;
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[92vh] flex-col gap-0 p-0 sm:max-w-2xl">
@@ -196,212 +187,12 @@ export default function ScheduleEditor({
                     </p>
                   </div>
                 ) : (
-                  <>
-                    <div
-                      role="radiogroup"
-                      aria-label={t('schedules.action')}
-                      className="grid gap-2 sm:grid-cols-2"
-                    >
-                      {(['agent', 'bot_message'] as const).map((type) => {
-                        const Icon = ACTION_ICONS[type];
-                        const active = draft.action_type === type;
-                        return (
-                          <button
-                            key={type}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            onClick={() => set('action_type', type)}
-                            className={cn(
-                              'flex items-start gap-3 rounded-lg border p-3 text-left transition-colors',
-                              active
-                                ? 'border-blue-500 bg-blue-500/5 ring-1 ring-blue-500'
-                                : 'hover:bg-muted/50',
-                            )}
-                          >
-                            <Icon
-                              className={cn(
-                                'mt-0.5 size-4 shrink-0',
-                                active
-                                  ? 'text-blue-600 dark:text-blue-400'
-                                  : 'text-muted-foreground',
-                              )}
-                            />
-                            <span>
-                              <span className="block text-sm font-medium">
-                                {t(`schedules.kinds.${type}.title`)}
-                              </span>
-                              <span className="block text-xs text-muted-foreground">
-                                {t(`schedules.kinds.${type}.hint`)}
-                              </span>
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {draft.action_type === 'agent' ? (
-                      <>
-                        <Field label={t('schedules.agent')}>
-                          <Choice
-                            label={t('schedules.agent')}
-                            value={draft.agent_uuid}
-                            onChange={(value) => set('agent_uuid', value)}
-                            placeholder={t('schedules.selectAgent')}
-                            options={agents.map((agent) => ({
-                              value: agent.uuid || '',
-                              label: (
-                                <ProcessorOption
-                                  kind={agent.kind}
-                                  emoji={agent.emoji}
-                                  name={agent.name}
-                                />
-                              ),
-                            }))}
-                          />
-                        </Field>
-                        <Field
-                          label={t('schedules.prompt')}
-                          htmlFor="schedule-prompt"
-                          hint={t('schedules.promptHint')}
-                        >
-                          <Textarea
-                            id="schedule-prompt"
-                            rows={4}
-                            value={draft.prompt_template}
-                            placeholder={t('schedules.promptPlaceholder')}
-                            onChange={(event) =>
-                              set('prompt_template', event.target.value)
-                            }
-                          />
-                        </Field>
-                        <label className="flex items-center justify-between gap-4 rounded-lg border p-3">
-                          <span>
-                            <span className="block text-sm font-medium">
-                              {t('schedules.deliverResult')}
-                            </span>
-                            <span className="block text-xs text-muted-foreground">
-                              {t('schedules.deliverResultHint')}
-                            </span>
-                          </span>
-                          <Switch
-                            checked={draft.deliver}
-                            onCheckedChange={(value) => set('deliver', value)}
-                            aria-label={t('schedules.deliverResult')}
-                          />
-                        </label>
-                      </>
-                    ) : (
-                      <Field
-                        label={t('schedules.message')}
-                        htmlFor="schedule-message"
-                      >
-                        <Textarea
-                          id="schedule-message"
-                          rows={4}
-                          value={draft.message}
-                          placeholder={t('schedules.messagePlaceholder')}
-                          onChange={(event) =>
-                            set('message', event.target.value)
-                          }
-                        />
-                      </Field>
-                    )}
-
-                    {needsTarget && (
-                      <div className="grid gap-4 rounded-lg border bg-muted/20 p-4">
-                        <Field label={t('schedules.bot')}>
-                          {bots.length ? (
-                            <Choice
-                              label={t('schedules.bot')}
-                              value={draft.bot_uuid}
-                              onChange={(value) => set('bot_uuid', value)}
-                              placeholder={t('schedules.selectBot')}
-                              options={botOptions}
-                            />
-                          ) : (
-                            <p className="text-sm text-muted-foreground">
-                              {t('schedules.noBots')}
-                            </p>
-                          )}
-                        </Field>
-                        <Field
-                          label={t('schedules.sendTo')}
-                          hint={t('schedules.targetHint')}
-                        >
-                          <div className="flex gap-2">
-                            <Choice
-                              className="w-28 shrink-0"
-                              label={t('schedules.targetType')}
-                              value={draft.target_type}
-                              onChange={(value) => set('target_type', value)}
-                              options={[
-                                {
-                                  value: 'group',
-                                  label: t('schedules.targetGroup'),
-                                },
-                                {
-                                  value: 'person',
-                                  label: t('schedules.targetPerson'),
-                                },
-                              ]}
-                            />
-                            <Input
-                              aria-label={t('schedules.targetId')}
-                              value={draft.target_id}
-                              placeholder={t('schedules.targetIdPlaceholder')}
-                              onChange={(event) =>
-                                set('target_id', event.target.value)
-                              }
-                            />
-                          </div>
-                        </Field>
-                        {draft.action_type === 'agent' && (
-                          <>
-                            <Field label={t('schedules.deliveryCondition')}>
-                              <Choice
-                                label={t('schedules.deliveryCondition')}
-                                value={draft.delivery_condition}
-                                onChange={(value) =>
-                                  set(
-                                    'delivery_condition',
-                                    value as ScheduleDraft['delivery_condition'],
-                                  )
-                                }
-                                options={(
-                                  [
-                                    'always',
-                                    'on_non_empty',
-                                    'on_failure',
-                                  ] as const
-                                ).map((value) => ({
-                                  value,
-                                  label: t(`schedules.conditions.${value}`),
-                                }))}
-                              />
-                            </Field>
-                            <label className="flex items-center justify-between gap-4">
-                              <span>
-                                <span className="block text-sm font-medium">
-                                  {t('schedules.continueSession')}
-                                </span>
-                                <span className="block text-xs text-muted-foreground">
-                                  {t('schedules.continueSessionHint')}
-                                </span>
-                              </span>
-                              <Switch
-                                checked={draft.continue_session}
-                                onCheckedChange={(value) =>
-                                  set('continue_session', value)
-                                }
-                                aria-label={t('schedules.continueSession')}
-                              />
-                            </label>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </>
+                  <ActionFields
+                    draft={draft}
+                    set={set}
+                    agents={agents}
+                    bots={bots}
+                  />
                 )}
               </Section>
 

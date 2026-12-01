@@ -754,6 +754,7 @@ const thTH = {
     circuitOpen: 'Cooling down',
     action: 'Action',
     actions: {
+      conversation: 'Chat',
       all: 'All',
       agent: 'Agent',
       bot_message: 'Message',
@@ -762,13 +763,17 @@ const thTH = {
       box_script: 'Sandbox script',
     },
     kinds: {
-      agent: {
-        title: 'Let an Agent do it',
-        hint: 'Give an Agent a task each time, optionally send its answer to a chat.',
+      conversation: {
+        title: 'Speak in a chat',
+        hint: 'The bot says something in a chat, the way it normally replies there.',
       },
       bot_message: {
-        title: 'Send a message',
-        hint: 'A bot sends the same message to a group or a person.',
+        title: 'Send a fixed message',
+        hint: 'The bot sends the same text to a group or a person.',
+      },
+      agent: {
+        title: 'Run in the background',
+        hint: 'An Agent works on a task without posting to a chat.',
       },
     },
     sections: {
@@ -784,20 +789,14 @@ const thTH = {
     agent: 'Agent',
     selectAgent: 'Select an Agent',
     prompt: 'Task',
-    promptHint: 'Sent to the Agent as the message for every run.',
     promptPlaceholder:
       "e.g. Summarize today's top AI news in five bullet points.",
-    deliverResult: 'Send the answer to a chat',
-    deliverResultHint: 'Otherwise the answer is only kept in the run history.',
     deliveryCondition: 'When to send',
     conditions: {
       always: 'Every time',
       on_non_empty: 'Only when there is something to say',
       on_failure: 'Only when it fails',
     },
-    continueSession: "Continue that chat's conversation",
-    continueSessionHint:
-      "The Agent sees the chat's earlier messages; otherwise every run starts fresh.",
     bot: 'Bot',
     selectBot: 'Select a bot',
     noBots: 'Create a bot first to send messages.',
@@ -811,6 +810,22 @@ const thTH = {
     targetIdPlaceholder: 'Group or user ID',
     message: 'Message',
     messagePlaceholder: 'e.g. Weekly meeting starts in 10 minutes.',
+    recentChats: 'Recent chats',
+    noRecentChats: 'No recent chats for this bot.',
+    inChat: 'In chat',
+    handledBy: 'Handled by',
+    handledByRoute: 'Whatever normally answers this chat',
+    handledByRouteHint:
+      'Uses the bot route for this chat, so the persona and history stay the same.',
+    handledByAgent: 'A chosen Agent',
+    instructionHint:
+      'What it should do at that time. It is given as an instruction, not as a user message.',
+    instructionPlaceholder: "e.g. Greet everyone and list today's meetings.",
+    backgroundHint: 'Nothing is posted to a chat; the result is kept in Runs.',
+    allowSkip: 'Let it stay silent',
+    allowSkipHint: 'If there is nothing worth saying, it may skip this time.',
+    yes: 'Yes',
+    no: 'No',
     handler: 'Handler',
     startStatus: {
       notSaved: 'Save the workflow to start running on this schedule.',
@@ -933,6 +948,18 @@ const thTH = {
       retry: 'Retry',
     },
     reasons: {
+      agent_skipped: 'It chose not to send anything this time.',
+      agent_sent: 'It sent the message itself.',
+      no_route: 'The bot has no route for this chat.',
+      route_processor_unsupported:
+        'This chat is handled by a workflow or command; use a workflow schedule start instead.',
+      session_banned: 'The bot does not talk in this chat (access control).',
+      outbound_blocked: "The message was blocked by the bot's output rules.",
+      bot_not_running: 'The bot is not running.',
+      processor_not_found: 'The Agent or Chat no longer exists.',
+      agent_execution_failed: 'The Agent failed while running.',
+      execution_binding_unavailable:
+        'This workspace is not running on this instance right now.',
       bot_not_found: 'The bot no longer exists.',
       bot_disabled: 'The bot is disabled.',
       agent_not_found: 'The Agent no longer exists.',
