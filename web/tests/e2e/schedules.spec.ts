@@ -274,9 +274,10 @@ function runReads(requests: Request[]) {
   );
 }
 
-const shown = (date: string) =>
+// Preview times are shown in the schedule's own time zone.
+const shown = (date: string, timeZone = 'UTC') =>
   new Date(date).toLocaleString('en-US', {
-    timeZone: 'UTC',
+    timeZone,
     year: 'numeric',
     month: 'numeric',
     day: 'numeric',
@@ -383,7 +384,7 @@ for (const kind of ['daily', 'interval', 'once'] as const) {
       .toMatchObject({ timezone, count: 3, ...cadence });
     await expect(
       dialog.getByTestId('schedule-preview').getByRole('listitem'),
-    ).toHaveText(previewDates[kind].map(shown));
+    ).toHaveText(previewDates[kind].map((date) => shown(date, timezone)));
     if (kind === 'daily') await expect(dialog.getByText(warning)).toBeVisible();
     await dialog.getByRole('button', { name: 'Save' }).click();
     await expect(row(page, name)).toBeVisible();

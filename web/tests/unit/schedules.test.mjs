@@ -317,3 +317,82 @@ test('editing a workflow task only sends non-definition fields', () => {
     description: 'updated description',
   });
 });
+
+const helpers = loadTs(
+  new URL('../../src/app/home/schedules/helpers.ts', import.meta.url),
+);
+
+test('one-time schedules use the wall clock of their own time zone', () => {
+  assert.equal(
+    helpers.wallTimeToIso('2030-04-01T09:30', 'Asia/Shanghai'),
+    '2030-04-01T01:30:00.000Z',
+  );
+  assert.equal(
+    helpers.wallTimeToIso('2030-07-01T09:30', 'America/New_York'),
+    '2030-07-01T13:30:00.000Z',
+  );
+  assert.equal(
+    helpers.zonedWallTime('2030-04-01T01:30:00', 'Asia/Shanghai'),
+    '2030-04-01T09:30',
+  );
+  assert.deepEqual(
+    helpers.cadencePayload({
+      ...helpers.emptyDraft(),
+      frequency: 'once',
+      run_at: '2030-04-01T09:30',
+      timezone: 'Asia/Shanghai',
+    }),
+    {
+      schedule_type: 'once',
+      timezone: 'Asia/Shanghai',
+      run_at: '2030-04-01T01:30:00.000Z',
+    },
+  );
+});
+
+const workflowSchedule = loadTs(
+  new URL('../../src/app/home/workflows/lib/schedule.ts', import.meta.url),
+  { '@/app/home/schedules/helpers': helpers },
+);
+
+test('workflow schedule starts round-trip through the shared cadence editor', () => {
+  const { triggerCadence, cadenceTrigger, triggerPreview, everyAsCron } =
+    workflowSchedule;
+  const weekly = triggerCadence({ cron: '30 8 * * 1,3,5' }, 'Asia/Shanghai');
+  assert.equal(weekly.frequency, 'weekly');
+  assert.deepEqual(weekly.weekdays, [1, 3, 5]);
+  assert.deepEqual(cadenceTrigger(weekly), {
+    cron: '30 8 * * 1,3,5',
+    every: undefined,
+    run_at: undefined,
+  });
+  const hourly = triggerCadence({ every: 120 }, 'UTC');
+  assert.deepEqual(
+    [hourly.frequency, hourly.interval_value, hourly.interval_unit],
+    ['interval', '2', 'hours'],
+  );
+  assert.equal(cadenceTrigger({ ...hourly, interval_value: '30' }).every, 1440);
+  const once = triggerCadence({ run_at: '2030-04-01T09:30' }, 'Asia/Shanghai');
+  assert.equal(once.frequency, 'once');
+  assert.deepEqual(cadenceTrigger(once), {
+    run_at: '2030-04-01T09:30',
+    every: undefined,
+    cron: undefined,
+  });
+  assert.equal(
+    triggerCadence({ cron: '*/5 * * * *' }, 'UTC').frequency,
+    'cron',
+  );
+  // Intervals preview through their cron; ones with no cron form skip it.
+  assert.equal(everyAsCron(15), '*/15 * * * *');
+  assert.equal(everyAsCron(180), '0 */3 * * *');
+  assert.equal(everyAsCron(45), null);
+  assert.equal(
+    triggerPreview({
+      ...hourly,
+      interval_value: '45',
+      interval_unit: 'minutes',
+    }),
+    null,
+  );
+});

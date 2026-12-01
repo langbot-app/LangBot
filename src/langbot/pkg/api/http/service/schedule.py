@@ -298,11 +298,19 @@ class ScheduleService:
             pass
         if max_tasks >= 0 and len(await self.list_schedules(context, include_archived=False)) >= max_tasks:
             raise ValueError(f'Maximum number of schedules ({max_tasks}) reached')
-        values = _stored(self._schedule_values(_user_input(schedule_data)))
+        data = _user_input(schedule_data)
+        if not data.get('timezone'):
+            data['timezone'] = await self._workspace_timezone(workspace_uuid)
+        values = _stored(self._schedule_values(data))
         self._pin_caller_plugin(context, values)
         row = await self.repository.create_task(workspace_uuid, values)
         await self._audit(workspace_uuid, 'create', _value(row, 'uuid'))
         return _dump(row)
+
+    async def _workspace_timezone(self, workspace_uuid: str) -> str:
+        from ....i18n.workspace import get_workspace_timezone
+
+        return await get_workspace_timezone(self.ap, workspace_uuid)
 
     @staticmethod
     def _pin_caller_plugin(context: TenantContext, values: dict[str, Any]) -> None:
@@ -397,6 +405,8 @@ class ScheduleService:
         workspace_uuid, installation_uuid, existing = await self._self_task(context, key)
         data = self._plugin_schedule_data(installation_uuid, key, schedule_data)
         if existing is None:
+            if not data.get('timezone'):
+                data['timezone'] = await self._workspace_timezone(workspace_uuid)
             row = await self.repository.create_task(
                 workspace_uuid, _stored(self._schedule_values(data), _PLUGIN_OWNER_FIELDS)
             )

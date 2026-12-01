@@ -51,6 +51,8 @@ MCP_EXPOSURES: tuple[MCPExposure, ...] = tuple(
         'plugin.permissions.update': 'revoke_plugin_permissions',
         'workspace.language.get': 'get_workspace_message_language',
         'workspace.language.update': 'set_workspace_message_language',
+        'workspace.timezone.get': 'get_workspace_timezone',
+        'workspace.timezone.update': 'set_workspace_timezone',
         'workspace.sandbox.get': 'get_workspace_sandbox',
         'workspace.sandbox.update': 'set_workspace_sandbox',
         'workspace.sandbox.check': 'check_workspace_sandbox',

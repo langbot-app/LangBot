@@ -201,6 +201,15 @@ const zhHans = {
     saved: '语言设置已保存',
     saveFailed: '语言设置保存失败',
   },
+  workspaceTimezone: {
+    label: '工作区时区',
+    description: '定时任务的默认时区，也是告诉 Agent「现在几点」时使用的时区。',
+    notSet:
+      '尚未设置，目前按 UTC 计算。设置后定时任务和 Agent 都会使用当地时间。',
+    useLocal: '使用 {{timezone}}',
+    saved: '时区已保存',
+    saveFailed: '时区保存失败',
+  },
   slackSetup,
   wxoaMenu,
   inflight: {
@@ -775,6 +784,9 @@ const zhHans = {
     message: '消息内容',
     messagePlaceholder: '例如：周会 10 分钟后开始。',
     handler: '处理器',
+    startStatus: {
+      notSaved: '保存工作流后开始按时间运行。',
+    },
     missingRef: '已删除（{{id}}）',
     script: '脚本',
     frequency: '频率',
@@ -786,7 +798,7 @@ const zhHans = {
       cron: 'Cron',
     },
     onDays: '星期',
-    atTime: '时间',
+    atTime: '几点',
     every: '每隔',
     unit: '单位',
     units: {

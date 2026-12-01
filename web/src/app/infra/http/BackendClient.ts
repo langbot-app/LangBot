@@ -302,6 +302,19 @@ export class BackendClient extends BaseHttpClient {
     return this.put('/api/v1/workspaces/current/language', { language });
   }
 
+  public getWorkspaceTimezone(): Promise<{
+    timezone: string;
+    configured: boolean;
+  }> {
+    return this.get('/api/v1/workspaces/current/timezone');
+  }
+
+  public setWorkspaceTimezone(
+    timezone: string,
+  ): Promise<{ timezone: string; configured: boolean }> {
+    return this.put('/api/v1/workspaces/current/timezone', { timezone });
+  }
+
   constructor(baseURL: string) {
     super(baseURL, false);
   }

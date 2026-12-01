@@ -220,6 +220,16 @@ const jaJP = {
     saved: '言語設定を保存しました',
     saveFailed: '言語設定の保存に失敗しました',
   },
+  workspaceTimezone: {
+    label: 'ワークスペースのタイムゾーン',
+    description:
+      'スケジュールの既定のタイムゾーンで、Agent に現在時刻を伝えるときにも使われます。',
+    notSet:
+      '未設定のため UTC を使用しています。設定するとスケジュールと Agent が現地時間を使います。',
+    useLocal: '{{timezone}} を使う',
+    saved: 'タイムゾーンを保存しました',
+    saveFailed: 'タイムゾーンを保存できませんでした',
+  },
   slackSetup,
   wxoaMenu,
   inflight: {
@@ -824,6 +834,9 @@ const jaJP = {
     message: 'メッセージ',
     messagePlaceholder: '例：10 分後に定例会議が始まります。',
     handler: 'ハンドラー',
+    startStatus: {
+      notSaved: 'ワークフローを保存するとこのスケジュールで実行されます。',
+    },
     missingRef: '削除済み（{{id}}）',
     script: 'スクリプト',
     frequency: '頻度',

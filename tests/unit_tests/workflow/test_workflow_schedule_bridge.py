@@ -265,3 +265,33 @@ async def test_workflow_scheduled_executor_standalone_and_error_classification()
         _ctx({'type': 'workflow', 'workflow_uuid': 'wf-1', 'start_step_id': 'start-1', 'bot_uuid': 'bot-missing'})
     )
     assert no_bot.error_bucket == ErrorBucket.TEMPORARY_UNAVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_once_schedule_start_runs_at_the_wall_time_of_the_workflow_zone():
+    from langbot.pkg.workflow.triggers import schedule_due, validate_triggers
+
+    repo = _MemoryRepo()
+    service = WorkflowService(SimpleNamespace(scheduler_mgr=SimpleNamespace(repository=repo)))
+    trigger = {
+        'type': 'schedule',
+        'start': 'launch',
+        'run_at': '2030-04-01T09:30',
+        'bot_uuid': 'bot-1',
+        'targets': [{'type': 'group', 'id': 'g-1'}],
+    }
+    validate_triggers([dict(trigger)])
+    with pytest.raises(ValueError):
+        validate_triggers([{**trigger, 'run_at': 'tomorrow'}])
+    await service._reconcile_schedules(
+        'ws-1',
+        'wf-1',
+        {'name': 'Launch', 'timezone': 'Asia/Shanghai', 'is_enabled': True, 'triggers': [trigger]},
+    )
+    (task,) = await repo.list_tasks('ws-1')
+    assert task['schedule_type'] == 'once'
+    # 09:30 in Shanghai is 01:30 UTC.
+    assert task['run_at'].replace(tzinfo=None) == dt.datetime(2030, 4, 1, 1, 30)
+    assert task['name'] == 'Launch'
+    assert schedule_due(trigger, dt.datetime(2030, 4, 1, 9, 30))
+    assert not schedule_due(trigger, dt.datetime(2030, 4, 1, 9, 31))

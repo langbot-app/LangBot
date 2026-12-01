@@ -23,6 +23,7 @@ from ....workflow.flow import blocking_issue, execute_flow
 from ....workflow.triggers import (
     every_as_cron,
     next_every_slot,
+    run_at_instant,
     derive_triggers,
     event_patterns,
     start_for_event,
@@ -378,7 +379,10 @@ class WorkflowService:
                         'targets': list(trigger.get('targets') or []),
                     },
                 }
-                if trigger.get('every'):
+                if trigger.get('run_at'):
+                    node['schedule_type'] = 'once'
+                    node['run_at'] = run_at_instant(trigger['run_at'], timezone_name)
+                elif trigger.get('every'):
                     every = int(trigger['every'])
                     cron = every_as_cron(every)
                     if cron is not None:

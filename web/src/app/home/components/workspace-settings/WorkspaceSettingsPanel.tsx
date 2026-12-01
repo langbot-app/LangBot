@@ -1,3 +1,5 @@
+import { TimezonePicker } from '@/app/home/schedules/parts';
+import { localTimezone } from '@/app/home/schedules/helpers';
 import {
   lazy,
   Suspense,
@@ -107,6 +109,11 @@ export default function WorkspaceSettingsPanel({
   const [messageLanguage, setMessageLanguage] = useState('en_US');
   const [supportedLanguages, setSupportedLanguages] = useState<string[]>([]);
   const [savingLanguage, setSavingLanguage] = useState(false);
+  const [timezone, setTimezone] = useState<{
+    timezone: string;
+    configured: boolean;
+  } | null>(null);
+  const [savingTimezone, setSavingTimezone] = useState(false);
   const [sandbox, setSandbox] = useState<WorkspaceSandboxSettings | null>(null);
   const [savingSandbox, setSavingSandbox] = useState(false);
   const [draftBackend, setDraftBackend] = useState('');
@@ -181,11 +188,14 @@ export default function WorkspaceSettingsPanel({
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
     try {
-      const [current, languageSettings, sandboxSettings] = await Promise.all([
-        backendClient.getCurrentWorkspace(),
-        backendClient.getWorkspaceLanguage(),
-        backendClient.getWorkspaceSandbox(),
-      ]);
+      const [current, languageSettings, sandboxSettings, timezoneSettings] =
+        await Promise.all([
+          backendClient.getCurrentWorkspace(),
+          backendClient.getWorkspaceLanguage(),
+          backendClient.getWorkspaceSandbox(),
+          backendClient.getWorkspaceTimezone().catch(() => null),
+        ]);
+      setTimezone(timezoneSettings);
       setWorkspaceInfo(current);
       setSandbox(sandboxSettings);
       resetSandboxDraft(sandboxSettings);
@@ -314,6 +324,18 @@ export default function WorkspaceSettingsPanel({
       toast.error(t('workspaceSandbox.saveFailed'));
     } finally {
       setSavingSandbox(false);
+    }
+  }
+
+  async function saveTimezone(value: string) {
+    setSavingTimezone(true);
+    try {
+      setTimezone(await backendClient.setWorkspaceTimezone(value));
+      toast.success(t('workspaceTimezone.saved'));
+    } catch {
+      toast.error(t('workspaceTimezone.saveFailed'));
+    } finally {
+      setSavingTimezone(false);
     }
   }
 
@@ -501,6 +523,51 @@ export default function WorkspaceSettingsPanel({
               ))}
             </SelectContent>
           </Select>
+        </section>
+        <section className="space-y-3" data-testid="workspace-timezone">
+          <div>
+            <h3 id="workspace-timezone-label" className="text-sm font-semibold">
+              {t('workspaceTimezone.label')}
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              {t('workspaceTimezone.description')}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-full sm:w-64">
+              <TimezonePicker
+                value={timezone?.timezone ?? 'UTC'}
+                onChange={(value) => void saveTimezone(value)}
+                disabled={
+                  loading ||
+                  savingTimezone ||
+                  !timezone ||
+                  !permissions.has('workspace.update')
+                }
+              />
+            </div>
+            {timezone &&
+              !timezone.configured &&
+              localTimezone() !== timezone.timezone &&
+              permissions.has('workspace.update') && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={savingTimezone}
+                  onClick={() => void saveTimezone(localTimezone())}
+                >
+                  {t('workspaceTimezone.useLocal', {
+                    timezone: localTimezone(),
+                  })}
+                </Button>
+              )}
+          </div>
+          {timezone && !timezone.configured && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              {t('workspaceTimezone.notSet')}
+            </p>
+          )}
         </section>
         <section className="space-y-3">
           <div>
