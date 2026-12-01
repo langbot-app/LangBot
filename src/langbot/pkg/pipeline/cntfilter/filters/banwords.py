@@ -21,16 +21,15 @@ class BanWordFilter(filter_model.ContentFilter):
         pass
 
     async def process(self, query: pipeline_query.Query, message: str) -> entities.FilterResult:
-        words = self.ap.sensitive_meta.data.get('words') or []
-        mask = self.ap.sensitive_meta.data['mask']
-        mask_word = self.ap.sensitive_meta.data['mask_word']
+        config = self.ap.sensitive_meta.data
+        words = config.get('words')
 
         try:
             found, current = await mask_patterns(
-                words,
+                [] if words is None else words,
                 message,
-                mask=mask,
-                mask_word=mask_word,
+                mask=config.get('mask'),
+                mask_word=config.get('mask_word'),
                 max_pattern_count=_MAX_SENSITIVE_WORD_PATTERNS,
             )
         except SafeRegexError as exc:

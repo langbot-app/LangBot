@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from collections.abc import Sequence
 
@@ -37,6 +38,8 @@ def _validate_patterns(
 ) -> tuple[str, ...]:
     if max_pattern_count < 1:
         raise ValueError('max_pattern_count must be positive')
+    if not isinstance(patterns, Sequence) or isinstance(patterns, (str, bytes, bytearray)):
+        raise SafeRegexError('Regex patterns must be a sequence of strings')
     if len(patterns) > max_pattern_count:
         raise SafeRegexLimitError(f'At most {max_pattern_count} regex patterns are allowed')
     normalized = tuple(patterns)
@@ -62,6 +65,7 @@ def _remaining_seconds(deadline: float) -> float:
     return remaining
 
 
+@functools.lru_cache(maxsize=256)
 def _compile(pattern: str):
     try:
         return regex.compile(pattern)
@@ -108,7 +112,7 @@ async def matches_any(
 
     if timeout_seconds <= 0:
         raise ValueError('timeout_seconds must be positive')
-    if len(patterns) == 0:
+    if not patterns:
         # Avoid thread-pool dispatch for empty pattern lists; validation is O(1)
         # and skipping asyncio.to_thread keeps suspension behavior deterministic
         # across Python 3.11-3.14 (where 3.13+ _chain_future can resolve a fast
@@ -139,6 +143,8 @@ def _mask_patterns_sync(
 ) -> tuple[bool, str]:
     normalized_patterns = _validate_patterns(patterns, max_pattern_count=max_pattern_count)
     _validate_input(value)
+    if not isinstance(mask, str) or not isinstance(mask_word, str):
+        raise SafeRegexError('Regex replacements must be strings')
     if len(mask) > MAX_REPLACEMENT_CHARS or len(mask_word) > MAX_REPLACEMENT_CHARS:
         raise SafeRegexLimitError(f'Regex replacements may contain at most {MAX_REPLACEMENT_CHARS} characters')
 
@@ -189,7 +195,7 @@ async def mask_patterns(
 
     if timeout_seconds <= 0:
         raise ValueError('timeout_seconds must be positive')
-    if len(patterns) == 0:
+    if not patterns:
         return _mask_patterns_sync(
             patterns,
             value,

@@ -16,23 +16,23 @@ class AtBotRule(rule_model.GroupRespondRule):
         rule_dict: dict,
         query: pipeline_query.Query,
     ) -> entities.RuleJudgeResult:
-        found = False
-
-        def remove_at(message_chain: platform_message.MessageChain):
-            nonlocal found
-            for component in message_chain.root:
-                if isinstance(component, platform_message.At) and str(component.target) == str(
-                    query.adapter.bot_account_id
-                ):
-                    message_chain.remove(component)
-                    found = True
+        # A quoted reply can contain two mentions of the bot.
+        indices = []
+        for index, component in enumerate(message_chain):
+            if isinstance(component, platform_message.At) and str(component.target) == str(
+                query.adapter.bot_account_id
+            ):
+                indices.append(index)
+                if len(indices) == 2:
                     break
+        if not indices:
+            return entities.RuleJudgeResult(matching=False, replacement=message_chain)
 
-        remove_at(message_chain)
-        remove_at(message_chain)  # 回复消息时会at两次，检查并删除重复的
-
-        should_respond_at = rule_dict.get('at', None)
-        if should_respond_at is not None:
-            return entities.RuleJudgeResult(matching=found and bool(should_respond_at), replacement=message_chain)
-
-        return entities.RuleJudgeResult(matching=found, replacement=message_chain)
+        parts = message_chain.root.copy()
+        for index in reversed(indices):
+            del parts[index]
+        enabled = rule_dict.get('at')
+        return entities.RuleJudgeResult(
+            matching=enabled is None or bool(enabled),
+            replacement=platform_message.MessageChain(parts),
+        )

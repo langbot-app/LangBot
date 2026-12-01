@@ -143,9 +143,11 @@ class PreProcessor(stage.PipelineStage):
         return True
 
     def _strip_images_from_history(self, query: pipeline_query.Query) -> None:
-        for msg in query.messages:
+        for index, msg in enumerate(query.messages):
             if isinstance(msg.content, list):
-                msg.content = [elem for elem in msg.content if elem.type != 'image_url']
+                content = [elem for elem in msg.content if elem.type not in ('image_url', 'image_base64')]
+                if len(content) != len(msg.content):
+                    query.messages[index] = msg.model_copy(update={'content': content})
 
     def _has_declared_db_engine(self) -> bool:
         persistence_mgr = getattr(self.ap, 'persistence_mgr', None)
@@ -275,13 +277,14 @@ class PreProcessor(stage.PipelineStage):
         # Attach resolved session state to the query.
         # Keep per-request identity separate from cached conversation state.
         query.session = session.model_copy(update={'sender_id': query.sender_id, 'bot_uuid': query.bot_uuid})
-        query.session.inherit_execution_scope(get_query_execution_context(query))
+        context = get_query_execution_context(query)
+        query.session.inherit_execution_scope(context)
         query.prompt = conversation.prompt.copy(deep=True)
         query.messages = await self._resolve_history_messages(
             runner_id,
             conversation,
-            bot_id=query.bot_uuid,
-            workspace_id=query.workspace_uuid,
+            bot_id=context.bot_uuid,
+            workspace_id=context.workspace_uuid,
         )
 
         if uses_host_models:

@@ -27,6 +27,13 @@ def _window_seconds(config: dict) -> int:
         return 1
 
 
+def _limitation(config: dict) -> int:
+    try:
+        return max(0, int(config['limitation']))
+    except (KeyError, TypeError, ValueError):
+        return 0
+
+
 # 固定窗口算法
 class SessionContainer:
     wait_lock: asyncio.Lock
@@ -57,29 +64,28 @@ class FixedWindowAlgo(algo.ReteLimitAlgo):
     @staticmethod
     def _session_name(query, launcher_type, launcher_id):
         context = get_query_execution_context(query)
-        return ':'.join(
-            map(
-                str,
-                (
-                    context.instance_uuid,
-                    context.workspace_uuid,
-                    context.placement_generation,
-                    query.bot_uuid,
-                    query.pipeline_uuid,
-                    launcher_type,
-                    launcher_id,
-                ),
-            )
+        parts = (
+            context.instance_uuid,
+            context.workspace_uuid,
+            context.placement_generation,
+            context.bot_uuid,
+            context.pipeline_uuid,
+            launcher_type,
+            launcher_id,
         )
+        return ':'.join('%' if part is None else str(part).replace('%', '%25').replace(':', '%3A') for part in parts)
 
     def would_drop(self, query):
         config = query.pipeline_config['safety']['rate-limit']
         container = self.containers.get(self._session_name(query, query.launcher_type.value, query.launcher_id))
+        limitation = _limitation(config)
+        if limitation == 0:
+            return True
         now = int(time.time())
         return (
             config['strategy'] == 'drop'
             and container is not None
-            and container.records.get(now - now % _window_seconds(config), 0) >= config['limitation']
+            and container.records.get(now - now % _window_seconds(config), 0) >= limitation
         )
 
     async def require_access(
@@ -92,13 +98,17 @@ class FixedWindowAlgo(algo.ReteLimitAlgo):
         container: SessionContainer = None
 
         session_name = self._session_name(query, launcher_type, launcher_id)
+        config = query.pipeline_config['safety']['rate-limit']
+        limitation = _limitation(config)
+        if limitation == 0:
+            return False
+        window_size = _window_seconds(config)
+        ttl_seconds = max(window_size * 2, _MIN_CONTAINER_TTL_SECONDS)
 
         async with self.containers_lock:
             container = self.containers.get(session_name)
 
             if container is None:
-                window_size = _window_seconds(query.pipeline_config['safety']['rate-limit'])
-                ttl_seconds = max(window_size * 2, _MIN_CONTAINER_TTL_SECONDS)
                 now_monotonic = time.monotonic()
                 if now_monotonic - self._last_cleanup >= _CLEANUP_INTERVAL_SECONDS:
                     self._last_cleanup = now_monotonic
@@ -126,19 +136,11 @@ class FixedWindowAlgo(algo.ReteLimitAlgo):
                 self.containers[session_name] = container
             else:
                 self.containers.move_to_end(session_name)
+                container.ttl_seconds = ttl_seconds
             container.last_accessed = time.monotonic()
 
         # 等待锁
         async with container.wait_lock:
-            # 获取窗口大小和限制
-            window_size = _window_seconds(query.pipeline_config['safety']['rate-limit'])
-            limitation = query.pipeline_config['safety']['rate-limit']['limitation']
-
-            # TODO revert it
-            # if session_name in self.ap.pipeline_cfg.data['rate-limit']['fixwin']:
-            #     window_size = self.ap.pipeline_cfg.data['rate-limit']['fixwin'][session_name]['window-size']
-            #     limitation = self.ap.pipeline_cfg.data['rate-limit']['fixwin'][session_name]['limit']
-
             # 获取当前时间戳
             now = int(time.time())
 

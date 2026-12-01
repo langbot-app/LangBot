@@ -19,19 +19,20 @@ class PrefixRule(rule_model.GroupRespondRule):
             if message_text.startswith(prefix):
                 # Remove the prefix from the leading text only, and leave later text untouched.
                 remaining = len(prefix)
-                for me in message_chain:
+                parts = message_chain.root.copy()
+                for index, me in enumerate(parts):
                     if remaining <= 0:
                         break
                     if isinstance(me, platform_message.Plain):
                         cut = min(remaining, len(me.text))
-                        me.text = me.text[cut:]
+                        parts[index] = me.model_copy(update={'text': me.text[cut:]})
                         remaining -= cut
                     elif not isinstance(me, platform_message.Source):
                         break
 
                 return entities.RuleJudgeResult(
                     matching=True,
-                    replacement=message_chain,
+                    replacement=platform_message.MessageChain(parts),
                 )
 
         return entities.RuleJudgeResult(matching=False, replacement=message_chain)

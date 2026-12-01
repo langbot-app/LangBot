@@ -216,11 +216,16 @@ class MessagePolicyRuntime:
         rules = self.policy['trigger']['group-respond-rules']
         if rules.get('enabled', True) is False:
             return True
+        text = str(query.message_chain)
         for matcher in self.rule_matchers:
-            res = await matcher.match(str(query.message_chain), query.message_chain, rules, query)
+            res = await matcher.match(text, query.message_chain, rules, query)
             if res.matching:
                 query.message_chain = res.replacement
                 return True
+            # Mention normalization also feeds later rules when @ alone is disabled.
+            if res.replacement is not None and res.replacement is not query.message_chain:
+                query.message_chain = res.replacement
+                text = str(query.message_chain)
         return False
 
     # --------------------------------------------------------------- rate limit

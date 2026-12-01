@@ -59,12 +59,11 @@ class ContentFilterStage(stage.PipelineStage):
             return self._result(query, verdict)
         elif stage_inst_name == 'PostContentFilterStage':
             # 仅处理 query.resp_messages[-1].content 是 str 的情况
-            if isinstance(query.resp_messages[-1], provider_message.Message) and isinstance(
-                query.resp_messages[-1].content, str
-            ):
-                verdict = await policy.filter_outbound(query, query.resp_messages[-1].content)
+            message = query.resp_messages[-1] if query.resp_messages else None
+            if isinstance(message, provider_message.Message) and isinstance(message.content, str):
+                verdict = await policy.filter_outbound(query, message.content)
                 if verdict.allowed and verdict.rewritten:
-                    query.resp_messages[-1].content = verdict.text
+                    message.content = verdict.text
                 return self._result(query, verdict)
             else:
                 self.ap.logger.debug(
