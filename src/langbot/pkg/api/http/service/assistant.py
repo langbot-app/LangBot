@@ -513,8 +513,12 @@ class AssistantService:
                                 )
                             else:
                                 raise AssistantError('invalid_attachment', 400)
-                        message = Message(role='user', content=content if attachments else text)
-                        serialized = message.model_dump(mode='json')
+                        if attachments:
+                            message = Message(role='user', content=content)
+                            serialized = message.model_dump(mode='json')
+                        else:
+                            # Keep the established scalar text shape for ordinary turns.
+                            serialized = {'role': 'user', 'content': text}
                         if attachments:
                             serialized = await self.ap.storage_mgr.media_cache.externalize_chain_dump(serialized)
                         conversation['messages'].append(serialized)
