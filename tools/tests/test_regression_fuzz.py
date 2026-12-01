@@ -48,9 +48,12 @@ class FuzzTests(unittest.TestCase):
         execute = fuzz.PIPELINES + '/_/migration/execute'
 
         def preview(uid):
-            data = {'workspace_uuid': 'workspace', 'items': [
-                {'state': 'ready', 'pipeline_uuid': uid, 'preview_token': uid + '-preview'},
-            ]}
+            data = {
+                'workspace_uuid': 'workspace',
+                'items': [
+                    {'state': 'ready', 'pipeline_uuid': uid, 'preview_token': uid + '-preview'},
+                ],
+            }
             return 200, {'code': 0, 'data': data}
 
         for conserved in (True, False):
@@ -79,10 +82,13 @@ class FuzzTests(unittest.TestCase):
                         continue
                     fuzz.obsolete_migration_previews(suite, row)
                 submissions = [c.args[3] for c in api.call_args_list if c.args[1:3] == ('POST', execute)]
-                self.assertEqual(submissions, [
-                    {'confirmed': True, 'items': [{'pipeline_uuid': uid, 'preview_token': uid + '-preview'}]}
-                    for uid in ('edited', 'deleted')
-                ])
+                self.assertEqual(
+                    submissions,
+                    [
+                        {'confirmed': True, 'items': [{'pipeline_uuid': uid, 'preview_token': uid + '-preview'}]}
+                        for uid in ('edited', 'deleted')
+                    ],
+                )
                 self.assertEqual(api.call_args_list[-2].args[1:3], ('DELETE', fuzz.PIPELINES + '/deleted'))
                 self.assertEqual(row['assertions']['deleted_preview_rejected'], 'passed')
 
@@ -108,17 +114,18 @@ class FuzzTests(unittest.TestCase):
             (folder / 'items.py').write_text(
                 "raise RuntimeError('inventory must not import a controller')\n"
                 "@group.group_class('fixture', '/api/v1/fixture')\n"
-                "class Group:\n"
-                "    def initialize(self):\n"
+                'class Group:\n'
+                '    def initialize(self):\n'
                 "        @self.route('/items', methods=['GET', 'POST'])\n"
-                "        def items(): pass\n"
+                '        def items(): pass\n'
                 "        @self.websocket('/stream')\n"
-                "        def stream(): pass\n"
+                '        def stream(): pass\n'
             )
             inventory = route_inventory({'contracts': []}, root=tmp)
             self.assertEqual(inventory['unresolved'], [])
-            self.assertEqual({r['route'] for r in inventory['routes']},
-                             {'GET /api/v1/fixture/items', 'POST /api/v1/fixture/items'})
+            self.assertEqual(
+                {r['route'] for r in inventory['routes']}, {'GET /api/v1/fixture/items', 'POST /api/v1/fixture/items'}
+            )
 
     def test_final_evidence_counts_observed_errors_and_closed_core_log(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -160,9 +167,7 @@ class FuzzTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec('hypothesis'), 'Hypothesis is installed in the dev environment')
     def test_seed_replays_generated_inputs_and_archive_bytes(self):
         def generate(seed):
-            return [
-                (number, tuple(fuzz.invalid_archives('fixture', sample))) for number, sample in fuzz.examples(seed)
-            ]
+            return [(number, tuple(fuzz.invalid_archives('fixture', sample))) for number, sample in fuzz.examples(seed)]
 
         first = generate(357)
         self.assertTrue(first)
