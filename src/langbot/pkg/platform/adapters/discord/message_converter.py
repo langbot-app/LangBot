@@ -14,6 +14,8 @@ import discord
 from langbot.pkg.utils import httpclient
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
+_DISCORD_MENTION_PATTERN = re.compile(r'(@everyone|@here|<@!?(\d+)>)')
+
 
 def _read_file_limited(path: str) -> bytes:
     with open(path, 'rb') as stream:
@@ -112,10 +114,9 @@ class DiscordMessageConverter:
         if not text:
             return []
 
-        pattern = re.compile(r'(@everyone|@here|<@!?(\d+)>)')
         components: list[platform_message.MessageComponent] = []
         last = 0
-        for match in pattern.finditer(text):
+        for match in _DISCORD_MENTION_PATTERN.finditer(text):
             if match.start() > last:
                 components.append(platform_message.Plain(text=text[last : match.start()]))
             if match.group(1) in ('@everyone', '@here'):
