@@ -39,7 +39,6 @@ def isolation_profile(base):
         'chat_pipeline',
         'fault_interrupt_model',
         'fault_interrupt_check_model',
-        'fault_interrupt_check_docker_model',
     }
     profile['resources'] = [item for item in profile['resources'] if item['id'] in wanted]
     resources = {item['id']: item for item in profile['resources']}
