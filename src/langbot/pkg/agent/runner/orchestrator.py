@@ -58,8 +58,11 @@ from ...telemetry.execution import close_trace as close_execution_trace
 from ...telemetry.execution import record as record_execution
 
 
+_THINK_BLOCK_PATTERN = re.compile(r'<think>.*?(?:</think>|$)', re.IGNORECASE | re.DOTALL)
+
+
 def _visible_auto_reply_text(content: str) -> str:
-    visible = re.sub(r'<think>.*?(?:</think>|$)', '', content, flags=re.IGNORECASE | re.DOTALL)
+    visible = _THINK_BLOCK_PATTERN.sub('', content)
     for size in range(min(7, len(visible)), 0, -1):
         if any(tag.startswith(visible[-size:].lower()) for tag in ('<think>', '</think>')):
             return visible[:-size]
