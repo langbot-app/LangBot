@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   CalendarClock,
@@ -76,6 +76,7 @@ type Confirm =
 export default function SchedulesPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const workspace = useCurrentWorkspace();
   const canView = workspace?.permissions.includes('resource.view') ?? false;
   const canManage = workspace?.permissions.includes('resource.manage') ?? false;
@@ -110,6 +111,15 @@ export default function SchedulesPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Deep links (e.g. from a workflow's schedule start) open one task.
+  useEffect(() => {
+    const task = searchParams.get('task');
+    if (!task) return;
+    setSheetTab(searchParams.get('tab') === 'runs' ? 'runs' : 'overview');
+    setOpenId(task);
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   // Next-run times and run dots move on their own; keep them fresh.
   useEffect(() => {

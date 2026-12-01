@@ -208,6 +208,16 @@ const thTH = {
     saved: 'บันทึกภาษาแล้ว',
     saveFailed: 'บันทึกภาษาไม่สำเร็จ',
   },
+  workspaceTimezone: {
+    label: 'Workspace time zone',
+    description:
+      'Default time zone for scheduled tasks and the current time given to Agents.',
+    notSet:
+      'Not set yet: UTC is used. Set it so schedules and Agents use your local time.',
+    useLocal: 'Use {{timezone}}',
+    saved: 'Time zone saved',
+    saveFailed: 'Failed to save time zone',
+  },
   inflight: {
     empty: 'ไม่มีเหตุการณ์ที่กำลังประมวลผล',
     botLogs: 'บันทึกบอต',
@@ -802,6 +812,9 @@ const thTH = {
     message: 'Message',
     messagePlaceholder: 'e.g. Weekly meeting starts in 10 minutes.',
     handler: 'Handler',
+    startStatus: {
+      notSaved: 'Save the workflow to start running on this schedule.',
+    },
     missingRef: 'Deleted ({{id}})',
     script: 'Script',
     frequency: 'Frequency',

@@ -75,9 +75,17 @@ class WorkflowScheduleReconciler:
         """
         if existing is not None and _value(existing, 'status') == 'active':
             pending = _value(existing, 'next_run_at')
+
+            def naive(value):
+                return (
+                    value.astimezone(dt.timezone.utc).replace(tzinfo=None)
+                    if isinstance(value, dt.datetime) and value.tzinfo
+                    else value
+                )
+
             same = all(
-                _value(existing, key) == getattr(parsed, key)
-                for key in ('schedule_type', 'cron_expression', 'interval_seconds', 'timezone')
+                naive(_value(existing, key)) == naive(getattr(parsed, key))
+                for key in ('schedule_type', 'cron_expression', 'interval_seconds', 'timezone', 'run_at')
             )
             if same and isinstance(pending, dt.datetime):
                 aware = pending if pending.tzinfo else pending.replace(tzinfo=dt.timezone.utc)

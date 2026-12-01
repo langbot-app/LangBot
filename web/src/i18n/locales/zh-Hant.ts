@@ -200,6 +200,15 @@ const zhHant = {
     saved: '語言設定已儲存',
     saveFailed: '語言設定儲存失敗',
   },
+  workspaceTimezone: {
+    label: '工作區時區',
+    description: '定時任務的預設時區，也是告訴 Agent「現在幾點」時使用的時區。',
+    notSet:
+      '尚未設定，目前按 UTC 計算。設定後定時任務和 Agent 都會使用當地時間。',
+    useLocal: '使用 {{timezone}}',
+    saved: '時區已儲存',
+    saveFailed: '時區儲存失敗',
+  },
   slackSetup,
   wxoaMenu,
   inflight: {
@@ -676,7 +685,7 @@ const zhHant = {
     edit: '編輯定時任務',
     editorDescription: '選擇要做什麼、什麼時候做，下方會预覽接下來的運行時間。',
     workflowReadonly:
-      '這個任務來自工作流的定時起点，時間和動作請在工作流畫布中修改。',
+      '這個任務來自工作流的定時起點，時間和動作請在工作流畫布中修改。',
     openWorkflow: '打開工作流',
     actionManaged: '這個動作由插件定義，這裡只能修改時間。',
     loadFailed: '無法加載定時任務。',
@@ -685,7 +694,7 @@ const zhHant = {
     noPermission: '你沒有查看定時任務的權限。',
     emptyTitle: '還沒有定時任務',
     emptyHint:
-      '讓 Agent 每天寫一份日報、每週一發一條提醒，或每小時做一次檢查。工作流裡的定時起点也會出現在這裡。',
+      '讓 Agent 每天寫一份日報、每週一發一條提醒，或每小時做一次檢查。工作流裡的定時起點也會出現在這裡。',
     empty: '沒有符合條件的定時任務。',
     searchPlaceholder: '搜索定時任務',
     allSources: '全部來源',
@@ -745,7 +754,7 @@ const zhHant = {
     selectAgent: '選擇 Agent',
     prompt: '任務內容',
     promptHint: '每次運行時作為消息發給 Agent。',
-    promptPlaceholder: '例如：用五條要点總結今天的 AI 新聞。',
+    promptPlaceholder: '例如：用五條要點總結今天的 AI 新聞。',
     deliverResult: '把回答發到聊天',
     deliverResultHint: '關閉時回答只保存在運行記錄裡。',
     deliveryCondition: '什麼時候發送',
@@ -770,6 +779,9 @@ const zhHant = {
     message: '消息內容',
     messagePlaceholder: '例如：週會 10 分鐘後開始。',
     handler: '處理器',
+    startStatus: {
+      notSaved: '保存工作流後開始按時間運行。',
+    },
     missingRef: '已刪除（{{id}}）',
     script: '腳本',
     frequency: '頻率',
@@ -781,7 +793,7 @@ const zhHant = {
       cron: 'Cron',
     },
     onDays: '星期',
-    atTime: '時間',
+    atTime: '幾點',
     every: '每隔',
     unit: '單位',
     units: {
@@ -806,7 +818,7 @@ const zhHant = {
       '3': '重試 2 次',
     },
     catchUp: '補跑錯過的運行',
-    catchUpHint: '到点時 LangBot 不在運行的话，恢復後補跑一次。',
+    catchUpHint: '到點時 LangBot 不在運行的话，恢復後補跑一次。',
     catchUpOn: '恢復後補跑一次',
     catchUpOff: '跳過',
     when: {
@@ -892,7 +904,7 @@ const zhHant = {
       workspace_concurrency_limit: '同時運行的定時任務太多。',
       task_concurrency_limit: '上一次運行還沒結束。',
       circuit_open: '連續失敗後處於冷卻期，已跳過。',
-      misfire_grace_exceeded: '到点時 LangBot 沒有在運行。',
+      misfire_grace_exceeded: '到點時 LangBot 沒有在運行。',
       user_cancelled: '已被成員停止。',
       host_lease_expired: '運行期間 LangBot 重啟了。',
       host_shutdown: '運行期間 LangBot 關閉了。',

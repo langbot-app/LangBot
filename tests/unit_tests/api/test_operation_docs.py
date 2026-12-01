@@ -48,6 +48,7 @@ def in_scope_operation_ids(operations_by_id: dict[str, Operation]) -> set[str]:
             or op_id == 'system.info'
             or op_id == 'task.get'
             or op_id == 'workspace.language.get'
+            or op_id == 'workspace.timezone.get'
             or op_id.startswith('workspace.sandbox.')
             or op_id.startswith('bot.')
             or op_id.startswith('adapter.')

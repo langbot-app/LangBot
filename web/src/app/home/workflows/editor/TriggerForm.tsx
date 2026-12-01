@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { Copy, Plus, Trash2 } from 'lucide-react';
@@ -8,11 +9,17 @@ import {
   ClearableInput,
   ClearableTextarea,
 } from '@/components/ui/clearable-input';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import type { WorkflowStep } from '@/app/infra/entities/api';
-import { cronTime, scheduleMode } from '../lib/schedule';
+import {
+  cadenceTrigger,
+  triggerCadence,
+  triggerPreview,
+} from '../lib/schedule';
+import CadenceFields from '@/app/home/schedules/CadenceFields';
+import ScheduleStartStatus from '@/app/home/schedules/ScheduleStartStatus';
+import type { Cadence } from '@/app/home/schedules/helpers';
 import { useEditor } from './EditorContext';
 import { useEventChoices } from './events';
 import { BotOption } from '@/app/home/components/entity-select/EntityOptions';
@@ -26,9 +33,60 @@ import {
 
 type Row = Record<string, unknown>;
 
-const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0];
-
 const str = (value: unknown) => (typeof value === 'string' ? value : '');
+
+/**
+ * The schedule start's "when", edited with the same control as the schedules
+ * page. Local state keeps the chosen form (e.g. Cron) even when its value
+ * also matches a friendlier one; outside changes (undo) resync it.
+ */
+function ScheduleWhen({
+  trigger,
+  update,
+  timezone,
+}: {
+  trigger: Row;
+  update: (patch: Row) => void;
+  timezone: string;
+}) {
+  const [cadence, setCadence] = useState<Cadence>(() =>
+    triggerCadence(trigger, timezone),
+  );
+  const written = useRef<string>('');
+  const stored = JSON.stringify([trigger.cron, trigger.every, trigger.run_at]);
+  useEffect(() => {
+    if (stored === written.current) return;
+    setCadence(triggerCadence(trigger, timezone));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stored]);
+  useEffect(() => {
+    setCadence((current) => ({ ...current, timezone }));
+  }, [timezone]);
+  return (
+    <CadenceFields
+      value={cadence}
+      narrow
+      idPrefix="start"
+      timezone={{ hint: timezone }}
+      preview={triggerPreview}
+      onChange={(patch) => {
+        const next = { ...cadence, ...patch, timezone };
+        if (next.frequency === 'once' && !next.run_at) {
+          const tomorrow = new Date(Date.now() + 86400000);
+          next.run_at = `${tomorrow.toISOString().slice(0, 10)}T09:00`;
+        }
+        setCadence(next);
+        const fields = cadenceTrigger(next);
+        written.current = JSON.stringify([
+          fields.cron,
+          fields.every,
+          fields.run_at,
+        ]);
+        update(fields);
+      }}
+    />
+  );
+}
 
 function BotPicker({
   value,
@@ -212,96 +270,27 @@ function CommandFields({
 function ScheduleFields({
   trigger,
   update,
+  startId,
 }: {
   trigger: Row;
   update: (patch: Row) => void;
+  startId: string;
 }) {
   const { t } = useTranslation();
-  const { timezone } = useEditor();
-  const mode = scheduleMode(trigger);
-  const cron = str(trigger.cron) || '0 8 * * *';
+  const { timezone, workflowId } = useEditor();
   const targets = (trigger.targets as Row[]) ?? [];
-  const setTime = (time: string, weekday?: string) => {
-    const [hour = '8', minute = '0'] = time.split(':');
-    const day = weekday ?? (mode === 'weekly' ? cron.split(' ')[4] : '*');
-    update({
-      cron: `${Number(minute)} ${Number(hour)} * * ${day}`,
-      every: undefined,
-    });
-  };
   return (
     <>
       <Field
         label={t('workflows.triggers.schedule.when')}
         hint={t('workflows.triggers.schedule.timezone', { timezone })}
       >
-        <div className="flex flex-wrap gap-1.5">
-          <OptionSelect
-            className="w-32"
-            value={mode}
-            onChange={(value) => {
-              if (value === 'interval') update({ every: 60, cron: undefined });
-              else if (value === 'daily')
-                update({ cron: '0 8 * * *', every: undefined });
-              else if (value === 'weekly')
-                update({ cron: '0 8 * * 1', every: undefined });
-              else update({ cron, every: undefined });
-            }}
-            options={(['daily', 'weekly', 'interval', 'cron'] as const).map(
-              (value) => ({
-                value,
-                label: t(`workflows.triggers.schedule.modes.${value}`),
-              }),
-            )}
-          />
-          {mode === 'weekly' && (
-            <OptionSelect
-              className="w-28"
-              value={cron.split(' ')[4]}
-              onChange={(value) => setTime(cronTime(cron), value)}
-              options={WEEKDAYS.map((day) => ({
-                value: String(day),
-                label: t(`workflows.triggers.weekdays.${day}`),
-              }))}
-            />
-          )}
-          {(mode === 'daily' || mode === 'weekly') && (
-            <Input
-              type="time"
-              className="w-32"
-              value={cronTime(cron)}
-              onChange={(event) => setTime(event.target.value)}
-            />
-          )}
-          {mode === 'interval' && (
-            <div className="flex items-center gap-1.5 text-sm">
-              <Input
-                type="number"
-                min={1}
-                max={1440}
-                className="w-24"
-                value={String(trigger.every ?? 60)}
-                onChange={(event) =>
-                  update({
-                    every: Math.min(
-                      1440,
-                      Math.max(1, Number(event.target.value) || 1),
-                    ),
-                  })
-                }
-              />
-              {t('workflows.triggers.schedule.minutes')}
-            </div>
-          )}
-          {mode === 'cron' && (
-            <ClearableInput
-              className="w-40 font-mono"
-              value={cron}
-              placeholder="0 8 * * 1-5"
-              onChange={(event) => update({ cron: event.target.value })}
-            />
-          )}
-        </div>
+        <ScheduleWhen
+          key={startId}
+          trigger={trigger}
+          update={update}
+          timezone={timezone}
+        />
       </Field>
       <Field
         label={t('workflows.triggers.bot')}
@@ -374,6 +363,9 @@ function ScheduleFields({
           </Button>
         </div>
       </Field>
+      {workflowId && startId && (
+        <ScheduleStartStatus workflowId={workflowId} startId={startId} />
+      )}
     </>
   );
 }
@@ -518,7 +510,7 @@ export default function TriggerForm({
         <CommandFields trigger={config} update={set} />
       )}
       {config.type === 'schedule' && (
-        <ScheduleFields trigger={config} update={set} />
+        <ScheduleFields trigger={config} update={set} startId={step.id} />
       )}
       {config.type === 'event' && <EventFields trigger={config} update={set} />}
       {config.type === 'webhook' && (

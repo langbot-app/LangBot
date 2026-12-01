@@ -1993,6 +1993,14 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='read',
         exposure='all',
     ),
+    'workspace.timezone.get': OperationDoc(
+        domain='workspace',
+        label={'zh_Hans': '工作区时区', 'en_US': 'Get Workspace Time Zone'},
+        summary='Get the Workspace time zone used for schedules and the current time given to Agents.',
+        description='Return the Workspace time zone (timezone, an IANA name such as Asia/Shanghai) and configured, which is false while the Workspace still uses the UTC default. Scheduled tasks created without a time zone use it.',
+        risk='read',
+        exposure='all',
+    ),
     'model.asr.list': OperationDoc(
         domain='model',
         label={'en_US': 'List ASR Models', 'zh_Hans': '列出语音识别模型'},

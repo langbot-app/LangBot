@@ -1,12 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import {
-  AlertTriangle,
-  ChevronDown,
-  ExternalLink,
-  Loader2,
-} from 'lucide-react';
+import { ChevronDown, ExternalLink, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -25,7 +20,6 @@ import {
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { backendClient } from '@/app/infra/http';
 import type { Agent, Bot } from '@/app/infra/entities/api';
@@ -36,26 +30,14 @@ import {
 } from '@/app/home/components/entity-select/EntityOptions';
 import {
   PRESERVED_ACTION_TYPES,
-  WEEKDAY_ORDER,
   buildSchedulePayload,
-  cadencePayload,
   draftFromTask,
   draftProblem,
-  formatDateTime,
-  previewForDisplay,
-  type Frequency,
   type ScheduleDraft,
 } from './helpers';
-import { ACTION_ICONS, Choice, Field, TimezonePicker } from './parts';
+import { ACTION_ICONS, Choice, Field } from './parts';
+import CadenceFields from './CadenceFields';
 import { ActionSummary } from './ScheduleSheet';
-
-const FREQUENCIES: Frequency[] = [
-  'daily',
-  'weekly',
-  'interval',
-  'once',
-  'cron',
-];
 
 function Section({
   title,
@@ -90,9 +72,6 @@ export default function ScheduleEditor({
   const [draft, setDraft] = useState<ScheduleDraft>(() => draftFromTask(task));
   const [agents, setAgents] = useState<Agent[]>([]);
   const [bots, setBots] = useState<Bot[]>([]);
-  const [preview, setPreview] = useState<string[]>([]);
-  const [previewWarning, setPreviewWarning] = useState<string | null>(null);
-  const [previewError, setPreviewError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showProblem, setShowProblem] = useState(false);
 
@@ -104,6 +83,15 @@ export default function ScheduleEditor({
     setDraft(draftFromTask(task));
     setShowProblem(false);
     let cancelled = false;
+    // New schedules follow the Workspace time zone once it is set.
+    if (!task)
+      backendClient
+        .getWorkspaceTimezone()
+        .then((setting) => {
+          if (!cancelled && setting.configured)
+            setDraft((current) => ({ ...current, timezone: setting.timezone }));
+        })
+        .catch(() => undefined);
     Promise.all([backendClient.getAgents(), backendClient.getBots()])
       .then(([agentResponse, botResponse]) => {
         if (cancelled) return;
@@ -115,27 +103,6 @@ export default function ScheduleEditor({
       cancelled = true;
     };
   }, [open, task]);
-
-  const cadence = useMemo(() => JSON.stringify(cadencePayload(draft)), [draft]);
-  useEffect(() => {
-    if (!open || workflowOwned) return;
-    const timer = window.setTimeout(() => {
-      backendClient
-        .previewSchedule({ ...JSON.parse(cadence), count: 3 })
-        .then((result) => {
-          const display = previewForDisplay(result);
-          setPreview(display.nextRuns);
-          setPreviewWarning(display.warning);
-          setPreviewError(false);
-        })
-        .catch(() => {
-          setPreview([]);
-          setPreviewWarning(null);
-          setPreviewError(true);
-        });
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [cadence, open, workflowOwned]);
 
   const set = <K extends keyof ScheduleDraft>(
     key: K,
@@ -439,173 +406,12 @@ export default function ScheduleEditor({
               </Section>
 
               <Section title={t('schedules.sections.when')}>
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
-                  value={draft.frequency}
-                  onValueChange={(value) =>
-                    value && set('frequency', value as Frequency)
+                <CadenceFields
+                  value={draft}
+                  onChange={(patch) =>
+                    setDraft((current) => ({ ...current, ...patch }))
                   }
-                  className="flex w-full flex-wrap"
-                  aria-label={t('schedules.frequency')}
-                >
-                  {FREQUENCIES.map((value) => (
-                    <ToggleGroupItem
-                      key={value}
-                      value={value}
-                      className="flex-1 px-3 data-[state=on]:border-blue-500/50 data-[state=on]:bg-blue-500/10 data-[state=on]:text-blue-700 dark:data-[state=on]:text-blue-300"
-                    >
-                      {t(`schedules.frequencies.${value}`)}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-
-                {draft.frequency === 'weekly' && (
-                  <Field label={t('schedules.onDays')}>
-                    <ToggleGroup
-                      type="multiple"
-                      variant="outline"
-                      value={draft.weekdays.map(String)}
-                      onValueChange={(values) =>
-                        set(
-                          'weekdays',
-                          WEEKDAY_ORDER.filter((day) =>
-                            values.includes(String(day)),
-                          ),
-                        )
-                      }
-                      className="flex w-full"
-                      aria-label={t('schedules.onDays')}
-                    >
-                      {WEEKDAY_ORDER.map((day) => (
-                        <ToggleGroupItem
-                          key={day}
-                          value={String(day)}
-                          className="flex-1 data-[state=on]:border-blue-500/50 data-[state=on]:bg-blue-500/10 data-[state=on]:text-blue-700 dark:data-[state=on]:text-blue-300"
-                        >
-                          {t(`schedules.weekdayShort.${day}`)}
-                        </ToggleGroupItem>
-                      ))}
-                    </ToggleGroup>
-                  </Field>
-                )}
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  {(draft.frequency === 'daily' ||
-                    draft.frequency === 'weekly') && (
-                    <Field
-                      label={t('schedules.atTime')}
-                      htmlFor="schedule-time"
-                    >
-                      <Input
-                        id="schedule-time"
-                        type="time"
-                        value={draft.time}
-                        onChange={(event) => set('time', event.target.value)}
-                      />
-                    </Field>
-                  )}
-                  {draft.frequency === 'interval' && (
-                    <Field label={t('schedules.every')}>
-                      <div className="flex gap-2">
-                        <Input
-                          type="number"
-                          min={1}
-                          aria-label={t('schedules.every')}
-                          value={draft.interval_value}
-                          onChange={(event) =>
-                            set('interval_value', event.target.value)
-                          }
-                        />
-                        <Choice
-                          className="w-28 shrink-0"
-                          label={t('schedules.unit')}
-                          value={draft.interval_unit}
-                          onChange={(value) =>
-                            set(
-                              'interval_unit',
-                              value as ScheduleDraft['interval_unit'],
-                            )
-                          }
-                          options={[
-                            {
-                              value: 'minutes',
-                              label: t('schedules.units.minutes'),
-                            },
-                            {
-                              value: 'hours',
-                              label: t('schedules.units.hours'),
-                            },
-                          ]}
-                        />
-                      </div>
-                    </Field>
-                  )}
-                  {draft.frequency === 'once' && (
-                    <Field
-                      label={t('schedules.runAt')}
-                      htmlFor="schedule-run-at"
-                    >
-                      <Input
-                        id="schedule-run-at"
-                        type="datetime-local"
-                        value={draft.run_at}
-                        onChange={(event) => set('run_at', event.target.value)}
-                      />
-                    </Field>
-                  )}
-                  {draft.frequency === 'cron' && (
-                    <Field
-                      label={t('schedules.cron')}
-                      htmlFor="schedule-cron"
-                      hint={t('schedules.cronHint')}
-                    >
-                      <Input
-                        id="schedule-cron"
-                        className="font-mono"
-                        value={draft.cron_expression}
-                        placeholder="0 9 * * 1-5"
-                        onChange={(event) =>
-                          set('cron_expression', event.target.value)
-                        }
-                      />
-                    </Field>
-                  )}
-                  <Field label={t('schedules.timezone')}>
-                    <TimezonePicker
-                      value={draft.timezone}
-                      onChange={(value) => set('timezone', value)}
-                    />
-                  </Field>
-                </div>
-
-                <div
-                  className="rounded-lg border bg-muted/20 p-3"
-                  data-testid="schedule-preview"
-                >
-                  <div className="mb-1.5 text-xs font-medium text-muted-foreground">
-                    {t('schedules.preview')}
-                  </div>
-                  {previewWarning && (
-                    <div className="mb-2 flex items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
-                      <AlertTriangle className="size-3.5" />
-                      {previewWarning}
-                    </div>
-                  )}
-                  {preview.length ? (
-                    <ul className="grid gap-1 text-sm tabular-nums">
-                      {preview.map((value) => (
-                        <li key={value}>{formatDateTime(value)}</li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      {previewError
-                        ? t('schedules.previewInvalid')
-                        : t('schedules.noPreview')}
-                    </p>
-                  )}
-                </div>
+                />
               </Section>
 
               <Collapsible>

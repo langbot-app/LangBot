@@ -150,8 +150,35 @@ def next_every_slot(every, timezone_name, after=None):
     return slot.astimezone(timezone.utc)
 
 
+def parse_run_at(value):
+    """A once trigger's wall time (``YYYY-MM-DDTHH:MM``) in the workflow time zone."""
+    from datetime import datetime
+
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError('Choose when the schedule runs')
+    try:
+        moment = datetime.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValueError('Invalid run time') from exc
+    return moment.replace(tzinfo=None, second=0, microsecond=0)
+
+
+def run_at_instant(value, timezone_name):
+    """The UTC instant of a once trigger's wall time."""
+    from datetime import timezone
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        zone = ZoneInfo(timezone_name or 'UTC')
+    except (ValueError, ZoneInfoNotFoundError):
+        zone = timezone.utc
+    return parse_run_at(value).replace(tzinfo=zone).astimezone(timezone.utc)
+
+
 def schedule_due(trigger, moment):
     """Whether a schedule trigger fires in the minute of ``moment`` (workflow timezone)."""
+    if trigger.get('run_at'):
+        return parse_run_at(trigger['run_at']) == moment.replace(tzinfo=None, second=0, microsecond=0)
     if trigger.get('every'):
         every = int(trigger['every'])
         return (moment.hour * 60 + moment.minute) % every == 0
@@ -202,7 +229,9 @@ def validate_triggers(triggers):
                 raise ValueError('Command bots must be "all" or a list of bots')
             continue
         if kind == 'schedule':
-            if trigger.get('every'):
+            if trigger.get('run_at'):
+                parse_run_at(trigger['run_at'])
+            elif trigger.get('every'):
                 every = trigger['every']
                 if not isinstance(every, int) or not 1 <= every <= 1440:
                     raise ValueError('Repeat interval must be 1-1440 minutes')

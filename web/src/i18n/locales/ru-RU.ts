@@ -214,6 +214,16 @@ const ruRU = {
     saved: 'Язык сохранён',
     saveFailed: 'Не удалось сохранить язык',
   },
+  workspaceTimezone: {
+    label: 'Workspace time zone',
+    description:
+      'Default time zone for scheduled tasks and the current time given to Agents.',
+    notSet:
+      'Not set yet: UTC is used. Set it so schedules and Agents use your local time.',
+    useLocal: 'Use {{timezone}}',
+    saved: 'Time zone saved',
+    saveFailed: 'Failed to save time zone',
+  },
   inflight: {
     empty: 'Нет событий в обработке',
     botLogs: 'Журнал бота',
@@ -820,6 +830,9 @@ const ruRU = {
     message: 'Message',
     messagePlaceholder: 'e.g. Weekly meeting starts in 10 minutes.',
     handler: 'Handler',
+    startStatus: {
+      notSaved: 'Save the workflow to start running on this schedule.',
+    },
     missingRef: 'Deleted ({{id}})',
     script: 'Script',
     frequency: 'Frequency',

@@ -13,6 +13,19 @@ type Translate = (key: string, options?: Record<string, unknown>) => string;
 export type Frequency = 'daily' | 'weekly' | 'interval' | 'once' | 'cron';
 export type IntervalUnit = 'minutes' | 'hours';
 
+/** The "when" part of a schedule, edited by CadenceFields. */
+export type Cadence = Pick<
+  ScheduleDraft,
+  | 'frequency'
+  | 'time'
+  | 'weekdays'
+  | 'interval_value'
+  | 'interval_unit'
+  | 'run_at'
+  | 'cron_expression'
+  | 'timezone'
+>;
+
 export interface ScheduleDraft {
   name: string;
   description: string;
@@ -138,7 +151,7 @@ export function cronShape(expression?: string | null): CronShape | null {
     : null;
 }
 
-export function draftCron(draft: ScheduleDraft): string {
+export function draftCron(draft: Cadence): string {
   const [hour = '9', minute = '0'] = draft.time.split(':');
   const prefix = `${Number(minute) || 0} ${Number(hour) || 0} * *`;
   if (draft.frequency === 'daily') return `${prefix} *`;
@@ -147,7 +160,7 @@ export function draftCron(draft: ScheduleDraft): string {
   return draft.cron_expression.trim();
 }
 
-export function draftIntervalSeconds(draft: ScheduleDraft): number {
+export function draftIntervalSeconds(draft: Cadence): number {
   const value = Math.max(1, Math.floor(Number(draft.interval_value) || 0));
   return value * (draft.interval_unit === 'hours' ? 3600 : 60);
 }
@@ -163,17 +176,58 @@ export function serverDate(value?: string | null): Date | null {
   return Number.isNaN(date.valueOf()) ? null : date;
 }
 
-/** `datetime-local` value (wall clock in the browser) for an ISO instant. */
-function toLocalInput(value?: string | null): string {
-  const date = serverDate(value);
-  if (!date) return '';
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+function zoneParts(date: Date, timeZone: string): Record<string, number> {
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+    });
+  } catch {
+    return zoneParts(date, 'UTC');
+  }
+  return Object.fromEntries(
+    format
+      .formatToParts(date)
+      .filter((part) => part.type !== 'literal')
+      .map((part) => [part.type, Number(part.value)]),
+  );
 }
 
-function validIsoDate(value: string): string | undefined {
-  if (!value) return undefined;
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? undefined : date.toISOString();
+/** `datetime-local` value: the wall clock of an instant in `timeZone`. */
+export function zonedWallTime(
+  value: string | null | undefined,
+  timeZone: string,
+): string {
+  const date = serverDate(value);
+  if (!date) return '';
+  const p = zoneParts(date, timeZone);
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+/** The instant (ISO, UTC) at which `timeZone` reads the wall clock `wall`. */
+export function wallTimeToIso(
+  wall: string,
+  timeZone: string,
+): string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(wall || '');
+  if (!match) return undefined;
+  const [, y, mo, d, h, mi] = match.map(Number);
+  const target = Date.UTC(y, mo - 1, d, h, mi);
+  let guess = target;
+  // Two passes settle the offset, including across DST changes.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const p = zoneParts(new Date(guess), timeZone);
+    const shown = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+    guess += target - shown;
+  }
+  return new Date(guess).toISOString();
 }
 
 function messageText(chain: unknown): string {
@@ -213,7 +267,7 @@ export function draftFromTask(task?: ScheduledTask | null): ScheduleDraft {
       seconds % 3600 === 0 ? seconds / 3600 : Math.round(seconds / 60),
     ),
     interval_unit: seconds % 3600 === 0 ? 'hours' : 'minutes',
-    run_at: toLocalInput(task.run_at),
+    run_at: zonedWallTime(task.run_at, task.timezone || 'UTC'),
     cron_expression: task.cron_expression || draft.cron_expression,
     timezone: task.timezone || 'UTC',
     action_type: task.action_type === 'bot_message' ? 'bot_message' : 'agent',
@@ -253,7 +307,7 @@ export const PRESERVED_ACTION_TYPES: ScheduleActionType[] = [
 ];
 
 /** The cadence part of a request body for create, update and preview. */
-export function cadencePayload(draft: ScheduleDraft): Record<string, unknown> {
+export function cadencePayload(draft: Cadence): Record<string, unknown> {
   const timezone = draft.timezone || 'UTC';
   if (draft.frequency === 'interval')
     return {
@@ -262,7 +316,7 @@ export function cadencePayload(draft: ScheduleDraft): Record<string, unknown> {
       timezone,
     };
   if (draft.frequency === 'once') {
-    const runAt = validIsoDate(draft.run_at);
+    const runAt = wallTimeToIso(draft.run_at, timezone);
     return {
       schedule_type: 'once',
       timezone,
@@ -341,7 +395,7 @@ export function draftProblem(
   if (draft.frequency === 'weekly' && !draft.weekdays.length)
     return 'schedules.errors.weekdays';
   if (draft.frequency === 'once') {
-    const runAt = validIsoDate(draft.run_at);
+    const runAt = wallTimeToIso(draft.run_at, draft.timezone || 'UTC');
     if (!runAt || new Date(runAt) <= new Date())
       return 'schedules.errors.runAt';
   }
@@ -379,12 +433,16 @@ function weekdayList(days: number[], t: Translate): string {
     .join(t('schedules.when.separator'));
 }
 
-export function formatDateTime(value?: string | null): string {
+export function formatDateTime(
+  value?: string | null,
+  timeZone?: string,
+): string {
   if (!value) return '—';
   const date = serverDate(value);
   return !date
     ? value
     : date.toLocaleString(undefined, {
+        ...(timeZone ? { timeZone } : {}),
         year: 'numeric',
         month: 'numeric',
         day: 'numeric',

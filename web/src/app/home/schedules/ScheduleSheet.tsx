@@ -447,7 +447,10 @@ export default function ScheduleSheet({
                   {upcoming.length > 1 && (
                     <Detail label={t('schedules.thenAt')}>
                       <span className="tabular-nums">
-                        {upcoming.slice(1).map(formatDateTime).join(' · ')}
+                        {upcoming
+                          .slice(1)
+                          .map((value) => formatDateTime(value))
+                          .join(' · ')}
                       </span>
                     </Detail>
                   )}

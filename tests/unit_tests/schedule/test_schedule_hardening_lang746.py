@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +19,7 @@ from langbot.pkg.entity.persistence.execution_lease import ExecutionLeaseScope
 from langbot.pkg.entity.persistence.schedule import ScheduledWorkspaceCounter
 from langbot.pkg.entity.persistence.workspace import Workspace
 from langbot.pkg.persistence.repositories.schedule import SchedulerRepository
+from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
 from langbot.pkg.schedule.clock import FakeClock
 from langbot.pkg.schedule.engine import SchedulerEngine
 from langbot.pkg.schedule.reconciler import WorkflowScheduleReconciler
@@ -343,3 +345,49 @@ async def test_delivery_normalizes_text_components_into_a_platform_chain():
     ):
         chain = platform_message.MessageChain.model_validate(normalize_message_chain(raw))
         assert str(chain) == 'hi'
+
+
+async def test_workspace_timezone_defaults_new_schedules_and_rejects_unknown_zones():
+    from langbot.pkg.api.application.auxiliary import timezone_get, timezone_update, Timezone
+    from langbot.pkg.i18n.workspace import set_workspace_timezone
+
+    engine, repository = await _repository()
+
+    @asynccontextmanager
+    async def tenant_uow(workspace_uuid):
+        async with TenantUnitOfWork(engine, workspace_uuid) as uow:
+            yield uow
+
+    persistence = SimpleNamespace(tenant_uow=tenant_uow, get_db_engine=lambda: engine)
+    app = SimpleNamespace(
+        persistence_mgr=persistence,
+        instance_config=SimpleNamespace(data={}),
+        deployment=SimpleNamespace(mode='local'),
+        scheduler_mgr=SimpleNamespace(repository=repository),
+    )
+    context = SimpleNamespace(workspace_uuid=WORKSPACE)
+    try:
+        assert await timezone_get(app, context, None) == {'timezone': 'UTC', 'configured': False}
+        with pytest.raises(ValueError):
+            await set_workspace_timezone(app, WORKSPACE, 'Mars/Olympus')
+        assert (await timezone_update(app, context, Timezone(timezone='Asia/Shanghai')))['timezone'] == 'Asia/Shanghai'
+        assert await timezone_get(app, context, None) == {'timezone': 'Asia/Shanghai', 'configured': True}
+        service = ScheduleService(app)
+        created = await service.create(
+            WORKSPACE,
+            {'name': 'n', 'schedule_type': 'interval', 'interval_seconds': 600, 'action_spec': _agent_action()},
+        )
+        assert created['timezone'] == 'Asia/Shanghai'
+        explicit = await service.create(
+            WORKSPACE,
+            {
+                'name': 'm',
+                'schedule_type': 'interval',
+                'interval_seconds': 600,
+                'timezone': 'Europe/London',
+                'action_spec': _agent_action(),
+            },
+        )
+        assert explicit['timezone'] == 'Europe/London'
+    finally:
+        await engine.dispose()

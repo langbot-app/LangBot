@@ -19,7 +19,13 @@ from ..context import ExecutionContext, PrincipalType
 from ..secrets import redact_secrets
 from ...entity.persistence.metadata import WorkspaceMetadata
 from ...i18n import SUPPORTED_LANGUAGES
-from ...i18n.workspace import get_workspace_language, set_workspace_language
+from ...i18n.workspace import (
+    DEFAULT_TIMEZONE,
+    get_workspace_language,
+    get_workspace_timezone_setting,
+    set_workspace_language,
+    set_workspace_timezone,
+)
 from ...operation_trace import service as tracing
 from ...pipeline.extension_preferences import normalize_extension_preferences
 from ...utils import constants
@@ -32,6 +38,10 @@ class Empty(Input):
 
 class Language(Input):
     language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN']
+
+
+class Timezone(Input):
+    timezone: str
 
 
 class SandboxRead(Input):
@@ -249,6 +259,15 @@ async def language_get(ap, context, payload):
 
 async def language_update(ap, context, payload):
     return {'language': await set_workspace_language(ap, context.workspace_uuid, payload.language)}
+
+
+async def timezone_get(ap, context, payload):
+    configured = await get_workspace_timezone_setting(ap, context.workspace_uuid, refresh=True)
+    return {'timezone': configured or DEFAULT_TIMEZONE, 'configured': configured is not None}
+
+
+async def timezone_update(ap, context, payload):
+    return {'timezone': await set_workspace_timezone(ap, context.workspace_uuid, payload.timezone), 'configured': True}
 
 
 async def members_list(ap, context, payload):
@@ -723,6 +742,8 @@ def operations() -> list[Operation]:
         Operation('workspace.current', Permission.WORKSPACE_VIEW, workspace_current, Empty, dict),
         Operation('workspace.language.get', Permission.WORKSPACE_VIEW, language_get, Empty, dict),
         Operation('workspace.language.update', Permission.WORKSPACE_UPDATE, language_update, Language, dict, True),
+        Operation('workspace.timezone.get', Permission.WORKSPACE_VIEW, timezone_get, Empty, dict),
+        Operation('workspace.timezone.update', Permission.WORKSPACE_UPDATE, timezone_update, Timezone, dict, True),
         Operation('workspace.member.list', Permission.MEMBER_VIEW, members_list, Empty, list[dict], principals=account),
         Operation(
             'workspace.member.update',
