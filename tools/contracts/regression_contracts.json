@@ -304,7 +304,7 @@
     {"id": "storage.file_upload_roundtrip",
      "area": "storage", "kind": "blackbox", "priority": "P1",
      "description": "Legacy image uploads preserve exact bytes through the public file handle and shared Artifact metadata, while missing handles remain unavailable",
-     "bindings": [{"profile": "scenarios", "case": "file_upload_roundtrip", "checks": ["file_upload", "file_metadata", "file_content_roundtrip", "file_artifact_content", "legacy_alias_delete_guarded", "file_invalid_404"]}],
+     "bindings": [{"profile": "scenarios", "case": "file_upload_roundtrip", "checks": ["file_upload", "file_metadata", "file_content_roundtrip", "file_artifact_content", "image_invalid_extension_rejected", "image_path_separator_rejected", "image_account_artifact", "image_account_metadata", "legacy_alias_delete_guarded", "file_invalid_404"]}],
      "routes": ["POST /api/v1/files/images", "GET /api/v1/files/image/<path:image_key>", "GET /api/v1/artifacts/<artifact_id>", "GET /api/v1/artifacts/<artifact_id>/content"]
     },
     {"id": "storage.skill_content_cas",
