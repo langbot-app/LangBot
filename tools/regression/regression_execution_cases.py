@@ -30,6 +30,7 @@ MODELS = {
     'disconnect': 'mock-stream-disconnect',
     'escape': 'mock-local-path-escape',
 }
+SUPPORTED_INTERRUPT_BACKENDS = frozenset({'docker', 'host', 'nsjail', 'e2b'})
 
 
 def add_cases(profile):
@@ -89,6 +90,14 @@ def _sessions(suite):
     result = _data(suite, 'GET', '/api/v1/box/sessions')
     require(isinstance(result, list), 'Box sessions must be an array')
     return {item['session_id']: item for item in result}
+
+
+def _interrupt_backend(row):
+    before = row.get('box_before_interrupt')
+    backend = before.get('backend_name') if isinstance(before, dict) else None
+    require(backend in SUPPORTED_INTERRUPT_BACKENDS, 'Interrupted Box did not report a supported backend')
+    row['box_backend'] = backend
+    return backend
 
 
 def _scenario_box_id(suite, identity):
@@ -336,6 +345,7 @@ def run_case(suite, case, row, *, before_cancel=None):
                 ),
             )
             row['box_after_interrupt'] = _sessions(suite).get(row['box_session_id'])
+            backend = checked(row, 'box_backend', lambda: _interrupt_backend(row))
             config = _agent_config(suite, box_key, 'fault_interrupt_check_model', box=True)
             _data(suite, 'PUT', f'/api/v1/agents/{agent}', {'config': config})
             recovery = _stream(suite, agent, scope, row, frame_key='recovery_frames')
@@ -359,6 +369,32 @@ def run_case(suite, case, row, *, before_cancel=None):
                         'Interrupted shell cleanup failed: ' + json.dumps(calls, ensure_ascii=False),
                     ),
                 )
+            checked(
+                row,
+                'session_recycled',
+                lambda: require(
+                    isinstance(row['box_after_recovery'], dict)
+                    and isinstance(row['box_before_interrupt'].get('session_generation'), str)
+                    and bool(row['box_before_interrupt']['session_generation'])
+                    and isinstance(row['box_after_recovery'].get('session_generation'), str)
+                    and bool(row['box_after_recovery']['session_generation'])
+                    and row['box_after_recovery'].get('backend_name') == backend
+                    and (
+                        row['box_before_interrupt']['session_generation']
+                        != row['box_after_recovery']['session_generation']
+                    ),
+                    'Interrupted Box session was not cleanly recycled: '
+                    + json.dumps(
+                        {
+                            'backend': backend,
+                            'before': row.get('box_before_interrupt'),
+                            'after_interrupt': row.get('box_after_interrupt'),
+                            'after_recovery': row.get('box_after_recovery'),
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
         elif scenario == 'execution.retry_side_effects':
             checked(
                 row,

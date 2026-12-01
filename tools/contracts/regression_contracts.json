@@ -233,7 +233,7 @@
     {"id": "runtime.box_session_recovery",
      "area": "runtime", "kind": "blackbox", "priority": "P0",
      "description": "Box Runtime halts interrupted executions, returns the session to idle, and completes follow-up tool runs",
-     "bindings": [{"profile": "scenarios", "case": "execution.cancel_cleanup", "checks": ["exec_active", "exec_stopped", "no_late_side_effect", "box_idle"]}, {"profile": "scenarios", "case": "execution.timeout_cleanup", "checks": ["exec_active", "exec_stopped", "no_late_side_effect", "box_idle"]}],
+     "bindings": [{"profile": "scenarios", "case": "execution.cancel_cleanup", "checks": ["exec_active", "exec_stopped", "session_recycled", "no_late_side_effect", "box_idle"]}, {"profile": "scenarios", "case": "execution.timeout_cleanup", "checks": ["exec_active", "exec_stopped", "session_recycled", "no_late_side_effect", "box_idle"]}],
      "routes": ["GET /api/v1/box/sessions"]
     },
     {"id": "retrieval.vector_lifecycle",
