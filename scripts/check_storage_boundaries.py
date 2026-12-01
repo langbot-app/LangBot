@@ -53,6 +53,7 @@ LIBS_PREFIX = 'src/langbot/libs/'
 ALLOWED_STORAGE_FILES = frozenset(
     {
         'src/langbot/pkg/vector/vdbs/pgvector_db.py',
+        'src/langbot/pkg/vector/vdbs/chroma_fts.py',
     }
 )
 
