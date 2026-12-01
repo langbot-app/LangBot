@@ -49,6 +49,10 @@ _PLUGIN_OWNER_FIELDS = frozenset({'owner_type', 'owner_ref', 'owner_key'})
 
 def _user_input(data: dict[str, Any] | None) -> dict[str, Any]:
     data = dict(data or {})
+    # Clients historically send the owner of a user-created task; only that
+    # value is accepted, the owner is never caller-controlled otherwise.
+    if data.get('owner_type') == 'user':
+        data.pop('owner_type')
     unknown = sorted(key for key in data if key not in _USER_FIELDS)
     if unknown:
         raise ValueError(f'unsupported schedule fields: {", ".join(unknown)}')

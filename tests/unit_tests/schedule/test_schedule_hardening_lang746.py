@@ -212,6 +212,20 @@ async def test_update_rejects_scheduler_owned_fields_and_keeps_retry_policy():
                 await service.update(WORKSPACE, created['uuid'], {field: 'x'})
         with pytest.raises(ValueError, match='unsupported schedule fields'):
             await service.create(WORKSPACE, {'name': 'x', 'status': 'paused', 'action_spec': _agent_action()})
+        with pytest.raises(ValueError, match='unsupported schedule fields'):
+            await service.create(WORKSPACE, {'name': 'x', 'owner_type': 'plugin', 'action_spec': _agent_action()})
+        # The WebUI marks its own tasks as user-owned; that stays accepted.
+        mine = await service.create(
+            WORKSPACE,
+            {
+                'name': 'ui',
+                'owner_type': 'user',
+                'schedule_type': 'interval',
+                'interval_seconds': 600,
+                'action_spec': _agent_action(),
+            },
+        )
+        assert mine['owner_type'] == 'user'
         updated = await service.update(WORKSPACE, created['uuid'], {'interval_seconds': 1200})
         assert updated['interval_seconds'] == 1200
         assert updated['retry_policy_json']['max_attempts'] == 2
@@ -315,3 +329,17 @@ async def test_reprojecting_an_unchanged_interval_keeps_its_pending_occurrence()
         assert changed.interval_seconds == 3600
     finally:
         await engine.dispose()
+
+
+async def test_delivery_normalizes_text_components_into_a_platform_chain():
+    from langbot.pkg.platform.schedule_delivery import normalize_message_chain
+    from langbot_plugin.api.entities.builtin.platform import message as platform_message
+
+    for raw in (
+        {'type': 'text', 'text': 'hi'},
+        [{'type': 'text', 'text': 'hi'}],
+        'hi',
+        [{'type': 'Plain', 'text': 'hi'}],
+    ):
+        chain = platform_message.MessageChain.model_validate(normalize_message_chain(raw))
+        assert str(chain) == 'hi'

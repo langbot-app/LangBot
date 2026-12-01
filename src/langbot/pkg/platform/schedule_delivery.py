@@ -22,6 +22,24 @@ def _value(obj: Any, key: str, default: Any = None) -> Any:
     return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
 
 
+def normalize_message_chain(message_chain: Any) -> list[dict]:
+    """Accept one component or a list, and plain ``text`` components.
+
+    Scheduler producers build simple text messages; the platform message chain
+    needs a list of typed components (``Plain`` for text).
+    """
+    if isinstance(message_chain, str):
+        message_chain = [{'type': 'Plain', 'text': message_chain}]
+    elif isinstance(message_chain, dict):
+        message_chain = [message_chain]
+    normalized = []
+    for component in message_chain or []:
+        if isinstance(component, dict) and str(component.get('type', '')).lower() in {'text', 'plain'}:
+            component = {**component, 'type': 'Plain', 'text': str(component.get('text') or '')}
+        normalized.append(component)
+    return normalized
+
+
 class ScheduleDeliveryService:
     """Deliver a validated message through the normal platform service."""
 
@@ -53,6 +71,7 @@ class ScheduleDeliveryService:
         *,
         run_id: str | None = None,
     ) -> str | None:
+        message_chain = normalize_message_chain(message_chain)
         execution_context = await self._execution_context(workspace_uuid, bot_uuid)
         bot = await self._bot(workspace_uuid, bot_uuid, execution_context)
         if bot is None:

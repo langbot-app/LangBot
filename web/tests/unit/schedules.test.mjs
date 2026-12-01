@@ -4,31 +4,33 @@ import { loadTs } from './load-ts.mjs';
 
 const {
   buildSchedulePayload,
+  cadencePayload,
+  cronShape,
+  draftFromTask,
+  draftProblem,
+  emptyDraft,
   previewForDisplay,
   recentRunsForDisplay,
+  runReason,
   scheduleDescription,
+  serverDate,
   targetsForDisplay,
 } = loadTs(new URL('../../src/app/home/schedules/helpers.ts', import.meta.url));
 
-const draft = {
+// A translator that shows the key and its options, enough to check wiring.
+const t = (key, options) =>
+  options ? `${key}${JSON.stringify(options)}` : key;
+
+const draft = () => ({
+  ...emptyDraft(),
   name: 'renamed',
   description: 'updated description',
-  schedule_type: 'cron',
-  cron_expression: '0 8 * * 1-5',
-  interval_seconds: '3600',
-  run_at: '',
   timezone: 'Asia/Shanghai',
-  action_type: 'agent',
   agent_uuid: 'new-agent',
   prompt_template: 'new prompt',
-  conversation_mode: 'isolated',
-  delivery_mode: 'none',
-  delivery_condition: 'always',
-  bot_uuid: '',
-  target_type: 'group',
-  target_id: '',
-  message: '',
-};
+  bot_uuid: 'bot',
+  target_id: 'team',
+});
 
 test('schedule list uses the embedded five-run summary without fetching runs', () => {
   const task = {
@@ -43,27 +45,197 @@ test('schedule list uses the embedded five-run summary without fetching runs', (
       { status: 'failed' },
     ],
   };
-
   assert.deepEqual(recentRunsForDisplay(task), task.recent_runs_json.slice(1));
 });
 
-test('schedule descriptions cover fixed intervals and cron expressions', () => {
+test('server timestamps without an offset are UTC', () => {
   assert.equal(
-    scheduleDescription({
-      schedule_type: 'interval',
-      interval_seconds: 3600,
-      timezone: 'UTC',
-    }),
+    serverDate('2026-12-01T09:00:00').toISOString(),
+    '2026-12-01T09:00:00.000Z',
+  );
+  assert.equal(
+    serverDate('2026-12-01T09:00:00+08:00').toISOString(),
+    '2026-12-01T01:00:00.000Z',
+  );
+  assert.equal(serverDate(null), null);
+  assert.equal(serverDate('nonsense'), null);
+});
+
+test('the builder recognizes daily and weekly cron expressions', () => {
+  assert.deepEqual(cronShape('30 8 * * *'), {
+    frequency: 'daily',
+    time: '08:30',
+    weekdays: [1, 2, 3, 4, 5, 6, 0],
+  });
+  assert.deepEqual(cronShape('0 9 * * 1-5'), {
+    frequency: 'weekly',
+    time: '09:00',
+    weekdays: [1, 2, 3, 4, 5],
+  });
+  assert.deepEqual(cronShape('0 9 * * 0,6').weekdays, [6, 0]);
+  assert.deepEqual(cronShape('0 9 * * 7').weekdays, [0]);
+  assert.equal(cronShape('*/5 * * * *'), null);
+  assert.equal(cronShape('0 10 28 * *'), null);
+});
+
+test('friendly cadences round-trip through cron', () => {
+  const weekly = {
+    ...draft(),
+    frequency: 'weekly',
+    time: '08:30',
+    weekdays: [1, 3, 5],
+  };
+  assert.deepEqual(cadencePayload(weekly), {
+    schedule_type: 'cron',
+    cron_expression: '30 8 * * 1,3,5',
+    timezone: 'Asia/Shanghai',
+  });
+  const workdays = { ...weekly, weekdays: [1, 2, 3, 4, 5] };
+  assert.equal(cadencePayload(workdays).cron_expression, '30 8 * * 1-5');
+  const interval = {
+    ...draft(),
+    frequency: 'interval',
+    interval_value: '15',
+    interval_unit: 'minutes',
+  };
+  assert.deepEqual(cadencePayload(interval), {
+    schedule_type: 'interval',
+    interval_seconds: 900,
+    timezone: 'Asia/Shanghai',
+  });
+  const restored = draftFromTask({
+    name: 'x',
+    schedule_type: 'cron',
+    cron_expression: '30 8 * * 1,3,5',
+    timezone: 'UTC',
+    action_type: 'agent',
+    action_spec: {},
+  });
+  assert.equal(restored.frequency, 'weekly');
+  assert.deepEqual(restored.weekdays, [1, 3, 5]);
+  assert.equal(restored.time, '08:30');
+});
+
+test('descriptions read like sentences', () => {
+  assert.equal(
+    scheduleDescription(
+      { schedule_type: 'cron', cron_expression: '0 9 * * 1-5' },
+      t,
+    ),
+    'schedules.when.at{"days":"schedules.when.weekdays","time":"09:00"}',
+  );
+  assert.equal(
+    scheduleDescription(
+      { schedule_type: 'interval', interval_seconds: 3600 },
+      t,
+    ),
+    'schedules.when.everyHour',
+  );
+  assert.equal(
+    scheduleDescription(
+      { schedule_type: 'interval', interval_seconds: 900 },
+      t,
+    ),
+    'schedules.when.everyMinutes{"count":15}',
+  );
+  assert.equal(
+    scheduleDescription(
+      { schedule_type: 'cron', cron_expression: '0 10 28 * *' },
+      t,
+    ),
+    'schedules.when.monthly{"day":28,"time":"10:00"}',
+  );
+  assert.equal(
+    scheduleDescription(
+      { schedule_type: 'cron', cron_expression: '*/5 * * * *' },
+      t,
+    ),
+    'schedules.when.cron{"expression":"*/5 * * * *"}',
+  );
+  // Without a translator the compact legacy text is kept.
+  assert.equal(
+    scheduleDescription({ schedule_type: 'interval', interval_seconds: 3600 }),
     'Every 1h',
   );
+});
+
+test('an Agent task sends its answer to a chat only when asked to', () => {
+  const kept = buildSchedulePayload({ ...draft(), deliver: false });
+  assert.deepEqual(kept.action_spec.response_delivery, {
+    mode: 'none',
+    condition: 'always',
+  });
+  assert.equal(kept.action_spec.conversation_mode, 'isolated');
+  assert.equal(kept.owner_type, undefined);
+
+  const sent = buildSchedulePayload({
+    ...draft(),
+    deliver: true,
+    continue_session: true,
+    delivery_condition: 'on_non_empty',
+  });
+  assert.deepEqual(sent.action_spec, {
+    type: 'agent',
+    agent_uuid: 'new-agent',
+    prompt_template: 'new prompt',
+    conversation_mode: 'target_session',
+    response_delivery: {
+      mode: 'bot_target',
+      condition: 'on_non_empty',
+      bot_uuid: 'bot',
+      target: { target_type: 'group', target_id: 'team' },
+    },
+  });
+  assert.deepEqual(sent.retry_policy, { max_attempts: 0 });
+  assert.equal(sent.misfire_policy, 'skip');
+  assert.equal(sent.timeout_seconds, 300);
+});
+
+test('a message task sends a platform text component', () => {
+  const payload = buildSchedulePayload({
+    ...draft(),
+    action_type: 'bot_message',
+    message: 'hello',
+  });
+  assert.deepEqual(payload.action_spec.message_chain, [
+    { type: 'Plain', text: 'hello' },
+  ]);
   assert.equal(
-    scheduleDescription({
+    draftFromTask({
+      ...payload,
       schedule_type: 'cron',
-      cron_expression: '0 9 * * 1-5',
-      timezone: 'Asia/Shanghai',
-    }),
-    '0 9 * * 1-5',
+      action_type: 'bot_message',
+    }).message,
+    'hello',
   );
+});
+
+test('draft problems name the first missing piece', () => {
+  assert.equal(
+    draftProblem({ ...draft(), name: ' ' }),
+    'schedules.errors.name',
+  );
+  assert.equal(
+    draftProblem({ ...draft(), agent_uuid: '' }),
+    'schedules.errors.agent',
+  );
+  assert.equal(
+    draftProblem({ ...draft(), target_id: '' }),
+    'schedules.errors.target',
+  );
+  assert.equal(
+    draftProblem({ ...draft(), deliver: false, target_id: '' }),
+    null,
+  );
+  assert.equal(
+    draftProblem({ ...draft(), frequency: 'weekly', weekdays: [] }),
+    'schedules.errors.weekdays',
+  );
+  assert.equal(
+    draftProblem({ ...draft(), frequency: 'once', run_at: '2001-01-01T00:00' }),
+    'schedules.errors.runAt',
+  );
+  assert.equal(draftProblem(draft()), null);
 });
 
 test('preview keeps future occurrences and DST warnings for the wizard', () => {
@@ -90,6 +262,19 @@ test('run details expose target subrows when a workflow fans out', () => {
   assert.deepEqual(targetsForDisplay({}), []);
 });
 
+test('known run reasons are explained and unknown ones shown as-is', () => {
+  assert.equal(
+    runReason({ status_reason: 'bot_not_found' }, t),
+    'schedules.reasons.bot_not_found',
+  );
+  assert.equal(
+    runReason({ status_reason: 'custom_reason' }, t),
+    'custom_reason',
+  );
+  assert.equal(runReason({ error_message: 'boom' }, t), 'boom');
+  assert.equal(runReason({}, t), null);
+});
+
 test('editing a plugin task preserves ownership and plugin action data', () => {
   const actionSpec = {
     type: 'plugin_handler',
@@ -97,7 +282,7 @@ test('editing a plugin task preserves ownership and plugin action data', () => {
     handler_key: 'daily-report',
     payload: { format: 'brief' },
   };
-  const payload = buildSchedulePayload(draft, {
+  const payload = buildSchedulePayload(draft(), {
     owner_type: 'plugin',
     owner_ref: 'installation',
     owner_key: 'daily-report',
@@ -105,32 +290,28 @@ test('editing a plugin task preserves ownership and plugin action data', () => {
     action_type: 'plugin_handler',
     action_spec: actionSpec,
   });
-
   assert.equal(payload.owner_type, undefined);
   assert.equal(payload.action_type, 'plugin_handler');
   assert.deepEqual(payload.action_spec, actionSpec);
-  assert.equal(payload.cron_expression, draft.cron_expression);
+  assert.equal(payload.cron_expression, '0 9 * * *');
 });
 
 test('editing a workflow task only sends non-definition fields', () => {
-  const actionSpec = {
-    type: 'workflow',
-    workflow_uuid: 'workflow',
-    start_step_id: 'start',
-    targets: [{ type: 'group', id: 'target' }],
-  };
   const payload = buildSchedulePayload(
-    { ...draft, schedule_type: 'interval', interval_seconds: '120' },
+    { ...draft(), frequency: 'interval', interval_value: '2' },
     {
       owner_type: 'workflow',
       owner_ref: 'workflow',
       owner_key: 'start',
       owner_plugin_id: null,
       action_type: 'workflow',
-      action_spec: actionSpec,
+      action_spec: {
+        type: 'workflow',
+        workflow_uuid: 'workflow',
+        start_step_id: 'start',
+      },
     },
   );
-
   assert.deepEqual(payload, {
     name: 'renamed',
     description: 'updated description',
