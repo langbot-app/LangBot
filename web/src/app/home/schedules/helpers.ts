@@ -39,14 +39,18 @@ export interface ScheduleDraft {
   run_at: string;
   cron_expression: string;
   timezone: string;
-  action_type: 'agent' | 'bot_message';
+  /**
+   * conversation: the bot acts in a chat; bot_message: a fixed message;
+   * agent: an Agent runs in the background and sends nothing.
+   */
+  action_type: 'conversation' | 'bot_message' | 'agent';
+  /** conversation: the bot's route decides, or one chosen Agent. */
+  processor_mode: 'route' | 'agent';
   agent_uuid: string;
+  /** The task (conversation instruction or background Agent prompt). */
   prompt_template: string;
-  /** Send what the Agent produced to a chat. */
-  deliver: boolean;
-  /** Continue the target chat's conversation instead of a private one. */
-  continue_session: boolean;
-  delivery_condition: 'always' | 'on_failure' | 'on_non_empty';
+  /** The Agent may decide not to speak this time. */
+  allow_skip: boolean;
   bot_uuid: string;
   target_type: string;
   target_id: string;
@@ -78,12 +82,11 @@ export function emptyDraft(): ScheduleDraft {
     run_at: '',
     cron_expression: '0 9 * * *',
     timezone: localTimezone(),
-    action_type: 'agent',
+    action_type: 'conversation',
+    processor_mode: 'route',
     agent_uuid: '',
     prompt_template: '',
-    deliver: true,
-    continue_session: false,
-    delivery_condition: 'always',
+    allow_skip: true,
     bot_uuid: '',
     target_type: 'group',
     target_id: '',
@@ -241,6 +244,48 @@ function messageText(chain: unknown): string {
     .join('');
 }
 
+function actionDraft(
+  type: ScheduleActionType,
+  action: Record<string, any>,
+  delivery: Record<string, any>,
+): Pick<
+  ScheduleDraft,
+  | 'action_type'
+  | 'processor_mode'
+  | 'agent_uuid'
+  | 'prompt_template'
+  | 'allow_skip'
+> {
+  if (type === 'bot_message')
+    return {
+      action_type: 'bot_message',
+      processor_mode: 'route',
+      agent_uuid: '',
+      prompt_template: '',
+      allow_skip: true,
+    };
+  if (type === 'conversation') {
+    const processor = action.processor || {};
+    return {
+      action_type: 'conversation',
+      processor_mode: processor.mode === 'agent' ? 'agent' : 'route',
+      agent_uuid: processor.agent_uuid || '',
+      prompt_template: action.instruction || '',
+      allow_skip: action.allow_skip !== false,
+    };
+  }
+  // Older Agent tasks that delivered to a chat now run as "this Agent, in
+  // that chat"; editing saves them in that form.
+  const delivered = delivery.mode === 'bot_target';
+  return {
+    action_type: delivered ? 'conversation' : 'agent',
+    processor_mode: 'agent',
+    agent_uuid: action.agent_uuid || '',
+    prompt_template: action.prompt_template || '',
+    allow_skip: delivery.condition !== 'always',
+  };
+}
+
 export function draftFromTask(task?: ScheduledTask | null): ScheduleDraft {
   const draft = emptyDraft();
   if (!task) return draft;
@@ -270,13 +315,7 @@ export function draftFromTask(task?: ScheduledTask | null): ScheduleDraft {
     run_at: zonedWallTime(task.run_at, task.timezone || 'UTC'),
     cron_expression: task.cron_expression || draft.cron_expression,
     timezone: task.timezone || 'UTC',
-    action_type: task.action_type === 'bot_message' ? 'bot_message' : 'agent',
-    agent_uuid: action.agent_uuid || '',
-    prompt_template: action.prompt_template || '',
-    deliver:
-      task.action_type === 'agent' ? delivery.mode === 'bot_target' : true,
-    continue_session: action.conversation_mode === 'target_session',
-    delivery_condition: delivery.condition || 'always',
+    ...actionDraft(task.action_type, action, delivery),
     bot_uuid: action.bot_uuid || delivery.bot_uuid || '',
     target_type: target.target_type || 'group',
     target_id: target.target_id || '',
@@ -356,22 +395,27 @@ export function buildSchedulePayload(
     target_type: draft.target_type,
     target_id: draft.target_id.trim(),
   };
-  if (draft.action_type === 'agent') {
+  if (draft.action_type === 'conversation') {
+    schedule.action_type = 'conversation';
+    schedule.action_spec = {
+      type: 'conversation',
+      bot_uuid: draft.bot_uuid,
+      target,
+      processor:
+        draft.processor_mode === 'agent'
+          ? { mode: 'agent', agent_uuid: draft.agent_uuid }
+          : { mode: 'route' },
+      instruction: draft.prompt_template,
+      allow_skip: draft.allow_skip,
+    };
+  } else if (draft.action_type === 'agent') {
     schedule.action_type = 'agent';
     schedule.action_spec = {
       type: 'agent',
       agent_uuid: draft.agent_uuid,
       prompt_template: draft.prompt_template,
-      conversation_mode:
-        draft.deliver && draft.continue_session ? 'target_session' : 'isolated',
-      response_delivery: draft.deliver
-        ? {
-            mode: 'bot_target',
-            condition: draft.delivery_condition,
-            bot_uuid: draft.bot_uuid,
-            target,
-          }
-        : { mode: 'none', condition: 'always' },
+      conversation_mode: 'isolated',
+      response_delivery: { mode: 'none', condition: 'always' },
     };
   } else {
     schedule.action_type = 'bot_message';
@@ -405,13 +449,16 @@ export function draftProblem(
     return 'schedules.errors.interval';
   if (existing && PRESERVED_ACTION_TYPES.includes(existing.action_type))
     return null;
-  const needsTarget = draft.action_type === 'bot_message' || draft.deliver;
-  if (draft.action_type === 'agent') {
-    if (!draft.agent_uuid) return 'schedules.errors.agent';
-    if (!draft.prompt_template.trim()) return 'schedules.errors.prompt';
-  } else if (!draft.message.trim()) return 'schedules.errors.message';
+  const needsTarget = draft.action_type !== 'agent';
+  const needsAgent =
+    draft.action_type === 'agent' ||
+    (draft.action_type === 'conversation' && draft.processor_mode === 'agent');
   if (needsTarget && !draft.bot_uuid) return 'schedules.errors.bot';
   if (needsTarget && !draft.target_id.trim()) return 'schedules.errors.target';
+  if (needsAgent && !draft.agent_uuid) return 'schedules.errors.agent';
+  if (draft.action_type === 'bot_message') {
+    if (!draft.message.trim()) return 'schedules.errors.message';
+  } else if (!draft.prompt_template.trim()) return 'schedules.errors.prompt';
   return null;
 }
 
@@ -546,6 +593,16 @@ export function targetsForDisplay(
 
 /** Known machine reasons get a sentence; unknown ones are shown as-is. */
 export const KNOWN_REASONS = [
+  'agent_skipped',
+  'agent_sent',
+  'no_route',
+  'route_processor_unsupported',
+  'session_banned',
+  'outbound_blocked',
+  'bot_not_running',
+  'processor_not_found',
+  'agent_execution_failed',
+  'execution_binding_unavailable',
   'bot_not_found',
   'bot_disabled',
   'agent_not_found',
@@ -572,4 +629,25 @@ export function runReason(
   const reason = run.status_reason || '';
   if (KNOWN_REASONS.includes(reason)) return t(`schedules.reasons.${reason}`);
   return reason || run.error_message || null;
+}
+
+/**
+ * The chat a monitoring session belongs to: `group_x`, `person_x`, or a
+ * group member's session `groupmember_<len(group)>_<group>_<sender>`.
+ */
+export function sessionTarget(
+  sessionId: string,
+): { target_type: 'group' | 'person'; target_id: string } | null {
+  const member = /^groupmember_(\d+)_/.exec(sessionId);
+  if (member) {
+    const length = Number(member[1]);
+    const id = sessionId.slice(member[0].length, member[0].length + length);
+    return id.length === length
+      ? { target_type: 'group', target_id: id }
+      : null;
+  }
+  const plain = /^(group|person)_(.+)$/.exec(sessionId);
+  return plain
+    ? { target_type: plain[1] as 'group' | 'person', target_id: plain[2] }
+    : null;
 }

@@ -728,6 +728,7 @@ const zhHans = {
     circuitOpen: '冷却中',
     action: '动作',
     actions: {
+      conversation: '聊天发言',
       all: '全部',
       agent: 'Agent',
       bot_message: '发送消息',
@@ -736,13 +737,17 @@ const zhHans = {
       box_script: '沙盒脚本',
     },
     kinds: {
-      agent: {
-        title: '让 Agent 执行',
-        hint: '每次给 Agent 一个任务，可以把回答发到聊天里。',
+      conversation: {
+        title: '在聊天里说话',
+        hint: '到点时机器人在某个聊天里主动发言，和平时回复的方式一样。',
       },
       bot_message: {
-        title: '发送一条消息',
+        title: '发送固定消息',
         hint: '由机器人把固定内容发到群或个人。',
+      },
+      agent: {
+        title: '在后台执行',
+        hint: '让 Agent 做一件事，不发到聊天里。',
       },
     },
     sections: {
@@ -758,19 +763,13 @@ const zhHans = {
     agent: 'Agent',
     selectAgent: '选择 Agent',
     prompt: '任务内容',
-    promptHint: '每次运行时作为消息发给 Agent。',
     promptPlaceholder: '例如：用五条要点总结今天的 AI 新闻。',
-    deliverResult: '把回答发到聊天',
-    deliverResultHint: '关闭时回答只保存在运行记录里。',
     deliveryCondition: '什么时候发送',
     conditions: {
       always: '每次都发',
       on_non_empty: '有内容时才发',
       on_failure: '仅在失败时通知',
     },
-    continueSession: '接续该聊天的上下文',
-    continueSessionHint:
-      '开启后 Agent 能看到这个聊天之前的消息；关闭时每次都从头开始。',
     bot: '机器人',
     selectBot: '选择机器人',
     noBots: '请先创建一个机器人才能发送消息。',
@@ -783,6 +782,22 @@ const zhHans = {
     targetIdPlaceholder: '群号或用户 ID',
     message: '消息内容',
     messagePlaceholder: '例如：周会 10 分钟后开始。',
+    recentChats: '最近的会话',
+    noRecentChats: '这个机器人最近没有会话。',
+    inChat: '在哪个聊天',
+    handledBy: '由谁处理',
+    handledByRoute: '按机器人平时的处理方式',
+    handledByRouteHint:
+      '使用机器人对这个聊天的路由，人设和上下文都和平时一致。',
+    handledByAgent: '指定一个 Agent',
+    instructionHint:
+      '到点时要它做什么。会作为任务说明交给它，不会当成用户消息。',
+    instructionPlaceholder: '例如：跟大家打个招呼，并列出今天的会议。',
+    backgroundHint: '结果不会发到聊天里，可在运行记录中查看。',
+    allowSkip: '允许它这次不发',
+    allowSkipHint: '没有值得说的内容时，它可以选择这次不打扰。',
+    yes: '是',
+    no: '否',
     handler: '处理器',
     startStatus: {
       notSaved: '保存工作流后开始按时间运行。',
@@ -903,6 +918,17 @@ const zhHans = {
       retry: '重试',
     },
     reasons: {
+      agent_skipped: '它判断这次不需要发送。',
+      agent_sent: '它自己把消息发出去了。',
+      no_route: '机器人没有处理这个聊天的路由。',
+      route_processor_unsupported:
+        '这个聊天由工作流或命令处理，请改用工作流的定时起点。',
+      session_banned: '机器人不在这个聊天里说话（访问控制）。',
+      outbound_blocked: '消息被机器人的输出规则拦下了。',
+      bot_not_running: '机器人没有在运行。',
+      processor_not_found: 'Agent 或 Chat 已不存在。',
+      agent_execution_failed: 'Agent 运行时出错。',
+      execution_binding_unavailable: '这个工作区目前不在本实例上运行。',
       bot_not_found: '机器人已不存在。',
       bot_disabled: '机器人已停用。',
       agent_not_found: 'Agent 已不存在。',

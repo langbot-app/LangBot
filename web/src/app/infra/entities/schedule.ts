@@ -3,7 +3,12 @@ export type ScheduleStatus =
 
 export type ScheduleOwnerType = 'user' | 'plugin' | 'workflow';
 export type ScheduleActionType =
-  'agent' | 'bot_message' | 'plugin_handler' | 'workflow' | 'box_script';
+  | 'conversation'
+  | 'agent'
+  | 'bot_message'
+  | 'plugin_handler'
+  | 'workflow'
+  | 'box_script';
 export type ScheduleType = 'cron' | 'interval' | 'once';
 
 export interface ScheduleTarget {
@@ -34,6 +39,17 @@ export interface BotMessageActionSpec {
   message_chain: unknown;
 }
 
+/** The bot acts in one conversation when the task is due. */
+export interface ConversationActionSpec {
+  type: 'conversation';
+  bot_uuid: string;
+  target: ScheduleTarget;
+  processor: { mode: 'route' } | { mode: 'agent'; agent_uuid: string };
+  instruction: string;
+  allow_skip: boolean;
+  instruction_author?: 'member' | 'agent' | 'end_user';
+}
+
 export interface WorkflowActionSpec {
   type: 'workflow';
   workflow_uuid: string;
@@ -42,6 +58,7 @@ export interface WorkflowActionSpec {
 }
 
 export type ScheduleActionSpec =
+  | ConversationActionSpec
   | AgentActionSpec
   | BotMessageActionSpec
   | WorkflowActionSpec

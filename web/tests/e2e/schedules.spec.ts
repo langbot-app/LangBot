@@ -353,11 +353,9 @@ for (const kind of ['daily', 'interval', 'once'] as const) {
     const dialog = page.getByRole('dialog', { name: 'New schedule' });
     const name = 'Created ' + kind;
     await dialog.getByLabel('Name').fill(name);
+    await dialog.getByRole('radio', { name: /Run in the background/ }).click();
     await choose(dialog, page, 'Agent', 'Summary writer');
     await dialog.getByLabel('Task', { exact: true }).fill('Publish report');
-    await dialog
-      .getByRole('switch', { name: 'Send the answer to a chat' })
-      .click();
     const timezone = kind === 'daily' ? 'America/New_York' : 'UTC';
     await dialog.getByRole('combobox', { name: 'Time zone' }).click();
     await page.getByPlaceholder('Search time zones').fill(timezone);
@@ -418,10 +416,10 @@ test('saving explains what is missing instead of sending an incomplete task', as
     'Give the schedule a name.',
   );
   await dialog.getByLabel('Name').fill('Reminder');
-  await dialog.getByRole('radio', { name: /Send a message/ }).click();
+  await dialog.getByRole('radio', { name: /Send a fixed message/ }).click();
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog.getByRole('status')).toHaveText(
-    'Write the message to send.',
+    'Choose the bot that sends it.',
   );
   expect(callsTo(requests, 'POST', '')).toHaveLength(0);
 });

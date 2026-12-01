@@ -723,6 +723,7 @@ const zhHant = {
     circuitOpen: '冷卻中',
     action: '動作',
     actions: {
+      conversation: '聊天發言',
       all: '全部',
       agent: 'Agent',
       bot_message: '發送消息',
@@ -731,13 +732,17 @@ const zhHant = {
       box_script: '沙盒腳本',
     },
     kinds: {
-      agent: {
-        title: '讓 Agent 執行',
-        hint: '每次給 Agent 一個任務，可以把回答發到聊天裡。',
+      conversation: {
+        title: '在聊天裡說話',
+        hint: '到點時機器人在某個聊天裡主動發言，和平時回複的方式一樣。',
       },
       bot_message: {
-        title: '發送一條消息',
+        title: '發送固定消息',
         hint: '由機器人把固定內容發到群或個人。',
+      },
+      agent: {
+        title: '在後台執行',
+        hint: '讓 Agent 做一件事，不發到聊天裡。',
       },
     },
     sections: {
@@ -753,19 +758,13 @@ const zhHant = {
     agent: 'Agent',
     selectAgent: '選擇 Agent',
     prompt: '任務內容',
-    promptHint: '每次運行時作為消息發給 Agent。',
     promptPlaceholder: '例如：用五條要點總結今天的 AI 新聞。',
-    deliverResult: '把回答發到聊天',
-    deliverResultHint: '關閉時回答只保存在運行記錄裡。',
     deliveryCondition: '什麼時候發送',
     conditions: {
       always: '每次都發',
       on_non_empty: '有內容時才發',
       on_failure: '僅在失敗時通知',
     },
-    continueSession: '接續該聊天的上下文',
-    continueSessionHint:
-      '開啟後 Agent 能看到這個聊天之前的消息；關閉時每次都从頭開始。',
     bot: '機器人',
     selectBot: '選擇機器人',
     noBots: '請先創建一個機器人才能發送消息。',
@@ -778,6 +777,22 @@ const zhHant = {
     targetIdPlaceholder: '群號或用戶 ID',
     message: '消息內容',
     messagePlaceholder: '例如：週會 10 分鐘後開始。',
+    recentChats: '最近的會話',
+    noRecentChats: '這個機器人最近沒有會話。',
+    inChat: '在哪個聊天',
+    handledBy: '由谁處理',
+    handledByRoute: '按機器人平時的處理方式',
+    handledByRouteHint:
+      '使用機器人對這個聊天的路由，人設和上下文都和平時一致。',
+    handledByAgent: '指定一個 Agent',
+    instructionHint:
+      '到點時要它做什麼。會作為任務說明交給它，不會當成用戶消息。',
+    instructionPlaceholder: '例如：跟大家打個招呼，并列出今天的會議。',
+    backgroundHint: '結果不會發到聊天裡，可在運行記錄中查看。',
+    allowSkip: '允許它這次不發',
+    allowSkipHint: '沒有值得說的內容時，它可以選擇這次不打擾。',
+    yes: '是',
+    no: '否',
     handler: '處理器',
     startStatus: {
       notSaved: '保存工作流後開始按時間運行。',
@@ -818,7 +833,7 @@ const zhHant = {
       '3': '重試 2 次',
     },
     catchUp: '補跑錯過的運行',
-    catchUpHint: '到點時 LangBot 不在運行的话，恢復後補跑一次。',
+    catchUpHint: '到點時 LangBot 不在運行的話，恢復後補跑一次。',
     catchUpOn: '恢復後補跑一次',
     catchUpOff: '跳過',
     when: {
@@ -898,6 +913,17 @@ const zhHant = {
       retry: '重試',
     },
     reasons: {
+      agent_skipped: '它判斷這次不需要發送。',
+      agent_sent: '它自己把消息發出去了。',
+      no_route: '機器人沒有處理這個聊天的路由。',
+      route_processor_unsupported:
+        '這個聊天由工作流或命令處理，請改用工作流的定時起點。',
+      session_banned: '機器人不在這個聊天裡說話（訪問控制）。',
+      outbound_blocked: '消息被機器人的輸出規則攔下了。',
+      bot_not_running: '機器人沒有在運行。',
+      processor_not_found: 'Agent 或 Chat 已不存在。',
+      agent_execution_failed: 'Agent 運行時出錯。',
+      execution_binding_unavailable: '這個工作區目前不在本實例上運行。',
       bot_not_found: '機器人已不存在。',
       bot_disabled: '機器人已停用。',
       agent_not_found: 'Agent 已不存在。',

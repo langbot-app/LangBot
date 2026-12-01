@@ -14,6 +14,7 @@ const {
   runReason,
   scheduleDescription,
   serverDate,
+  sessionTarget,
   targetsForDisplay,
 } = loadTs(new URL('../../src/app/home/schedules/helpers.ts', import.meta.url));
 
@@ -159,36 +160,92 @@ test('descriptions read like sentences', () => {
   );
 });
 
-test('an Agent task sends its answer to a chat only when asked to', () => {
-  const kept = buildSchedulePayload({ ...draft(), deliver: false });
-  assert.deepEqual(kept.action_spec.response_delivery, {
-    mode: 'none',
-    condition: 'always',
-  });
-  assert.equal(kept.action_spec.conversation_mode, 'isolated');
-  assert.equal(kept.owner_type, undefined);
-
-  const sent = buildSchedulePayload({
+test('a chat task enters the conversation through the route or a chosen Agent', () => {
+  const routed = buildSchedulePayload({
     ...draft(),
-    deliver: true,
-    continue_session: true,
-    delivery_condition: 'on_non_empty',
+    action_type: 'conversation',
   });
-  assert.deepEqual(sent.action_spec, {
+  assert.equal(routed.owner_type, undefined);
+  assert.deepEqual(routed.action_spec, {
+    type: 'conversation',
+    bot_uuid: 'bot',
+    target: { target_type: 'group', target_id: 'team' },
+    processor: { mode: 'route' },
+    instruction: 'new prompt',
+    allow_skip: true,
+  });
+  const chosen = buildSchedulePayload({
+    ...draft(),
+    action_type: 'conversation',
+    processor_mode: 'agent',
+    allow_skip: false,
+  });
+  assert.deepEqual(chosen.action_spec.processor, {
+    mode: 'agent',
+    agent_uuid: 'new-agent',
+  });
+  assert.equal(chosen.action_spec.allow_skip, false);
+  assert.deepEqual(chosen.retry_policy, { max_attempts: 0 });
+  assert.equal(chosen.misfire_policy, 'skip');
+  assert.equal(chosen.timeout_seconds, 300);
+
+  const background = buildSchedulePayload({ ...draft(), action_type: 'agent' });
+  assert.deepEqual(background.action_spec, {
     type: 'agent',
     agent_uuid: 'new-agent',
     prompt_template: 'new prompt',
-    conversation_mode: 'target_session',
-    response_delivery: {
-      mode: 'bot_target',
-      condition: 'on_non_empty',
-      bot_uuid: 'bot',
-      target: { target_type: 'group', target_id: 'team' },
+    conversation_mode: 'isolated',
+    response_delivery: { mode: 'none', condition: 'always' },
+  });
+});
+
+test('older Agent tasks that delivered to a chat edit as "this Agent in that chat"', () => {
+  const restored = draftFromTask({
+    name: 'legacy',
+    schedule_type: 'cron',
+    cron_expression: '0 9 * * *',
+    timezone: 'UTC',
+    action_type: 'agent',
+    action_spec: {
+      type: 'agent',
+      agent_uuid: 'writer',
+      prompt_template: 'Summarize',
+      response_delivery: {
+        mode: 'bot_target',
+        condition: 'on_non_empty',
+        bot_uuid: 'bot',
+        target: { target_type: 'group', target_id: 'g1' },
+      },
     },
   });
-  assert.deepEqual(sent.retry_policy, { max_attempts: 0 });
-  assert.equal(sent.misfire_policy, 'skip');
-  assert.equal(sent.timeout_seconds, 300);
+  assert.deepEqual(
+    [
+      restored.action_type,
+      restored.processor_mode,
+      restored.agent_uuid,
+      restored.bot_uuid,
+      restored.target_id,
+      restored.prompt_template,
+      restored.allow_skip,
+    ],
+    ['conversation', 'agent', 'writer', 'bot', 'g1', 'Summarize', true],
+  );
+});
+
+test('monitoring sessions map back to the chat to schedule in', () => {
+  assert.deepEqual(sessionTarget('group_123'), {
+    target_type: 'group',
+    target_id: '123',
+  });
+  assert.deepEqual(sessionTarget('person_u_1'), {
+    target_type: 'person',
+    target_id: 'u_1',
+  });
+  assert.deepEqual(sessionTarget('groupmember_5_g_1_2_user_9'), {
+    target_type: 'group',
+    target_id: 'g_1_2',
+  });
+  assert.equal(sessionTarget('webui_x'), null);
 });
 
 test('a message task sends a platform text component', () => {
@@ -211,31 +268,43 @@ test('a message task sends a platform text component', () => {
 });
 
 test('draft problems name the first missing piece', () => {
+  const chat = { ...draft(), action_type: 'conversation' };
+  assert.equal(draftProblem({ ...chat, name: ' ' }), 'schedules.errors.name');
+  assert.equal(draftProblem({ ...chat, bot_uuid: '' }), 'schedules.errors.bot');
   assert.equal(
-    draftProblem({ ...draft(), name: ' ' }),
-    'schedules.errors.name',
-  );
-  assert.equal(
-    draftProblem({ ...draft(), agent_uuid: '' }),
-    'schedules.errors.agent',
-  );
-  assert.equal(
-    draftProblem({ ...draft(), target_id: '' }),
+    draftProblem({ ...chat, target_id: '' }),
     'schedules.errors.target',
   );
   assert.equal(
-    draftProblem({ ...draft(), deliver: false, target_id: '' }),
-    null,
+    draftProblem({ ...chat, prompt_template: '' }),
+    'schedules.errors.prompt',
+  );
+  // The route decides, so no Agent is needed unless one is chosen.
+  assert.equal(draftProblem({ ...chat, agent_uuid: '' }), null);
+  assert.equal(
+    draftProblem({ ...chat, agent_uuid: '', processor_mode: 'agent' }),
+    'schedules.errors.agent',
+  );
+  const background = {
+    ...draft(),
+    action_type: 'agent',
+    bot_uuid: '',
+    target_id: '',
+  };
+  assert.equal(draftProblem(background), null);
+  assert.equal(
+    draftProblem({ ...background, agent_uuid: '' }),
+    'schedules.errors.agent',
   );
   assert.equal(
-    draftProblem({ ...draft(), frequency: 'weekly', weekdays: [] }),
+    draftProblem({ ...chat, frequency: 'weekly', weekdays: [] }),
     'schedules.errors.weekdays',
   );
   assert.equal(
-    draftProblem({ ...draft(), frequency: 'once', run_at: '2001-01-01T00:00' }),
+    draftProblem({ ...chat, frequency: 'once', run_at: '2001-01-01T00:00' }),
     'schedules.errors.runAt',
   );
-  assert.equal(draftProblem(draft()), null);
+  assert.equal(draftProblem(chat), null);
 });
 
 test('preview keeps future occurrences and DST warnings for the wizard', () => {
