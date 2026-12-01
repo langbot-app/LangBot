@@ -506,7 +506,6 @@ def run(args):
             sqlite_config = config.setdefault('database', {}).setdefault('sqlite', {})
             sqlite_config['experimental_write_queue'] = sqlite_queue == 'on'
             sqlite_config['experimental_write_timing'] = sqlite_timing == '1'
-        config_path.write_text(yaml.safe_dump(config))
         groups = args.scenario_groups
         if groups is None:
             groups = list(DEFAULT_GROUPS) if args.suite in ('scenarios', 'daily') else []
@@ -514,6 +513,10 @@ def run(args):
                 groups = [args.suite]
             if 'plugins' in groups and not {'misc/EssentialCommands', 'misc/FAQManager'} <= set(args.extra_plugins):
                 groups.remove('plugins')
+        if 'resources' in groups:
+            # Image uploads return their shared Artifact handle with persistent storage.
+            config['storage']['use'] = 'persistent'
+        config_path.write_text(yaml.safe_dump(config))
         profile, profile_path = suite_profile(
             args.suite,
             secrets.token_hex(8),

@@ -11,6 +11,7 @@ import traceback
 import inspect
 import uuid
 from quart.typing import RouteCallable
+from werkzeug.exceptions import HTTPException
 
 from ....utils import constants
 from ....telemetry import usage
@@ -308,6 +309,8 @@ class RouterGroup(abc.ABC):
                         )
                     if isinstance(e, CodexProviderError):
                         return self.http_status(e.status_code, e.error_code, str(e))
+                    if isinstance(e, HTTPException) and e.code is not None and 400 <= e.code < 500:
+                        return self.http_status(e.code, -1, e.description or str(e))
                     if isinstance(e, EntitlementUnavailableError):
                         return self.http_status(403, 'entitlement_unavailable', str(e))
                     if isinstance(e, AuthorizationError):
@@ -414,7 +417,12 @@ class RouterGroup(abc.ABC):
             method = str(quart.request.method or options.get('methods', ['GET'])[0])
             status_code = self._extract_status_code(response, failure)
             if failure is not None:
-                outcome = 'denied' if isinstance(failure, AuthorizationError) else 'error'
+                outcome = (
+                    'denied'
+                    if isinstance(failure, AuthorizationError)
+                    or (isinstance(failure, HTTPException) and 400 <= status_code < 500)
+                    else 'error'
+                )
             elif status_code >= 500:
                 outcome = 'error'
             elif status_code >= 400:
@@ -490,6 +498,9 @@ class RouterGroup(abc.ABC):
 
         if failure is not None:
             status = getattr(failure, 'status_code', None)
+            if isinstance(status, int):
+                return status
+            status = getattr(failure, 'code', None)
             if isinstance(status, int):
                 return status
             return 500

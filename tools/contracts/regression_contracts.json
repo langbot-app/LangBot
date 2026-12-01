@@ -301,6 +301,12 @@
      "bindings": [{"profile": "scenarios", "case": "artifact_storage_lifecycle", "checks": ["artifact_retain_persistent", "artifact_delete_blocked_while_retained", "artifact_release_temporary", "artifact_deleted_unavailable", "artifact_cleanup"]}],
      "routes": ["POST /api/v1/artifacts/<artifact_id>/retain", "POST /api/v1/artifacts/<artifact_id>/release", "DELETE /api/v1/artifacts/<artifact_id>"]
     },
+    {"id": "storage.file_upload_roundtrip",
+     "area": "storage", "kind": "blackbox", "priority": "P1",
+     "description": "Legacy image uploads preserve exact bytes through the public file handle and shared Artifact metadata, while missing handles remain unavailable",
+     "bindings": [{"profile": "scenarios", "case": "file_upload_roundtrip", "checks": ["file_upload", "file_metadata", "file_content_roundtrip", "file_artifact_content", "legacy_alias_delete_guarded", "file_invalid_404"]}],
+     "routes": ["POST /api/v1/files/images", "GET /api/v1/files/image/<path:image_key>", "GET /api/v1/artifacts/<artifact_id>", "GET /api/v1/artifacts/<artifact_id>/content"]
+    },
     {"id": "storage.skill_content_cas",
      "area": "storage", "kind": "blackbox", "priority": "P0",
      "description": "Skill content publication preserves UTF-8 bytes and revision CAS conflict protection (409) until deleted",
@@ -440,6 +446,18 @@
        {"profile": "live", "live_mode": "real_adapter", "case": "live_real_adapter", "checks": ["adapter_auth_rejected", "adapter_private_roundtrip", "adapter_group_roundtrip", "adapter_ledger_terminal", "adapter_cleanup"]}
      ],
      "routes": ["POST /api/v1/platform/bots", "GET /api/v1/platform/bots/<bot_uuid>", "DELETE /api/v1/platform/bots/<bot_uuid>"]
+    },
+    {"id": "platform.bidirectional_flow",
+     "area": "platform", "kind": "blackbox", "priority": "P1",
+     "description": "A local OneBot reverse-WebSocket peer drives private and group events through a real Pipeline and receives addressed replies with persisted conversations",
+     "bindings": [{"profile": "scenarios", "case": "platform_bidirectional_flow", "checks": ["platform_private_reply", "platform_group_reply", "platform_private_target", "platform_group_target", "platform_conversation_persistence"]}],
+     "routes": ["POST /api/v1/platform/bots", "GET /api/v1/monitoring/messages"]
+    },
+    {"id": "platform.webhook_boundary",
+     "area": "platform", "kind": "blackbox", "priority": "P1",
+     "description": "The public bot webhook boundary rejects an unknown bot without exposing a platform route",
+     "bindings": [{"profile": "scenarios", "case": "platform_bidirectional_flow", "checks": ["platform_webhook_boundary"]}],
+     "routes": ["POST /bots/<bot_uuid>"]
     },
     {"id": "retrieval.semantic_embedding",
      "area": "retrieval", "kind": "blackbox", "priority": "P2",
@@ -611,7 +629,7 @@
     {"id": "state.cloud_release_migration",
      "area": "state", "kind": "blackbox", "priority": "P1",
      "description": "The operator CLI rejects unsafe inputs without exposing its DSN and migrates a fresh PostgreSQL database to the exact release head with pgvector on both runs",
-     "bindings": [{"profile": "state", "database_backend": "postgresql", "case": "durable_state_lifecycle", "checks": ["sqlite_rejected", "blank_dsn_rejected", "dimensions_rejected", "separate_database_rejected", "malformed_dsn_rejected", "dsn_redacted", "migration_exit", "migration_head", "migration_pgvector", "repeat_migration_exit", "repeat_migration_head", "repeat_migration_pgvector"]}]
+     "bindings": [{"profile": "state", "database_backend": "postgresql", "case": "durable_state_lifecycle", "checks": ["sqlite_rejected", "blank_dsn_rejected", "vdb_use_rejected", "dimensions_rejected", "separate_database_rejected", "endpoint_alias_rejected", "malformed_dsn_rejected", "dsn_redacted", "migration_exit", "migration_head", "migration_pgvector", "repeat_migration_exit", "repeat_migration_head", "repeat_migration_pgvector"]}]
     },
     {"id": "state.configuration_persistence",
      "area": "state", "kind": "blackbox", "priority": "P1",
