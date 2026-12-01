@@ -716,8 +716,8 @@ def test_workflow_schedule_trigger_bridge_e2e(
                 _onebot_peer(workflow_base_url, bot_uuid, token, '45') as peer,
                 httpx.AsyncClient(base_url=workflow_base_url, timeout=30.0, trust_env=False) as aclient,
             ):
-                run_id = _data(await aclient.post(f'{SCHEDULES}/{schedule_uuid}/trigger', headers=owner))['uuid']
-                await _wait_peer_text(peer, 'tick 20001', actions=('send_group_msg', 'send_msg'))
+                triggered = _data(await aclient.post(f'{SCHEDULES}/{schedule_uuid}/trigger', headers=owner))
+                run_id = triggered['uuid']
                 deadline = time.monotonic() + 30.0
                 while True:
                     runs = _data(await aclient.get(f'{SCHEDULES}/{schedule_uuid}/runs', headers=owner))['runs']
@@ -731,11 +731,12 @@ def test_workflow_schedule_trigger_bridge_e2e(
                         None,
                     )
                     if matched is not None:
-                        assert matched['status'] == 'completed', matched
+                        assert matched['status'] == 'completed', (matched, triggered)
                         assert matched['finished_at'], matched
                         break
                     assert time.monotonic() < deadline, (schedule_uuid, run_id, runs)
                     await asyncio.sleep(0.2)
+                await _wait_peer_text(peer, 'tick 20001', actions=('send_group_msg', 'send_msg'))
 
         asyncio.run(_drive_scheduled_delivery())
 
