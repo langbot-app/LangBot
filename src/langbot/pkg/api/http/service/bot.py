@@ -1001,8 +1001,7 @@ class BotService:
                 )
             )
 
-    async def get_bot(self, context: TenantContext, bot_uuid: str, include_secret: bool = False) -> dict | None:
-        """获取机器人"""
+    async def _get_bot_row(self, context: TenantContext, bot_uuid: str):
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
                 sqlalchemy.select(persistence_bot.Bot).where(persistence_bot.Bot.uuid == bot_uuid),
@@ -1011,8 +1010,11 @@ class BotService:
             )
         )
 
-        bot = result.first()
+        return result.first()
 
+    async def get_bot(self, context: TenantContext, bot_uuid: str, include_secret: bool = False) -> dict | None:
+        """获取机器人"""
+        bot = await self._get_bot_row(context, bot_uuid)
         if bot is None:
             return None
 
@@ -1051,10 +1053,16 @@ class BotService:
         return build_command_plan(settings, manifests, plugin_ids, adapter.command_registration_capability(), language)
 
     async def sync_platform_commands(self, context: TenantContext, bot_uuid: str) -> dict:
-        await self.ap.plugin_connector.require_workspace_context(context)
         runtime = await self.ap.platform_mgr.get_bot_by_uuid(context, bot_uuid)
+        if runtime is None and await self._get_bot_row(context, bot_uuid) is None:
+            raise WorkspaceNotFoundError('Bot not found')
         if runtime is None or not isinstance(runtime.adapter, PlatformCommandRegistrar):
-            raise ValueError(t('Platform command registration requires a running supported bot'))
+            raise ApplicationAPIException(
+                ApplicationAPIError(
+                    'validation_error', t('Platform command registration requires a running supported bot')
+                )
+            )
+        await self.ap.plugin_connector.require_workspace_context(context)
         async with runtime._platform_command_sync_lock:
             await runtime.assert_execution_active()
             bot = await self.get_bot(context, bot_uuid)

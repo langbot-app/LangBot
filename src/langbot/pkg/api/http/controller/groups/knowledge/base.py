@@ -29,7 +29,7 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def create_knowledge_base(request_context: RequestContext) -> quart.Response:
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             try:
                 knowledge_base_uuid = await self.ap.knowledge_service.create_knowledge_base(
                     request_context,
@@ -125,7 +125,7 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             knowledge_base_uuid: str,
             request_context: RequestContext,
         ) -> str:
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             file_id = json_data.get('file_id')
             if not file_id:
                 return self.http_status(400, -1, 'File ID is required')
@@ -184,7 +184,7 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             knowledge_base_uuid: str,
             request_context: RequestContext,
         ) -> str:
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             query = json_data.get('query')
 
             if not query or not query.strip():

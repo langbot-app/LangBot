@@ -199,6 +199,8 @@ class PipelineService:
         runner_id: str | None = None,
     ) -> str:
         workspace_uuid = require_workspace_uuid(context)
+        if not isinstance(pipeline_data.get('name'), str) or not pipeline_data['name'].strip():
+            raise ValueError('name is required and must be a non-empty string')
         if 'extensions_preferences' in pipeline_data:
             self._validate_extension_preferences(pipeline_data['extensions_preferences'])
         if 'config' in pipeline_data:

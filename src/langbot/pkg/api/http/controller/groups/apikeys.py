@@ -19,7 +19,7 @@ class ApiKeysRouterGroup(group.RouterGroup):
 
         @self.route('', methods=['POST'], permission=Permission.API_KEY_MANAGE)
         async def _(request_context: RequestContext) -> str:
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             expires_at = json_data.get('expires_at')
             parsed_expiry = None
             if expires_at:

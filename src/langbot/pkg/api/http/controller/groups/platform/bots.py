@@ -200,7 +200,7 @@ class BotsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_VIEW,
         )
         async def _(bot_uuid: str, request_context: RequestContext) -> str:
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             from_index = json_data.get('from_index', -1)
             max_count = json_data.get('max_count', 10)
             logs, total_count = await self.ap.bot_service.list_event_logs(
@@ -337,7 +337,7 @@ class BotsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(bot_uuid: str, request_context: RequestContext) -> str:
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             launcher_type = json_data.get('launcher_type', '').strip()
             launcher_id = str(json_data.get('launcher_id', '')).strip()
             if not launcher_type or not launcher_id:

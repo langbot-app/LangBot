@@ -30,7 +30,7 @@ class MCPRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(request_context: RequestContext) -> str:
-            data = await quart.request.json
+            data = await group.require_json_object()
             try:
                 server_uuid = await self.ap.mcp_service.create_mcp_server(request_context, data)
             except MCPStdioDisabledError as exc:
@@ -172,7 +172,7 @@ class MCPRouterGroup(group.RouterGroup):
         async def _(server_name: str, request_context: RequestContext) -> str:
             """Read a resource from an MCP server"""
             server_name = unquote(server_name)
-            data = await quart.request.json
+            data = await group.require_json_object()
             uri = data.get('uri')
             if not uri:
                 return self.http_status(400, -1, 'URI is required')
