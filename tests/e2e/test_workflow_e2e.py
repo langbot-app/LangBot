@@ -396,7 +396,7 @@ def test_workflow_onebot_message_policy_monitoring_and_delete_guard(
         while time.monotonic() < deadline:
             page = _data(
                 client.get(
-                    f'/api/v1/monitoring/executions?source=event&botId={bot_uuid}&summary=false',
+                    f'/api/v1/monitoring/executions?botId={bot_uuid}&summary=false',
                     headers=owner,
                 )
             )
@@ -408,7 +408,7 @@ def test_workflow_onebot_message_policy_monitoring_and_delete_guard(
         assert len(delivered) >= 2 and dropped, (delivered, dropped)
 
         traces = [
-            _data(client.get(f'/api/v1/monitoring/executions/event/{row["id"]}', headers=owner))
+            _data(client.get(f'/api/v1/monitoring/executions/{row["source"]}/{row["id"]}', headers=owner))
             for row in [*delivered, dropped[0]]
         ]
         trace_blob = json.dumps(traces)
@@ -513,23 +513,25 @@ def test_workflow_platform_events_and_friend_action(
                 await _wait_peer_text(peer, 'hi 10003 (friend.request_received: let me in)')
 
                 # Simulated test run mocks platform actions and emits no real OneBot request.
-                sim = _data(
-                    client.post(
-                        f'{WORKFLOWS}/{workflow_uuid}/test',
-                        headers=owner,
-                        json={
-                            'text': '',
-                            'event': {
-                                'type': 'friend.request_received',
-                                'data': {'request_id': 'sim-1', 'user': {'id': 'u-sim'}, 'message': 'simulated'},
+                async with httpx.AsyncClient(base_url=workflow_base_url, timeout=30.0, trust_env=False) as aclient:
+                    sim = _data(
+                        await aclient.post(
+                            f'{WORKFLOWS}/{workflow_uuid}/test',
+                            headers=owner,
+                            json={
+                                'text': '',
+                                'event': {
+                                    'type': 'friend.request_received',
+                                    'data': {'request_id': 'sim-1', 'user': {'id': 'u-sim'}, 'message': 'simulated'},
+                                },
                             },
-                        },
+                        )
                     )
-                )
                 assert sim['status'] == 'completed', sim
                 assert sim['replies'] == ['hi u-sim (friend.request_received: simulated)'], sim
-                mocked = next(step for step in sim['steps'] if step['node_type'] == 'platform')['outputs']['result']
-                assert mocked['mock'] is True and mocked['parameters']['request_id'] == 'sim-1', mocked
+                platform_out = next(step for step in sim['steps'] if step['node_type'] == 'platform')['outputs']
+                assert platform_out['simulated'] is True, platform_out
+                assert platform_out['parameters']['request_id'] == 'sim-1', platform_out
                 assert sum(row['action'] == 'set_friend_add_request' for row in peer.requests) == 1
 
         asyncio.run(_drive())
@@ -637,14 +639,17 @@ def test_workflow_command_and_webhook_triggers(
                 await _wait_peer_text(peer, '/weather <city>')
 
                 hook_path = f'{WORKFLOWS}/hooks/{bot_uuid}/{hook_uuid}'
-                assert client.post(f'{hook_path}/wrong-secret', json={'title': 'x'}).status_code == 404
-                ok = _data(client.post(f'{hook_path}/{hook_secret}', json={'title': 'Release 1.0'}))
-                assert ok['status'] == 'completed', ok
-                await _wait_peer_text(peer, 'hook Release 1.0', actions=('send_group_msg', 'send_msg'))
+                async with httpx.AsyncClient(base_url=workflow_base_url, timeout=30.0, trust_env=False) as aclient:
+                    assert (await aclient.post(f'{hook_path}/wrong-secret', json={'title': 'x'})).status_code == 404
+                    ok = _data(await aclient.post(f'{hook_path}/{hook_secret}', json={'title': 'Release 1.0'}))
+                    assert ok['status'] == 'completed', ok
+                    await _wait_peer_text(peer, 'hook Release 1.0', actions=('send_group_msg', 'send_msg'))
 
-                # Disabling the workflow immediately turns off its webhook endpoint.
-                _data(client.put(f'{WORKFLOWS}/{hook_uuid}', headers=owner, json={'is_enabled': False}))
-                assert client.post(f'{hook_path}/{hook_secret}', json={'title': 'After disable'}).status_code == 404
+                    # Disabling the workflow immediately turns off its webhook endpoint.
+                    _data(await aclient.put(f'{WORKFLOWS}/{hook_uuid}', headers=owner, json={'is_enabled': False}))
+                    assert (
+                        await aclient.post(f'{hook_path}/{hook_secret}', json={'title': 'After disable'})
+                    ).status_code == 404
 
         asyncio.run(_drive())
     finally:
@@ -702,16 +707,35 @@ def test_workflow_schedule_trigger_bridge_e2e(
         assert sched['cron_expression'] == '0 9 * * *'
         assert sched['timezone'] == 'Asia/Shanghai'
         assert sched['action_type'] == 'workflow'
-        assert sched['action_spec_json']['workflow_uuid'] == bot_wf_uuid
-        assert sched['action_spec_json']['bot_uuid'] == bot_uuid
+        assert sched['action_spec']['workflow_uuid'] == bot_wf_uuid
+        assert sched['action_spec']['bot_uuid'] == bot_uuid
         schedule_uuid = sched['uuid']
 
         async def _drive_scheduled_delivery():
-            async with _onebot_peer(workflow_base_url, bot_uuid, token, '45') as peer:
-                run_id = _data(client.post(f'{SCHEDULES}/{schedule_uuid}/trigger', headers=owner))['uuid']
+            async with (
+                _onebot_peer(workflow_base_url, bot_uuid, token, '45') as peer,
+                httpx.AsyncClient(base_url=workflow_base_url, timeout=30.0, trust_env=False) as aclient,
+            ):
+                run_id = _data(await aclient.post(f'{SCHEDULES}/{schedule_uuid}/trigger', headers=owner))['uuid']
                 await _wait_peer_text(peer, 'tick 20001', actions=('send_group_msg', 'send_msg'))
-                run = _wait_schedule_terminal_run(client, owner, schedule_uuid, run_id)
-                assert run['status'] == 'completed', run
+                deadline = time.monotonic() + 30.0
+                while True:
+                    runs = _data(await aclient.get(f'{SCHEDULES}/{schedule_uuid}/runs', headers=owner))['runs']
+                    matched = next(
+                        (
+                            item
+                            for item in runs
+                            if item['uuid'] == run_id
+                            and item['status'] in {'completed', 'failed', 'skipped', 'cancelled', 'interrupted'}
+                        ),
+                        None,
+                    )
+                    if matched is not None:
+                        assert matched['status'] == 'completed', matched
+                        assert matched['finished_at'], matched
+                        break
+                    assert time.monotonic() < deadline, (schedule_uuid, run_id, runs)
+                    await asyncio.sleep(0.2)
 
         asyncio.run(_drive_scheduled_delivery())
 
