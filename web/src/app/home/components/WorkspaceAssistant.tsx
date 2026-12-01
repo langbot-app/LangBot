@@ -151,13 +151,13 @@ function UserMessageContent({ content }: { content: unknown }) {
   }
   for (const match of text.matchAll(/\[Attached image: ([^\]]+)\]/g))
     names.push(match[1]);
-  const cleanText = text
-    .replace(
-      /\n\nExtracted text from attachment [\s\S]*?(?=\n\nExtracted text from attachment |$)/g,
-      '',
-    )
-    .replace(/\n?\[Attached image: [^\]]+\]/g, '')
-    .trim();
+  const attachmentContentStart = [
+    text.indexOf('Extracted text from attachment'),
+    text.indexOf('[Attached image:'),
+  ]
+    .filter((index) => index >= 0)
+    .reduce((start, index) => Math.min(start, index), text.length);
+  const cleanText = text.slice(0, attachmentContentStart).trim();
   const imageBlocks =
     blocks?.filter((block) => block?.type === 'image_base64') || [];
   const attachments = [
