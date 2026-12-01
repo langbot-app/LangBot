@@ -13,6 +13,7 @@ from tools.regression.run_ledger import after_id, completed
 from tools.regression.regression_release_migration import check_release_migration
 from tools.regression.regression_storage_cases import runner_state
 from tools.regression.regression_local_cases import require
+from tools.regression.regression_vector_skill_cases import pgvector_lifecycle, pgvector_row_counts
 from tools.regression.run_ledger import reconcile_scenario_runs
 from tools.entrypoints.regression_suite import Suite, contains_fields, resolve, validate
 from tools.regression.http_bot import group_request
@@ -302,6 +303,8 @@ def run_state_checks(
             },
         )['results']
         check(row, 'deleted_retrieval_empty', found == [], 'Deleted knowledge content remains retrievable')
+        if profile.get('database_backend') == 'postgresql':
+            pgvector_lifecycle(suite, row)
         runner_state(suite, row)
         reconcile_scenario_runs(suite, result, key='ledger_closeout')
         require(not result['errors'], 'Lifecycle run ledger did not reconcile')
@@ -319,6 +322,24 @@ def run_state_checks(
         # Keep a bounded cleanup window even when the business chain reaches its deadline.
         deadline = time.monotonic() + 30
         suite.finish(result)
+        if profile.get('database_backend') == 'postgresql' and suite.variables.get('workspace_uuid'):
+            try:
+                counts = pgvector_row_counts(
+                    profile['vars']['core_db_url'], workspace_uuid=suite.variables['workspace_uuid']
+                )
+                check(
+                    row,
+                    'pgvector_teardown',
+                    counts['vectors'] == 0 and counts['knowledge_bases'] == 0,
+                    'Disposable pgvector dataset was not fully removed during teardown',
+                )
+            except Exception as exc:
+                row.update(status='failed', error=str(exc))
+                result['errors'].append('state lifecycle: ' + str(exc))
+            result['passed'] = not result['errors']
+            result['outcome'] = 'PASS' if result['passed'] else 'FAIL'
+            suite.write('cases.json', result['cases'])
+            suite.write('summary.json', result)
         result.update(elapsed_seconds=time.monotonic() - started, case_count=1, requests=1)
         suite.write('summary.json', result)
     return result

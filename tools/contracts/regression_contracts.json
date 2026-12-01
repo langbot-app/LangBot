@@ -242,11 +242,23 @@
      "bindings": [{"profile": "scenarios", "case": "vector_lifecycle", "checks": ["files_indexed", "vector_ranking", "lexical_and_hybrid", "vector_filter", "vector_delete"]}],
      "routes": ["POST /api/v1/provider/models/embedding", "POST /api/v1/knowledge/bases", "POST /api/v1/knowledge/bases/<knowledge_base_uuid>/retrieve", "DELETE /api/v1/knowledge/bases/<knowledge_base_uuid>/files/<file_id>"]
     },
+    {"id": "retrieval.pgvector_lifecycle",
+     "area": "retrieval", "kind": "blackbox", "priority": "P1",
+     "description": "PostgreSQL pgvector storage indexes documents, ranks similarity, filters by file metadata, removes deleted documents and leaves no tenant rows after the knowledge base is deleted",
+     "bindings": [{"profile": "state", "case": "durable_state_lifecycle", "database_backend": "postgresql", "checks": ["pgvector_kb_readback", "pgvector_files_indexed", "pgvector_dimension_bound", "pgvector_rows_persisted", "pgvector_vector_ranking", "pgvector_filter_exclusion", "pgvector_document_delete", "pgvector_kb_deleted", "pgvector_rows_cleared", "pgvector_teardown"]}],
+     "routes": ["POST /api/v1/provider/models/embedding", "POST /api/v1/knowledge/bases", "GET /api/v1/knowledge/bases/<knowledge_base_uuid>", "POST /api/v1/knowledge/bases/<knowledge_base_uuid>/retrieve", "DELETE /api/v1/knowledge/bases/<knowledge_base_uuid>/files/<file_id>", "DELETE /api/v1/knowledge/bases/<knowledge_base_uuid>"]
+    },
     {"id": "skill.pinned_publication",
      "area": "skill", "kind": "blackbox", "priority": "P1",
      "description": "Skill updates publish new instructions and metadata while the original revision remains downloadable until cleanup",
      "bindings": [{"profile": "scenarios", "case": "audited_skill_publication", "checks": ["skill_listed", "stale_revision_rejected", "skill_pinned_package", "skill_removed"]}],
      "routes": ["POST /api/v1/skills", "PUT /api/v1/skills/<skill_name>", "GET /api/v1/skills/<skill_name>/package", "DELETE /api/v1/skills/<skill_name>"]
+    },
+    {"id": "skill.execution_in_pipeline",
+     "area": "skill", "kind": "blackbox", "priority": "P1",
+     "description": "A published Skill bound to a disposable Pipeline is activated by a real turn and its instructions reach the model",
+     "bindings": [{"profile": "scenarios", "case": "skill_exec_pipeline", "checks": ["skill_published", "skill_binding_persisted", "skill_run_completed", "skill_activation_observed", "pipeline_deleted_absent", "skill_deleted_absent", "cleanup_skill_execution_pipeline", "cleanup_skill_execution_skill"]}],
+     "routes": ["GET /api/v1/skills", "POST /api/v1/skills", "GET /api/v1/skills/<skill_name>", "DELETE /api/v1/skills/<skill_name>", "GET /api/v1/pipelines", "POST /api/v1/pipelines", "GET /api/v1/pipelines/<pipeline_uuid>", "POST /api/v1/pipelines/<pipeline_uuid>/run", "DELETE /api/v1/pipelines/<pipeline_uuid>", "GET /api/v1/monitoring/tool-calls"]
     },
     {"id": "audit.skill_updates",
      "area": "audit", "kind": "blackbox", "priority": "P1",

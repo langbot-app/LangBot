@@ -499,6 +499,17 @@ def run(args):
             allowed_mount_roots=[str(private / 'box')],
             image='' if host else 'python:3.12-alpine',
         )
+        if database_url is not None and args.suite == 'state':
+            # The PostgreSQL durable-state lane selects the shared pgvector backend;
+            # other PostgreSQL lanes keep their existing vector configuration.
+            config['vdb'].update(
+                use='pgvector',
+                pgvector={
+                    **config['vdb'].get('pgvector', {}),
+                    'use_business_database': True,
+                    'allowed_dimensions': [384, 512, 768, 1024, 1536, 2048, 3072],
+                },
+            )
         sqlite_queue = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE')
         sqlite_timing = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_TIMING')
         validate_database_options(database_url, sqlite_queue=sqlite_queue, sqlite_timing=sqlite_timing)
@@ -597,6 +608,15 @@ def run(args):
             else:
                 scenarios = mixed_scenarios((args.load_settings or {}).get('box_command_delay_seconds', 1))
             scenario_path = private / 'mixed-scenarios.json'
+            scenario_path.write_text(json.dumps(scenarios, indent=2))
+            profile['vars']['mock_scenarios_file'] = str(scenario_path)
+            mock_args = ['--scenarios', str(scenario_path)]
+        elif args.suite in ('scenarios', 'daily') and 'resources' in groups:
+            scenarios = json.loads((ROOT / 'tools/fixtures/mock_llm_scenarios.json').read_text())
+            extra = json.loads((ROOT / 'tools/fixtures/mock_llm_skill_exec_scenarios.json').read_text())
+            require(not set(scenarios) & set(extra), 'Skill execution scenarios collide with existing mock models')
+            scenarios.update(extra)
+            scenario_path = private / 'scenarios.json'
             scenario_path.write_text(json.dumps(scenarios, indent=2))
             profile['vars']['mock_scenarios_file'] = str(scenario_path)
             mock_args = ['--scenarios', str(scenario_path)]
