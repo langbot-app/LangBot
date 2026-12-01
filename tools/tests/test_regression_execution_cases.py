@@ -57,6 +57,7 @@ class ExecutionCasesTests(unittest.TestCase):
         delete_ok=True,
         recycled=False,
         box_suffix='-backend-docker',
+        backend='docker',
     ):
         expected = {
             'execution.cancel_cleanup': 'cancelled',
@@ -94,6 +95,14 @@ class ExecutionCasesTests(unittest.TestCase):
         box_key = 'qa-fault-' + hashlib.sha256((str(self.root.resolve()) + scenario).encode()).hexdigest()[:24]
         box_session_id = 'runner-' + hashlib.sha256(box_key.encode()).hexdigest() + box_suffix
 
+        def session(generation):
+            return {
+                'session_id': box_session_id,
+                'status': 'idle',
+                'backend_name': backend,
+                'session_generation': generation,
+            }
+
         def api(_suite, method, path, body=None):
             if method == 'DELETE':
                 self.deleted = True
@@ -101,9 +110,14 @@ class ExecutionCasesTests(unittest.TestCase):
             if method == 'GET' and path == '/api/v1/agents/agent':
                 return 404, {'code': -1}
             if path == '/api/v1/box/sessions':
-                if recycled and len(runs) == 1:
+                if (
+                    scenario in {'execution.cancel_cleanup', 'execution.timeout_cleanup'}
+                    and (backend == 'docker' or recycled)
+                    and len(runs) == 1
+                ):
                     return 200, {'code': 0, 'data': []}
-                return 200, {'code': 0, 'data': [{'session_id': box_session_id, 'status': 'idle'}]}
+                generation = 'generation-initial' if backend == 'host' or len(runs) <= 1 else 'generation-recreated'
+                return 200, {'code': 0, 'data': [session(generation)]}
             if path.endswith('/events'):
                 run_id = path.split('/')[-2]
                 return 200, {'code': 0, 'data': {'items': events[run_id], 'has_more': False}}
@@ -122,7 +136,11 @@ class ExecutionCasesTests(unittest.TestCase):
                     'INSERT INTO agent_run VALUES(?,?,?,?,?,?)', (index, run_id, scope, status, 'now', 'workspace')
                 )
             tool = 'read' if scenario == 'tools.path_escape' else 'exec'
-            stdout = 'INTERRUPT_CLEANUP_OK' if index > 1 else 'SIDE_EFFECT_ONCE'
+            stdout = (
+                ('INTERRUPT_DOCKER_RECOVERY_OK' if backend == 'docker' else 'INTERRUPT_CLEANUP_OK')
+                if index > 1
+                else 'SIDE_EFFECT_ONCE'
+            )
             result = {
                 'exit_code': 0 if tool_ok else 1,
                 'stdout': stdout if tool_ok else 'DUPLICATE_OR_LEAK',
@@ -158,6 +176,8 @@ class ExecutionCasesTests(unittest.TestCase):
                 )
             if tool == 'exec':
                 row['box_session_id'] = box_session_id
+                if index == 1 and scenario in {'execution.cancel_cleanup', 'execution.timeout_cleanup'}:
+                    row['box_before_interrupt'] = session('generation-initial')
             return [
                 *[{'kind': 'result', 'data': event} for event in events[run_id]],
                 {'kind': 'result', 'data': {'type': 'message.delta', 'data': {'chunk': {'content': 'LANGBOT_'}}}},
@@ -252,6 +272,26 @@ class ExecutionCasesTests(unittest.TestCase):
                     self.run_fixture(scenario, recycled=True, tool_ok=False, recovery_status='failed')
                 self.assertEqual(self.row['assertions']['no_late_side_effect'], 'failed')
 
+    def test_docker_recovery_requires_a_new_session_generation_and_fresh_workspace(self):
+        result = self.run_fixture('execution.cancel_cleanup', backend='docker')
+        self.assertEqual(result['result'], 'FAULT_CASE_OK')
+        self.assertEqual(self.row['box_backend'], 'docker')
+        self.assertEqual(self.row['assertions']['session_recycled'], 'passed')
+        self.assertNotEqual(
+            self.row['box_before_interrupt']['session_generation'],
+            self.row['box_after_recovery']['session_generation'],
+        )
+
+    def test_host_recovery_preserves_the_session_generation_and_ready_file_contract(self):
+        result = self.run_fixture('execution.cancel_cleanup', backend='host')
+        self.assertEqual(result['result'], 'FAULT_CASE_OK')
+        self.assertEqual(self.row['box_backend'], 'host')
+        self.assertEqual(
+            self.row['box_before_interrupt']['session_generation'],
+            self.row['box_after_recovery']['session_generation'],
+        )
+        self.assertEqual(self.row['assertions']['no_late_side_effect'], 'passed')
+
     def test_recovery_command_distinguishes_missing_setup_and_late_side_effect(self):
         scenarios = json.loads(
             (Path(cases.__file__).resolve().parents[1] / 'fixtures' / 'mock_llm_scenarios.json').read_text()
@@ -269,6 +309,33 @@ class ExecutionCasesTests(unittest.TestCase):
             with self.subTest(setup=setup, leak=leak):
                 if setup:
                     ready.write_text('SETUP_READY')
+                if leak:
+                    leaked.write_text('LATE_SIDE_EFFECT')
+                else:
+                    leaked.unlink(missing_ok=True)
+                result = subprocess.run(['sh', '-c', command], capture_output=True, text=True, timeout=2)
+                self.assertEqual((result.returncode, result.stdout), (status, output))
+                self.assertEqual(ready.exists(), setup and status != 0)
+
+    def test_docker_recovery_command_requires_a_fresh_workspace_without_late_side_effect(self):
+        scenarios = json.loads(
+            (Path(cases.__file__).resolve().parents[1] / 'fixtures' / 'mock_llm_scenarios.json').read_text()
+        )
+        command = scenarios['mock-local-interrupt-check-docker']['steps'][0]['tool_calls'][0]['arguments']['command']
+        command = command.removeprefix('sleep 9; ').replace(
+            '/workspace/langbot-{mock_scope}', str(self.root / 'fixture')
+        )
+        ready, leaked = self.root / 'fixture-ready', self.root / 'fixture-leak'
+        for setup, leak, status, output in (
+            (False, False, 0, 'INTERRUPT_DOCKER_RECOVERY_OK'),
+            (True, False, 43, 'INTERRUPT_SETUP_PRESERVED'),
+            (False, True, 42, 'INTERRUPT_LATE_SIDE_EFFECT'),
+        ):
+            with self.subTest(setup=setup, leak=leak):
+                if setup:
+                    ready.write_text('SETUP_READY')
+                else:
+                    ready.unlink(missing_ok=True)
                 if leak:
                     leaked.write_text('LATE_SIDE_EFFECT')
                 else:

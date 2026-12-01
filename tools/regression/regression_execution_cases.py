@@ -26,6 +26,7 @@ CASE_NAMES = {
 MODELS = {
     'interrupt': 'mock-local-interrupt',
     'interrupt_check': 'mock-local-interrupt-check',
+    'interrupt_check_docker': 'mock-local-interrupt-check-docker',
     'retry': 'mock-local-retry-side-effect',
     'disconnect': 'mock-stream-disconnect',
     'escape': 'mock-local-path-escape',
@@ -89,6 +90,14 @@ def _sessions(suite):
     result = _data(suite, 'GET', '/api/v1/box/sessions')
     require(isinstance(result, list), 'Box sessions must be an array')
     return {item['session_id']: item for item in result}
+
+
+def _interrupt_backend(row):
+    before = row.get('box_before_interrupt')
+    backend = before.get('backend_name') if isinstance(before, dict) else None
+    require(backend in {'docker', 'host'}, 'Interrupted Box did not report a supported backend')
+    row['box_backend'] = backend
+    return backend
 
 
 def _scenario_box_id(suite, identity):
@@ -336,7 +345,9 @@ def run_case(suite, case, row, *, before_cancel=None):
                 ),
             )
             row['box_after_interrupt'] = _sessions(suite).get(row['box_session_id'])
-            config = _agent_config(suite, box_key, 'fault_interrupt_check_model', box=True)
+            backend = checked(row, 'box_backend', lambda: _interrupt_backend(row))
+            check_model = 'fault_interrupt_check_docker_model' if backend == 'docker' else 'fault_interrupt_check_model'
+            config = _agent_config(suite, box_key, check_model, box=True)
             _data(suite, 'PUT', f'/api/v1/agents/{agent}', {'config': config})
             recovery = _stream(suite, agent, scope, row, frame_key='recovery_frames')
             row['box_after_recovery'] = _sessions(suite).get(row['box_session_id'])
@@ -355,10 +366,38 @@ def run_case(suite, case, row, *, before_cancel=None):
                     lambda: require(
                         len(calls) == 1
                         and (calls[0].get('result') or {}).get('exit_code') == 0
-                        and calls[0]['result'].get('stdout') == 'INTERRUPT_CLEANUP_OK',
+                        and calls[0]['result'].get('stdout')
+                        == ('INTERRUPT_DOCKER_RECOVERY_OK' if backend == 'docker' else 'INTERRUPT_CLEANUP_OK'),
                         'Interrupted shell cleanup failed: ' + json.dumps(calls, ensure_ascii=False),
                     ),
                 )
+            checked(
+                row,
+                'session_recycled',
+                lambda: require(
+                    isinstance(row['box_after_recovery'], dict)
+                    and isinstance(row['box_before_interrupt'].get('session_generation'), str)
+                    and bool(row['box_before_interrupt']['session_generation'])
+                    and isinstance(row['box_after_recovery'].get('session_generation'), str)
+                    and bool(row['box_after_recovery']['session_generation'])
+                    and row['box_after_recovery'].get('backend_name') == backend
+                    and (
+                        backend != 'docker'
+                        or row['box_before_interrupt']['session_generation']
+                        != row['box_after_recovery']['session_generation']
+                    ),
+                    'Interrupted Box session was not cleanly recycled: '
+                    + json.dumps(
+                        {
+                            'backend': backend,
+                            'before': row.get('box_before_interrupt'),
+                            'after_interrupt': row.get('box_after_interrupt'),
+                            'after_recovery': row.get('box_after_recovery'),
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
         elif scenario == 'execution.retry_side_effects':
             checked(
                 row,
