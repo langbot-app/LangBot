@@ -16,6 +16,15 @@ class SchedulesRouterGroup(group.RouterGroup):
 
         auth = group.AuthType.USER_TOKEN_OR_API_KEY
 
+        async def guarded(call):
+            """Invalid input is the caller's error (400), not a server failure."""
+            try:
+                return self.success(data=await call)
+            except PermissionError as exc:
+                return self.http_status(403, 'permission_denied', str(exc))
+            except ValueError as exc:
+                return self.http_status(400, 'invalid_input', str(exc))
+
         @self.route('', methods=['GET'], auth_type=auth, permission=Permission.RESOURCE_VIEW)
         async def list_schedules(request_context: RequestContext):
             args = quart.request.args
@@ -30,14 +39,12 @@ class SchedulesRouterGroup(group.RouterGroup):
 
         @self.route('', methods=['POST'], auth_type=auth, permission=Permission.RESOURCE_MANAGE)
         async def create_schedule(request_context: RequestContext):
-            return self.success(data=await service.create_schedule(request_context, await quart.request.get_json()))
+            return await guarded(service.create_schedule(request_context, await quart.request.get_json()))
 
         @self.route('/preview', methods=['POST'], auth_type=auth, permission=Permission.RESOURCE_VIEW)
         async def preview_schedule(request_context: RequestContext):
             payload = await quart.request.get_json() or {}
-            return self.success(
-                data=await service.preview_schedule(request_context, payload, int(payload.get('count', 5)))
-            )
+            return await guarded(service.preview_schedule(request_context, payload, int(payload.get('count', 5))))
 
         @self.route('/<schedule_uuid>', methods=['GET'], auth_type=auth, permission=Permission.RESOURCE_VIEW)
         async def get_schedule(schedule_uuid: str, request_context: RequestContext):
@@ -45,8 +52,8 @@ class SchedulesRouterGroup(group.RouterGroup):
 
         @self.route('/<schedule_uuid>', methods=['PUT'], auth_type=auth, permission=Permission.RESOURCE_MANAGE)
         async def update_schedule(schedule_uuid: str, request_context: RequestContext):
-            return self.success(
-                data=await service.update_schedule(request_context, schedule_uuid, await quart.request.get_json())
+            return await guarded(
+                service.update_schedule(request_context, schedule_uuid, await quart.request.get_json())
             )
 
         @self.route('/<schedule_uuid>', methods=['DELETE'], auth_type=auth, permission=Permission.RESOURCE_MANAGE)
