@@ -18,6 +18,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.entity.persistence.execution_lease import ExecutionLeaseScope
 from langbot.pkg.entity.persistence.schedule import (
     ScheduledTask,
     ScheduledTaskDispatchIndex,
@@ -86,6 +87,7 @@ async def sqlite_db(tmp_path):
                 ScheduledTaskDispatchIndex,
                 ScheduledTaskRun,
                 ScheduledWorkspaceCounter,
+                ExecutionLeaseScope,
             ):
                 await conn.run_sync(table.__table__.create)
         yield db
