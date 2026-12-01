@@ -394,6 +394,14 @@ class Application:
         self._plugin_runtime_initialization_task = task
         return task
 
+    async def _project_workflow_schedules(self, workflow_service) -> None:
+        try:
+            count = await workflow_service.reconcile_all_schedules()
+            if count:
+                self.logger.info(f'Projected schedule triggers of {count} workflow(s) into scheduled tasks.')
+        except Exception as exc:
+            self.logger.warning(f'Projecting workflow schedules failed: {type(exc).__name__}: {exc}')
+
     async def run(self):
         from ..persistence.session_summary_backfill import initialize_application_summaries
 
@@ -472,6 +480,15 @@ class Application:
             # the plugin/runtime readiness signal, or its bounded timeout.
             if self.scheduler_mgr is not None:
                 await self.scheduler_mgr.start(wait_for_ready=False)
+                workflow_service = getattr(self, 'workflow_service', None)
+                if workflow_service is not None and callable(
+                    getattr(workflow_service, 'reconcile_all_schedules', None)
+                ):
+                    self.task_mgr.create_task(
+                        self._project_workflow_schedules(workflow_service),
+                        name='workflow-schedule-projection',
+                        scopes=[core_entities.LifecycleControlScope.APPLICATION],
+                    )
 
             # Telemetry instance heartbeat (startup + daily); respects
             # space.disable_telemetry via TelemetryManager.send().

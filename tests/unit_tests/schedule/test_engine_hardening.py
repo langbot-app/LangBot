@@ -7,6 +7,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.entity.persistence.execution_lease import ExecutionLeaseScope
 from langbot.pkg.entity.persistence.schedule import (
     ScheduledTask,
     ScheduledTaskDispatchIndex,
@@ -216,6 +217,7 @@ async def test_restart_recovers_retry_after_backoff_once(tmp_path):
                 ScheduledTaskRunTarget,
                 ScheduledWorkspaceCounter,
                 ScheduledTaskDispatchIndex,
+                ExecutionLeaseScope,
             ):
                 await connection.run_sync(table.__table__.create)
             await connection.execute(sa.insert(Workspace).values(uuid='ws', instance_uuid='i', name='W', slug='w'))

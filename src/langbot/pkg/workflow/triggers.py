@@ -111,6 +111,45 @@ def cron_matches(expression, moment):
     return day_ok or weekday_ok
 
 
+def every_as_cron(every):
+    """The cron expression firing exactly where ``schedule_due`` fires ``every``.
+
+    ``every`` minutes means minute-of-day multiples in the workflow timezone.
+    Returns None when no single cron expression can express it (e.g. 45).
+    """
+    every = int(every)
+    if every <= 0:
+        raise ValueError('every must be positive')
+    if every == 1:
+        return '* * * * *'
+    if 60 % every == 0:
+        return '0 * * * *' if every == 60 else f'*/{every} * * * *'
+    if every % 60 == 0:
+        hours = every // 60
+        if hours >= 24:
+            return '0 0 * * *'
+        # minute-of-day % every == 0 <=> minute 0 of hours divisible by ``hours``.
+        return f'0 */{hours} * * *'
+    return None
+
+
+def next_every_slot(every, timezone_name, after=None):
+    """Next UTC instant whose local minute-of-day is a multiple of ``every``."""
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        zone = ZoneInfo(timezone_name or 'UTC')
+    except (ValueError, ZoneInfoNotFoundError):
+        zone = timezone.utc
+    local = (after or datetime.now(timezone.utc)).astimezone(zone).replace(second=0, microsecond=0)
+    minute = local.hour * 60 + local.minute
+    following = (minute // every + 1) * every
+    midnight = local.replace(hour=0, minute=0)
+    slot = midnight + timedelta(minutes=following) if following < 1440 else midnight + timedelta(days=1)
+    return slot.astimezone(timezone.utc)
+
+
 def schedule_due(trigger, moment):
     """Whether a schedule trigger fires in the minute of ``moment`` (workflow timezone)."""
     if trigger.get('every'):

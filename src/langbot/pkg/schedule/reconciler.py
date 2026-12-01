@@ -66,6 +66,28 @@ class WorkflowScheduleReconciler:
             data['cron_expression'] = data['cron']
         return data
 
+    @staticmethod
+    def _next_run_at(parsed: Any, node: Any, existing: Any, now: dt.datetime) -> dt.datetime | None:
+        """Keep the pending occurrence when the schedule itself did not change.
+
+        Saving a workflow for any other reason (a renamed step, a new prompt)
+        must not push an interval schedule's next run out by a full period.
+        """
+        if existing is not None and _value(existing, 'status') == 'active':
+            pending = _value(existing, 'next_run_at')
+            same = all(
+                _value(existing, key) == getattr(parsed, key)
+                for key in ('schedule_type', 'cron_expression', 'interval_seconds', 'timezone')
+            )
+            if same and isinstance(pending, dt.datetime):
+                aware = pending if pending.tzinfo else pending.replace(tzinfo=dt.timezone.utc)
+                if aware > now:
+                    return pending
+        explicit = _value(node, 'next_run_at')
+        if isinstance(explicit, dt.datetime):
+            return explicit
+        return parsed.next_run(now)
+
     @classmethod
     def _task_values(
         cls,
@@ -126,7 +148,7 @@ class WorkflowScheduleReconciler:
             'remaining_runs': parsed.remaining_runs,
             'misfire_policy': parsed.misfire_policy,
             'timeout_seconds': parsed.timeout_seconds,
-            'next_run_at': parsed.next_run(now),
+            'next_run_at': cls._next_run_at(parsed, node, existing, now),
             'action_type': 'workflow',
             'action_spec_json': action,
             'source_revision': source_revision,

@@ -476,46 +476,6 @@ ProviderModelsScanArguments = TypedDict('ProviderModelsScanArguments', {
     'provider_uuid': str,
 })
 
-ScheduleSelfDeleteArguments = TypedDict('ScheduleSelfDeleteArguments', {
-    'key': str,
-})
-
-ScheduleSelfGetArguments = TypedDict('ScheduleSelfGetArguments', {
-    'key': str,
-})
-
-ScheduleSelfListArguments = TypedDict('ScheduleSelfListArguments', {
-    'status': NotRequired[Union[str, None]],
-})
-
-ScheduleSelfPauseArguments = TypedDict('ScheduleSelfPauseArguments', {
-    'key': str,
-})
-
-ScheduleSelfPreviewArguments = TypedDict('ScheduleSelfPreviewArguments', {
-    'count': NotRequired[int],
-    'schedule_data': dict[str, JSONValue],
-})
-
-ScheduleSelfResumeArguments = TypedDict('ScheduleSelfResumeArguments', {
-    'key': str,
-    'run_at': NotRequired[Union[str, None]],
-})
-
-ScheduleSelfScheduleOnceArguments = TypedDict('ScheduleSelfScheduleOnceArguments', {
-    'key': str,
-    'schedule_data': dict[str, JSONValue],
-})
-
-ScheduleSelfTriggerArguments = TypedDict('ScheduleSelfTriggerArguments', {
-    'key': str,
-})
-
-ScheduleSelfUpsertArguments = TypedDict('ScheduleSelfUpsertArguments', {
-    'key': str,
-    'schedule_data': dict[str, JSONValue],
-})
-
 SkillFileListArguments = TypedDict('SkillFileListArguments', {
     'include_hidden': NotRequired[bool],
     'max_entries': NotRequired[int],
@@ -894,6 +854,62 @@ RequesterGetArguments = TypedDict('RequesterGetArguments', {
 
 RequesterListArguments = TypedDict('RequesterListArguments', {
     'model_type': NotRequired[str],
+})
+
+ScheduleArchiveArguments = TypedDict('ScheduleArchiveArguments', {
+    'schedule_uuid': str,
+})
+
+ScheduleCreateArguments = TypedDict('ScheduleCreateArguments', {
+    'schedule_data': dict[str, JSONValue],
+})
+
+ScheduleDeleteArguments = TypedDict('ScheduleDeleteArguments', {
+    'schedule_uuid': str,
+})
+
+ScheduleGetArguments = TypedDict('ScheduleGetArguments', {
+    'schedule_uuid': str,
+})
+
+ScheduleListArguments = TypedDict('ScheduleListArguments', {
+    'action_type': NotRequired[Union[str, None]],
+    'include_archived': NotRequired[bool],
+    'owner_type': NotRequired[Union[str, None]],
+    'status': NotRequired[Union[str, None]],
+})
+
+SchedulePauseArguments = TypedDict('SchedulePauseArguments', {
+    'schedule_uuid': str,
+})
+
+SchedulePreviewArguments = TypedDict('SchedulePreviewArguments', {
+    'count': NotRequired[int],
+    'schedule_data': dict[str, JSONValue],
+})
+
+ScheduleResumeArguments = TypedDict('ScheduleResumeArguments', {
+    'run_at': NotRequired[Union[str, None]],
+    'schedule_uuid': str,
+})
+
+ScheduleRunCancelArguments = TypedDict('ScheduleRunCancelArguments', {
+    'run_uuid': str,
+    'schedule_uuid': str,
+})
+
+ScheduleRunsArguments = TypedDict('ScheduleRunsArguments', {
+    'limit': NotRequired[int],
+    'schedule_uuid': str,
+})
+
+ScheduleTriggerArguments = TypedDict('ScheduleTriggerArguments', {
+    'schedule_uuid': str,
+})
+
+ScheduleUpdateArguments = TypedDict('ScheduleUpdateArguments', {
+    'schedule_data': dict[str, JSONValue],
+    'schedule_uuid': str,
 })
 
 SkillCreateArguments = TypedDict('SkillCreateArguments', {
@@ -1542,55 +1558,6 @@ class ProviderModelsDomain:
         arguments: ProviderModelsScanArguments = {'model_type': model_type, 'provider_uuid': provider_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('provider.models.scan', **arguments))
 
-class ScheduleSelfDomain:
-    def __init__(self, workspace: "WorkspaceOperationsProxy"):
-        self._workspace = workspace
-
-    async def delete(self, *, key: str) -> OperationResult[bool]:
-        'schedule.self.delete: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key.'
-        arguments: ScheduleSelfDeleteArguments = {'key': key}
-        return cast(OperationResult[bool], await self._workspace.call('schedule.self.delete', **arguments))
-
-    async def get(self, *, key: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
-        'schedule.self.get: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key.'
-        arguments: ScheduleSelfGetArguments = {'key': key}
-        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.self.get', **arguments))
-
-    async def list(self, *, status: Union[str, None] = None) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
-        'schedule.self.list: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): status -> status.'
-        arguments: ScheduleSelfListArguments = {'status': status}
-        return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('schedule.self.list', **arguments))
-
-    async def pause(self, *, key: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
-        'schedule.self.pause: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key.'
-        arguments: ScheduleSelfPauseArguments = {'key': key}
-        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.self.pause', **arguments))
-
-    async def preview(self, *, count: int = 5, schedule_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
-        'schedule.self.preview: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): count -> count, schedule_data -> schedule_data.'
-        arguments: ScheduleSelfPreviewArguments = {'count': count, 'schedule_data': schedule_data}
-        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.self.preview', **arguments))
-
-    async def resume(self, *, key: str, run_at: Union[str, None] = None) -> OperationResult[Union[dict[str, JSONValue], None]]:
-        'schedule.self.resume: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key, run_at -> run_at.'
-        arguments: ScheduleSelfResumeArguments = {'key': key, 'run_at': run_at}
-        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.self.resume', **arguments))
-
-    async def schedule_once(self, *, key: str, schedule_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
-        'schedule.self.schedule_once: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key, schedule_data -> schedule_data.'
-        arguments: ScheduleSelfScheduleOnceArguments = {'key': key, 'schedule_data': schedule_data}
-        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.self.schedule_once', **arguments))
-
-    async def trigger(self, *, key: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
-        'schedule.self.trigger: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key.'
-        arguments: ScheduleSelfTriggerArguments = {'key': key}
-        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.self.trigger', **arguments))
-
-    async def upsert(self, *, key: str, schedule_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
-        'schedule.self.upsert: This operation is restricted to the calling plugin installation and cannot access another owner.\nParameters (Python -> wire): key -> key, schedule_data -> schedule_data.'
-        arguments: ScheduleSelfUpsertArguments = {'key': key, 'schedule_data': schedule_data}
-        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.self.upsert', **arguments))
-
 class SkillFileDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
@@ -2005,7 +1972,66 @@ class RequesterDomain:
 class ScheduleDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
-        self.self_ = ScheduleSelfDomain(workspace)
+
+    async def archive(self, *, schedule_uuid: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'schedule.archive: Stop future dispatch and retain the task record and historical runs. Prerequisites: Call schedule.list to obtain schedule_uuid.\nParameters (Python -> wire): schedule_uuid -> schedule_uuid.'
+        arguments: ScheduleArchiveArguments = {'schedule_uuid': schedule_uuid}
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.archive', **arguments))
+
+    async def create(self, *, schedule_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
+        'schedule.create: Create a validated schedule and action specification in the authenticated Workspace. Actions later run without further confirmation and may send bot messages or run Box scripts, agents, workflows or plugin handlers; a plugin caller can only target its own handlers. Side effect: Adds a task to the scheduler.\nParameters (Python -> wire): schedule_data -> schedule_data.'
+        arguments: ScheduleCreateArguments = {'schedule_data': schedule_data}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.create', **arguments))
+
+    async def delete(self, *, schedule_uuid: str) -> OperationResult[bool]:
+        'schedule.delete: Permanently remove a task and its scheduled run records. Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: Irreversible deletion.\nParameters (Python -> wire): schedule_uuid -> schedule_uuid.'
+        arguments: ScheduleDeleteArguments = {'schedule_uuid': schedule_uuid}
+        return cast(OperationResult[bool], await self._workspace.call('schedule.delete', **arguments))
+
+    async def get(self, *, schedule_uuid: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'schedule.get: Return the full definition and current lifecycle state for a schedule. Prerequisites: Call schedule.list to obtain schedule_uuid.\nParameters (Python -> wire): schedule_uuid -> schedule_uuid.'
+        arguments: ScheduleGetArguments = {'schedule_uuid': schedule_uuid}
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.get', **arguments))
+
+    async def list(self, *, action_type: Union[str, None] = None, include_archived: bool = False, owner_type: Union[str, None] = None, status: Union[str, None] = None) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
+        'schedule.list: List tenant-scoped schedules, optionally filtered by status, owner type or action type. Archived tasks are hidden unless include_archived is true.\nParameters (Python -> wire): action_type -> action_type, include_archived -> include_archived, owner_type -> owner_type, status -> status.'
+        arguments: ScheduleListArguments = {'action_type': action_type, 'include_archived': include_archived, 'owner_type': owner_type, 'status': status}
+        return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('schedule.list', **arguments))
+
+    async def pause(self, *, schedule_uuid: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'schedule.pause: Set the operational manual_paused flag so future occurrences are not claimed. Prerequisites: Call schedule.list to obtain schedule_uuid.\nParameters (Python -> wire): schedule_uuid -> schedule_uuid.'
+        arguments: SchedulePauseArguments = {'schedule_uuid': schedule_uuid}
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.pause', **arguments))
+
+    async def preview(self, *, count: int = 5, schedule_data: dict[str, JSONValue]) -> OperationResult[dict[str, JSONValue]]:
+        'schedule.preview: Calculate the next scheduled occurrences from a cron, interval or once definition without changing Workspace state.\nParameters (Python -> wire): count -> count, schedule_data -> schedule_data.'
+        arguments: SchedulePreviewArguments = {'count': count, 'schedule_data': schedule_data}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.preview', **arguments))
+
+    async def resume(self, *, run_at: Union[str, None] = None, schedule_uuid: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'schedule.resume: Clear manual_paused and calculate the next future occurrence. Prerequisites: Call schedule.list to obtain schedule_uuid.\nParameters (Python -> wire): run_at -> run_at, schedule_uuid -> schedule_uuid.'
+        arguments: ScheduleResumeArguments = {'run_at': run_at, 'schedule_uuid': schedule_uuid}
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.resume', **arguments))
+
+    async def run_cancel(self, *, run_uuid: str, schedule_uuid: str) -> OperationResult[Union[dict[str, JSONValue], None]]:
+        'schedule.run_cancel: Request cancellation for a scheduled run. Prerequisites: Call schedule.runs to obtain run_uuid. Side effect: Stops the selected occurrence when supported.\nParameters (Python -> wire): run_uuid -> run_uuid, schedule_uuid -> schedule_uuid.'
+        arguments: ScheduleRunCancelArguments = {'run_uuid': run_uuid, 'schedule_uuid': schedule_uuid}
+        return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('schedule.run_cancel', **arguments))
+
+    async def runs(self, *, limit: int = 50, schedule_uuid: str) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
+        'schedule.runs: Return bounded execution history and error buckets for a task. Prerequisites: Call schedule.list to obtain schedule_uuid.\nParameters (Python -> wire): limit -> limit, schedule_uuid -> schedule_uuid.'
+        arguments: ScheduleRunsArguments = {'limit': limit, 'schedule_uuid': schedule_uuid}
+        return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('schedule.runs', **arguments))
+
+    async def trigger(self, *, schedule_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'schedule.trigger: Create a manual occurrence and execute it through the registered action executor. Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: May deliver external output.\nParameters (Python -> wire): schedule_uuid -> schedule_uuid.'
+        arguments: ScheduleTriggerArguments = {'schedule_uuid': schedule_uuid}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.trigger', **arguments))
+
+    async def update(self, *, schedule_data: dict[str, JSONValue], schedule_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'schedule.update: Change a task name, schedule or action specification. Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: Recalculates its next occurrence.\nParameters (Python -> wire): schedule_data -> schedule_data, schedule_uuid -> schedule_uuid.'
+        arguments: ScheduleUpdateArguments = {'schedule_data': schedule_data, 'schedule_uuid': schedule_uuid}
+        return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.update', **arguments))
 
 class SkillDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):

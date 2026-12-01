@@ -1677,8 +1677,8 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='schedule',
         label={'zh_Hans': '创建定时任务', 'en_US': 'Create Scheduled Task'},
         summary='Create a tenant-scoped scheduled task.',
-        description='Create a validated schedule and action specification in the authenticated Workspace. Side effect: Adds a task to the scheduler.',
-        risk='write',
+        description='Create a validated schedule and action specification in the authenticated Workspace. Actions later run without further confirmation and may send bot messages or run Box scripts, agents, workflows or plugin handlers; a plugin caller can only target its own handlers. Side effect: Adds a task to the scheduler.',
+        risk='dangerous',
         exposure='all',
     ),
     'schedule.update': OperationDoc(
@@ -1686,7 +1686,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         label={'zh_Hans': '更新定时任务', 'en_US': 'Update Scheduled Task'},
         summary='Update a scheduled task definition.',
         description='Change a task name, schedule or action specification. Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: Recalculates its next occurrence.',
-        risk='write',
+        risk='dangerous',
         exposure='all',
     ),
     'schedule.pause': OperationDoc(

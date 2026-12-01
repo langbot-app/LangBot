@@ -63,7 +63,15 @@ async def assistant(tmp_path):
         bot_service=SimpleNamespace(get_bot=AsyncMock(return_value={'uuid': 'bot-1', 'name': 'QQ bot'})),
     )
     ap.application_api = ApplicationAPI(ap)
+    existing = asyncio.all_tasks()
     yield AssistantService(ap), ap, provider
+    # Runs and heartbeats outlive a test that stops asserting early. Finish them
+    # before disposing, or a task destroyed mid-transaction leaks its aiosqlite
+    # connection and the warning fails whichever test happens to run next.
+    leftover = asyncio.all_tasks() - existing - {asyncio.current_task()}
+    for task in leftover:
+        task.cancel()
+    await asyncio.gather(*leftover, return_exceptions=True)
     await engine.dispose()
 
 

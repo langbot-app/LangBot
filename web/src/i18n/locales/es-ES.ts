@@ -791,7 +791,7 @@ const esES = {
     updated: 'Schedule updated.',
     paused: 'Schedule paused.',
     resumed: 'Schedule resumed.',
-    triggered: 'Schedule triggered.',
+    triggered: 'Run started. See Runs for the result.',
     archived: 'Schedule archived.',
     deleted: 'Schedule deleted.',
     deleteConfirm: 'Delete this schedule permanently? This cannot be undone.',

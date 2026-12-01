@@ -749,7 +749,7 @@ const zhHans = {
     updated: '定时任务已更新。',
     paused: '定时任务已暂停。',
     resumed: '定时任务已恢复。',
-    triggered: '定时任务已触发。',
+    triggered: '已开始运行，结果见运行记录。',
     archived: '定时任务已归档。',
     deleted: '定时任务已删除。',
     deleteConfirm: '要永久删除这个定时任务吗？此操作无法撤销。',
