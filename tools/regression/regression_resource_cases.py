@@ -10,8 +10,10 @@ import urllib.request
 from uuid import uuid4
 
 from tools.regression import regression_storage_cases as storage
+from tools.regression import regression_platform_storage_cases as platform_storage
 from tools.regression import regression_vector_skill_cases as publications
 from tools.regression.evidence import checked
+from tools.regression.regression_api_checks import rejection_probe
 from tools.regression.resource_cleanup import cleanup, journal
 from tools.regression.regression_local_cases import ScenarioUnavailable, api, auth_headers, endpoint, require
 from tools.entrypoints.regression_suite import resolve
@@ -19,6 +21,7 @@ from tools.entrypoints.regression_suite import resolve
 GROUP = 'resources'
 CASE_NAMES = {
     *storage.CASES,
+    *platform_storage.CASES,
     *publications.CASES,
     'auth_revocation',
     'agent_direct_execution',
@@ -52,6 +55,8 @@ def add_cases(profile):
 
     for name in storage.CASES:
         profile['cases'].append({'name': name, 'scenario': name, 'stage': 'storage', 'expect': name.upper() + '_OK'})
+    for name, stage in (('file_upload_roundtrip', 'storage'), ('platform_bidirectional_flow', 'platform')):
+        profile['cases'].append({'name': name, 'scenario': name, 'stage': stage, 'expect': name.upper() + '_OK'})
 
 
 def raw_request(suite, method, path, *, headers=None, data=None):
@@ -154,7 +159,7 @@ def auth_revocation(suite, case, row):
         )
         data(suite, 'GET', '/api/v1/pipelines', headers=child)
         data(suite, 'DELETE', f'/api/v1/apikeys/{owned["id"]}', headers=manager)
-        status, response = api(suite, 'GET', '/api/v1/pipelines', headers=child)
+        status, response = rejection_probe(suite, row, 401, api, 'GET', '/api/v1/pipelines', headers=child)
         checked(
             row,
             'credential_revoked',
@@ -198,7 +203,7 @@ def agent_direct_execution(suite, case, row):
         if status != 404:
             require(status == 200, 'Cannot read owned Agent before cleanup')
             data(suite, 'DELETE', path)
-        status, _ = api(suite, 'GET', path)
+        status, _ = rejection_probe(suite, row, 404, api, 'GET', path)
         require(status == 404, 'Owned Agent remains visible after cleanup')
         owned['state'] = 'deleted'
 
@@ -540,7 +545,7 @@ def workspace_isolation(suite, case, row):
                     require(status == 200, 'Cannot read owned Artifact before cleanup')
                     api(suite, 'POST', artifact_path + '/release', headers=manager)
                     data(suite, 'DELETE', artifact_path, headers=manager)
-                status, _ = api(suite, 'GET', artifact_path, headers=manager)
+                status, _ = rejection_probe(suite, row, 404, api, 'GET', artifact_path, headers=manager)
                 require(status == 404, 'Owned Artifact remains visible after cleanup')
                 owned_artifact['state'] = 'deleted'
         except Exception as exc:
@@ -558,7 +563,7 @@ def workspace_isolation(suite, case, row):
                 if status != 404:
                     require(status == 200, 'Cannot read owned Pipeline before cleanup')
                     data(suite, 'DELETE', pipeline_path, headers=manager)
-                status, _ = api(suite, 'GET', pipeline_path, headers=manager)
+                status, _ = rejection_probe(suite, row, 404, api, 'GET', pipeline_path, headers=manager)
                 require(status == 404, 'Owned Pipeline remains visible after cleanup')
                 owned_pipeline['state'] = 'deleted'
         except Exception as exc:
@@ -633,7 +638,7 @@ def workspace_isolation(suite, case, row):
                 '/api/v1/workspaces/current',
                 f'/api/v1/workspaces/{foreign_workspace}',
             ):
-                status, payload = api(suite, 'GET', path, headers=foreign_manager)
+                status, payload = rejection_probe(suite, row, 404, api, 'GET', path, headers=foreign_manager)
                 encoded = json.dumps(payload, ensure_ascii=False)
                 require(
                     status == 404
@@ -652,7 +657,7 @@ def workspace_isolation(suite, case, row):
                 ('DELETE', pipeline_path, None),
                 ('POST', '/api/v1/pipelines', {'name': marker + '-foreign-create'}),
             ):
-                status, payload = api(suite, method, path, body, headers=foreign_manager)
+                status, payload = rejection_probe(suite, row, 404, api, method, path, body, headers=foreign_manager)
                 require(
                     status == 404 and isinstance(payload, dict) and payload.get('code') != 0,
                     f'Foreign Workspace selector was not rejected on {method} {path} (HTTP {status})',
@@ -676,7 +681,9 @@ def workspace_isolation(suite, case, row):
         alternate_lang = next((item for item in supported if item != original_lang.get('language')), 'zh_Hans')
 
         def check_config_read_denied():
-            status, payload = api(suite, 'GET', '/api/v1/workspaces/current/language', headers=foreign_manager)
+            status, payload = rejection_probe(
+                suite, row, 404, api, 'GET', '/api/v1/workspaces/current/language', headers=foreign_manager
+            )
             require(
                 status == 404 and isinstance(payload, dict) and payload.get('code') != 0,
                 f'Foreign Workspace selector read Workspace language config (HTTP {status})',
@@ -685,8 +692,11 @@ def workspace_isolation(suite, case, row):
         checked(row, 'workspace_config_read_denied', check_config_read_denied)
 
         def check_config_write_denied():
-            status, payload = api(
+            status, payload = rejection_probe(
                 suite,
+                row,
+                404,
+                api,
                 'PUT',
                 '/api/v1/workspaces/current/language',
                 {'language': alternate_lang},
@@ -719,8 +729,11 @@ def workspace_isolation(suite, case, row):
                 lang.get('language') == original_lang.get('language'),
                 'API key with spoofed X-Workspace-Id read unexpected Workspace config',
             )
-            status, payload = api(
+            status, payload = rejection_probe(
                 suite,
+                row,
+                403,
+                api,
                 'PUT',
                 '/api/v1/workspaces/current/language',
                 {'language': alternate_lang},
@@ -734,13 +747,13 @@ def workspace_isolation(suite, case, row):
         checked(row, 'workspace_key_pinned', check_key_pinned)
 
         def check_artifact_read_denied():
-            status, payload = api(suite, 'GET', artifact_path, headers=foreign_manager)
+            status, payload = rejection_probe(suite, row, 404, api, 'GET', artifact_path, headers=foreign_manager)
             require(
                 status == 404 and isinstance(payload, dict) and payload.get('code') != 0,
                 f'Foreign Workspace selector read Artifact metadata (HTTP {status})',
             )
-            content_status, _, content_bytes = raw_request(
-                suite, 'GET', artifact_path + '/content', headers=foreign_manager
+            content_status, _, content_bytes = rejection_probe(
+                suite, row, 404, raw_request, 'GET', artifact_path + '/content', headers=foreign_manager
             )
             require(
                 content_status == 404 and artifact_body not in content_bytes,
@@ -754,7 +767,7 @@ def workspace_isolation(suite, case, row):
                 ('POST', artifact_path + '/retain'),
                 ('DELETE', artifact_path),
             ):
-                status, payload = api(suite, method, path, headers=foreign_manager)
+                status, payload = rejection_probe(suite, row, 404, api, method, path, headers=foreign_manager)
                 require(
                     status == 404 and isinstance(payload, dict) and payload.get('code') != 0,
                     f'Foreign Workspace selector was not rejected on {method} {path} (HTTP {status})',
@@ -764,19 +777,21 @@ def workspace_isolation(suite, case, row):
 
         def check_principal_artifact_isolated():
             for headers in (child_key, spoofed_key):
-                status, payload = api(suite, 'GET', artifact_path, headers=headers)
+                status, payload = rejection_probe(suite, row, 404, api, 'GET', artifact_path, headers=headers)
                 require(
                     status == 404 and isinstance(payload, dict) and payload.get('code') != 0,
                     f'Another principal read Account-owned Artifact metadata (HTTP {status})',
                 )
-                content_status, _, content_bytes = raw_request(
-                    suite, 'GET', artifact_path + '/content', headers=headers
+                content_status, _, content_bytes = rejection_probe(
+                    suite, row, 404, raw_request, 'GET', artifact_path + '/content', headers=headers
                 )
                 require(
                     content_status == 404 and artifact_body not in content_bytes,
                     f'Another principal downloaded Account-owned Artifact bytes (HTTP {content_status})',
                 )
-                del_status, del_payload = api(suite, 'DELETE', artifact_path, headers=headers)
+                del_status, del_payload = rejection_probe(
+                    suite, row, 404, api, 'DELETE', artifact_path, headers=headers
+                )
                 require(
                     del_status == 404 and isinstance(del_payload, dict) and del_payload.get('code') != 0,
                     f'Another principal deleted Account-owned Artifact (HTTP {del_status})',
@@ -814,12 +829,12 @@ def artifact_storage_lifecycle(suite, case, row):
             owned['state'] = 'absent'
             return
         artifact_path = f'/api/v1/artifacts/{owned["id"]}'
-        status, _ = api(suite, 'GET', artifact_path, headers=headers)
+        status, _ = rejection_probe(suite, row, 404, api, 'GET', artifact_path, headers=headers)
         if status != 404:
             require(status == 200, 'Cannot read owned Artifact before cleanup')
             api(suite, 'POST', artifact_path + '/release', headers=headers)
             data(suite, 'DELETE', artifact_path, headers=headers)
-        status, _ = api(suite, 'GET', artifact_path, headers=headers)
+        status, _ = rejection_probe(suite, row, 404, api, 'GET', artifact_path, headers=headers)
         require(status == 404, 'Owned Artifact remains visible after cleanup')
         owned['state'] = 'deleted'
 
@@ -880,13 +895,15 @@ def artifact_storage_lifecycle(suite, case, row):
         checked(row, 'artifact_content_roundtrip', verify_content_roundtrip)
 
         def verify_max_bytes_guard():
-            status, _, _ = raw_request(suite, 'GET', artifact_path + '/content?max_bytes=1', headers=headers)
+            status, _, _ = rejection_probe(
+                suite, row, 413, raw_request, 'GET', artifact_path + '/content?max_bytes=1', headers=headers
+            )
             require(status == 413, f'Artifact max_bytes=1 did not return HTTP 413 (got {status})')
 
         checked(row, 'artifact_max_bytes_guard', verify_max_bytes_guard)
 
         def verify_unauthenticated_denied():
-            status, _, _ = raw_request(suite, 'GET', artifact_path, headers={})
+            status, _, _ = rejection_probe(suite, row, 401, raw_request, 'GET', artifact_path, headers={})
             require(status == 401, f'Unauthenticated Artifact metadata read did not return HTTP 401 (got {status})')
 
         checked(row, 'artifact_unauthenticated_denied', verify_unauthenticated_denied)
@@ -903,7 +920,7 @@ def artifact_storage_lifecycle(suite, case, row):
         checked(row, 'artifact_retain_persistent', verify_retain)
 
         def verify_delete_blocked():
-            status, response = api(suite, 'DELETE', artifact_path, headers=headers)
+            status, response = rejection_probe(suite, row, 409, api, 'DELETE', artifact_path, headers=headers)
             require(
                 status == 409 and isinstance(response, dict) and response.get('code') != 0,
                 f'Deleting a retained Artifact did not return HTTP 409 (got {status})',
@@ -930,8 +947,10 @@ def artifact_storage_lifecycle(suite, case, row):
                 deleted.get('id') == uploaded['id'] and deleted.get('deleted') is True,
                 'Artifact deletion did not confirm deleted=true',
             )
-            meta_status, _ = api(suite, 'GET', artifact_path, headers=headers)
-            content_status, _, _ = raw_request(suite, 'GET', artifact_path + '/content', headers=headers)
+            meta_status, _ = rejection_probe(suite, row, 404, api, 'GET', artifact_path, headers=headers)
+            content_status, _, _ = rejection_probe(
+                suite, row, 404, raw_request, 'GET', artifact_path + '/content', headers=headers
+            )
             require(
                 meta_status == 404 and content_status == 404,
                 f'Deleted Artifact remained accessible (meta={meta_status}, content={content_status})',
@@ -1007,6 +1026,9 @@ def runtime_connectivity_readiness(suite, case, row):
 
 
 def run_case(suite, case, row):
+    row.setdefault('case', case['scenario'])
+    if case['scenario'] in platform_storage.CASES:
+        return platform_storage.CASES[case['scenario']](suite, case, row)
     if case['scenario'] in publications.CASES:
         publications.CASES[case['scenario']](suite, row)
         return {'result': case['expect']}

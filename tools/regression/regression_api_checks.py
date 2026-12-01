@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+import re
 from uuid import uuid4
 
 from tools.regression.evidence import checked, declare_expected_log_anomaly
@@ -33,6 +34,7 @@ def request(suite, row, method, path, body=None, *, expected=200, headers=None, 
 
 def expected_access(suite, row, method, path, status, started, reason):
     """Match one access-log entry for a specific intentional HTTP rejection."""
+    path = re.sub(r'(?<=/)[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?=/|$)', '#', path.partition('?')[0])
     declare_expected_log_anomaly(
         suite,
         row,
@@ -43,6 +45,17 @@ def expected_access(suite, row, method, path, status, started, reason):
         not_before=started,
         not_after=datetime.now(timezone.utc) + timedelta(seconds=1),
     )
+
+
+def rejection_probe(suite, row, expected, transport, method, path, *args, **kwargs):
+    """Record only the anticipated status, leaving response and business checks with the caller."""
+    started = datetime.now(timezone.utc)
+    response = transport(suite, method, path, *args, **kwargs)
+    if response[0] == expected:
+        expected_access(
+            suite, row, method, path, expected, started, 'Verify the expected rejection or deleted resource.'
+        )
+    return response
 
 
 def unique_name():
