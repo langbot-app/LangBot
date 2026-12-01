@@ -93,6 +93,9 @@ class ExecutionCasesTests(unittest.TestCase):
         (self.root / 'mock.jsonl').write_text(''.join(json.dumps(item) + '\n' for item in requests))
         box_key = 'qa-fault-' + hashlib.sha256((str(self.root.resolve()) + scenario).encode()).hexdigest()[:24]
         box_session_id = 'runner-' + hashlib.sha256(box_key.encode()).hexdigest() + box_suffix
+        recovery_box_session_id = box_session_id + '-recovered' if recycled else box_session_id
+        box_backend_id = box_session_id + '-backend'
+        recovery_backend_id = recovery_box_session_id + '-backend'
 
         def api(_suite, method, path, body=None):
             if method == 'DELETE':
@@ -103,7 +106,12 @@ class ExecutionCasesTests(unittest.TestCase):
             if path == '/api/v1/box/sessions':
                 if recycled and len(runs) == 1:
                     return 200, {'code': 0, 'data': []}
-                return 200, {'code': 0, 'data': [{'session_id': box_session_id, 'status': 'idle'}]}
+                session_id = recovery_box_session_id if len(runs) > 1 else box_session_id
+                backend_id = recovery_backend_id if len(runs) > 1 else box_backend_id
+                return 200, {
+                    'code': 0,
+                    'data': [{'session_id': session_id, 'backend_session_id': backend_id, 'status': 'idle'}],
+                }
             if path.endswith('/events'):
                 run_id = path.split('/')[-2]
                 return 200, {'code': 0, 'data': {'items': events[run_id], 'has_more': False}}
@@ -122,18 +130,25 @@ class ExecutionCasesTests(unittest.TestCase):
                     'INSERT INTO agent_run VALUES(?,?,?,?,?,?)', (index, run_id, scope, status, 'now', 'workspace')
                 )
             tool = 'read' if scenario == 'tools.path_escape' else 'exec'
-            stdout = 'INTERRUPT_CLEANUP_OK' if index > 1 else 'SIDE_EFFECT_ONCE'
+            session_id = recovery_box_session_id if index > 1 else box_session_id
+            stdout = (
+                'INTERRUPT_CLEAN_WORKSPACE'
+                if recycled and index > 1
+                else 'INTERRUPT_CLEANUP_OK'
+                if index > 1
+                else 'SIDE_EFFECT_ONCE'
+            )
             result = {
                 'exit_code': 0 if tool_ok else 1,
                 'stdout': stdout if tool_ok else 'DUPLICATE_OR_LEAK',
-                'session_id': box_session_id,
+                'session_id': session_id,
             }
             if not tool_ok and index > 1:
                 result = {
                     'exit_code': 42,
                     'stdout': 'INTERRUPT_LATE_SIDE_EFFECT',
                     'stderr': '',
-                    'session_id': box_session_id,
+                    'session_id': session_id,
                 }
             events[run_id] = [
                 {
@@ -152,12 +167,12 @@ class ExecutionCasesTests(unittest.TestCase):
                         'type': 'tool.call.completed',
                         'data': {
                             'tool_name': 'exec',
-                            'result': {'exit_code': 0, 'stdout': 'SIDE_EFFECT_WRITTEN', 'session_id': box_session_id},
+                            'result': {'exit_code': 0, 'stdout': 'SIDE_EFFECT_WRITTEN', 'session_id': session_id},
                         },
                     },
                 )
             if tool == 'exec':
-                row['box_session_id'] = box_session_id
+                row['box_session_id'] = session_id
             return [
                 *[{'kind': 'result', 'data': event} for event in events[run_id]],
                 {'kind': 'result', 'data': {'type': 'message.delta', 'data': {'chunk': {'content': 'LANGBOT_'}}}},
@@ -239,43 +254,88 @@ class ExecutionCasesTests(unittest.TestCase):
 
     def test_recycled_box_requires_the_same_persistent_file_check(self):
         for scenario in ('execution.cancel_cleanup', 'execution.timeout_cleanup'):
-            with self.subTest(scenario=scenario):
-                with sqlite3.connect(self.ledger) as db:
-                    db.execute('DELETE FROM agent_run')
-                result = self.run_fixture(scenario, recycled=True)
-                self.assertEqual(result['result'], 'FAULT_CASE_OK')
-                self.assertIsNone(self.row['box_after_interrupt'])
-                self.assertEqual(self.row['assertions']['no_late_side_effect'], 'passed')
-                with sqlite3.connect(self.ledger) as db:
-                    db.execute('DELETE FROM agent_run')
-                with self.assertRaisesRegex(ValueError, 'INTERRUPT_LATE_SIDE_EFFECT'):
-                    self.run_fixture(scenario, recycled=True, tool_ok=False, recovery_status='failed')
-                self.assertEqual(self.row['assertions']['no_late_side_effect'], 'failed')
+            for recycled in (False, True):
+                with self.subTest(scenario=scenario, recycled=recycled):
+                    with sqlite3.connect(self.ledger) as db:
+                        db.execute('DELETE FROM agent_run')
+                    result = self.run_fixture(scenario, recycled=recycled)
+                    self.assertEqual(result['result'], 'FAULT_CASE_OK')
+                    if recycled:
+                        self.assertIsNone(self.row['box_after_interrupt'])
+                    else:
+                        self.assertIsNotNone(self.row['box_after_interrupt'])
+                    self.assertEqual(self.row['box_recycled_after_interrupt'], recycled)
+                    self.assertEqual(self.row['assertions']['no_late_side_effect'], 'passed')
+                    expected_output = 'INTERRUPT_CLEAN_WORKSPACE' if recycled else 'INTERRUPT_CLEANUP_OK'
+                    self.assertEqual(self.row['recovery_exec_results'][0]['result']['stdout'], expected_output)
+                    with sqlite3.connect(self.ledger) as db:
+                        db.execute('DELETE FROM agent_run')
+                    with self.assertRaisesRegex(ValueError, 'INTERRUPT_LATE_SIDE_EFFECT'):
+                        self.run_fixture(scenario, recycled=recycled, tool_ok=False, recovery_status='failed')
+                    self.assertEqual(self.row['assertions']['no_late_side_effect'], 'failed')
 
     def test_recovery_command_distinguishes_missing_setup_and_late_side_effect(self):
         scenarios = json.loads(
             (Path(cases.__file__).resolve().parents[1] / 'fixtures' / 'mock_llm_scenarios.json').read_text()
         )
-        command = scenarios['mock-local-interrupt-check']['steps'][0]['tool_calls'][0]['arguments']['command']
-        command = command.removeprefix('sleep 9; ').replace(
-            '/workspace/langbot-{mock_scope}', str(self.root / 'fixture')
-        )
-        ready, leaked = self.root / 'fixture-ready', self.root / 'fixture-leak'
-        for setup, leak, status, output in (
-            (False, False, 41, 'INTERRUPT_SETUP_MISSING'),
-            (True, True, 42, 'INTERRUPT_LATE_SIDE_EFFECT'),
-            (True, False, 0, 'INTERRUPT_CLEANUP_OK'),
+        for scenario, outcomes in (
+            (
+                'mock-local-interrupt-check',
+                (
+                    (False, False, 41, 'INTERRUPT_SETUP_MISSING'),
+                    (False, True, 42, 'INTERRUPT_LATE_SIDE_EFFECT'),
+                    (True, True, 42, 'INTERRUPT_LATE_SIDE_EFFECT'),
+                    (True, False, 0, 'INTERRUPT_CLEANUP_OK'),
+                ),
+            ),
+            (
+                'mock-local-interrupt-check-recycled',
+                (
+                    (False, False, 0, 'INTERRUPT_CLEAN_WORKSPACE'),
+                    (False, True, 42, 'INTERRUPT_LATE_SIDE_EFFECT'),
+                    (True, True, 42, 'INTERRUPT_LATE_SIDE_EFFECT'),
+                    (True, False, 0, 'INTERRUPT_CLEANUP_OK'),
+                ),
+            ),
         ):
-            with self.subTest(setup=setup, leak=leak):
-                if setup:
-                    ready.write_text('SETUP_READY')
-                if leak:
-                    leaked.write_text('LATE_SIDE_EFFECT')
-                else:
+            command = scenarios[scenario]['steps'][0]['tool_calls'][0]['arguments']['command']
+            command = command.removeprefix('sleep 9; ').replace(
+                '/workspace/langbot-{mock_scope}', str(self.root / scenario)
+            )
+            expected_tool_output = scenarios[scenario]['steps'][1]['expect_tool_output']
+            ready, leaked = self.root / f'{scenario}-ready', self.root / f'{scenario}-leak'
+            for setup, leak, status, output in outcomes:
+                with self.subTest(scenario=scenario, setup=setup, leak=leak):
+                    ready.unlink(missing_ok=True)
                     leaked.unlink(missing_ok=True)
-                result = subprocess.run(['sh', '-c', command], capture_output=True, text=True, timeout=2)
-                self.assertEqual((result.returncode, result.stdout), (status, output))
-                self.assertEqual(ready.exists(), setup and status != 0)
+                    if setup:
+                        ready.write_text('SETUP_READY')
+                    if leak:
+                        leaked.write_text('LATE_SIDE_EFFECT')
+                    result = subprocess.run(['sh', '-c', command], capture_output=True, text=True, timeout=2)
+                    self.assertEqual((result.returncode, result.stdout), (status, output))
+                    self.assertEqual(expected_tool_output in result.stdout, status == 0)
+                    self.assertEqual(ready.exists(), setup and status != 0)
+
+    def test_recovery_detects_a_replaced_backend_session(self):
+        self.assertTrue(
+            cases._box_was_recycled(
+                {
+                    'box_before_interrupt': {'backend_session_id': 'docker-old'},
+                    'box_after_interrupt': {'backend_session_id': 'docker-old'},
+                    'box_after_recovery': {'backend_session_id': 'docker-new'},
+                }
+            )
+        )
+        self.assertFalse(
+            cases._box_was_recycled(
+                {
+                    'box_before_interrupt': {'backend_session_id': 'host-old'},
+                    'box_after_interrupt': {'backend_session_id': 'host-old'},
+                    'box_after_recovery': {'backend_session_id': 'host-old'},
+                }
+            )
+        )
 
     def test_unexpected_run_status_is_recorded_and_cleanup_failure_keeps_original(self):
         with self.assertRaisesRegex(RuntimeError, 'Run ended as completed.*Agent cleanup'):

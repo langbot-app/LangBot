@@ -17,6 +17,7 @@ from tools.regression.regression_isolation_cases import (
     verify_blackbox_replies,
     verify_wire,
 )
+from tools.regression.regression_execution_cases import _check_interrupt_cleanup
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
 from tools.regression.regression_scenarios import expanded_profile
 from tools.entrypoints.regression_suite import validate
@@ -58,11 +59,26 @@ class IsolationTests(unittest.TestCase):
         profile, _ = suite_profile('isolation', 'test')
         validate(profile)
         self.assertEqual([case['scenario'] for case in profile['cases']], list(CASE_NAMES))
+        model_names = {item['body']['name'] for item in profile['resources'] if item['kind'] == 'model'}
+        self.assertIn('mock-local-interrupt-check', model_names)
+        self.assertIn('mock-local-interrupt-check-recycled', model_names)
         self.assertNotIn('execution', profile)
         self.assertNotIn('isolation', DEFAULT_GROUPS)
         self.assertFalse(set(CASE_NAMES) & {case.get('scenario') for case in expanded_profile(DEFAULT_GROUPS)['cases']})
         with self.assertRaisesRegex(ValueError, 'dedicated suite'):
             expanded_profile(['isolation'])
+
+    def test_cancel_neighbor_recovery_rejects_late_side_effect_in_both_box_paths(self):
+        for recycled, clean_output in (
+            (False, 'INTERRUPT_CLEANUP_OK'),
+            (True, 'INTERRUPT_CLEAN_WORKSPACE'),
+        ):
+            with self.subTest(recycled=recycled):
+                _check_interrupt_cleanup([{'result': {'exit_code': 0, 'stdout': clean_output}}], recycled)
+                with self.assertRaisesRegex(ValueError, 'INTERRUPT_LATE_SIDE_EFFECT'):
+                    _check_interrupt_cleanup(
+                        [{'result': {'exit_code': 42, 'stdout': 'INTERRUPT_LATE_SIDE_EFFECT'}}], recycled
+                    )
 
     def test_serial_execution_or_incomplete_timing_cannot_pass_overlap(self):
         first = {'started_at': '2026-10-29 01:00:00', 'finished_at': '2026-10-29 01:00:02'}

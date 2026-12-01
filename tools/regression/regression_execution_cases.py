@@ -26,6 +26,7 @@ CASE_NAMES = {
 MODELS = {
     'interrupt': 'mock-local-interrupt',
     'interrupt_check': 'mock-local-interrupt-check',
+    'interrupt_check_recycled': 'mock-local-interrupt-check-recycled',
     'retry': 'mock-local-retry-side-effect',
     'disconnect': 'mock-stream-disconnect',
     'escape': 'mock-local-path-escape',
@@ -218,6 +219,35 @@ def _tool_events(events, name):
     ]
 
 
+def _box_was_recycled(row):
+    if row.get('box_after_interrupt') is None:
+        return True
+    snapshots = (
+        row.get('box_before_interrupt') or {},
+        row.get('box_after_interrupt') or {},
+        row.get('box_after_recovery') or {},
+    )
+    backend_ids = [snapshot.get('backend_session_id') for snapshot in snapshots]
+    return any(first and second and first != second for first, second in zip(backend_ids, backend_ids[1:]))
+
+
+def _check_interrupt_cleanup(calls, recycled):
+    require(
+        len(calls) == 1,
+        'Interrupted shell cleanup did not produce exactly one exec result: ' + json.dumps(calls, ensure_ascii=False),
+    )
+    result = calls[0].get('result') or {}
+    require(
+        result.get('exit_code') == 0,
+        'Interrupted shell cleanup returned a non-zero exit: ' + json.dumps(calls, ensure_ascii=False),
+    )
+    expected = {'INTERRUPT_CLEAN_WORKSPACE', 'INTERRUPT_CLEANUP_OK'} if recycled else {'INTERRUPT_CLEANUP_OK'}
+    require(
+        result.get('stdout') in expected,
+        'Interrupted shell cleanup failed: ' + json.dumps(calls, ensure_ascii=False),
+    )
+
+
 def _cleanup(suite, agent, scope, row, expected):
     original = sys.exception()
     errors = []
@@ -336,11 +366,20 @@ def run_case(suite, case, row, *, before_cancel=None):
                 ),
             )
             row['box_after_interrupt'] = _sessions(suite).get(row['box_session_id'])
-            config = _agent_config(suite, box_key, 'fault_interrupt_check_model', box=True)
+            recycled_before_recovery = _box_was_recycled(row)
+            recovery_model = (
+                'fault_interrupt_check_recycled_model' if recycled_before_recovery else 'fault_interrupt_check_model'
+            )
+            config = _agent_config(suite, box_key, recovery_model, box=True)
             _data(suite, 'PUT', f'/api/v1/agents/{agent}', {'config': config})
             recovery = _stream(suite, agent, scope, row, frame_key='recovery_frames')
-            row['box_after_recovery'] = _sessions(suite).get(row['box_session_id'])
             calls = _tool_events([frame['data'] for frame in recovery if frame.get('kind') == 'result'], 'exec')
+            sessions = _sessions(suite)
+            row['box_after_recovery'] = sessions.get(row['box_session_id'])
+            if row['box_after_recovery'] is None and calls:
+                recovered_session_id = (calls[0].get('result') or {}).get('session_id')
+                row['box_after_recovery'] = sessions.get(recovered_session_id)
+            row['box_recycled_after_interrupt'] = _box_was_recycled(row)
             row['recovery_exec_results'] = calls
             try:
                 recovery_run, recovery_events = _terminal(
@@ -352,12 +391,7 @@ def run_case(suite, case, row, *, before_cancel=None):
                 checked(
                     row,
                     'no_late_side_effect',
-                    lambda: require(
-                        len(calls) == 1
-                        and (calls[0].get('result') or {}).get('exit_code') == 0
-                        and calls[0]['result'].get('stdout') == 'INTERRUPT_CLEANUP_OK',
-                        'Interrupted shell cleanup failed: ' + json.dumps(calls, ensure_ascii=False),
-                    ),
+                    lambda: _check_interrupt_cleanup(calls, row['box_recycled_after_interrupt']),
                 )
         elif scenario == 'execution.retry_side_effects':
             checked(
