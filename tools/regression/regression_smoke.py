@@ -2,6 +2,7 @@
 
 from collections import Counter
 from contextlib import closing
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -9,9 +10,11 @@ import sqlite3
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from tools.entrypoints.regression_traffic import percentile
+from tools.regression.regression_api_checks import expected_access
 from tools.regression.observations import read_endpoint_snapshot
 from tools.regression.evidence import check_attachment, check_fields, check_response, checked
 from tools.regression.http_bot import group_request, signed_headers
@@ -211,6 +214,7 @@ def run_cycle(suite, rows, health, cycle):
 
                             data = run_case(suite, case, row)
                         elif rejected:
+                            probe_start = datetime.now(timezone.utc)
                             data = checked(
                                 row,
                                 'response',
@@ -244,6 +248,7 @@ def run_cycle(suite, rows, health, cycle):
                                 ),
                             )['data']
                         elif 'http_probe' in case:
+                            probe_start = datetime.now(timezone.utc)
                             data = api_probe(case, timeout=suite.timeout(10))
                             checked(row, 'response', lambda: check_response(data, case['expect']))
                         else:
@@ -255,6 +260,17 @@ def run_cycle(suite, rows, health, cycle):
                         row.setdefault('checks', {})
                         if case.get('fields'):
                             row['checks']['fields'] = checked(row, 'fields', lambda: check_fields(data, case['fields']))
+                            if (rejected or 'http_probe' in case) and data.get('http_status', 0) >= 400:
+                                probe = case['http_group' if rejected else 'http_probe']
+                                expected_access(
+                                    suite,
+                                    row,
+                                    'POST' if rejected else 'GET',
+                                    urlsplit(probe['url']).path,
+                                    data['http_status'],
+                                    probe_start,
+                                    'Check the rejected ingress or credential.',
+                                )
                         if case.get('attachment'):
                             row['checks']['attachment'] = checked(
                                 row, 'attachment', lambda: check_attachment(data, case['attachment'])

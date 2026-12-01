@@ -3,6 +3,7 @@
 
 import argparse
 import copy
+from datetime import datetime, timezone
 import json
 import math
 import os
@@ -16,6 +17,7 @@ import urllib.request
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
+from tools.regression.regression_api_checks import expected_access
 from tools.regression.http_bot import group_request, valid_group_settings
 from tools.regression.resource_cleanup import verify_cleanup
 
@@ -862,11 +864,24 @@ class Suite:
             args = [resource['kind'], 'delete', resource['uuid'], '--yes']
             if resource['kind'] == 'model':
                 args += ['--type', resource['type']]
+            started = datetime.now(timezone.utc)
             try:
                 self.call(args)
             except (RuntimeError, ValueError, OSError) as exc:
                 failures.append(str(exc))
             else:
+                # lbctl verifies each successful deletion with a GET on the removed UUID.
+                collections = {
+                    'bot': 'platform/bots',
+                    'pipeline': 'pipelines',
+                    'provider': 'provider/providers',
+                    'knowledge-base': 'knowledge/bases',
+                    'model': 'provider/models/' + resource.get('type', ''),
+                }
+                path = '/api/v1/' + collections[resource['kind']] + '/' + resource['uuid']
+                expected_access(
+                    self, {'case': 'suite_cleanup'}, 'GET', path, 404, started, 'lbctl verifies resource deletion.'
+                )
                 saved['resources'].remove(resource)
                 self.write('owned.json', saved)
         if 'smoke' in self.profile or 'verification' in self.profile:
