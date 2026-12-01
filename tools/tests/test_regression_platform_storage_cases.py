@@ -100,3 +100,10 @@ class PlatformStorageCasesTests(unittest.TestCase):
                         cases.platform_bidirectional_flow(self.suite, {'expect': 'OK'}, self.row)
                         self.assertEqual(read.call_count, 2)
                         self.assertEqual(self.row['assertions']['platform_conversation_persistence'], 'passed')
+
+    def test_monitoring_session_ids_use_canonical_group_member_shape(self):
+        peer = cases.OneBotSandboxPeer(12000002, user_id=7, group_id=12345)
+        self.assertEqual(
+            cases._expected_monitoring_sessions(peer),
+            {'person_7', 'groupmember_5_12345_7'},
+        )

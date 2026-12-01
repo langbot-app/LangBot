@@ -227,6 +227,16 @@ def platform_bidirectional_flow(suite, case, row):
                     row,
                     f'platform_{kind}_target',
                     receipt['action'] in {'send_msg', f'send_{kind}_msg'}
+                    and (
+                        receipt['message_type'] == kind
+                        if receipt['action'] == 'send_msg'
+                        else receipt['action'] == f'send_{kind}_msg'
+                    )
+                    and (
+                        receipt['user_id'] == peer.user_id
+                        if kind == 'private'
+                        else receipt['group_id'] == peer.group_id
+                    )
                     and receipt['delivered_text'] == 'LANGBOT_CHAT_OK',
                     f'Unexpected {kind} reply: {receipt}',
                 )
