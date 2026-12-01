@@ -891,7 +891,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         """Convert LangBot messages to LiteLLM/OpenAI format."""
         req_messages = []
         for m in messages:
-            msg_dict = m.dict(exclude_none=True)
+            msg_dict = m.model_dump(exclude_none=True)
             provider_fields = msg_dict.get('provider_specific_fields')
             replay_fields = minimax.take_replay_fields(provider_fields) if isinstance(provider_fields, dict) else {}
             if isinstance(provider_fields, dict):
@@ -905,9 +905,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             if msg_dict.get('role') == 'assistant' and reasoning_family:
                 provider_fields = msg_dict.get('provider_specific_fields')
                 if isinstance(provider_fields, dict):
-                    cleaned_provider_fields = dict(provider_fields)
-                    reasoning_content = cleaned_provider_fields.pop('reasoning_content', None)
-                    thinking_blocks = cleaned_provider_fields.pop('thinking_blocks', None)
+                    reasoning_content = provider_fields.pop('reasoning_content', None)
+                    thinking_blocks = provider_fields.pop('thinking_blocks', None)
 
                     # ``content`` is also used for the user-facing rendering.
                     # Do not replay that rendered <think> wrapper alongside the
@@ -930,9 +929,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                         } and isinstance(reasoning_content, str):
                             msg_dict['reasoning_content'] = reasoning_content
 
-                    if cleaned_provider_fields:
-                        msg_dict['provider_specific_fields'] = cleaned_provider_fields
-                    else:
+                    if not provider_fields:
                         msg_dict.pop('provider_specific_fields', None)
 
             if msg_dict.get('role') == 'assistant' and reasoning_family == 'minimax':
@@ -1148,9 +1145,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return data
 
         def _to_int(value: typing.Any) -> int:
+            if isinstance(value, bool):
+                return 0
             try:
-                return int(value or 0)
-            except (TypeError, ValueError):
+                return max(0, int(value or 0))
+            except (TypeError, ValueError, OverflowError):
                 return 0
 
         normalized = _usage_dict(usage)
@@ -1220,7 +1219,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 state['type'] = tool_call['type']
 
             # Preserve provider_specific_fields from the raw tool call
-            if 'provider_specific_fields' in tool_call:
+            if isinstance(tool_call.get('provider_specific_fields'), dict):
                 state['provider_specific_fields'] = tool_call['provider_specific_fields']
 
             function = self._as_dict(tool_call.get('function'))
@@ -1228,7 +1227,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 state['name'] = function['name']
 
             # Also check function-level provider_specific_fields
-            if 'provider_specific_fields' in function:
+            if isinstance(function.get('provider_specific_fields'), dict):
                 # Merge function-level into tool-level, function-level takes precedence
                 func_psf = function['provider_specific_fields']
                 if state['provider_specific_fields']:
@@ -1240,6 +1239,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             arguments = function.get('arguments')
             if arguments is None:
                 arguments = ''
+            elif isinstance(arguments, dict):
+                arguments = json.dumps(arguments, ensure_ascii=False)
             elif not isinstance(arguments, str):
                 arguments = str(arguments)
 
@@ -1313,8 +1314,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     )
     _SAFE_ERROR_CODE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
 
-    @staticmethod
-    def _upstream_error_details(e: Exception) -> tuple[str | None, str]:
+    @classmethod
+    def _upstream_error_details(cls, e: Exception) -> tuple[str | None, str]:
         """Return the upstream machine code and diagnostic text of a provider error.
 
         LiteLLM does not always keep the response body, so the exception chain
@@ -1330,14 +1331,15 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             seen.add(id(current))
             body = getattr(current, 'body', None)
             if not isinstance(body, dict):
-                body = LiteLLMRequester._response_json(getattr(current, 'response', None))
+                body = cls._response_json(getattr(current, 'response', None))
             if isinstance(body, dict):
                 upstream = body.get('error', body)
                 if isinstance(upstream, dict):
                     if code is None and isinstance(upstream.get('code'), str) and upstream['code']:
                         code = upstream['code']
-                    if code is None and upstream.get('type') in LiteLLMRequester._QUOTA_ERROR_CODES:
-                        code = upstream['type']
+                    error_type = upstream.get('type')
+                    if code is None and isinstance(error_type, str) and error_type in cls._QUOTA_ERROR_CODES:
+                        code = error_type
                     if isinstance(upstream.get('message'), str):
                         texts.append(upstream['message'])
             attr_code = getattr(current, 'code', None)
@@ -1398,7 +1400,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 code='quota_exceeded',
                 retryable=False,
                 **metadata,
-            ) from e
+            ) from None
         mappings = (
             (litellm.ContextWindowExceededError, 'context_length', t('Context length exceeded'), False),
             (litellm.AuthenticationError, 'authentication', t('Invalid API key'), False),
@@ -1414,7 +1416,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         )
         for exception_type, code, message, retryable in mappings:
             if isinstance(e, exception_type):
-                raise errors.RequesterError(message, code=code, retryable=retryable, **metadata) from e
+                raise errors.RequesterError(message, code=code, retryable=retryable, **metadata) from None
         code = 'upstream_error'
         if status in (500, 502, 503):
             message = t('Internal server error')
@@ -1453,7 +1455,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             code=code,
             retryable=status in (408, 409, 429, 500, 502, 503, 504),
             **metadata,
-        ) from e
+        ) from None
 
     def _apply_transport(self, args, model, extra_args):
         state = current_call.get()
@@ -1806,6 +1808,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 if 'thinking_blocks' in message_data:
                     del message_data['thinking_blocks']
 
+                for tool_call in message_data.get('tool_calls') or []:
+                    function = tool_call.get('function')
+                    if isinstance(function, dict) and isinstance(function.get('arguments'), dict):
+                        function['arguments'] = json.dumps(function['arguments'], ensure_ascii=False)
+
                 message = provider_message.Message(**message_data)
                 usage_info = self._extract_usage(response)
                 if current_call.get():
@@ -1878,9 +1885,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     # We therefore capture usage independently of `choices`, and then
                     # fall through to also process any content this chunk may carry.
                     if getattr(chunk, 'usage', None):
-                        if current_call.get():
-                            current_call.get().usage = self._extract_usage(chunk)
                         usage_info = self._normalize_usage(chunk.usage)
+                        state = current_call.get()
+                        if state:
+                            state.usage = copy.deepcopy(usage_info) if query is not None else usage_info
                         if query is not None:
                             if query.variables is None:
                                 query.variables = {}
@@ -1890,7 +1898,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                         continue
 
                     choice = chunk.choices[0]
-                    delta = choice.delta.model_dump() if hasattr(choice, 'delta') else {}
+                    delta = getattr(choice, 'delta', None)
+                    if delta is None:
+                        delta = {}
+                    elif not isinstance(delta, dict):
+                        delta = delta.model_dump()
                     finish_reason = getattr(choice, 'finish_reason', None)
 
                     if 'role' in delta and delta['role']:
@@ -2173,14 +2185,9 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 resp.raise_for_status()
                 data = await httpclient.parse_json_response(resp)
         except httpx.HTTPStatusError as e:
-            body = ''
-            try:
-                body = await httpclient.response_text(e.response)
-            except Exception:
-                pass
-            raise errors.RequesterError(t('API error') + f' (HTTP {e.response.status_code}): {body or str(e)}')
-        except httpx.HTTPError as e:
-            raise errors.RequesterError(t('Connection failed') + f': {e}')
+            raise errors.RequesterError(t('API error') + f' (HTTP {e.response.status_code})') from None
+        except httpx.HTTPError:
+            raise errors.RequesterError(t('Connection failed')) from None
 
         raw_results = data.get('results', []) if isinstance(data, dict) else []
         results = []
@@ -2363,8 +2370,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return {'models': models}
 
         except httpx.HTTPStatusError as e:
-            raise errors.RequesterError(f'Model scan failed: {e.response.status_code}')
+            raise errors.RequesterError(f'Model scan failed: {e.response.status_code}') from None
         except httpx.TimeoutException:
-            raise errors.RequesterError('Model scan timeout')
+            raise errors.RequesterError('Model scan timeout') from None
         except Exception as e:
-            raise errors.RequesterError(f'Model scan error: {str(e)}')
+            raise errors.RequesterError(f'Model scan error: {type(e).__name__}') from None

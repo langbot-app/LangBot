@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import traceback
 from typing import TypeVar
 
 import sqlalchemy
@@ -188,7 +187,7 @@ class ModelManager:
                 await provider.requester.aclose()
             except Exception as exc:
                 self.ap.logger.warning(
-                    f'Failed to close model requester for provider {provider.provider_entity.uuid}: {exc}'
+                    f'Failed to close requester for provider {provider.provider_entity.uuid} ({type(exc).__name__})'
                 )
 
     async def _observe_and_close_execution_context(
@@ -381,8 +380,7 @@ class ModelManager:
         except asyncio.TimeoutError:
             self.ap.logger.warning(f'LangBot Space model sync timed out after {sync_timeout}s, skipping startup sync.')
         except Exception as exc:
-            self.ap.logger.warning('Failed to sync new models from LangBot Space, model list may not be updated.')
-            self.ap.logger.warning(f'  - Error: {exc}')
+            self.ap.logger.warning(f'Failed to sync new models from LangBot Space ({type(exc).__name__})')
 
     async def load_models_from_db(self) -> None:
         """Reload every active projected Workspace without an empty-cache window.
@@ -516,7 +514,7 @@ class ModelManager:
                     f'Requester {exc.requester_name} not found, skipping provider {provider_entity.uuid}'
                 )
             except Exception as exc:
-                self.ap.logger.error(f'Failed to load provider {provider_entity.uuid}: {exc}\n{traceback.format_exc()}')
+                self.ap.logger.error(f'Failed to load provider {provider_entity.uuid}: {type(exc).__name__}')
 
         await self._load_model_kind(
             persistence_model.LLMModel,
@@ -567,7 +565,7 @@ class ModelManager:
                     runtime_model,
                 )
             except Exception as exc:
-                self.ap.logger.error(f'Failed to load model {model_entity.uuid}: {exc}\n{traceback.format_exc()}')
+                self.ap.logger.error(f'Failed to load model {model_entity.uuid}: {type(exc).__name__}')
 
     async def _load_workspace_models(self, context: ExecutionContext) -> None:
         """Load one Workspace while its tenant transaction is active."""
@@ -596,7 +594,7 @@ class ModelManager:
                     f'Requester {exc.requester_name} not found, skipping provider {provider_entity.uuid}'
                 )
             except Exception as exc:
-                self.ap.logger.error(f'Failed to load provider {provider_entity.uuid}: {exc}\n{traceback.format_exc()}')
+                self.ap.logger.error(f'Failed to load provider {provider_entity.uuid}: {type(exc).__name__}')
 
         await self._load_workspace_model_kind(
             context,
@@ -648,7 +646,7 @@ class ModelManager:
                     runtime_model,
                 )
             except Exception as exc:
-                self.ap.logger.error(f'Failed to load model {model_entity.uuid}: {exc}\n{traceback.format_exc()}')
+                self.ap.logger.error(f'Failed to load model {model_entity.uuid}: {type(exc).__name__}')
 
     async def sync_new_models_from_space(self, context: ExecutionContext) -> None:
         """Sync legacy Space models for the explicitly selected OSS Workspace."""
@@ -1071,17 +1069,19 @@ class ModelManager:
             raise provider_errors.ProviderNotFoundError(provider_uuid)
 
         new_provider = await self._build_provider(execution_context, provider_entity)
+        try:
+            retired = self._observe_execution_context(execution_context)
+        except WorkspaceInvariantError:
+            await self._close_runtime_providers([new_provider])
+            raise
+
         scope = (execution_context.instance_uuid, execution_context.workspace_uuid)
-        for cache, index in (
-            (self.llm_model_dict, self._llm_keys_by_scope),
-            (self.embedding_model_dict, self._embedding_keys_by_scope),
-            (self.rerank_model_dict, self._rerank_keys_by_scope),
-        ):
-            for key in tuple(index.get(scope, ())):
+        for cache_name in _MODEL_CACHE_ATTRS:
+            cache = getattr(self, cache_name)
+            for key in self._cache_index(cache).get(scope, ()):
                 model = cache.get(key)
                 if model is not None and model.provider.provider_entity.uuid == provider_uuid:
                     model.provider = new_provider
-        self._observe_execution_context(execution_context)
         provider_key = self._cache_key(execution_context, provider_uuid)
         old_provider = self.provider_dict.get(provider_key)
         self._cache_set(
@@ -1090,7 +1090,8 @@ class ModelManager:
             new_provider,
         )
         if old_provider is not None and old_provider is not new_provider:
-            await self._close_runtime_providers([old_provider])
+            retired = (*retired, old_provider)
+        await self._close_runtime_providers(retired)
 
     @staticmethod
     def _coerce_model(model_info: _ModelEntity | sqlalchemy.Row, entity_type: type[_ModelEntity]) -> _ModelEntity:
@@ -1441,7 +1442,7 @@ class ModelManager:
                         await self._close_runtime_providers([built])
             runtime_model = builder(context, model_entity, provider)
         except Exception as exc:
-            self.ap.logger.warning(f'Failed to lazily load model {model_uuid} ({type(exc).__name__}: {exc})')
+            self.ap.logger.warning(f'Failed to lazily load model {model_uuid} ({type(exc).__name__})')
             return None
 
         cache = getattr(self, cache_name)
