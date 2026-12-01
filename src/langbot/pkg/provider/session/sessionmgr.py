@@ -222,15 +222,16 @@ class SessionManager:
         overflow = len(workspace_keys) - max_entries_per_workspace + 1
         if overflow <= 0:
             return
-        idle_workspace_sessions = sorted(
+        oldest_idle = heapq.nsmallest(
+            overflow,
             (
                 session
-                for key in tuple(workspace_keys)
+                for key in workspace_keys
                 if (session := self._session_index.get(key)) is not None and self._session_is_idle(session)
             ),
-            key=lambda session: float(getattr(session, '_langbot_last_accessed', 0.0)),
+            key=lambda session: (session._langbot_last_accessed, session._langbot_access_revision),
         )
-        for session in idle_workspace_sessions[:overflow]:
+        for session in oldest_idle:
             self._remove_session(session)
 
     def _evict_oldest_idle_session(self, now: float) -> bool:
@@ -250,13 +251,14 @@ class SessionManager:
             self._touch_session(session, key, now)
         return False
 
-    def _prune_sessions(self, now: float, workspace_uuid: str) -> None:
-        self._prune_expired_sessions(now)
+    def _make_room_for_session(self, now: float, workspace_uuid: str) -> None:
         max_entries_per_workspace = self._positive_config_int('max_entries_per_workspace', 200)
         self._prune_workspace_capacity(
             workspace_uuid,
             max_entries_per_workspace,
         )
+        if len(self._session_keys_by_workspace.get(workspace_uuid, ())) >= max_entries_per_workspace:
+            raise RuntimeError(f'Workspace session cache capacity reached ({max_entries_per_workspace})')
 
         max_entries = self._positive_config_int('max_entries', 2000)
         overflow = len(self._session_index) - max_entries + 1
@@ -264,7 +266,7 @@ class SessionManager:
             return
         for _ in range(overflow):
             if not self._evict_oldest_idle_session(now):
-                break
+                raise RuntimeError(f'Session cache capacity reached ({max_entries})')
 
     async def initialize(self):
         pass
@@ -283,6 +285,9 @@ class SessionManager:
         ``scope`` is the conversation scope (see ``conversation_scope``); it
         defaults to the launcher-wide scope shared by every group member.
         """
+        if bot_uuid is None:
+            raise ExecutionContextRequiredError('bot_uuid is required for session lookup')
+        execution_context = bind_execution_context(execution_context, bot_uuid=bot_uuid)
         if isinstance(launcher_type, str):
             launcher_type_val = launcher_type
             launcher_type_enum = provider_session.LauncherTypes(launcher_type)
@@ -303,13 +308,25 @@ class SessionManager:
         generation = None
         persistence = getattr(self.ap, 'persistence_mgr', None)
         if persistence is not None:
+            previous = self._session_index.get(session_key)
             generation = await get_reset_generation(
                 persistence.get_db_engine(),
                 execution_context.workspace_uuid,
                 bot_uuid,
                 session_key[-1],
             )
+            session = self._session_index.get(session_key)
+            if session is not previous and generation != getattr(session, '_context_generation', None):
+                # A replacement may have raced with the marker read. Re-read once
+                # so a newly installed generation is not discarded by stale data.
+                generation = await get_reset_generation(
+                    persistence.get_db_engine(),
+                    execution_context.workspace_uuid,
+                    bot_uuid,
+                    session_key[-1],
+                )
         now = time.monotonic()
+        self._prune_expired_sessions(now)
         session = self._session_index.get(session_key)
         if session is not None and getattr(session, '_context_generation', None) != generation:
             self._remove_session(session)
@@ -318,19 +335,7 @@ class SessionManager:
             self._touch_session(session, session_key, now)
             return session
 
-        self._prune_sessions(now, execution_context.workspace_uuid)
-        max_entries_per_workspace = self._positive_config_int('max_entries_per_workspace', 200)
-        workspace_entries = len(
-            self._session_keys_by_workspace.get(
-                execution_context.workspace_uuid,
-                (),
-            )
-        )
-        if workspace_entries >= max_entries_per_workspace:
-            raise RuntimeError(f'Workspace session cache capacity reached ({max_entries_per_workspace})')
-        max_entries = self._positive_config_int('max_entries', 2000)
-        if len(self._session_index) >= max_entries:
-            raise RuntimeError(f'Session cache capacity reached ({max_entries})')
+        self._make_room_for_session(now, execution_context.workspace_uuid)
 
         session_concurrency = self.ap.instance_config.data['concurrency']['session']
 
@@ -405,27 +410,18 @@ class SessionManager:
         if execution_context.bot_uuid != getattr(session, 'bot_uuid', None):
             raise ExecutionContextMismatchError('Session bot_uuid does not match the Query execution scope')
 
-        if not session.conversations:
+        if session.conversations is None:
             session.conversations = []
-
-        # set prompt
-        prompt_messages = []
-
-        for prompt_message in prompt_config:
-            prompt_messages.append(provider_message.Message(**prompt_message))
-
-        prompt = provider_prompt.Prompt(
-            name='default',
-            messages=prompt_messages,
-        )
-
         if (
             session.using_conversation is None
             or session.using_conversation.pipeline_uuid != pipeline_uuid
             or session.using_conversation.bot_uuid != bot_uuid
         ):
             conversation = provider_session.Conversation(
-                prompt=prompt,
+                prompt=provider_prompt.Prompt(
+                    name='default',
+                    messages=[provider_message.Message(**message) for message in prompt_config],
+                ),
                 messages=[],
                 pipeline_uuid=pipeline_uuid,
                 bot_uuid=bot_uuid,
@@ -453,15 +449,16 @@ class SessionManager:
         max_rounds = max(max_rounds, 1)
         max_messages = self._positive_config_int('max_messages_per_conversation', 100)
 
-        kept_reversed = []
+        messages = conversation.messages
+        start = max(0, len(messages) - max_messages)
         user_rounds = 0
-        for message in reversed(conversation.messages):
-            if user_rounds >= max_rounds:
-                break
-            kept_reversed.append(message)
-            if getattr(message, 'role', None) == 'user':
+        for index in range(len(messages) - 1, start - 1, -1):
+            if getattr(messages[index], 'role', None) == 'user':
                 user_rounds += 1
-        retained = list(reversed(kept_reversed))[-max_messages:]
+                if user_rounds == max_rounds:
+                    start = index
+                    break
+        retained = messages[start:]
         # Binary payloads are needed for the current model call, but retaining
         # them in process-local history makes a few image/file turns consume
         # hundreds of MB. Historical URL and text references remain intact.

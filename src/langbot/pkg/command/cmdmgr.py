@@ -132,28 +132,33 @@ class CommandManager:
     ) -> bool:
         """Check whether the person who sent a command is an admin of the bot."""
         actor_id = self._command_actor_id(launcher_type, launcher_id, sender_id)
-        if actor_id is None:
+        if actor_id is None or not all(isinstance(s, str) and s.strip() for s in (workspace_uuid, bot_uuid)):
             return False
 
         import sqlalchemy as _sa
         from ..entity.persistence.bot import BotAdmin as _BotAdmin
 
         conditions = [
-            _BotAdmin.bot_uuid == (bot_uuid or ''),
+            _BotAdmin.workspace_uuid == workspace_uuid,
+            _BotAdmin.bot_uuid == bot_uuid,
             _BotAdmin.launcher_type == 'person',
             _BotAdmin.launcher_id == actor_id,
         ]
-        if workspace_uuid:
-            conditions.append(_BotAdmin.workspace_uuid == workspace_uuid)
 
         _admins = await self.ap.persistence_mgr.execute_async(_sa.select(_BotAdmin).where(*conditions))
         return _admins.first() is not None
 
+    @staticmethod
+    def _command_scope(query: pipeline_query.Query) -> ExecutionContext | pipeline_query.Query:
+        context = getattr(query, '_execution_context', None)
+        return context if isinstance(context, ExecutionContext) else query
+
     async def resolve_privilege(self, query: pipeline_query.Query) -> int:
         """Resolve the command privilege for one platform query."""
+        scope = self._command_scope(query)
         is_adm = await self.is_admin(
-            getattr(query, 'workspace_uuid', None),
-            getattr(query, 'bot_uuid', None) or '',
+            getattr(scope, 'workspace_uuid', None),
+            getattr(scope, 'bot_uuid', None) or getattr(query, 'bot_uuid', None) or '',
             getattr(query, 'launcher_type', None),
             getattr(query, 'launcher_id', None),
             getattr(query, 'sender_id', None),
@@ -224,16 +229,17 @@ class CommandManager:
         """执行命令（流水线入口）"""
 
         bound_plugins = query.variables.get('_pipeline_bound_plugins', None)
+        scope = self._command_scope(query)
         ctx = await self.build_context(
             command_text=command_text,
             full_command_text=full_command_text,
             session=session,
-            instance_uuid=query.instance_uuid,
-            workspace_uuid=query.workspace_uuid,
-            placement_generation=query.placement_generation,
+            instance_uuid=scope.instance_uuid,
+            workspace_uuid=scope.workspace_uuid,
+            placement_generation=scope.placement_generation,
             query_id=query.query_id,
             query_uuid=query.query_uuid,
-            bot_uuid=query.bot_uuid or '',
+            bot_uuid=scope.bot_uuid or query.bot_uuid or '',
             launcher_type=query.launcher_type.value,
             launcher_id=str(query.launcher_id),
             sender_id=getattr(query, 'sender_id', None),

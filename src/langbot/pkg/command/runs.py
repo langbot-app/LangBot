@@ -61,7 +61,7 @@ class CommandRunRecorder:
             self._failed = True
             logger = getattr(self.ap, 'logger', None)
             if logger is not None:
-                logger.warning(f'Failed to record command processor run: {exc}')
+                logger.warning(f'Failed to record command processor run: {type(exc).__name__}')
 
     async def start(
         self,
