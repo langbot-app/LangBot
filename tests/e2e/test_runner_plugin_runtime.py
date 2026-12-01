@@ -1018,6 +1018,14 @@ def test_missing_agent_route_reports_failure(runner_client, runner_e2e_tmpdir):
                 database.execute('UPDATE agents SET uuid=? WHERE uuid=?', (agent, stale))
 
 
+@pytest.mark.parametrize('resource', ['readme', 'logs'])
+def test_missing_plugin_resource_returns_404(runner_client, resource):
+    headers = {'Authorization': f'Bearer {_init_and_auth(runner_client)}'}
+    response = runner_client.get(f'/api/v1/plugins/e2e/missing-plugin/{resource}', headers=headers)
+    assert response.status_code == 404, response.text
+    assert response.json()['code'] == 'resource_not_found'
+
+
 def test_legacy_chat_config_http(runner_client):
     client = runner_client
     headers = {'Authorization': f'Bearer {_init_and_auth(client)}'}

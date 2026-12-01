@@ -88,8 +88,8 @@ class AgentsRouterGroup(group.RouterGroup):
                     }
                 )
 
-            json_data = await quart.request.json
             require_permission(request_context, Permission.RESOURCE_MANAGE)
+            json_data = await group.require_json_object()
             try:
                 created = await self.ap.agent_service.create_agent(request_context, json_data)
             except ApplicationAPIException as exc:

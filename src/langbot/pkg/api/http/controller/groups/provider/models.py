@@ -20,7 +20,7 @@ class LLMModelsRouterGroup(group.RouterGroup):
 
         @self.route('/_/starred', methods=['PUT'], permission=Permission.PROVIDER_SECRET_MANAGE)
         async def set_starred(request_context: RequestContext) -> str:
-            body = await quart.request.json
+            body = await group.require_json_object()
             model_uuid = body.get('uuid')
             if model_uuid is not None and not isinstance(model_uuid, str):
                 return self.http_status(400, -1, 'uuid must be a string or null')
@@ -71,7 +71,7 @@ class LLMModelsRouterGroup(group.RouterGroup):
             try:
                 model_uuid = await self.ap.llm_model_service.create_llm_model(
                     request_context,
-                    await quart.request.json,
+                    await group.require_json_object(),
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
@@ -198,7 +198,7 @@ class EmbeddingModelsRouterGroup(group.RouterGroup):
             try:
                 model_uuid = await self.ap.embedding_models_service.create_embedding_model(
                     request_context,
-                    await quart.request.json,
+                    await group.require_json_object(),
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
@@ -311,7 +311,7 @@ class RerankModelsRouterGroup(group.RouterGroup):
             try:
                 model_uuid = await self.ap.rerank_models_service.create_rerank_model(
                     request_context,
-                    await quart.request.json,
+                    await group.require_json_object(),
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
@@ -424,7 +424,7 @@ class ASRModelsRouterGroup(group.RouterGroup):
             try:
                 model_uuid = await self.ap.asr_models_service.create_asr_model(
                     request_context,
-                    await quart.request.json,
+                    await group.require_json_object(),
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
@@ -537,7 +537,7 @@ class TTSModelsRouterGroup(group.RouterGroup):
             try:
                 model_uuid = await self.ap.tts_models_service.create_tts_model(
                     request_context,
-                    await quart.request.json,
+                    await group.require_json_object(),
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
