@@ -54,6 +54,47 @@ async def _help(bot, event, settings, is_admin):
     return '\n'.join(lines)
 
 
+async def _remind(bot, query, text, is_admin, prefix):
+    from ..api.http.service.schedule_reminder import ReminderDenied, ReminderScope, ReminderService
+
+    service = ReminderService(bot.ap)
+    target_type = query.launcher_type.value
+    scope = ReminderScope(
+        bot.execution_context.workspace_uuid,
+        bot.bot_entity.uuid,
+        target_type,
+        str(query.launcher_id),
+        str(query.sender_id),
+        target_type == 'group' and is_admin,
+    )
+    args = text.split()[1:]
+    action = args[0].lower() if args else 'list'
+    try:
+        if action == 'list':
+            items = await service.list(scope)
+            if not items:
+                return t('No reminders in this chat')
+            lines = [
+                f'{item["id"]} · {item["next_run"] or t("Paused")} · {item["when"]}\n  {item["instruction"][:80]}'
+                for item in items
+            ]
+            return '\n'.join([*lines, t('Cancel with {command} <id>', command=f'{prefix}remind cancel')])
+        if action == 'cancel' and len(args) == 2:
+            return t('Cancelled {count} reminder(s)', count=await service.cancel(scope, args[1]))
+        if action in ('off', 'on'):
+            count = await service.set_paused(scope, action == 'off')
+            return (
+                t('Paused {count} reminder(s)', count=count)
+                if action == 'off'
+                else t('Resumed {count} reminder(s)', count=count)
+            )
+    except ReminderDenied:
+        return t('You can only manage reminders you set yourself')
+    except ValueError:
+        return t('No such reminder in this chat')
+    return t('Usage: {command} [list | cancel <id|all> | off | on]', command=f'{prefix}remind')
+
+
 async def execute_builtin(bot, event, adapter, name, text, query, session, is_admin):
     settings = bot.bot_entity.command_settings or {}
     route = getattr(event, '_selected_route', None) or {}
@@ -73,6 +114,8 @@ async def execute_builtin(bot, event, adapter, name, text, query, session, is_ad
             sender=f'person_{event.sender.id}',
             session=launcher,
         )
+    if name == 'remind':
+        return await _remind(bot, query, text, is_admin, settings.get('prefixes', ['/'])[0])
     if name == 'plugins':
         selected = query._listener_plugins
         plugins = await ap.plugin_connector.list_plugins()

@@ -68,6 +68,30 @@ class AgentProcessor(BaseModel):
     agent_uuid: str = Field(min_length=1, max_length=255)
 
 
+class PipelineProcessor(BaseModel):
+    """Use one Chat regardless of the bot's routes."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    mode: Literal['pipeline']
+    pipeline_uuid: str = Field(min_length=1, max_length=255)
+
+
+class ReminderSpec(BaseModel):
+    """What only a reminder created inside a chat carries; written by the service."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    # Who asked for it, and their own words, for explainability (event data only).
+    creator_id: str | None = Field(default=None, max_length=255)
+    user_request_excerpt: str | None = Field(default=None, max_length=200)
+    # How many reminder-triggered runs led to this one.
+    chain_depth: int = Field(default=0, ge=0, le=100)
+    expires_at: str | None = None
+    # Open-ended repetition stays silent during the Workspace's quiet hours.
+    quiet_hours: bool = False
+
+
 class ConversationActionSpec(BaseModel):
     """Let a bot proactively do something in one conversation when the task is due.
 
@@ -80,7 +104,7 @@ class ConversationActionSpec(BaseModel):
     type: Literal['conversation']
     bot_uuid: str = Field(min_length=1, max_length=255)
     target: ScheduleTarget
-    processor: Annotated[RouteProcessor | AgentProcessor, Field(discriminator='mode')] = Field(
+    processor: Annotated[RouteProcessor | AgentProcessor | PipelineProcessor, Field(discriminator='mode')] = Field(
         default_factory=RouteProcessor
     )
     instruction: str = Field(min_length=1, max_length=100_000)
@@ -88,6 +112,8 @@ class ConversationActionSpec(BaseModel):
     # Set by the service from the caller, never trusted from input: only a
     # member's instruction is placed among the Runner's developer instructions.
     instruction_author: Literal['member', 'agent', 'end_user'] = 'member'
+    # Present only on reminders; set by the service, never trusted from input.
+    reminder: ReminderSpec | None = None
 
     @model_validator(mode='after')
     def _conversation_target(self):

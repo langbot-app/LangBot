@@ -80,6 +80,17 @@ LocalAgent 0.2.17:
 - `agent` with `mode=none` or `condition=on_failure` stays "run only, do not send". It now receives a trusted `ExecutionContext` (every such run used to fail because `orchestrator.run` got no `adapter_context`). It gets the same `schedule.triggered` event in conversation `schedule_<task_uuid>` instead of a user message.
 - `bot_message` goes through the outbound policy and writes the transcript and monitoring like conversation deliveries.
 
+## Chat reminders
+
+A reminder is a scheduled task with `owner_type='conversation'` and `owner_ref='<bot_uuid>:<group|person>_<id>'`, set by a running Agent or Chat.
+
+- **Operations:** `schedule.reminder.create` (processor principals only, exposure `none`), `.list` and `.cancel` (processors, and members for management). Implemented once in `ReminderService`; `/remind` calls the same service.
+- **How a run reaches them:** the Host projects `reminder_create` / `reminder_list` / `reminder_cancel` as event tools bound to the reply target, so every Runner that calls tools gets them without plugin changes. `execute_platform_tool` calls `ApplicationAPI.execute_for_run`, which accepts only these three operations and builds a processor context allowing exactly the one called. That is the single exception to installation grants: the operations can act on nothing but the run's own chat, and the tool exists only when the processor's `allow_reminders` is on (default) and the adapter supports `send_message`.
+- **Scope:** bot, chat, requester and processor come from the frozen run session; arguments cannot name a chat. WebUI debug runs have none.
+- **Processor:** frozen to the creator (`agent` or `pipeline` mode). If it no longer exists, the reminder follows the bot's route.
+- **Trust:** `instruction_author` is `agent`, so the text stays in event data. A member changing only the time keeps it; `action_spec.reminder` is never taken from input.
+- **Limits:** 20 per chat, 1000 per workspace (not counted against configured schedules), 15 minutes between repeats, one year ahead, chain depth 3, group repeats need a bot administrator. Quiet hours (`reminder_quiet_hours` metadata, `HH:MM-HH:MM` or `off`, default 23:00-07:00) apply only to fixed intervals: a clock time is what the user asked for.
+
 ## Phase trade-offs
 
 - Group chats whose Chat uses per-member context (`groupmember_*` conversation scope) do not see the proactive message in each member's history. It is recorded under the group conversation, the scope shared-context Chats and Agents use.

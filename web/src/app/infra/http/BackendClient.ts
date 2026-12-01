@@ -855,6 +855,7 @@ export class BackendClient extends BaseHttpClient {
   public getPipelineExtensions(uuid: string): Promise<{
     available_platform_tools?: AgentPlatformTool[];
     allowed_platform_tools?: string[];
+    allow_reminders?: boolean;
     enable_all_plugins: boolean;
     enable_all_mcp_servers: boolean;
     enable_all_skills: boolean;
@@ -901,6 +902,7 @@ export class BackendClient extends BaseHttpClient {
     mcp_resource_agent_read_enabled?: boolean,
     workspace_operations?: string[],
     allowed_platform_tools?: string[],
+    allow_reminders?: boolean,
   ): Promise<object> {
     const payload: Record<string, unknown> = {
       bound_plugins,
@@ -921,6 +923,9 @@ export class BackendClient extends BaseHttpClient {
     }
     if (allowed_platform_tools !== undefined) {
       payload.allowed_platform_tools = allowed_platform_tools;
+    }
+    if (allow_reminders !== undefined) {
+      payload.allow_reminders = allow_reminders;
     }
     return this.put(`/api/v1/pipelines/${uuid}/extensions`, payload);
   }

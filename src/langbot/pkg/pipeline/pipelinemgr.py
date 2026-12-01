@@ -156,6 +156,7 @@ class RuntimePipeline:
         self.enable_all_mcp_servers = extensions_prefs['enable_all_mcp_servers'] is True
         self.workspace_operations = extensions_prefs.get('workspace_operations', [])
         self.allowed_platform_tools = extensions_prefs.get('allowed_platform_tools', [])
+        self.allow_reminders = extensions_prefs.get('allow_reminders', True)
         pipeline_config = pipeline_entity.config or {}
         runner_config: dict[str, typing.Any] = {}
         runner_id = RunnerConfigResolver.resolve_runner_id(pipeline_config)
@@ -248,6 +249,7 @@ class RuntimePipeline:
             query.variables['_pipeline_mcp_resource_agent_read_enabled'] = self.mcp_resource_agent_read_enabled
             query.variables['_pipeline_workspace_operations'] = self.workspace_operations
             query.variables['_pipeline_allowed_platform_tools'] = self.allowed_platform_tools
+            query.variables['_pipeline_allow_reminders'] = self.allow_reminders
             # Telemetry: the bindings this lane runs with. None means "all enabled",
             # which the *_all flags make explicit in the chain record.
             try:

@@ -182,5 +182,15 @@
   "Artifact knowledge ingestion requires an account or API key": "La ingesta de conocimiento desde un Artifact requiere una cuenta o una clave API",
   "Artifact ZIP ingestion is not supported; use the existing document upload entrypoint": "No se admite la ingesta de archivos ZIP desde Artifacts; utilice la opción existente de carga de documentos",
   "Knowledge base deletion is pending; retry deletion before admitting new files": "La eliminación de la base de conocimiento está pendiente; vuelva a intentar eliminarla antes de añadir archivos nuevos",
-  "Usage: /{command} {usage}": "Uso: /{command} {usage}"
+  "Usage: /{command} {usage}": "Uso: /{command} {usage}",
+  "List or cancel reminders in this chat": "Ver o cancelar los recordatorios de este chat",
+  "No reminders in this chat": "No hay recordatorios en este chat",
+  "Paused": "En pausa",
+  "Cancel with {command} <id>": "Cancelar: {command} <id>",
+  "Cancelled {count} reminder(s)": "Recordatorios cancelados: {count}",
+  "Paused {count} reminder(s)": "Recordatorios en pausa: {count}",
+  "Resumed {count} reminder(s)": "Recordatorios reanudados: {count}",
+  "You can only manage reminders you set yourself": "Solo puedes gestionar los recordatorios que creaste",
+  "No such reminder in this chat": "No existe ese recordatorio en este chat",
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Uso: {command} [list | cancel <id|all> | off | on]"
 }

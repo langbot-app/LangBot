@@ -182,5 +182,15 @@
   "Artifact knowledge ingestion requires an account or API key": "Artifact knowledge ingestion requires an account or API key",
   "Artifact ZIP ingestion is not supported; use the existing document upload entrypoint": "Artifact ZIP ingestion is not supported; use the existing document upload entrypoint",
   "Knowledge base deletion is pending; retry deletion before admitting new files": "Knowledge base deletion is pending; retry deletion before admitting new files",
-  "Usage: /{command} {usage}": "Usage: /{command} {usage}"
+  "Usage: /{command} {usage}": "Usage: /{command} {usage}",
+  "List or cancel reminders in this chat": "List or cancel reminders in this chat",
+  "No reminders in this chat": "No reminders in this chat",
+  "Paused": "Paused",
+  "Cancel with {command} <id>": "Cancel with {command} <id>",
+  "Cancelled {count} reminder(s)": "Cancelled {count} reminder(s)",
+  "Paused {count} reminder(s)": "Paused {count} reminder(s)",
+  "Resumed {count} reminder(s)": "Resumed {count} reminder(s)",
+  "You can only manage reminders you set yourself": "You can only manage reminders you set yourself",
+  "No such reminder in this chat": "No such reminder in this chat",
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Usage: {command} [list | cancel <id|all> | off | on]"
 }

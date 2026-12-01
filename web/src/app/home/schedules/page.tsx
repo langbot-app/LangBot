@@ -311,15 +311,15 @@ export default function SchedulesPage() {
             label={t('schedules.owner')}
             value={source}
             onChange={(value) => setSource(value as ScheduleOwnerType | 'all')}
-            options={(['all', 'user', 'workflow', 'plugin'] as const).map(
-              (value) => ({
-                value,
-                label:
-                  value === 'all'
-                    ? t('schedules.allSources')
-                    : t(`schedules.owners.${value}`),
-              }),
-            )}
+            options={(
+              ['all', 'user', 'conversation', 'workflow', 'plugin'] as const
+            ).map((value) => ({
+              value,
+              label:
+                value === 'all'
+                  ? t('schedules.allSources')
+                  : t(`schedules.owners.${value}`),
+            }))}
           />
           <Button
             variant="outline"

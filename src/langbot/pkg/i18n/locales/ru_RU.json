@@ -182,5 +182,15 @@
   "Artifact knowledge ingestion requires an account or API key": "Для загрузки Artifact в базу знаний требуется учётная запись или API-ключ",
   "Artifact ZIP ingestion is not supported; use the existing document upload entrypoint": "Загрузка ZIP из Artifact не поддерживается; используйте существующую загрузку документов",
   "Knowledge base deletion is pending; retry deletion before admitting new files": "Удаление базы знаний не завершено; повторите удаление перед добавлением новых файлов",
-  "Usage: /{command} {usage}": "Использование: /{command} {usage}"
+  "Usage: /{command} {usage}": "Использование: /{command} {usage}",
+  "List or cancel reminders in this chat": "Показать или отменить напоминания в этом чате",
+  "No reminders in this chat": "В этом чате нет напоминаний",
+  "Paused": "Приостановлено",
+  "Cancel with {command} <id>": "Отменить: {command} <id>",
+  "Cancelled {count} reminder(s)": "Отменено напоминаний: {count}",
+  "Paused {count} reminder(s)": "Приостановлено напоминаний: {count}",
+  "Resumed {count} reminder(s)": "Возобновлено напоминаний: {count}",
+  "You can only manage reminders you set yourself": "Вы можете управлять только своими напоминаниями",
+  "No such reminder in this chat": "В этом чате нет такого напоминания",
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Использование: {command} [list | cancel <id|all> | off | on]"
 }

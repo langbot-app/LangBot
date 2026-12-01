@@ -25,7 +25,7 @@ import { backendClient } from '@/app/infra/http';
 import type { Agent, Bot } from '@/app/infra/entities/api';
 import type { ScheduledTask } from '@/app/infra/entities/schedule';
 import {
-  PRESERVED_ACTION_TYPES,
+  keepsAction,
   buildSchedulePayload,
   draftFromTask,
   draftProblem,
@@ -73,7 +73,7 @@ export default function ScheduleEditor({
   const [showProblem, setShowProblem] = useState(false);
 
   const workflowOwned = task?.owner_type === 'workflow';
-  const preserved = !!task && PRESERVED_ACTION_TYPES.includes(task.action_type);
+  const preserved = !!task && keepsAction(task);
 
   useEffect(() => {
     if (!open) return;
@@ -183,7 +183,9 @@ export default function ScheduleEditor({
                   <div className="rounded-lg border bg-muted/30 p-4 text-sm">
                     <ActionSummary task={task} />
                     <p className="mt-2 text-xs text-muted-foreground">
-                      {t('schedules.actionManaged')}
+                      {task.owner_type === 'conversation'
+                        ? t('schedules.reminderManaged')
+                        : t('schedules.actionManaged')}
                     </p>
                   </div>
                 ) : (

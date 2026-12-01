@@ -731,6 +731,7 @@ const thTH = {
     allSources: 'All sources',
     owner: 'Source',
     owners: {
+      conversation: 'Chat reminder',
       user: 'Created here',
       plugin: 'Plugin',
       workflow: 'Workflow',
@@ -826,6 +827,15 @@ const thTH = {
     allowSkipHint: 'If there is nothing worth saying, it may skip this time.',
     yes: 'Yes',
     no: 'No',
+    allowReminders: 'Can set reminders',
+    allowRemindersHint:
+      'It may set reminders when someone in a chat asks, and speaks there when they are due.',
+    reminderManaged: 'Set inside a chat; only the time can be changed here.',
+    userRequest: 'User asked',
+    setBy: 'Set by',
+    reminders_one: '{{count}} reminder',
+    reminders_other: '{{count}} reminders',
+    cancelReminder: 'Cancel reminder',
     handler: 'Handler',
     startStatus: {
       notSaved: 'Save the workflow to start running on this schedule.',
@@ -948,6 +958,8 @@ const thTH = {
       retry: 'Retry',
     },
     reasons: {
+      quiet_hours: 'Skipped during quiet hours.',
+      reminder_expired: 'The reminder has expired.',
       agent_skipped: 'It chose not to send anything this time.',
       agent_sent: 'It sent the message itself.',
       no_route: 'The bot has no route for this chat.',

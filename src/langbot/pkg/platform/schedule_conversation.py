@@ -11,6 +11,7 @@ sees it. The instruction is event data, never a user message.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import inspect
 import time
 import typing
@@ -21,7 +22,8 @@ from langbot_plugin.api.entities.builtin.platform import message as platform_mes
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
 
 from ..agent.schedule_event import build_schedule_event, is_skip
-from ..schedule.schemas import ConversationActionSpec
+from ..schedule.reminders import in_quiet_hours, parse_quiet_hours
+from ..schedule.schemas import ConversationActionSpec, ReminderSpec
 from ..schedule.spi import ErrorBucket, ScheduledExecutionContext, ScheduledExecutionResult
 from .schedule_delivery import ScheduleDeliveryError, ScheduleDeliveryService
 
@@ -87,9 +89,11 @@ class ConversationScheduledExecutor:
             target_type=spec.target.target_type,
             target_id=spec.target.target_id,
             agent_uuid=getattr(spec.processor, 'agent_uuid', None),
+            pipeline_uuid=getattr(spec.processor, 'pipeline_uuid', None),
             instruction=spec.instruction,
             instruction_author=spec.instruction_author,
             allow_skip=spec.allow_skip,
+            reminder=spec.reminder,
         )
 
     async def run(
@@ -103,6 +107,8 @@ class ConversationScheduledExecutor:
         instruction: str,
         instruction_author: str = 'member',
         allow_skip: bool = True,
+        pipeline_uuid: str | None = None,
+        reminder: ReminderSpec | None = None,
     ) -> ScheduledExecutionResult:
         """Run one occurrence; ``agent_uuid`` None means "the processor the route picks"."""
         try:
@@ -110,10 +116,17 @@ class ConversationScheduledExecutor:
             if not hasattr(execution_context, 'workspace_uuid'):
                 raise _Skip('execution_binding_unavailable', ErrorBucket.TEMPORARY_UNAVAILABLE)
             runtime_bot = await self._runtime_bot(context.workspace_uuid, execution_context, bot_uuid)
-            if agent_uuid:
-                target = _Target('agent', agent_uuid)
-            else:
-                target = self._route(runtime_bot, target_type, target_id)
+            if reminder is not None:
+                await self._check_reminder(context, reminder)
+            target = await self._target(
+                execution_context,
+                runtime_bot,
+                target_type,
+                target_id,
+                agent_uuid=agent_uuid,
+                pipeline_uuid=pipeline_uuid,
+                fallback=reminder is not None,
+            )
             policy = await self.ap.message_policy_mgr.get_runtime(
                 execution_context,
                 bot_uuid,
@@ -137,7 +150,8 @@ class ConversationScheduledExecutor:
                 target_type=target_type,
                 target_id=target_id,
                 origin_schedule_task_uuid=context.origin_schedule_task_uuid,
-                trigger_depth=context.trigger_depth,
+                trigger_depth=max(context.trigger_depth, reminder.chain_depth if reminder else 0),
+                extra=self._reminder_data(reminder),
             )
             adapter = getattr(runtime_bot, 'adapter', None)
             if adapter is not None:
@@ -182,7 +196,45 @@ class ConversationScheduledExecutor:
             )
         return ScheduledExecutionResult.success(text, agent_run_id=run_id, monitoring_message_id=message_id)
 
+    # -------------------------------------------------------------- reminders
+
+    async def _check_reminder(self, context: ScheduledExecutionContext, reminder: ReminderSpec) -> None:
+        if reminder.expires_at and dt.datetime.fromisoformat(reminder.expires_at) <= dt.datetime.now(dt.timezone.utc):
+            repository = getattr(getattr(self.ap, 'scheduler_mgr', None), 'repository', None)
+            if repository is not None:
+                await repository.archive_task(context.workspace_uuid, context.task_uuid, reason='reminder_expired')
+            raise _Skip('reminder_expired')
+        # A manual run is someone explicitly asking for it now.
+        if reminder.quiet_hours and context.trigger_source != 'manual':
+            from ..i18n.workspace import get_workspace_quiet_hours, get_workspace_timezone
+
+            zone = await get_workspace_timezone(self.ap, context.workspace_uuid)
+            hours = parse_quiet_hours(await get_workspace_quiet_hours(self.ap, context.workspace_uuid))
+            if in_quiet_hours(hours, zone):
+                raise _Skip('quiet_hours')
+
+    @staticmethod
+    def _reminder_data(reminder: ReminderSpec | None) -> dict[str, typing.Any] | None:
+        if reminder is None:
+            return None
+        origin = {'creator_id': reminder.creator_id, 'user_request_excerpt': reminder.user_request_excerpt}
+        return {'reminder': {key: value for key, value in origin.items() if value}}
+
     # --------------------------------------------------------------- routing
+
+    async def _target(
+        self, execution_context, runtime_bot, target_type, target_id, *, agent_uuid, pipeline_uuid, fallback
+    ) -> _Target:
+        """The fixed processor; a reminder whose processor is gone follows the route instead."""
+        if agent_uuid:
+            agent = await self.ap.agent_service.get_agent(execution_context, agent_uuid) if fallback else True
+            # get_agent also resolves Chats; a fixed Agent must still be one.
+            if agent is True or (agent and agent.get('kind') in {'agent', 'event_processor'}):
+                return _Target('agent', agent_uuid)
+        elif pipeline_uuid:
+            if not fallback or await self.ap.pipeline_service.get_pipeline(execution_context, pipeline_uuid):
+                return _Target('pipeline', pipeline_uuid)
+        return self._route(runtime_bot, target_type, target_id)
 
     async def _runtime_bot(self, workspace_uuid: str, execution_context: typing.Any, bot_uuid: str) -> typing.Any:
         bot = await self.delivery._bot(workspace_uuid, bot_uuid, execution_context)
