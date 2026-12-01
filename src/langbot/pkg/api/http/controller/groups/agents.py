@@ -119,7 +119,7 @@ class AgentsRouterGroup(group.RouterGroup):
                 result = await self.ap.agent_service.debug_agent(
                     request_context,
                     agent_uuid,
-                    json_data or {},
+                    {} if json_data is None else json_data,
                 )
             except ApplicationAPIException as exc:
                 return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)

@@ -16,7 +16,7 @@ from ..context import ExecutionContext, PrincipalType
 from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_write
 from .assistant_context import model_context
 from .assistant_tools import execute_tool, tool_definitions, validate_proposal
-from .secrets import redact_secrets
+from .secrets import SECRET_MASK, redact_secrets
 
 
 SYSTEM_PROMPT = build_system_prompt()
@@ -27,6 +27,30 @@ class AssistantError(Exception):
         self.code = code
         self.status = status
         super().__init__(code)
+
+
+def _public_tool_arguments(function):
+    raw = function.get('arguments') or '{}'
+    try:
+        arguments = json.loads(raw)
+    except json.JSONDecodeError:
+        # Keep an incomplete field-name diagnostic, but never echo a malformed value.
+        fragment = raw.strip()
+        if fragment.startswith('{') and fragment[1:].strip().isidentifier():
+            return {'unparsed': raw}
+        return {'unparsed': SECRET_MASK}
+    if not isinstance(arguments, dict):
+        return SECRET_MASK
+    if function.get('name') == 'workspace_call' and isinstance(arguments.get('arguments'), str):
+        # WorkspaceCall also accepts an operation payload encoded as a second JSON string.
+        try:
+            inner = json.loads(arguments['arguments'])
+        except json.JSONDecodeError:
+            inner = None
+        arguments['arguments'] = (
+            json.dumps(redact_secrets(inner), ensure_ascii=False) if isinstance(inner, dict) else SECRET_MASK
+        )
+    return redact_secrets(arguments)
 
 
 class AssistantService:
@@ -102,9 +126,9 @@ class AssistantService:
 
         async def execute():
             run['started'].set()
-            tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
-            scope = tenant_scope(context.workspace_uuid) if callable(tenant_scope) else contextlib.nullcontext()
             try:
+                tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
+                scope = tenant_scope(context.workspace_uuid) if callable(tenant_scope) else contextlib.nullcontext()
                 async with scope:
                     try:
                         conversation = await self.turn(
@@ -129,8 +153,8 @@ class AssistantService:
                     await emit({'kind': 'completed', 'data': self.public_view(conversation)})
             except AssistantError as exc:
                 await emit({'kind': 'error', 'code': exc.code})
-            except Exception:
-                self.ap.logger.exception('Assistant background run failed')
+            except Exception as exc:
+                self.ap.logger.warning('Assistant background run failed (%s)', type(exc).__name__)
                 await emit({'kind': 'error', 'code': 'turn_failed'})
             finally:
                 self._runs.pop(conversation_id, None)
@@ -273,13 +297,9 @@ class AssistantService:
                 visible = {'role': message['role'], 'content': content}
                 if message['role'] == 'tool':
                     function = calls.get(message.get('tool_call_id'), {})
-                    try:
-                        arguments = json.loads(function.get('arguments') or '{}')
-                    except json.JSONDecodeError:
-                        arguments = {'unparsed': function['arguments']}
                     visible['tool'] = {
                         'name': function.get('name', ''),
-                        'arguments': arguments,
+                        'arguments': _public_tool_arguments(function),
                         'result': json.loads(content),
                     }
                 messages.append(visible)
@@ -289,12 +309,12 @@ class AssistantService:
             for call in conversation['messages'][-1].get('tool_calls') or []:
                 function = call['function']
                 name = function['name']
-                arguments = json.loads(function['arguments'] or '{}')
+                arguments = _public_tool_arguments(function)
                 item = {
                     'name': name,
                     'arguments': arguments,
                 }
-                if name == 'workspace_call':
+                if name == 'workspace_call' and isinstance(arguments, dict):
                     op_id = arguments.get('operation_id')
                     if op_id and isinstance(op_id, str):
                         doc = get_operation_doc(op_id)
@@ -523,7 +543,15 @@ class AssistantService:
                                 valid_calls.append(call)
                             except Exception:
                                 invalid_calls[call['id']] = {'error': 'Invalid or unauthorized tool arguments.'}
-                        if invalid_calls and not valid_calls:
+                        needs_approval = any(
+                            is_write(
+                                call['function']['name'],
+                                json.loads(call['function']['arguments'] or '{}'),
+                            )
+                            for call in valid_calls
+                        )
+                        # Approval must reference a complete saved batch of valid calls.
+                        if invalid_calls and (needs_approval or not valid_calls):
                             for call in calls:
                                 self._append_result(
                                     conversation, call, {'error': 'Invalid or unauthorized tool arguments.'}
@@ -560,13 +588,7 @@ class AssistantService:
                             if stalled:
                                 return conversation
                             continue
-                        if any(
-                            is_write(
-                                call['function']['name'],
-                                json.loads(call['function']['arguments'] or '{}'),
-                            )
-                            for call in valid_calls
-                        ):
+                        if needs_approval:
                             await self._save(context, conversation, 'approval')
                             return conversation
                         await self._execute(context, conversation, valid_calls, True, on_event)
@@ -617,11 +639,9 @@ class AssistantService:
                 await self._save(context, conversation, 'failed', error)
             except Exception as exc:
                 self.ap.logger.warning(
-                    'Management assistant turn failed (%s: %s); conversation=%s',
+                    'Management assistant turn failed (%s); conversation=%s',
                     type(exc).__name__,
-                    exc,
                     conversation_id,
-                    exc_info=True,
                 )
                 await self._save(context, conversation, 'failed', 'turn_failed')
             return conversation
@@ -663,7 +683,7 @@ class AssistantService:
                                 'phase': 'tool',
                                 'tool': {
                                     'name': func['name'],
-                                    'arguments': redact_secrets(json.loads(func['arguments'] or '{}')),
+                                    'arguments': _public_tool_arguments(func),
                                 },
                             },
                         }

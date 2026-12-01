@@ -16,6 +16,7 @@ from langbot.pkg.api.http.service.agent import (
 from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOL_DEFINITIONS, default_agent_platform_tools
 from langbot.pkg.api.http.service.model import LLMModelsService
 from langbot.pkg.api.http.context import ExecutionContext
+from tests.unit_tests.api.test_management_assistant import context as request_context
 
 
 pytestmark = pytest.mark.asyncio
@@ -231,7 +232,7 @@ class TestAgentServiceDebug:
             }
         )
         with pytest.raises(ValueError, match='artifact_ids'):
-            await service.debug_agent(SimpleNamespace(), 'agent-1', {'artifact_ids': artifact_ids})
+            await service.debug_agent(request_context(), 'agent-1', {'artifact_ids': artifact_ids})
 
     @pytest.mark.parametrize('streaming', [False, True])
     @pytest.mark.parametrize(
@@ -353,7 +354,7 @@ class TestAgentServiceDebug:
                 'config': _agent_row().config,
             }
         )
-        context = SimpleNamespace(workspace_uuid=WORKSPACE_UUID)
+        context = request_context(workspace=WORKSPACE_UUID)
 
         with pytest.raises(ValueError, match='does not support'):
             await service.debug_agent(
@@ -454,7 +455,7 @@ async def test_debug_rejects_invalid_envelope_before_execution(payload):
         return_value={'kind': AGENT_KIND_AGENT, 'supported_event_patterns': ['*'], 'config': _agent_row().config}
     )
     with pytest.raises(ValueError):
-        await service.debug_agent(SimpleNamespace(workspace_uuid=WORKSPACE_UUID), 'agent-1', payload)
+        await service.debug_agent(request_context(workspace=WORKSPACE_UUID), 'agent-1', payload)
 
 
 class TestAgentServiceListAndLookup:

@@ -101,7 +101,7 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | Create Agent<br/>Create a new autonomous AI agent in the workspace. | `agent.create`<br/>`workspace.agent.create()` | 書き込み | `resource.manage` |
 | Debug Agent<br/>Execute a test turn on an agent for debugging purposes. | `agent.debug`<br/>`workspace.agent.debug()` | 書き込み | `runtime.operate` |
 | Delete Agent<br/>Delete an autonomous AI agent from the workspace. | `agent.delete`<br/>`workspace.agent.delete()` | 高リスク | `resource.manage` |
-| Get Agent<br/>Get full configuration and parameters for an AI agent. | `agent.get`<br/>`workspace.agent.get()` | 読み取り | `resource.view` |
+| エージェントの設定を取得します。更新時にマスクされた認証情報（`***`）をそのまま返すと、保存済みの値が維持されます。 | `agent.get`<br/>`workspace.agent.get()` | 読み取り | `resource.view` |
 | List Agents<br/>List all autonomous AI agents configured in the workspace. | `agent.list`<br/>`workspace.agent.list()` | 読み取り | `resource.view` |
 | Agent Metadata<br/>Get supported agent capabilities, model types, and schemas. | `agent.metadata`<br/>`workspace.agent.metadata()` | 読み取り | `resource.view` |
 | Get Run Events<br/>Fetch step-by-step trace events for an agent execution run. | `agent.runs.events`<br/>`workspace.agent.runs.events()` | 読み取り | `resource.view` |

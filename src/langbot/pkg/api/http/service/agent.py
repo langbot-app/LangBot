@@ -52,6 +52,7 @@ from ...application.errors import error_from_exception
 from ...application.tool_grants import get_workspace_operations_catalog, validate_operation_preferences
 from ...application.plugin_permissions import workspace_operation_grants
 from ..context import ExecutionContext, RequestContext
+from .secrets import contains_secret_placeholder, redact_secrets, restore_secret_placeholders
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 
 
@@ -86,7 +87,7 @@ class AgentService:
                     include_mcp_resource_tools=True,
                 )
             except Exception as exc:
-                self.ap.logger.warning(f'Failed to load Agent Host tool catalog: {exc}')
+                self.ap.logger.warning('Failed to load Agent Host tool catalog (%s)', type(exc).__name__)
         event_processors = []
         registry = getattr(self.ap, 'runner_registry', None)
         if registry is not None:
@@ -151,7 +152,10 @@ class AgentService:
     async def get_agent(self, context: TenantContext, agent_uuid: str) -> dict | None:
         agent = await self._get_agent_row(context, agent_uuid)
         if agent is not None:
-            return self._agent_to_product_item(agent, include_config=True)
+            item = self._agent_to_product_item(agent, include_config=True)
+            if not isinstance(context, ExecutionContext):
+                item['config'] = redact_secrets(item['config'])
+            return item
 
         pipeline = await self.ap.pipeline_service.get_pipeline(context, agent_uuid)
         if pipeline is not None:
@@ -173,7 +177,11 @@ class AgentService:
         delivers outputs to a real platform, and supports both message and
         non-message event envelopes.
         """
-        agent = await self.get_agent(context, agent_uuid)
+        if not isinstance(payload, dict):
+            raise ValueError('Debug payload must be an object')
+        event_id = f'debug:{agent_uuid}:{uuid.uuid4()}'
+        execution_context = ExecutionContext.from_request(context, query_uuid=event_id)
+        agent = await self.get_agent(execution_context, agent_uuid)
         if agent is not None and agent.get('kind') == AGENT_KIND_COMMAND_PROCESSOR:
             result = await self._debug_command_processor(context, agent, payload)
             if on_result is not None:
@@ -265,7 +273,6 @@ class AgentService:
         if not isinstance(actor_payload, dict) or not isinstance(subject_payload, dict):
             raise ValueError('Debug actor and subject must be objects')
 
-        event_id = f'debug:{agent_uuid}:{uuid.uuid4()}'
         is_group = event_type.startswith(('group.', 'bot.')) or bool(event_data.get('group_id'))
         actor = ActorContext.model_validate(actor_payload)
         target_id = str(event_data.get('group_id') or 'debug-group') if is_group else actor.actor_id
@@ -364,10 +371,6 @@ class AgentService:
             agent_id=agent_uuid,
             processor_type=agent.get('kind', 'agent'),
             processor_id=agent_uuid,
-        )
-        execution_context = ExecutionContext.from_request(
-            context,
-            query_uuid=event_id,
         )
         # Debug bypasses pipeline preprocessing, so supply the selected Runner's
         # prompt before advertising the Host prompt API. Keep explicit [] intact.
@@ -487,7 +490,12 @@ class AgentService:
 
     async def create_agent(self, context: TenantContext, agent_data: dict) -> dict[str, str]:
         workspace_uuid = require_workspace_uuid(context)
-        kind = agent_data.get('kind') or AGENT_KIND_AGENT
+        if not isinstance(agent_data, dict):
+            raise ValueError('Agent payload must be an object')
+        kind = agent_data.get('kind')
+        if kind is not None and not isinstance(kind, str):
+            raise ValueError('Agent kind must be a string')
+        kind = kind or AGENT_KIND_AGENT
         if kind == AGENT_KIND_PIPELINE:
             pipeline_uuid = await self.ap.pipeline_service.create_pipeline(
                 context,
@@ -510,20 +518,22 @@ class AgentService:
         else:
             config = agent_data['config'] if 'config' in agent_data else await self._get_default_agent_config(context)
             config, runner_id, _ = RunnerConfigResolver.resolve_agent_config(config)
-            await self._validate_runner_for_agent(context, runner_id)
-            if runner_id:
-                descriptor = await self.ap.runner_registry.get(context, runner_id)
+            descriptor = await self._validate_runner_for_agent(context, runner_id)
+            if descriptor is not None:
                 config['runner_config'][runner_id] = await self.ap.llm_model_service.apply_default_model(
                     context,
                     descriptor.config_schema,
                     config['runner_config'][runner_id],
                 )
             patterns = agent_data.get('supported_event_patterns', AGENT_DEFAULT_EVENT_PATTERNS)
+            self._validate_event_patterns(patterns)
             if isinstance(config, dict) and 'allowed_platform_tools' not in config:
                 config['allowed_platform_tools'] = default_agent_platform_tools()
         if isinstance(config, dict) and 'allowed_workspace_operations' in config:
             new_ops = config['allowed_workspace_operations']
             config['allowed_workspace_operations'] = validate_operation_preferences(self.ap, context, [], new_ops)
+        if contains_secret_placeholder(config):
+            raise ValueError('Masked secret has no existing value')
         new_uuid = str(uuid.uuid4())
         values = {
             'workspace_uuid': workspace_uuid,
@@ -541,6 +551,8 @@ class AgentService:
         return {'uuid': new_uuid, 'kind': kind}
 
     async def update_agent(self, context: TenantContext, agent_uuid: str, agent_data: dict) -> None:
+        if not isinstance(agent_data, dict):
+            raise ValueError('Agent payload must be an object')
         existing_agent = await self._get_agent_row(context, agent_uuid)
         if existing_agent is None:
             pipeline = await self.ap.pipeline_service.get_pipeline(context, agent_uuid)
@@ -562,6 +574,9 @@ class AgentService:
                 config, component_ref, patterns = await self._prepare_command_processor(
                     context, agent_data, existing_agent
                 )
+                if contains_secret_placeholder(config):
+                    previous = old_config if component_ref == existing_agent.component_ref else {}
+                    config = restore_secret_placeholders(config, previous)
                 update_data.update(config=config, component_ref=component_ref, supported_event_patterns=patterns)
             else:
                 update_data.pop('supported_event_patterns', None)
@@ -579,10 +594,14 @@ class AgentService:
             _, runner_id, _ = RunnerConfigResolver.resolve_agent_config(existing_agent.config)
         update_data['component_ref'] = runner_id
         if existing_agent.kind == AGENT_KIND_AGENT:
+            if 'supported_event_patterns' in update_data:
+                self._validate_event_patterns(update_data['supported_event_patterns'])
             await self._validate_runner_for_agent(context, runner_id)
 
         if 'config' in update_data and isinstance(update_data['config'], dict):
             new_config = update_data['config']
+            if contains_secret_placeholder(new_config):
+                new_config = update_data['config'] = restore_secret_placeholders(new_config, old_config)
             if 'allowed_workspace_operations' in new_config:
                 new_ops = new_config['allowed_workspace_operations']
                 new_config['allowed_workspace_operations'] = validate_operation_preferences(
@@ -629,6 +648,11 @@ class AgentService:
             raise WorkspaceNotFoundError('Agent not found')
         await self.ap.pipeline_service.delete_pipeline(context, agent_uuid)
 
+    @staticmethod
+    def _validate_event_patterns(patterns):
+        if not isinstance(patterns, list) or not all(isinstance(pattern, str) for pattern in patterns):
+            raise ValueError('supported_event_patterns must be a list of strings')
+
     async def _validate_runner_for_agent(self, context, runner_id):
         if runner_id:
             try:
@@ -637,6 +661,8 @@ class AgentService:
                 raise ValueError(t('Agent runner not found: {runner}', runner=runner_id)) from exc
             if 'agent' not in descriptor.usages:
                 raise ValueError('The selected Runner does not support agent usage')
+            return descriptor
+        return None
 
     async def _prepare_event_processor(self, context, data, existing=None):
         """Resolve an installed component and keep its capability declaration authoritative."""
@@ -704,6 +730,7 @@ class AgentService:
         if plugin_id is None:
             raise ValueError('Command processor has no plugin')
         command_name = command_text.split()[0]
+        await self.ap.plugin_connector.require_workspace_context(context)
         manifests = await self.ap.plugin_connector.list_commands([plugin_id])
         if not any(
             str(getattr(item, 'owner', '') or '') == plugin_id and command_processor.command_name(item) == command_name
@@ -771,9 +798,10 @@ class AgentService:
         if connector is None:
             return []
         try:
+            await connector.require_workspace_context(context)
             manifests = await connector.list_commands()
         except Exception as exc:
-            self.ap.logger.warning(f'Failed to load plugin commands for processor metadata: {exc}')
+            self.ap.logger.warning('Failed to load plugin commands for processor metadata (%s)', type(exc).__name__)
             return []
         grouped: dict[str, list[dict[str, typing.Any]]] = {}
         for manifest in manifests:
@@ -802,10 +830,6 @@ class AgentService:
     async def _prepare_command_processor(self, context, data, existing=None):
         """Validate one plugin's command configuration against its declared Command schemas."""
         draft = existing is None and 'config' not in data and 'parameters' not in data
-        existing_config = existing.config if existing is not None and isinstance(existing.config, dict) else {}
-        config = copy.deepcopy(data.get('config', existing_config))
-        if not isinstance(config, dict):
-            raise ValueError('Processor configuration must be an object')
         component_ref = data.get('component_ref')
         if component_ref is None and data.get('plugin_id'):
             component_ref = command_processor.component_ref_for_plugin(str(data['plugin_id']))
@@ -814,8 +838,13 @@ class AgentService:
         plugin_id = command_processor.plugin_id_from_component_ref(component_ref)
         if plugin_id is None:
             raise ValueError('Select an installed plugin that provides commands')
+        existing_config = existing.config if existing is not None and component_ref == existing.component_ref else {}
+        config = data.get('config', existing_config if isinstance(existing_config, dict) else {})
+        if not isinstance(config, dict):
+            raise ValueError('Processor configuration must be an object')
 
         try:
+            await self.ap.plugin_connector.require_workspace_context(context)
             manifests = await self.ap.plugin_connector.list_commands([plugin_id])
         except Exception as exc:
             raise ValueError('Plugin commands are unavailable') from exc
@@ -938,7 +967,7 @@ class AgentService:
                 runners = await self.ap.runner_registry.list_runners(context, bound_plugins=None)
             except Exception as e:
                 if getattr(self.ap, 'logger', None):
-                    self.ap.logger.warning(f'Failed to load plugin agent runners for default agent config: {e}')
+                    self.ap.logger.warning('Failed to load default agent runners (%s)', type(e).__name__)
 
         if not runners:
             return {'runner': {'id': '', 'expire-time': 0}, 'runner_config': {}}

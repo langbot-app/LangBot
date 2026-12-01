@@ -15,6 +15,7 @@ from ...application.granted_operations import (
     requires_confirmation,
 )
 from ...context import RequestContext
+from ...secrets import is_sensitive_key
 from ..authz import Permission, require_permission
 
 
@@ -309,14 +310,15 @@ def _catalog_summary(operation_id: str, resource: Any) -> Any:
             for field in stage.get('config') or []:
                 if not isinstance(field, dict):
                     continue
-                fields.append(
-                    {
-                        **{key: field[key] for key in ('name', 'type', 'required', 'default') if key in field},
-                        'options': [
-                            option.get('name') for option in field.get('options') or [] if isinstance(option, dict)
-                        ],
-                    }
-                )
+                summary = {key: field[key] for key in ('name', 'type', 'required') if key in field}
+                summary['options'] = []
+                if field.get('type') != 'secret' and not is_sensitive_key(field.get('name')):
+                    if 'default' in field:
+                        summary['default'] = field['default']
+                    summary['options'] = [
+                        option.get('name') for option in field.get('options') or [] if isinstance(option, dict)
+                    ]
+                fields.append(summary)
             stages.append({'name': stage.get('name'), 'config': fields})
         return {
             'event_processors': processors,

@@ -101,7 +101,7 @@ This reference covers every operation a plugin can request in the current LangBo
 | Create Agent<br/>Create a new autonomous AI agent in the workspace. | `agent.create`<br/>`workspace.agent.create()` | Write | `resource.manage` |
 | Debug Agent<br/>Execute a test turn on an agent for debugging purposes. | `agent.debug`<br/>`workspace.agent.debug()` | Write | `runtime.operate` |
 | Delete Agent<br/>Delete an autonomous AI agent from the workspace. | `agent.delete`<br/>`workspace.agent.delete()` | High risk | `resource.manage` |
-| Get Agent<br/>Get full configuration and parameters for an AI agent. | `agent.get`<br/>`workspace.agent.get()` | Read | `resource.view` |
+| Get Agent<br/>Read the configuration. An update that sends back a masked credential (`***`) keeps its stored value. | `agent.get`<br/>`workspace.agent.get()` | Read | `resource.view` |
 | List Agents<br/>List all autonomous AI agents configured in the workspace. | `agent.list`<br/>`workspace.agent.list()` | Read | `resource.view` |
 | Agent Metadata<br/>Get supported agent capabilities, model types, and schemas. | `agent.metadata`<br/>`workspace.agent.metadata()` | Read | `resource.view` |
 | Get Run Events<br/>Fetch step-by-step trace events for an agent execution run. | `agent.runs.events`<br/>`workspace.agent.runs.events()` | Read | `resource.view` |

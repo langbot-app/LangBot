@@ -15,6 +15,7 @@ _SENSITIVE_NAMES = frozenset(
         'apikey',
         'apikeys',
         'auth',
+        'auth_header',
         'authorization',
         'cookie',
         'credentials',
