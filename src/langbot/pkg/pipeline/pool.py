@@ -346,6 +346,8 @@ class QueryPool:
             scope = get_query_execution_context(query)
             if self.cached_queries.get((scope.workspace_uuid, query.query_uuid)) is not query:
                 raise QueryNotFoundError('Query is no longer registered')
+            if any(queued_query is query for queued_query in self.queries):
+                return
             self.queries.append(query)
             self.condition.notify_all()
 
@@ -446,6 +448,7 @@ class QueryPool:
         completion = getattr(query, '_completion_event', None)
         if completion is not None:
             completion.set()
+        self.condition.notify_all()
         return True
 
     async def __aenter__(self):

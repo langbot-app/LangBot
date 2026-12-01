@@ -70,8 +70,11 @@ class Text2ImageStrategy(strategy_model.LongTextStrategy):
                 return base64.b64encode(image_bytes).decode('utf-8')
             finally:
                 for path in {img_path, compressed_path}:
-                    if os.path.exists(path):
-                        os.remove(path)
+                    try:
+                        if os.path.exists(path):
+                            os.remove(path)
+                    except OSError:
+                        pass
 
         # Font measurement, image rendering and compression are CPU-bound PIL
         # work and must not block the shared asyncio loop for every tenant.
@@ -79,6 +82,9 @@ class Text2ImageStrategy(strategy_model.LongTextStrategy):
             image_base64 = await asyncio.to_thread(render)
         except _TextToImageCapacityError as exc:
             self.ap.logger.warning(f'{exc}; using forward message')
+            return await ForwardComponentStrategy(self.ap).process(message, query)
+        except Exception:
+            self.ap.logger.warning('Text-to-image rendering failed; using forward message')
             return await ForwardComponentStrategy(self.ap).process(message, query)
 
         return [

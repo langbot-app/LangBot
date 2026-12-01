@@ -33,31 +33,36 @@ class ResponseWrapper(stage.PipelineStage):
     ) -> typing.AsyncGenerator[entities.StageProcessResult, None]:
         """处理"""
 
+        resp_messages = getattr(query, 'resp_messages', None)
+        if not resp_messages:
+            yield entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
+            return
+
         # 如果 resp_messages[-1] 已经是 MessageChain 了
-        if isinstance(query.resp_messages[-1], platform_message.MessageChain):
-            query.resp_message_chain.append(query.resp_messages[-1])
+        if isinstance(resp_messages[-1], platform_message.MessageChain):
+            query.resp_message_chain.append(resp_messages[-1])
             plugin_diagnostics.consume_pending_plugin_response_source(
                 query,
-                query.resp_messages[-1],
+                resp_messages[-1],
                 len(query.resp_message_chain) - 1,
             )
 
             yield entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
 
         else:
-            if query.resp_messages[-1].role == 'command':
+            if resp_messages[-1].role == 'command':
                 query.resp_message_chain.append(
-                    query.resp_messages[-1].get_content_platform_message_chain(prefix_text='[bot] ')
+                    resp_messages[-1].get_content_platform_message_chain(prefix_text='[bot] ')
                 )
 
                 yield entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
-            elif query.resp_messages[-1].role == 'plugin':
-                query.resp_message_chain.append(query.resp_messages[-1].get_content_platform_message_chain())
+            elif resp_messages[-1].role == 'plugin':
+                query.resp_message_chain.append(resp_messages[-1].get_content_platform_message_chain())
 
                 yield entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
             else:
-                if query.resp_messages[-1].role == 'assistant':
-                    result = query.resp_messages[-1]
+                if resp_messages[-1].role == 'assistant':
+                    result = resp_messages[-1]
                     session = await self.ap.sess_mgr.get_session(query)
 
                     reply_text = ''
@@ -121,7 +126,10 @@ class ResponseWrapper(stage.PipelineStage):
                         # is enabled. Emitting it unconditionally would become the
                         # final streaming chunk, closing the stream early and pushing
                         # the real answer into a separate message.
-                        if query.pipeline_config['output']['misc']['track-function-calls']:
+                        pipeline_config = getattr(query, 'pipeline_config', None)
+                        output_config = pipeline_config.get('output', {}) if isinstance(pipeline_config, dict) else {}
+                        misc_config = output_config.get('misc', {}) if isinstance(output_config, dict) else {}
+                        if isinstance(misc_config, dict) and misc_config.get('track-function-calls', False):
                             query.resp_message_chain.append(
                                 platform_message.MessageChain([platform_message.Plain(text=reply_text)])
                             )

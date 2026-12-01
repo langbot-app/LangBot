@@ -4,6 +4,7 @@ from __future__ import annotations
 from .. import stage, entities
 from ...utils import importutil
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
+import langbot_plugin.api.entities.builtin.platform.message as platform_message
 from . import strategies
 
 importutil.import_modules_in_pkg(strategies)
@@ -27,7 +28,12 @@ class LongTextProcessStage(stage.PipelineStage):
             self.ap.logger.debug('Response message chain is empty, skip long message processing.')
             return entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
 
+        message_chain = query.resp_message_chain[-1]
+        if not isinstance(message_chain, platform_message.MessageChain) or not str(message_chain):
+            self.ap.logger.debug('Response message chain has no text, skip long message processing.')
+            return entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
+
         policy = await self.ap.message_policy_mgr.for_query(query)
-        query.resp_message_chain[-1] = await policy.process_long_text(query, query.resp_message_chain[-1])
+        query.resp_message_chain[-1] = await policy.process_long_text(query, message_chain)
 
         return entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)

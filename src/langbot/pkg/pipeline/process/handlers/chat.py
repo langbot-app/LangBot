@@ -61,6 +61,22 @@ class ChatMessageHandler(handler.MessageHandler):
         if isinstance(content, str) and len(content) > self._response_limit('max_generated_chars', 1024 * 1024):
             raise RuntimeError('Provider response exceeds the configured limit')
 
+    @staticmethod
+    def _exception_handling_strategy(query: pipeline_query.Query) -> str:
+        """Read the optional error display mode without trusting query config shape."""
+
+        pipeline_config = getattr(query, 'pipeline_config', None)
+        if not isinstance(pipeline_config, dict):
+            return 'show-hint'
+        output_config = pipeline_config.get('output')
+        if not isinstance(output_config, dict):
+            return 'show-hint'
+        misc_config = output_config.get('misc')
+        if not isinstance(misc_config, dict):
+            return 'show-hint'
+        strategy = misc_config.get('exception-handling', 'show-hint')
+        return strategy if isinstance(strategy, str) else 'show-hint'
+
     async def handle(
         self,
         query: pipeline_query.Query,
@@ -266,7 +282,7 @@ class ChatMessageHandler(handler.MessageHandler):
                 error_info = f'{traceback.format_exc()}'
                 self.ap.logger.error(f'Conversation({query.query_id}) Request Failed: {error_info}')
 
-                strategy = query.pipeline_config['output']['misc'].get('exception-handling', 'show-hint')
+                strategy = self._exception_handling_strategy(query)
                 if strategy == 'hide':
                     user_notice = None
                 elif strategy == 'show-error':

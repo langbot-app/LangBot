@@ -108,6 +108,19 @@ class Controller:
             )
             return False
 
+    async def _claim_query_locked(self, query: pipeline_query.Query, session) -> None:
+        """Claim a session slot and queue entry while the pool lock is held."""
+
+        acquired = False
+        try:
+            await session._semaphore.acquire()
+            acquired = True
+            self.ap.query_pool.mark_query_running_locked(query)
+        except BaseException:
+            if acquired:
+                session._semaphore.release()
+            raise
+
     async def _process_query(
         self,
         selected_query: pipeline_query.Query,
@@ -220,8 +233,7 @@ class Controller:
                         if not session._semaphore.locked():
                             selected_query = query
                             selected_session = session
-                            await session._semaphore.acquire()
-                            self.ap.query_pool.mark_query_running_locked(query)
+                            await self._claim_query_locked(query, session)
                             # Only log when actually selecting a query
                             self.ap.logger.debug(f'Selected query {query.query_id} for processing')
 
