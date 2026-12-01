@@ -34,6 +34,8 @@ def _agent_action():
 
 
 async def _repository():
+    # Scope registrations are cached per process; each test has a fresh database.
+    execution_lease._scope_written_at.clear()
     engine = create_async_engine('sqlite+aiosqlite:///:memory:')
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
