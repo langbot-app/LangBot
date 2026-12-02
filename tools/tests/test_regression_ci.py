@@ -14,13 +14,13 @@ from unittest.mock import Mock, call, patch
 
 import yaml
 
-from tools.entrypoints import regression_ci
-from tools.entrypoints.regression_ci import (
+from tools.regression import ci_runner as regression_ci
+from tools.entrypoints.regression_ci import main
+from tools.regression.ci_runner import (
     SUITE_BUDGETS,
     _remove_box_container,
     _stop_owned_process,
     apply_thread_drift_allowance,
-    main,
     merge_skill_exec_scenarios,
     merge_restart_log_anomalies,
     mixed_scenarios,
@@ -28,8 +28,8 @@ from tools.entrypoints.regression_ci import (
     state_pgvector_config,
     suite_profile,
 )
-from tools.entrypoints.regression_coverage import load_catalog
-from tools.entrypoints.regression_suite import validate
+from tools.regression.coverage import load_catalog
+from tools.regression.suite import validate
 
 
 class OwnedProcessTeardownTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class OwnedProcessTeardownTests(unittest.TestCase):
         process = Mock(pid=1234)
         process.poll.return_value = None
 
-        with patch('tools.entrypoints.regression_ci.os.killpg') as killpg:
+        with patch('tools.regression.ci_runner.os.killpg') as killpg:
             _stop_owned_process(process, timeout=5)
 
         process.terminate.assert_called_once_with()
@@ -49,7 +49,7 @@ class OwnedProcessTeardownTests(unittest.TestCase):
         process.poll.return_value = None
         process.wait.side_effect = [subprocess.TimeoutExpired(['service'], 5), 0]
 
-        with patch('tools.entrypoints.regression_ci.os.killpg') as killpg:
+        with patch('tools.regression.ci_runner.os.killpg') as killpg:
             _stop_owned_process(process, timeout=5)
 
         process.terminate.assert_called_once_with()
@@ -60,7 +60,7 @@ class OwnedProcessTeardownTests(unittest.TestCase):
         process = Mock(pid=1234)
         process.poll.return_value = 0
 
-        with patch('tools.entrypoints.regression_ci.os.killpg', side_effect=ProcessLookupError) as killpg:
+        with patch('tools.regression.ci_runner.os.killpg', side_effect=ProcessLookupError) as killpg:
             _stop_owned_process(process, timeout=5)
 
         process.terminate.assert_not_called()
@@ -205,7 +205,7 @@ class CIProfileTest(unittest.TestCase):
                     self.assertEqual(json.loads((suite / filename).read_text()), expected)
 
     def test_box_cleanup_is_bounded(self):
-        with patch('tools.entrypoints.regression_ci.subprocess.run') as cleanup_run:
+        with patch('tools.regression.ci_runner.subprocess.run') as cleanup_run:
             cleanup_run.side_effect = subprocess.TimeoutExpired(['docker', 'rm', '-f', 'box'], 15)
             self.assertEqual(_remove_box_container('box'), 'timed out removing container')
             self.assertEqual(cleanup_run.call_count, 2)
@@ -277,7 +277,7 @@ class CIProfileTest(unittest.TestCase):
                     'sys.argv',
                     [*base, '--suite', 'endurance', '--load-profile', str(settings_path), '--budget-seconds', '1800'],
                 ),
-                patch('tools.entrypoints.regression_ci.run', return_value={'passed': True}) as run,
+                patch('tools.regression.ci_runner.run', return_value={'passed': True}) as run,
                 patch('builtins.print'),
                 self.assertRaises(SystemExit) as result,
             ):
@@ -295,7 +295,7 @@ class CIProfileTest(unittest.TestCase):
                 with (
                     self.subTest(extra=extra),
                     patch('sys.argv', [*base, *extra]),
-                    patch('tools.entrypoints.regression_ci.run') as run,
+                    patch('tools.regression.ci_runner.run') as run,
                     patch('sys.stderr'),
                     self.assertRaises(SystemExit) as result,
                 ):
@@ -313,7 +313,7 @@ class CIProfileTest(unittest.TestCase):
                     'sys.argv',
                     [*base, '--suite', 'endurance', '--thread-drift-allowance', '16'],
                 ),
-                patch('tools.entrypoints.regression_ci.run', return_value={'passed': True}) as run,
+                patch('tools.regression.ci_runner.run', return_value={'passed': True}) as run,
                 patch('builtins.print'),
                 self.assertRaises(SystemExit) as result,
             ):
@@ -329,7 +329,7 @@ class CIProfileTest(unittest.TestCase):
                 with (
                     self.subTest(extra=extra),
                     patch('sys.argv', [*base, *extra]),
-                    patch('tools.entrypoints.regression_ci.run') as run,
+                    patch('tools.regression.ci_runner.run') as run,
                     patch('sys.stderr'),
                     self.assertRaises(SystemExit) as result,
                 ):

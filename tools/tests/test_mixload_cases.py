@@ -6,7 +6,7 @@ from pathlib import Path
 
 import unittest
 
-from tools.entrypoints.mock_llm import select_message, validate_scenarios
+from tools.regression.mock_llm_server import select_message, validate_scenarios
 from tools.regression.mixload_cases import (
     CASE_MODELS,
     CASE_WIRE_STREAMS,

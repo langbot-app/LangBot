@@ -9,7 +9,7 @@ import re
 import sqlite3
 
 from tools.regression.run_ledger import connect_readonly
-from tools.entrypoints.mock_llm import GROUP_TURN, group_ack
+from tools.regression.mock_llm_server import GROUP_TURN, group_ack
 
 
 MODELS = {'chat': 'mock-chat', 'box': 'mock-smoke-box', 'rag_chat': 'mock-rag'}

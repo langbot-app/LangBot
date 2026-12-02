@@ -15,7 +15,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import tools.regression.regression_execution_cases as cases
-from tools.entrypoints.mock_llm import MockServer
+from tools.regression.mock_llm_server import MockServer
 
 
 class ExecutionCasesTests(unittest.TestCase):

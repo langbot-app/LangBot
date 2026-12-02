@@ -11,7 +11,7 @@ from tools.regression.common import ScenarioUnavailable
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
 from tools.regression.regression_scenarios import expanded_profile
 from tools.regression.regression_smoke import run_smoke
-from tools.entrypoints.regression_suite import Suite, validate
+from tools.regression.suite import Suite, validate
 from tools.regression.run_ledger import reconcile_runs
 
 
@@ -50,7 +50,7 @@ class LocalScenarioTests(unittest.TestCase):
             }
             suite = Suite(profile, root / 'profile.json', root)
             with patch(
-                'tools.regression.regression_local_cases.run_case',
+                'tools.regression.regression_smoke.run_case',
                 side_effect=ScenarioUnavailable('Missing user credential'),
             ):
                 result = run_smoke(suite)
@@ -78,7 +78,7 @@ class LocalScenarioTests(unittest.TestCase):
                 row['cleanup_errors'] = ['Agent deletion returned HTTP 500']
                 raise RuntimeError('Request outcome unknown')
 
-            with patch('tools.regression.regression_local_cases.run_case', side_effect=fail):
+            with patch('tools.regression.regression_smoke.run_case', side_effect=fail):
                 result = run_smoke(suite)
             suite.finish(result)
             self.assertEqual(result['outcome'], 'FAIL')

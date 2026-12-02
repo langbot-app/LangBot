@@ -13,7 +13,8 @@ import unittest
 
 import yaml
 
-from tools.entrypoints import log_scan
+from tools.entrypoints.log_scan import main as log_scan_main
+from tools.regression import log_scanner as log_scan
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,7 +65,7 @@ class LogScanHardGateTests(unittest.TestCase):
         stdout = io.StringIO()
         stderr = io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            rc = log_scan.main(argv)
+            rc = log_scan_main(argv)
         return rc, stdout.getvalue(), stderr.getvalue()
 
     def test_missing_input_logs_exits_nonzero(self):
@@ -82,7 +83,7 @@ class LogScanHardGateTests(unittest.TestCase):
             ]
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as ctx:
-                log_scan.main(argv)
+                log_scan_main(argv)
             self.assertEqual(ctx.exception.code, 2)
             self.assertIn('no input logs matched', stderr.getvalue())
 
@@ -104,7 +105,7 @@ class LogScanHardGateTests(unittest.TestCase):
             allow.write_text('[]\n', encoding='utf-8')
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as ctx:
-                log_scan.main(
+                log_scan_main(
                     [
                         '--input',
                         str(root / '*.log'),
@@ -124,7 +125,7 @@ class LogScanHardGateTests(unittest.TestCase):
             log_file.write_text(INFO_LINE + '\n', encoding='utf-8')
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as ctx:
-                log_scan.main(
+                log_scan_main(
                     [
                         '--input',
                         str(log_file),

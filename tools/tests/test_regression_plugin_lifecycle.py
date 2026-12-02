@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from tools.entrypoints.log_scan import blocking_anomalies, gate_summary, scan
-from tools.entrypoints.regression_ci import suite_profile
+from tools.regression.log_scanner import blocking_anomalies, gate_summary, scan
+from tools.regression.ci_runner import suite_profile
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
 from tools.regression.evidence import declare_expected_log_anomaly
 from tools.regression.regression_plugin_lifecycle import (
@@ -22,7 +22,7 @@ from tools.regression.regression_plugin_lifecycle import (
     wait_plugin_ready,
     workers_stopped,
 )
-from tools.entrypoints.regression_suite import validate
+from tools.regression.suite import validate
 
 
 class PluginLifecycleTests(unittest.TestCase):

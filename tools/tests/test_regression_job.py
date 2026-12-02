@@ -14,9 +14,10 @@ from unittest.mock import patch
 
 import yaml
 
-from tools.entrypoints.regression_job import Job, load_profile, main
+from tools.entrypoints.regression_job import main
+from tools.regression.job import Job, load_profile
 from tools.regression.regression_scenarios import ExecutionWindow
-from tools.entrypoints.regression_suite import Suite
+from tools.regression.suite import Suite
 from tools.tests.test_regression_suite import FAKE_CLI, profile
 
 
@@ -97,7 +98,7 @@ class JobTests(unittest.TestCase):
             root = Path(folder)
             job = ControlledJob({}, profile(), root / 'profile.json', root / 'run', 'unused')
             with patch(
-                'tools.entrypoints.regression_job.prepare_published_plugins',
+                'tools.regression.job.prepare_published_plugins',
                 side_effect=RuntimeError('release unavailable'),
             ):
                 result = job.run()
@@ -224,7 +225,7 @@ class JobTests(unittest.TestCase):
                     patch.object(
                         sys, 'argv', ['tools.entrypoints.regression_job', 'cleanup', '--output', str(job.output)]
                     ),
-                    patch('tools.entrypoints.regression_job.Job', return_value=job),
+                    patch('tools.regression.job.Job', return_value=job),
                 ):
                     main()
                 self.assertFalse((job.deploy / 'data').exists())

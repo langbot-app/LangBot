@@ -12,8 +12,9 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from tools.entrypoints import regression_ci
-from tools.entrypoints.regression_coverage import route_inventory
+from tools.entrypoints.regression_ci import main as regression_ci_main
+from tools.regression import ci_runner as regression_ci
+from tools.regression.coverage import route_inventory
 from tools.regression import regression_fuzz as fuzz
 
 
@@ -118,7 +119,7 @@ class FuzzTests(unittest.TestCase):
                 with self.subTest(seed=expected), patch.object(sys, 'argv', argv + extra):
                     with patch.object(regression_ci, 'run', return_value={'passed': True}) as run:
                         with self.assertRaises(SystemExit) as stopped:
-                            regression_ci.main()
+                            regression_ci_main()
                     self.assertEqual(stopped.exception.code, 0)
                     args = run.call_args.args[0]
                     profile, _ = regression_ci.suite_profile(args.suite, 'fixture', fuzz_seed=args.fuzz_seed)

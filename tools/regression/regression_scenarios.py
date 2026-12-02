@@ -7,6 +7,13 @@ import threading
 import time
 from pathlib import Path
 
+from tools.regression.regression_local_cases import add_cases
+from tools.regression.common import resolve
+from tools.regression.traffic import owned_box_containers, sample_containers
+from tools.regression.observations import read_endpoint_snapshot, read_process_snapshot
+from tools.regression.analysis import resource_verdict
+from tools.regression.run_ledger import reconcile_scenario_runs
+
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = 'plugin:langbot-team/LocalAgent/default'
 
@@ -103,8 +110,6 @@ def expanded_profile(groups=()):
         )
         profile['cases'].append(case)
     if groups:
-        from tools.regression.regression_local_cases import add_cases
-
         add_cases(profile, groups)
     return profile
 
@@ -144,10 +149,6 @@ class ExecutionWindow:
         return time.monotonic() < self.admission_deadline
 
     def sample(self):
-        from tools.regression.common import resolve
-        from tools.entrypoints.regression_traffic import owned_box_containers, sample_containers
-        from tools.regression.observations import read_endpoint_snapshot, read_process_snapshot
-
         def run(command, **kwargs):
             kwargs['timeout'] = self.timeout(kwargs.get('timeout', 10), sampling=True)
             return subprocess.run(command, **kwargs)
@@ -218,8 +219,6 @@ class ExecutionWindow:
             result['errors'].append('Resource sampler did not stop before its drain deadline')
         result['errors'].extend(dict.fromkeys(self.errors))
         if limits := self.suite.profile.get('resource_limits'):
-            from tools.entrypoints.regression_analysis import resource_verdict
-
             try:
                 verdict = resource_verdict(self.suite.output, limits)
                 result['resources'] = verdict
@@ -229,8 +228,6 @@ class ExecutionWindow:
                 error = f'Resource recovery evidence unavailable: {exc}'
                 result['errors'].append(error)
                 result.setdefault('incomplete', []).append(error)
-        from tools.regression.run_ledger import reconcile_scenario_runs
-
         reconcile_scenario_runs(self.suite, result, key='ledger_closeout')
         self.mark('finished')
         result['execution'] = {

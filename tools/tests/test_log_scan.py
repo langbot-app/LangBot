@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.log_scan import classify, scan
+from tools.regression.log_scanner import classify, scan
 from tools.regression.service_logs import records
 
 
@@ -86,7 +86,7 @@ class LogScanTests(unittest.TestCase):
             self.assertFalse(scan(files, rules, baselines)['anomalies'])
 
     def test_empty_allowlist(self):
-        from tools.entrypoints import log_scan
+        from tools.entrypoints.log_scan import main
 
         with tempfile.TemporaryDirectory() as directory:
             tmp_path = Path(directory)
@@ -97,6 +97,6 @@ class LogScanTests(unittest.TestCase):
             with patch(
                 'sys.argv', ['log_scan', '--input', str(logs), '--allowlist', str(rules), '--output', str(tmp_path)]
             ):
-                log_scan.main()
+                main()
             report = json.loads((tmp_path / 'log-anomalies.json').read_text())
         self.assertEqual(report['anomalies'][0]['kind'], 'warn')

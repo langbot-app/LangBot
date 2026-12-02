@@ -14,19 +14,16 @@ from unittest.mock import patch
 
 import yaml
 
-from tools.entrypoints import regression_ci
-from tools.entrypoints.e2e_coverage_report import (
+from tools.regression import ci_runner as regression_ci
+from tools.regression.e2e_coverage_report import (
     analyze_storage_boundaries,
     build_report,
     merge_coverage_json,
     render_markdown,
     _file_stats,
 )
-from tools.entrypoints.regression_ci import (
-    _finish_e2e_coverage,
-    _write_e2e_coverage_config,
-    main as regression_main,
-)
+from tools.entrypoints.regression_ci import main as regression_main
+from tools.regression.ci_runner import _finish_e2e_coverage, _write_e2e_coverage_config
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -425,7 +422,7 @@ class E2ECoverageProcessTests(unittest.TestCase):
             (root / 'gate').mkdir()
             (root / 'gate/gate.json').write_text(json.dumps({'passed': True}))
             failed = SimpleNamespace(returncode=1, stdout='', stderr='No data')
-            with patch('tools.entrypoints.regression_ci.subprocess.run', return_value=failed):
+            with patch('tools.regression.ci_runner.subprocess.run', return_value=failed):
                 errors = _finish_e2e_coverage(root, config)
             self.assertTrue(errors)
             self.assertTrue((root / 'gate/e2e-coverage-errors.json').exists())
@@ -462,7 +459,7 @@ class E2EWorkflowTests(unittest.TestCase):
             for extra, expected in [([], False), (['--collect-coverage'], True)]:
                 with (
                     patch('sys.argv', [*base, *extra]),
-                    patch('tools.entrypoints.regression_ci.run', return_value={'passed': True}) as run,
+                    patch('tools.regression.ci_runner.run', return_value={'passed': True}) as run,
                     patch('builtins.print'),
                     self.assertRaises(SystemExit) as result,
                 ):

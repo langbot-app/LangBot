@@ -10,14 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.regression_coverage import (
-    check_required_priorities,
-    collect,
-    load_catalog,
-    report,
-    write_report,
-)
-from tools.entrypoints.regression_live import main as live_main, validate_live_environment
+from tools.regression.coverage import check_required_priorities, collect, load_catalog, report, write_report
+from tools.entrypoints.regression_live import main as live_main
+from tools.regression.live import validate_live_environment
 from tools.regression.regression_live_cases import (
     OneBotSandboxPeer,
     SEMANTIC_DOCUMENTS,
