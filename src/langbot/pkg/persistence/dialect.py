@@ -188,30 +188,24 @@ def time_bucket(
 
 
 def _normalize_json_path(path: tuple[typing.Any, ...]) -> tuple[typing.Any, ...]:
-    if not path:
+    # Legacy tuple/list paths also allow integer array indices.
+    legacy_path = len(path) == 1 and isinstance(path[0], (list, tuple))
+    segments = tuple(path[0]) if legacy_path else path
+    if not segments:
         raise ValueError('json_text requires at least one JSON path segment')
-    if len(path) == 1 and isinstance(path[0], (list, tuple)):
-        # Legacy nested call sites pass a single tuple path, optionally with
-        # integer array indices (for example ``('routes', 0, 'target_type')``).
-        segments = tuple(path[0])
-        if not segments:
-            raise ValueError('json_text requires at least one JSON path segment')
-        for segment in segments:
-            if isinstance(segment, bool) or not isinstance(segment, (str, int)):
-                raise ValueError('json_text path segments must be strings or integer indices')
-            if isinstance(segment, str):
-                if not segment:
-                    raise ValueError('json_text path segments must be non-empty')
-            elif segment < 0:
+    for segment in segments:
+        if legacy_path and isinstance(segment, int) and not isinstance(segment, bool):
+            if segment < 0:
                 raise ValueError('json_text integer path segments must be non-negative')
-        return segments
-    for segment in path:
+            continue
         if not isinstance(segment, str) or not segment:
             raise ValueError('json_text path segments must be non-empty strings')
-    return path
+        if '"' in segment or '\x00' in segment:
+            raise ValueError('json_text path segments cannot contain double quotes or NUL')
+    return segments
 
 
-def json_text(target: typing.Any, column: typing.Any, *path: typing.Any):
+def json_text(target: typing.Any, column: typing.Any, key: str | typing.Sequence[str], *more: str):
     """Extract a string field from a text-backed JSON column.
 
     ``json_text(target, column, 'key')`` reads a top-level field. Additional
@@ -227,9 +221,16 @@ def json_text(target: typing.Any, column: typing.Any, *path: typing.Any):
         expression = sqlalchemy.cast(column, sqlalchemy.JSON)
     else:
         raise ValueError(f'Unsupported database dialect for JSON extraction: {dialect_name}')
-    segments = _normalize_json_path(path)
-    if len(segments) == 1:
-        return expression[segments[0]].as_string()
+    segments = _normalize_json_path((key, *more))
+    if not more and isinstance(key, (tuple, list)):
+        return expression[segments].as_string()
+    if dialect_name == 'postgresql' and more:
+        # PostgreSQL tuple paths interpret numeric keys as indices on arrays.
+        for segment in segments:
+            expression = expression[segment]
+        return expression.as_string()
+    if not more:
+        return expression[key].as_string()
     return expression[segments].as_string()
 
 

@@ -320,7 +320,7 @@ class PipelineMigrationService:
         the globally unique pipeline UUID. NULL ownership on that exact UUID
         is uncertainty, not permission to query other Workspaces.
         """
-        if not is_supported_dialect(self.pm):
+        if not is_supported_dialect(self.pm.get_db_engine()):
             return {'boundary': 'unavailable'}, True
         t = AgentInteraction.__table__
         try:
@@ -889,7 +889,7 @@ class PipelineMigrationService:
     async def _lock(self, ctx, pipeline_uuid, session):
         # Every pending producer shares this row and revalidates its captured
         # configuration/conversation authority after acquiring admission.
-        if not is_supported_dialect(self.pm):
+        if not is_supported_dialect(self.pm.get_db_engine()):
             raise MigrationError('runtime.pending_interaction')
         await lock_pipeline_admission(session, ctx.workspace_uuid, pipeline_uuid)
         # Hold revocable directory rows through commit (no network in this UoW).

@@ -725,6 +725,13 @@ async def test_event_log_postgres_append_transaction_order_conflict_and_paging(p
     assert await store.has_events_before('conv-tx', page2[0]['id'], workspace_id='ws-a', bot_id='bot-a') is False
 
 
+async def test_steering_numeric_key_does_not_index_postgres_array(pg_engine):
+    store = EventLogStore(pg_engine)
+    expr = store._steering_field('0', sa.literal('{"steering": ["queued"]}'))
+    async with pg_engine.connect() as conn:
+        assert (await conn.execute(sa.select(expr))).scalar_one() is None
+
+
 async def test_event_log_dialect_expression_and_unsupported_dialect_error():
     """_steering_field extracts nested JSON; unsupported dialects fail closed."""
     pg_store = EventLogStore(SimpleNamespace(dialect=SimpleNamespace(name='postgresql')))
@@ -733,7 +740,7 @@ async def test_event_log_dialect_expression_and_unsupported_dialect_error():
             dialect=pg_dialect.dialect(), compile_kwargs={'literal_binds': True}
         )
     )
-    assert "CAST(CAST(event_log.metadata_json AS JSON) #>> '{steering, status}' AS VARCHAR)" in pg_sql
+    assert "(CAST(event_log.metadata_json AS JSON) -> 'steering') ->> 'status'" in pg_sql
 
     sqlite_store = EventLogStore(SimpleNamespace(dialect=SimpleNamespace(name='sqlite')))
     sqlite_sql = str(

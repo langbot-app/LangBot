@@ -115,27 +115,28 @@ def test_time_bucket_rejects_invalid_bucket_and_dialect():
 
 @pytest.mark.parametrize('dialect_name', ['sqlite', 'postgresql'])
 def test_json_text_contract_for_sqlite_and_postgresql(dialect_name: str):
-    expr = json_text(dialect_name, EventLog.metadata_json, 'session_id')
+    expr = json_text(dialect_name, EventLog.metadata_json, key='status')
     stmt = sa.select(expr)
     _validate_scoped_statement_call((stmt,), {})
     sql = _compile(stmt, dialect_name)
     if dialect_name == 'postgresql':
-        assert 'CAST(event_log.metadata_json AS JSON)' in sql
+        assert "CAST(event_log.metadata_json AS JSON) ->> 'status'" in sql
     else:
         assert 'JSON_QUOTE' in sql or 'JSON_EXTRACT' in sql
 
 
 @pytest.mark.parametrize('dialect_name', ['sqlite', 'postgresql'])
-def test_json_text_supports_nested_path_extraction(dialect_name: str):
-    expr = json_text(dialect_name, EventLog.metadata_json, 'steering', 'target_run_id')
+@pytest.mark.parametrize('key', ['target_run_id', '0'])
+def test_json_text_supports_nested_path_extraction(dialect_name: str, key: str):
+    expr = json_text(dialect_name, EventLog.metadata_json, 'steering', key)
     stmt = sa.select(expr)
     _validate_scoped_statement_call((stmt,), {})
     sql = _compile(stmt, dialect_name)
     if dialect_name == 'postgresql':
-        assert "CAST(event_log.metadata_json AS JSON) #>> '{steering, target_run_id}'" in sql
+        assert f"(CAST(event_log.metadata_json AS JSON) -> 'steering') ->> '{key}'" in sql
     else:
         assert 'JSON_EXTRACT(event_log.metadata_json, ' in sql
-        assert '$."steering"."target_run_id"' in sql
+        assert f'$."steering"."{key}"' in sql
 
 
 @pytest.mark.parametrize('dialect_name', ['sqlite', 'postgresql'])
@@ -146,6 +147,12 @@ def test_json_text_keeps_legacy_tuple_path_callers(dialect_name: str):
         assert "#>> '{routes, 0, target_type}'" in sql
     else:
         assert '\'$."routes"[0]."target_type"\'' in sql
+
+
+def test_json_text_preserves_single_segment_postgres_tuple_path():
+    column = EventLog.metadata_json
+    assert "#>> '{0}'" in _compile(sa.select(json_text('postgresql', column, ('0',))), 'postgresql')
+    assert "->> '0'" in _compile(sa.select(json_text('postgresql', column, '0')), 'postgresql')
 
 
 def test_json_text_nested_path_matches_legacy_json_extract_on_sqlite():
@@ -171,9 +178,21 @@ def test_json_text_nested_path_matches_legacy_json_extract_on_sqlite():
     assert [row[0] for row in rows] == [row[1] for row in rows]
 
 
+def test_json_text_numeric_key_does_not_index_sqlite_array():
+    engine = sa.create_engine('sqlite://')
+    with engine.connect() as connection:
+        payload = sa.cast(sa.bindparam('payload', type_=sa.Text), sa.Text)
+        stmt = sa.select(json_text(engine, payload, 'steering', '0'))
+        assert connection.execute(stmt, {'payload': '{"steering": ["queued"]}'}).scalar_one() is None
+        assert connection.execute(stmt, {'payload': '{"steering": {"0": "queued"}}'}).scalar_one() == 'queued'
+
+
 def test_json_text_rejects_invalid_paths():
-    with pytest.raises(ValueError, match='at least one JSON path segment'):
+    with pytest.raises(TypeError, match='key'):
         json_text('sqlite', EventLog.metadata_json)
+    for key in (('steering',), ['steering']):
+        with pytest.raises(ValueError):
+            json_text('sqlite', EventLog.metadata_json, key, 'status')
     with pytest.raises(ValueError, match='at least one JSON path segment'):
         json_text('sqlite', EventLog.metadata_json, ())
     with pytest.raises(ValueError, match='non-empty'):
@@ -184,6 +203,9 @@ def test_json_text_rejects_invalid_paths():
         json_text('sqlite', EventLog.metadata_json, ('steering', ''))
     with pytest.raises(ValueError, match='non-empty strings'):
         json_text('sqlite', EventLog.metadata_json, 1)
+    for key in ('a"."b', 'a\x00b'):
+        with pytest.raises(ValueError, match='double quotes or NUL'):
+            json_text('sqlite', EventLog.metadata_json, 'steering', key)
     with pytest.raises(ValueError, match='Unsupported database dialect'):
         json_text('mysql', EventLog.metadata_json, 'session_id')
 
