@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ....i18n import t
 
+import copy
 import uuid
 
 import sqlalchemy
@@ -14,7 +15,8 @@ from ....entity.persistence import pipeline as persistence_pipeline
 from ....provider.modelmgr import requester as model_requester
 from ....provider.modelmgr import reasoning as model_reasoning
 from ....workspace.errors import WorkspaceNotFoundError
-from .secrets import mask_secret_value, redact_secrets, restore_secret_placeholders
+from . import provider as provider_service
+from .secrets import redact_secrets, restore_secret_placeholders
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 
 
@@ -52,9 +54,7 @@ def _redact_model_secrets(model_data: dict) -> dict:
         # ModelProvider never contains another provider. Dropping this key also
         # makes the serializer robust to a reused/self-referential test double.
         provider.pop('provider', None)
-        if 'api_keys' in provider:
-            provider['api_keys'] = mask_secret_value(provider['api_keys'])
-        redacted['provider'] = provider
+        redacted['provider'] = provider_service.redact_provider(provider)
     return redacted
 
 
@@ -129,6 +129,41 @@ def _serialize_llm_model(
     model_dict['reasoning_config'] = model_reasoning.normalize_reasoning_config(model_dict.get('reasoning_config'))
     model_dict['reasoning_capabilities'] = _reasoning_capabilities(ap, model, runtime_models)
     return model_dict
+
+
+async def _list_models_with_providers(ap, context: TenantContext, model_type, include_secret: bool) -> list[dict]:
+    result = await ap.persistence_mgr.execute_async(scope_statement(sqlalchemy.select(model_type), model_type, context))
+    models = result.all()
+    if not models:
+        return []
+
+    provider_type = persistence_model.ModelProvider
+    result = await ap.persistence_mgr.execute_async(
+        scope_statement(sqlalchemy.select(provider_type), provider_type, context)
+    )
+    referenced = {model.provider_uuid for model in models}
+    providers = {}
+    for provider in result.all():
+        if provider.uuid in referenced:
+            data = _parse_provider_api_keys(ap.persistence_mgr.serialize_model(provider_type, provider))
+            providers[provider.uuid] = data if include_secret else provider_service.redact_provider(data)
+
+    runtime_models = None
+    if model_type is persistence_model.LLMModel:
+        runtime_models = _runtime_llm_models_by_uuid(ap, require_workspace_uuid(context))
+
+    items = []
+    for model in models:
+        if runtime_models is None:
+            data = ap.persistence_mgr.serialize_model(model_type, model)
+        else:
+            data = _serialize_llm_model(ap, model, runtime_models)
+        if not include_secret:
+            data = _redact_model_secrets(data)
+        if model.provider_uuid in providers:
+            data['provider'] = copy.deepcopy(providers[model.provider_uuid])
+        items.append(data)
+    return items
 
 
 async def _validate_provider_supports(
@@ -306,8 +341,6 @@ class LLMModelsService:
             return None
 
     async def apply_default_model(self, context: TenantContext, schema: list[dict], parameters: dict) -> dict:
-        import copy
-
         fields = [
             field
             for field in schema
@@ -338,33 +371,7 @@ class LLMModelsService:
 
     async def get_llm_models(self, context: TenantContext, include_secret: bool = False) -> list[dict]:
         """Get all LLM models with provider info"""
-        result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(sqlalchemy.select(persistence_model.LLMModel), persistence_model.LLMModel, context)
-        )
-        models = result.all()
-
-        # Get all providers for lookup
-        providers_result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(persistence_model.ModelProvider), persistence_model.ModelProvider, context
-            )
-        )
-        providers = {p.uuid: p for p in providers_result.all()}
-
-        runtime_models = _runtime_llm_models_by_uuid(self.ap, require_workspace_uuid(context))
-        models_list = []
-        for model in models:
-            model_dict = _serialize_llm_model(self.ap, model, runtime_models)
-            provider = providers.get(model.provider_uuid)
-            if provider:
-                provider_dict = self.ap.persistence_mgr.serialize_model(persistence_model.ModelProvider, provider)
-                provider_dict = _parse_provider_api_keys(provider_dict)
-                model_dict['provider'] = provider_dict
-            if not include_secret:
-                model_dict = _redact_model_secrets(model_dict)
-            models_list.append(model_dict)
-
-        return models_list
+        return await _list_models_with_providers(self.ap, context, persistence_model.LLMModel, include_secret)
 
     async def get_llm_models_by_provider(
         self,
@@ -622,33 +629,7 @@ class EmbeddingModelsService:
 
     async def get_embedding_models(self, context: TenantContext, include_secret: bool = False) -> list[dict]:
         """Get all embedding models with provider info"""
-        result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(persistence_model.EmbeddingModel), persistence_model.EmbeddingModel, context
-            )
-        )
-        models = result.all()
-
-        providers_result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(persistence_model.ModelProvider), persistence_model.ModelProvider, context
-            )
-        )
-        providers = {p.uuid: p for p in providers_result.all()}
-
-        models_list = []
-        for model in models:
-            model_dict = self.ap.persistence_mgr.serialize_model(persistence_model.EmbeddingModel, model)
-            provider = providers.get(model.provider_uuid)
-            if provider:
-                provider_dict = self.ap.persistence_mgr.serialize_model(persistence_model.ModelProvider, provider)
-                provider_dict = _parse_provider_api_keys(provider_dict)
-                model_dict['provider'] = provider_dict
-            if not include_secret:
-                model_dict = _redact_model_secrets(model_dict)
-            models_list.append(model_dict)
-
-        return models_list
+        return await _list_models_with_providers(self.ap, context, persistence_model.EmbeddingModel, include_secret)
 
     async def get_embedding_models_by_provider(
         self,
@@ -856,31 +837,7 @@ class RerankModelsService:
 
     async def get_rerank_models(self, context: TenantContext, include_secret: bool = False) -> list[dict]:
         """Get all rerank models with provider info"""
-        result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(sqlalchemy.select(persistence_model.RerankModel), persistence_model.RerankModel, context)
-        )
-        models = result.all()
-
-        providers_result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(persistence_model.ModelProvider), persistence_model.ModelProvider, context
-            )
-        )
-        providers = {p.uuid: p for p in providers_result.all()}
-
-        models_list = []
-        for model in models:
-            model_dict = self.ap.persistence_mgr.serialize_model(persistence_model.RerankModel, model)
-            provider = providers.get(model.provider_uuid)
-            if provider:
-                provider_dict = self.ap.persistence_mgr.serialize_model(persistence_model.ModelProvider, provider)
-                provider_dict = _parse_provider_api_keys(provider_dict)
-                model_dict['provider'] = provider_dict
-            if not include_secret:
-                model_dict = _redact_model_secrets(model_dict)
-            models_list.append(model_dict)
-
-        return models_list
+        return await _list_models_with_providers(self.ap, context, persistence_model.RerankModel, include_secret)
 
     async def get_rerank_models_by_provider(
         self,
@@ -1104,31 +1061,7 @@ class ASRModelsService:
 
     async def get_asr_models(self, context: TenantContext, include_secret: bool = False) -> list[dict]:
         """Get all ASR models with provider info"""
-        result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(sqlalchemy.select(persistence_model.ASRModel), persistence_model.ASRModel, context)
-        )
-        models = result.all()
-
-        providers_result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(persistence_model.ModelProvider), persistence_model.ModelProvider, context
-            )
-        )
-        providers = {p.uuid: p for p in providers_result.all()}
-
-        models_list = []
-        for model in models:
-            model_dict = self.ap.persistence_mgr.serialize_model(persistence_model.ASRModel, model)
-            provider = providers.get(model.provider_uuid)
-            if provider:
-                provider_dict = self.ap.persistence_mgr.serialize_model(persistence_model.ModelProvider, provider)
-                provider_dict = _parse_provider_api_keys(provider_dict)
-                model_dict['provider'] = provider_dict
-            if not include_secret:
-                model_dict = _redact_model_secrets(model_dict)
-            models_list.append(model_dict)
-
-        return models_list
+        return await _list_models_with_providers(self.ap, context, persistence_model.ASRModel, include_secret)
 
     async def get_asr_models_by_provider(
         self,
@@ -1330,31 +1263,7 @@ class TTSModelsService:
 
     async def get_tts_models(self, context: TenantContext, include_secret: bool = False) -> list[dict]:
         """Get all TTS models with provider info"""
-        result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(sqlalchemy.select(persistence_model.TTSModel), persistence_model.TTSModel, context)
-        )
-        models = result.all()
-
-        providers_result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.select(persistence_model.ModelProvider), persistence_model.ModelProvider, context
-            )
-        )
-        providers = {p.uuid: p for p in providers_result.all()}
-
-        models_list = []
-        for model in models:
-            model_dict = self.ap.persistence_mgr.serialize_model(persistence_model.TTSModel, model)
-            provider = providers.get(model.provider_uuid)
-            if provider:
-                provider_dict = self.ap.persistence_mgr.serialize_model(persistence_model.ModelProvider, provider)
-                provider_dict = _parse_provider_api_keys(provider_dict)
-                model_dict['provider'] = provider_dict
-            if not include_secret:
-                model_dict = _redact_model_secrets(model_dict)
-            models_list.append(model_dict)
-
-        return models_list
+        return await _list_models_with_providers(self.ap, context, persistence_model.TTSModel, include_secret)
 
     async def get_tts_models_by_provider(
         self,
