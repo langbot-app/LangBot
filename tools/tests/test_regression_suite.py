@@ -14,7 +14,11 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from jsonschema import Draft202012Validator
+
 from tools.base.common import merge, resolve
+from tools.capabilities.profile_schema import PROFILE_SCHEMA
+from tools.cases.local import GROUPS
 from tools.runners.regression_suite import main
 from tools.runners.suite_engine import Suite, validate
 
@@ -62,6 +66,56 @@ def profile():
 
 
 class ProfileTests(unittest.TestCase):
+    def test_profile_schema_is_valid(self):
+        Draft202012Validator.check_schema(PROFILE_SCHEMA)
+        group_names = PROFILE_SCHEMA['properties']['scenario_groups']['items']['enum']
+        self.assertCountEqual(group_names, GROUPS)
+
+    def test_checked_in_suite_profiles(self):
+        directory = Path(__file__).resolve().parents[1] / 'profiles'
+        schema = Draft202012Validator(PROFILE_SCHEMA)
+        checked = set()
+        for path in sorted(directory.glob('*.json')):
+            current = json.loads(path.read_text())
+            if 'cli' not in current:
+                continue
+            with self.subTest(profile=path.name):
+                schema.validate(current)
+                validate(current)
+            checked.add(path.stem)
+        self.assertTrue({'endurance', 'groups', 'normal', 'smoke'} <= checked)
+
+    def test_schema_rejections_include_the_invalid_field(self):
+        for patch_value, field in (
+            ({'cli': []}, 'cli'),
+            ({'cleanup': 'sometimes'}, 'cleanup'),
+            ({'unknown': True}, 'unknown'),
+            ({'phases': [dict(profile()['phases'][0], workers=4.0)]}, r'phases\[0\]\.workers'),
+            ({'phases': [dict(profile()['phases'][0], unused=True)]}, 'unused'),
+            (
+                {
+                    'resource_limits': {
+                        'warmup_seconds': 1,
+                        'window_seconds': 1,
+                        'min_samples': 3,
+                        'targets': {'core': {'rss_bytes': -1}},
+                    }
+                },
+                r'resource_limits\.targets\.core\.rss_bytes',
+            ),
+        ):
+            with self.subTest(patch=patch_value), self.assertRaisesRegex(ValueError, field):
+                validate({**profile(), **patch_value})
+
+    def test_execution_budget_requires_time_for_cases(self):
+        current = profile()
+        del current['phases']
+        current['smoke'] = {'ledger_db': 'core.db'}
+        current['execution'] = {'total_seconds': 3, 'drain_seconds': 1, 'cooldown_seconds': 2}
+        Draft202012Validator(PROFILE_SCHEMA).validate(current)
+        with self.assertRaisesRegex(ValueError, 'execution reserves must leave time'):
+            validate(current)
+
     def test_created_bot_verification_failure_can_only_defer_bot_readback(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
