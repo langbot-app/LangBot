@@ -558,6 +558,9 @@ test('multiple attachments keep the visible prompt accessible and send it unchan
   expect(textBounds!.y + textBounds!.height).toBeLessThan(
     dialogBounds!.y + dialogBounds!.height,
   );
+  await page.screenshot({
+    path: 'test-results/workspace-assistant-multiple-attachments.png',
+  });
   await assistant.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(
     assistant.getByText('Compare these attachments carefully.', {
