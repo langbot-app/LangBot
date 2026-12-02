@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 import sys
-from tools.regression.ci_runner import ROOT
+from tools.regression.env import ROOT
 from tools.regression.regression_live_cases import (
     LIVE_MODES,
     redact_text,

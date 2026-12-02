@@ -6,14 +6,13 @@ from contextlib import ExitStack
 import os
 import secrets
 import signal
-import socket
 import subprocess
 import sys
 import time
 
 import yaml
 
-from tools.regression.ci_runner import ROOT, ready
+from tools.regression.env import ROOT, _core_plugin_runtime_connected, allocate_ports, ready
 from tools.regression.coverage import write_report
 from tools.regression.suite import Suite
 from tools.regression.regression_live_cases import (
@@ -29,8 +28,7 @@ from tools.regression.regression_live_cases import (
 from tools.regression.common import api, require
 from tools.regression.regression_plugins import install_plugins, package_marketplace, prepare_source_plugins
 
-sys.path.insert(0, str(ROOT))
-from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories  # noqa: E402
+from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
 
 
 def resolve_selected_modes(mode: str) -> tuple[str, ...]:
@@ -46,16 +44,6 @@ def validate_live_environment(mode: str, env: dict[str, str]):
     embedding_config = validate_live_embedding_config(env) if 'real_embedding' in selected else None
     adapter_config = validate_live_adapter_config(env) if 'real_adapter' in selected else None
     return selected, embedding_config, adapter_config
-
-
-def _allocate_live_ports() -> dict[str, int]:
-    with ExitStack() as reservations:
-        ports = {}
-        for name in ('core', 'runtime', 'debug'):
-            listener = reservations.enter_context(socket.socket())
-            listener.bind(('127.0.0.1', 0))
-            ports[name] = listener.getsockname()[1]
-        return ports
 
 
 def _secret_values(embedding_config, adapter_config, extra: list[str]) -> list[str]:
@@ -79,7 +67,7 @@ def run(args, env: dict[str, str] | None = None) -> dict:
     suite_dir = root / 'suite'
     suite_dir.mkdir(mode=0o700)
 
-    ports = _allocate_live_ports()
+    ports = allocate_ports(('core', 'runtime', 'debug'))
     api_key = secrets.token_urlsafe(32)
     runtime_token = secrets.token_urlsafe(32)
     all_secrets = _secret_values(embedding_config, adapter_config, [api_key, runtime_token])
@@ -157,7 +145,7 @@ def run(args, env: dict[str, str] | None = None) -> dict:
         ready(
             f'http://127.0.0.1:{ports["core"]}/healthz',
             processes,
-            predicate=lambda snap: snap.get('body.resources.runtimes.plugin_runtime_connected') == 1.0,
+            predicate=_core_plugin_runtime_connected,
         )
 
         profile['cli'] = {'executable': str(args.lbctl.resolve()), 'config': str(cli_config)}

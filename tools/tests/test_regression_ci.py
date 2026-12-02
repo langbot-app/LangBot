@@ -15,19 +15,19 @@ from unittest.mock import Mock, call, patch
 import yaml
 
 from tools.regression import ci_runner as regression_ci
+from tools.regression import env as regression_env
 from tools.entrypoints.regression_ci import main
-from tools.regression.ci_runner import (
+from tools.regression.ci_runner import _remove_box_container, merge_restart_log_anomalies
+from tools.regression.ci_scenarios import (
     SUITE_BUDGETS,
-    _remove_box_container,
-    _stop_owned_process,
     apply_thread_drift_allowance,
     merge_skill_exec_scenarios,
-    merge_restart_log_anomalies,
     mixed_scenarios,
     skill_exec_scenarios,
     state_pgvector_config,
     suite_profile,
 )
+from tools.regression.env import ROOT, _stop_owned_process
 from tools.regression.coverage import load_catalog
 from tools.regression.suite import validate
 
@@ -37,7 +37,7 @@ class OwnedProcessTeardownTests(unittest.TestCase):
         process = Mock(pid=1234)
         process.poll.return_value = None
 
-        with patch('tools.regression.ci_runner.os.killpg') as killpg:
+        with patch('tools.regression.env.os.killpg') as killpg:
             _stop_owned_process(process, timeout=5)
 
         process.terminate.assert_called_once_with()
@@ -49,7 +49,7 @@ class OwnedProcessTeardownTests(unittest.TestCase):
         process.poll.return_value = None
         process.wait.side_effect = [subprocess.TimeoutExpired(['service'], 5), 0]
 
-        with patch('tools.regression.ci_runner.os.killpg') as killpg:
+        with patch('tools.regression.env.os.killpg') as killpg:
             _stop_owned_process(process, timeout=5)
 
         process.terminate.assert_called_once_with()
@@ -60,7 +60,7 @@ class OwnedProcessTeardownTests(unittest.TestCase):
         process = Mock(pid=1234)
         process.poll.return_value = 0
 
-        with patch('tools.regression.ci_runner.os.killpg', side_effect=ProcessLookupError) as killpg:
+        with patch('tools.regression.env.os.killpg', side_effect=ProcessLookupError) as killpg:
             _stop_owned_process(process, timeout=5)
 
         process.terminate.assert_not_called()
@@ -163,7 +163,7 @@ class CIProfileTest(unittest.TestCase):
                     'scenarios',
                     '--scenario-groups',
                     '--plugins',
-                    str(regression_ci.ROOT / 'plugins'),
+                    str(ROOT / 'plugins'),
                     '--box-backend',
                     'host',
                     '--plugin-wheelhouse',
@@ -176,7 +176,7 @@ class CIProfileTest(unittest.TestCase):
                     patch.object(regression_ci, 'prepare_source_plugins', return_value={'plugins': []}),
                     patch.object(regression_ci, 'package_marketplace', return_value=nullcontext('http://localhost')),
                     patch.object(subprocess, 'Popen', return_value=Mock(pid=123)),
-                    patch.object(regression_ci, '_stop_owned_process') as stop,
+                    patch.object(regression_env, '_stop_owned_process') as stop,
                     patch.object(regression_ci, 'ready'),
                     patch.object(regression_ci.Suite, 'call', return_value={'workspace_uuid': 'ws'}),
                     patch.object(regression_ci, 'api', return_value=(200, {'code': 0, 'data': {'token': 'test'}})),

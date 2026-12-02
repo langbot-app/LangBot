@@ -15,6 +15,7 @@ from unittest.mock import patch
 import yaml
 
 from tools.regression import ci_runner as regression_ci
+from tools.regression import env as regression_env
 from tools.regression.e2e_coverage_report import (
     analyze_storage_boundaries,
     build_report,
@@ -392,6 +393,7 @@ class E2ECoverageProcessTests(unittest.TestCase):
             with (
                 patch.object(regression_ci, 'ROOT', root),
                 patch.object(regression_ci, 'subprocess', wraps=subprocess) as commands,
+                patch.object(regression_env, 'subprocess', commands),
                 patch.object(regression_ci, 'owned_box_containers', return_value=[]),
                 patch.object(regression_ci, 'prepare_published_plugins', return_value={'plugins': []}),
                 patch.object(regression_ci, 'ready'),

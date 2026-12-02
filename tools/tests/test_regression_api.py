@@ -9,7 +9,7 @@ from unittest.mock import patch
 from tools.regression.regression_api_cases import run_case
 from tools.regression.regression_api_checks import owned_resource, request
 from tools.regression.regression_api_resources import _expect_rejection
-from tools.regression.ci_runner import suite_profile
+from tools.regression.ci_scenarios import suite_profile
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
 from tools.regression.regression_scenarios import expanded_profile
 from tools.regression.suite import Suite, validate

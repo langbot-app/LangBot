@@ -353,7 +353,7 @@ class Routes:
                 if name not in profiles:
                     path = Path(__file__).resolve().parents[1] / 'profiles' / f'{name}.json'
                     if name in ('api', 'state', 'isolation', 'plugin-lifecycle', 'cli', 'fuzz'):
-                        from tools.regression.ci_runner import suite_profile
+                        from tools.regression.ci_scenarios import suite_profile
 
                         profile, _ = suite_profile(name, 'catalog-test')
                     elif name == 'scenarios':

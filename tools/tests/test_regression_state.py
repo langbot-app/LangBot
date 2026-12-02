@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.regression.ci_runner import SUITE_BUDGETS, suite_profile
+from tools.regression.ci_scenarios import SUITE_BUDGETS, suite_profile
 from tools.regression.regression_state import (
     document_absent,
     document_visible,

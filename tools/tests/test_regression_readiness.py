@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from urllib.response import addinfourl
 
-from tools.regression.ci_runner import _core_plugin_runtime_connected, ready
+from tools.regression.env import _core_plugin_runtime_connected, ready
 from tools.regression.job import Job
 from tools.regression.observations import read_endpoint_snapshot
 
