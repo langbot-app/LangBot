@@ -3,7 +3,7 @@
 import json
 import random
 
-from tools.entrypoints.regression_coverage import api_checks_by_case, load_catalog
+from tools.regression.coverage import api_checks_by_case, load_catalog
 from tools.regression.regression_api_checks import (
     check,
     owned_resource,
@@ -13,7 +13,7 @@ from tools.regression.regression_api_checks import (
     user_headers,
 )
 from tools.regression.evidence import checked
-from tools.regression.regression_local_cases import require
+from tools.regression.common import require
 from tools.regression.resource_cleanup import cleanup, journal
 
 CASE_NAMES = ('api_llm', 'api_embedding', 'api_rerank', 'api_pipeline', 'api_credentials', 'api_skills', 'api_mcp')

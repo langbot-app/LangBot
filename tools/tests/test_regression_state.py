@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.regression_ci import SUITE_BUDGETS, suite_profile
+from tools.regression.ci_scenarios import SUITE_BUDGETS, suite_profile
 from tools.regression.regression_state import (
     document_absent,
     document_visible,
@@ -16,7 +16,7 @@ from tools.regression.regression_state import (
     run_state_checks,
 )
 from tools.regression.regression_vector_skill_cases import pgvector_lifecycle
-from tools.entrypoints.regression_suite import Suite, validate
+from tools.regression.suite import Suite, validate
 
 
 class StateLifecycleTest(unittest.TestCase):
@@ -230,7 +230,7 @@ class PgvectorTeardownTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch('tools.regression.regression_state._state_lifecycle') as lifecycle,
-            patch('tools.entrypoints.regression_suite.Suite.cleanup', autospec=True, side_effect=cleanup),
+            patch('tools.regression.suite.Suite.cleanup', autospec=True, side_effect=cleanup),
         ):
             root = Path(folder)
             profile, _ = suite_profile('state', 'budget-test')

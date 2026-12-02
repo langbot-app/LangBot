@@ -10,12 +10,11 @@ import secrets
 from uuid import uuid4
 
 import tools.regression.regression_execution_cases as execution
+from tools.regression.mock_llm_server import GROUP_TURN, group_ack
 from tools.regression.regression_api_checks import owned_resource
 from tools.regression.evidence import checked
-from tools.regression.run_ledger import after_id, ledger
-from tools.regression.regression_local_cases import require
-from tools.regression.run_ledger import record_run
-from tools.regression.run_ledger import check_run, completed_run
+from tools.regression.run_ledger import after_id, ledger, record_run, check_run, completed_run
+from tools.regression.common import require
 from tools.regression.http_bot import group_request
 
 CASE_NAMES = ('isolation.same_pipeline', 'isolation.cross_pipeline', 'isolation.cancel_neighbor')
@@ -175,8 +174,6 @@ def verify_wire(suite, row, receipts):
     path = Path(suite.path(suite.profile['smoke']['mock_records']))
     records = [json.loads(line) for line in path.read_text().splitlines()]
     owned = {receipt['group'] for receipt in receipts}
-    from tools.entrypoints.mock_llm import GROUP_TURN, group_ack
-
     matched = []
     for record in records:
         messages = record.get('request', {}).get('messages', [])

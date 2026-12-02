@@ -13,7 +13,7 @@ import yaml
 
 from tools.regression.regression_api_checks import check, expected_access, request
 from tools.regression.evidence import checked, declare_expected_log_anomaly
-from tools.regression.regression_local_cases import api, auth_headers, endpoint, require
+from tools.regression.common import api, auth_headers, endpoint, require
 from tools.regression.resource_cleanup import cleanup, journal
 
 CASE_NAMES = ('plugin_upgrade', 'plugin_rejected_package', 'plugin_failed_activation', 'plugin_upgrade_recovery')

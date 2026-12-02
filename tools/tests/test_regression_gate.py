@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.regression_gate import supervise
+from tools.regression.gate import supervise
 
 
 class GateTest(unittest.TestCase):
@@ -59,7 +59,7 @@ class GateTest(unittest.TestCase):
                 raise RuntimeError('sandbox teardown failed')
 
             with (
-                patch('tools.entrypoints.regression_ci.run', side_effect=fail_teardown),
+                patch('tools.regression.ci_runner.run', side_effect=fail_teardown),
                 patch.object(
                     sys,
                     'argv',

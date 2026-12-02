@@ -8,7 +8,8 @@ import unittest
 
 import yaml
 
-from tools.entrypoints.long_soak import main, validate_long_soak_evidence
+from tools.entrypoints.long_soak import main
+from tools.regression.long_soak import validate_long_soak_evidence
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / '.github/workflows/long-soak.yml'

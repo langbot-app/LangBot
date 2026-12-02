@@ -9,8 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tools.regression.regression_cli_cases import identity, invalid_credential, pipeline_roundtrip
-from tools.entrypoints.regression_ci import suite_profile
-from tools.entrypoints.regression_suite import Suite, validate
+from tools.regression.ci_scenarios import suite_profile
+from tools.regression.suite import Suite, validate
 
 
 class CLICompatibilityTests(unittest.TestCase):
@@ -92,7 +92,7 @@ class CLICompatibilityTests(unittest.TestCase):
                 process = SimpleNamespace(returncode=0, stdout=json.dumps(response), stderr='')
                 with (
                     self.subTest(response=response),
-                    patch('tools.entrypoints.regression_suite.subprocess.run', return_value=process),
+                    patch('tools.regression.suite.subprocess.run', return_value=process),
                 ):
                     with self.assertRaisesRegex(RuntimeError, 'failure response'):
                         suite.call(['pipeline', 'get', 'owned'])
@@ -103,7 +103,7 @@ class CLICompatibilityTests(unittest.TestCase):
                 ),
                 stderr='',
             )
-            with patch('tools.entrypoints.regression_suite.subprocess.run', return_value=process):
+            with patch('tools.regression.suite.subprocess.run', return_value=process):
                 self.assertEqual(suite.call(['pipeline', 'get', 'owned'])['pipeline']['uuid'], 'owned')
 
     def test_profile_is_finite_and_uses_no_shared_resources(self):
