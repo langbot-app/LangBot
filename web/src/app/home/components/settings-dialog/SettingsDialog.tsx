@@ -88,35 +88,24 @@ interface SettingsDialogProps {
   onSectionChange: (section: SettingsSection) => void;
 }
 
-export default function SettingsDialog({
-  open,
-  onOpenChange,
-  section,
-  onSectionChange,
-}: SettingsDialogProps) {
+export interface SettingsNavItem {
+  id: SettingsSection;
+  label: string;
+  title: string;
+  description: string;
+  icon: React.ReactNode;
+  group: 'workspace' | 'personal';
+}
+
+/**
+ * The settings sections the current member may open, in display order:
+ * Workspace sections first, then Personal. The dialog navigation and the
+ * account menu both read this, so they always list the same entries.
+ */
+export function useSettingsNavItems() {
   const { t } = useTranslation();
   const currentWorkspace = useCurrentWorkspace();
-  // A nested modal (e.g. the provider form) can request that we ignore
-  // outer-close until it is dismissed.
-  const [blocking, setBlocking] = useState(false);
-
-  // Only the Models panel can raise a blocking nested modal. When we navigate
-  // away from it (or close the dialog) the panel unmounts without resetting,
-  // so clear the flag here to avoid getting stuck unable to close.
-  useEffect(() => {
-    if (section !== 'models' || !open) {
-      setBlocking(false);
-    }
-  }, [section, open]);
-
-  const allNavItems: {
-    id: SettingsSection;
-    label: string;
-    title: string;
-    description: string;
-    icon: React.ReactNode;
-    group: 'workspace' | 'personal';
-  }[] = [
+  const allNavItems: SettingsNavItem[] = [
     {
       id: 'workspace',
       label: t('settingsDialog.nav.general'),
@@ -221,6 +210,46 @@ export default function SettingsDialog({
     }
     return true;
   });
+  const ordered = [
+    ...navItems.filter((item) => item.group === 'workspace'),
+    ...navItems.filter((item) => item.group === 'personal'),
+  ];
+  return {
+    navItems: ordered,
+    canManageApiKeys,
+    canViewStorageAnalysis,
+    canViewOperationTrace,
+    canViewAudit,
+  };
+}
+
+export default function SettingsDialog({
+  open,
+  onOpenChange,
+  section,
+  onSectionChange,
+}: SettingsDialogProps) {
+  const { t } = useTranslation();
+  // A nested modal (e.g. the provider form) can request that we ignore
+  // outer-close until it is dismissed.
+  const [blocking, setBlocking] = useState(false);
+
+  // Only the Models panel can raise a blocking nested modal. When we navigate
+  // away from it (or close the dialog) the panel unmounts without resetting,
+  // so clear the flag here to avoid getting stuck unable to close.
+  useEffect(() => {
+    if (section !== 'models' || !open) {
+      setBlocking(false);
+    }
+  }, [section, open]);
+
+  const {
+    navItems,
+    canManageApiKeys,
+    canViewStorageAnalysis,
+    canViewOperationTrace,
+    canViewAudit,
+  } = useSettingsNavItems();
 
   useEffect(() => {
     const forbiddenSection =

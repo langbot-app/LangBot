@@ -1241,6 +1241,7 @@ const zhHant = {
     more: '更多 ({{count}})',
     less: '收起',
     noItems: '暫無內容',
+    createdAt: '建立時間',
   },
   notFound: {
     title: '頁面不存在',
@@ -1452,6 +1453,7 @@ const zhHant = {
       fallbackList: '備用模型',
       addFallback: '新增備用模型',
     },
+    customProviders: '自訂供應商',
   },
   upgradeChecks: {
     banner: '本次升級有 {{count}} 項變化待確認',
@@ -4007,6 +4009,12 @@ const zhHant = {
     space_account_binding_requiredTitle: 'LangBot Account connection required',
     space_account_binding_required:
       'This local account must connect a LangBot Account from Account settings before using LangBot Account login.',
+    typeSpace: 'LangBot 帳號',
+    typeLocal: '本地帳號',
+    signInTitle: '登入方式',
+    bound: '已綁定',
+    renamePasskey: '重新命名',
+    deletePasskey: '刪除',
   },
   dailyMessageQuota: {
     planLimited: '每日訊息 {{count}} 則',

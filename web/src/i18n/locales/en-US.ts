@@ -1323,6 +1323,7 @@ const enUS = {
     more: 'More ({{count}})',
     less: 'Less',
     noItems: 'No items',
+    createdAt: 'Created',
   },
   notFound: {
     title: 'Page not found',
@@ -1537,6 +1538,7 @@ const enUS = {
       fallbackList: 'Fallback Models',
       addFallback: 'Add Fallback Model',
     },
+    customProviders: 'Your providers',
   },
   upgradeChecks: {
     banner: '{{count}} upgrade changes need your review',
@@ -4269,6 +4271,12 @@ const enUS = {
     space_account_binding_requiredTitle: 'LangBot Account connection required',
     space_account_binding_required:
       'This local account must connect a LangBot Account from Account settings before using LangBot Account login.',
+    typeSpace: 'LangBot account',
+    typeLocal: 'Local account',
+    signInTitle: 'Sign-in',
+    bound: 'Bound',
+    renamePasskey: 'Rename',
+    deletePasskey: 'Delete',
   },
   dailyMessageQuota: {
     planLimited: '{{count}} messages per day',

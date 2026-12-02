@@ -1295,6 +1295,7 @@ const thTH = {
     more: 'เพิ่มเติม ({{count}})',
     less: 'น้อยลง',
     noItems: 'ไม่มีรายการ',
+    createdAt: 'Created',
   },
   notFound: {
     title: 'ไม่พบหน้า',
@@ -1508,6 +1509,7 @@ const thTH = {
       fallbackList: 'โมเดลสำรอง',
       addFallback: 'เพิ่มโมเดลสำรอง',
     },
+    customProviders: 'Your providers',
   },
   upgradeChecks: {
     banner: 'มีการเปลี่ยนแปลงจากการอัปเกรด {{count}} รายการที่ต้องตรวจสอบ',
@@ -4175,6 +4177,12 @@ const thTH = {
     space_account_binding_requiredTitle: 'LangBot Account connection required',
     space_account_binding_required:
       'This local account must connect a LangBot Account from Account settings before using LangBot Account login.',
+    typeSpace: 'LangBot account',
+    typeLocal: 'Local account',
+    signInTitle: 'Sign-in',
+    bound: 'Bound',
+    renamePasskey: 'Rename',
+    deletePasskey: 'Delete',
   },
   dailyMessageQuota: {
     planLimited: '{{count}} ข้อความต่อวัน',

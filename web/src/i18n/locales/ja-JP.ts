@@ -1322,6 +1322,7 @@ const jaJP = {
     more: 'もっと見る ({{count}})',
     less: '折りたたむ',
     noItems: '項目がありません',
+    createdAt: '作成日',
   },
   notFound: {
     title: 'ページが見つかりません',
@@ -1541,6 +1542,7 @@ const jaJP = {
       fallbackList: 'フォールバックモデル',
       addFallback: 'フォールバックモデルを追加',
     },
+    customProviders: 'カスタムプロバイダー',
   },
   upgradeChecks: {
     banner: 'アップグレードによる変更が {{count}} 件あります',
@@ -4281,6 +4283,12 @@ const jaJP = {
     space_account_binding_requiredTitle: 'LangBot アカウントの連携が必要です',
     space_account_binding_required:
       'LangBot アカウントログインを使用する前に、アカウント設定でこのローカルアカウントを LangBot アカウントに連携してください。',
+    typeSpace: 'LangBot アカウント',
+    typeLocal: 'ローカルアカウント',
+    signInTitle: 'ログイン方法',
+    bound: '連携済み',
+    renamePasskey: '名前を変更',
+    deletePasskey: '削除',
   },
   dailyMessageQuota: {
     planLimited: '1日 {{count}} 件のメッセージ',

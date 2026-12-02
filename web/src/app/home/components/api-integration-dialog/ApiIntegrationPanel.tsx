@@ -2,7 +2,14 @@ import * as React from 'react';
 import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { Copy, Check, Trash2, Plus } from 'lucide-react';
+import {
+  Copy,
+  Check,
+  KeyRound,
+  Trash2,
+  Plus,
+  Webhook as WebhookIcon,
+} from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -36,7 +43,13 @@ import {
 } from '@/components/ui/alert-dialog';
 import * as AlertDialogPrimitive from '@radix-ui/react-alert-dialog';
 import { backendClient } from '@/app/infra/http';
-import { PanelToolbar } from '../settings-dialog/panel-layout';
+import {
+  PanelLoading,
+  PanelToolbar,
+  SettingRow,
+  SettingsEmpty,
+  SettingsGroup,
+} from '../settings-dialog/panel-layout';
 
 interface ApiKey {
   id: number;
@@ -298,216 +311,189 @@ export default function ApiIntegrationPanel({
         {/* API Keys Tab */}
         <TabsContent
           value="apikeys"
-          className="min-h-0 flex-1 space-y-4 overflow-auto px-6 py-5"
+          className="min-h-0 flex-1 space-y-6 overflow-auto px-3 py-4 sm:px-6 sm:py-5"
         >
-          <p className="text-sm text-muted-foreground">
-            {t('common.apiKeyHint')}
-          </p>
-
-          {loading ? (
-            <div className="text-center py-8 text-muted-foreground">
-              {t('common.loading')}
-            </div>
-          ) : apiKeys.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">
-              {t('common.noApiKeys')}
-            </div>
-          ) : (
-            <div className="flex-1 overflow-auto rounded-md border">
+          <SettingsGroup
+            title={t('common.apiKeys')}
+            description={`${t('common.apiKeyHint')} ${t('common.apiKeyStoredSecurely')}`}
+          >
+            {loading ? (
+              <PanelLoading />
+            ) : apiKeys.length === 0 ? (
+              <SettingsEmpty icon={<KeyRound />}>
+                {t('common.noApiKeys')}
+              </SettingsEmpty>
+            ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="min-w-[120px]">
-                      {t('common.name')}
+                    <TableHead className="pl-4">{t('common.name')}</TableHead>
+                    <TableHead className="hidden w-40 sm:table-cell">
+                      {t('common.createdAt')}
                     </TableHead>
-                    <TableHead className="min-w-[200px]">
-                      {t('common.apiKeyValue')}
-                    </TableHead>
-                    <TableHead className="w-[100px]">
-                      {t('common.actions')}
-                    </TableHead>
+                    <TableHead className="w-14 pr-4" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {apiKeys.map((item) => (
                     <TableRow key={item.id}>
-                      <TableCell>
-                        <div>
-                          <div className="font-medium">{item.name}</div>
-                          {item.description && (
-                            <div className="text-sm text-muted-foreground">
-                              {item.description}
-                            </div>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-sm text-muted-foreground">
-                          {t('common.apiKeyStoredSecurely')}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex gap-2">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setDeleteKeyId(item.id)}
-                            title={t('common.delete')}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </TabsContent>
-
-        {/* Webhooks Tab */}
-        <TabsContent
-          value="webhooks"
-          className="min-h-0 flex-1 space-y-4 overflow-auto px-6 py-5"
-        >
-          <p className="text-sm text-muted-foreground">
-            {t('common.webhookHint')}
-          </p>
-
-          {loading ? (
-            <div className="text-center py-8 text-muted-foreground">
-              {t('common.loading')}
-            </div>
-          ) : webhooks.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">
-              {t('common.noWebhooks')}
-            </div>
-          ) : (
-            <div className="max-w-full flex-1 overflow-auto rounded-md border">
-              <Table className="table-fixed w-full">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-[150px]">
-                      {t('common.name')}
-                    </TableHead>
-                    <TableHead className="w-[380px]">
-                      {t('common.webhookUrl')}
-                    </TableHead>
-                    <TableHead className="w-[80px]">
-                      {t('common.webhookEnabled')}
-                    </TableHead>
-                    <TableHead className="w-[80px]">
-                      {t('common.actions')}
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {webhooks.map((webhook) => (
-                    <TableRow key={webhook.id}>
-                      <TableCell className="truncate">
-                        <div className="truncate">
-                          <div
-                            className="font-medium truncate"
-                            title={webhook.name}
-                          >
-                            {webhook.name}
+                      <TableCell className="pl-4 whitespace-normal">
+                        <div className="font-medium">{item.name}</div>
+                        {item.description && (
+                          <div className="text-xs text-muted-foreground">
+                            {item.description}
                           </div>
-                          {webhook.description && (
-                            <div
-                              className="text-sm text-muted-foreground truncate"
-                              title={webhook.description}
-                            >
-                              {webhook.description}
-                            </div>
-                          )}
-                        </div>
+                        )}
                       </TableCell>
-                      <TableCell>
-                        <div className="overflow-x-auto max-w-[380px]">
-                          <code className="text-sm bg-muted px-2 py-1 rounded whitespace-nowrap inline-block">
-                            {webhook.url}
-                          </code>
-                        </div>
+                      <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">
+                        {item.created_at
+                          ? new Date(item.created_at).toLocaleDateString()
+                          : '—'}
                       </TableCell>
-                      <TableCell>
-                        <Switch
-                          checked={webhook.enabled}
-                          onCheckedChange={() => handleToggleWebhook(webhook)}
-                        />
-                      </TableCell>
-                      <TableCell>
+                      <TableCell className="pr-4 text-right">
                         <Button
                           variant="ghost"
-                          size="sm"
-                          onClick={() => setDeleteWebhookId(webhook.id)}
+                          size="icon"
+                          className="size-8 text-muted-foreground hover:text-destructive"
+                          onClick={() => setDeleteKeyId(item.id)}
                           title={t('common.delete')}
+                          aria-label={t('common.delete')}
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="size-4" />
                         </Button>
                       </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
               </Table>
-            </div>
-          )}
+            )}
+          </SettingsGroup>
+        </TabsContent>
+
+        {/* Webhooks Tab */}
+        <TabsContent
+          value="webhooks"
+          className="min-h-0 flex-1 space-y-6 overflow-auto px-3 py-4 sm:px-6 sm:py-5"
+        >
+          <SettingsGroup
+            title={t('common.webhooks')}
+            description={t('common.webhookHint')}
+          >
+            {loading ? (
+              <PanelLoading />
+            ) : webhooks.length === 0 ? (
+              <SettingsEmpty icon={<WebhookIcon />}>
+                {t('common.noWebhooks')}
+              </SettingsEmpty>
+            ) : (
+              <Table className="w-full table-fixed">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="pl-4">{t('common.name')}</TableHead>
+                    <TableHead className="w-20">
+                      {t('common.webhookEnabled')}
+                    </TableHead>
+                    <TableHead className="w-14 pr-4" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {webhooks.map((webhook) => (
+                    <TableRow key={webhook.id}>
+                      <TableCell className="pl-4">
+                        <div
+                          className="truncate font-medium"
+                          title={webhook.name}
+                        >
+                          {webhook.name}
+                        </div>
+                        <code
+                          className="block truncate text-xs text-muted-foreground"
+                          title={webhook.url}
+                        >
+                          {webhook.url}
+                        </code>
+                        {webhook.description && (
+                          <div
+                            className="truncate text-xs text-muted-foreground"
+                            title={webhook.description}
+                          >
+                            {webhook.description}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Switch
+                          checked={webhook.enabled}
+                          onCheckedChange={() => handleToggleWebhook(webhook)}
+                          aria-label={t('common.webhookEnabled')}
+                        />
+                      </TableCell>
+                      <TableCell className="pr-4 text-right">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 text-muted-foreground hover:text-destructive"
+                          onClick={() => setDeleteWebhookId(webhook.id)}
+                          title={t('common.delete')}
+                          aria-label={t('common.delete')}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </SettingsGroup>
         </TabsContent>
 
         {/* MCP Tab */}
         <TabsContent
           value="mcp"
-          className="min-h-0 flex-1 space-y-4 overflow-auto px-6 py-5"
+          className="min-h-0 flex-1 space-y-6 overflow-auto px-3 py-4 sm:px-6 sm:py-5"
         >
-          <p className="text-sm text-muted-foreground">{t('common.mcpHint')}</p>
-
-          <div className="space-y-2">
-            <label className="text-sm font-medium">
-              {t('common.mcpEndpoint')}
-            </label>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 truncate rounded bg-muted px-3 py-2 text-sm">
+          <SettingsGroup title="MCP" description={t('common.mcpHint')}>
+            <SettingRow label={t('common.mcpEndpoint')}>
+              <code className="min-w-0 truncate rounded bg-muted px-2 py-1 text-xs">
                 {mcpEndpoint}
               </code>
               <Button
-                variant="ghost"
-                size="sm"
+                variant="outline"
+                size="icon"
+                className="size-8"
                 type="button"
                 onClick={() => handleCopyKey(mcpEndpoint)}
                 title={t('common.copy')}
+                aria-label={t('common.copy')}
               >
                 {copiedKey === mcpEndpoint ? (
-                  <Check className="h-4 w-4 text-green-600" />
+                  <Check className="size-4 text-green-600" />
                 ) : (
-                  <Copy className="h-4 w-4" />
+                  <Copy className="size-4" />
                 )}
               </Button>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-sm font-medium">
-              {t('common.mcpAuthTitle')}
-            </label>
-            <p className="text-sm text-muted-foreground">
-              {t('common.mcpAuthDesc')}
-            </p>
-            <pre className="overflow-auto rounded bg-muted px-3 py-2 text-xs">
-              {`X-API-Key: <your-api-key>
+            </SettingRow>
+            <div className="space-y-2 px-4 py-3.5">
+              <p className="text-sm font-medium">{t('common.mcpAuthTitle')}</p>
+              <p className="text-xs text-muted-foreground">
+                {t('common.mcpAuthDesc')}
+              </p>
+              <pre className="overflow-auto rounded-md bg-muted px-3 py-2 text-xs">
+                {`X-API-Key: <your-api-key>
 # or
 Authorization: Bearer <your-api-key>`}
-            </pre>
-            <p className="text-sm text-muted-foreground">
-              {t('common.mcpGlobalKeyNote')}
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-sm font-medium">
-              {t('common.mcpClientConfigTitle')}
-            </label>
-            <pre className="overflow-auto rounded bg-muted px-3 py-2 text-xs">
-              {`{
+              </pre>
+              <p className="text-xs text-muted-foreground">
+                {t('common.mcpGlobalKeyNote')}
+              </p>
+            </div>
+            <div className="space-y-2 px-4 py-3.5">
+              <p className="text-sm font-medium">
+                {t('common.mcpClientConfigTitle')}
+              </p>
+              <pre className="overflow-auto rounded-md bg-muted px-3 py-2 text-xs">
+                {`{
   "mcpServers": {
     "langbot": {
       "url": "${mcpEndpoint}",
@@ -515,8 +501,9 @@ Authorization: Bearer <your-api-key>`}
     }
   }
 }`}
-            </pre>
-          </div>
+              </pre>
+            </div>
+          </SettingsGroup>
         </TabsContent>
       </Tabs>
 
