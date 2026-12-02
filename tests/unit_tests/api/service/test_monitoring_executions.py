@@ -19,8 +19,62 @@ from langbot.pkg.entity.persistence import agent_run as persistence_agent_run
 from langbot.pkg.entity.persistence import monitoring as persistence_monitoring
 from langbot.pkg.entity.persistence import workspace as persistence_workspace  # noqa: F401
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
 
 WORKSPACE = 'workspace-1'
+
+
+async def test_workflow_execution_paging_and_detail(engine, service):
+    await _seed(engine)
+    async with AsyncSession(engine) as session:
+        for identity, workspace, trigger in [
+            ('live', WORKSPACE, 'message'),
+            ('editor', WORKSPACE, 'test'),
+            ('hook', WORKSPACE, 'webhook'),
+            ('foreign', 'other', 'message'),
+        ]:
+            session.add(
+                WorkflowExecution(
+                    uuid=identity,
+                    workflow_uuid='flow',
+                    workspace_uuid=workspace,
+                    trigger=trigger,
+                    status='completed',
+                    bot_uuid='bot-1' if trigger == 'message' else None,
+                    session_id='person_1',
+                    started_at=_dt(10, 4, 30),
+                    finished_at=_dt(10, 4, 31),
+                    input_text='x' * 250,
+                )
+            )
+        session.add(
+            WorkflowExecutionStep(
+                workspace_uuid=WORKSPACE,
+                execution_uuid='live',
+                seq=0,
+                node_id='reply',
+                node_type='reply',
+                node_name='Reply',
+                status='completed',
+                inputs='x' * 1001,
+                outputs='{}',
+                started_at=_dt(10, 4, 30),
+            )
+        )
+        await session.commit()
+    page = await service.get_executions(WORKSPACE, source='workflow', include_summary=False)
+    assert {row['id'] for row in page['items']} == {'live', 'editor', 'hook'}
+    for row in page['items']:
+        detail = await service.get_execution_detail(WORKSPACE, 'auto', row['id'])
+        assert detail['row'] == row
+        assert row['debug'] == (row['id'] == 'editor')
+    detail = await service.get_execution_detail(WORKSPACE, 'workflow', 'live')
+    assert detail['row']['input_preview'] == 'x' * 200
+    assert detail['row']['duration_ms'] == 1000
+    assert detail['steps'][0]['inputs'] == 'x' * 1000
+    for identity in ('missing', 'foreign'):
+        with pytest.raises(ValueError, match='Execution not found'):
+            await service.get_execution_detail(WORKSPACE, 'workflow', identity)
 
 
 async def test_route_counts_only_include_current_bot_day_and_workspace(engine, service):
