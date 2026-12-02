@@ -39,7 +39,7 @@ import sqlalchemy
 
 from ..api.http.authz import WorkspaceRole
 from ..api.http.context import PrincipalType, RequestContext
-from ..api.secrets import is_sensitive_key
+from ..api.secrets import is_sensitive_key, is_url_key, redact_url_secrets
 from ..core import app
 from ..entity.persistence import metadata as persistence_metadata
 from ..entity.persistence import operation_log as persistence_operation_log
@@ -885,6 +885,9 @@ def redact_payload(payload: typing.Any, *, depth: int = 0) -> typing.Any:
             if is_sensitive_field(str(key)):
                 redacted[str(key)] = REDACTED_SENTINEL
                 continue
+            if is_url_key(key):
+                redacted[str(key)] = redact_url_secrets(value)
+                continue
             redacted[str(key)] = redact_payload(value, depth=depth + 1)
         return redacted
     if isinstance(payload, (list, tuple)):
@@ -925,11 +928,17 @@ def changed_fields(
                 }
             )
             continue
+        if is_url_key(field_name):
+            old_redacted = redact_url_secrets(old_value)
+            new_redacted = redact_url_secrets(new_value)
+        else:
+            old_redacted = redact_payload(old_value)
+            new_redacted = redact_payload(new_value)
         changes.append(
             {
                 'field': str(field_name),
-                'before': truncate(redact_payload(old_value), _MAX_FIELD_VALUE_CHARS),
-                'after': truncate(redact_payload(new_value), _MAX_FIELD_VALUE_CHARS),
+                'before': truncate(old_redacted, _MAX_FIELD_VALUE_CHARS),
+                'after': truncate(new_redacted, _MAX_FIELD_VALUE_CHARS),
             }
         )
     return changes

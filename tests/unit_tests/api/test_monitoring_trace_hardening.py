@@ -390,3 +390,49 @@ async def test_trim_uses_bounded_bind_count_and_reports_actual_deletions(databas
     assert db.execute(sa.select(Log.id).order_by(Log.id)).scalars().all() == [2, 4, 38, 39]
     assert await service._delete_oldest('a', 35) == 2
     assert await service.count_logs('b') == 2
+
+
+async def test_provider_update_audit_omits_unchanged_fields_and_redacts_url_credentials(monkeypatch):
+    service = trace.WorkspaceSettingsService(SimpleNamespace())
+    queued = []
+    monkeypatch.setattr(service, '_enqueue', lambda record: queued.append(record) or True)
+    service.effective_level = AsyncMock(return_value=2)
+
+    secret_url = 'https://alice:super-secret-pass@api.example.com/v1?api_key=sk-live-999&mode=fast'
+    previous = {
+        'uuid': 'prov-1',
+        'name': 'Old Provider',
+        'base_url': secret_url,
+        'api_keys': ['sk-live-999'],
+    }
+    # Partial update changing only name must not diff omitted base_url.
+    submitted_name_only = {'name': 'New Provider'}
+    previous_subset = {k: previous.get(k) for k in submitted_name_only}
+    changes_name_only = trace.changed_fields(previous_subset, submitted_name_only)
+    assert changes_name_only == [{'field': 'name', 'before': 'Old Provider', 'after': 'New Provider'}]
+
+    # Updating base_url must redact URL credentials before truncation/serialization.
+    new_secret_url = 'https://bob:next-secret@api.example.com/v2?token=tok-abc-123'
+    changes_url = trace.changed_fields(
+        {'base_url': secret_url},
+        {'base_url': new_secret_url},
+    )
+    assert await service.record_request(
+        None,
+        workspace_uuid='ws-a',
+        method='PUT',
+        route='/api/v1/provider/providers/prov-1',
+        changes=changes_url,
+        detail={'base_url': new_secret_url, 'nested': {'endpoint_url': secret_url}},
+    )
+    assert len(queued) == 1
+    serialized = json.dumps(queued[0], ensure_ascii=False)
+    for leaked in ('super-secret-pass', 'sk-live-999', 'next-secret', 'tok-abc-123'):
+        assert leaked not in serialized
+    assert json.loads(queued[0]['changes']) == [
+        {
+            'field': 'base_url',
+            'before': 'https://***@api.example.com/v1?api_key=***&mode=fast',
+            'after': 'https://***@api.example.com/v2?token=***',
+        }
+    ]
