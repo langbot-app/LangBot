@@ -1,0 +1,63 @@
+tests/unit_tests/persistence/test_dialect_and_boundaries.py
+  s_cd99e03209d127::t_64910e19c970c4 8,53-57
+  s_dd884e1342acb5::t_a0aa21c49a4d9d 634-644,646-649
+  s_cd99e03209d127::t_5652822b43a8d6 6-7,52
+  s_dd884e1342acb5::t_076b245b9b6162 627-633,645,650-657
+  s_cd99e03209d127::t_378cda23abd9a8 58-59
+src/langbot/pkg/persistence/session_summary_backfill.py
+  s_dd884e1342acb5::t_9ea93928a68870 17,66,81,92,100,270
+src/langbot/pkg/persistence/alembic_runner.py
+  s_dd884e1342acb5::t_1a4d52158d2819 28-29
+src/langbot/pkg/persistence/databases/sqlite.py
+  s_dd884e1342acb5::t_1a4d52158d2819 6,10-21,37-44,67-84,86-125,127-166
+  s_dd884e1342acb5::t_076b245b9b6162 85,126
+src/langbot/pkg/persistence/databases/postgresql.py
+  s_dd884e1342acb5::t_1a4d52158d2819 6,168-193
+tests/unit_tests/persistence/test_legacy_migration_unit.py
+  s_dd884e1342acb5::t_076b245b9b6162 494-518
+src/langbot/pkg/persistence/mgr.py
+  s_dd884e1342acb5::t_1a4d52158d2819 16,228,287,348,351,1673,1850-1851
+  s_cd99e03209d127::t_5652822b43a8d6 10,122-124,130-140,1849,1852
+  s_cd99e03209d127::t_75029c42d89aa7 125-129
+tests/unit_tests/persistence/test_persistence_manager_boundaries.py
+  s_dd884e1342acb5::t_a0aa21c49a4d9d 358-373,400-401
+  s_cd99e03209d127::t_5652822b43a8d6 8-9,11,374-399
+  s_dd884e1342acb5::t_076b245b9b6162 331-357
+src/langbot/pkg/persistence/legacy_migration.py
+  s_dd884e1342acb5::t_9ea93928a68870 17,163
+src/langbot/pkg/persistence/database.py
+  s_dd884e1342acb5::t_1a4d52158d2819 54,56-71
+  s_dd884e1342acb5::t_076b245b9b6162 4,11-12,55
+  s_dd884e1342acb5::t_38e7a5d94ca09b 13
+src/langbot/pkg/persistence/dialect.py
+  s_dd884e1342acb5::t_9ea93928a68870 14,83-89,94-98
+src/langbot/pkg/persistence/resource_urls.py
+  s_dd884e1342acb5::t_9ea93928a68870 77
+  s_cd99e03209d127::t_5652822b43a8d6 74-75
+src/langbot/pkg/persistence/session_summary_writer.py
+  s_dd884e1342acb5::t_9ea93928a68870 10,88
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "32745bce29b2689cbea4310f2551d405a090e3d5",
+  "prompts": {},
+  "sessions": {
+    "s_cd99e03209d127": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23730-a75d-7550-bb87-fd9459c244e8",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_dd884e1342acb5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23724-97a1-74b2-b1d5-6bc004770f52",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
