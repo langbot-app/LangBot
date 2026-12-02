@@ -288,15 +288,15 @@ async def test_late_upload_and_publication_cannot_outlive_run_lease(artifact_rep
     monkeypatch.setattr(artifact_module, '_now', now)
     outputs = [await _create(case, run, name) for name in ('first.bin', 'last.bin')]
     ids = sorted(output['id'] for output in outputs)
-    row = service._row
+    rows_fn = service._rows
 
     async def lease_expires_after_batch_lock(*args, **kwargs):
-        result = await row(*args, **kwargs)
-        if kwargs.get('run_read') and kwargs.get('lock') and result['id'] == ids[-1]:
+        result = await rows_fn(*args, **kwargs)
+        if kwargs.get('run_read') and kwargs.get('lock') and ids[-1] in result:
             monkeypatch.setattr(artifact_module, '_now', lambda: late)
         return result
 
-    monkeypatch.setattr(service, '_row', lease_expires_after_batch_lock)
+    monkeypatch.setattr(service, '_rows', lease_expires_after_batch_lock)
     with pytest.raises(ArtifactError) as failure:
         await service.commit_run_outputs(run, ids, manager_context=case.context)
     assert failure.value.error_code == 'artifact_run_not_active'
