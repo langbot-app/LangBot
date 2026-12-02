@@ -1681,3 +1681,28 @@ async def test_workflow_runs_are_their_own_executions(engine, service):
     }
     running = await service.get_executions(WORKSPACE, statuses=['running'], include_summary=False)
     assert [row['id'] for row in running['items'] if row['source'] == 'workflow'] == ['run-live']
+
+
+async def test_inflight_snapshot_with_only_workflow_runs(engine, service):
+    from langbot.pkg.entity.persistence import workflow as persistence_workflow
+
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    async with AsyncSession(engine) as session:
+        session.add(persistence_workflow.Workflow(uuid='wf-1', workspace_uuid=WORKSPACE, name='Sign in', graph={}))
+        session.add(
+            persistence_workflow.WorkflowExecution(
+                uuid='run-live',
+                workspace_uuid=WORKSPACE,
+                workflow_uuid='wf-1',
+                trigger='message',
+                status='running',
+                bot_uuid='bot-1',
+                session_id='person_1',
+                input_text='hello',
+                started_at=now,
+            )
+        )
+        await session.commit()
+    # No Agent/Chat rows means no ledger links to look up.
+    snapshot = await service.get_inflight_snapshot(WORKSPACE)
+    assert [row['id'] for row in snapshot['items'] if row['source'] == 'workflow'] == ['run-live']

@@ -2108,6 +2108,10 @@ class MonitoringService(ExecutionDetailsMixin):
                 .join(Run, sqlalchemy.and_(Run.workspace_id == workspace, Run.run_id == Message.run_id))
                 .where(Message.workspace_uuid == workspace)
             )
+        if not links:
+            # Only workflow runs: they have no Agent ledger to link or phase.
+            inflight_hub.track(workspace, [])
+            return snapshot
         linked = await self.ap.persistence_mgr.execute_async(
             links[0] if len(links) == 1 else sqlalchemy.union_all(*links)
         )
