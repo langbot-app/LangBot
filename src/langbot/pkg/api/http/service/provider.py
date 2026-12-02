@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-import traceback
+from urllib.parse import urlsplit
 
 import sqlalchemy
 
@@ -11,10 +11,58 @@ from ....core import app
 from ....core.task_boundary import create_detached_task
 from ....entity.persistence import model as persistence_model
 from ....entity.errors import provider as provider_errors
+from ....i18n import t
 from ....workspace.errors import WorkspaceNotFoundError
-from ....provider.modelmgr.codex_auth import CodexAuth, REQUESTER as CODEX_REQUESTER, validate_config
-from .secrets import contains_secret_placeholder, redact_secrets, restore_secret_placeholders
+from ....provider.modelmgr.codex_auth import (
+    CodexAuth,
+    LOGIN_REQUIRED as CODEX_LOGIN_REQUIRED,
+    REQUESTER as CODEX_REQUESTER,
+    validate_config,
+)
+from ....provider.modelmgr.codex_errors import CodexProviderError
+from .secrets import (
+    SECRET_MASK,
+    contains_secret_placeholder,
+    redact_secrets,
+    redact_url_secrets,
+    restore_secret_placeholders,
+    restore_url_secret_placeholders,
+)
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
+
+
+def _url_authority(base_url: str) -> str:
+    if not isinstance(base_url, str):
+        return ''
+    try:
+        return urlsplit(base_url).netloc
+    except ValueError:
+        return ''
+
+
+def _public_provider_name(provider: dict) -> str | None:
+    name = provider.get('name')
+    if isinstance(name, str) and '@' in name and name == _url_authority(provider.get('base_url') or ''):
+        # Older inline providers used the full URL authority as their display name.
+        return name.rsplit('@', 1)[1]
+    return name
+
+
+def redact_provider(provider: dict) -> dict:
+    redacted = redact_secrets(provider)
+    if 'name' in provider:
+        redacted['name'] = _public_provider_name(provider)
+    return redacted
+
+
+def _restore_provider_url(submitted: str, current: str) -> str:
+    if submitted == SECRET_MASK or submitted == redact_url_secrets(current):
+        return current
+    restored = restore_url_secret_placeholders(submitted, current)
+    before, after = urlsplit(current), urlsplit(restored)
+    if (before.scheme, before.hostname, before.port) != (after.scheme, after.hostname, after.port):
+        raise ValueError('Provide explicit URL credentials when changing the provider endpoint')
+    return restored
 
 
 class ModelProviderService:
@@ -54,6 +102,8 @@ class ModelProviderService:
 
         for raw_key in raw_keys:
             normalized_key = raw_key.strip() if isinstance(raw_key, str) else ''
+            if normalized_key == SECRET_MASK:
+                raise ValueError('Masked secret cannot be stored as an API key')
             if not normalized_key or normalized_key in seen_keys:
                 continue
             normalized_keys.append(normalized_key)
@@ -62,7 +112,9 @@ class ModelProviderService:
         return normalized_keys
 
     @staticmethod
-    def _validate_provider_data(provider_data: object, *, require_requester: bool = False) -> dict:
+    def _validate_provider_data(
+        provider_data: object, *, require_requester: bool = False, allow_masked_api_keys: bool = False
+    ) -> dict:
         if not isinstance(provider_data, dict):
             raise ValueError('JSON object required')
         for field in ('name', 'requester', 'base_url'):
@@ -71,7 +123,12 @@ class ModelProviderService:
         if require_requester and not provider_data.get('requester', '').strip():
             raise ValueError('requester is required')
         if 'api_keys' in provider_data:
-            ModelProviderService._normalize_api_keys(provider_data['api_keys'])
+            api_keys = provider_data['api_keys']
+            if allow_masked_api_keys:
+                if api_keys is not None and not isinstance(api_keys, (str, list)):
+                    raise ValueError('api_keys must be a string or list')
+            else:
+                ModelProviderService._normalize_api_keys(api_keys)
         return provider_data
 
     async def get_providers(self, context: TenantContext, include_secret: bool = False) -> list[dict]:
@@ -96,7 +153,7 @@ class ModelProviderService:
                 except Exception:
                     provider_dict['api_keys'] = []
             if not include_secret:
-                provider_dict = redact_secrets(provider_dict)
+                provider_dict = redact_provider(provider_dict)
             providers_list.append(provider_dict)
         return providers_list
 
@@ -129,7 +186,7 @@ class ModelProviderService:
             except Exception:
                 provider_dict['api_keys'] = []
         if not include_secret:
-            provider_dict = redact_secrets(provider_dict)
+            provider_dict = redact_provider(provider_dict)
         return provider_dict
 
     async def create_provider(self, context: TenantContext, provider_data: dict) -> str:
@@ -138,6 +195,8 @@ class ModelProviderService:
         provider_data = provider_data.copy()
         if self._system_requester_is_reserved(provider_data.get('requester')):
             raise ValueError('space-chat-completions is reserved for the Cloud-managed LangBot Models provider')
+        if contains_secret_placeholder({'base_url': provider_data.get('base_url')}):
+            raise ValueError('Masked URL secret has no existing value')
         validate_config(provider_data)
         provider_data['uuid'] = str(uuid.uuid4())
         provider_data['workspace_uuid'] = require_workspace_uuid(context)
@@ -170,7 +229,7 @@ class ModelProviderService:
 
     async def update_provider(self, context: TenantContext, provider_uuid: str, provider_data: dict) -> None:
         """Update an existing provider"""
-        self._validate_provider_data(provider_data)
+        self._validate_provider_data(provider_data, allow_masked_api_keys=True)
         await self._assert_provider_mutable(context, provider_uuid)
         provider_data = provider_data.copy()
         if self._system_requester_is_reserved(provider_data.get('requester')):
@@ -181,6 +240,12 @@ class ModelProviderService:
             current = await self.get_provider(context, provider_uuid, include_secret=True)
             if current is None:
                 raise WorkspaceNotFoundError('Provider not found')
+            if 'base_url' in provider_data:
+                if contains_secret_placeholder({'base_url': provider_data['base_url']}):
+                    provider_data['base_url'] = _restore_provider_url(provider_data['base_url'], current['base_url'])
+                public_name = _public_provider_name(current)
+                if public_name != current.get('name') and provider_data.get('name', current['name']) == current['name']:
+                    provider_data['name'] = public_name
             if CODEX_REQUESTER in (current.get('requester'), provider_data.get('requester')):
                 if provider_data.get('requester', current.get('requester')) != current.get('requester'):
                     raise ValueError('Create a separate provider to change the ChatGPT authentication type')
@@ -188,18 +253,10 @@ class ModelProviderService:
                 validate_config(merged)
                 provider_data['base_url'] = merged['base_url']
                 provider_data['api_keys'] = []
-        if 'api_keys' in provider_data:
-            submitted_keys = provider_data.get('api_keys')
-            if contains_secret_placeholder(submitted_keys, sensitive=True):
-                current_provider = await self.get_provider(context, provider_uuid, include_secret=True)
-                if current_provider is None:
-                    raise WorkspaceNotFoundError('Provider not found')
-                submitted_keys = restore_secret_placeholders(
-                    submitted_keys,
-                    current_provider.get('api_keys', []),
-                    sensitive=True,
+            if 'api_keys' in provider_data:
+                provider_data['api_keys'] = self._normalize_api_keys(
+                    restore_secret_placeholders(provider_data['api_keys'], current.get('api_keys', []), sensitive=True)
                 )
-            provider_data['api_keys'] = self._normalize_api_keys(submitted_keys)
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
                 sqlalchemy.update(persistence_model.ModelProvider)
@@ -385,15 +442,7 @@ class ModelProviderService:
                 return provider.uuid
 
         # Create new provider
-        provider_name = requester
-        if base_url:
-            try:
-                from urllib.parse import urlparse
-
-                parsed = urlparse(base_url)
-                provider_name = parsed.netloc or requester
-            except Exception:
-                pass
+        provider_name = _url_authority(base_url).rsplit('@', 1)[-1] or requester
 
         return await self.create_provider(
             context,
@@ -435,11 +484,14 @@ class ModelProviderService:
             )
         except NotImplementedError:
             raise ValueError('current provider does not support model scanning')
+        except CodexProviderError:
+            raise
         except Exception as exc:
-            self.ap.logger.warning(
-                f'Failed to scan models for provider {provider_uuid}: {exc}\n{traceback.format_exc()}'
-            )
-            raise ValueError(str(exc)) from exc
+            login_required = t(CODEX_LOGIN_REQUIRED)
+            if isinstance(exc, ValueError) and str(exc) in (CODEX_LOGIN_REQUIRED, login_required):
+                raise ValueError(login_required) from exc
+            self.ap.logger.warning('Model scan failed for provider %s (%s)', provider_uuid, type(exc).__name__)
+            raise ValueError('Failed to scan models from provider') from exc
 
         if isinstance(scan_result, dict):
             scanned_models = scan_result.get('models', [])
