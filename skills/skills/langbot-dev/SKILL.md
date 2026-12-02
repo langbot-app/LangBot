@@ -136,13 +136,26 @@ uv run python -m langbot.pkg.persistence.alembic_runner autogenerate "descriptio
 - Consider toC and toB compatibility + security.
 - Commit format: `<type>(<scope>): <subject>` (feat/fix/docs/refactor/...).
 
-## Tests
+## Tests & QA Tools
 
 ```bash
 uv run pytest tests/unit_tests -q          # unit tests
-uv run pytest tests/unit_tests/api -q      # API service tests
+uv run pytest tests/integration -q         # integration tests
+uv run pytest tools/tests -q               # quality/CI tool tests
 uv run python tests/manual/mcp_smoke.py    # MCP server e2e smoke
 ```
+
+Reuse the standalone tools in [`tools/README.md`](../../../tools/README.md) instead of writing throwaway mocks or log scripts:
+
+```bash
+uv run python -m tools.runners.mock_llm --port 18080 --record /tmp/mock.jsonl  # zero-token OpenAI mock LLM
+python3 -m tools.runners.log_scan --input /path/to/core.log --findings-json    # stdlib log anomaly scan
+uv run python -m tools.runners.control_plane_probe --backend-url "$LANGBOT_BACKEND_URL"
+uv run python -m tools.runners.mutation_audit --target <file.py> --test-cmd "pytest -q <test.py> -x" --output .qa/mutation
+python scripts/gates/check_module_graph.py && python scripts/gates/check_tools_boundaries.py
+```
+
+When adding a new subsystem, API domain, or workflow, wire its tests, PR change-selection (`tools/ci_core_tests.py`, `.github/actions/classify-test-changes/classify.py`), and CI job in the same PR — see [`tools/docs/adding-tests-and-jobs.md`](../../../tools/docs/adding-tests-and-jobs.md).
 
 ## See also
 
