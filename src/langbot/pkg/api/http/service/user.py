@@ -588,21 +588,10 @@ class UserService:
         return await totp_service.issue_login_challenge(user_obj.uuid, user_obj.user)
 
     async def issue_uniform_totp_login_challenge(self, user_email: str) -> str:
-        """Issue a challenge token even when the Account has no second factor.
-
-        The login endpoints are unauthenticated. Returning a distinguishable
-        error for "no second factor enrolled" would turn them into an Account
-        enumeration oracle, so the caller always receives a token. Supplying a
-        code for a non-enrolled or unknown Account simply fails verification.
-        """
-
-        totp_service = getattr(self.ap, 'totp_service', None)
-        if totp_service is None:
+        """Keep the public response uniform. Only the password flow may bind a challenge."""
+        if getattr(self.ap, 'totp_service', None) is None:
             raise ValueError('TOTP service is unavailable')
-        user_obj = await self.get_user_by_email(user_email)
-        if user_obj is None or not await totp_service.is_enrolled(user_obj.uuid):
-            return await totp_service.issue_login_challenge('', '')
-        return await totp_service.issue_login_challenge(user_obj.uuid, user_obj.user)
+        return secrets.token_urlsafe(32)
 
     async def has_totp_enrolled(self, user_email: str) -> bool:
         """Whether the Account behind this email has an active second factor."""
@@ -662,7 +651,10 @@ class UserService:
             totp_service.record_failed_attempt(challenge_token)
             return False
         if verified and challenge_token:
-            totp_service.complete_login_challenge(challenge_token)
+            try:
+                totp_service.complete_login_challenge(challenge_token)
+            except totp_service_module.TotpChallengeError:
+                return False
         return verified
 
     async def reset_password(self, user_email: str, new_password: str) -> None:
