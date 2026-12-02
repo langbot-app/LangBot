@@ -75,6 +75,15 @@ def sweep_app(monkeypatch):
     ap.workflow_service.get_executions = AsyncMock(return_value={'executions': [], 'total': 0})
     ap.workflow_service.get_execution = AsyncMock(return_value={'uuid': 'run-1', 'steps': []})
     ap.workflow_service.workflow_response = AsyncMock(return_value={'workflow': {'uuid': 'wf-1'}, 'issues': []})
+    ap.workflow_service.list_versions = AsyncMock(return_value=[])
+    ap.workflow_service.get_version = AsyncMock(
+        return_value={'version': 1, 'name': 'W', 'graph': {'nodes': [], 'edges': []}}
+    )
+    ap._workflow_table_service = SimpleNamespace(
+        list_tables=AsyncMock(return_value=[]),
+        get_table=AsyncMock(return_value={'uuid': 'tb-1', 'columns': []}),
+        list_rows=AsyncMock(return_value={'rows': [], 'total': 0}),
+    )
     ap.pipeline_service.get_pipelines = AsyncMock(return_value=[])
     ap.pipeline_service.get_pipeline = AsyncMock(
         return_value={'uuid': 'p-1', 'name': 'Pipeline 1', 'extensions_preferences': {}}
@@ -310,6 +319,10 @@ MIN_READ_PARAMS = {
     'workflow.get': {'workflow_uuid': 'wf-1'},
     'workflow.execution.list': {'workflow_uuid': 'wf-1'},
     'workflow.execution.get': {'workflow_uuid': 'wf-1', 'execution_uuid': 'run-1'},
+    'workflow.version.list': {'workflow_uuid': 'wf-1'},
+    'workflow.version.get': {'workflow_uuid': 'wf-1', 'version': 1},
+    'workflow.table.get': {'table_uuid': 'tb-1'},
+    'workflow.table.row.list': {'table_uuid': 'tb-1'},
 }
 
 
@@ -324,7 +337,7 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
         and not spec.side_effect
         and (spec.principals is None or PrincipalType.PROCESSOR in spec.principals)
     ]
-    assert len(read_op_ids) == 109
+    assert len(read_op_ids) == 114
 
     proc_ctx = await build_processor_request_context(
         sweep_app,

@@ -9,6 +9,7 @@ Node: {id, type, name, config}. Ids are unique, lowercase like reply_1. Names ar
 Edge: {from, to, branch?}. One next step per slot; branches may meet again later; no cycles.
 Start steps say when it runs; a canvas may hold several, each with its own flow. Only starts have no incoming edge.
 Branching steps (condition, classify, ask) need branch on each outgoing edge: an id from their rows, or "else".
+A loop step has branch "each" (runs per item; when that path ends the next item starts) and "else" (after the last item).
 Variables: "{{ step_id.output }}" inside any text. Only steps before this one on the path. Use "trigger" instead of the
 start id in steps that several starts share. Reach into values with dots: {{ http_1.json.items.0.name }}. A value that is one lone reference keeps its type.
 Jinja is limited to filters default, length, join-free loops and if; no function calls, no * ** %.
@@ -217,6 +218,31 @@ STEPS: dict[str, tuple[str, str, str, dict]] = {
         'model_uuid, voice',
         'text',
         {'model_uuid': 'uuid of an ASR model', 'voice': '{{ trigger.voice }}'},
+    ),
+    'loop': (
+        'Repeat the steps after branch each for every item, then go on at branch else.',
+        'items: a list, lines of text, a JSON list or a number of times; limit? (default 100, at most 500)',
+        'item index count items results (outputs of the last step of each pass, after the loop)',
+        {'items': '{{ trigger.text }}', 'limit': 50},
+    ),
+    'delay': (
+        'Wait before the next step. Test runs do not wait. A restart of LangBot drops a waiting run.',
+        'amount, unit: seconds | minutes | hours (at most 24 hours in total)',
+        'waited',
+        {'amount': 10, 'unit': 'minutes'},
+    ),
+    'table': (
+        'Read and write a data table of the workspace (workflow.table.* operations manage tables).',
+        'table (uuid), action: insert | find | update | delete | count, values {column: value} for insert and update, '
+        'filters [{column, op: equals | not_equals | contains | not_contains | gt | gte | lt | lte | is_empty | '
+        'not_empty, value}], row_id?, order_by?, descending?, limit? (1-200). update and delete need row_id or filters',
+        'rows row count id',
+        {
+            'table': 'uuid of a data table',
+            'action': 'find',
+            'filters': [{'column': 'user_id', 'op': 'equals', 'value': '{{ trigger.sender_id }}'}],
+            'limit': 1,
+        },
     ),
     'handoff': (
         'Hand the message over and end. Prefer call.',

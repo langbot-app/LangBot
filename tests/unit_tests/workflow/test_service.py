@@ -9,7 +9,13 @@ from langbot.pkg.api.http.context import RequestContext, WorkspaceContext, Princ
 from langbot.pkg.api.http.service.workflow import WorkflowService
 from langbot.pkg.api.http.service.workflow_run import run_workflow
 from langbot.pkg.entity.persistence.base import Base
-from langbot.pkg.entity.persistence.workflow import Workflow, WorkflowExecution, WorkflowExecutionStep, WorkflowMemory
+from langbot.pkg.entity.persistence.workflow import (
+    Workflow,
+    WorkflowExecution,
+    WorkflowExecutionStep,
+    WorkflowMemory,
+    WorkflowVersion,
+)
 from langbot.pkg.persistence.mgr import PersistenceManager
 
 
@@ -98,6 +104,7 @@ async def test_saved_and_draft_runs_are_workspace_scoped():
                         WorkflowExecution.__table__,
                         WorkflowExecutionStep.__table__,
                         WorkflowMemory.__table__,
+                        WorkflowVersion.__table__,
                     ],
                 )
             )

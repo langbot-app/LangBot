@@ -62,7 +62,17 @@ CATALOG = {
     'send': _step('action', 'sent', 'bot_uuid target_type target_id content'),
     'http': _step('action', 'status body json error', 'method url headers body timeout on_error'),
     'handoff': _step('action', config='target_type target_uuid text', terminal=True),
+    # `each` runs once per item; when that path ends the next item starts, then `else` follows.
+    'loop': _step('logic', 'item index count items results', 'items limit', 'loop'),
+    'delay': _step('logic', 'waited', 'amount unit'),
+    'table': _step(
+        'action', 'rows row count id', 'table action values filters row_id order_by descending limit on_error'
+    ),
 }
+LOOP_BRANCHES = ('each', 'else')
+DELAY_UNITS = {'seconds': 1, 'minutes': 60, 'hours': 3600}
+MAX_DELAY_SECONDS = 24 * 3600
+TABLE_ACTIONS = ('insert', 'find', 'update', 'delete', 'count')
 
 
 def _strings(value, path='config'):
@@ -190,6 +200,8 @@ def validate(graph, *, models=None, targets=None):
             'set': ('items',),
             'transform': ('mode',) if config.get('mode') == 'date' else ('mode', 'input'),
             'condition': ('cases',),
+            'delay': ('amount',),
+            'table': ('table', 'action'),
         }
         for key in required.get(kind, ()):
             if not config.get(key):
@@ -208,8 +220,23 @@ def validate(graph, *, models=None, targets=None):
             and (config.get('target_type'), target) not in targets
         ):
             issue('target_not_found', ident, 'target_uuid')
+        if kind == 'delay':
+            amount, unit = number(config.get('amount')), config.get('unit', 'minutes')
+            if unit not in DELAY_UNITS:
+                issue('unsupported_type', ident, 'unit')
+            elif amount is not None and not 0 < amount * DELAY_UNITS[unit] <= MAX_DELAY_SECONDS:
+                issue('out_of_range', ident, 'amount')
+        if kind == 'loop' and config.get('items') in (None, ''):
+            issue('required_missing', ident, 'items')
+        if kind == 'table' and config.get('action') and config['action'] not in TABLE_ACTIONS:
+            issue('unsupported_type', ident, 'action')
+        if kind == 'table' and config.get('action') in ('update', 'delete'):
+            if not config.get('row_id') and not config.get('filters'):
+                issue('required_missing', ident, 'filters')
         group = CATALOG[kind]['branches']
-        if group != 'none':
+        if group == 'loop':
+            branches[ident] = set(LOOP_BRANCHES)
+        elif group != 'none':
             branches[ident] = {'else'}
             rows = config.get(group)
             if not isinstance(rows, list) or not rows:

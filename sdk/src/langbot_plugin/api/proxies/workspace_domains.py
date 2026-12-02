@@ -69,6 +69,183 @@ ModelLlmStarredSetArguments = TypedDict(
     },
 )
 
+WorkflowTableRowAddArguments = TypedDict(
+    "WorkflowTableRowAddArguments",
+    {
+        "table_uuid": str,
+        "values": dict[str, JSONValue],
+    },
+)
+
+WorkflowTableRowDeleteArgumentsFiltersItemTablefilter = TypedDict(
+    "WorkflowTableRowDeleteArgumentsFiltersItemTablefilter",
+    {
+        "column": str,
+        "op": NotRequired[
+            Literal[
+                "equals",
+                "not_equals",
+                "contains",
+                "not_contains",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "is_empty",
+                "not_empty",
+            ]
+        ],
+        "value": NotRequired[JSONValue],
+    },
+)
+
+WorkflowTableRowDeleteArguments = TypedDict(
+    "WorkflowTableRowDeleteArguments",
+    {
+        "filters": NotRequired[
+            builtins.list[WorkflowTableRowDeleteArgumentsFiltersItemTablefilter]
+        ],
+        "row_id": NotRequired[Union[str, None]],
+        "table_uuid": str,
+    },
+)
+
+WorkflowTableRowDeleteFiltersInputItemTablefilter = TypedDict(
+    "WorkflowTableRowDeleteFiltersInputItemTablefilter",
+    {
+        "column": str,
+        "op": NotRequired[
+            Literal[
+                "equals",
+                "not_equals",
+                "contains",
+                "not_contains",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "is_empty",
+                "not_empty",
+            ]
+        ],
+        "value": NotRequired[JSONValue],
+    },
+)
+
+WorkflowTableRowListArgumentsFiltersItemTablefilter = TypedDict(
+    "WorkflowTableRowListArgumentsFiltersItemTablefilter",
+    {
+        "column": str,
+        "op": NotRequired[
+            Literal[
+                "equals",
+                "not_equals",
+                "contains",
+                "not_contains",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "is_empty",
+                "not_empty",
+            ]
+        ],
+        "value": NotRequired[JSONValue],
+    },
+)
+
+WorkflowTableRowListArguments = TypedDict(
+    "WorkflowTableRowListArguments",
+    {
+        "descending": NotRequired[bool],
+        "filters": NotRequired[
+            builtins.list[WorkflowTableRowListArgumentsFiltersItemTablefilter]
+        ],
+        "limit": NotRequired[int],
+        "offset": NotRequired[int],
+        "order_by": NotRequired[Union[str, None]],
+        "table_uuid": str,
+    },
+)
+
+WorkflowTableRowListFiltersInputItemTablefilter = TypedDict(
+    "WorkflowTableRowListFiltersInputItemTablefilter",
+    {
+        "column": str,
+        "op": NotRequired[
+            Literal[
+                "equals",
+                "not_equals",
+                "contains",
+                "not_contains",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "is_empty",
+                "not_empty",
+            ]
+        ],
+        "value": NotRequired[JSONValue],
+    },
+)
+
+WorkflowTableRowUpdateArgumentsFiltersItemTablefilter = TypedDict(
+    "WorkflowTableRowUpdateArgumentsFiltersItemTablefilter",
+    {
+        "column": str,
+        "op": NotRequired[
+            Literal[
+                "equals",
+                "not_equals",
+                "contains",
+                "not_contains",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "is_empty",
+                "not_empty",
+            ]
+        ],
+        "value": NotRequired[JSONValue],
+    },
+)
+
+WorkflowTableRowUpdateArguments = TypedDict(
+    "WorkflowTableRowUpdateArguments",
+    {
+        "filters": NotRequired[
+            builtins.list[WorkflowTableRowUpdateArgumentsFiltersItemTablefilter]
+        ],
+        "row_id": NotRequired[Union[str, None]],
+        "table_uuid": str,
+        "values": dict[str, JSONValue],
+    },
+)
+
+WorkflowTableRowUpdateFiltersInputItemTablefilter = TypedDict(
+    "WorkflowTableRowUpdateFiltersInputItemTablefilter",
+    {
+        "column": str,
+        "op": NotRequired[
+            Literal[
+                "equals",
+                "not_equals",
+                "contains",
+                "not_contains",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "is_empty",
+                "not_empty",
+            ]
+        ],
+        "value": NotRequired[JSONValue],
+    },
+)
+
 AgentRunsEventsArguments = TypedDict(
     "AgentRunsEventsArguments",
     {
@@ -811,6 +988,105 @@ WorkflowExecutionListArguments = TypedDict(
         "limit": NotRequired[int],
         "offset": NotRequired[int],
         "status": NotRequired[Union[str, None]],
+        "workflow_uuid": str,
+    },
+)
+
+WorkflowTableCreateArgumentsColumnsItemTablecolumn = TypedDict(
+    "WorkflowTableCreateArgumentsColumnsItemTablecolumn",
+    {
+        "key": str,
+        "label": NotRequired[str],
+        "type": NotRequired[Literal["text", "number", "boolean", "date"]],
+    },
+)
+
+WorkflowTableCreateArguments = TypedDict(
+    "WorkflowTableCreateArguments",
+    {
+        "columns": builtins.list[WorkflowTableCreateArgumentsColumnsItemTablecolumn],
+        "description": NotRequired[str],
+        "name": str,
+    },
+)
+
+WorkflowTableCreateColumnsInputItemTablecolumn = TypedDict(
+    "WorkflowTableCreateColumnsInputItemTablecolumn",
+    {
+        "key": str,
+        "label": NotRequired[str],
+        "type": NotRequired[Literal["text", "number", "boolean", "date"]],
+    },
+)
+
+WorkflowTableDeleteArguments = TypedDict(
+    "WorkflowTableDeleteArguments",
+    {
+        "table_uuid": str,
+    },
+)
+
+WorkflowTableGetArguments = TypedDict(
+    "WorkflowTableGetArguments",
+    {
+        "table_uuid": str,
+    },
+)
+
+WorkflowTableUpdateArgumentsColumnsVariant0ItemTablecolumn = TypedDict(
+    "WorkflowTableUpdateArgumentsColumnsVariant0ItemTablecolumn",
+    {
+        "key": str,
+        "label": NotRequired[str],
+        "type": NotRequired[Literal["text", "number", "boolean", "date"]],
+    },
+)
+
+WorkflowTableUpdateArguments = TypedDict(
+    "WorkflowTableUpdateArguments",
+    {
+        "columns": NotRequired[
+            Union[
+                builtins.list[
+                    WorkflowTableUpdateArgumentsColumnsVariant0ItemTablecolumn
+                ],
+                None,
+            ]
+        ],
+        "description": NotRequired[Union[str, None]],
+        "name": NotRequired[Union[str, None]],
+        "table_uuid": str,
+    },
+)
+
+WorkflowTableUpdateColumnsInputVariant0ItemTablecolumn = TypedDict(
+    "WorkflowTableUpdateColumnsInputVariant0ItemTablecolumn",
+    {
+        "key": str,
+        "label": NotRequired[str],
+        "type": NotRequired[Literal["text", "number", "boolean", "date"]],
+    },
+)
+
+WorkflowVersionGetArguments = TypedDict(
+    "WorkflowVersionGetArguments",
+    {
+        "version": int,
+        "workflow_uuid": str,
+    },
+)
+
+WorkflowVersionListArguments = TypedDict(
+    "WorkflowVersionListArguments",
+    {
+        "workflow_uuid": str,
+    },
+)
+
+WorkflowVersionRestoreArguments = TypedDict(
+    "WorkflowVersionRestoreArguments",
+    {
+        "version": int,
         "workflow_uuid": str,
     },
 )
@@ -1610,6 +1886,95 @@ class ModelLlmStarredDomain:
         return cast(
             OperationResult[None],
             await self._workspace.call("model.llm.starred.set", **arguments),
+        )
+
+
+class WorkflowTableRowDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def add(
+        self, *, table_uuid: str, values: dict[str, JSONValue]
+    ) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.table.row.add: Values are checked against the column types.\nParameters (Python -> wire): table_uuid -> table_uuid, values -> values."
+        arguments: WorkflowTableRowAddArguments = {
+            "table_uuid": table_uuid,
+            "values": values,
+        }
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.table.row.add", **arguments),
+        )
+
+    async def delete(
+        self,
+        *,
+        filters: Union[
+            builtins.list[WorkflowTableRowDeleteFiltersInputItemTablefilter], _Unset
+        ] = _UNSET,
+        row_id: Union[str, None] = None,
+        table_uuid: str,
+    ) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.table.row.delete: Give row_id or at least one filter.\nParameters (Python -> wire): filters -> filters, row_id -> row_id, table_uuid -> table_uuid."
+        arguments: WorkflowTableRowDeleteArguments = {
+            "row_id": row_id,
+            "table_uuid": table_uuid,
+        }
+        if not isinstance(filters, _Unset):
+            arguments["filters"] = filters
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.table.row.delete", **arguments),
+        )
+
+    async def list(
+        self,
+        *,
+        descending: bool = False,
+        filters: Union[
+            builtins.list[WorkflowTableRowListFiltersInputItemTablefilter], _Unset
+        ] = _UNSET,
+        limit: int = 50,
+        offset: int = 0,
+        order_by: Union[str, None] = None,
+        table_uuid: str,
+    ) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.table.row.list: Filters on column keys (equals, contains, gt, is_empty, ...); order and page the result.\nParameters (Python -> wire): descending -> descending, filters -> filters, limit -> limit, offset -> offset, order_by -> order_by, table_uuid -> table_uuid."
+        arguments: WorkflowTableRowListArguments = {
+            "descending": descending,
+            "limit": limit,
+            "offset": offset,
+            "order_by": order_by,
+            "table_uuid": table_uuid,
+        }
+        if not isinstance(filters, _Unset):
+            arguments["filters"] = filters
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.table.row.list", **arguments),
+        )
+
+    async def update(
+        self,
+        *,
+        filters: Union[
+            builtins.list[WorkflowTableRowUpdateFiltersInputItemTablefilter], _Unset
+        ] = _UNSET,
+        row_id: Union[str, None] = None,
+        table_uuid: str,
+        values: dict[str, JSONValue],
+    ) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.table.row.update: Give row_id or at least one filter; other columns keep their values.\nParameters (Python -> wire): filters -> filters, row_id -> row_id, table_uuid -> table_uuid, values -> values."
+        arguments: WorkflowTableRowUpdateArguments = {
+            "row_id": row_id,
+            "table_uuid": table_uuid,
+            "values": values,
+        }
+        if not isinstance(filters, _Unset):
+            arguments["filters"] = filters
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.table.row.update", **arguments),
         )
 
 
@@ -2927,6 +3292,116 @@ class WorkflowExecutionDomain:
         )
 
 
+class WorkflowTableDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+        self.row = WorkflowTableRowDomain(workspace)
+
+    async def create(
+        self,
+        *,
+        columns: builtins.list[WorkflowTableCreateColumnsInputItemTablecolumn],
+        description: str = "",
+        name: str,
+    ) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.table.create: Columns have a key, a label and a type: text, number, boolean or date. Up to 100 tables, 50 columns and 10000 rows per table.\nParameters (Python -> wire): columns -> columns, description -> description, name -> name."
+        arguments: WorkflowTableCreateArguments = {
+            "columns": columns,
+            "description": description,
+            "name": name,
+        }
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.table.create", **arguments),
+        )
+
+    async def delete(self, *, table_uuid: str) -> OperationResult[None]:
+        "workflow.table.delete: Workflows that use the table fail at its step afterwards.\nParameters (Python -> wire): table_uuid -> table_uuid."
+        arguments: WorkflowTableDeleteArguments = {"table_uuid": table_uuid}
+        return cast(
+            OperationResult[None],
+            await self._workspace.call("workflow.table.delete", **arguments),
+        )
+
+    async def get(self, *, table_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.table.get: Use an ID from workflow.table.list.\nParameters (Python -> wire): table_uuid -> table_uuid."
+        arguments: WorkflowTableGetArguments = {"table_uuid": table_uuid}
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.table.get", **arguments),
+        )
+
+    async def list(self) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.table.list: Data tables hold rows that workflows add, find, update and delete with the Data table step."
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.table.list"),
+        )
+
+    async def update(
+        self,
+        *,
+        columns: Union[
+            builtins.list[WorkflowTableUpdateColumnsInputVariant0ItemTablecolumn], None
+        ] = None,
+        description: Union[str, None] = None,
+        name: Union[str, None] = None,
+        table_uuid: str,
+    ) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.table.update: Supplied columns replace all columns; values of removed columns stay hidden in the rows.\nParameters (Python -> wire): columns -> columns, description -> description, name -> name, table_uuid -> table_uuid."
+        arguments: WorkflowTableUpdateArguments = {
+            "columns": columns,
+            "description": description,
+            "name": name,
+            "table_uuid": table_uuid,
+        }
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.table.update", **arguments),
+        )
+
+
+class WorkflowVersionDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def get(
+        self, *, version: int, workflow_uuid: str
+    ) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.version.get: Use a version number from workflow.version.list. Secrets are masked.\nParameters (Python -> wire): version -> version, workflow_uuid -> workflow_uuid."
+        arguments: WorkflowVersionGetArguments = {
+            "version": version,
+            "workflow_uuid": workflow_uuid,
+        }
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.version.get", **arguments),
+        )
+
+    async def list(
+        self, *, workflow_uuid: str
+    ) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.version.list: Newest first; each save that changes the name, graph or timezone keeps a version, up to the last 50.\nParameters (Python -> wire): workflow_uuid -> workflow_uuid."
+        arguments: WorkflowVersionListArguments = {"workflow_uuid": workflow_uuid}
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.version.list", **arguments),
+        )
+
+    async def restore(
+        self, *, version: int, workflow_uuid: str
+    ) -> OperationResult[dict[str, JSONValue]]:
+        "workflow.version.restore: The restored state is saved as the newest version, so the replaced one stays in the history.\nParameters (Python -> wire): version -> version, workflow_uuid -> workflow_uuid."
+        arguments: WorkflowVersionRestoreArguments = {
+            "version": version,
+            "workflow_uuid": workflow_uuid,
+        }
+        return cast(
+            OperationResult[dict[str, JSONValue]],
+            await self._workspace.call("workflow.version.restore", **arguments),
+        )
+
+
 class WorkspaceLanguageDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
@@ -4142,6 +4617,8 @@ class WorkflowDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
         self.execution = WorkflowExecutionDomain(workspace)
+        self.table = WorkflowTableDomain(workspace)
+        self.version = WorkflowVersionDomain(workspace)
 
     async def copy(
         self, *, include_secret: bool = False, workflow_uuid: str

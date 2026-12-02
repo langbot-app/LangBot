@@ -16,11 +16,17 @@ NATIVE = {
     'code': ('inputs',),
     'tool': ('params',),
     'operation': ('params',),
+    'loop': ('items',),
+    'table': ('values', 'filters'),
 }
 # These read or compute, so trying again cannot do anything twice.
 RETRYABLE = {'llm', 'agent', 'classify', 'extract', 'knowledge', 'tts', 'asr', 'code', 'history', 'http', 'tool'}
 NO_FALLBACK = {'start', 'condition', 'handoff'}
 RUN_SECONDS = 600
+# Every step a run takes, counting each pass through a loop.
+MAX_STEPS = 1000
+# Waiting for a person or a delay does not use up the time of the run.
+WAITING = ('ask', 'delay')
 
 
 def failed_outputs(kind, config):
@@ -79,9 +85,13 @@ async def execute_flow(
         'trigger': message,
         'settings': {item['key']: settings_value(item) for item in graph.get('settings') or []},
     }
+    # Loops being walked, innermost last: their step id, items, position and collected results.
+    loops = []
     try:
         async with asyncio.timeout(RUN_SECONDS) as budget:
             while current is not None:
+                if len(steps) >= MAX_STEPS:
+                    return steps, f'Workflow ran more than {MAX_STEPS} steps'
                 node = nodes[current]
                 kind = node['type']
                 step = dict(
@@ -125,8 +135,7 @@ async def execute_flow(
                             as_json=kind == 'http',
                         )
                     step['inputs'] = inputs
-                    if kind == 'ask':
-                        # Waiting for a person does not use up the time of the run.
+                    if kind in WAITING:
                         budget.reschedule(None)
                     attempts = 1 + (min(3, int(config.get('retry') or 0)) if kind in RETRYABLE else 0)
                     for attempt in range(attempts):
@@ -163,7 +172,7 @@ async def execute_flow(
                     outputs = {**failed_outputs(kind, inputs), 'error': step['error']}
                     branch = 'else' if CATALOG[kind]['branches'] != 'none' else None
                 finally:
-                    if kind == 'ask' and not budget.expired():
+                    if kind in WAITING and not budget.expired():
                         budget.reschedule(asyncio.get_running_loop().time() + RUN_SECONDS)
                     step['finished_at'] = datetime.now()
                 step.update(outputs=outputs, branch=branch)
@@ -173,7 +182,29 @@ async def execute_flow(
                     return steps, f'{step["node_name"]}: {step["error"]}'
                 step['status'] = 'failed' if kind != 'condition' and step['error'] else 'completed'
                 results[current] = outputs
+                if kind == 'handoff':
+                    break
+                if kind == 'loop' and branch == 'each':
+                    loops.append({'id': current, 'items': outputs['items'], 'index': 0, 'results': []})
                 current = edges.get((current, branch))
+                while current is None and loops:
+                    # The path of one item ended: start the next item, or leave the loop.
+                    frame = loops[-1]
+                    frame['results'].append(outputs)
+                    frame['index'] += 1
+                    loop_outputs = {
+                        **results[frame['id']],
+                        'results': list(frame['results']),
+                    }
+                    if frame['index'] < len(frame['items']):
+                        loop_outputs.update(item=frame['items'][frame['index']], index=frame['index'])
+                        current = edges.get((frame['id'], 'each'))
+                    else:
+                        loops.pop()
+                        loop_outputs.update(item=None, index=None)
+                        current = edges.get((frame['id'], 'else'))
+                        outputs = loop_outputs
+                    results[frame['id']] = loop_outputs
     except TimeoutError:
         if steps:
             steps[-1]['error'] = f'Workflow timed out after {RUN_SECONDS} seconds'
