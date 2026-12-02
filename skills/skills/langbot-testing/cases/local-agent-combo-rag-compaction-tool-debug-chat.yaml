@@ -54,7 +54,7 @@ setup_provides_env:
   - LANGBOT_LOCAL_AGENT_PIPELINE_NAME
   - LANGBOT_LOCAL_AGENT_RAG_KB_UUID
 preconditions:
-  - "The selected model route supports function/tool calling and deterministic multi-turn answers, or LANGBOT_E2E_FAKE_PROVIDER_BASE_URL points to scripts/e2e/fake-openai-provider.mjs."
+  - "The selected model route supports function/tool calling and deterministic multi-turn answers, or LANGBOT_E2E_FAKE_PROVIDER_BASE_URL points to the mock_llm fixture endpoint."
   - "The LangRAG sentinel knowledge base contains azalea-cobalt-7421 and qa-plugin-smoke exposes qa_plugin_echo."
 steps:
   - "Ensure the local-agent Chat, LangRAG sentinel KB, and qa-plugin-smoke fixture plugin are available."
@@ -80,7 +80,7 @@ evidence_required:
   - backend_log
   - api_diagnostic
 diagnostics:
-  - "For token-free deterministic UI coverage, start scripts/e2e/fake-openai-provider.mjs and pass LANGBOT_E2E_FAKE_PROVIDER_BASE_URL to this case."
+  - "For token-free deterministic UI coverage, from the repo root run `python -m tools.runners.mock_llm --e2e-fixture tools/fixtures/mock_llm/e2e_local_agent.json` and pass LANGBOT_E2E_FAKE_PROVIDER_BASE_URL to this case."
   - "The ensure-langrag-sentinel-kb setup script verifies LANGBOT_E2E_RAG_EXPECTED_TEXT, defaulting to azalea-cobalt-7421, while this case's Debug Chat expected text is the full COMBO_FINAL string."
   - "The fake provider intentionally returns COMBO_MISSING_* if the final model input lacks compacted memory, RAG context, or plugin tool result."
   - "If the final answer lacks azalea-cobalt-7421, first rerun ensure-langrag-sentinel-kb and local-agent-rag-debug-chat."

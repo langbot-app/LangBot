@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tools.regression.gate import supervise
+from tools.capabilities.gate import supervise
 
 
 class GateTest(unittest.TestCase):
@@ -47,7 +47,7 @@ class GateTest(unittest.TestCase):
             self.assertLess(result['elapsed_seconds'], 2)
 
     def test_teardown_failure_overrides_successful_smoke_verdict(self):
-        from tools.entrypoints.regression_ci import main
+        from tools.runners.regression_ci import main
 
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'ci'
@@ -59,12 +59,12 @@ class GateTest(unittest.TestCase):
                 raise RuntimeError('sandbox teardown failed')
 
             with (
-                patch('tools.regression.ci_runner.run', side_effect=fail_teardown),
+                patch('tools.runners.ci_engine.run', side_effect=fail_teardown),
                 patch.object(
                     sys,
                     'argv',
                     [
-                        'tools.entrypoints.regression_ci',
+                        'tools.runners.regression_ci',
                         '--output',
                         str(output),
                         '--lbctl',
@@ -135,7 +135,7 @@ class GateTest(unittest.TestCase):
             actions_path = output / 'suite' / 'actions.jsonl'
             code = (
                 'import time; from pathlib import Path; '
-                'from tools.regression.observability_contract import ActionWriter; '
+                'from tools.capabilities.observability_contract import ActionWriter; '
                 f'w = ActionWriter(Path({str(actions_path)!r})); '
                 'w.begin("suite_action", trace_id="Y-1111222233334444"); '
                 'time.sleep(30)'
@@ -160,7 +160,7 @@ class GateTest(unittest.TestCase):
             actions_path = output / 'suite' / 'actions.jsonl'
             code = (
                 'import os, signal; from pathlib import Path; '
-                'from tools.regression.observability_contract import ActionWriter; '
+                'from tools.capabilities.observability_contract import ActionWriter; '
                 f'w = ActionWriter(Path({str(actions_path)!r})); '
                 'w.begin("killed_action", trace_id="Y-9999888877776666"); '
                 'os.kill(os.getpid(), signal.SIGKILL)'
@@ -213,7 +213,7 @@ class GateTest(unittest.TestCase):
             command = [
                 sys.executable,
                 '-m',
-                'tools.entrypoints.regression_traffic',
+                'tools.runners.regression_traffic',
                 '--lbctl',
                 str(cli),
                 '--config',
@@ -250,7 +250,7 @@ class GateTest(unittest.TestCase):
             actions_path = output / 'suite' / 'actions.jsonl'
             code = (
                 'from pathlib import Path; '
-                'from tools.regression.observability_contract import ActionWriter; '
+                'from tools.capabilities.observability_contract import ActionWriter; '
                 f'w = ActionWriter(Path({str(actions_path)!r})); '
                 'w.begin("drain_op", trace_id="Y-5555666677778888"); '
                 'w.interrupt_active(reason="timeout"); '
@@ -271,7 +271,7 @@ class GateTest(unittest.TestCase):
             actions_path = output / 'suite' / 'actions.jsonl'
             code = (
                 'import os, signal; from pathlib import Path; '
-                'from tools.regression.observability_contract import ActionWriter, inflight_journal_path; '
+                'from tools.capabilities.observability_contract import ActionWriter, inflight_journal_path; '
                 f'p = Path({str(actions_path)!r}); '
                 'w = ActionWriter(p); '
                 'w.begin("good_action", trace_id="Y-aaaa1111bbbb2222"); '

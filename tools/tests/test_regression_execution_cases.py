@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import subprocess
 import tempfile
 import threading
@@ -14,8 +15,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import tools.regression.regression_execution_cases as cases
-from tools.regression.mock_llm_server import MockServer
+import tools.cases.execution as cases
+from tools.base.fake_llm import MockServer
 
 
 class ExecutionCasesTests(unittest.TestCase):
@@ -24,7 +25,7 @@ class ExecutionCasesTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.ledger = self.root / 'ledger.db'
-        with sqlite3.connect(self.ledger) as db:
+        with closing(sqlite3.connect(self.ledger)) as db, db:
             db.execute(
                 'CREATE TABLE agent_run(id INTEGER, run_id TEXT, conversation_id TEXT, status TEXT, finished_at TEXT, workspace_id TEXT)'
             )
@@ -131,7 +132,7 @@ class ExecutionCasesTests(unittest.TestCase):
             status = (primary_status or expected) if index == 1 else recovery_status
             run = {'run_id': run_id, 'conversation_id': scope, 'status': status, 'finished_at': 'now'}
             runs.append(run)
-            with sqlite3.connect(self.ledger) as db:
+            with closing(sqlite3.connect(self.ledger)) as db, db:
                 db.execute(
                     'INSERT INTO agent_run VALUES(?,?,?,?,?,?)', (index, run_id, scope, status, 'now', 'workspace')
                 )
@@ -203,7 +204,7 @@ class ExecutionCasesTests(unittest.TestCase):
     def test_fault_cases_preserve_expected_terminal_runs_and_delete_agent(self):
         for scenario in sorted(cases.CASE_NAMES):
             with self.subTest(scenario=scenario):
-                with sqlite3.connect(self.ledger) as db:
+                with closing(sqlite3.connect(self.ledger)) as db, db:
                     db.execute('DELETE FROM agent_run')
                 result = self.run_fixture(scenario)
                 self.assertEqual(result['result'], 'FAULT_CASE_OK')
@@ -228,7 +229,7 @@ class ExecutionCasesTests(unittest.TestCase):
     def test_fault_cases_keep_backend_and_limit_suffixes_from_public_evidence(self):
         for scenario in ('execution.cancel_cleanup', 'execution.retry_side_effects', 'tools.path_escape'):
             with self.subTest(scenario=scenario):
-                with sqlite3.connect(self.ledger) as db:
+                with closing(sqlite3.connect(self.ledger)) as db, db:
                     db.execute('DELETE FROM agent_run')
                 result = self.run_fixture(scenario, box_suffix='-limits-revision-backend-e2b-configuration')
                 self.assertEqual(result['result'], 'FAULT_CASE_OK')
@@ -237,7 +238,7 @@ class ExecutionCasesTests(unittest.TestCase):
     def test_duplicate_side_effect_and_untriggered_fault_fail_without_replay(self):
         for tool_ok, fault, assertion in ((False, True, 'side_effect_once'), (True, False, 'fault_injected')):
             with self.subTest(assertion=assertion):
-                with sqlite3.connect(self.ledger) as db:
+                with closing(sqlite3.connect(self.ledger)) as db, db:
                     db.execute('DELETE FROM agent_run')
                 with self.assertRaises(ValueError):
                     self.run_fixture('execution.retry_side_effects', tool_ok=tool_ok, fault=fault)
@@ -257,7 +258,7 @@ class ExecutionCasesTests(unittest.TestCase):
         for backend in ('docker', 'host'):
             for scenario in ('execution.cancel_cleanup', 'execution.timeout_cleanup'):
                 with self.subTest(backend=backend, scenario=scenario):
-                    with sqlite3.connect(self.ledger) as db:
+                    with closing(sqlite3.connect(self.ledger)) as db, db:
                         db.execute('DELETE FROM agent_run')
                     result = self.run_fixture(scenario, backend=backend)
                     self.assertEqual(result['result'], 'FAULT_CASE_OK')
@@ -427,6 +428,7 @@ class ExecutionCasesTests(unittest.TestCase):
                 for invalid in (None, 'unsafe;echo', '../../escape'):
                     with self.subTest(scope=invalid), self.assertRaises(HTTPError) as caught:
                         request(invalid)
+                    self.addCleanup(caught.exception.close)
                     self.assertEqual(caught.exception.code, 400)
             finally:
                 server.shutdown()

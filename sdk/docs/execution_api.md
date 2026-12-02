@@ -61,7 +61,7 @@ async for chunk in api.execution.stream(
 
 ## 80 项操作完整清单
 
-本表与 `tests/data/execution_api_catalog.json`（由 LangBot Core 的 `scripts/export_execution_catalog.py` 导出）一致，由 `tests/api/test_execution_api_consistency.py` 校验。
+本表与 `tests/data/execution_api_catalog.json`（由 LangBot Core 的 `scripts/build/export_execution_catalog.py` 导出）一致，由 `tests/api/test_execution_api_consistency.py` 校验。
 
 | 操作 ID (Operation ID) | 作用域 (Scope) | 副作用 (Side Effect) | 流式 (Streaming) | 描述 |
 | :--- | :--- | :--- | :--- | :--- |

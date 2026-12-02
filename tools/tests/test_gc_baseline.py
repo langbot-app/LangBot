@@ -16,8 +16,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools.entrypoints.gc_baseline import main as gc_baseline_main
-from tools.regression import gc_baseline_lib as gc_baseline
+from tools.runners.gc_baseline import main as gc_baseline_main
+from tools.capabilities import gc_baseline_lib as gc_baseline
 
 
 class ScanCostTests(unittest.TestCase):

@@ -8,8 +8,8 @@ import unittest
 
 import yaml
 
-from tools.entrypoints.long_soak import main
-from tools.regression.long_soak import validate_long_soak_evidence
+from tools.runners.long_soak import main
+from tools.runners.long_soak_engine import validate_long_soak_evidence
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / '.github/workflows/long-soak.yml'
@@ -56,10 +56,10 @@ class LongSoakWorkflowTests(unittest.TestCase):
     def test_health_resource_and_strict_log_gates_are_mandatory(self):
         assertion = self.steps['Assert long-soak health and resource evidence']
         self.assertEqual(assertion['if'], 'always()')
-        self.assertIn('tools.entrypoints.long_soak', assertion['run'])
+        self.assertIn('tools.runners.long_soak', assertion['run'])
         scan = self.steps['Scan service logs strictly']
         self.assertEqual(scan['if'], 'always()')
-        self.assertIn('tools.entrypoints.log_scan', scan['run'])
+        self.assertIn('tools.runners.log_scan', scan['run'])
         self.assertIn('tools/log_scan_allowlist.yaml', scan['run'])
         self.assertNotIn('tools/log_scan_fault_allowlist.yaml', scan['run'])
         self.assertNotIn('baseline_compare.py', '\n'.join(step.get('run', '') for step in self.steps.values()))

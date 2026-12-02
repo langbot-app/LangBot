@@ -14,17 +14,17 @@ from unittest.mock import patch
 
 import yaml
 
-from tools.regression import ci_runner as regression_ci
-from tools.regression import env as regression_env
-from tools.regression.e2e_coverage_report import (
+from tools.runners import ci_engine as regression_ci
+from tools.base import env as regression_env
+from tools.capabilities.e2e_coverage_report import (
     analyze_storage_boundaries,
     build_report,
     merge_coverage_json,
     render_markdown,
     _file_stats,
 )
-from tools.entrypoints.regression_ci import main as regression_main
-from tools.regression.ci_runner import _finish_e2e_coverage, _write_e2e_coverage_config
+from tools.runners.regression_ci import main as regression_main
+from tools.runners.ci_engine import _finish_e2e_coverage, _write_e2e_coverage_config
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -400,7 +400,7 @@ class E2ECoverageProcessTests(unittest.TestCase):
                 patch.object(regression_ci, 'Suite') as suite,
                 patch.object(regression_ci, 'api', return_value=(200, {'code': 0, 'data': {'token': 'test'}})),
                 patch.object(regression_ci, 'write_report', return_value={'evidence_errors': []}),
-                patch('tools.regression.regression_state.run_state_checks', side_effect=state_checks),
+                patch('tools.runners.state.run_state_checks', side_effect=state_checks),
                 patch.object(sys, 'argv', argv),
                 self.assertRaises(SystemExit) as exit_status,
             ):
@@ -424,7 +424,7 @@ class E2ECoverageProcessTests(unittest.TestCase):
             (root / 'gate').mkdir()
             (root / 'gate/gate.json').write_text(json.dumps({'passed': True}))
             failed = SimpleNamespace(returncode=1, stdout='', stderr='No data')
-            with patch('tools.regression.ci_runner.subprocess.run', return_value=failed):
+            with patch('tools.runners.ci_engine.subprocess.run', return_value=failed):
                 errors = _finish_e2e_coverage(root, config)
             self.assertTrue(errors)
             self.assertTrue((root / 'gate/e2e-coverage-errors.json').exists())
@@ -461,7 +461,7 @@ class E2EWorkflowTests(unittest.TestCase):
             for extra, expected in [([], False), (['--collect-coverage'], True)]:
                 with (
                     patch('sys.argv', [*base, *extra]),
-                    patch('tools.regression.ci_runner.run', return_value={'passed': True}) as run,
+                    patch('tools.runners.ci_engine.run', return_value={'passed': True}) as run,
                     patch('builtins.print'),
                     self.assertRaises(SystemExit) as result,
                 ):

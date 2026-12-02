@@ -3,7 +3,7 @@
 import math
 import unittest
 
-from tools.regression.mixload_pacing import allocate_group_slot, planned_group_slots
+from tools.capabilities.mixload_pacing import allocate_group_slot, planned_group_slots
 
 
 class PacingTests(unittest.TestCase):

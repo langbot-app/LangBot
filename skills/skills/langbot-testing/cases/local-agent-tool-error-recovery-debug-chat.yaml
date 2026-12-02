@@ -49,7 +49,7 @@ setup_provides_env:
   - LANGBOT_LOCAL_AGENT_PIPELINE_URL
   - LANGBOT_LOCAL_AGENT_PIPELINE_NAME
 preconditions:
-  - "The selected model route supports function/tool calling, or LANGBOT_E2E_FAKE_PROVIDER_BASE_URL points to scripts/e2e/fake-openai-provider.mjs."
+  - "The selected model route supports function/tool calling, or LANGBOT_E2E_FAKE_PROVIDER_BASE_URL points to the mock_llm fixture endpoint."
   - "qa-plugin-smoke exposes qa_plugin_fail; the setup case reinstalls the fixture if an older installed package is missing it."
 steps:
   - "Ensure the local-agent Chat and qa-plugin-smoke fixture plugin are available."
@@ -71,7 +71,7 @@ evidence_required:
   - backend_log
   - api_diagnostic
 diagnostics:
-  - "For token-free deterministic UI coverage, start scripts/e2e/fake-openai-provider.mjs and pass LANGBOT_E2E_FAKE_PROVIDER_BASE_URL to this case."
+  - "For token-free deterministic UI coverage, from the repo root run `python -m tools.runners.mock_llm --e2e-fixture tools/fixtures/mock_llm/e2e_local_agent.json` and pass LANGBOT_E2E_FAKE_PROVIDER_BASE_URL to this case."
   - "The fake provider calls qa_plugin_fail once, then only returns the final sentinel after it sees an Error: tool result."
   - "If the run returns a generic answer, inspect whether qa_plugin_fail was exposed by /api/v1/tools and whether the installed fixture plugin was refreshed."
 success_patterns:

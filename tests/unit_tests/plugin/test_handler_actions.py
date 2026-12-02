@@ -319,7 +319,7 @@ class TestInitializePluginSettings:
         import io
         import logging
         from langbot_plugin.utils.log import ServiceFormatter
-        from tools.regression.service_logs import records as parse_service_logs
+        from tools.base.service_logs import records as parse_service_logs
 
         stream = io.StringIO()
         handler = logging.StreamHandler(stream)
@@ -1675,7 +1675,7 @@ class TestAgentRunProxyActions:
         import logging
         from langbot_plugin.utils.log import ServiceFormatter
         from langbot.pkg.agent.runner.session_registry import get_session_registry
-        from tools.regression.service_logs import records as parse_service_logs
+        from tools.base.service_logs import records as parse_service_logs
 
         stream = io.StringIO()
         log_handler = logging.StreamHandler(stream)
@@ -1749,7 +1749,7 @@ class TestAgentRunProxyActions:
         import logging
         from langbot_plugin.utils.log import ServiceFormatter
         from langbot.pkg.agent.runner.session_registry import get_session_registry
-        from tools.regression.service_logs import records as parse_service_logs
+        from tools.base.service_logs import records as parse_service_logs
 
         stream = io.StringIO()
         log_handler = logging.StreamHandler(stream)

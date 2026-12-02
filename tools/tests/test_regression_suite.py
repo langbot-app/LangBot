@@ -14,9 +14,9 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from tools.regression.common import merge, resolve
-from tools.entrypoints.regression_suite import main
-from tools.regression.suite import Suite, validate
+from tools.base.common import merge, resolve
+from tools.runners.regression_suite import main
+from tools.runners.suite_engine import Suite, validate
 
 
 FAKE_CLI = r"""
@@ -71,7 +71,7 @@ class ProfileTests(unittest.TestCase):
                 'error': {'type': 'verification_failed'},
             }
             result = subprocess.CompletedProcess([], 1, json.dumps(response), '')
-            with patch('tools.regression.suite.subprocess.run', return_value=result):
+            with patch('tools.runners.suite_engine.subprocess.run', return_value=result):
                 with self.assertRaises(RuntimeError):
                     suite.call(['bot', 'create'], {'name': 'QA'})
                 self.assertEqual(
@@ -128,7 +128,7 @@ class ProfileTests(unittest.TestCase):
                     actual['event_bindings'][0]['target_uuid'] = 'wrong-pipeline'
                 with (
                     patch.object(suite, 'read_bot', return_value=actual),
-                    patch('tools.regression.suite.group_request', return_value={'code': 0}) as warmup,
+                    patch('tools.runners.suite_engine.group_request', return_value={'code': 0}) as warmup,
                 ):
                     if correct_route:
                         suite.prepare()
@@ -236,7 +236,7 @@ class ProfileTests(unittest.TestCase):
                     )
                     return subprocess.CompletedProcess(command, 0)
 
-                with patch('tools.regression.suite.subprocess.run', side_effect=traffic):
+                with patch('tools.runners.suite_engine.subprocess.run', side_effect=traffic):
                     result = suite.run()
                 self.assertEqual(bool(result['errors']), expected_failure)
                 if expected_failure:
@@ -303,7 +303,7 @@ class ProfileTests(unittest.TestCase):
                     raise error_type
 
                 argv = [
-                    'tools.entrypoints.regression_suite',
+                    'tools.runners.regression_suite',
                     'run',
                     '--profile',
                     str(config),
@@ -366,7 +366,7 @@ class ProfileTests(unittest.TestCase):
                 command = [
                     sys.executable,
                     '-m',
-                    'tools.entrypoints.regression_suite',
+                    'tools.runners.regression_suite',
                     'run',
                     '--profile',
                     str(config),

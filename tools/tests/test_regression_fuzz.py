@@ -12,10 +12,10 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from tools.entrypoints.regression_ci import main as regression_ci_main
-from tools.regression.ci_scenarios import suite_profile
-from tools.regression.coverage import route_inventory
-from tools.regression import regression_fuzz as fuzz
+from tools.runners.regression_ci import main as regression_ci_main
+from tools.runners.ci_scenarios import suite_profile
+from tools.capabilities.coverage import route_inventory
+from tools.cases import fuzz as fuzz
 
 
 class FuzzTests(unittest.TestCase):
@@ -92,8 +92,8 @@ class FuzzTests(unittest.TestCase):
                 ]
                 with (
                     patch.object(fuzz, 'owned_resource', side_effect=fixtures),
-                    patch('tools.regression.regression_api_checks.api', side_effect=replies) as api,
-                    patch('tools.regression.regression_storage_cases.expected_access'),
+                    patch('tools.capabilities.api_checks.api', side_effect=replies) as api,
+                    patch('tools.cases.storage.expected_access'),
                 ):
                     row = {'case': 'fuzz.migration'}
                     if not conserved:
@@ -117,7 +117,7 @@ class FuzzTests(unittest.TestCase):
             argv = ['regression_ci', '--suite', 'fuzz', '--output', tmp + '/run', '--lbctl', 'lbctl']
             for extra, expected in (([], 20261201), (['--fuzz-seed', '927'], 927)):
                 with self.subTest(seed=expected), patch.object(sys, 'argv', argv + extra):
-                    with patch('tools.regression.ci_runner.run', return_value={'passed': True}) as run:
+                    with patch('tools.runners.ci_engine.run', return_value={'passed': True}) as run:
                         with self.assertRaises(SystemExit) as stopped:
                             regression_ci_main()
                     self.assertEqual(stopped.exception.code, 0)
