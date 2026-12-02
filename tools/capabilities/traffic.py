@@ -3,6 +3,7 @@
 from tools.capabilities.mixload_pacing import allocate_group_slot, planned_group_slots
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
 import math
 import os
@@ -341,7 +342,7 @@ def run_command(args, argument_error):
     missed_by_case = Counter()
     phase_start_id = 0
     if args.ledger_db:
-        with connect_readonly(args.ledger_db) as db:
+        with closing(connect_readonly(args.ledger_db)) as db:
             phase_start_id = high_water_mark(db)
     started = time.monotonic()
     deadline = started + args.duration
@@ -546,11 +547,12 @@ def run_command(args, argument_error):
         except subprocess.TimeoutExpired:
             row.update(status='unknown', error='CLI timed out; server outcome unknown; request was not retried')
         except urllib.error.HTTPError as exc:
-            row['error'] = redact(str(exc))
-            if group is not None:
-                row.update(http_status=exc.code, error=redact(exc.read(2000).decode(errors='replace')))
-                if exc.code >= 500:
-                    row['status'] = 'unknown'
+            with exc:
+                row['error'] = redact(str(exc))
+                if group is not None:
+                    row.update(http_status=exc.code, error=redact(exc.read(2000).decode(errors='replace')))
+                    if exc.code >= 500:
+                        row['status'] = 'unknown'
         except (urllib.error.URLError, TimeoutError) as exc:
             row['error'] = redact(str(exc))
             if group is not None:

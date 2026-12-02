@@ -81,6 +81,10 @@ class CoverageWorkflowTests(unittest.TestCase):
             select_core_tests(['tests/integration/persistence/test_migrations_postgres.py'], False, ROOT),
             (['tests/smoke'], ['tests/integration/persistence']),
         )
+        self.assertEqual(
+            select_core_tests(['tests/integration/box/test_box_integration.py'], False, ROOT),
+            (['tests/smoke'], []),
+        )
         for paths in ([], ['src/langbot/new_boundary.py'], ['tests/integration/persistence/test_removed.py']):
             with self.subTest(paths=paths):
                 self.assertEqual(select_core_tests(paths, False, ROOT), FULL)

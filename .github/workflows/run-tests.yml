@@ -148,6 +148,7 @@ jobs:
           mapfile -d '' -t targets < <(python -c 'import json,os,sys; sys.stdout.write("".join(p + chr(0) for p in json.loads(os.environ["INTEGRATION_TARGETS"])))')
           test "${#targets[@]}" -gt 0
           uv run --no-sync pytest "${targets[@]}" -m 'not slow and not sdk_core' \
+            --ignore=tests/integration/box \
             --ignore=tests/integration/skill/test_runtime_artifact_cache.py \
             -q --tb=short -rs --junitxml=focused-integration-results.xml
 
@@ -276,6 +277,7 @@ jobs:
       - name: Run fast integration tests
         run: >-
           uv run --no-sync pytest tests/integration/ -m "not slow and not sdk_core"
+          --ignore=tests/integration/box
           --ignore=tests/integration/skill/test_runtime_artifact_cache.py
           -q --tb=short -rs --junitxml=integration-results.xml
 
@@ -559,8 +561,8 @@ jobs:
       - name: Run Box integration tests
         # The live model test needs a separate model credential and an explicit opt-in.
         run: |
-          uv run --no-sync pytest tests/integration_tests \
-            --ignore=tests/integration_tests/box/test_live_explicit_export.py \
+          uv run --no-sync pytest tests/integration/box \
+            --ignore=tests/integration/box/test_live_explicit_export.py \
             -o xfail_strict=true -q --tb=short -rs --junitxml=box-results.xml
           python tools/verify_junit.py box-results.xml
 

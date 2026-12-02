@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import socket
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import time
@@ -360,7 +361,7 @@ class LifecycleTest(unittest.TestCase):
             with self.subTest(fail_history=fail_history), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 path = root / 'runs.db'
-                with sqlite3.connect(path) as connection:
+                with closing(sqlite3.connect(path)) as connection, connection:
                     connection.execute(
                         'CREATE TABLE agent_run (id INTEGER PRIMARY KEY, run_id TEXT, workspace_id TEXT, '
                         'conversation_id TEXT, status TEXT, finished_at TEXT, status_reason TEXT)'
@@ -380,7 +381,7 @@ class LifecycleTest(unittest.TestCase):
                     is_slow = 'slow-bot' in case['http_group']['url']
                     if session_id.startswith('qa-runtime-recovered-'):
                         restart_times['recovery'] = datetime.now(timezone.utc)
-                    with sqlite3.connect(path) as connection:
+                    with closing(sqlite3.connect(path)) as connection, connection:
                         count = connection.execute('SELECT COUNT(*) FROM agent_run').fetchone()[0]
                         run_id = f'run-{count}'
                         connection.execute(
@@ -396,7 +397,7 @@ class LifecycleTest(unittest.TestCase):
                     if is_slow:
                         if not release.wait(2):
                             raise TimeoutError('Runtime restart was never invoked')
-                        with sqlite3.connect(path) as connection:
+                        with closing(sqlite3.connect(path)) as connection, connection:
                             connection.execute(
                                 "UPDATE agent_run SET status='failed',finished_at='done' WHERE run_id=?", (run_id,)
                             )
@@ -420,7 +421,7 @@ class LifecycleTest(unittest.TestCase):
                     self.assertEqual(method, 'GET')
                     self.assertEqual(headers, {'Authorization': 'Bearer test-only-user-token'})
                     run_id = resource.split('/')[-1].split('?')[0]
-                    with sqlite3.connect(path) as connection:
+                    with closing(sqlite3.connect(path)) as connection, connection:
                         status = connection.execute(
                             'SELECT status FROM agent_run WHERE run_id=?', (run_id,)
                         ).fetchone()[0]

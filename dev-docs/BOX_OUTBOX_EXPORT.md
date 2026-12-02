@@ -52,7 +52,7 @@ host-permission fallback; they do not define the explicit Runner export API.
 
 ```bash
 uv run --no-sync pytest tests/unit_tests/box -q
-uv run --no-sync pytest tests/integration_tests/box/test_outbox_export.py -v -s
+uv run --no-sync pytest tests/integration/box/test_outbox_export.py -v -s
 LANGBOT_LEGACY_PLUGIN_ROOT=/path/to/pinned/plugins uv run --no-sync pytest --required-suite local_agent -q
 ```
 

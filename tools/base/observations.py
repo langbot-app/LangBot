@@ -304,6 +304,7 @@ def read_endpoint_snapshot(
             content_type = str(response.headers.get('Content-Type', ''))
             body = response.read(MAX_HTTP_BODY_BYTES + 1)
     except urllib.error.HTTPError as exc:
+        exc.close()
         raise RuntimeError(f'health endpoint returned HTTP {exc.code}') from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise RuntimeError(f'health endpoint request failed: {type(exc).__name__}') from exc

@@ -25,7 +25,7 @@ uv run pytest tests/unit_tests/ tests/smoke/ \
 echo ""
 
 echo "[2/3] Running fast integration tests with coverage..."
-uv run pytest tests/integration/ -m "not slow" \
+uv run pytest tests/integration/ --ignore=tests/integration/box -m "not slow" \
     --cov=langbot \
     --cov-append \
     --cov-report= \

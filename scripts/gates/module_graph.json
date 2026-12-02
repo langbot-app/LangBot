@@ -391,7 +391,7 @@
             "tests/unit_tests/box/test_runner_box.py",
             "tests/unit_tests/box/test_box_service.py",
             "tests/integration/storage/test_run_output_finalization.py",
-            "tests/integration_tests/box/test_box_integration.py"
+            "tests/integration/box/test_box_integration.py"
           ],
           "notes": "E05 (box->agent): all 3 runtime call sites (box/runner.py:50,138; box/service.py:1187) have 96.5-100%L and unit/integration/daily evidence."
         },
