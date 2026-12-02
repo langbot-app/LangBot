@@ -275,6 +275,13 @@ const zhHans = {
       description: '工作区助手的会话记录如何保存',
     },
   },
+  proactive: {
+    limited: '这个平台限制机器人主动发消息（定时任务、提醒）：',
+    open: '这个平台允许机器人主动发消息。',
+    details: '这个平台的限制',
+    checked: '核对于 {{date}}',
+    source: '官方规则',
+  },
   assistantRecords: {
     label: '助手会话记录',
     description:

@@ -73,7 +73,32 @@ def _guard(handler):
 
 @_guard
 async def create(ap, context, payload: ReminderCreate) -> dict[str, Any]:
-    return {'reminder': await _service(ap).create(await _scope(ap, context), **payload.model_dump())}
+    scope = await _scope(ap, context)
+    result = {'reminder': await _service(ap).create(scope, **payload.model_dump())}
+    delivery = await _delivery(ap, context, scope.bot_uuid)
+    if delivery is not None:
+        # The model tells the user when the platform may not let the reminder through.
+        result['delivery'] = delivery
+    return result
+
+
+async def _delivery(ap, context, bot_uuid: str) -> dict[str, Any] | None:
+    from ...platform.proactive import proactive_summary
+
+    try:
+        bot = await ap.platform_mgr.get_bot_by_uuid(context, bot_uuid)
+    except Exception:
+        return None
+    if bot is None:
+        return None
+    summary = proactive_summary(getattr(bot.bot_entity, 'adapter', None))
+    if summary['level'] != 'limited':
+        return None
+    return {
+        'proactive_messages': 'limited',
+        'notes': summary['notes'],
+        'advice': 'Tell the user briefly that this platform may not deliver the reminder outside these limits.',
+    }
 
 
 @_guard

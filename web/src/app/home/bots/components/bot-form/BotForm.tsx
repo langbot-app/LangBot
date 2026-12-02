@@ -1,3 +1,4 @@
+import ProactiveNotice from '@/app/home/components/proactive/ProactiveNotice';
 import EntityLoadState from '@/components/EntityLoadState';
 import { showBotError } from '../../bot-error';
 import React, {
@@ -1354,6 +1355,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                               {adapterDescriptionList[currentAdapter]}
                             </FormDescription>
                           )}
+                        <ProactiveNotice adapter={currentAdapter} />
                         <FormMessage />
                       </FormItem>
                     )}

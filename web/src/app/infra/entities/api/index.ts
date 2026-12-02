@@ -431,6 +431,13 @@ export interface ApiRespPlatformAdapter {
   adapter: Adapter;
 }
 
+export interface ProactiveMessaging {
+  level: 'yes' | 'limited' | 'unknown';
+  notes: I18nObject[];
+  source: string | null;
+  checked: string;
+}
+
 export interface Adapter {
   name: string;
   label: I18nObject;
@@ -444,6 +451,8 @@ export interface Adapter {
     supported_apis?: { required?: string[]; optional?: string[] };
     command_registration?: PlatformCommandCapability;
     platform_specific_apis?: { action: string; description?: I18nObject }[];
+    /** Whether the platform lets a bot write first, and its limits. */
+    proactive?: ProactiveMessaging;
     config: IDynamicFormItemSchema[];
   };
 }

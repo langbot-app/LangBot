@@ -301,6 +301,14 @@ const jaJP = {
       description: 'ワークスペースアシスタントの会話記録の保存方法',
     },
   },
+  proactive: {
+    limited:
+      'このプラットフォームではボットからの能動メッセージ（スケジュールタスク、リマインダー）に制限があります：',
+    open: 'このプラットフォームではボットから先にメッセージを送れます。',
+    details: 'このプラットフォームの制限',
+    checked: '{{date}} 時点',
+    source: '公式ルール',
+  },
   assistantRecords: {
     label: 'アシスタントの会話記録',
     description:

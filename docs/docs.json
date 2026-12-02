@@ -551,6 +551,7 @@
                 "group": "Configure Bots",
                 "pages": [
                   "en/usage/platforms/readme",
+                  "en/usage/platforms/proactive-messages",
                   "en/usage/platforms/discord",
                   "en/usage/platforms/telegram",
                   "en/usage/platforms/slack",
@@ -1047,6 +1048,7 @@
                 "group": "配置机器人",
                 "pages": [
                   "zh/usage/platforms/readme",
+                  "zh/usage/platforms/proactive-messages",
                   {
                     "group": "企业微信",
                     "icon": "/images/platforms/wecom.svg",
@@ -1571,6 +1573,7 @@
                 "group": "ボットを設定",
                 "pages": [
                   "ja/usage/platforms/readme",
+                  "ja/usage/platforms/proactive-messages",
                   "ja/usage/platforms/discord",
                   "ja/usage/platforms/telegram",
                   "ja/usage/platforms/slack",
