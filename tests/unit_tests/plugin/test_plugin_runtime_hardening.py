@@ -322,3 +322,35 @@ async def test_plugin_ready_timeout_uses_monotonic_clock(monkeypatch):
     with pytest.raises(RuntimeError, match='failed to start'):
         await connector._wait_for_installed_plugin_ready('author', 'plugin', None, timeout=1)
     sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_local_file_after_read_survives_repeated_cancellations_while_waiting_on_lock():
+    runtime_handler = object.__new__(RuntimeConnectionHandler)
+    transfer_lock = asyncio.Lock()
+    entered_delete = asyncio.Event()
+    finished_delete = False
+
+    async def delete_local_file(_file_key: str) -> None:
+        nonlocal finished_delete
+        entered_delete.set()
+        async with transfer_lock:
+            finished_delete = True
+
+    runtime_handler.delete_local_file = delete_local_file
+
+    await transfer_lock.acquire()
+    task = asyncio.create_task(runtime_handler._delete_local_file_after_read('file-key-1'))
+    await entered_delete.wait()
+
+    # Cancel twice while delete_local_file is blocked on the transfer lock.
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not finished_delete
+
+    transfer_lock.release()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert finished_delete

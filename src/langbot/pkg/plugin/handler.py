@@ -3947,9 +3947,18 @@ class RuntimeConnectionHandler(handler.Handler):
 
     async def _delete_local_file_after_read(self, file_key: str) -> None:
         cleanup = asyncio.create_task(self.delete_local_file(file_key))
-        try:
-            await asyncio.shield(cleanup)
-        except asyncio.CancelledError:
-            with contextlib.suppress(Exception, asyncio.CancelledError):
-                await cleanup
-            raise
+        cancelled = False
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                cancelled = True
+            except Exception:
+                if cancelled:
+                    break
+                raise
+        if cancelled:
+            if not cleanup.cancelled():
+                with contextlib.suppress(Exception):
+                    cleanup.result()
+            raise asyncio.CancelledError
