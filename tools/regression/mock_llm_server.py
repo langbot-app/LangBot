@@ -443,7 +443,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('a Content-Length between 1 and 1048576 is required')
         body = json.loads(self.rfile.read(length))
         if not isinstance(body, dict):
-            raise ValueError('request must be an object')
+            raise ValueError('request must be an object with a model name')
         return body
 
     def configure(self, path):
