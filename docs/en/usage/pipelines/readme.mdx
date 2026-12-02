@@ -77,6 +77,8 @@ With the built-in Agent, the **Prompt** field has two buttons:
 
 With a LangBot Account bound to the instance you can favorite prompts. Favorites belong to the account, so they also appear on the LangBot Space website when you sign in with it.
 
+On the LangBot Space templates page, a prompt's **Use** button opens your LangBot instance (your dedicated Cloud instance if you have one, otherwise LangBot Cloud; the settings button next to it sets a self-hosted address). Pick an existing Chat or Agent, or create a new one, and the prompt is written into its prompt setting and takes effect immediately. Only runners with a prompt setting, such as the built-in Agent, can receive it.
+
 ## Other Configurations
 
 If a Chat's Runner plugin is still starting, LangBot waits up to 30 seconds for that installed, enabled plugin before reporting it unavailable. This does not install plugins or confirm permissions automatically. If the Runner is missing, open **Plugins** in the same Workspace to check installation, enablement and permission confirmation. For failed downloads, dependencies or initialization, inspect the installation task and Plugin Runtime logs, resolve the cause and retry. If the plugin is running but the selected Runner is absent, check the plugin version and select an available Runner in the Chat's AI settings. The monitoring error includes the failure details.
