@@ -276,6 +276,15 @@ export function stepSummary(
         ? t(`workflows.platform.actions.${action}`)
         : t('workflows.stepDesc.platform');
     }
+    case 'loop':
+      return plainTemplate(config.items, label) || t('workflows.stepDesc.loop');
+    case 'delay':
+      return t('workflows.delay.summary', {
+        amount: typeof config.amount === 'number' ? config.amount : '…',
+        unit: t(`workflows.delay.units.${String(config.unit ?? 'minutes')}`),
+      });
+    case 'table':
+      return t(`workflows.table.actions.${String(config.action ?? 'find')}`);
     default:
       return t(`workflows.stepDesc.${step.type}`);
   }

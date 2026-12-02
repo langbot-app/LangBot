@@ -5619,6 +5619,9 @@ const enUS = {
       tool: 'Use a tool',
       operation: 'Use LangBot',
       ask: 'Ask a question',
+      loop: 'Loop',
+      delay: 'Wait',
+      table: 'Data table',
     },
     stepDesc: {
       start: 'When this flow runs',
@@ -5645,6 +5648,9 @@ const enUS = {
       tool: 'A tool of a plugin or MCP server',
       operation: 'Look up or change bots, chats, knowledge bases, storage…',
       ask: 'Buttons or a form, then continue with the answer',
+      loop: 'Run the next steps once for every item of a list',
+      delay: 'Pause for a while, then go on',
+      table: 'Add, find, update or delete rows of a data table',
     },
     picker: {
       search: 'Search steps',
@@ -5721,6 +5727,14 @@ const enUS = {
       count: 'Count',
       answer: 'Answer',
       answered: 'Was answered',
+      item: 'Current item',
+      index: 'Position',
+      items: 'All items',
+      results: 'Results of each pass',
+      waited: 'Seconds waited',
+      rows: 'Rows',
+      row: 'First row',
+      id: 'Row ID',
     },
     issues: {
       start_missing: 'The workflow has no start',
@@ -5747,6 +5761,7 @@ const enUS = {
       operation_not_found: 'This operation is not available',
       event_action_mismatch:
         'The event of this flow does not offer this action',
+      out_of_range: 'The value is out of range',
     },
     form: {
       model: 'Model',
@@ -6591,6 +6606,128 @@ const enUS = {
       changed: 'The assistant updated this workflow',
       changedElsewhere:
         'The assistant saved a new version. Saving your edits here would replace it; reload to see it.',
+    },
+    loop: {
+      each: 'Each item',
+      done: 'After the loop',
+      items: 'Go through',
+      itemsHint:
+        'A list from an earlier step, lines of text, or a number of times',
+      itemsPlaceholder: 'e.g. the rows of a data table',
+      limit: 'At most',
+      limitHint: 'Items after this many are skipped (up to 500)',
+      explain:
+        'The steps under "Each item" run once per item and read it as Current item. When they end, the next item starts; after the last one the flow goes on under "After the loop", where Results of each pass holds what the last step of every pass produced. A run takes at most 1000 steps in total.',
+    },
+    delay: {
+      amount: 'Wait',
+      unit: 'Unit',
+      units: {
+        seconds: 'Seconds',
+        minutes: 'Minutes',
+        hours: 'Hours',
+      },
+      hint: 'Up to 24 hours. Test runs do not wait. A waiting run is lost if LangBot restarts; for later or repeated work, use a scheduled start instead.',
+      summary: 'Wait {{amount}} {{unit}}',
+    },
+    table: {
+      table: 'Table',
+      manage: 'Manage tables',
+      none: 'No data tables yet.',
+      create: 'Create table',
+      choose: 'Choose a table',
+      action: 'Action',
+      actions: {
+        find: 'Find rows',
+        insert: 'Add a row',
+        update: 'Update rows',
+        delete: 'Delete rows',
+        count: 'Count rows',
+      },
+      values: 'Values',
+      valuesUpdateHint:
+        'Only filled columns change; the others keep their values',
+      filters: 'Which rows',
+      filtersHint: 'Without conditions, every row counts',
+      filtersRequired: 'At least one condition, so that not every row changes',
+      column: 'Column',
+      op: 'Condition',
+      ops: {
+        equals: 'is',
+        not_equals: 'is not',
+        contains: 'contains',
+        not_contains: 'does not contain',
+        gt: 'greater than',
+        gte: 'at least',
+        lt: 'less than',
+        lte: 'at most',
+        is_empty: 'is empty',
+        not_empty: 'is not empty',
+      },
+      value: 'Value',
+      addFilter: 'Add condition',
+      rowId: 'Row ID',
+      orderBy: 'Sort by',
+      createdAt: 'Time added',
+      limit: 'At most',
+      descending: 'Newest or largest first',
+      types: {
+        text: 'Text',
+        number: 'Number',
+        boolean: 'Yes / no',
+        date: 'Date',
+      },
+      explain: {
+        find: 'Rows holds the matching rows, First row the first of them; read a column as First row → column.',
+        insert:
+          'Row ID is the ID of the new row. Test runs check the values without adding the row.',
+        update:
+          'Rows holds the changed rows. Test runs do not change anything.',
+        delete:
+          'Count is how many rows were deleted. Test runs do not delete anything.',
+        count: 'Count is how many rows match.',
+      },
+    },
+    tables: {
+      title: 'Data tables',
+      description:
+        'Tables of this workspace that workflows read and write, such as sign-ups, points or orders.',
+      new: 'New table',
+      empty:
+        'Create a table, then use the Data table step to add, find and change its rows.',
+      rowCount: '{{count}} rows',
+      addRow: 'Add row',
+      editRow: 'Edit row',
+      columns: 'Columns',
+      noRows: 'No rows yet.',
+      deleteTitle: 'Delete table "{{name}}"?',
+      deleteHint:
+        'All its rows are deleted too. Workflows that use it fail at their Data table step.',
+      editTable: 'Edit table',
+      columnsHint:
+        'The column ID is what steps use, e.g. user_id; the name is what people see. Values of a removed column are hidden.',
+      name: 'Name',
+      descriptionLabel: 'Description',
+      columnKey: 'Column ID',
+      columnLabel: 'Name',
+      columnType: 'Type',
+      addColumn: 'Add column',
+    },
+    versions: {
+      title: 'Version history',
+      description:
+        'Each save that changes the steps, name or time zone is kept; the last 50 versions stay.',
+      empty: 'No saved versions yet.',
+      current: 'Current',
+      steps: '{{count}} steps',
+      restoredFrom: 'restored from v{{version}}',
+      restore: 'Restore',
+      restored: 'Restored v{{version}}',
+      confirmTitle: 'Restore v{{version}}?',
+      confirm:
+        'The workflow goes back to this version. The current state stays in the history, so you can return to it.',
+      confirmDirty:
+        'Your unsaved changes are discarded and the workflow goes back to this version. The saved state stays in the history.',
     },
   },
   workspaceOperations: {

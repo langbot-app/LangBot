@@ -96,8 +96,11 @@ function StepRow({ step, index }: { step: WorkflowStepRun; index: number }) {
   const branch =
     step.branch &&
     ((definition &&
-      stepBranches(definition, t('workflows.branches.else'), (i) =>
-        t('workflows.branches.unnamed', { index: i + 1 }),
+      stepBranches(
+        definition,
+        t('workflows.branches.else'),
+        (i) => t('workflows.branches.unnamed', { index: i + 1 }),
+        { each: t('workflows.loop.each'), done: t('workflows.loop.done') },
       )?.find((item) => item.id === step.branch)?.label) ||
       (step.branch === 'else' ? t('workflows.branches.else') : step.branch));
   const [open, setOpen] = useState(step.status === 'failed');

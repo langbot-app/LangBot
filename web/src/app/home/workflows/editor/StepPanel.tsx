@@ -38,6 +38,7 @@ import {
   TtsForm,
 } from './forms-more';
 import { PlatformForm } from './PlatformForm';
+import { DelayForm, LoopForm, TableForm } from './forms-flow';
 import { AgentForm, CallForm, ToolForm } from './forms-agent';
 import AskForm from './AskForm';
 import EventActions from './EventActions';
@@ -73,6 +74,9 @@ const FORMS: Partial<Record<string, (props: FormProps) => React.ReactNode>> = {
   tts: TtsForm,
   asr: AsrForm,
   platform: PlatformForm,
+  loop: LoopForm,
+  delay: DelayForm,
+  table: TableForm,
 };
 
 export default function StepPanel({ id }: { id: string }) {

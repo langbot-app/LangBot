@@ -74,8 +74,11 @@ function FlowNodeView({ id }: NodeProps) {
     : { keys: [], hidden: 0 };
   const fields = step ? inputFields(step) : [];
   const branches = step
-    ? stepBranches(step, t('workflows.branches.else'), (index) =>
-        t('workflows.branches.unnamed', { index: index + 1 }),
+    ? stepBranches(
+        step,
+        t('workflows.branches.else'),
+        (index) => t('workflows.branches.unnamed', { index: index + 1 }),
+        { each: t('workflows.loop.each'), done: t('workflows.loop.done') },
       )
     : null;
   // Handles moved: React Flow must measure them again.
