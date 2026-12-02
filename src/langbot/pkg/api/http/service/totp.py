@@ -508,12 +508,14 @@ class TotpService:
                     )
                     .values(disabled_at=now)
                 )
+                if result.rowcount != 1:
+                    return False
                 await session.execute(
                     sqlalchemy.delete(totp_entity.TotpRecoveryCode).where(
                         totp_entity.TotpRecoveryCode.account_uuid == account_uuid
                     )
                 )
-        return bool(result.rowcount)
+        return True
 
     # ------------------------------------------------------------------
     # owner/admin oversight

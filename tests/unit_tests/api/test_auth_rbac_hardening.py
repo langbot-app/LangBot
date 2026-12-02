@@ -308,3 +308,20 @@ async def test_invitation_inspection_rejects_a_workspace_from_another_instance()
 
     with pytest.raises(InvitationError):
         await service.inspect_invitation('lbi_test', session=session)
+
+
+async def test_totp_disable_does_not_delete_recovery_codes_when_cas_fails(monkeypatch):
+    service = TotpService(SimpleNamespace())
+    credential = SimpleNamespace(uuid='old-cred', account_uuid='account-a', confirmed_at=datetime.datetime(2026, 1, 1))
+    monkeypatch.setattr(service, 'get_credential', AsyncMock(return_value=credential))
+    monkeypatch.setattr(service, 'verify_code', AsyncMock(return_value=True))
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(rowcount=0)),
+        begin=Mock(return_value=_AsyncContext()),
+    )
+    monkeypatch.setattr(service, '_session_factory', lambda: lambda: _AsyncContext(session))
+
+    assert await service.disable('account-a', code='123456') is False
+    # Only the conditional UPDATE should run; recovery codes for a concurrently rotated factor stay untouched.
+    assert session.execute.await_count == 1
+    assert session.execute.await_args.args[0].is_update
