@@ -31,6 +31,8 @@ lbctl skill push demo --dir ./demo --base-revision <revision>
 
 使用数据库存储时，可在支持此命令的 CLI 中运行 `lbctl skill revisions demo`，找出要下载或恢复的版本。每份不同内容只列一次，结果包含首次记录时间、当前使用的修订号和下一页游标。使用文件系统存储时，仍可凭已知修订号下载。
 
+运行 `lbctl skill restore demo --revision <保留修订号> --base-revision <当前修订号> --dry-run` 可预览文件变化。确认后，将 `--dry-run` 换成 `--yes` 执行。两种存储方式均可恢复已知版本，保留原始文件内容和可执行权限。若当前版本已被其他人更新，请先核对新的修订号。
+
 ## 安装技能
 
 <Note>

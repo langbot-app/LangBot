@@ -58,6 +58,13 @@ Workspace, instance, Skill name and revision. Pages follow digest order. Pass
 Republishing identical content reuses its row and first-recorded timestamp.
 The filesystem backend reports `skill_revision_listing_unavailable` (501).
 
+`skill.revision.preview` compares two manifests with `resource.view`.
+`skill.revision.restore` also requires `resource.manage` and a current
+`base_revision`. Database restores update the active registration with a
+conditional write in the tenant transaction. Filesystem restores verify the
+two retained trees under the SDK's per-Skill file lock before replacing the
+registry atomically. Both reuse the selected digest and existing content.
+
 ## Reads and consumers
 
 Lists, ordinary metadata and package downloads do not build filesystem caches.

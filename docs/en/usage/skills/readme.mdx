@@ -139,6 +139,8 @@ The preview validates `SKILL.md`, reports added, modified and deleted files, and
 
 With database persistence, use `lbctl skill revisions demo` on a compatible CLI to find a retained revision before downloading or restoring it. The list shows each distinct content digest once, the time Core first recorded it and the active revision. Use the returned cursor to continue. Filesystem deployments can still download a known revision.
 
+To review a restore, run `lbctl skill restore demo --revision <retained> --base-revision <current> --dry-run`. Run it again with `--yes` to apply the reviewed change. Core can select a known revision on either storage backend, preserving the original files and executable modes. If another publication has changed the active revision, review the new base before retrying.
+
 ## Share to LangBot Space
 
 Use **Share to Space** on a skill's detail page to submit the current Skill package to the marketplace. The dialog lists the files to be submitted, and files containing credentials such as API keys or tokens are refused. The skill is published under your LangBot Space creator profile after a review of its scripts and outbound requests. Sharing the same name again publishes a new version.
