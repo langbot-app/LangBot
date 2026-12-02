@@ -201,6 +201,24 @@ async def test_scan_failure_logs_provider_identity_without_requester_credentials
         assert leaked not in body['msg']
 
 
+async def test_scan_failure_preserves_codex_sign_in_prompt(tenant_services):
+    from langbot.pkg.provider.modelmgr.codex_auth import LOGIN_REQUIRED
+    from langbot.pkg.provider.modelmgr.codex_errors import CodexProviderError
+
+    ap, _ = tenant_services
+    for error in (
+        ValueError(LOGIN_REQUIRED),
+        CodexProviderError(LOGIN_REQUIRED, 400, 'codex_reauthentication_required'),
+    ):
+        ap.model_mgr.load_provider.return_value = SimpleNamespace(
+            token_mgr=SimpleNamespace(tokens=[]),
+            requester=SimpleNamespace(scan_models=AsyncMock(side_effect=error)),
+        )
+        with pytest.raises(ValueError) as exc_info:
+            await ap.provider_service.scan_provider_models(WORKSPACE_A, 'provider-a')
+        assert str(exc_info.value) == LOGIN_REQUIRED
+
+
 def _context(*permissions):
     return RequestContext(
         'instance-a',

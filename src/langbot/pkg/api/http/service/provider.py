@@ -11,8 +11,15 @@ from ....core import app
 from ....core.task_boundary import create_detached_task
 from ....entity.persistence import model as persistence_model
 from ....entity.errors import provider as provider_errors
+from ....i18n import t
 from ....workspace.errors import WorkspaceNotFoundError
-from ....provider.modelmgr.codex_auth import CodexAuth, REQUESTER as CODEX_REQUESTER, validate_config
+from ....provider.modelmgr.codex_auth import (
+    CodexAuth,
+    LOGIN_REQUIRED as CODEX_LOGIN_REQUIRED,
+    REQUESTER as CODEX_REQUESTER,
+    validate_config,
+)
+from ....provider.modelmgr.codex_errors import CodexProviderError
 from .secrets import (
     SECRET_MASK,
     contains_secret_placeholder,
@@ -509,7 +516,12 @@ class ModelProviderService:
             )
         except NotImplementedError:
             raise ValueError('current provider does not support model scanning')
+        except CodexProviderError:
+            raise
         except Exception as exc:
+            login_required = t(CODEX_LOGIN_REQUIRED)
+            if isinstance(exc, ValueError) and str(exc) in (CODEX_LOGIN_REQUIRED, login_required):
+                raise ValueError(login_required) from exc
             self.ap.logger.warning('Model scan failed for provider %s (%s)', provider_uuid, type(exc).__name__)
             raise ValueError('Failed to scan models from provider') from exc
 
