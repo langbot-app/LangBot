@@ -1,3 +1,4 @@
+import { toolsPython } from "../src/python-tools.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -490,15 +491,17 @@ async function startFakeProviderForTest(): Promise<{
   baseUrl: string;
   stop: () => Promise<void>;
 }> {
+  const repoRoot = join(root, "..");
   const child = spawn(
-    process.execPath,
+    toolsPython(repoRoot),
     [
-      join(root, "scripts/e2e/fake-openai-provider.mjs"),
+      "-m", "tools.entrypoints.mock_llm",
+      "--e2e-fixture=tools/fixtures/mock_llm/e2e_local_agent.json",
       "--host=127.0.0.1",
       "--port=0",
     ],
     {
-      cwd: root,
+      cwd: repoRoot,
       stdio: ["ignore", "pipe", "pipe"],
     },
   );

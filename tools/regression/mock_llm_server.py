@@ -11,6 +11,10 @@ import struct
 import threading
 import time
 import uuid
+from urllib.parse import urlsplit
+
+from .mock_llm_control import MockControl, mark_timing, time_fields
+from .mock_llm_fixture import select_fixture_message
 
 
 MAX_BODY_BYTES = 1024 * 1024
@@ -310,7 +314,7 @@ def select_message(body, scenario):
 class MockServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, scenarios, record_path=None):
+    def __init__(self, address, scenarios, record_path=None, *, fixture=None, model=None, config=None):
         validate_scenarios(scenarios)
         super().__init__(address, Handler)
         self.scenarios = {'mock-embedding': {'kind': 'embedding'}, **scenarios}
@@ -318,6 +322,8 @@ class MockServer(ThreadingHTTPServer):
         self.record_lock = threading.Lock()
         self.fault_lock = threading.Lock()
         self.fault_scopes = {}
+        self.fixture = fixture
+        self.control = MockControl(model, config or {}) if fixture is not None else None
 
     def fault_controls(self, body, scenario, entry):
         scope = fault_scope(body, entry['path'] == '/v1/embeddings')
@@ -362,9 +368,30 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path == '/healthz':
-            self.json_response(200, {'status': 'ok'})
-        elif self.path == '/v1/models':
+        control = self.server.control
+        path = urlsplit(self.path).path if control else self.path
+        if path == '/healthz':
+            self.json_response(200, control.snapshot(health=True) if control else {'status': 'ok'})
+        elif control and path == '/__qa/config':
+            self.json_response(200, control.snapshot(recent=True))
+        elif control and path in ('/models', '/v1/models'):
+            self.json_response(
+                200,
+                {
+                    'object': 'list',
+                    'data': [
+                        {
+                            'id': control.model,
+                            'object': 'model',
+                            'created': 1,
+                            'owned_by': 'langbot-qa',
+                            'type': 'llm',
+                            'context_length': 8192,
+                        }
+                    ],
+                },
+            )
+        elif path == '/v1/models':
             self.json_response(
                 200,
                 {
@@ -409,18 +436,51 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(seconds)
             entry['faults'].append({'kind': kind, 'seconds': seconds, 'elapsed_seconds': time.monotonic() - start})
 
+    def read_json(self):
+        self.connection.settimeout(10)
+        length = int(self.headers.get('Content-Length', 0))
+        if self.headers.get('Transfer-Encoding') or not 0 < length <= MAX_BODY_BYTES:
+            raise ValueError('a Content-Length between 1 and 1048576 is required')
+        body = json.loads(self.rfile.read(length))
+        if not isinstance(body, dict):
+            raise ValueError('request must be an object')
+        return body
+
+    def configure(self, path):
+        try:
+            if path == '/__qa/reset':
+                self.json_response(200, self.server.control.snapshot(reset=True))
+                return
+            body = self.read_json()
+            updates = body.get('config', body)
+            if not isinstance(updates, dict):
+                raise ValueError('config must be an object')
+            self.json_response(
+                200, self.server.control.snapshot(updates=updates, reset=body.get('reset_request_count') is not False)
+            )
+        except (ValueError, TimeoutError) as exc:
+            self.json_response(400, {'error': {'message': str(exc), 'type': 'invalid_request_error'}})
+
     def do_POST(self):
         started = time.monotonic()
+        control = self.server.control
+        path = urlsplit(self.path).path if control else self.path
+        if control and path in ('/__qa/config', '/__qa/reset'):
+            self.configure(path)
+            return
+        fixture_chat = control and path in ('/chat/completions', '/v1/chat/completions')
+        record = None
+        config = None
         entry = {
             'request_id': uuid.uuid4().hex,
             'time': time.time(),
-            'path': self.path,
+            'path': path,
             'status': 400,
             'faults': [],
             'response_complete': False,
         }
         try:
-            if self.path not in ('/v1/chat/completions', '/v1/embeddings'):
+            if not fixture_chat and path not in ('/v1/chat/completions', '/v1/embeddings'):
                 entry['status'] = 404
                 self.json_response(
                     404,
@@ -433,29 +493,42 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 entry['response_complete'] = True
                 return
-            self.connection.settimeout(10)
-            length = int(self.headers.get('Content-Length', 0))
-            if self.headers.get('Transfer-Encoding') or not 0 < length <= MAX_BODY_BYTES:
-                raise ValueError('a Content-Length between 1 and 1048576 is required')
-            body = json.loads(self.rfile.read(length))
-            if not isinstance(body, dict) or not isinstance(body.get('model'), str):
+            body = self.read_json()
+            if fixture_chat:
+                body['model'] = str(body.get('model') or control.model)
+            elif not isinstance(body.get('model'), str):
                 raise ValueError('request must be an object with a model name')
             entry['request'] = body
             scenario = self.server.scenarios.get(body['model'])
-            if scenario is None:
-                raise ValueError('unknown model; use GET /v1/models')
-            embedding = self.path == '/v1/embeddings'
-            if embedding != (scenario.get('kind') == 'embedding'):
-                raise ValueError('model does not support this endpoint')
+            embedding = path == '/v1/embeddings'
+            if not fixture_chat:
+                if scenario is None:
+                    raise ValueError('unknown model; use GET /v1/models')
+                if embedding != (scenario.get('kind') == 'embedding'):
+                    raise ValueError('model does not support this endpoint')
             if embedding:
                 payload = mock_embeddings(body)
+            elif fixture_chat:
+                config, record = control.begin(body, entry, path)
+                message = select_fixture_message(body, self.server.fixture, config, record['id'])
+                reply = message.get('content') or ''
+                with control.lock:
+                    record.update(expected_text=reply, response_text_preview=reply[:120])
             else:
                 message = select_message(body, scenario)
                 if not body.get('stream') and (
                     'disconnect_after_chunks' in scenario or 'stall_after_chunks' in scenario
                 ):
                     raise ValueError('this fault scenario requires stream=true')
-            controls = self.server.fault_controls(body, scenario, entry)
+            if config is None:
+                controls = self.server.fault_controls(body, scenario, entry)
+            else:
+                delay = config['first_token_delay_ms']
+                if not record['should_fail'] and not body.get('stream'):
+                    delay += config['chunk_delay_ms']
+                controls = {'status': config['fault_status']} if record['should_fail'] else {}
+                if record['should_fail'] or not body.get('stream'):
+                    controls['delay_seconds'] = delay / 1000
             self.delay(controls.get('delay_seconds', 0), 'delay', entry)
             status = controls.get('status', 200)
             entry['status'] = status
@@ -464,6 +537,14 @@ class Handler(BaseHTTPRequestHandler):
                 entry['response'] = {
                     'error': {'message': 'injected mock failure', 'type': 'api_error', 'code': str(status)}
                 }
+                if record is not None:
+                    entry['response'] = {
+                        'error': {
+                            'message': f'LangBot fake provider injected HTTP {status}',
+                            'type': 'fake_provider_fault',
+                            'code': 'fake_provider_fault',
+                        }
+                    }
                 self.json_response(status, entry['response'])
                 entry['response_complete'] = True
                 return
@@ -486,8 +567,19 @@ class Handler(BaseHTTPRequestHandler):
                 'model': body['model'],
             }
             finish = 'tool_calls' if message.get('tool_calls') else 'stop'
+            usage = USAGE
+            if record is not None:
+                base['id'] = record['id']
+                tokens = max(
+                    1, math.ceil(len(reply or json.dumps(message.get('tool_calls', []), separators=(',', ':'))) / 4)
+                )
+                usage = {'prompt_tokens': 8, 'completion_tokens': tokens, 'total_tokens': 8 + tokens}
             if body.get('stream'):
-                self.stream_response(body, controls, message, base, finish, entry)
+                self.stream_response(
+                    body, controls, message, base, finish, entry, usage, config=config, record=record, started=started
+                )
+                if entry.get('stream_error_event'):
+                    return
             else:
                 self.json_response(
                     200,
@@ -495,9 +587,14 @@ class Handler(BaseHTTPRequestHandler):
                         **base,
                         'object': 'chat.completion',
                         'choices': [{'index': 0, 'message': message, 'finish_reason': finish}],
-                        'usage': USAGE,
+                        'usage': usage,
                     },
                 )
+                if record is not None:
+                    with control.lock:
+                        mark_timing(record, 'first_chunk', started)
+                        mark_timing(record, 'first_content_chunk', started)
+                        record['content_chunk_count'] = 1
             entry['response_complete'] = True
         except StreamDisconnected:
             entry['injected_disconnect'] = True
@@ -509,10 +606,40 @@ class Handler(BaseHTTPRequestHandler):
             entry['disconnected'] = True
         finally:
             entry['duration_seconds'] = time.monotonic() - started
+            if record is not None:
+                with control.lock:
+                    if entry.get('stream_error_event'):
+                        status = 'mid_stream_error_event'
+                    elif entry.get('injected_disconnect'):
+                        status = 'mid_stream_disconnect'
+                    elif record['should_fail']:
+                        status = 'http_fault'
+                    else:
+                        status = (
+                            'ok' if entry['response_complete'] and entry['status'] == 200 else 'fake_provider_error'
+                        )
+                    record.update(
+                        status=status,
+                        http_status=entry['status'],
+                        duration_ms=round(entry['duration_seconds'] * 1000, 3),
+                        **time_fields('finished', time.time()),
+                    )
+                    if 'error' in entry:
+                        record['error'] = entry['error']
             self.server.record(entry)
 
-    def stream_response(self, body, scenario, message, base, finish, entry):
-        chunked = 'disconnect_after_chunks' in scenario
+    def stream_response(
+        self, body, scenario, message, base, finish, entry, usage=USAGE, *, config=None, record=None, started=None
+    ):
+        calls = message.get('tool_calls', [])
+        mid_stream_fault = (
+            config
+            and not calls
+            and (config['fail_after_first_chunk'] or base['model'] in config['fail_after_first_chunk_models'])
+        )
+        chunked = 'disconnect_after_chunks' in scenario or bool(
+            mid_stream_fault and config['fail_after_first_chunk_mode'] == 'disconnect'
+        )
         if chunked:
             self.protocol_version = 'HTTP/1.1'
         self.send_response(200)
@@ -529,11 +656,23 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         def send(delta, reason=None):
+            if record is not None:
+                key = 'first_token_delay_ms' if 'role' in delta else 'chunk_delay_ms'
+                self.delay(config[key] / 1000, key, entry)
+                with self.server.control.lock:
+                    if 'role' in delta:
+                        mark_timing(record, 'first_chunk', started)
+                    elif delta:
+                        if record['content_chunk_count'] == 0:
+                            mark_timing(record, 'first_content_chunk', started)
+                        record['content_chunk_count'] += 1
             payload = {
                 **base,
                 'object': 'chat.completion.chunk',
                 'choices': [{'index': 0, 'delta': delta, 'finish_reason': reason}],
             }
+            if config is not None and reason is not None:
+                payload['usage'] = usage
             write(('data: ' + json.dumps(payload, ensure_ascii=False) + '\n\n').encode())
             entry['stream_chunks'] = entry.get('stream_chunks', 0) + 1
             if entry['stream_chunks'] == scenario.get('disconnect_after_chunks'):
@@ -547,9 +686,33 @@ class Handler(BaseHTTPRequestHandler):
 
         send({'role': 'assistant'})
         content = message.get('content') or ''
-        for offset in range(0, len(content), 8):
-            send({'content': content[offset : offset + 8]})
-        for index, call in enumerate(message.get('tool_calls', [])):
+        if config is not None and calls:
+            send({'tool_calls': [{**call, 'index': index} for index, call in enumerate(calls)]})
+        elif config is not None:
+            size = max(1, math.ceil(len(content) / max(1, config['chunk_count'])))
+            chunks = [content[i : i + size] for i in range(0, len(content), size)] or ['']
+            for chunk in chunks:
+                send({'content': chunk})
+                if mid_stream_fault:
+                    self.delay(config['fail_after_first_chunk_delay_ms'] / 1000, 'stream_fault_delay', entry)
+                    if not chunked:
+                        error = {
+                            'error': {
+                                'message': 'LangBot fake provider injected a mid-stream error event',
+                                'type': 'fake_provider_stream_fault',
+                                'code': 'fake_provider_stream_fault',
+                            }
+                        }
+                        entry['stream_error_event'] = True
+                        write(('data: ' + json.dumps(error) + '\n\n').encode())
+                        return
+                    self.close_connection = True
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    raise StreamDisconnected
+        else:
+            for offset in range(0, len(content), 8):
+                send({'content': content[offset : offset + 8]})
+        for index, call in enumerate(calls if config is None else []):
             send(
                 {
                     'tool_calls': [
@@ -578,7 +741,7 @@ class Handler(BaseHTTPRequestHandler):
                     }
                 )
         send({}, finish)
-        if (body.get('stream_options') or {}).get('include_usage'):
+        if config is None and (body.get('stream_options') or {}).get('include_usage'):
             payload = {
                 **base,
                 'object': 'chat.completion.chunk',
