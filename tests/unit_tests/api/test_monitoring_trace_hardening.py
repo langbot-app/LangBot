@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
+from werkzeug.exceptions import BadRequest
 
 from langbot.pkg.api.http.controller.groups.monitoring import parse_iso_datetime
 from langbot.pkg.api.http.service import monitoring
@@ -69,7 +70,7 @@ def database():
 
 def test_window_parsing_contracts():
     assert parse_iso_datetime('') is None
-    with pytest.raises(ValueError):
+    with pytest.raises(BadRequest):
         parse_iso_datetime('invalid')
     assert _parse_timestamp('  ') is None
     assert _parse_timestamp('invalid') is None
