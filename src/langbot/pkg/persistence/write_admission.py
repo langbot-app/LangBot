@@ -12,7 +12,7 @@ import sys
 from time import monotonic, perf_counter
 
 from sqlalchemy import event
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -143,7 +143,7 @@ def write_slot(engine: AsyncEngine, operation: str = 'ledger', *, reuse_owned: b
 _Deadline = float | Callable[[], float | None] | None
 _write_deadlines = ContextVar[tuple[_Deadline, ...]]('persistence_write_deadlines', default=())
 _ATTEMPT_SLICE_MS = 250
-_CLEANUP_SECONDS = 0.25
+_CLEANUP_SECONDS = 1.0
 
 
 class PersistenceWriteTimeoutError(TimeoutError):
@@ -209,6 +209,10 @@ async def _write_timer(deadline, operation_name):
             handle.cancel()
 
 
+def is_independent_write_connection(connection) -> bool:
+    return connection is not None and bool(connection.get_execution_options().get('langbot_independent_write_tx'))
+
+
 def _keep_aiosqlite_connection_on_cancel(context):
     # aiosqlite serializes rollback behind an interrupted call on its worker.
     # Discarding a healthy checkout here would also destroy a private memory database.
@@ -249,10 +253,14 @@ async def _cleanup(action, *, invalidate=None, bounded=True):
         return False
 
 
-async def _slice_busy_timeout(stack, connection, deadline):
+async def _slice_busy_timeout(stack, connection, deadline, *, restore_timeout=True):
     original = (await connection.exec_driver_sql('PRAGMA busy_timeout')).scalar_one()
     timeout = min(original, _ATTEMPT_SLICE_MS, max(0, int((deadline() - monotonic()) * 1000)))
     if timeout == original:
+        return
+
+    await connection.exec_driver_sql(f'PRAGMA busy_timeout={timeout}')
+    if not restore_timeout:
         return
 
     async def restore():
@@ -266,7 +274,6 @@ async def _slice_busy_timeout(stack, connection, deadline):
             if not connection.closed and not connection.invalidated:
                 connection.sync_connection.detach()
 
-    await connection.exec_driver_sql(f'PRAGMA busy_timeout={timeout}')
     stack.push_async_callback(_cleanup, restore, invalidate=discard)
 
 
@@ -295,6 +302,7 @@ async def run_write_transaction(
         and isinstance(engine.pool, StaticPool)
         and (engine.url.database in (None, '', ':memory:', 'file::memory:') or engine.url.query.get('mode') == 'memory')
     )
+    pooled = sqlite and not isinstance(engine.pool, NullPool)
     aiosqlite = sqlite and engine.dialect.driver == 'aiosqlite'
     if aiosqlite and not event.contains(engine.sync_engine, 'handle_error', _keep_aiosqlite_connection_on_cancel):
         event.listen(engine.sync_engine, 'handle_error', _keep_aiosqlite_connection_on_cancel)
@@ -321,6 +329,7 @@ async def run_write_transaction(
                     if sqlite:
                         # Pin the checkout through commit and restoration of its busy handler.
                         connection = await engine.connect()
+                        await connection.execution_options(langbot_independent_write_tx=True)
                         stack.push_async_callback(
                             _cleanup,
                             connection.close,
@@ -338,7 +347,7 @@ async def run_write_transaction(
                             await connection.execution_options(langbot_aiosqlite_write=True)
                         await session.connection()
                         if not memory:
-                            await _slice_busy_timeout(stack, connection, deadline)
+                            await _slice_busy_timeout(stack, connection, deadline, restore_timeout=pooled)
                             if aiosqlite:
                                 await connection.execution_options(langbot_aiosqlite_write=True)
                     result = await operation(session)
