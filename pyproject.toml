@@ -255,9 +255,6 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 "tests/**" = ["TID251"]
 "tools/**" = ["TID251"]
 "scripts/**" = ["TID251"]
-# Legacy dialect-import debt tracked in #3196 (remove entries as files are migrated).
-"src/langbot/pkg/agent/runner/event_log_store.py" = ["TID251"]
-"src/langbot/pkg/agent/runner/persistent_state_store.py" = ["TID251"]
 
 [tool.ruff.format]
 # Like Black, use double quotes for strings.

@@ -24,6 +24,7 @@ from langbot.pkg.entity.persistence.event_log import EventLog
 from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.entity.persistence.monitoring import MonitoringLLMCall, MonitoringMessage, MonitoringSession
 from langbot.pkg.persistence.dialect import (
+    is_supported_dialect,
     is_unique_violation,
     json_text,
     lock_rows_for_write,
@@ -122,6 +123,85 @@ def test_json_text_contract_for_sqlite_and_postgresql(dialect_name: str):
         assert 'CAST(event_log.metadata_json AS JSON)' in sql
     else:
         assert 'JSON_QUOTE' in sql or 'JSON_EXTRACT' in sql
+
+
+@pytest.mark.parametrize('dialect_name', ['sqlite', 'postgresql'])
+def test_json_text_supports_nested_path_extraction(dialect_name: str):
+    expr = json_text(dialect_name, EventLog.metadata_json, 'steering', 'target_run_id')
+    stmt = sa.select(expr)
+    _validate_scoped_statement_call((stmt,), {})
+    sql = _compile(stmt, dialect_name)
+    if dialect_name == 'postgresql':
+        assert "CAST(event_log.metadata_json AS JSON) #>> '{steering, target_run_id}'" in sql
+    else:
+        assert 'JSON_EXTRACT(event_log.metadata_json, ' in sql
+        assert '$."steering"."target_run_id"' in sql
+
+
+@pytest.mark.parametrize('dialect_name', ['sqlite', 'postgresql'])
+def test_json_text_keeps_legacy_tuple_path_callers(dialect_name: str):
+    expr = json_text(dialect_name, EventLog.metadata_json, ('routes', 0, 'target_type'))
+    sql = _compile(sa.select(expr), dialect_name)
+    if dialect_name == 'postgresql':
+        assert "#>> '{routes, 0, target_type}'" in sql
+    else:
+        assert '\'$."routes"[0]."target_type"\'' in sql
+
+
+def test_json_text_nested_path_matches_legacy_json_extract_on_sqlite():
+    engine = sa.create_engine('sqlite://')
+    payloads = [
+        '{"steering": {"target_run_id": "run-1"}}',
+        '{"steering": {"other": "value"}}',
+        '{"steering": null}',
+        '{"steering": "not-an-object"}',
+        '{"other": 1}',
+        'null',
+        None,
+    ]
+    with engine.begin() as connection:
+        connection.exec_driver_sql('CREATE TABLE payloads (metadata_json TEXT)')
+        for payload in payloads:
+            connection.execute(sa.text('INSERT INTO payloads (metadata_json) VALUES (:payload)'), {'payload': payload})
+        table = sa.table('payloads', sa.column('metadata_json', sa.Text))
+        nested = json_text('sqlite', table.c.metadata_json, 'steering', 'target_run_id')
+        legacy = sa.func.json_extract(table.c.metadata_json, '$.steering.target_run_id')
+        rows = connection.execute(sa.select(nested, legacy)).all()
+    assert [row[0] for row in rows] == ['run-1'] + [None] * (len(payloads) - 1)
+    assert [row[0] for row in rows] == [row[1] for row in rows]
+
+
+def test_json_text_rejects_invalid_paths():
+    with pytest.raises(ValueError, match='at least one JSON path segment'):
+        json_text('sqlite', EventLog.metadata_json)
+    with pytest.raises(ValueError, match='at least one JSON path segment'):
+        json_text('sqlite', EventLog.metadata_json, ())
+    with pytest.raises(ValueError, match='non-empty'):
+        json_text('sqlite', EventLog.metadata_json, '')
+    with pytest.raises(ValueError, match='non-empty'):
+        json_text('sqlite', EventLog.metadata_json, 'steering', '')
+    with pytest.raises(ValueError, match='non-empty'):
+        json_text('sqlite', EventLog.metadata_json, ('steering', ''))
+    with pytest.raises(ValueError, match='non-empty strings'):
+        json_text('sqlite', EventLog.metadata_json, 1)
+    with pytest.raises(ValueError, match='Unsupported database dialect'):
+        json_text('mysql', EventLog.metadata_json, 'session_id')
+
+
+def test_is_supported_dialect_classifies_targets():
+    assert is_supported_dialect('sqlite') is True
+    assert is_supported_dialect(sqlite.dialect()) is True
+    assert is_supported_dialect('postgresql') is True
+    assert is_supported_dialect(postgresql.dialect()) is True
+    assert is_supported_dialect('mysql') is False
+    assert is_supported_dialect(SimpleNamespace(db=SimpleNamespace(name='mysql'))) is False
+    assert (
+        is_supported_dialect(
+            SimpleNamespace(get_db_engine=lambda: SimpleNamespace(dialect=SimpleNamespace(name='unsupported')))
+        )
+        is False
+    )
+    assert is_supported_dialect(object()) is False
 
 
 @pytest.mark.parametrize('dialect_name', ['sqlite', 'postgresql'])

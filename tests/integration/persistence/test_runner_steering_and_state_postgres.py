@@ -8,7 +8,7 @@ Covers:
 - EventLogStore on real PostgreSQL (_steering_field JSON extraction in
   list_pending_steering / acknowledge_steering_deliveries / dropped-audit
   exclusion / live-run ownership fencing, append_event transaction semantics
-  and conflict-fill rules, and unsupported-dialect error/fallback paths).
+  and conflict-fill rules, and unsupported-dialect fail-closed paths).
 
 Run on a disposable PostgreSQL via TEST_POSTGRES_URL. Each case owns an
 isolated schema and an unprivileged role.
@@ -726,30 +726,38 @@ async def test_event_log_postgres_append_transaction_order_conflict_and_paging(p
 
 
 async def test_event_log_dialect_expression_and_unsupported_dialect_error():
-    """_steering_field selects PG JSON cast vs json_extract; _append_in_transaction rejects unsupported dialects."""
+    """_steering_field extracts nested JSON; unsupported dialects fail closed."""
     pg_store = EventLogStore(SimpleNamespace(dialect=SimpleNamespace(name='postgresql')))
     pg_sql = str(
         sa.select(pg_store._steering_field('status')).compile(
             dialect=pg_dialect.dialect(), compile_kwargs={'literal_binds': True}
         )
     )
-    assert "(CAST(event_log.metadata_json AS JSON) -> 'steering') ->> 'status'" in pg_sql
+    assert "CAST(CAST(event_log.metadata_json AS JSON) #>> '{steering, status}' AS VARCHAR)" in pg_sql
 
-    # Non-postgresql dialects (sqlite or unknown) fall back to json_extract.
-    for dialect_name in ('sqlite', 'mysql'):
-        other_store = EventLogStore(SimpleNamespace(dialect=SimpleNamespace(name=dialect_name)))
-        other_sql = str(
-            sa.select(other_store._steering_field('status')).compile(
-                dialect=sqlite_dialect.dialect(), compile_kwargs={'literal_binds': True}
-            )
+    sqlite_store = EventLogStore(SimpleNamespace(dialect=SimpleNamespace(name='sqlite')))
+    sqlite_sql = str(
+        sa.select(sqlite_store._steering_field('status')).compile(
+            dialect=sqlite_dialect.dialect(), compile_kwargs={'literal_binds': True}
         )
-        assert "json_extract(event_log.metadata_json, '$.steering.status')" in other_sql
+    )
+    assert 'JSON_EXTRACT(event_log.metadata_json, \'$."steering"."status"\')' in sqlite_sql
 
-    # Unsupported dialect in _append_in_transaction raises KeyError immediately.
+    # Unsupported dialect names are rejected by the shared persistence helpers.
+    for dialect_name in ('mysql', 'generic_sql'):
+        other_store = EventLogStore(SimpleNamespace(dialect=SimpleNamespace(name=dialect_name)))
+        with pytest.raises(ValueError, match='Unsupported database dialect'):
+            other_store._steering_field('status')
+
+    # Unsupported dialect in _append_in_transaction raises before touching the session.
+    class _UnexecutedSession:
+        async def execute(self, statement):
+            raise AssertionError('unsupported dialect must fail before execution')
+
     unsupported_store = EventLogStore(SimpleNamespace(dialect=SimpleNamespace(name='mysql')))
-    with pytest.raises(KeyError, match='mysql'):
+    with pytest.raises(ValueError, match='Unsupported database dialect for upsert'):
         await unsupported_store._append_in_transaction(
-            session=SimpleNamespace(),
+            session=_UnexecutedSession(),
             values={'event_id': 'evt-unsupported'},
             input_json=None,
         )
