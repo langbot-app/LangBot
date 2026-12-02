@@ -28,6 +28,8 @@ Scan a saved log with the allowlist, or check the public health and system-info 
 python -m tools.runners.log_scan --input /path/to/core.log \
   --allowlist tools/log_scan_allowlist.yaml --output .qa/log-scan
 python -m tools.runners.control_plane_probe --backend-url "$LANGBOT_BACKEND_URL"
+python -m tools.runners.mutation_audit --target tools/capabilities/gate.py \
+  --test-cmd "pytest -q tools/tests/test_regression_gate.py -x" --output .qa/mutation-gate
 ```
 
 Use the base helpers from Python. This validates a SQLite queue option and reads the highest ledger row ID from an existing Core database. The connection opens read-only.
@@ -62,6 +64,7 @@ Prepare a question plan, Pipeline profile, and API key before running evaluation
 | Soak | `python -m tools.runners.regression_ci --suite endurance --load-profile tools/profiles/arrival-soak.json --budget-seconds 1200 --lbctl /path/to/lbctl --plugins plugins --output .qa/soak` |
 | Public-dataset evaluation | `python -m tools.evaluation.pipeline --plan /path/to/plan.json --profile /path/to/profile.json --output .qa/evaluation --api-key-env LANGBOT_API_KEY` |
 | Vector database benchmark | `python -m tools.runners.vdb_benchmark_local --suite scifact --profile tools/profiles/vdb-public-scifact-smoke.json --plugin-wheelhouse /path/to/wheels --output /tmp/langbot-scifact` |
+| On-demand mutation audit | `python -m tools.runners.mutation_audit --target <module.py> --test-cmd "pytest -q <test.py> -x" --output .qa/mutation` |
 
 The [cross-component acceptance guide](../dev-docs/CROSS_COMPONENT_TESTING.md) maps product changes to required suites and explains CI tiers.
 
@@ -78,6 +81,8 @@ python scripts/gates/check_tools_boundaries.py
 Some tool tests start local HTTP servers and require loopback sockets. Plain `pytest` discovers the product tests under `tests/`.
 
 ## Guides
+
+- [Developer & Agent guide: using QA tools and wiring CI jobs](docs/adding-tests-and-jobs.md)
 
 - [Regression suite profiles, diagnostics, and CI workload runbooks](docs/regression.md)
 - [Configurable mixload](docs/mixload.md)
