@@ -1106,8 +1106,8 @@ class SkillStore:
                     staging_skill, relative_path, expect_directory=False
                 )
                 os.makedirs(os.path.dirname(target_path), exist_ok=True)
-                with open(target_path, "w", encoding="utf-8") as file:
-                    file.write(content)
+                with open(target_path, "wb") as file:
+                    file.write(encoded_content)
                 published = self._publish_staged_locked(
                     skill_name,
                     staging_root,

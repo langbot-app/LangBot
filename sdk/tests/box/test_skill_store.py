@@ -898,7 +898,7 @@ def test_read_write_edit_delete_round_trip(tmp_path):
 def test_write_skill_file_handles_unicode(tmp_path):
     store = _make_store(tmp_path)
     created = store.create_skill({"name": "uni", "instructions": "x"})
-    text = "你好, мир 🌍"
+    text = "你好, мир 🌍\r\nSecond line.\n"
     result = store.write_skill_file(
         "uni",
         "i18n.txt",
