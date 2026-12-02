@@ -5,6 +5,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.authz import PermissionDeniedError
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.api.http.context import RequestContext, WorkspaceContext, PrincipalContext, PrincipalType
 from langbot.pkg.api.http.service.workflow import WorkflowService
 from langbot.pkg.api.http.service.workflow_run import run_workflow
@@ -84,12 +85,8 @@ async def test_saved_and_draft_runs_are_workspace_scoped():
 
     engine = create_async_engine('sqlite+aiosqlite:///:memory:')
 
-    async def execute(statement):
-        async with engine.begin() as connection:
-            return await connection.execute(statement)
-
-    persistence = SimpleNamespace(execute_async=execute)
-    persistence.serialize_model = PersistenceManager.serialize_model.__get__(persistence)
+    persistence = PersistenceManager(SimpleNamespace())
+    persistence.db = SimpleNamespace(get_engine=lambda: engine)
     application = SimpleNamespace(persistence_mgr=persistence)
     application.workflow_service = WorkflowService(application)
     service = application.workflow_service
@@ -100,6 +97,7 @@ async def test_saved_and_draft_runs_are_workspace_scoped():
                 lambda conn: Base.metadata.create_all(
                     conn,
                     tables=[
+                        WorkspaceMetadata.__table__,
                         Workflow.__table__,
                         WorkflowExecution.__table__,
                         WorkflowExecutionStep.__table__,

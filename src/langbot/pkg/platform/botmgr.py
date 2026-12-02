@@ -2439,6 +2439,7 @@ class RuntimeBot:
             'user_id': message.sender_id or None,
             'user_name': message.sender_name or None,
             'handled_by': f'workflow:{workflow["uuid"]}',
+            'run_id': runtime.run_id,
         }
         try:
             parent = None

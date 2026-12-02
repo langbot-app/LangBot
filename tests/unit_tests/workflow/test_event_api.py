@@ -212,8 +212,8 @@ async def test_waiting_does_not_use_up_the_time_of_the_run(monkeypatch):
         if kind == 'ask':
             await asyncio.sleep(0.4)
             return {'answer': 'Buy', 'answered': True}, 'a'
-        if kind == 'reply':
-            await asyncio.sleep(1)
+        if kind in ('start', 'reply'):
+            await asyncio.sleep(0.14)
         return await real(kind, *args, **kwargs)
 
     monkeypatch.setattr(flow, 'run_step', slow)

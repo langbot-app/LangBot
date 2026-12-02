@@ -69,6 +69,7 @@ async def execute_flow(
     start=None,
     words=None,
     sample=None,
+    on_wait=None,
 ):
     if issues is None:
         issues = validate(graph, models=models, targets=targets)
@@ -108,6 +109,7 @@ async def execute_flow(
                 )
                 steps.append(step)
                 inputs = {}
+                remaining = None
                 try:
                     config = node['config']
                     if kind == 'start':
@@ -136,6 +138,9 @@ async def execute_flow(
                         )
                     step['inputs'] = inputs
                     if kind in WAITING:
+                        if on_wait is not None:
+                            await on_wait()
+                        remaining = budget.when() - asyncio.get_running_loop().time()
                         budget.reschedule(None)
                     attempts = 1 + (min(3, int(config.get('retry') or 0)) if kind in RETRYABLE else 0)
                     for attempt in range(attempts):
@@ -172,8 +177,8 @@ async def execute_flow(
                     outputs = {**failed_outputs(kind, inputs), 'error': step['error']}
                     branch = 'else' if CATALOG[kind]['branches'] != 'none' else None
                 finally:
-                    if kind in WAITING and not budget.expired():
-                        budget.reschedule(asyncio.get_running_loop().time() + RUN_SECONDS)
+                    if remaining is not None and not budget.expired():
+                        budget.reschedule(asyncio.get_running_loop().time() + remaining)
                     step['finished_at'] = datetime.now(timezone.utc).replace(tzinfo=None)
                 step.update(outputs=outputs, branch=branch)
                 if kind in ('condition', 'http'):

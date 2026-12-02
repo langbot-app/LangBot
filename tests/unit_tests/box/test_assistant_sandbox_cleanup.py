@@ -1,5 +1,6 @@
 """Idle assistant sandboxes lose their files after the configured retention."""
 
+import asyncio
 import contextlib
 import datetime
 import logging
@@ -110,3 +111,14 @@ async def test_uses_are_recorded_at_most_hourly(sandbox, monkeypatch):
     stored[('ws', LAST_USED_KEY)] = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=2)).isoformat()
     await item.touch('ws')
     assert stored[('ws', LAST_USED_KEY)] != first
+
+
+async def test_cleanup_sees_use_by_current_lock_holder(sandbox):
+    item, stored, client = sandbox
+    stored[('ws', LAST_USED_KEY)] = (NOW - datetime.timedelta(days=31)).isoformat()
+    async with item._lock(CTX):
+        cleanup = asyncio.create_task(item.cleanup_idle(CTX, now=NOW))
+        await asyncio.sleep(0)
+        stored[('ws', LAST_USED_KEY)] = NOW.isoformat()
+    assert not await cleanup
+    client.delete_durable_workspace.assert_not_called()
