@@ -25,6 +25,12 @@ def test_parse_iso_datetime_normalizes_z_and_offsets_to_naive_utc():
     assert parse_iso_datetime('2026-01-02T11:04:05+08:00') == datetime.datetime(2026, 1, 2, 3, 4, 5)
 
 
+def test_parse_iso_datetime_rejects_malformed_timestamps_with_bad_request():
+    for invalid in ('not-an-iso-timestamp', '2026-99-99T00:00:00Z', '12345'):
+        with pytest.raises(BadRequest):
+            parse_iso_datetime(invalid)
+
+
 def test_validate_monitoring_window_enforces_positive_one_year_window():
     start = datetime.datetime(2026, 1, 1)
     validate_monitoring_window(start, start + datetime.timedelta(days=365))
@@ -119,4 +125,3 @@ def test_plugin_diagnostic_payload_keeps_exact_query_and_delivery_evidence():
     assert 'attribution_warning' in payload['details']
     assert payload['delivery']['error_type'] == 'ValueError'
     assert payload['delivery']['error_message'] == 'fixture failure'
-
