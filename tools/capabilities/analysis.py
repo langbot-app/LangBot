@@ -12,43 +12,7 @@ from urllib.parse import urlsplit
 
 
 from tools.base.common import resolve
-
-METRICS = {'rss_bytes', 'open_fds', 'threads', 'processes'}
-
-
-def validate_resource_limits(limits):
-    if (
-        not isinstance(limits, dict)
-        or not {'warmup_seconds', 'window_seconds', 'min_samples', 'targets'} <= set(limits)
-        or limits.keys() - {'warmup_seconds', 'window_seconds', 'min_samples', 'targets', 'containers'}
-    ):
-        raise ValueError('resource_limits requires warmup_seconds, window_seconds, min_samples and targets')
-    for key in ('warmup_seconds', 'window_seconds', 'min_samples'):
-        value = limits[key]
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
-            raise ValueError(f'resource_limits.{key} must be positive and finite')
-    if not isinstance(limits['min_samples'], int) or limits['min_samples'] < 3:
-        raise ValueError('resource_limits.min_samples must be an integer >= 3')
-    if not isinstance(limits['targets'], dict) or not limits['targets']:
-        raise ValueError('resource_limits.targets must contain process targets')
-    for name, metrics in limits['targets'].items():
-        if not name or not isinstance(metrics, dict) or not metrics or metrics.keys() - METRICS:
-            raise ValueError('resource limits support rss_bytes, open_fds, threads and processes')
-        if any(
-            isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v) or v < 0
-            for v in metrics.values()
-        ):
-            raise ValueError('resource growth allowances must be finite and nonnegative')
-
-    if 'containers' in limits:
-        values = limits['containers']
-        if not isinstance(values, dict) or not values or values.keys() - {'memory_bytes', 'pids', 'count'}:
-            raise ValueError('container limits support memory_bytes, pids and count')
-        if any(
-            isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0
-            for v in values.values()
-        ):
-            raise ValueError('container growth allowances must be finite and nonnegative')
+from tools.capabilities.profile_schema import validate_resource_limits
 
 
 def container_metrics(row):

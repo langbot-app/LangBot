@@ -38,7 +38,9 @@ def check(root):
                 for module in imported_modules(node, package):
                     package_root, _, remainder = module.partition('.')
                     target = remainder.partition('.')[0]
-                    if package_root == 'tools' and target in forbidden:
+                    if (package_root == 'tools' and target in forbidden) or (
+                        layer == 'base' and package_root == 'tests'
+                    ):
                         yield f'{relative.as_posix()}:{node.lineno}: tools/{layer} must not import {module}'
                         break
 

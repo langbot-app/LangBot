@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from tools.base.common import resolve, ScenarioUnavailable
 from tools.cases.local import run_case
-from tools.capabilities.traffic import percentile
+from tools.base.common import percentile
 from tools.capabilities.api_checks import expected_access
 from tools.base.observations import read_endpoint_snapshot
 from tools.base.evidence import check_attachment, check_fields, check_response, checked

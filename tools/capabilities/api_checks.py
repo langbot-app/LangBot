@@ -3,10 +3,12 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import re
+import urllib.error
+import urllib.request
 from uuid import uuid4
 
 from tools.base.evidence import checked, declare_expected_log_anomaly
-from tools.base.common import api, require
+from tools.base.common import api, auth_headers, endpoint, require
 from tools.base.cleanup import cleanup, journal
 
 
@@ -30,6 +32,24 @@ def request(suite, row, method, path, body=None, *, expected=200, headers=None, 
         f'{method} {path}: expected HTTP {expected} with matching business status, got {status}',
     )
     return response.get('data', {}) if expected < 400 else response
+
+
+def raw_request(suite, method, path, *, headers=None, data=None):
+    request_headers = dict(auth_headers(suite) if headers is None else headers)
+    request = urllib.request.Request(
+        endpoint(suite, path),
+        method=method,
+        headers=request_headers,
+        data=data,
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        response = opener.open(request, timeout=suite.timeout(90))
+    except urllib.error.HTTPError as exc:
+        response = exc
+    with response:
+        response_headers = {key.lower(): value for key, value in response.headers.items()}
+        return response.status, response_headers, response.read()
 
 
 def expected_access(suite, row, method, path, status, started, reason):

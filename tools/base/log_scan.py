@@ -10,7 +10,6 @@ import re
 from statistics import median
 import sys
 
-import yaml
 
 from tools.base.service_logs import ANSI, TRACE, records
 
@@ -485,6 +484,8 @@ def run_command(args, argument_error):
     )
     if not paths:
         argument_error('no input logs matched')
+    import yaml
+
     raw_allowlist = yaml.safe_load(args.allowlist.read_text(encoding='utf-8'))
     if raw_allowlist is None:
         allowlist = []

@@ -86,3 +86,4 @@ Some tool tests start local HTTP servers and require loopback sockets. Plain `py
 - [Public VDB retrieval benchmark](docs/vdb-benchmark-public.md)
 - [VDB upload and RAG memory benchmark](docs/vdb-benchmark-memory.md)
 - [Public-dataset evaluation workflow](evaluation/README.md)
+- [Mutation testing pilot (`gate.py`)](docs/mutation-pilot-gate.md)

@@ -631,7 +631,7 @@ def run(args):
                     result['e2e_coverage_errors'] = errors
                     result['passed'] = False
             if args.suite == 'fuzz' and result is not None:
-                from tools.cases.fuzz import finish_evidence
+                from tools.capabilities.fuzz_oracle import finish_evidence
 
                 finish_evidence(root, args.fuzz_seed, result)
 

@@ -9,7 +9,7 @@ import os
 from urllib.parse import urlsplit
 
 from tools.base.observations import EndpointContractError, read_endpoint_snapshot
-from tools.capabilities.traffic import percentile
+from tools.base.common import percentile
 
 
 def probe(backend_url, requests, concurrency, timeout, max_error_rate, budgets):
