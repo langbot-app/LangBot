@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -164,3 +166,16 @@ class LineFindingsTests(unittest.TestCase):
         self.assertEqual(report['ranges'], [[2, 3]])
         self.assertEqual(report['timestamped_line_count'], 0)
         self.assertEqual([(row['line'], row['kind']) for row in report['findings']], [(2, 'unclosed_client_session')])
+
+    def test_findings_json_runs_without_pyyaml(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / 'backend.log'
+            log_path.write_text('2026-12-02 12:00:00 ERROR unhandled boom\n', encoding='utf-8')
+            code = (
+                'import sys; sys.modules["yaml"] = None; '
+                'from tools.runners.log_scan import main; '
+                f'raise SystemExit(main(["--input", {str(log_path)!r}, "--findings-json"]))'
+            )
+            proc = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(len(payload['findings']), 1)

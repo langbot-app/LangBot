@@ -5,8 +5,6 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
-import urllib.error
-import urllib.request
 from uuid import uuid4
 
 from tools.cases import storage as storage
@@ -14,9 +12,9 @@ from tools.cases import platform_storage as platform_storage
 from tools.cases import skill_exec as skill_execution
 from tools.cases import vector_skill as publications
 from tools.base.evidence import checked
-from tools.capabilities.api_checks import rejection_probe
+from tools.capabilities.api_checks import raw_request, rejection_probe
 from tools.base.cleanup import cleanup, journal
-from tools.base.common import ScenarioUnavailable, api, auth_headers, endpoint, require
+from tools.base.common import ScenarioUnavailable, api, auth_headers, require
 from tools.base.common import resolve
 
 GROUP = 'resources'
@@ -65,24 +63,6 @@ def add_cases(profile):
         profile['cases'].append({'name': name, 'scenario': name, 'stage': 'storage', 'expect': name.upper() + '_OK'})
     for name, stage in (('file_upload_roundtrip', 'storage'), ('platform_bidirectional_flow', 'platform')):
         profile['cases'].append({'name': name, 'scenario': name, 'stage': stage, 'expect': name.upper() + '_OK'})
-
-
-def raw_request(suite, method, path, *, headers=None, data=None):
-    request_headers = dict(auth_headers(suite) if headers is None else headers)
-    request = urllib.request.Request(
-        endpoint(suite, path),
-        method=method,
-        headers=request_headers,
-        data=data,
-    )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        response = opener.open(request, timeout=suite.timeout(90))
-    except urllib.error.HTTPError as exc:
-        response = exc
-    with response:
-        response_headers = {key.lower(): value for key, value in response.headers.items()}
-        return response.status, response_headers, response.read()
 
 
 def upload_artifact(suite, filename, content, *, headers, mime_type='application/octet-stream', ttl_seconds=3600):

@@ -95,3 +95,7 @@ def number(value, label, *, minimum=0, integer=False):
         raise ValueError(f'{label} must be a finite number')
     if value < minimum or (integer and not isinstance(value, int)):
         raise ValueError(f'{label} must be {"an integer " if integer else ""}>= {minimum}')
+
+
+def percentile(values, fraction):
+    return sorted(values)[max(0, math.ceil(len(values) * fraction) - 1)] if values else None

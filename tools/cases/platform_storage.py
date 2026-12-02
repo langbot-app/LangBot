@@ -9,7 +9,7 @@ import time
 from uuid import uuid4
 
 from tools.base.evidence import checked
-from tools.capabilities.api_checks import check, expected_access, owned_resource, request, user_headers
+from tools.capabilities.api_checks import check, expected_access, owned_resource, raw_request, request, user_headers
 from tools.cases.live import (
     OneBotSandboxPeer,
     _onebot_ws_uri,
@@ -20,8 +20,6 @@ from tools.base.cleanup import journal
 
 
 def multipart_upload(suite, path, filename, content, *, headers, mime_type):
-    from tools.cases.resource import raw_request
-
     boundary = 'qa' + uuid4().hex
     body = (
         (
@@ -51,8 +49,6 @@ def _expected_monitoring_sessions(peer):
 
 def file_upload_roundtrip(suite, case, row):
     """Exercise the public legacy image route and the Artifact byte owner."""
-    from tools.cases.resource import raw_request
-
     headers = auth_headers(suite)
     marker = 'qa-file-' + uuid4().hex
     filename = marker + '.png'
@@ -222,8 +218,6 @@ def file_upload_roundtrip(suite, case, row):
 
 
 def _verify_webhook_boundary(suite, row):
-    from tools.cases.resource import raw_request
-
     bot_uuid = str(uuid4())
     path = '/bots/' + bot_uuid
     started = datetime.now(timezone.utc)
