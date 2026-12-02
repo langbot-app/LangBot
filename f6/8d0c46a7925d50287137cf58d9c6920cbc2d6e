@@ -1,0 +1,18 @@
+src/langbot/pkg/vector/vdbs/seekdb.py
+  h_646b9ba2de3fc4 20,28-99,229-231,240-249,253,271-277,279-300,438,441,445,451-454,456-458,461,464-487
+tests/integration/vector/test_seekdb.py
+  h_646b9ba2de3fc4 216-256
+tests/unit_tests/vector/test_seekdb.py
+  h_646b9ba2de3fc4 123,135-139,160-185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f68d0c46a7925d50287137cf58d9c6920cbc2d6e",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
