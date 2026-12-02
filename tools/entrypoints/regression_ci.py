@@ -28,8 +28,10 @@ from tools.regression.regression_plugins import (
     prepare_published_plugins,
     prepare_source_plugins,
 )
-from tools.regression.regression_local_cases import DEFAULT_GROUPS, api, require
-from tools.entrypoints.regression_suite import Suite, number, validate
+from tools.regression.common import api, require
+from tools.regression.regression_local_cases import DEFAULT_GROUPS
+from tools.regression.common import number
+from tools.entrypoints.regression_suite import Suite, validate
 from tools.entrypoints.regression_traffic import owned_box_containers
 from tools.regression.observations import read_endpoint_snapshot
 

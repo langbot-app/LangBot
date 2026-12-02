@@ -6,7 +6,7 @@ import re
 from uuid import uuid4
 
 from tools.regression.evidence import checked, declare_expected_log_anomaly
-from tools.regression.regression_local_cases import api, require
+from tools.regression.common import api, require
 from tools.regression.resource_cleanup import cleanup, journal
 
 

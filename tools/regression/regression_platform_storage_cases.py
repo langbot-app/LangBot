@@ -15,7 +15,7 @@ from tools.regression.regression_live_cases import (
     _onebot_ws_uri,
     _run_onebot_turn,
 )
-from tools.regression.regression_local_cases import api, auth_headers, require
+from tools.regression.common import api, auth_headers, require
 from tools.regression.resource_cleanup import journal
 
 

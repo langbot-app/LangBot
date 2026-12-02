@@ -30,7 +30,7 @@ from tools.regression.regression_live_cases import (
     validate_live_adapter_config,
     validate_live_embedding_config,
 )
-from tools.regression.regression_local_cases import api, require
+from tools.regression.common import api, require
 from tools.regression.regression_plugins import install_plugins, package_marketplace, prepare_source_plugins
 
 sys.path.insert(0, str(ROOT))

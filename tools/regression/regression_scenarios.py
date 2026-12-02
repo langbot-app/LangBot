@@ -144,7 +144,7 @@ class ExecutionWindow:
         return time.monotonic() < self.admission_deadline
 
     def sample(self):
-        from tools.entrypoints.regression_suite import resolve
+        from tools.regression.common import resolve
         from tools.entrypoints.regression_traffic import owned_box_containers, sample_containers
         from tools.regression.observations import read_endpoint_snapshot, read_process_snapshot
 
