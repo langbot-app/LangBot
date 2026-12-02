@@ -122,6 +122,44 @@ const viVN = {
     },
   },
   workspaceSandbox: {
+    available: 'Khả dụng',
+    activeBadge: 'Đang dùng',
+    selectTitle: 'Chọn môi trường thực thi',
+    testConnection: 'Kiểm tra kết nối',
+    connectionOk: 'Đã kết nối',
+    noStdioMcpShort: 'Không hỗ trợ stdio MCP',
+    customizeLimits: 'Tùy chỉnh',
+    collapseLimits: 'Thu gọn',
+    saveConfig: 'Lưu cấu hình',
+    saveAndSwitch: 'Lưu và chuyển sang {{backend}}',
+    unsavedChanges: 'Có thay đổi chưa lưu',
+    backendDescriptions: {
+      docker: 'Cô lập container cục bộ',
+      e2b: 'Sandbox đám mây từ xa',
+      nsjail: 'Cô lập nhân nhẹ',
+    },
+    limitGroups: {
+      perSandbox: 'Tài nguyên mỗi sandbox',
+      runtimePolicy: 'Thực thi và đồng thời',
+    },
+    limitSummary: {
+      cpus: '{{value}} vCPU',
+      memory: '{{value}} MiB',
+      quota: 'Đĩa {{value}} MiB',
+      timeout: 'Hết hạn {{value}}s',
+      idle: 'Rảnh {{value}}s',
+      sessions: 'Tối đa {{value}} sandbox',
+    },
+    e2bHints: {
+      apiUrl:
+        'URL API điều khiển E2B dùng để tạo và quản lý sandbox (E2B_API_URL). Với E2B Cloud thường là https://api.e2b.app; với dịch vụ tự triển khai hoặc bên thứ ba, xem trong bảng điều khiển hoặc tài liệu nhà cung cấp.',
+      sandboxUrl:
+        'URL proxy sandbox dùng để chạy lệnh và truyền tệp (E2B_SANDBOX_URL). Lấy từ bảng điều khiển nhà cung cấp hoặc cấu hình proxy.',
+      apiKey:
+        'API Key E2B để xác thực, tạo trong bảng điều khiển E2B hoặc nhà cung cấp. Khóa đã lưu không hiển thị lại; cần nhập lại khi đổi URL dịch vụ.',
+      template:
+        'Tên hoặc ID mẫu sandbox xác định môi trường cài sẵn (mặc định: base). Xem danh sách mẫu trong bảng điều khiển nhà cung cấp hoặc qua `e2b template ls`.',
+    },
     quotaCheck:
       'Hạn ngạch đĩa được kiểm tra trước và sau lệnh, không liên tục.',
     testRun: 'Chạy thử',
@@ -136,6 +174,8 @@ const viVN = {
     limitUnsupported: 'Môi trường hoặc chính sách không hỗ trợ',
     e2bLimitUnsupported:
       'Do mẫu hoặc dịch vụ E2B quản lý; không hỗ trợ cấu hình này',
+    nsjailCgroupUnsupported:
+      'Máy chủ này chưa bật giới hạn cgroup cho nsjail; sẽ tự động hỗ trợ khi bật cgroup v2 (hoặc cấu hình box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Nhập giá trị trong phạm vi hiển thị',
 
     confirm: 'Xác nhận và lưu',
@@ -169,7 +209,22 @@ const viVN = {
       cpus: 'Lõi CPU',
       memory_mb: 'Bộ nhớ (MiB)',
       pids_limit: 'Giới hạn tiến trình',
-      workspace_quota_mb: 'Hạn ngạch đĩa (MiB)',
+      workspace_quota_mb: 'Hạn ngạch đĩa sandbox (MiB)',
+    },
+    limitHints: {
+      timeout_sec:
+        'Thời gian tối đa cho mỗi lệnh; quá hạn sẽ dừng lệnh và đặt lại sandbox.',
+      idle_ttl_sec:
+        'Thời gian không hoạt động trước khi một sandbox tự động dừng và giải phóng tài nguyên.',
+      max_sessions:
+        'Tổng số sandbox được phép chạy đồng thời tối đa trong không gian làm việc này.',
+      cpus: 'Giới hạn số lõi CPU cho mỗi sandbox (hỗ trợ số thập phân, ví dụ 0.5).',
+      memory_mb:
+        'Bộ nhớ tối đa cho mỗi sandbox (MiB); vượt quá có thể bị hệ thống dừng do OOM.',
+      pids_limit:
+        'Số tiến trình và luồng tối đa trong mỗi sandbox để tránh cạn kiệt tiến trình.',
+      workspace_quota_mb:
+        'Giới hạn dung lượng đĩa cho thư mục /workspace của mỗi sandbox; kiểm tra trước và sau khi chạy lệnh.',
     },
     reasons: {
       resource_not_found: 'Requested service resource not found',
@@ -203,11 +258,6 @@ const viVN = {
       invalid_configuration: 'URL hoặc thông tin xác thực E2B chưa đầy đủ',
       not_checked: 'Cấu hình đã đổi; hãy kiểm tra lại',
     },
-    inUse: 'In use',
-    available: 'Available',
-    e2bTitle: 'E2B connection',
-    limitsSet: '{{count}} custom limits',
-    limitsDefault: 'Using the defaults of the environment',
   },
   workspaceLanguage: {
     label: 'Ngôn ngữ không gian làm việc',
@@ -6659,6 +6709,51 @@ const viVN = {
     replaceDescription:
       'Prompt hiện tại sẽ bị ghi đè (vẫn có thể hủy trước khi lưu).',
     selectHint: 'Chọn một prompt bên trái để xem',
+  },
+  usePrompt: {
+    title: 'Dùng prompt',
+    fromSpace: 'Từ LangBot Space',
+    showContent: 'Xem prompt',
+    hideContent: 'Ẩn prompt',
+    applyTo: 'Áp dụng cho',
+    applyToHint: 'Chọn một mục có sẵn hoặc tạo mới',
+    targetPipeline: 'Chat',
+    targetAgent: 'Agent',
+    kindMismatch:
+      'Prompt này được viết cho tình huống khác. Hãy kiểm tra trước khi áp dụng cho {{target}}.',
+    search: 'Tìm {{target}}',
+    createNew: '{{target}} mới',
+    createNewHint: 'Tạo với prompt này, có thể chỉnh sau',
+    noMatch: 'Không có kết quả',
+    name: 'Tên',
+    runner: 'trình chạy',
+    runnerPlaceholder: 'Chọn trình chạy',
+    noPromptRunner:
+      'Chưa có trình chạy nào hỗ trợ prompt. Hãy cài LocalAgent trong Tiện ích mở rộng trước.',
+    inspecting: 'Đang đọc cấu hình…',
+    inspectFailed: 'Không đọc được cấu hình',
+    noPromptField: 'trình chạy này không có cài đặt prompt',
+    noPromptFieldHint:
+      '"{{runner}}" không dùng prompt. Hãy chọn mục khác hoặc tạo mới.',
+    currentRunner: 'trình chạy: {{runner}}',
+    modeReplace: 'Thay thế',
+    modeAppend: 'Nối thêm',
+    currentWillBeReplaced: 'Prompt hiện tại sẽ bị thay thế:',
+    currentWillBeKept: 'Prompt mới sẽ được nối sau prompt hiện tại:',
+    currentEmpty: 'Prompt hiện tại đang trống, sẽ điền prompt này vào.',
+    footerNew: 'Tạo {{target}} mới với prompt này',
+    footerExisting: 'Ghi prompt vào cấu hình đã chọn và có hiệu lực ngay',
+    createAndApply: 'Tạo và áp dụng',
+    apply: 'Áp dụng',
+    applied: 'Đã áp dụng prompt',
+    applyFailed: 'Áp dụng thất bại: ',
+    loadFailed: 'Không tải được prompt',
+    invalidLink: 'Liên kết không hợp lệ',
+    invalidLinkHint:
+      'Liên kết này không có prompt. Hãy quay lại LangBot Space và nhấn "Dùng" lần nữa.',
+    noPermission: 'Không có quyền chỉnh sửa',
+    noPermissionHint:
+      'Bạn chỉ có quyền xem trong Workspace này. Hãy liên hệ quản trị viên hoặc chuyển sang Workspace bạn quản lý.',
   },
   spaceShare: {
     modeNew: 'Đăng mới',

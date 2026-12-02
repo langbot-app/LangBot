@@ -104,7 +104,7 @@ class _MalformedJsonRouterGroup(group.RouterGroup):
     async def initialize(self) -> None:
         @self.route('', methods=['POST'], auth_type=group.AuthType.NONE)
         async def _():
-            await quart.request.json
+            await group.require_json_object()
             return self.success()
 
 
@@ -132,7 +132,8 @@ async def test_unhandled_http_error_returns_generic_body_and_correlated_request_
     assert 'do-not-return' not in (await response.get_data(as_text=True))
 
 
-async def test_malformed_json_returns_bad_request_without_internal_error_log():
+@pytest.mark.parametrize('body', [b'{', b'[]', b'null', b'"text"', b'0', b'false'])
+async def test_invalid_object_payload_returns_bad_request_without_internal_error_log(body):
     logger = Mock()
     application = SimpleNamespace(logger=logger)
     quart_app = quart.Quart(__name__)
@@ -140,7 +141,7 @@ async def test_malformed_json_returns_bad_request_without_internal_error_log():
 
     response = await quart_app.test_client().post(
         '/malformed-json-test',
-        data=b'{',
+        data=body,
         headers={'Content-Type': 'application/json'},
     )
 

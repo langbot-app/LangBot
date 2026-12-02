@@ -1547,15 +1547,28 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
         '/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'docker', 'limits': limits}
     )
     assert response.status_code == 200, await response.get_json()
-    assert (await response.get_json())['data']['limits'] == limits
+    saved_data = (await response.get_json())['data']
+    assert saved_data['limits'] == limits
+    assert saved_data['limit_caps'] == {}
     assert not any(call.get('validate_e2b_template') for call in calls)
     stored = await get_settings(ap, ws)
-    for invalid in ({'cpus': 999}, {'timeout_sec': 0}, {'max_sessions': True}, {'unknown': 1}):
+    for invalid in ({'timeout_sec': 0}, {'max_sessions': True}, {'max_sessions': 1025}, {'unknown': 1}):
         response = await http.put(
             '/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'docker', 'limits': invalid}
         )
         assert response.status_code == 400, await response.get_json()
         assert await get_settings(ap, ws) == stored
+    ap.instance_config.data.setdefault('box', {})['workspace_limit_caps'] = {'cpus': 8}
+    try:
+        capped_view = (await (await http.get('/api/v1/workspaces/current/sandbox', headers=headers)).get_json())['data']
+        assert capped_view['limit_caps'] == {'cpus': 8}
+        response = await http.put(
+            '/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'docker', 'limits': {'cpus': 999}}
+        )
+        assert response.status_code == 400, await response.get_json()
+        assert await get_settings(ap, ws) == stored
+    finally:
+        ap.instance_config.data['box'].pop('workspace_limit_caps', None)
     response = await http.put(
         '/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'e2b', 'limits': {'memory_mb': 64}}
     )

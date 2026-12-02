@@ -8,6 +8,7 @@ import type {
 } from '@/app/infra/entities/space-share';
 import PromptLibraryDialog from './PromptLibraryDialog';
 import SharePromptDialog from './SharePromptDialog';
+import { mergePromptMessages, type PromptApplyMode } from './apply-prompt';
 
 /**
  * Compact entry points above a prompt-editor field: open the Space prompt
@@ -27,23 +28,8 @@ export default function PromptLibraryToolbar({
   const [shareOpen, setShareOpen] = useState(false);
   const hasContent = value.some((m) => (m.content || '').trim() !== '');
 
-  const apply = (messages: PromptMessage[], mode: 'replace' | 'append') => {
-    if (mode === 'replace' || !hasContent) {
-      onChange(messages);
-      return;
-    }
-    // Append: the library system prompt extends the current one, extra
-    // few-shot turns are added at the end.
-    const [current, ...rest] = value;
-    const [incoming, ...incomingRest] = messages;
-    const system = {
-      role: 'system',
-      content: [current?.content || '', incoming?.content || '']
-        .filter((s) => s.trim())
-        .join('\n\n'),
-    };
-    onChange([system, ...rest, ...incomingRest]);
-  };
+  const apply = (messages: PromptMessage[], mode: PromptApplyMode) =>
+    onChange(mergePromptMessages(value, messages, mode));
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-1.5">

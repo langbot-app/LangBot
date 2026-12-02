@@ -352,7 +352,7 @@ class Routes:
                 name = binding['profile']
                 if name not in profiles:
                     path = Path(__file__).resolve().parents[1] / 'profiles' / f'{name}.json'
-                    if name in ('api', 'state', 'isolation', 'plugin-lifecycle', 'cli'):
+                    if name in ('api', 'state', 'isolation', 'plugin-lifecycle', 'cli', 'fuzz'):
                         from tools.entrypoints.regression_ci import suite_profile
 
                         profile, _ = suite_profile(name, 'catalog-test')

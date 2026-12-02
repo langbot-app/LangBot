@@ -126,15 +126,53 @@ const enUS = {
     },
   },
   workspaceSandbox: {
+    available: 'Available',
+    activeBadge: 'Active',
+    selectTitle: 'Choose execution environment',
+    testConnection: 'Test connection',
+    connectionOk: 'Connected',
+    noStdioMcpShort: 'No stdio MCP',
+    customizeLimits: 'Customize',
+    collapseLimits: 'Collapse',
+    saveConfig: 'Save changes',
+    saveAndSwitch: 'Save & switch to {{backend}}',
+    unsavedChanges: 'Unsaved changes',
+    backendDescriptions: {
+      docker: 'Local container isolation',
+      e2b: 'Cloud remote sandbox',
+      nsjail: 'Lightweight kernel isolation',
+    },
+    limitGroups: {
+      perSandbox: 'Per-sandbox resources',
+      runtimePolicy: 'Runtime & concurrency',
+    },
+    limitSummary: {
+      cpus: '{{value}} vCPU',
+      memory: '{{value}} MiB',
+      quota: 'Disk {{value}} MiB',
+      timeout: 'Timeout {{value}}s',
+      idle: 'Idle {{value}}s',
+      sessions: 'Up to {{value}} sandboxes',
+    },
+    e2bHints: {
+      apiUrl:
+        'E2B control-plane API URL used to create and manage sandboxes (E2B_API_URL). For E2B Cloud this is typically https://api.e2b.app; for self-hosted or compatible providers, check your provider dashboard or deployment docs.',
+      sandboxUrl:
+        'Sandbox proxy endpoint used to run commands and transfer files (E2B_SANDBOX_URL). Obtain this from your provider console or self-hosted proxy configuration.',
+      apiKey:
+        'E2B API key for authentication, created in the E2B dashboard or your provider console. Stored keys are never returned; re-enter when changing service URLs.',
+      template:
+        'Template name or ID defining the sandbox environment (default: base). Find available templates in your provider dashboard or by running `e2b template ls`.',
+    },
     quotaCheck:
       'Disk quotas are checked before and after commands, not continuously.',
     testRun: 'Test run',
     testRunCost:
       'Creates a temporary sandbox, uses one slot and may incur charges.',
     checkHint:
-      'Lightweight checks do not create a sandbox. Test run is optional.',
+      'Saving runs lightweight checks without creating a sandbox. Use "Test connection" to verify end-to-end execution.',
     queryUnsupported:
-      'This service does not expose template queries; the template is unverified. You can save or run an optional test.',
+      'This service does not expose template queries; the template is unverified. You can save directly or click "Test connection".',
     limitsTitle: 'Workspace limits',
     limitsHelp:
       'Blank values inherit deployment defaults. Changes apply to new tasks only.',
@@ -143,6 +181,8 @@ const enUS = {
     limitUnsupported: 'Unsupported by this backend or deployment policy',
     e2bLimitUnsupported:
       'Controlled by the E2B template/service; this setting is unsupported',
+    nsjailCgroupUnsupported:
+      'nsjail cgroup limits are not enabled on this host; enabled automatically when the host supports cgroup v2 (or configures box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Enter values within the displayed bounds',
 
     confirm: 'Confirm and save',
@@ -177,7 +217,22 @@ const enUS = {
       cpus: 'CPU cores',
       memory_mb: 'Memory (MiB)',
       pids_limit: 'Process limit',
-      workspace_quota_mb: 'Workspace disk quota (MiB)',
+      workspace_quota_mb: 'Sandbox disk quota (MiB)',
+    },
+    limitHints: {
+      timeout_sec:
+        'Maximum execution time for a single command; timed-out commands are terminated and reset the sandbox.',
+      idle_ttl_sec:
+        'Time before an idle sandbox is automatically stopped and reclaimed to free resources.',
+      max_sessions:
+        'Maximum number of active sandbox instances allowed concurrently in this workspace.',
+      cpus: 'CPU core limit per sandbox (supports decimals, e.g. 0.5 for half a core).',
+      memory_mb:
+        'Maximum memory per sandbox in MiB; exceeding this limit may OOM-kill processes.',
+      pids_limit:
+        'Maximum number of processes and threads per sandbox, preventing fork bombs and process exhaustion.',
+      workspace_quota_mb:
+        'Disk space limit for the working directory (/workspace) inside each sandbox; checked before and after commands, not enforced continuously.',
     },
     reasons: {
       resource_not_found: 'Requested service resource not found',
@@ -212,11 +267,6 @@ const enUS = {
       invalid_configuration: 'E2B URLs or credentials are incomplete',
       not_checked: 'Configuration changed; check again',
     },
-    inUse: 'In use',
-    available: 'Available',
-    e2bTitle: 'E2B connection',
-    limitsSet: '{{count}} custom limits',
-    limitsDefault: 'Using the defaults of the environment',
   },
   workspaceLanguage: {
     label: 'Workspace language',
@@ -6713,6 +6763,52 @@ const enUS = {
     replaceDescription:
       'The current prompt will be overwritten (you can still discard before saving).',
     selectHint: 'Select a prompt on the left to preview',
+  },
+  usePrompt: {
+    title: 'Use prompt',
+    fromSpace: 'From LangBot Space',
+    showContent: 'Show prompt',
+    hideContent: 'Hide prompt',
+    applyTo: 'Apply to',
+    applyToHint: 'Pick an existing one or create a new one',
+    targetPipeline: 'Chat',
+    targetAgent: 'Agent',
+    kindMismatch:
+      'This prompt was written for a different scenario. Check that it fits before applying it to a {{target}}.',
+    search: 'Search {{target}}',
+    createNew: 'New {{target}}',
+    createNewHint: 'Create it with this prompt; you can adjust it later',
+    noMatch: 'No matches',
+    name: 'Name',
+    runner: 'Runner',
+    runnerPlaceholder: 'Choose a runner',
+    noPromptRunner:
+      'No installed runner supports prompts. Install LocalAgent from Extensions first.',
+    inspecting: 'Reading configuration…',
+    inspectFailed: 'Could not read the configuration',
+    noPromptField: 'This runner has no prompt setting',
+    noPromptFieldHint:
+      '"{{runner}}" does not use a prompt. Pick another target or create a new one.',
+    currentRunner: 'Runner: {{runner}}',
+    modeReplace: 'Replace',
+    modeAppend: 'Append',
+    currentWillBeReplaced: 'The current prompt will be replaced:',
+    currentWillBeKept: 'The new prompt will be appended after the current one:',
+    currentEmpty: 'The current prompt is empty; this prompt will be filled in.',
+    footerNew: 'Creates a new {{target}} with this prompt',
+    footerExisting:
+      'Writes the prompt into the selected configuration; it takes effect immediately',
+    createAndApply: 'Create and apply',
+    apply: 'Apply',
+    applied: 'Prompt applied',
+    applyFailed: 'Could not apply: ',
+    loadFailed: 'Could not load the prompt',
+    invalidLink: 'Invalid link',
+    invalidLinkHint:
+      'This link has no prompt. Go back to LangBot Space and click "Use" again.',
+    noPermission: 'No permission to edit',
+    noPermissionHint:
+      'You can only view resources in this Workspace. Ask an admin, or switch to a Workspace you manage.',
   },
   spaceShare: {
     modeNew: 'Publish as new',

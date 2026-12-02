@@ -120,6 +120,8 @@ def upgrade() -> None:
     )
     reports = {}
     for row in bind.execute(sa.select(bots)).mappings().all():
+        # Bots that predate the upgrade; the upgrade checks only concern these.
+        reports.setdefault(_scope(row), {}).setdefault('bots', []).append(row['uuid'])
         values: dict = {}
         if not bots_had_policy or _json(row['message_policy']) == {}:
             values['message_policy'] = policy_schema.neutral_policy()

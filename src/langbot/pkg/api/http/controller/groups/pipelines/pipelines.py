@@ -46,7 +46,7 @@ class PipelinesRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(request_context: RequestContext) -> str:
-            pipeline_data = await quart.request.json
+            pipeline_data = await group.require_json_object()
             create_as_default = pipeline_data.get('is_default') is True
             try:
                 pipeline_uuid = await self.ap.pipeline_service.create_pipeline(
@@ -96,7 +96,7 @@ class PipelinesRouterGroup(group.RouterGroup):
         async def _(pipeline_uuid: str, request_context: RequestContext) -> str:
             quart.g.operation_log_resource_id = pipeline_uuid
             if quart.request.method == 'PUT':
-                json_data = await quart.request.json
+                json_data = await group.require_json_object()
                 try:
                     previous = await self.ap.pipeline_service.get_pipeline(request_context, pipeline_uuid)
                 except Exception:
@@ -167,7 +167,7 @@ class PipelinesRouterGroup(group.RouterGroup):
         )
         async def _(pipeline_uuid: str, request_context: RequestContext) -> str:
             quart.g.operation_log_resource_id = pipeline_uuid
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             # Capture "what was bound before" so the trace answers "what changed
             # into what": without this the log could only say an extension was
             # configured, never which binding was added or removed.

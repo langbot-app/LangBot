@@ -123,6 +123,44 @@ const ruRU = {
     },
   },
   workspaceSandbox: {
+    available: 'Доступно',
+    activeBadge: 'Активно',
+    selectTitle: 'Выбор среды выполнения',
+    testConnection: 'Проверить подключение',
+    connectionOk: 'Подключено',
+    noStdioMcpShort: 'Без stdio MCP',
+    customizeLimits: 'Настроить',
+    collapseLimits: 'Свернуть',
+    saveConfig: 'Сохранить настройки',
+    saveAndSwitch: 'Сохранить и переключить на {{backend}}',
+    unsavedChanges: 'Есть несохранённые изменения',
+    backendDescriptions: {
+      docker: 'Локальная изоляция в контейнере',
+      e2b: 'Облачная удалённая песочница',
+      nsjail: 'Лёгкая изоляция ядра',
+    },
+    limitGroups: {
+      perSandbox: 'Ресурсы на одну песочницу',
+      runtimePolicy: 'Выполнение и параллелизм',
+    },
+    limitSummary: {
+      cpus: '{{value}} vCPU',
+      memory: '{{value}} MiB',
+      quota: 'Диск {{value}} MiB',
+      timeout: 'Тайм-аут {{value}}с',
+      idle: 'Простой {{value}}с',
+      sessions: 'До {{value}} песочниц',
+    },
+    e2bHints: {
+      apiUrl:
+        'URL управляющего API E2B для создания и управления песочницами (E2B_API_URL). Для E2B Cloud обычно https://api.e2b.app; для self-hosted и сторонних провайдеров смотрите панель или документацию.',
+      sandboxUrl:
+        'URL прокси песочниц для выполнения команд и передачи файлов (E2B_SANDBOX_URL). Берётся из консоли провайдера или конфигурации прокси.',
+      apiKey:
+        'API-ключ E2B для аутентификации, создаётся в панели E2B или провайдера. После сохранения не отображается; при смене URL введите ключ заново.',
+      template:
+        'Имя или ID шаблона песочницы (по умолчанию base). Список шаблонов доступен в панели провайдера или через `e2b template ls`.',
+    },
     quotaCheck: 'Квота диска проверяется до и после команд, а не непрерывно.',
     testRun: 'Пробный запуск',
     testRunCost:
@@ -139,6 +177,8 @@ const ruRU = {
     limitUnsupported: 'Не поддерживается средой или политикой',
     e2bLimitUnsupported:
       'Управляется шаблоном или сервисом E2B; настройка недоступна',
+    nsjailCgroupUnsupported:
+      'Ограничения cgroup для nsjail не включены на этом хосте; поддержка включится автоматически при cgroup v2 (или настройке box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Введите значения в указанных пределах',
 
     confirm: 'Подтвердить и сохранить',
@@ -172,7 +212,22 @@ const ruRU = {
       cpus: 'Ядра CPU',
       memory_mb: 'Память (MiB)',
       pids_limit: 'Лимит процессов',
-      workspace_quota_mb: 'Квота диска (MiB)',
+      workspace_quota_mb: 'Квота диска песочницы (MiB)',
+    },
+    limitHints: {
+      timeout_sec:
+        'Максимальное время выполнения одной команды; при превышении команда прерывается, а песочница сбрасывается.',
+      idle_ttl_sec:
+        'Время простоя песочницы до автоматической остановки и освобождения ресурсов.',
+      max_sessions:
+        'Максимальное число одновременно активных песочниц в этом рабочем пространстве.',
+      cpus: 'Лимит ядер CPU на одну песочницу (поддерживаются дробные значения, например 0.5).',
+      memory_mb:
+        'Максимальный объём памяти на одну песочницу (MiB); при превышении процессы могут завершиться по OOM.',
+      pids_limit:
+        'Максимальное число процессов и потоков в одной песочнице для защиты от fork-бомб.',
+      workspace_quota_mb:
+        'Лимит дискового пространства каталога /workspace на одну песочницу; проверяется до и после выполнения команд.',
     },
     reasons: {
       resource_not_found: 'Requested service resource not found',
@@ -206,11 +261,6 @@ const ruRU = {
       invalid_configuration: 'URL или учётные данные E2B не заполнены',
       not_checked: 'Настройки изменены; проверьте снова',
     },
-    inUse: 'In use',
-    available: 'Available',
-    e2bTitle: 'E2B connection',
-    limitsSet: '{{count}} custom limits',
-    limitsDefault: 'Using the defaults of the environment',
   },
   workspaceLanguage: {
     label: 'Язык рабочего пространства',
@@ -6723,6 +6773,52 @@ const ruRU = {
     replaceDescription:
       'Текущий промпт будет перезаписан (до сохранения можно отменить).',
     selectHint: 'Выберите промпт слева',
+  },
+  usePrompt: {
+    title: 'Использовать промпт',
+    fromSpace: 'Из LangBot Space',
+    showContent: 'Показать промпт',
+    hideContent: 'Скрыть промпт',
+    applyTo: 'Применить к',
+    applyToHint: 'Выберите существующий или создайте новый',
+    targetPipeline: 'Чат',
+    targetAgent: 'Agent',
+    kindMismatch:
+      'Этот промпт написан для другого сценария. Проверьте, подходит ли он, прежде чем применять к: {{target}}.',
+    search: 'Поиск: {{target}}',
+    createNew: 'Создать: {{target}}',
+    createNewHint: 'Создаётся с этим промптом, позже можно изменить',
+    noMatch: 'Ничего не найдено',
+    name: 'Название',
+    runner: 'исполнитель',
+    runnerPlaceholder: 'Выберите исполнитель',
+    noPromptRunner:
+      'Нет исполнитель с поддержкой промптов. Сначала установите LocalAgent в разделе расширений.',
+    inspecting: 'Чтение конфигурации…',
+    inspectFailed: 'Не удалось прочитать конфигурацию',
+    noPromptField: 'У этого исполнитель нет настройки промпта',
+    noPromptFieldHint:
+      '«{{runner}}» не использует промпт. Выберите другую цель или создайте новую.',
+    currentRunner: 'исполнитель: {{runner}}',
+    modeReplace: 'Заменить',
+    modeAppend: 'Дополнить',
+    currentWillBeReplaced: 'Текущий промпт будет заменён:',
+    currentWillBeKept: 'Новый промпт будет добавлен после текущего:',
+    currentEmpty: 'Текущий промпт пуст, он будет заполнен этим.',
+    footerNew: 'Будет создан новый объект ({{target}}) с этим промптом',
+    footerExisting:
+      'Промпт будет записан в выбранную конфигурацию и сразу вступит в силу',
+    createAndApply: 'Создать и применить',
+    apply: 'Применить',
+    applied: 'Промпт применён',
+    applyFailed: 'Не удалось применить: ',
+    loadFailed: 'Не удалось загрузить промпт',
+    invalidLink: 'Недействительная ссылка',
+    invalidLinkHint:
+      'В ссылке нет промпта. Вернитесь в LangBot Space и снова нажмите «Использовать».',
+    noPermission: 'Нет прав на изменение',
+    noPermissionHint:
+      'В этом Workspace у вас только просмотр. Обратитесь к администратору или переключитесь на Workspace, которым управляете.',
   },
   spaceShare: {
     modeNew: 'Опубликовать как новое',

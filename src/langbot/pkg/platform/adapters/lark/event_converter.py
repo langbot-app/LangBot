@@ -7,6 +7,7 @@ import lark_oapi
 from lark_oapi.api.im.v1 import EventMessage, GetMessageRequest, Message
 
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
+from langbot.pkg.platform import lark_resource
 from langbot.pkg.platform.adapters.lark.message_converter import LarkMessageConverter
 from langbot.pkg.platform.adapters.lark.types import ADAPTER_NAME
 from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
@@ -145,6 +146,7 @@ class LarkEventConverter(abstract_platform_adapter.AbstractEventConverter):
         message = event.event.message
         message_chain = await LarkMessageConverter.target2yiri(message, api_client)
         await LarkEventConverter._append_quote_content(message, message_chain, api_client)
+        lark_resource.bind_tenant(message_chain, getattr(getattr(event, 'header', None), 'tenant_key', None))
 
         sender = LarkEventConverter.user_from_event(event)
         chat_type = platform_entities.ChatType.PRIVATE

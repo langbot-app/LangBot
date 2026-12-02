@@ -54,6 +54,7 @@ SUITE_BUDGETS = {
     'endurance': 900,
     'api': 600,
     'state': 300,
+    'fuzz': 600,
     'isolation': 300,
     'plugin-lifecycle': 600,
     'cli': 180,
@@ -90,7 +91,7 @@ def apply_thread_drift_allowance(profile, allowance):
     return profile
 
 
-def suite_profile(name, run_id, groups=(), api_seed=1, load_settings=None, *, api_fixed_only=False):
+def suite_profile(name, run_id, groups=(), api_seed=1, load_settings=None, *, api_fixed_only=False, fuzz_seed=20261201):
     profile_path = ROOT / 'tools/profiles' / ('endurance.json' if name == 'endurance' else 'smoke.json')
     if name in ('scenarios', 'daily'):
         from tools.regression.regression_scenarios import expanded_profile
@@ -116,6 +117,14 @@ def suite_profile(name, run_id, groups=(), api_seed=1, load_settings=None, *, ap
         from tools.regression.regression_plugin_lifecycle import add_cases
 
         profile.update(resources=[], cases=[], coverage_suite='plugin-lifecycle')
+        add_cases(profile)
+    if name == 'fuzz':
+        from tools.regression.regression_fuzz import add_cases
+
+        fixtures = {'mock_provider', 'chat_model', 'embedding_provider', 'embedding_model', 'knowledge_base'}
+        profile['resources'] = [item for item in profile['resources'] if item['id'] in fixtures]
+        profile.update(cases=[], coverage_suite='fuzz')
+        profile['vars']['fuzz_seed'] = fuzz_seed
         add_cases(profile)
     if name == 'cli':
         from tools.regression.regression_cli_cases import configure
@@ -197,6 +206,33 @@ def mixed_scenarios(box_command_delay_seconds=1):
                 f'sleep {box_command_delay_seconds}; ' + call['arguments']['command']
             )
     return scenarios
+
+
+def state_pgvector_config(config, database_url, suite):
+    """Select the shared pgvector backend only for the PostgreSQL durable-state lane."""
+    if database_url is None or suite != 'state':
+        return config
+    config['vdb'].update(
+        use='pgvector',
+        pgvector={
+            **config['vdb'].get('pgvector', {}),
+            'use_business_database': True,
+            'allowed_dimensions': [384, 512, 768, 1024, 1536, 2048, 3072],
+        },
+    )
+    return config
+
+
+def merge_skill_exec_scenarios(base, extra):
+    """Merge the Skill execution mock model into the shared scenario fixture."""
+    require(not set(base) & set(extra), 'Skill execution scenarios collide with existing mock models')
+    return {**base, **extra}
+
+
+def skill_exec_scenarios():
+    base = json.loads((ROOT / 'tools/fixtures/mock_llm_scenarios.json').read_text())
+    extra = json.loads((ROOT / 'tools/fixtures/mock_llm_skill_exec_scenarios.json').read_text())
+    return merge_skill_exec_scenarios(base, extra)
 
 
 def _core_plugin_runtime_connected(snapshot):
@@ -499,6 +535,7 @@ def run(args):
             allowed_mount_roots=[str(private / 'box')],
             image='' if host else 'python:3.12-alpine',
         )
+        state_pgvector_config(config, database_url, args.suite)
         sqlite_queue = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE')
         sqlite_timing = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_TIMING')
         validate_database_options(database_url, sqlite_queue=sqlite_queue, sqlite_timing=sqlite_timing)
@@ -509,7 +546,7 @@ def run(args):
         groups = args.scenario_groups
         if groups is None:
             groups = list(DEFAULT_GROUPS) if args.suite in ('scenarios', 'daily') else []
-            if args.suite in ('api', 'isolation', 'plugin-lifecycle', 'cli'):
+            if args.suite in ('api', 'isolation', 'plugin-lifecycle', 'cli', 'fuzz'):
                 groups = [args.suite]
             if 'plugins' in groups and not {'misc/EssentialCommands', 'misc/FAQManager'} <= set(args.extra_plugins):
                 groups.remove('plugins')
@@ -524,6 +561,7 @@ def run(args):
             args.api_seed,
             load_settings=args.load_settings,
             api_fixed_only=args.api_fixed_only,
+            fuzz_seed=getattr(args, 'fuzz_seed', 20261201),
         )
         if host:
             profile.get('resource_limits', {}).pop('containers', None)
@@ -597,6 +635,12 @@ def run(args):
             else:
                 scenarios = mixed_scenarios((args.load_settings or {}).get('box_command_delay_seconds', 1))
             scenario_path = private / 'mixed-scenarios.json'
+            scenario_path.write_text(json.dumps(scenarios, indent=2))
+            profile['vars']['mock_scenarios_file'] = str(scenario_path)
+            mock_args = ['--scenarios', str(scenario_path)]
+        elif args.suite in ('scenarios', 'daily') and 'resources' in groups:
+            scenarios = skill_exec_scenarios()
+            scenario_path = private / 'scenarios.json'
             scenario_path.write_text(json.dumps(scenarios, indent=2))
             profile['vars']['mock_scenarios_file'] = str(scenario_path)
             mock_args = ['--scenarios', str(scenario_path)]
@@ -683,7 +727,12 @@ def run(args):
         cli_data = yaml.safe_load(cli_config.read_text())
         cli_data['contexts']['smoke']['expected_workspace_uuid'] = identity['workspace_uuid']
         cli_config.write_text(yaml.safe_dump(cli_data))
-        if packages['plugins'] or {'resources', 'api'} & set(groups) or args.restart_services or args.suite == 'state':
+        if (
+            packages['plugins']
+            or {'resources', 'api', 'fuzz'} & set(groups)
+            or args.restart_services
+            or args.suite == 'state'
+        ):
             # Account creation is restricted to this runner's newly created private database.
             credentials = {'user': 'regression@langbot.test', 'password': secrets.token_urlsafe(32)}
             suite.secrets.append(credentials['password'])
@@ -844,6 +893,10 @@ def run(args):
                 if errors and isinstance(result, dict):
                     result['e2e_coverage_errors'] = errors
                     result['passed'] = False
+            if args.suite == 'fuzz' and result is not None:
+                from tools.regression.regression_fuzz import finish_evidence
+
+                finish_evidence(root, args.fuzz_seed, result)
 
 
 def main():
@@ -890,6 +943,7 @@ def main():
         choices=DEFAULT_GROUPS,
         help='Local groups for scenarios/daily (default: all); an empty list selects only the base cases',
     )
+    parser.add_argument('--fuzz-seed', type=int, default=20261201, help='Seed for the Daily input contract cases')
     parser.add_argument('--api-seed', type=int, default=1, help='Replay the API suite chain shuffle (default: 1)')
     parser.add_argument('--api-fixed-only', action='store_true', help='Run one fixed pass of the API chains')
     parser.add_argument('--restart-services', action='store_true', help='Check owned Core/Runtime restarts once')

@@ -660,6 +660,46 @@ class BotService:
             if isinstance(binding, dict) and binding.get('id') and isinstance(binding.get('policy'), dict):
                 current_policies[str(binding['id'])] = binding['policy']
 
+        pipeline_uuids = set()
+        agent_uuids = set()
+        for raw_binding in bindings:
+            if not isinstance(raw_binding, dict):
+                continue
+            target_type = str(raw_binding.get('target_type') or '').strip()
+            target_uuid = str(raw_binding.get('target_uuid') or '').strip()
+            if target_type == 'pipeline' and target_uuid:
+                pipeline_uuids.add(target_uuid)
+            elif target_type == 'agent' and target_uuid:
+                agent_uuids.add(target_uuid)
+
+        pipelines: set[str] = set()
+        if pipeline_uuids:
+            result = await self.ap.persistence_mgr.execute_async(
+                scope_statement(
+                    sqlalchemy.select(persistence_pipeline.LegacyPipeline.uuid).where(
+                        persistence_pipeline.LegacyPipeline.uuid.in_(pipeline_uuids)
+                    ),
+                    persistence_pipeline.LegacyPipeline,
+                    context,
+                )
+            )
+            pipelines = set(result.scalars().all())
+
+        agents = {}
+        if agent_uuids:
+            result = await self.ap.persistence_mgr.execute_async(
+                scope_statement(
+                    sqlalchemy.select(
+                        persistence_agent.Agent.uuid,
+                        persistence_agent.Agent.kind,
+                        persistence_agent.Agent.supported_event_patterns,
+                    ).where(persistence_agent.Agent.uuid.in_(agent_uuids)),
+                    persistence_agent.Agent,
+                    context,
+                )
+            )
+            agents = {agent.uuid: agent for agent in result.all()}
+
         normalized: list[dict] = []
         for index, raw_binding in enumerate(bindings):
             if not isinstance(raw_binding, dict):
@@ -674,16 +714,7 @@ class BotService:
             if target_type == 'pipeline':
                 if not self._is_message_event_pattern(event_pattern):
                     raise ValueError('Pipeline can only be bound to message.received')
-                result = await self.ap.persistence_mgr.execute_async(
-                    scope_statement(
-                        sqlalchemy.select(persistence_pipeline.LegacyPipeline.uuid).where(
-                            persistence_pipeline.LegacyPipeline.uuid == target_uuid
-                        ),
-                        persistence_pipeline.LegacyPipeline,
-                        context,
-                    )
-                )
-                if result.first() is None:
+                if target_uuid not in pipelines:
                     raise ValueError('Pipeline not found')
             elif target_type == 'workflow':
                 from ....workflow.triggers import accepts_route
@@ -694,14 +725,7 @@ class BotService:
                 if not accepts_route(workflow, event_pattern):
                     raise ValueError('Workflow has no trigger for this event')
             elif target_type == 'agent':
-                result = await self.ap.persistence_mgr.execute_async(
-                    scope_statement(
-                        sqlalchemy.select(persistence_agent.Agent).where(persistence_agent.Agent.uuid == target_uuid),
-                        persistence_agent.Agent,
-                        context,
-                    )
-                )
-                agent = result.first()
+                agent = agents.get(target_uuid)
                 if agent is None or agent.kind != target_type:
                     raise ValueError('Processor not found')
                 if not self._agent_supports_event_pattern(agent.supported_event_patterns, event_pattern):
@@ -1036,8 +1060,7 @@ class BotService:
                 )
             )
 
-    async def get_bot(self, context: TenantContext, bot_uuid: str, include_secret: bool = False) -> dict | None:
-        """获取机器人"""
+    async def _get_bot_row(self, context: TenantContext, bot_uuid: str):
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
                 sqlalchemy.select(persistence_bot.Bot).where(persistence_bot.Bot.uuid == bot_uuid),
@@ -1046,8 +1069,11 @@ class BotService:
             )
         )
 
-        bot = result.first()
+        return result.first()
 
+    async def get_bot(self, context: TenantContext, bot_uuid: str, include_secret: bool = False) -> dict | None:
+        """获取机器人"""
+        bot = await self._get_bot_row(context, bot_uuid)
         if bot is None:
             return None
 
@@ -1086,10 +1112,16 @@ class BotService:
         return build_command_plan(settings, manifests, plugin_ids, adapter.command_registration_capability(), language)
 
     async def sync_platform_commands(self, context: TenantContext, bot_uuid: str) -> dict:
-        await self.ap.plugin_connector.require_workspace_context(context)
         runtime = await self.ap.platform_mgr.get_bot_by_uuid(context, bot_uuid)
+        if runtime is None and await self._get_bot_row(context, bot_uuid) is None:
+            raise WorkspaceNotFoundError('Bot not found')
         if runtime is None or not isinstance(runtime.adapter, PlatformCommandRegistrar):
-            raise ValueError(t('Platform command registration requires a running supported bot'))
+            raise ApplicationAPIException(
+                ApplicationAPIError(
+                    'validation_error', t('Platform command registration requires a running supported bot')
+                )
+            )
+        await self.ap.plugin_connector.require_workspace_context(context)
         async with runtime._platform_command_sync_lock:
             await runtime.assert_execution_active()
             bot = await self.get_bot(context, bot_uuid)
@@ -1215,10 +1247,12 @@ class BotService:
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_bot.Bot).values(bot_data))
 
         bot = await self.get_bot(context, bot_data['uuid'], include_secret=True)
-
+        if bot is None:
+            raise WorkspaceNotFoundError('Bot not found')
         try:
             if bot.get('enable'):
-                await self.ap.platform_mgr.load_bot(context, bot)
+                runtime_bot = await self.ap.platform_mgr.load_bot(context, bot)
+                await runtime_bot.run()
         except Exception as exc:
             raise BotApplyError(bot_error_message(exc, bot), bot['uuid']) from exc
 
@@ -1250,15 +1284,17 @@ class BotService:
             context, bot_data, include_uuid=False, current_bindings=current_bindings
         )
         update_data.pop('workspace_uuid', None)
-        if 'adapter' in update_data or 'adapter_config' in update_data:
+        if 'adapter' in update_data or 'adapter_config' in update_data or update_data.get('enable'):
             current = await self.get_bot(context, bot_uuid, include_secret=True)
-            if current is not None and any(
+            if current is None:
+                raise WorkspaceNotFoundError('Bot not found')
+            if any(
                 key in update_data and update_data[key] != current.get(key) for key in ('adapter', 'adapter_config')
             ):
                 update_data['platform_command_sync'] = {}
-        if 'adapter' in update_data or update_data.get('enable'):
-            current = await self.get_bot(context, bot_uuid, include_secret=True)
-            await require_workspace_platform(self.ap, workspace_uuid, update_data.get('adapter', current['adapter']))
+            if 'adapter' in update_data or update_data.get('enable'):
+                adapter = update_data['adapter'] if 'adapter' in update_data else current['adapter']
+                await require_workspace_platform(self.ap, workspace_uuid, adapter)
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
@@ -1419,6 +1455,8 @@ class BotService:
         # Persisted configuration is distinct from applying it to the running adapter.
         workspace_uuid = require_workspace_uuid(context)
         bot = await self.get_bot(context, bot_uuid, include_secret=True)
+        if bot is None:
+            raise WorkspaceNotFoundError('Bot not found')
         try:
             await self.ap.platform_mgr.remove_bot(context, bot_uuid)
             if bot.get('enable'):
@@ -1432,7 +1470,7 @@ class BotService:
             if (
                 session.using_conversation is not None
                 and session.using_conversation.bot_uuid == bot_uuid
-                and getattr(session, 'workspace_uuid', workspace_uuid) == workspace_uuid
+                and getattr(session, 'workspace_uuid', None) == workspace_uuid
             ):
                 session.using_conversation = None
 

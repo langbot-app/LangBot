@@ -511,8 +511,16 @@ box:
         # Cloud bootstrap requires a positive hard quota.
         workspace_quota_mb: 0
         readiness_cache_sec: 15
-    # Optional administrator ceilings for Workspace overrides; requires a matching SDK/Box Runtime.
-    # Omitted values use the Workspace settings defaults. Example: {memory_mb: 4096, max_sessions: 8}
+    # Optional deployment defaults for Workspace sandbox limits (timeout_sec, idle_ttl_sec,
+    # max_sessions, cpus, memory_mb, pids_limit, workspace_quota_mb).
+    # Self-hosted deployments can leave this empty to use the built-in defaults;
+    # SaaS or managed deployments can configure workspace defaults here.
+    workspace_limit_defaults: {}
+    # Optional administrator ceilings (maximum allowed values) for Workspace sandbox limits;
+    # requires a matching SDK/Box Runtime.
+    # Self-hosted deployments can leave this empty (no ceiling is enforced or displayed in the UI);
+    # SaaS or managed deployments can configure explicit ceilings here.
+    # Example: {timeout_sec: 120, idle_ttl_sec: 3600, max_sessions: 8, cpus: 2, memory_mb: 2048, pids_limit: 256, workspace_quota_mb: 2048}
     workspace_limit_caps: {}
     local:
         profile: 'default'  # Network enabled by default. Use 'offline' to disable network by default.

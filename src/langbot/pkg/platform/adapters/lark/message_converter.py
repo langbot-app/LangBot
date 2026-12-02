@@ -25,8 +25,14 @@ from lark_oapi.api.im.v1 import (
 )
 
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
+from langbot.pkg.platform import lark_resource
 from langbot.pkg.utils import httpclient
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
+
+_LARK_MARKDOWN_IMAGE_PATTERN = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
+_LARK_PARAGRAPH_PATTERN = re.compile(r'\n\s*\n')
+_LARK_MULTIPLE_NEWLINES_PATTERN = re.compile(r'\n{3,}')
+_LARK_MENTION_PATTERN = re.compile(r'@_user_\d+')
 
 
 class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
@@ -86,10 +92,9 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         message_elements: list[list[dict]] = []
         media_items: list[dict] = []
         pending_paragraph: list[dict] = []
-        markdown_image_pattern = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
 
         async def process_text_with_images(text: str) -> tuple[str, list[str]]:
-            matches = list(markdown_image_pattern.finditer(text))
+            matches = list(_LARK_MARKDOWN_IMAGE_PATTERN.finditer(text))
             if not matches:
                 return text, []
             cleaned_text = text
@@ -97,7 +102,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
             for match in reversed(matches):
                 extracted_urls.insert(0, match.group(2))
                 cleaned_text = cleaned_text[: match.start()] + cleaned_text[match.end() :]
-            cleaned_text = re.sub(r'\n{3,}', '\n\n', cleaned_text).strip()
+            cleaned_text = _LARK_MULTIPLE_NEWLINES_PATTERN.sub('\n\n', cleaned_text).strip()
             return cleaned_text, extracted_urls
 
         for msg in message_chain:
@@ -106,7 +111,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
             if isinstance(msg, platform_message.Plain):
                 cleaned_text, extracted_urls = await process_text_with_images(msg.text)
                 if cleaned_text:
-                    segments = re.split(r'\n\s*\n', cleaned_text)
+                    segments = _LARK_PARAGRAPH_PATTERN.split(cleaned_text)
                     for i, segment in enumerate(segments):
                         segment = segment.strip()
                         if not segment:
@@ -219,17 +224,14 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     )
                 )
             elif tag == 'file':
-                file_key = ele.get('file_key') or ''
-                file_name = ele.get('file_name') or 'file'
-                file_data = await LarkMessageConverter._download_resource(
-                    api_client, message.message_id, file_key, 'file'
-                )
+                components.append(await LarkMessageConverter._inbound_file(api_client, message.message_id, ele))
+            elif tag == 'media':
                 components.append(
-                    platform_message.File(
-                        id=file_key,
-                        name=file_name,
-                        size=file_data.pop('size', 0),
-                        **file_data,
+                    lark_resource.deferred_file(
+                        message.message_id,
+                        ele.get('file_key') or '',
+                        ele.get('file_name') or '',
+                        default_name='video.mp4',
                     )
                 )
 
@@ -274,17 +276,42 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     'duration': content.get('duration', 0),
                 }
             ]
+        if message.message_type == 'media':
+            return [
+                {
+                    'tag': 'media',
+                    'file_key': content.get('file_key', ''),
+                    'file_name': content.get('file_name', ''),
+                }
+            ]
         return [{'tag': 'text', 'text': json.dumps(content, ensure_ascii=False), 'style': []}]
+
+    @staticmethod
+    async def _inbound_file(
+        api_client: lark_oapi.Client, message_id: str, ele: dict
+    ) -> platform_message.MessageComponent:
+        file_key = ele.get('file_key') or ''
+        file_name = ele.get('file_name') or 'file'
+        data = await lark_resource.read_inline_file(api_client, message_id, file_key)
+        if data is None:
+            return lark_resource.deferred_file(message_id, file_key, file_name, default_name='file')
+        mime_type = mimetypes.guess_type(file_name)[0] or 'application/octet-stream'
+        encoded = (await asyncio.to_thread(base64.b64encode, data)).decode()
+        return platform_message.File(
+            id=file_key,
+            name=file_name,
+            size=len(data),
+            base64=f'data:{mime_type};base64,{encoded}',
+        )
 
     @staticmethod
     def _split_text_mentions(text: str, mentions: list) -> list[dict]:
         if not text:
             return []
         mention_by_key = {getattr(m, 'key', ''): m for m in mentions}
-        pattern = re.compile(r'@_user_\d+')
         result: list[dict] = []
         pos = 0
-        for match in pattern.finditer(text):
+        for match in _LARK_MENTION_PATTERN.finditer(text):
             if match.start() > pos:
                 result.append({'tag': 'text', 'text': text[pos : match.start()], 'style': []})
             mention = mention_by_key.get(match.group(0))

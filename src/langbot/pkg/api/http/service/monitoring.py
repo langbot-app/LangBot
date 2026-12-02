@@ -5,6 +5,7 @@ import uuid
 import datetime
 import functools
 import json
+import math
 from contextlib import asynccontextmanager
 import sqlalchemy
 
@@ -19,6 +20,7 @@ from ....entity.persistence.pipeline import LegacyPipeline
 from ....entity.persistence.event_log import EventLog
 from ....storage.media import MediaCache
 from ....utils import constants
+from ...secrets import redact_secrets
 from ..authz import WorkspaceRequiredError
 from ..context import ExecutionContext
 from .tenant import TenantContext, require_workspace_uuid
@@ -89,23 +91,41 @@ def _percentile_ms(values: list[float], fraction: float) -> int | None:
     """Nearest-rank percentile (ms) over a non-empty, prefix-sorted list."""
     if not values:
         return None
-    rank = max(1, min(len(values), int(round(fraction * len(values)))))
+    rank = max(1, min(len(values), math.ceil(fraction * len(values))))
     return int(round(values[rank - 1]))
 
 
-def _collect_text(node, out: list[str], depth: int = 0) -> None:
-    """Best-effort extraction of human text from a serialised message chain."""
+def _message_text_parts(node, depth: int = 0):
+    """Yield text fragments in message-chain order."""
     if depth > 6:
         return
     if isinstance(node, dict):
         for key, value in node.items():
             if key == 'text' and isinstance(value, str):
-                out.append(value)
+                yield value
             elif isinstance(value, (dict, list)):
-                _collect_text(value, out, depth + 1)
+                yield from _message_text_parts(value, depth + 1)
     elif isinstance(node, list):
         for item in node:
-            _collect_text(item, out, depth + 1)
+            yield from _message_text_parts(item, depth + 1)
+
+
+def _parsed_message_preview(parsed, limit: int, raw: str | None = None) -> str:
+    parts = []
+    remaining = limit
+    for part in _message_text_parts(parsed):
+        text = part.strip()
+        if not text:
+            continue
+        if parts:
+            remaining -= 1
+        parts.append(text[:remaining])
+        remaining -= len(parts[-1])
+        if remaining == 0:
+            break
+    if parts:
+        return ' '.join(parts)
+    return (raw if raw is not None else json.dumps(parsed, ensure_ascii=False))[:limit]
 
 
 def _message_preview(raw: str | None, limit: int = 160) -> str:
@@ -115,10 +135,7 @@ def _message_preview(raw: str | None, limit: int = 160) -> str:
         parsed = json.loads(raw)
     except (TypeError, ValueError):
         return raw[:limit]
-    parts: list[str] = []
-    _collect_text(parsed, parts)
-    text = ' '.join(part.strip() for part in parts if part.strip())
-    return (text or raw)[:limit]
+    return _parsed_message_preview(parsed, limit, raw)
 
 
 def _normalize_user_id(value: str | int | None) -> str | None:
@@ -186,7 +203,7 @@ class MonitoringService(ExecutionDetailsMixin):
             yield uow.session
 
     def _summary_writer(self):
-        return SessionSummaryWriter(self.ap.persistence_mgr.get_db_engine().dialect.name)
+        return SessionSummaryWriter(self.ap.persistence_mgr.get_db_engine())
 
     @asynccontextmanager
     async def _summary_write_session(self, workspace: str, operation='monitoring.summary'):
@@ -433,9 +450,7 @@ class MonitoringService(ExecutionDetailsMixin):
         else:
             deleted_counts = await delete_records()
 
-        from ....persistence.sqlite_reclamation import reclaim_free_pages
-
-        await reclaim_free_pages(self.ap.persistence_mgr.get_db_engine())
+        await self.ap.persistence_mgr.reclaim_storage()
         return deleted_counts
 
     async def _delete_expired_in_batches(
@@ -549,10 +564,13 @@ class MonitoringService(ExecutionDetailsMixin):
         if isinstance(payload, str):
             text = payload
         else:
+            structured = isinstance(payload, (dict, list, tuple))
             try:
-                text = json.dumps(payload, ensure_ascii=False, default=str)
+                value = redact_secrets(payload) if structured else payload
+                text = json.dumps(value, ensure_ascii=False, default=str)
             except Exception:
-                text = str(payload)
+                # A raw repr of an unencodable container may expose its credentials.
+                text = '[unserializable tool payload]' if structured else str(payload)
 
         if len(text) <= max_length:
             return text
@@ -1141,9 +1159,10 @@ class MonitoringService(ExecutionDetailsMixin):
         if hasattr(model, 'message_id'):
             return sqlalchemy.or_(model.message_id.in_(runs), model.message_id.in_(message_ids))
         if model is persistence_monitoring.MonitoringSession:
+            session_key = sqlalchemy.tuple_(model.bot_id, model.session_id)
             return sqlalchemy.or_(
-                model.session_id.in_(sqlalchemy.select(roots.session_id).where(*root_conditions)),
-                model.session_id.in_(sqlalchemy.select(Run.conversation_id).where(*run_conditions)),
+                session_key.in_(sqlalchemy.select(roots.bot_id, roots.session_id).where(*root_conditions)),
+                session_key.in_(sqlalchemy.select(Run.bot_id, Run.conversation_id).where(*run_conditions)),
             )
         return sqlalchemy.false()
 
@@ -1351,7 +1370,7 @@ class MonitoringService(ExecutionDetailsMixin):
             'debug': is_debug,
             'has_error': row.status in {'failed', 'timeout'},
             'status_reason': row.status_reason,
-            'input_preview': _message_preview(json.dumps(metadata.get('input') or {}, ensure_ascii=False), 200),
+            'input_preview': _parsed_message_preview(metadata.get('input') or {}, 200),
             **(
                 {'handling': 'command', 'command_kind': 'processor'}
                 if str(row.binding_id or '').startswith('command_processor:')
@@ -1914,7 +1933,7 @@ class MonitoringService(ExecutionDetailsMixin):
             links[0] if len(links) == 1 else sqlalchemy.union_all(*links)
         )
         identities = {
-            r.run_id: ('pipeline', r.message_id) if r.message_id in pipeline_ids else ('agent', r.run_id)
+            r.run_id: ('pipeline', r.message_id) if r.message_id is not None else ('agent', r.run_id)
             for r in linked.all()
         }
         inflight_hub.track(workspace, identities)
@@ -1983,13 +2002,21 @@ class MonitoringService(ExecutionDetailsMixin):
                 query = query.where(sqlalchemy.and_(*conditions))
             return query
 
+        def successful_sum(column):
+            value = sqlalchemy.case((LLMCall.status == 'success', column), else_=0)
+            return sqlalchemy.func.coalesce(sqlalchemy.func.sum(value), 0)
+
+        successful_input_tokens = successful_sum(LLMCall.input_tokens)
+        successful_output_tokens = successful_sum(LLMCall.output_tokens)
+        successful_total_tokens = successful_sum(LLMCall.total_tokens)
+
         # ---- Summary aggregates ----
         summary_query = _apply(
             sqlalchemy.select(
                 sqlalchemy.func.count(LLMCall.id),
-                sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.input_tokens), 0),
-                sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.output_tokens), 0),
-                sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.total_tokens), 0),
+                successful_input_tokens,
+                successful_output_tokens,
+                successful_total_tokens,
                 sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.duration), 0),
                 sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.cost), 0.0),
                 sqlalchemy.func.sum(sqlalchemy.case((LLMCall.status == 'success', 1), else_=0)),
@@ -2040,22 +2067,21 @@ class MonitoringService(ExecutionDetailsMixin):
         }
 
         # ---- Per-model breakdown ----
-        model_total_tokens = sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.total_tokens), 0)
         model_limit, _unused_offset = self.normalize_page_window(_HARD_MAX_MONITORING_PAGE_ROWS)
         by_model_query = (
             _apply(
                 sqlalchemy.select(
                     LLMCall.model_name,
                     sqlalchemy.func.count(LLMCall.id),
-                    sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.input_tokens), 0),
-                    sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.output_tokens), 0),
-                    model_total_tokens,
+                    successful_input_tokens,
+                    successful_output_tokens,
+                    successful_total_tokens,
                     sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.duration), 0),
                     sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.cost), 0.0),
                     sqlalchemy.func.sum(sqlalchemy.case((LLMCall.status == 'error', 1), else_=0)),
                 ).group_by(LLMCall.model_name)
             )
-            .order_by(model_total_tokens.desc())
+            .order_by(successful_total_tokens.desc(), LLMCall.model_name)
             .limit(model_limit + 1)
         )
         by_model_result = await self.ap.persistence_mgr.execute_async(by_model_query)
@@ -2100,9 +2126,9 @@ class MonitoringService(ExecutionDetailsMixin):
             _apply(
                 sqlalchemy.select(
                     bucket_expression.label('bucket'),
-                    sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.input_tokens), 0),
-                    sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.output_tokens), 0),
-                    sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.total_tokens), 0),
+                    successful_input_tokens,
+                    successful_output_tokens,
+                    successful_total_tokens,
                     sqlalchemy.func.count(LLMCall.id),
                 ).group_by(bucket_expression)
             )
@@ -2203,7 +2229,8 @@ class MonitoringService(ExecutionDetailsMixin):
 
         # Get messages
         query = sqlalchemy.select(persistence_monitoring.MonitoringMessage).order_by(
-            persistence_monitoring.MonitoringMessage.timestamp.desc()
+            persistence_monitoring.MonitoringMessage.timestamp.desc(),
+            persistence_monitoring.MonitoringMessage.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))
@@ -2270,7 +2297,8 @@ class MonitoringService(ExecutionDetailsMixin):
 
         # Get LLM calls
         query = sqlalchemy.select(persistence_monitoring.MonitoringLLMCall).order_by(
-            persistence_monitoring.MonitoringLLMCall.timestamp.desc()
+            persistence_monitoring.MonitoringLLMCall.timestamp.desc(),
+            persistence_monitoring.MonitoringLLMCall.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))
@@ -2336,7 +2364,8 @@ class MonitoringService(ExecutionDetailsMixin):
         total = count_result.scalar() or 0
 
         query = sqlalchemy.select(persistence_monitoring.MonitoringToolCall).order_by(
-            persistence_monitoring.MonitoringToolCall.timestamp.desc()
+            persistence_monitoring.MonitoringToolCall.timestamp.desc(),
+            persistence_monitoring.MonitoringToolCall.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))
@@ -2394,7 +2423,8 @@ class MonitoringService(ExecutionDetailsMixin):
 
         # Get embedding calls
         query = sqlalchemy.select(persistence_monitoring.MonitoringEmbeddingCall).order_by(
-            persistence_monitoring.MonitoringEmbeddingCall.timestamp.desc()
+            persistence_monitoring.MonitoringEmbeddingCall.timestamp.desc(),
+            persistence_monitoring.MonitoringEmbeddingCall.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))
@@ -2616,7 +2646,8 @@ class MonitoringService(ExecutionDetailsMixin):
 
         # Get errors
         query = sqlalchemy.select(persistence_monitoring.MonitoringError).order_by(
-            persistence_monitoring.MonitoringError.timestamp.desc()
+            persistence_monitoring.MonitoringError.timestamp.desc(),
+            persistence_monitoring.MonitoringError.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))
@@ -3592,7 +3623,8 @@ class MonitoringService(ExecutionDetailsMixin):
 
         # Get feedback list
         query = sqlalchemy.select(persistence_monitoring.MonitoringFeedback).order_by(
-            persistence_monitoring.MonitoringFeedback.timestamp.desc()
+            persistence_monitoring.MonitoringFeedback.timestamp.desc(),
+            persistence_monitoring.MonitoringFeedback.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))

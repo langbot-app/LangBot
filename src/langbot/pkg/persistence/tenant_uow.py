@@ -1441,11 +1441,9 @@ class TenantUnitOfWork:
             expire_on_commit=False,
             close_resets_only=False,
         )
-        self._session = session
         transaction: sqlalchemy_asyncio.AsyncSessionTransaction | None = None
         try:
             transaction = await session._start_owned_transaction(_UOW_SESSION_CONTROL_CAPABILITY)
-            self._transaction = transaction
             if self._engine.dialect.name == 'postgresql':
                 for setting_name, setting_value in self.scope.settings:
                     await session._apply_owned_scope_setting(
@@ -1460,26 +1458,31 @@ class TenantUnitOfWork:
                 owner_task=owner_task,
             )
             session._bind_transaction_state(_UOW_SESSION_CONTROL_CAPABILITY, state)
-            self._active_state = state
-            if self._active_transaction is not None:
-                self._context_token = self._active_transaction.set(state)
-            self._database_operation_token = _DATABASE_OPERATION_TRANSACTION.set(state)
-            self._owns_transaction = True
         except BaseException as exc:
+            try:
+                if transaction is not None and transaction.sync_transaction is not None:
+                    await session._rollback_owned_transaction(_UOW_SESSION_CONTROL_CAPABILITY, transaction)
+            except Exception as rollback_error:
+                exc.add_note(f'Failed to roll back transaction: {rollback_error!r}')
+            finally:
+                try:
+                    await session._close_owned_session(_UOW_SESSION_CONTROL_CAPABILITY)
+                except Exception as close_error:
+                    exc.add_note(f'Failed to close transaction Session: {close_error!r}')
             if isinstance(exc, sqlalchemy.exc.TimeoutError) and self._on_pool_timeout is not None:
-                self._on_pool_timeout()
-            if self._database_operation_token is not None:
-                _DATABASE_OPERATION_TRANSACTION.reset(self._database_operation_token)
-                self._database_operation_token = None
-            if self._active_transaction is not None and self._context_token is not None:
-                self._active_transaction.reset(self._context_token)
-                self._context_token = None
-            if transaction is not None and transaction.sync_transaction is not None:
-                await session._rollback_owned_transaction(_UOW_SESSION_CONTROL_CAPABILITY, transaction)
-            await session._close_owned_session(_UOW_SESSION_CONTROL_CAPABILITY)
-            self._session = None
-            self._transaction = None
+                try:
+                    self._on_pool_timeout()
+                except Exception as callback_error:
+                    exc.add_note(f'Failed to record pool timeout: {callback_error!r}')
             raise
+
+        self._session = session
+        self._transaction = transaction
+        self._active_state = state
+        if self._active_transaction is not None:
+            self._context_token = self._active_transaction.set(state)
+        self._database_operation_token = _DATABASE_OPERATION_TRANSACTION.set(state)
+        self._owns_transaction = True
         return self
 
     async def __aexit__(
@@ -1509,7 +1512,7 @@ class TenantUnitOfWork:
             state.mark_rollback_only(exc_value)
         rollback_only = state.rollback_only
         committed = False
-        transaction_error: BaseException | None = None
+        transaction_error = exc_value
         try:
             if exc_type is None and not rollback_only:
                 await typing.cast(TenantScopedAsyncSession, session)._commit_owned_transaction(
@@ -1523,17 +1526,17 @@ class TenantUnitOfWork:
                     transaction,
                 )
         except BaseException as exc:
-            transaction_error = exc
-            raise
+            if transaction_error is None or not isinstance(exc, Exception):
+                transaction_error = exc
+                raise
+            transaction_error.add_note(f'Failed to roll back transaction: {exc!r}')
         finally:
             try:
-                if self._active_transaction is not None and self._context_token is not None:
-                    self._active_transaction.reset(self._context_token)
                 await typing.cast(TenantScopedAsyncSession, session)._close_owned_session(
                     _UOW_SESSION_CONTROL_CAPABILITY
                 )
             except BaseException as cleanup_error:
-                if transaction_error is None:
+                if transaction_error is None or (exc_value is not None and not isinstance(cleanup_error, Exception)):
                     raise
                 transaction_error.add_note(f'Failed to close transaction Session: {cleanup_error!r}')
             finally:
@@ -1545,6 +1548,9 @@ class TenantUnitOfWork:
                 self._active_state = None
                 state.depth = 0
                 self._complete_after_commit_waiters(state, committed=committed)
+                if self._active_transaction is not None and self._context_token is not None:
+                    self._active_transaction.reset(self._context_token)
+                    self._context_token = None
 
         if exc_type is None and rollback_only:
             raise TransactionRollbackOnlyError(
@@ -1554,15 +1560,17 @@ class TenantUnitOfWork:
         return False
 
     async def execute(self, *args: typing.Any, **kwargs: typing.Any) -> sqlalchemy.engine.Result[typing.Any]:
+        session = self.session
         try:
-            return await self.session.execute(*args, **kwargs)
+            return await session.execute(*args, **kwargs)
         except BaseException as exc:
             self._mark_rollback_only(exc)
             raise
 
     async def flush(self) -> None:
+        session = self.session
         try:
-            await self.session.flush()
+            await session.flush()
         except BaseException as exc:
             self._mark_rollback_only(exc)
             raise

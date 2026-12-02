@@ -21,6 +21,7 @@ _MAX_TEXT_TO_IMAGE_CHARS = 100000
 _MAX_TEXT_TO_IMAGE_LINES = 256
 _MAX_TEXT_TO_IMAGE_PIXELS = 8_000_000
 _MAX_RENDERED_IMAGE_BYTES = 10 * 1024 * 1024
+_DIGIT_PATTERN = re.compile(r'\d+')
 
 
 class _TextToImageCapacityError(ValueError):
@@ -93,7 +94,7 @@ class Text2ImageStrategy(strategy_model.LongTextStrategy):
         :param path:目标字符串
         :return:<class 'list'>: <class 'list'>: [['1', 16], ['2', 35], ['1', 51]]
         """
-        return [[match.group(0), match.start()] for match in re.finditer(r'\d+', path)]
+        return [[match.group(0), match.start()] for match in _DIGIT_PATTERN.finditer(path)]
 
     def get_size(self, file):
         # 获取文件大小:KB

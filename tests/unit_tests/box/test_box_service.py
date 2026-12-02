@@ -1980,6 +1980,77 @@ def test_workspace_admin_caps_also_constrain_inherited_defaults_and_numeric_stri
         assert spec.workspace_quota_mb == 10
 
 
+@pytest.mark.skipif('backend' not in BoxSpec.model_fields, reason='requires in-tree Box SDK')
+def test_workspace_limit_defaults_and_optional_caps():
+    app = make_app(Mock())
+    box = BoxService(app, client=Mock())
+    assert box.workspace_limit_caps() == {}
+    assert box.workspace_limit_defaults() == {
+        'timeout_sec': 30,
+        'idle_ttl_sec': 300,
+        'max_sessions': 64,
+        'cpus': 1.0,
+        'memory_mb': 512,
+        'pids_limit': 128,
+        'workspace_quota_mb': None,
+    }
+    # Explicit workspace timeout above profile max_timeout_sec is honored when uncapped.
+    assert box.build_spec({'session_id': 'ws-timeout', 'timeout_sec': 300}, max_timeout_sec=300).timeout_sec == 300
+    # Untrusted caller timeout without workspace override stays clamped to profile max_timeout_sec.
+    assert box.build_spec({'session_id': 'caller-timeout', 'timeout_sec': 999}).timeout_sec == 120
+
+    app.instance_config.data['box']['workspace_limit_defaults'] = {
+        'timeout_sec': 180,
+        'max_sessions': 128,
+        'cpus': 2.0,
+        'memory_mb': 1024,
+    }
+    defaults = box.workspace_limit_defaults()
+    assert defaults['timeout_sec'] == 180
+    assert defaults['max_sessions'] == 128
+    assert defaults['cpus'] == 2.0
+    assert defaults['memory_mb'] == 1024
+    assert box.workspace_limit_caps() == {}
+
+    spec = box.build_spec({'session_id': 'from-defaults', 'backend': 'docker'})
+    assert spec.timeout_sec == 180
+    assert spec.workspace_max_sessions == 128
+    assert spec.cpus == 2.0
+    assert spec.memory_mb == 1024
+
+    app.instance_config.data['box']['workspace_limit_caps'] = {
+        'max_sessions': 32,
+        'memory_mb': 2048,
+    }
+    assert box.workspace_limit_caps() == {'max_sessions': 32, 'memory_mb': 2048}
+    assert box.workspace_limit_defaults()['max_sessions'] == 32
+    assert box.workspace_limit_defaults()['memory_mb'] == 1024
+    capped = box.build_spec({'session_id': 'capped', 'backend': 'docker', 'memory_mb': 4096})
+    assert capped.workspace_max_sessions == 32
+    assert capped.memory_mb == 2048
+
+
+@pytest.mark.asyncio
+async def test_sync_runtime_max_sessions_raises_runtime_limit_when_needed():
+    app = make_app(Mock())
+    app.instance_config.data['box']['limits'] = {'max_sessions': 64, 'max_managed_processes': 64}
+    client = Mock(spec=BoxRuntimeClient)
+    client.init = AsyncMock()
+    box = BoxService(app, client=client)
+    box._available = True
+
+    await box._sync_runtime_max_sessions(32)
+    client.init.assert_not_awaited()
+
+    await box._sync_runtime_max_sessions(128)
+    client.init.assert_awaited_once_with({'limits': {'max_sessions': 128, 'max_managed_processes': 64}})
+
+    # Repeating with same or lower value does not re-send INIT.
+    await box._sync_runtime_max_sessions(128)
+    await box._sync_runtime_max_sessions(96)
+    assert client.init.await_count == 1
+
+
 def test_default_template_can_build_a_box_with_the_installed_sdk():
     import yaml
 

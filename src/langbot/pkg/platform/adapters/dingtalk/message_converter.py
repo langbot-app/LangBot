@@ -42,48 +42,48 @@ class DingTalkMessageConverter(abstract_platform_adapter.AbstractMessageConverte
         message_chain: platform_message.MessageChain,
         markdown_enabled: bool = True,
     ) -> tuple[str, bool]:
-        content = ''
+        content_parts: list[str] = []
         at = False
         for msg in message_chain:
             if isinstance(msg, platform_message.Source):
                 continue
             if isinstance(msg, platform_message.Plain):
-                content += msg.text
+                content_parts.append(msg.text)
             elif isinstance(msg, platform_message.At):
                 at = True
-                content += DingTalkMessageConverter._component_text_fallback(msg)
+                content_parts.append(DingTalkMessageConverter._component_text_fallback(msg))
             elif isinstance(msg, platform_message.AtAll):
-                content += DingTalkMessageConverter._component_text_fallback(msg)
+                content_parts.append(DingTalkMessageConverter._component_text_fallback(msg))
             elif isinstance(msg, platform_message.Image):
                 if markdown_enabled:
-                    content += DingTalkMessageConverter._format_image_as_markdown(msg)
+                    content_parts.append(DingTalkMessageConverter._format_image_as_markdown(msg))
                 else:
-                    content += '[Image]'
+                    content_parts.append('[Image]')
             elif isinstance(msg, platform_message.File):
-                content += DingTalkMessageConverter._component_text_fallback(msg)
+                content_parts.append(DingTalkMessageConverter._component_text_fallback(msg))
             elif isinstance(msg, platform_message.Voice):
-                content += DingTalkMessageConverter._component_text_fallback(msg)
+                content_parts.append(DingTalkMessageConverter._component_text_fallback(msg))
             elif isinstance(msg, platform_message.Quote):
                 if msg.id is not None:
-                    content += f'[引用消息 {msg.id}] '
+                    content_parts.append(f'[引用消息 {msg.id}] ')
                 if msg.origin:
                     quote_content, quote_at = await DingTalkMessageConverter.yiri2target(msg.origin, markdown_enabled)
-                    content += quote_content
+                    content_parts.append(quote_content)
                     at = at or quote_at
             elif isinstance(msg, platform_message.Forward):
                 for node in msg.node_list:
                     sender = node.sender_name or node.sender_id or ''
                     if sender:
-                        content += f'\n[{sender}] '
+                        content_parts.append(f'\n[{sender}] ')
                     if node.message_chain:
                         forwarded_content, forwarded_at = await DingTalkMessageConverter.yiri2target(
                             node.message_chain, markdown_enabled
                         )
-                        content += forwarded_content
+                        content_parts.append(forwarded_content)
                         at = at or forwarded_at
             else:
-                content += DingTalkMessageConverter._component_text_fallback(msg)
-        return content, at
+                content_parts.append(DingTalkMessageConverter._component_text_fallback(msg))
+        return ''.join(content_parts), at
 
     @staticmethod
     async def target2yiri(event: DingTalkEvent, bot_id: str) -> platform_message.MessageChain:

@@ -13,7 +13,7 @@ from langbot_plugin.api.entities.builtin.platform import events as platform_even
 from ...api.http.context import ExecutionContext
 from .host_models import AgentEventEnvelope
 from .pipeline_entry import build_pipeline_query
-from .run_ledger_store import RunLedgerStore, TERMINAL_STATUSES
+from .run_ledger_store import RunLedgerStore, TERMINAL_STATUSES, TerminalWriteDeferred
 
 
 class _RecoveryDeliveryAdapter:
@@ -220,6 +220,8 @@ async def dispatch_recovery(ap, source, *, resume=False, from_sequence=None, rea
 
                     if output_pipeline is not None and isinstance(result, Message):
                         await output_pipeline.deliver_runner_result(query, result)
+        except TerminalWriteDeferred:
+            raise
         except BaseException as exc:
             latest = await store.get_run(run_id)
             if latest and latest['status'] not in TERMINAL_STATUSES:

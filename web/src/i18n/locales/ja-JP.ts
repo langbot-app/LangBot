@@ -125,6 +125,44 @@ const jaJP = {
     },
   },
   workspaceSandbox: {
+    available: '利用可能',
+    activeBadge: '使用中',
+    selectTitle: '実行環境を選択',
+    testConnection: '接続テスト',
+    connectionOk: '接続正常',
+    noStdioMcpShort: 'stdio MCP 非対応',
+    customizeLimits: 'カスタマイズ',
+    collapseLimits: '折りたたむ',
+    saveConfig: '設定を保存',
+    saveAndSwitch: '保存して {{backend}} に切替',
+    unsavedChanges: '未保存の変更があります',
+    backendDescriptions: {
+      docker: 'ローカルコンテナ隔離',
+      e2b: 'クラウド遠隔サンドボックス',
+      nsjail: '軽量カーネル隔離',
+    },
+    limitGroups: {
+      perSandbox: 'サンドボックス単位のリソース',
+      runtimePolicy: '実行と同時稼働',
+    },
+    limitSummary: {
+      cpus: '{{value}} vCPU',
+      memory: '{{value}} MiB',
+      quota: 'ディスク {{value}} MiB',
+      timeout: '制限 {{value}}s',
+      idle: '待機 {{value}}s',
+      sessions: '最大 {{value}} サンドボックス',
+    },
+    e2bHints: {
+      apiUrl:
+        'サンドボックスの作成・管理に使う E2B コントロールプレーン API URL（E2B_API_URL）。公式クラウドでは通常 https://api.e2b.app、セルフホストや互換サービスではプロバイダーの管理画面・手順書を確認してください。',
+      sandboxUrl:
+        'コマンド実行やファイル転送に使うサンドボックスプロキシ URL（E2B_SANDBOX_URL）。プロバイダーの管理画面またはセルフホストのプロキシ設定から取得します。',
+      apiKey:
+        '認証用の E2B API Key。E2B ダッシュボードまたはプロバイダー管理画面で発行します。保存後は再表示されず、URL 変更時は再入力が必要です。',
+      template:
+        'サンドボックス起動時のテンプレート名または ID（既定: base）。プロバイダーのテンプレート一覧または `e2b template ls` で確認できます。',
+    },
     quotaCheck:
       'ディスク上限はコマンド実行前後に確認します。継続的なファイルシステム制限ではありません。',
     testRun: 'テスト実行',
@@ -142,6 +180,8 @@ const jaJP = {
     limitUnsupported: 'バックエンドまたは管理ポリシーが未対応です',
     e2bLimitUnsupported:
       'E2Bテンプレートまたはサービスで管理されるため設定できません',
+    nsjailCgroupUnsupported:
+      'このホストでは nsjail の cgroup 制限が有効ではありません。ホストで cgroup v2 を有効にする（または box.nsjail.cgroup_v1_parent を設定する）と自動的に利用可能になります',
     invalidLimits: '表示された範囲内の値を入力してください',
 
     confirm: '確認して保存',
@@ -176,7 +216,22 @@ const jaJP = {
       cpus: 'CPUコア数',
       memory_mb: 'メモリ（MiB）',
       pids_limit: 'プロセス数上限',
-      workspace_quota_mb: 'ディスク上限（MiB）',
+      workspace_quota_mb: 'サンドボックスディスク上限（MiB）',
+    },
+    limitHints: {
+      timeout_sec:
+        '1回のコマンドの最大実行時間。超過するとコマンドが強制終了され、サンドボックスがリセットされます。',
+      idle_ttl_sec:
+        'サンドボックスが無操作のまま自動停止・回収されるまでの時間。',
+      max_sessions:
+        'このワークスペースで同時に稼働できるサンドボックス総数の上限。',
+      cpus: 'サンドボックス1つあたりのCPUコア数上限（0.5などの小数も指定可）。',
+      memory_mb:
+        'サンドボックス1つあたりの最大メモリ（MiB）。超過するとOOMで終了されることがあります。',
+      pids_limit:
+        'サンドボックス1つあたりで同時実行できるプロセス・スレッド数の上限（フォークボム防止）。',
+      workspace_quota_mb:
+        'サンドボックス1つあたりの /workspace ディレクトリのディスク上限。コマンド実行前後に確認されます。',
     },
     reasons: {
       resource_not_found: 'Requested service resource not found',
@@ -212,11 +267,6 @@ const jaJP = {
       invalid_configuration: 'E2B の URL または認証情報が不完全',
       not_checked: '設定が変更されました。再確認してください',
     },
-    inUse: '使用中',
-    available: '利用可能',
-    e2bTitle: 'E2B 接続',
-    limitsSet: '{{count}} 項目をカスタマイズ',
-    limitsDefault: '環境の既定値を使用',
   },
   workspaceLanguage: {
     label: 'ワークスペースの言語',
@@ -6711,6 +6761,51 @@ const jaJP = {
     replaceDescription:
       '現在の内容は上書きされます（保存前なら破棄できます）。',
     selectHint: '左側からプロンプトを選んでプレビュー',
+  },
+  usePrompt: {
+    title: 'プロンプトを使う',
+    fromSpace: 'LangBot Space から',
+    showContent: 'プロンプトを表示',
+    hideContent: 'プロンプトを閉じる',
+    applyTo: '適用先',
+    applyToHint: '既存のものを選ぶか、新しく作成します',
+    targetPipeline: 'チャット',
+    targetAgent: 'Agent',
+    kindMismatch:
+      'このプロンプトは別の用途向けです。{{target}}に適用する前に内容を確認してください。',
+    search: '{{target}}を検索',
+    createNew: '新しい{{target}}',
+    createNewHint: 'このプロンプトで作成し、あとから調整できます',
+    noMatch: '一致する項目がありません',
+    name: '名前',
+    runner: 'ランナー',
+    runnerPlaceholder: 'ランナーを選択',
+    noPromptRunner:
+      'プロンプトに対応したランナーがありません。先に拡張機能から LocalAgent をインストールしてください。',
+    inspecting: '設定を読み込み中…',
+    inspectFailed: '設定を読み込めませんでした',
+    noPromptField: 'このランナーにはプロンプト設定がありません',
+    noPromptFieldHint:
+      '「{{runner}}」はプロンプトを使いません。別の適用先を選ぶか、新しく作成してください。',
+    currentRunner: 'ランナー：{{runner}}',
+    modeReplace: '置き換え',
+    modeAppend: '追加',
+    currentWillBeReplaced: '現在のプロンプトは置き換えられます：',
+    currentWillBeKept: '新しいプロンプトは現在のプロンプトの後に追加されます：',
+    currentEmpty: '現在のプロンプトは空なので、そのまま入力されます。',
+    footerNew: 'このプロンプトで新しい{{target}}を作成します',
+    footerExisting: '選択した設定にプロンプトを書き込み、すぐに反映します',
+    createAndApply: '作成して適用',
+    apply: '適用',
+    applied: 'プロンプトを適用しました',
+    applyFailed: '適用に失敗しました：',
+    loadFailed: 'プロンプトを読み込めませんでした',
+    invalidLink: '無効なリンク',
+    invalidLinkHint:
+      'このリンクにはプロンプト情報がありません。LangBot Space に戻って「使う」をもう一度クリックしてください。',
+    noPermission: '編集権限がありません',
+    noPermissionHint:
+      'この Workspace では閲覧のみ可能です。管理者に依頼するか、管理できる Workspace に切り替えてください。',
   },
   spaceShare: {
     modeNew: '新規として公開',

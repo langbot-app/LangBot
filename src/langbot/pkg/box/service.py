@@ -43,6 +43,15 @@ _INT_ADAPTER = pydantic.TypeAdapter(int)
 _UTC = _dt.timezone.utc
 _MAX_RECENT_ERRORS = 50
 _MIB = 1024 * 1024
+_WORKSPACE_LIMIT_KEYS = (
+    'timeout_sec',
+    'idle_ttl_sec',
+    'max_sessions',
+    'cpus',
+    'memory_mb',
+    'pids_limit',
+    'workspace_quota_mb',
+)
 
 
 def _validate_filename_component(value: str) -> str:
@@ -125,6 +134,7 @@ class BoxService:
         self._runtime_backend_info_lock = asyncio.Lock()
         self._managed_process_capabilities: dict[str, bool] = {}
         self._managed_process_capabilities_lock = asyncio.Lock()
+        self._runtime_max_sessions: int | None = None
         self._connector_error: str = ''
         self._reconnecting = False
 
@@ -150,6 +160,7 @@ class BoxService:
     async def initialize(self):
         self._runtime_backend_info = None
         self._managed_process_capabilities.clear()
+        self._runtime_max_sessions = None
         if not self._enabled:
             # Disabled by config: do NOT connect to a remote runtime, do NOT
             # fork a stdio subprocess. Every consumer of box_service should
@@ -169,6 +180,7 @@ class BoxService:
             await self._verify_cloud_runtime()
             self._available = True
             self._connector_error = ''
+            await self._sync_runtime_max_sessions(self.workspace_limit_defaults().get('max_sessions'))
             self.ap.logger.info(f'LangBot Box runtime initialized: profile={self.profile.name}')
         except Exception as exc:
             from langbot_plugin.box import errors as sdk_box_errors
@@ -237,6 +249,7 @@ class BoxService:
         self._available = False
         self._runtime_backend_info = None
         self._managed_process_capabilities.clear()
+        self._runtime_max_sessions = None
         self._connector_error = 'Disconnected from Box runtime'
         self.ap.logger.warning('Box runtime disconnected, sandbox features temporarily disabled.')
         reconnect = self._reconnect_loop(connector)
@@ -264,7 +277,9 @@ class BoxService:
                     self._available = True
                     self._runtime_backend_info = None
                     self._managed_process_capabilities.clear()
+                    self._runtime_max_sessions = None
                     self._connector_error = ''
+                    await self._sync_runtime_max_sessions(self.workspace_limit_defaults().get('max_sessions'))
                     self.ap.logger.info('Box runtime reconnected, sandbox features restored.')
                     return
                 except Exception as exc:
@@ -713,12 +728,15 @@ class BoxService:
             spec_payload['backend'] = backend
         if e2b_config is not None:
             spec_payload['e2b_config'] = e2b_config
-        spec_payload = self._apply_workspace_limits(spec_payload, getattr(query, '_sandbox_limits', {}) or {})
+        limits_selection = getattr(query, '_sandbox_limits', {}) or {}
+        spec_payload = self._apply_workspace_limits(spec_payload, limits_selection)
+        workspace_timeout = (limits_selection.get('config') or {}).get('timeout_sec')
         try:
-            spec = self.build_spec(spec_payload)
+            spec = self.build_spec(spec_payload, max_timeout_sec=workspace_timeout)
         except BoxError as exc:
             self._record_error(exc, query)
             raise
+        await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
         self.ap.logger.info(
             'LangBot Box request: '
             f'query_id={query.query_id} '
@@ -820,6 +838,15 @@ class BoxService:
         execution_context = await self._validated_execution_context(context)
         payload = self._managed_policy_payload(execution_context, spec_payload)
         await self._require_validated_workspace_sandbox(execution_context)
+        if (
+            selected_backend is None
+            or selected_limits is None
+            or (selected_backend == 'e2b' and selected_e2b_config is None)
+        ):
+            selected = await self.resolve_workspace_selection(execution_context)
+            selected_backend = selected_backend or selected['backend']
+            selected_e2b_config = selected['e2b'] if selected_e2b_config is None else selected_e2b_config
+            selected_limits = selected.get('limits', {}) if selected_limits is None else selected_limits
         payload = await self._workspace_backend_payload(
             execution_context,
             payload,
@@ -827,7 +854,9 @@ class BoxService:
             e2b_selection=selected_e2b_config,
             limits_selection=selected_limits,
         )
-        spec = self.build_spec(payload)
+        workspace_timeout = ((selected_limits or {}).get('config') or {}).get('timeout_sec')
+        spec = self.build_spec(payload, max_timeout_sec=workspace_timeout)
+        await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
         result = await self.client.execute(spec, action_context=self._action_context(execution_context))
         await self._validated_execution_context(execution_context)
         return result
@@ -877,7 +906,7 @@ class BoxService:
         return cleaned or fallback
 
     @staticmethod
-    async def _component_to_bytes(component) -> tuple[bytes, str] | None:
+    async def _component_to_bytes(component, adapter=None) -> tuple[bytes, str] | None:
         """Best-effort extraction of (bytes, mime) from a platform component.
 
         Handles base64, http(s) url and local path sources. Returns None when
@@ -885,7 +914,7 @@ class BoxService:
         """
         from ..agent.runner.input_media import read_component_bytes
 
-        return await read_component_bytes(component, max_bytes=BoxService._ATTACHMENT_MAX_BYTES)
+        return await read_component_bytes(component, max_bytes=BoxService._ATTACHMENT_MAX_BYTES, adapter=adapter)
 
     async def _write_files_into_sandbox(
         self,
@@ -1149,7 +1178,7 @@ class BoxService:
             if resolved is not None:
                 data = resolved[1]
             else:
-                payload = await self._component_to_bytes(component)
+                payload = await self._component_to_bytes(component, getattr(query, 'adapter', None))
                 if payload is None:
                     continue
                 data, _mime = payload
@@ -1310,7 +1339,7 @@ class BoxService:
         execution_context = await self._validated_execution_context(context)
         return await self.client.get_storage_analysis(action_context=self._action_context(execution_context))
 
-    def build_spec(self, spec_payload: dict) -> BoxSpec:
+    def build_spec(self, spec_payload: dict, *, max_timeout_sec: int | None = None) -> BoxSpec:
         spec_payload = dict(spec_payload)
         if spec_payload.get('host_path') or spec_payload.get('extra_mounts') or spec_payload.get('local_mounts'):
             raise BoxValidationError('Host filesystem mounts are not supported')
@@ -1319,6 +1348,24 @@ class BoxService:
             merged_env = dict(self.default_env)
             merged_env.update(spec_payload.get('env') or {})
             spec_payload['env'] = merged_env
+
+        configured_defaults = self.configured_workspace_limit_defaults()
+        caps = self.workspace_limit_caps()
+        if (configured_defaults or caps) and 'backend' not in BoxSpec.model_fields:
+            raise BoxValidationError('Workspace sandbox limits require an upgraded Box SDK and Runtime')
+
+        if not self._cloud_managed:
+            for key, value in configured_defaults.items():
+                if key in self.profile.locked:
+                    continue
+                if key == 'max_sessions':
+                    spec_payload.setdefault('workspace_max_sessions', value)
+                elif key == 'workspace_quota_mb':
+                    if spec_payload.get('workspace_quota_mb') in (None, ''):
+                        spec_payload['workspace_quota_mb'] = value
+                else:
+                    spec_payload.setdefault(key, value)
+
         if spec_payload.get('workspace_quota_mb') in (None, '') and self.workspace_quota_mb is not None:
             spec_payload['workspace_quota_mb'] = self.workspace_quota_mb
 
@@ -1326,7 +1373,12 @@ class BoxService:
         if self.custom_image and 'image' not in spec_payload:
             spec_payload['image'] = self.custom_image
 
-        self._apply_profile(spec_payload)
+        effective_max_timeout = max(
+            self.profile.max_timeout_sec,
+            configured_defaults.get('timeout_sec') or 0,
+            max_timeout_sec or 0,
+        )
+        self._apply_profile(spec_payload, max_timeout_sec=effective_max_timeout)
         try:
             spec = BoxSpec.model_validate(spec_payload)
         except pydantic.ValidationError as exc:
@@ -1334,12 +1386,8 @@ class BoxService:
             raise BoxValidationError(first_error.get('msg', 'invalid box arguments')) from None
 
         # Inherited defaults must respect explicit administrator ceilings too.
-        configured_caps = _get_box_config(self.ap).get('workspace_limit_caps') or {}
-        caps = self.workspace_limit_caps()
-        if configured_caps and 'backend' not in BoxSpec.model_fields:
-            raise BoxValidationError('Workspace sandbox limits require an upgraded Box SDK and Runtime')
         updates = {}
-        for key in configured_caps:
+        for key, cap_value in caps.items():
             field = 'workspace_max_sessions' if key == 'max_sessions' else key
             if spec.backend == 'e2b' and key not in (
                 'timeout_sec',
@@ -1349,9 +1397,9 @@ class BoxService:
             ):
                 continue
             raw = getattr(spec, field)
-            if key in self.profile.locked and raw is not None and raw > caps[key]:
+            if key in self.profile.locked and raw is not None and raw > cap_value:
                 raise BoxValidationError('Deployment profile exceeds workspace limit caps')
-            updates[field] = min(raw, caps[key]) if raw is not None and raw > 0 else caps[key]
+            updates[field] = min(raw, cap_value) if raw is not None and raw > 0 else cap_value
         spec = spec.model_copy(update=updates)
 
         if not self._cloud_managed and spec.backend == 'e2b' and spec.host_path_mode == BoxHostMountMode.READ_WRITE:
@@ -1432,33 +1480,78 @@ class BoxService:
         except (pydantic.ValidationError, ValueError):
             raise BoxValidationError('Provide valid E2B API URL, sandbox URL and API key') from None
 
-    def workspace_limit_caps(self) -> dict:
+    def configured_workspace_limit_defaults(self) -> dict:
         config = _get_box_config(self.ap)
-        defaults = {
-            'timeout_sec': self.profile.max_timeout_sec,
-            'idle_ttl_sec': 86400,
-            'max_sessions': config.get('limits', {}).get('max_sessions', 64),
-            'cpus': 8.0,
-            'memory_mb': 8192,
-            'pids_limit': 1024,
-            'workspace_quota_mb': 10240,
-        }
         from .settings import WorkspaceLimits
 
         try:
-            configured = WorkspaceLimits.model_validate(config.get('workspace_limit_caps') or {}).model_dump(
+            return WorkspaceLimits.model_validate(config.get('workspace_limit_defaults') or {}).model_dump(
+                exclude_none=True
+            )
+        except pydantic.ValidationError:
+            raise BoxValidationError('Invalid deployment workspace limit defaults') from None
+
+    def workspace_limit_caps(self) -> dict:
+        config = _get_box_config(self.ap)
+        from .settings import WorkspaceLimits
+
+        try:
+            return WorkspaceLimits.model_validate(config.get('workspace_limit_caps') or {}).model_dump(
                 exclude_none=True
             )
         except pydantic.ValidationError:
             raise BoxValidationError('Invalid deployment workspace limit caps') from None
-        for key, value in configured.items():
-            defaults[key] = min(defaults[key], value) if key in ('timeout_sec', 'max_sessions') else value
+
+    def workspace_limit_defaults(self, *, session_ttl_sec: int | None = None) -> dict:
+        caps = self.workspace_limit_caps()
+        effective_ttl = session_ttl_sec if (isinstance(session_ttl_sec, int) and session_ttl_sec > 0) else 300
+        if self._cloud_managed and self._admission_policy is not None:
+            policy = self._admission_policy
+            quota = policy.workspace_quota_mb if policy.workspace_quota_mb > 0 else None
+            defaults = {
+                'timeout_sec': policy.max_timeout_sec,
+                'idle_ttl_sec': effective_ttl,
+                'max_sessions': policy.max_sessions,
+                'cpus': policy.cpus,
+                'memory_mb': policy.memory_mb,
+                'pids_limit': policy.pids_limit,
+                'workspace_quota_mb': quota,
+            }
+        else:
+            config = _get_box_config(self.ap)
+            raw_max_sessions = (config.get('limits') or {}).get('max_sessions', 64)
+            base_max_sessions = (
+                raw_max_sessions
+                if isinstance(raw_max_sessions, int)
+                and not isinstance(raw_max_sessions, bool)
+                and raw_max_sessions >= 1
+                else 64
+            )
+            raw_quota = (
+                self.workspace_quota_mb if self.workspace_quota_mb is not None else self.profile.workspace_quota_mb
+            )
+            quota = raw_quota if (isinstance(raw_quota, int) and raw_quota > 0) else None
+            defaults = {
+                'timeout_sec': self.profile.timeout_sec,
+                'idle_ttl_sec': effective_ttl,
+                'max_sessions': base_max_sessions,
+                'cpus': self.profile.cpus,
+                'memory_mb': self.profile.memory_mb,
+                'pids_limit': self.profile.pids_limit,
+                'workspace_quota_mb': quota,
+            }
+            for key, value in self.configured_workspace_limit_defaults().items():
+                if key not in self.profile.locked:
+                    defaults[key] = value
+        for key, cap_value in caps.items():
+            current = defaults.get(key)
+            defaults[key] = min(current, cap_value) if current is not None else cap_value
         return defaults
 
     def _limit_capabilities(self, item: dict) -> dict:
         capabilities = dict(item.get('limit_capabilities') or {})
         if self._cloud_managed:
-            return dict.fromkeys(self.workspace_limit_caps(), False)
+            return dict.fromkeys(_WORKSPACE_LIMIT_KEYS, False)
         for key in getattr(self.profile, 'locked', ()):
             capabilities[key] = False
         capabilities['workspace_quota_mb'] = (
@@ -1475,12 +1568,39 @@ class BoxService:
             raise BoxValidationError('Invalid workspace sandbox limits') from None
         item = next((item for item in settings['backends'] if item['name'] == backend), {})
         capabilities = item.get('limit_capabilities') or {}
+        caps = self.workspace_limit_caps()
         for key, value in values.items():
             if not capabilities.get(key):
                 raise BoxValidationError(f'{key} is not supported by this backend or deployment policy')
-            if value > self.workspace_limit_caps()[key]:
+            if key in caps and value > caps[key]:
                 raise BoxValidationError(f'{key} exceeds the deployment limit')
         return values
+
+    async def _sync_runtime_max_sessions(self, desired_max_sessions: int | None) -> None:
+        if self._cloud_managed or not self._available or not desired_max_sessions:
+            return
+        init_fn = getattr(self.client, 'init', None)
+        if not callable(init_fn):
+            return
+        base_limits = dict(_get_box_config(self.ap).get('limits') or {})
+        raw_base_max = base_limits.get('max_sessions', 64)
+        base_max = (
+            raw_base_max
+            if isinstance(raw_base_max, int) and not isinstance(raw_base_max, bool) and raw_base_max >= 1
+            else 64
+        )
+        effective_max = max(base_max, desired_max_sessions)
+        if self._runtime_max_sessions is not None and effective_max <= self._runtime_max_sessions:
+            return
+        if self._runtime_max_sessions is None and effective_max <= base_max:
+            return
+        updated_limits = {**base_limits, 'max_sessions': effective_max}
+        await init_fn({'limits': updated_limits})
+        self._runtime_max_sessions = effective_max
+        if self._runtime_connector is not None and isinstance(self._runtime_connector._filtered_box_config, dict):
+            connector_limits = dict(self._runtime_connector._filtered_box_config.get('limits') or {})
+            connector_limits['max_sessions'] = effective_max
+            self._runtime_connector._filtered_box_config['limits'] = connector_limits
 
     @staticmethod
     def _apply_workspace_limits(payload: dict, entry: dict) -> dict:
@@ -1568,6 +1688,15 @@ class BoxService:
         effective = saved['backend'] or (
             (await self.client.get_backend_info()).get('name') if self._available else None
         )
+        session_ttl_sec: int | None = None
+        if self._available:
+            try:
+                runtime_status = await self.client.get_status(action_context=self._action_context(context))
+                raw_ttl = runtime_status.get('session_ttl_sec') if isinstance(runtime_status, dict) else None
+                if isinstance(raw_ttl, int) and not isinstance(raw_ttl, bool) and raw_ttl > 0:
+                    session_ttl_sec = raw_ttl
+            except Exception:
+                pass
         return {
             'backend': saved['backend'],
             'effective_backend': effective,
@@ -1576,6 +1705,7 @@ class BoxService:
             'e2b': public,
             'e2b_configurable': not self._cloud_managed,
             'limits': (saved.get('limits') or {}).get('config', {}),
+            'limit_defaults': self.workspace_limit_defaults(session_ttl_sec=session_ttl_sec),
             'limit_caps': self.workspace_limit_caps(),
         }
 
@@ -1599,6 +1729,7 @@ class BoxService:
             e2b_config=model.model_dump() if model is not None else None,
             limits=checked_limits if limits is not None else None,
         )
+        await self._sync_runtime_max_sessions(checked_limits.get('max_sessions'))
         return await self.get_workspace_backend_settings(context)
 
     async def reset_workspace_backend(self, context: TenantContext) -> dict:
@@ -1660,6 +1791,15 @@ class BoxService:
             trusted_artifact_mounts=artifact_mounts,
         )
         await self._require_validated_workspace_sandbox(execution_context)
+        if (
+            selected_backend is None
+            or selected_limits is None
+            or (selected_backend == 'e2b' and selected_e2b_config is None)
+        ):
+            selected = await self.resolve_workspace_selection(execution_context)
+            selected_backend = selected_backend or selected['backend']
+            selected_e2b_config = selected['e2b'] if selected_e2b_config is None else selected_e2b_config
+            selected_limits = selected.get('limits', {}) if selected_limits is None else selected_limits
         spec_payload = await self._workspace_backend_payload(
             execution_context,
             spec_payload,
@@ -1667,7 +1807,9 @@ class BoxService:
             e2b_selection=selected_e2b_config,
             limits_selection=selected_limits,
         )
-        spec = self.build_spec(spec_payload)
+        workspace_timeout = ((selected_limits or {}).get('config') or {}).get('timeout_sec')
+        spec = self.build_spec(spec_payload, max_timeout_sec=workspace_timeout)
+        await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
         return await self.client.create_session(spec, action_context=self._action_context(execution_context))
 
     async def start_managed_process(
@@ -1924,7 +2066,7 @@ class BoxService:
             raise BoxValidationError(f"unknown box profile '{profile_name}', available profiles: {available}")
         return profile
 
-    def _apply_profile(self, params: dict):
+    def _apply_profile(self, params: dict, *, max_timeout_sec: int | None = None):
         """Merge profile defaults into *params* in-place, enforce locked fields and clamp timeout."""
         profile = self.profile
         _PROFILE_FIELDS = (
@@ -1954,8 +2096,13 @@ class BoxService:
         except pydantic.ValidationError:
             return
 
-        if normalized_timeout > profile.max_timeout_sec:
-            params['timeout_sec'] = profile.max_timeout_sec
+        timeout_ceiling = (
+            profile.max_timeout_sec
+            if 'timeout_sec' in profile.locked or max_timeout_sec is None
+            else max(profile.max_timeout_sec, max_timeout_sec)
+        )
+        if normalized_timeout > timeout_ceiling:
+            params['timeout_sec'] = timeout_ceiling
 
     # ── Observability ─────────────────────────────────────────────────
 
@@ -2082,10 +2229,19 @@ class BoxService:
                 runtime_status = {**runtime_status, 'backend': backend_info}
         values = (saved.get('limits') or {}).get('config', {})
         capacity = runtime_status.get('capacity') or {}
-        workspace_cap = values.get('max_sessions') or (_get_box_config(self.ap).get('workspace_limit_caps') or {}).get(
-            'max_sessions'
-        )
+        configured_defaults = self.configured_workspace_limit_defaults()
+        configured_caps = self.workspace_limit_caps()
+        workspace_cap = values.get('max_sessions') or configured_defaults.get('max_sessions')
+        if 'max_sessions' in configured_caps:
+            workspace_cap = (
+                min(workspace_cap, configured_caps['max_sessions'])
+                if workspace_cap
+                else configured_caps['max_sessions']
+            )
         if workspace_cap and capacity:
+            if not self._cloud_managed and workspace_cap > capacity.get('limit', 0):
+                await self._sync_runtime_max_sessions(workspace_cap)
+                capacity = {**capacity, 'limit': workspace_cap}
             limit = min(workspace_cap, capacity.get('limit', workspace_cap))
             runtime_status = {
                 **runtime_status,

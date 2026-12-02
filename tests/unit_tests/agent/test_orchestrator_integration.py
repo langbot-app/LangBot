@@ -1249,6 +1249,10 @@ async def test_unconsumed_steering_audit_does_not_persist_pinned_context(clean_a
     steering_query = make_query()
     steering_query.query_id = 1002
     steering_query.message_chain[0].id = 'msg_002'
+    # Only text is absorbed by the active run; a message with files starts its own.
+    steering_query.message_chain = platform_message.MessageChain(
+        [item for item in steering_query.message_chain if not isinstance(item, platform_message.File)]
+    )
     steering_query.variables['_pipeline_mcp_resource_attachments'] = [
         {
             'server_uuid': 'srv-1',
