@@ -1837,6 +1837,15 @@ export class BackendClient extends BaseHttpClient {
     return this.get('/api/v1/space-share/prompts/library', params);
   }
 
+  public getLibraryPrompt(
+    author: string,
+    name: string,
+  ): Promise<{ prompt: LibraryPrompt }> {
+    return this.get(
+      `/api/v1/space-share/prompts/library/${encodeURIComponent(author)}/${encodeURIComponent(name)}`,
+    );
+  }
+
   public trackLibraryPromptUse(
     author: string,
     name: string,

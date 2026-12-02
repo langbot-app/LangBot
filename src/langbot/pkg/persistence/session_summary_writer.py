@@ -4,10 +4,10 @@ import datetime
 import json
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..entity.persistence.monitoring import MonitoringSession, MonitoringSessionReceipt
+from .dialect import resolve_dialect_name, upsert_insert_factory
 from .write_admission import timed_summary
 from .datetime_utils import as_naive_utc
 from .session_summary_contract import (
@@ -83,9 +83,10 @@ def _rank(snapshot):
 
 
 class SessionSummaryWriter:
-    def __init__(self, dialect: str):
-        self._insert = {'postgresql': postgresql.insert, 'sqlite': sqlite.insert}[dialect]
-        self._collation = 'C' if dialect == 'postgresql' else 'BINARY'
+    def __init__(self, dialect: object):
+        dialect_name = resolve_dialect_name(dialect)
+        self._insert = upsert_insert_factory(dialect_name)
+        self._collation = 'C' if dialect_name == 'postgresql' else 'BINARY'
 
     @staticmethod
     def _scope(model, workspace, bot_id=None, identity=None):

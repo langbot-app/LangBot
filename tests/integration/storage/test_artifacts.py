@@ -259,13 +259,13 @@ async def test_gc_protects_pins_and_retries_failed_object_deletion(artifact_repl
         monkeypatch.setattr(provider, 'delete', unavailable)
         assert await case.a.app.artifact_service.collect_expired(system) == 0
         async with case.a.app.persistence_mgr.tenant_uow(case.context.workspace_uuid) as uow:
-            tombstone = (
-                await uow.execute(sa.select(Artifact.deleted_at).where(Artifact.id == expired_id))
-            ).scalar_one()
+            artifact_row = (
+                await uow.execute(sa.select(Artifact.id).where(Artifact.id == expired_id))
+            ).scalar_one_or_none()
             locator = (
                 await uow.execute(sa.select(ContentObject.locator).where(ContentObject.ref == content_ref))
             ).scalar_one()
-        assert tombstone is not None and locator is not None
+        assert artifact_row is None and locator is not None
         assert (
             await case.b.client.get(f'/api/v1/artifacts/{expired_id}/content', headers=case.headers)
         ).status_code == 404

@@ -213,3 +213,44 @@ async def test_full_text_and_hybrid_handle_percent_signs_without_format_error(ba
         )
         assert expected_top in full_text['ids'][0]
         assert expected_top in hybrid['ids'][0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.contract('hybrid_relevance')
+async def test_hybrid_weighted_rrf_honors_vector_weight(backend) -> None:
+    database, collection = backend
+    documents = [
+        'General discussion about cloud latency and telemetry.',
+        'Overview of distributed storage benchmarks.',
+        'Summary of network throughput measurements.',
+        'Exact incident ticket AUTH-4017 resolved on Tuesday.',
+    ]
+
+    await database.add_embeddings(
+        collection,
+        ['vec_hit', 'filler_1', 'filler_2', 'lex_hit'],
+        [[1.0, 0.0, 0.0], [0.95, 0.05, 0.0], [0.9, 0.1, 0.0], [0.0, 1.0, 0.0]],
+        [{'file_id': f'f{i}', 'text': doc} for i, doc in enumerate(documents, start=1)],
+        documents,
+    )
+    seekdb_collection = await database.get_or_create_collection(collection)
+    await asyncio.to_thread(seekdb_collection.refresh_index)
+
+    lexical_heavy = await database.search(
+        collection,
+        [1.0, 0.0, 0.0],
+        k=3,
+        search_type='hybrid',
+        query_text='AUTH-4017',
+        vector_weight=0.1,
+    )
+    vector_heavy = await database.search(
+        collection,
+        [1.0, 0.0, 0.0],
+        k=3,
+        search_type='hybrid',
+        query_text='AUTH-4017',
+        vector_weight=0.98,
+    )
+    assert lexical_heavy['ids'][0][0] == 'lex_hit'
+    assert vector_heavy['ids'][0][0] == 'vec_hit'

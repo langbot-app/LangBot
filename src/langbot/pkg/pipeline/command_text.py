@@ -14,7 +14,9 @@ def command_text_from_chain(message_chain: typing.Any) -> str:
     """
 
     try:
-        components = list(message_chain or [])
+        components = getattr(message_chain, 'root', None)
+        if not isinstance(components, list):
+            components = list(message_chain or [])
     except TypeError:
         components = []
 

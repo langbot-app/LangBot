@@ -436,6 +436,39 @@ class TestTaskWrapper:
         assert wrapper.task.done()
         assert wrapper.task.cancelled()
 
+    @pytest.mark.asyncio
+    async def test_to_dict_handles_cancelled_task_and_non_serializable_result(self):
+        """to_dict must not leak CancelledError or non-JSON results to HTTP callers."""
+        import json
+
+        _, TaskWrapper, _ = get_taskmgr_classes()
+        mock_app = create_mock_app()
+
+        async def long_coro():
+            await asyncio.sleep(10)
+
+        cancelled_wrapper = TaskWrapper(mock_app, long_coro())
+        cancelled_wrapper.cancel()
+        await asyncio.sleep(0.01)
+
+        cancelled_payload = cancelled_wrapper.to_dict()
+        assert cancelled_payload['runtime']['done'] is True
+        assert cancelled_payload['runtime']['state'] == 'CANCELLED'
+        assert cancelled_payload['runtime']['exception'] is None
+        assert cancelled_payload['runtime']['result'] is None
+        json.dumps(cancelled_payload)
+
+        async def object_coro():
+            return object()
+
+        object_wrapper = TaskWrapper(mock_app, object_coro())
+        await object_wrapper.task
+
+        object_payload = object_wrapper.to_dict()
+        assert object_payload['runtime']['done'] is True
+        assert object_payload['runtime']['result'] is None
+        json.dumps(object_payload)
+
 
 class TestAsyncTaskManager:
     """Tests for AsyncTaskManager class."""

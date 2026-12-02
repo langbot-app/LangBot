@@ -24,7 +24,8 @@ from langbot_plugin.entities.io.errors import ActionCallError
 def generator():
     # sdk/ lives inside the LangBot monorepo; the generator is Core's script.
     path = (
-        Path(__file__).resolve().parents[3] / "scripts/generate_plugin_workspace_api.py"
+        Path(__file__).resolve().parents[3]
+        / "scripts/build/generate_plugin_workspace_api.py"
     )
     if not path.exists():
         pytest.skip("Generation tests require the LangBot repository checkout")

@@ -17,6 +17,7 @@ ACTIVATED_SKILL_NAMES_STATE_KEY = 'host.activated_skills'
 PIPELINE_BOUND_SKILLS_KEY = '_pipeline_bound_skills'
 SKILL_MOUNT_PREFIX = '/workspace/.skills'
 _SKILL_MOUNT_PATTERN = re.compile(r'/workspace/\.skills/([A-Za-z0-9_-]+)')
+_ARTIFACT_MOUNT_PATTERN = re.compile(re.escape(ARTIFACT_MOUNT_ROOT) + r'/[a-f0-9]{64}')
 
 
 def get_virtual_skill_mount_path(skill_name: str, revision: str | None = None) -> str:
@@ -217,7 +218,7 @@ def find_referenced_skill_names(text: str, query=None) -> list[str]:
         if match not in seen:
             seen.append(match)
     if query is not None:
-        for path in re.findall(re.escape(ARTIFACT_MOUNT_ROOT) + r'/[a-f0-9]{64}', text):
+        for path in _ARTIFACT_MOUNT_PATTERN.findall(text):
             selected = next(
                 (
                     name

@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from tests.e2e import test_runner_plugin_runtime as runtime
-from tools.regression.http_bot import signed_headers
+from tools.base.http_bot import signed_headers
 
 
 @pytest.mark.e2e

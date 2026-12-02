@@ -205,6 +205,18 @@ async def test_unsupported_atomic_boundary_not_advertised_ready(env, monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_dialect_guards_propagate_engine_lookup_failure(env, monkeypatch):
+    def missing_engine():
+        raise AttributeError('engine unavailable')
+
+    monkeypatch.setattr(env.pm, 'get_db_engine', missing_engine)
+    with pytest.raises(AttributeError, match='engine unavailable'):
+        await env.svc._interaction_state(context(), 'one')
+    with pytest.raises(AttributeError, match='engine unavailable'):
+        await env.svc._lock(context(), 'one', AsyncMock())
+
+
+@pytest.mark.asyncio
 async def test_lock_rejects_unsupported_dialect_before_for_update(env, monkeypatch):
     monkeypatch.setattr(env.pm, 'get_db_engine', lambda: NS(dialect=NS(name='mysql')))
     session = AsyncMock()

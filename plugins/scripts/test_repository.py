@@ -17,7 +17,7 @@ from check_catalog import ROOT, check_catalog
 from package_plugin import package_plugin
 
 CORE = ROOT.parent
-spec = importlib.util.spec_from_file_location('core_artifacts', CORE / 'scripts/check_core_artifacts.py')
+spec = importlib.util.spec_from_file_location('core_artifacts', CORE / 'scripts/build/check_core_artifacts.py')
 core_artifacts = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(core_artifacts)
 
@@ -172,7 +172,7 @@ class RepositoryTests(unittest.TestCase):
                     'src/langbot/pkg/entity/**',
                     'src/langbot/pkg/plugin/**',
                     'src/langbot/pkg/workspace/**',
-                    'scripts/generate_plugin_workspace_api.py',
+                    'scripts/build/generate_plugin_workspace_api.py',
                     'pyproject.toml',
                     'uv.lock',
                 }

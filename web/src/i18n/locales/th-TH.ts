@@ -120,6 +120,44 @@ const thTH = {
     },
   },
   workspaceSandbox: {
+    available: 'พร้อมใช้งาน',
+    activeBadge: 'กำลังใช้งาน',
+    selectTitle: 'เลือกสภาพแวดล้อมการทำงาน',
+    testConnection: 'ทดสอบการเชื่อมต่อ',
+    connectionOk: 'เชื่อมต่อแล้ว',
+    noStdioMcpShort: 'ไม่รองรับ stdio MCP',
+    customizeLimits: 'ปรับแต่ง',
+    collapseLimits: 'ย่อ',
+    saveConfig: 'บันทึกการตั้งค่า',
+    saveAndSwitch: 'บันทึกและสลับเป็น {{backend}}',
+    unsavedChanges: 'มีการเปลี่ยนแปลงที่ยังไม่บันทึก',
+    backendDescriptions: {
+      docker: 'แยกคอนเทนเนอร์ในเครื่อง',
+      e2b: 'แซนด์บ็อกซ์ระยะไกลบนคลาวด์',
+      nsjail: 'แยกเคอร์เนลน้ำหนักเบา',
+    },
+    limitGroups: {
+      perSandbox: 'ทรัพยากรต่อแซนด์บ็อกซ์',
+      runtimePolicy: 'การทำงานและการรันพร้อมกัน',
+    },
+    limitSummary: {
+      cpus: '{{value}} vCPU',
+      memory: '{{value}} MiB',
+      quota: 'ดิสก์ {{value}} MiB',
+      timeout: 'หมดเวลา {{value}}วิ',
+      idle: 'ว่าง {{value}}วิ',
+      sessions: 'สูงสุด {{value}} แซนด์บ็อกซ์',
+    },
+    e2bHints: {
+      apiUrl:
+        'URL ของ E2B Control API สำหรับสร้างและจัดการแซนด์บ็อกซ์ (E2B_API_URL) สำหรับ E2B Cloud มักเป็น https://api.e2b.app ส่วนเซิร์ฟเวอร์ที่โฮสต์เองดูได้จากคอนโซลหรือเอกสารผู้ให้บริการ',
+      sandboxUrl:
+        'URL ของพร็อกซีแซนด์บ็อกซ์สำหรับรันคำสั่งและส่งไฟล์ (E2B_SANDBOX_URL) ดูได้จากคอนโซลผู้ให้บริการหรือการตั้งค่าพร็อกซี',
+      apiKey:
+        'E2B API Key สำหรับยืนยันตัวตน สร้างได้จากแดชบอร์ดของ E2B หรือผู้ให้บริการ หลังบันทึกจะไม่แสดงซ้ำ และต้องกรอกใหม่หากเปลี่ยน URL',
+      template:
+        'ชื่อหรือ ID ของเทมเพลตแซนด์บ็อกซ์ (ค่าเริ่มต้น: base) ดูรายการเทมเพลตได้จากแดชบอร์ดผู้ให้บริการหรือคำสั่ง `e2b template ls`',
+    },
     quotaCheck:
       'ตรวจโควตาดิสก์ก่อนและหลังคำสั่ง ไม่ใช่การจำกัดระบบไฟล์อย่างต่อเนื่อง',
     testRun: 'ทดสอบการทำงาน',
@@ -134,6 +172,8 @@ const thTH = {
     limitUnsupported: 'สภาพแวดล้อมหรือนโยบายไม่รองรับ',
     e2bLimitUnsupported:
       'ควบคุมโดยเทมเพลตหรือบริการ E2B ไม่รองรับการตั้งค่านี้',
+    nsjailCgroupUnsupported:
+      'โฮสต์นี้ยังไม่ได้เปิดใช้ขีดจำกัด cgroup ของ nsjail จะรองรับอัตโนมัติเมื่อเปิดใช้ cgroup v2 (หรือตั้งค่า box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'กรอกค่าภายในขอบเขตที่แสดง',
 
     confirm: 'ยืนยันและบันทึก',
@@ -166,7 +206,22 @@ const thTH = {
       cpus: 'แกน CPU',
       memory_mb: 'หน่วยความจำ (MiB)',
       pids_limit: 'จำนวนโปรเซสสูงสุด',
-      workspace_quota_mb: 'โควตาดิสก์ (MiB)',
+      workspace_quota_mb: 'โควตาดิสก์แซนด์บ็อกซ์ (MiB)',
+    },
+    limitHints: {
+      timeout_sec:
+        'เวลาสูงสุดในการรันคำสั่งแต่ละครั้ง หากเกินเวลาคำสั่งจะถูกยุติและรีเซ็ตแซนด์บ็อกซ์',
+      idle_ttl_sec:
+        'ระยะเวลาที่แซนด์บ็อกซ์ว่างก่อนจะถูกหยุดและคืนทรัพยากรโดยอัตโนมัติ',
+      max_sessions:
+        'จำนวนแซนด์บ็อกซ์ที่ทำงานพร้อมกันได้สูงสุดในพื้นที่ทำงานนี้',
+      cpus: 'จำนวนแกน CPU สูงสุดต่อแซนด์บ็อกซ์ (รองรับทศนิยม เช่น 0.5)',
+      memory_mb:
+        'หน่วยความจำสูงสุดต่อแซนด์บ็อกซ์ (MiB) หากเกินอาจถูกยุติด้วย OOM',
+      pids_limit:
+        'จำนวนโปรเซสและเธรดสูงสุดต่อแซนด์บ็อกซ์ เพื่อป้องกันการใช้โปรเซสจนเต็ม',
+      workspace_quota_mb:
+        'ขีดจำกัดพื้นที่ดิสก์ของโฟลเดอร์ /workspace ต่อแซนด์บ็อกซ์ ตรวจสอบก่อนและหลังรันคำสั่ง',
     },
     reasons: {
       resource_not_found: 'Requested service resource not found',
@@ -5067,6 +5122,51 @@ const thTH = {
     replaceTitle: 'แทนที่พรอมต์ปัจจุบัน?',
     replaceDescription: 'พรอมต์ปัจจุบันจะถูกเขียนทับ (ยกเลิกได้ก่อนบันทึก)',
     selectHint: 'เลือกพรอมต์ทางซ้ายเพื่อดูตัวอย่าง',
+  },
+  usePrompt: {
+    title: 'ใช้พรอมต์',
+    fromSpace: 'จาก LangBot Space',
+    showContent: 'ดูพรอมต์',
+    hideContent: 'ซ่อนพรอมต์',
+    applyTo: 'นำไปใช้กับ',
+    applyToHint: 'เลือกที่มีอยู่หรือสร้างใหม่',
+    targetPipeline: 'แชท',
+    targetAgent: 'Agent',
+    kindMismatch:
+      'พรอมต์นี้เขียนไว้สำหรับสถานการณ์อื่น โปรดตรวจสอบก่อนนำไปใช้กับ{{target}}',
+    search: 'ค้นหา{{target}}',
+    createNew: 'สร้าง{{target}}ใหม่',
+    createNewHint: 'สร้างด้วยพรอมต์นี้ ปรับแก้ภายหลังได้',
+    noMatch: 'ไม่พบรายการที่ตรงกัน',
+    name: 'ชื่อ',
+    runner: 'รันเนอร์',
+    runnerPlaceholder: 'เลือกรันเนอร์',
+    noPromptRunner:
+      'ไม่มีรันเนอร์ที่รองรับพรอมต์ โปรดติดตั้ง LocalAgent จากส่วนขยายก่อน',
+    inspecting: 'กำลังอ่านการตั้งค่า…',
+    inspectFailed: 'อ่านการตั้งค่าไม่สำเร็จ',
+    noPromptField: 'รันเนอร์นี้ไม่มีการตั้งค่าพรอมต์',
+    noPromptFieldHint:
+      '"{{runner}}" ไม่ใช้พรอมต์ โปรดเลือกเป้าหมายอื่นหรือสร้างใหม่',
+    currentRunner: 'รันเนอร์: {{runner}}',
+    modeReplace: 'แทนที่',
+    modeAppend: 'ต่อท้าย',
+    currentWillBeReplaced: 'พรอมต์ปัจจุบันจะถูกแทนที่:',
+    currentWillBeKept: 'พรอมต์ใหม่จะต่อท้ายพรอมต์ปัจจุบัน:',
+    currentEmpty: 'พรอมต์ปัจจุบันว่างอยู่ จะเติมพรอมต์นี้ลงไป',
+    footerNew: 'จะสร้าง{{target}}ใหม่พร้อมพรอมต์นี้',
+    footerExisting: 'จะเขียนพรอมต์ลงในการตั้งค่าที่เลือกและมีผลทันที',
+    createAndApply: 'สร้างและนำไปใช้',
+    apply: 'นำไปใช้',
+    applied: 'นำพรอมต์ไปใช้แล้ว',
+    applyFailed: 'นำไปใช้ไม่สำเร็จ: ',
+    loadFailed: 'โหลดพรอมต์ไม่สำเร็จ',
+    invalidLink: 'ลิงก์ไม่ถูกต้อง',
+    invalidLinkHint:
+      'ลิงก์นี้ไม่มีข้อมูลพรอมต์ โปรดกลับไปที่ LangBot Space แล้วคลิก "ใช้" อีกครั้ง',
+    noPermission: 'ไม่มีสิทธิ์แก้ไข',
+    noPermissionHint:
+      'คุณดูได้อย่างเดียวใน Workspace นี้ โปรดติดต่อผู้ดูแล หรือสลับไปยัง Workspace ที่คุณจัดการได้',
   },
   spaceShare: {
     modeNew: 'เผยแพร่เป็นรายการใหม่',

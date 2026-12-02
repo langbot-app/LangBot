@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   BellRing,
+  Box,
   HardDrive,
   History,
   KeyRound,
@@ -30,6 +31,7 @@ import AccountSettingsPanel from '@/app/home/components/account-settings-dialog/
 import ApiIntegrationPanel from '@/app/home/components/api-integration-dialog/ApiIntegrationPanel';
 import ModelsPanel from '@/app/home/components/models-dialog/ModelsPanel';
 import StorageAnalysisPanel from '@/app/home/components/storage-analysis-dialog/StorageAnalysisPanel';
+import ExecutionEnvironmentPanel from '@/app/home/components/workspace-settings/ExecutionEnvironmentPanel';
 import WorkspaceSettingsPanel from '@/app/home/components/workspace-settings/WorkspaceSettingsPanel';
 import AlertsPanel from '@/app/home/components/alerts/AlertsPanel';
 import OperationTracePanel from '@/app/home/components/workspace-settings/OperationTracePanel';
@@ -39,6 +41,7 @@ import { useCurrentWorkspace } from '@/app/infra/http';
 // are also reused as the ?action= query param suffix so deep links keep working.
 export type SettingsSection =
   | 'workspace'
+  | 'executionEnvironment'
   | 'operationTrace'
   | 'alerts'
   | 'account'
@@ -51,6 +54,7 @@ export type SettingsSection =
 // showStorageAnalysis) continue to resolve to the right section.
 export const SETTINGS_ACTION_BY_SECTION: Record<SettingsSection, string> = {
   workspace: 'showWorkspaceSettings',
+  executionEnvironment: 'showExecutionEnvironmentSettings',
   operationTrace: 'showOperationTrace',
   alerts: 'showAlerts',
   account: 'showAccountSettings',
@@ -115,6 +119,13 @@ export default function SettingsDialog({
       title: t('models.title'),
       description: t('models.description'),
       icon: <Sparkles className="size-4" />,
+    },
+    {
+      id: 'executionEnvironment',
+      label: t('workspaceSandbox.label'),
+      title: t('workspaceSandbox.label'),
+      description: t('workspaceSandbox.description'),
+      icon: <Box className="size-4" />,
     },
     {
       id: 'apiIntegration',
@@ -286,6 +297,11 @@ export default function SettingsDialog({
               {section === 'workspace' && (
                 <WorkspaceSettingsPanel
                   active={open && section === 'workspace'}
+                />
+              )}
+              {section === 'executionEnvironment' && (
+                <ExecutionEnvironmentPanel
+                  active={open && section === 'executionEnvironment'}
                 />
               )}
               {section === 'operationTrace' && canViewOperationTrace && (

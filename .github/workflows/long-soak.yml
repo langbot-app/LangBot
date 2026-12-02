@@ -132,7 +132,7 @@ jobs:
           fi
           budget_seconds=$((10#$DURATION_MINUTES * 60 + 600))
           set +e
-          uv run --no-sync python -m tools.entrypoints.regression_ci \
+          uv run --no-sync python -m tools.runners.regression_ci \
             --suite endurance \
             --lbctl "$LBCTL_BIN" \
             --plugins plugins \
@@ -155,12 +155,12 @@ jobs:
             outcome=success
           fi
           printf '\n### Long real-clock soak\n\n' >> "$GITHUB_STEP_SUMMARY"
-          python -m tools.entrypoints.regression_report daily .qa/long-soak/run \
+          python -m tools.runners.regression_report daily .qa/long-soak/run \
             --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
       - name: Assert long-soak health and resource evidence
         if: always()
         run: |
-          uv run --no-sync python -m tools.entrypoints.long_soak --run .qa/long-soak/run
+          uv run --no-sync python -m tools.runners.long_soak --run .qa/long-soak/run
       - name: Scan service logs strictly
         if: always()
         run: |
@@ -180,7 +180,7 @@ jobs:
           done
           if (( ${#present[@]} > 0 )); then
             set +e
-            uv run --no-sync python -m tools.entrypoints.log_scan \
+            uv run --no-sync python -m tools.runners.log_scan \
               --input "${present[@]}" \
               --allowlist tools/log_scan_allowlist.yaml \
               --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" --output "$run_dir"

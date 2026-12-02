@@ -1,4 +1,4 @@
-"""Unit tests for periodic cyclic garbage collection (LANG-578)."""
+"""Unit tests for periodic cyclic garbage collection."""
 
 from __future__ import annotations
 
@@ -84,31 +84,42 @@ def test_freeze_once_collects_before_freezing_and_reports_frozen_objects():
 
 
 @pytest.mark.asyncio
-async def test_run_freezes_then_collects_periodically_and_stops():
-    collect = Mock(return_value=0)
-    freeze = Mock()
+@pytest.mark.parametrize('freeze_enabled', [False, True])
+async def test_run_collects_periodically_and_stops(freeze_enabled):
+    calls = []
+    second_collection = asyncio.Event()
+
+    def collect(generation):
+        calls.append(generation)
+        if calls.count(2) == 2:
+            second_collection.set()
+        return 0
+
     logger = Mock()
     maintainer = GarbageCollectionMaintainer(
-        freeze_after_seconds=0.01,
+        freeze_after_seconds=0.01 if freeze_enabled else 0,
         collect_interval_seconds=0.01,
         logger=logger,
         collect=collect,
-        freeze=freeze,
+        freeze=lambda: calls.append('freeze'),
         freeze_count=lambda: 7,
     )
 
     maintainer.start()
     maintainer.start()  # idempotent
-    await asyncio.sleep(0.1)
-    assert maintainer.running
-    await maintainer.stop()
+    try:
+        await asyncio.wait_for(second_collection.wait(), timeout=5)
+        assert maintainer.running
+    finally:
+        await maintainer.stop()
 
     assert not maintainer.running
-    freeze.assert_called_once_with()
-    # One collection before freezing plus at least one periodic collection.
-    assert collect.call_count >= 2
-    assert all(call.args == (2,) for call in collect.call_args_list)
-    logger.info.assert_called_once()
+    expected = [2, 'freeze', 2] if freeze_enabled else [2, 2]
+    assert calls[: len(expected)] == expected
+    assert all(generation == 2 for generation in calls[len(expected) :])
+    assert maintainer.snapshot()['frozen'] is freeze_enabled
+    if freeze_enabled:
+        logger.info.assert_called_once()
 
 
 def test_defaults_do_not_freeze_the_heap():
@@ -118,27 +129,6 @@ def test_defaults_do_not_freeze_the_heap():
     assert maintainer.freeze_after_seconds == 0
     assert maintainer.collect_interval_seconds > 0
     assert maintainer.enabled
-
-
-@pytest.mark.asyncio
-async def test_run_without_freeze_only_collects_periodically():
-    collect = Mock(return_value=0)
-    freeze = Mock()
-    maintainer = GarbageCollectionMaintainer(
-        freeze_after_seconds=0,
-        collect_interval_seconds=0.01,
-        collect=collect,
-        freeze=freeze,
-        freeze_count=lambda: 0,
-    )
-
-    maintainer.start()
-    await asyncio.sleep(0.1)
-    await maintainer.stop()
-
-    freeze.assert_not_called()
-    assert collect.call_count >= 2
-    assert maintainer.snapshot()['frozen'] is False
 
 
 @pytest.mark.asyncio

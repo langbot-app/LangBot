@@ -4,6 +4,8 @@ import { spawn } from "node:child_process";
 import { open, readFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { env } from "node:process";
+import { fileURLToPath } from "node:url";
+import { toolsPython } from "../../src/python-tools.mjs";
 import {
   apiJson,
   ensureEvidence,
@@ -32,15 +34,17 @@ const writeEnv = process.argv.includes("--write-env");
 const frontendUrl = env.LANGBOT_FRONTEND_URL || "";
 const backendUrl = env.LANGBOT_BACKEND_URL || "";
 const envLocalPath = resolve("skills/.env.local");
-const repoRoot = resolve(env.LANGBOT_REPO || "..");
-const fakeStateDir = resolve(env.LANGBOT_FAKE_PROVIDER_STATE_DIR || resolve(repoRoot, ".qa/fake-provider"));
+const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
+const fakeStateDir = resolve(
+  env.LANGBOT_FAKE_PROVIDER_STATE_DIR || resolve(env.LANGBOT_REPO || repoRoot, ".qa/fake-provider"),
+);
 const fakeStatePath = resolve(fakeStateDir, "state.json");
 const fakeStdoutPath = resolve(fakeStateDir, "fake-provider.stdout.log");
 const fakeStderrPath = resolve(fakeStateDir, "fake-provider.stderr.log");
 const pipelineName = env.LANGBOT_FAKE_PROVIDER_PIPELINE_NAME || DEFAULT_PIPELINE_NAME;
 const providerName = env.LANGBOT_FAKE_PROVIDER_NAME || DEFAULT_PROVIDER_NAME;
 const requester = env.LANGBOT_FAKE_PROVIDER_REQUESTER || DEFAULT_REQUESTER;
-const modelName = env.LANGBOT_FAKE_PROVIDER_MODEL_NAME || DEFAULT_MODEL_NAME;
+const modelName = env.LANGBOT_FAKE_PROVIDER_MODEL_NAME || env.LANGBOT_FAKE_PROVIDER_MODEL || DEFAULT_MODEL_NAME;
 const fallbackModelNames = textList(env.LANGBOT_FAKE_PROVIDER_FALLBACK_MODEL_NAMES)
   .filter((name) => name !== modelName);
 
@@ -224,26 +228,31 @@ async function ensureFakeProvider() {
   await writeFile(fakeStatePath, `${JSON.stringify({ status: "starting", started_at: new Date().toISOString() }, null, 2)}\n`, "utf8");
   const stdout = await open(fakeStdoutPath, "a");
   const stderr = await open(fakeStderrPath, "a");
-  const scriptPath = resolve("scripts/e2e/fake-openai-provider.mjs");
   const host = env.LANGBOT_FAKE_PROVIDER_HOST || "127.0.0.1";
   const port = env.LANGBOT_FAKE_PROVIDER_PORT || "0";
-  const child = spawn(process.execPath, [
-    scriptPath,
+  const child = spawn(toolsPython(repoRoot, env), [
+    "-m", "tools.runners.mock_llm",
+    "--e2e-fixture=tools/fixtures/mock_llm/e2e_local_agent.json",
+    `--model=${modelName}`,
     `--host=${host}`,
     `--port=${port}`,
     `--state-file=${fakeStatePath}`,
   ], {
-    cwd: resolve("."),
+    cwd: repoRoot,
     detached: true,
-    env: {
-      ...env,
-      LANGBOT_FAKE_PROVIDER_MODEL_NAME: modelName,
-    },
+    env,
     stdio: ["ignore", stdout.fd, stderr.fd],
   });
-  child.unref();
-  await stdout.close();
-  await stderr.close();
+  try {
+    await new Promise((resolve, reject) => {
+      child.once("spawn", resolve);
+      child.once("error", reject);
+    });
+    child.unref();
+  } finally {
+    await stdout.close();
+    await stderr.close();
+  }
 
   const started = await waitForFakeProviderState(fakeStatePath, child.pid, 10_000);
   if (!started.url || !await fakeProviderHealthy(started.url) || !await fakeProviderConfigurable(started.url)) {

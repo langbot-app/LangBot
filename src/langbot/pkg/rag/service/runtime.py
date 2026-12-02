@@ -16,6 +16,9 @@ if TYPE_CHECKING:
     from langbot.pkg.core import app
 
 
+_WINDOWS_ABSOLUTE_PATH_PATTERN = re.compile(r'^[A-Za-z]:/')
+
+
 class RAGRuntimeService:
     """Service to handle RAG-related requests from plugins (Runtime).
 
@@ -254,7 +257,7 @@ class RAGRuntimeService:
             or normalized.startswith('/')
             or '..' in decoded_segments
             or '..' in normalized.split('/')
-            or re.match(r'^[A-Za-z]:/', normalized)
+            or _WINDOWS_ABSOLUTE_PATH_PATTERN.match(normalized)
         ):
             raise ValueError('Invalid storage path')
         await self._validate_execution_context(execution_context)

@@ -8,9 +8,9 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from tools.regression.regression_cli_cases import identity, invalid_credential, pipeline_roundtrip
-from tools.entrypoints.regression_ci import suite_profile
-from tools.entrypoints.regression_suite import Suite, validate
+from tools.cases.cli import identity, invalid_credential, pipeline_roundtrip
+from tools.runners.ci_scenarios import suite_profile
+from tools.runners.suite_engine import Suite, validate
 
 
 class CLICompatibilityTests(unittest.TestCase):
@@ -56,7 +56,7 @@ class CLICompatibilityTests(unittest.TestCase):
             timeout=lambda value: value,
         )
         with patch(
-            'tools.regression.regression_cli_cases.subprocess.run',
+            'tools.cases.cli.subprocess.run',
             return_value=SimpleNamespace(returncode=0, stdout='{}', stderr=''),
         ):
             with self.assertRaisesRegex(ValueError, 'success with an invalid credential'):
@@ -71,9 +71,9 @@ class CLICompatibilityTests(unittest.TestCase):
             suite.call = Mock(return_value={'uuid': 'reported-but-not-created'})
             row = {}
             with (
-                patch('tools.regression.regression_cli_cases.request', return_value={'pipelines': []}),
+                patch('tools.cases.cli.request', return_value={'pipelines': []}),
                 patch(
-                    'tools.regression.regression_api_checks.api',
+                    'tools.capabilities.api_checks.api',
                     return_value=(200, {'code': 0, 'data': {'pipelines': []}}),
                 ),
             ):
@@ -92,7 +92,7 @@ class CLICompatibilityTests(unittest.TestCase):
                 process = SimpleNamespace(returncode=0, stdout=json.dumps(response), stderr='')
                 with (
                     self.subTest(response=response),
-                    patch('tools.entrypoints.regression_suite.subprocess.run', return_value=process),
+                    patch('tools.runners.suite_engine.subprocess.run', return_value=process),
                 ):
                     with self.assertRaisesRegex(RuntimeError, 'failure response'):
                         suite.call(['pipeline', 'get', 'owned'])
@@ -103,7 +103,7 @@ class CLICompatibilityTests(unittest.TestCase):
                 ),
                 stderr='',
             )
-            with patch('tools.entrypoints.regression_suite.subprocess.run', return_value=process):
+            with patch('tools.runners.suite_engine.subprocess.run', return_value=process):
                 self.assertEqual(suite.call(['pipeline', 'get', 'owned'])['pipeline']['uuid'], 'owned')
 
     def test_profile_is_finite_and_uses_no_shared_resources(self):

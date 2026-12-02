@@ -29,6 +29,13 @@ MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
 MAX_DOCUMENT_TEXT = 1024 * 1024
 MAX_TOTAL_EXTRACTED_TEXT = 5 * 1024 * 1024
 MAX_DOCUMENT_ARCHIVE_BYTES = 16 * 1024 * 1024
+_RESPONSE_SIZE_LIMIT = 128000
+
+
+def _json_string_content_length(value: str) -> int:
+    """Return the encoded JSON string length without its surrounding quotes."""
+
+    return len(json.encoder.encode_basestring(value)) - 2
 
 
 def _read_document_archive(content: bytes, required_members: set[str]) -> zipfile.ZipFile:
@@ -140,8 +147,6 @@ def _extract_document(name: str, mime: str, content: bytes) -> str:
     if len(text) > MAX_DOCUMENT_TEXT:
         raise ValueError('Extracted document text exceeds limit')
     return text
-
-
 class AssistantError(Exception):
     def __init__(self, code: str, status: int = 409):
         self.code = code
@@ -368,6 +373,9 @@ class AssistantService:
             return await model.provider.invoke_llm(**kwargs)
         message = {'role': 'assistant', 'content': ''}
         calls = {}
+        call_json_lengths = {}
+        content_json_length = 0
+        message_overhead = None
         finished = False
         async for chunk in model.provider.invoke_llm_stream(**kwargs):
             finished = finished or chunk.is_final
@@ -375,18 +383,40 @@ class AssistantService:
             if isinstance(content, list):
                 content = ''.join(item.text or '' for item in content if item.type == 'text')
             if chunk.all_content is not None:
+                previous_content = message['content']
                 message['content'] = chunk.all_content
+                if (
+                    isinstance(previous_content, str)
+                    and isinstance(chunk.all_content, str)
+                    and chunk.all_content.startswith(previous_content)
+                ):
+                    content_json_length += _json_string_content_length(chunk.all_content[len(previous_content) :])
+                elif isinstance(chunk.all_content, str):
+                    content_json_length = _json_string_content_length(chunk.all_content)
+                else:
+                    content_json_length = -1
             else:
                 message['content'] += content
+                if isinstance(content, str) and content_json_length >= 0:
+                    content_json_length += _json_string_content_length(content)
+                else:
+                    content_json_length = -1
             for field in ('resp_message_id', 'provider_specific_fields'):
                 value = getattr(chunk, field, None)
                 if value is not None:
                     if field == 'provider_specific_fields':
-                        message[field] = {**message.get(field, {}), **value}
-                    else:
+                        existing = message.get(field)
+                        merged = {**(existing or {}), **value}
+                        if merged != existing:
+                            message[field] = merged
+                            message_overhead = None
+                    elif message.get(field) != value:
                         message[field] = value
+                        message_overhead = None
+            changed_call_ids = set()
             for call in chunk.tool_calls or []:
                 value = call.model_dump(mode='json')
+                changed_call_ids.add(call.id)
                 if call.id in calls:
                     saved = calls[call.id]
                     saved['function']['arguments'] += call.function.arguments or ''
@@ -399,7 +429,21 @@ class AssistantService:
                         }
                 else:
                     calls[call.id] = value
-            if len(calls) > 32 or len(json.dumps(message, ensure_ascii=False)) + len(json.dumps(calls)) > 128000:
+            for call_id in changed_call_ids:
+                # The legacy guard serialized ``calls`` with json's default
+                # ensure_ascii=True.  Keep that exact size contract while
+                # serializing only changed call entries.
+                call_json_lengths[call_id] = len(json.dumps({call_id: calls[call_id]}))
+            if len(calls) > 32:
+                raise AssistantError('response_too_large')
+            if content_json_length < 0 or message_overhead is None:
+                message_size = len(json.dumps(message, ensure_ascii=False))
+                if content_json_length >= 0:
+                    message_overhead = message_size - content_json_length - 2
+            else:
+                message_size = message_overhead + content_json_length + 2
+            calls_size = sum(call_json_lengths.values()) if calls else 2
+            if message_size + calls_size > _RESPONSE_SIZE_LIMIT:
                 raise AssistantError('response_too_large')
             if content or chunk.all_content is not None:
                 await on_event({'kind': 'text', 'data': {'text': message['content']}})

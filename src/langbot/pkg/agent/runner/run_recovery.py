@@ -17,7 +17,7 @@ from .config_schema import extract_prompt_config, uses_host_tools
 from .execution_context import build_execution_query, project_mcp_resource_config
 from .host_models import AgentEventEnvelope
 from .query_entry_adapter import QueryEntryAdapter
-from .run_ledger_store import RunLedgerStore, TERMINAL_STATUSES
+from .run_ledger_store import RunLedgerStore, TERMINAL_STATUSES, TerminalWriteDeferred
 from .resource_policy import ResourcePolicyProjector
 
 
@@ -275,6 +275,8 @@ async def dispatch_recovery(ap, source, *, resume=False, from_sequence=None, rea
 
                     if output_pipeline is not None and isinstance(result, Message):
                         await output_pipeline.deliver_runner_result(query, result)
+        except TerminalWriteDeferred:
+            raise
         except BaseException as exc:
             latest = await store.get_run(run_id)
             if latest and latest['status'] not in TERMINAL_STATUSES:

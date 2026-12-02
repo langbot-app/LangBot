@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import socket
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import time
@@ -14,8 +15,40 @@ from unittest.mock import patch
 import urllib.error
 import urllib.request
 
-import tools.regression.regression_lifecycle_cases as lifecycle
-from tools.entrypoints.log_scan import scan
+import tools.cases.lifecycle as lifecycle
+from tools.runners import restart_checks
+from tools.base.log_scan import blocking_anomalies, scan
+
+
+RUNTIME_NOT_CONNECTED_LOGS = (
+    (
+        'ERROR [CORE.AGENT] invoke (invoker.py:93) [78075][MainThread/query-1][ws=test][Y-abc] '
+        'Runner plugin:langbot-team/LocalAgent/default unexpected error: Traceback (most recent call last):   '
+        'File "/build/src/langbot/pkg/agent/runner/invoker.py", line 57, in invoke     '
+        'result_dict = await next_result                   ^^^^^^^^^^^^^^^^^   '
+        'File "/build/src/langbot/pkg/agent/runner/invoker.py", line 118, in _next_with_deadline     '
+        'return await asyncio.wait_for(asyncio.shield(next_result), timeout=remaining)   '
+        'File "/build/src/langbot/pkg/agent/runner/invoker.py", line 94, in _runtime_handler     '
+        'raise PluginRuntimeNotConnectedError("Plugin runtime is not connected") '
+        'langbot.pkg.plugin.errors.PluginRuntimeNotConnectedError: Plugin runtime is not connected'
+    ),
+    (
+        'ERROR [CORE.PIPELINE] _check_output (pipelinemgr.py:341) [78075][MainThread/query-1][ws=test][Y-abc] '
+        'Agent runner plugin:langbot-team/LocalAgent/default execution failed: Plugin runtime is not connected'
+    ),
+    (
+        'ERROR [CORE.PIPELINE] handle (chat.py:267) [78075][MainThread/query-1][ws=test][Y-abc] '
+        'Conversation(1) Request Failed: Traceback (most recent call last):   '
+        'File "/build/src/langbot/pkg/agent/runner/invoker.py", line 94, in _runtime_handler     '
+        'raise PluginRuntimeNotConnectedError("Plugin runtime is not connected") '
+        'langbot.pkg.plugin.errors.PluginRuntimeNotConnectedError: Plugin runtime is not connected  '
+        'During handling of the above exception, another exception occurred:  '
+        'Traceback (most recent call last):   '
+        'File "/build/src/langbot/pkg/pipeline/chat.py", line 260, in handle     async for result in results:   '
+        'langbot.pkg.agent.runner.errors.RunnerExecutionError: '
+        'Agent runner plugin:langbot-team/LocalAgent/default execution failed: Plugin runtime is not connected'
+    ),
+)
 
 
 class LifecycleTest(unittest.TestCase):
@@ -312,7 +345,7 @@ class LifecycleTest(unittest.TestCase):
         original = json.loads(path.read_text())
         original['execution'] = {'total_seconds': 1800, 'drain_seconds': 120, 'cooldown_seconds': 60}
         snapshot = json.dumps(original, sort_keys=True)
-        profile = lifecycle.restart_profile(original)
+        profile = restart_checks.restart_profile(original)
         self.assertEqual(json.dumps(original, sort_keys=True), snapshot)
         self.assertNotIn('execution', profile)
         self.assertEqual(profile['coverage_suite'], 'scenarios')
@@ -322,13 +355,13 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(len(profile['resources']), 7)
 
     def test_restart_preflight_records_real_ledger_rows_and_preserves_failed_history(self):
-        from tools.entrypoints.regression_suite import Suite
+        from tools.runners.suite_engine import Suite
 
         for fail_history in (False, True):
             with self.subTest(fail_history=fail_history), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 path = root / 'runs.db'
-                with sqlite3.connect(path) as connection:
+                with closing(sqlite3.connect(path)) as connection, connection:
                     connection.execute(
                         'CREATE TABLE agent_run (id INTEGER PRIMARY KEY, run_id TEXT, workspace_id TEXT, '
                         'conversation_id TEXT, status TEXT, finished_at TEXT, status_reason TEXT)'
@@ -348,7 +381,7 @@ class LifecycleTest(unittest.TestCase):
                     is_slow = 'slow-bot' in case['http_group']['url']
                     if session_id.startswith('qa-runtime-recovered-'):
                         restart_times['recovery'] = datetime.now(timezone.utc)
-                    with sqlite3.connect(path) as connection:
+                    with closing(sqlite3.connect(path)) as connection, connection:
                         count = connection.execute('SELECT COUNT(*) FROM agent_run').fetchone()[0]
                         run_id = f'run-{count}'
                         connection.execute(
@@ -364,7 +397,7 @@ class LifecycleTest(unittest.TestCase):
                     if is_slow:
                         if not release.wait(2):
                             raise TimeoutError('Runtime restart was never invoked')
-                        with sqlite3.connect(path) as connection:
+                        with closing(sqlite3.connect(path)) as connection, connection:
                             connection.execute(
                                 "UPDATE agent_run SET status='failed',finished_at='done' WHERE run_id=?", (run_id,)
                             )
@@ -388,7 +421,7 @@ class LifecycleTest(unittest.TestCase):
                     self.assertEqual(method, 'GET')
                     self.assertEqual(headers, {'Authorization': 'Bearer test-only-user-token'})
                     run_id = resource.split('/')[-1].split('?')[0]
-                    with sqlite3.connect(path) as connection:
+                    with closing(sqlite3.connect(path)) as connection, connection:
                         status = connection.execute(
                             'SELECT status FROM agent_run WHERE run_id=?', (run_id,)
                         ).fetchone()[0]
@@ -397,10 +430,10 @@ class LifecycleTest(unittest.TestCase):
                 with (
                     patch.object(Suite, 'prepare', prepare),
                     patch.object(Suite, 'call', return_value={'workspace_uuid': 'workspace'}),
-                    patch.object(lifecycle, 'group_request', side_effect=group_request),
-                    patch.object(lifecycle, 'api', side_effect=public_api),
+                    patch.object(restart_checks, 'group_request', side_effect=group_request),
+                    patch.object(restart_checks, 'api', side_effect=public_api),
                 ):
-                    result = lifecycle.run_restart_checks(
+                    result = restart_checks.run_restart_checks(
                         profile,
                         profile_path,
                         root / 'preflight',
@@ -409,7 +442,7 @@ class LifecycleTest(unittest.TestCase):
                     )
                 self.assertEqual(result['passed'], not fail_history, result)
                 self.assertEqual(
-                    json.loads((root / 'preflight/profile.json').read_text()), lifecycle.restart_profile(profile)
+                    json.loads((root / 'preflight/profile.json').read_text()), restart_checks.restart_profile(profile)
                 )
                 self.assertEqual(restarts, ['core'] if fail_history else ['core', 'runtime'])
                 self.assertEqual(json.loads((root / 'preflight/owned.json').read_text())['resources'], [])
@@ -423,15 +456,22 @@ class LifecycleTest(unittest.TestCase):
                     self.assertEqual(sum(len(row['scenario_runs']) for row in result['cases']), 4)
                     rules = json.loads((root / 'preflight/expected-log-anomalies.json').read_text())
                     self.assertEqual(rules, result['cases'][1]['expected_log_anomalies'])
-                    (rule,) = rules
-                    self.assertEqual(rule['case'], 'runtime_restart_recovery')
-                    start = datetime.fromisoformat(rule['not_before'])
-                    end = datetime.fromisoformat(rule['not_after'])
+                    self.assertEqual(len(rules), 4)
+                    self.assertEqual({rule['case'] for rule in rules}, {'runtime_restart_recovery'})
+                    self.assertEqual({rule['max_count'] for rule in rules}, {1})
+                    borders = {(rule['not_before'], rule['not_after']) for rule in rules}
+                    self.assertEqual(len(borders), 1)
+                    ((not_before, not_after),) = borders
+                    start = datetime.fromisoformat(not_before)
+                    end = datetime.fromisoformat(not_after)
                     self.assertLess(restart_times['core'], start)
                     self.assertLessEqual(start, restart_times['runtime'])
                     self.assertLessEqual(restart_times['runtime'], end)
                     self.assertLess(end, restart_times['recovery'])
                     self.check_restart_log_window(root / 'runtime.log', rules, start, restart_times['runtime'], end)
+                    self.check_runtime_not_connected_window(
+                        root / 'core.log', rules, start, restart_times['runtime'], end
+                    )
 
     def check_restart_log_window(self, log, rules, start, inside, end):
         tick = timedelta(microseconds=1)
@@ -455,13 +495,56 @@ class LifecycleTest(unittest.TestCase):
                 errors = [(a['kind'], a['count']) for a in report['anomalies']]
                 self.assertEqual(errors, [('error', 1)] if len(timestamps) > matched else [])
 
+    def test_plugin_runtime_not_connected_anomalies_are_scoped_to_the_restart_window(self):
+        start = datetime(2026, 12, 1, 19, 43, 40, tzinfo=timezone.utc)
+        end = start + timedelta(seconds=10)
+        inside = start + timedelta(seconds=2)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            suite = SimpleNamespace(
+                output=output,
+                write=lambda name, value: (output / name).write_text(json.dumps(value), encoding='utf-8'),
+            )
+            row = {'case': 'runtime_restart_recovery'}
+            restart_checks.declare_restart_window_anomalies(suite, row, started=start, finished=end)
+            rules = json.loads((output / 'expected-log-anomalies.json').read_text())
+            self.assertEqual(rules, row['expected_log_anomalies'])
+            self.assertEqual(len(rules), 4)
+            self.assertEqual({rule['case'] for rule in rules}, {'runtime_restart_recovery'})
+            self.assertEqual({rule['max_count'] for rule in rules}, {1})
+            self.assertEqual({rule['not_before'] for rule in rules}, {start.isoformat()})
+            self.assertEqual({rule['not_after'] for rule in rules}, {end.isoformat()})
+            self.check_runtime_not_connected_window(output / 'core.log', rules, start, inside, end)
+
+    def check_runtime_not_connected_window(self, log, rules, start, inside, end):
+        tick = timedelta(microseconds=1)
+
+        def scan_entries(entries):
+            log.write_text(
+                ''.join(f'[{timestamp.isoformat()}] {entry}\n' for timestamp, entry in entries), encoding='utf-8'
+            )
+            return scan([(log, 'core')], [], [], rules)
+
+        report = scan_entries([(inside, entry) for entry in RUNTIME_NOT_CONNECTED_LOGS])
+        self.assertEqual(sum(rule['matched_count'] for rule in report['expected_anomalies']), 3)
+        self.assertEqual(blocking_anomalies(report), [])
+
+        for index, entry in enumerate(RUNTIME_NOT_CONNECTED_LOGS):
+            with self.subTest(entry=index, position='before'):
+                self.assertEqual(len(blocking_anomalies(scan_entries([(start - tick, entry)]))), 1)
+            with self.subTest(entry=index, position='after'):
+                self.assertEqual(len(blocking_anomalies(scan_entries([(end + tick, entry)]))), 1)
+            with self.subTest(entry=index, position='duplicate'):
+                duplicate = blocking_anomalies(scan_entries([(inside, entry), (inside + tick, entry)]))
+                self.assertEqual([(group['kind'], group['count']) for group in duplicate], [('error', 1)])
+
     def test_restart_missing_user_token_is_incomplete_before_preparation(self):
-        from tools.entrypoints.regression_suite import Suite
+        from tools.runners.suite_engine import Suite
 
         path = Path(__file__).resolve().parents[1] / 'profiles' / 'smoke.json'
         profile = json.loads(path.read_text())
         with tempfile.TemporaryDirectory() as directory, patch.object(Suite, 'prepare') as prepare:
-            result = lifecycle.run_restart_checks(profile, path, Path(directory) / 'preflight', {}, None)
+            result = restart_checks.run_restart_checks(profile, path, Path(directory) / 'preflight', {}, None)
         prepare.assert_not_called()
         self.assertFalse(result['passed'])
         self.assertEqual(result['outcome'], 'INCOMPLETE')

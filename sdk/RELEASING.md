@@ -44,7 +44,7 @@ its own CI (`.github/workflows/sdk-*.yml`) and its own PyPI package.
 
 ## Core release gate
 
-`scripts/check_sdk_release_pin.py` runs in the standalone Core PyPI release
+`scripts/build/check_sdk_release_pin.py` runs in the standalone Core PyPI release
 workflow. Docker and source distributions use the checked-out SDK directly.
 The PyPI gate fails when:
 

@@ -106,7 +106,7 @@ discovered by `importutil.import_modules_in_pkg`.
    Workspace assistant/LocalAgent tools, plugin exposure/permissions, and
    [`langbot-cli`](https://github.com/langbot-app/langbot-cli) compatibility.
 3. If plugins can call it, regenerate the SDK proxy with
-   `uv run python scripts/generate_plugin_workspace_api.py` and update
+   `uv run python scripts/build/generate_plugin_workspace_api.py` and update
    `docs/*/plugin/dev/apis/workspace.mdx` / `permissions.mdx`.
 4. Update `dev-docs/service-api-openapi.json` if you maintain the OpenAPI overview.
 

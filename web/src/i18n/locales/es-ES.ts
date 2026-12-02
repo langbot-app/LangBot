@@ -123,6 +123,44 @@ const esES = {
     },
   },
   workspaceSandbox: {
+    available: 'Disponible',
+    activeBadge: 'Activo',
+    selectTitle: 'Seleccionar entorno de ejecución',
+    testConnection: 'Probar conexión',
+    connectionOk: 'Conectado',
+    noStdioMcpShort: 'Sin stdio MCP',
+    customizeLimits: 'Personalizar',
+    collapseLimits: 'Contraer',
+    saveConfig: 'Guardar cambios',
+    saveAndSwitch: 'Guardar y cambiar a {{backend}}',
+    unsavedChanges: 'Cambios sin guardar',
+    backendDescriptions: {
+      docker: 'Aislamiento en contenedor local',
+      e2b: 'Sandbox remoto en la nube',
+      nsjail: 'Aislamiento ligero de kernel',
+    },
+    limitGroups: {
+      perSandbox: 'Recursos por sandbox',
+      runtimePolicy: 'Ejecución y concurrencia',
+    },
+    limitSummary: {
+      cpus: '{{value}} vCPU',
+      memory: '{{value}} MiB',
+      quota: 'Disco {{value}} MiB',
+      timeout: 'Tiempo {{value}}s',
+      idle: 'Inactivo {{value}}s',
+      sessions: 'Hasta {{value}} sandboxes',
+    },
+    e2bHints: {
+      apiUrl:
+        'URL de la API de control de E2B para crear y gestionar sandboxes (E2B_API_URL). En E2B Cloud suele ser https://api.e2b.app; en despliegues propios o proveedores compatibles, consúltala en su panel o documentación.',
+      sandboxUrl:
+        'URL del proxy de sandboxes para ejecutar comandos y transferir archivos (E2B_SANDBOX_URL). Se obtiene en el panel del proveedor o la configuración del proxy.',
+      apiKey:
+        'Clave API de E2B para autenticación, creada en el panel de E2B o de tu proveedor. Nunca se vuelve a mostrar; reingrésala si cambias las URLs.',
+      template:
+        'Nombre o ID de la plantilla del sandbox (predeterminado: base). Consulta las plantillas disponibles en el panel del proveedor o con `e2b template ls`.',
+    },
     quotaCheck:
       'La cuota de disco se comprueba antes y después de los comandos, no de forma continua.',
     testRun: 'Probar ejecución',
@@ -140,6 +178,8 @@ const esES = {
     limitUnsupported: 'No compatible con el entorno o la política',
     e2bLimitUnsupported:
       'Controlado por la plantilla o el servicio E2B; no configurable',
+    nsjailCgroupUnsupported:
+      'Los límites cgroup de nsjail no están habilitados en este host; se habilitan automáticamente con cgroup v2 (o configurando box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Introduzca valores dentro de los límites',
 
     confirm: 'Confirmar y guardar',
@@ -174,7 +214,22 @@ const esES = {
       cpus: 'Núcleos CPU',
       memory_mb: 'Memoria (MiB)',
       pids_limit: 'Límite de procesos',
-      workspace_quota_mb: 'Cuota de disco (MiB)',
+      workspace_quota_mb: 'Cuota de disco del sandbox (MiB)',
+    },
+    limitHints: {
+      timeout_sec:
+        'Tiempo máximo por comando; si expira, el comando se detiene y el sandbox se reinicia.',
+      idle_ttl_sec:
+        'Tiempo de inactividad tras el cual un sandbox se detiene y libera recursos automáticamente.',
+      max_sessions:
+        'Número máximo de sandboxes activos simultáneamente en este espacio de trabajo.',
+      cpus: 'Límite de núcleos CPU por sandbox (admite decimales, p. ej. 0.5).',
+      memory_mb:
+        'Memoria máxima por sandbox en MiB; superarla puede provocar terminación por OOM.',
+      pids_limit:
+        'Número máximo de procesos e hilos por sandbox, para evitar agotamiento de procesos.',
+      workspace_quota_mb:
+        'Límite de disco del directorio /workspace por sandbox; se verifica antes y después de cada comando.',
     },
     reasons: {
       resource_not_found: 'Requested service resource not found',
@@ -5249,6 +5304,52 @@ const esES = {
     replaceDescription:
       'El prompt actual se sobrescribirá (puedes descartar antes de guardar).',
     selectHint: 'Selecciona un prompt a la izquierda',
+  },
+  usePrompt: {
+    title: 'Usar prompt',
+    fromSpace: 'Desde LangBot Space',
+    showContent: 'Ver prompt',
+    hideContent: 'Ocultar prompt',
+    applyTo: 'Aplicar a',
+    applyToHint: 'Elige uno existente o crea uno nuevo',
+    targetPipeline: 'Chat',
+    targetAgent: 'Agent',
+    kindMismatch:
+      'Este prompt se escribió para otro escenario. Comprueba que encaja antes de aplicarlo a un {{target}}.',
+    search: 'Buscar {{target}}',
+    createNew: 'Nuevo {{target}}',
+    createNewHint: 'Se crea con este prompt; puedes ajustarlo después',
+    noMatch: 'Sin resultados',
+    name: 'Nombre',
+    runner: 'ejecutor',
+    runnerPlaceholder: 'Elige un ejecutor',
+    noPromptRunner:
+      'Ningún ejecutor instalado admite prompts. Instala primero LocalAgent desde Extensiones.',
+    inspecting: 'Leyendo la configuración…',
+    inspectFailed: 'No se pudo leer la configuración',
+    noPromptField: 'Este ejecutor no tiene ajuste de prompt',
+    noPromptFieldHint:
+      '"{{runner}}" no usa prompt. Elige otro destino o crea uno nuevo.',
+    currentRunner: 'ejecutor: {{runner}}',
+    modeReplace: 'Reemplazar',
+    modeAppend: 'Añadir',
+    currentWillBeReplaced: 'El prompt actual se reemplazará:',
+    currentWillBeKept: 'El nuevo prompt se añadirá tras el actual:',
+    currentEmpty: 'El prompt actual está vacío; se rellenará con este.',
+    footerNew: 'Crea un nuevo {{target}} con este prompt',
+    footerExisting:
+      'Escribe el prompt en la configuración elegida; se aplica al instante',
+    createAndApply: 'Crear y aplicar',
+    apply: 'Aplicar',
+    applied: 'Prompt aplicado',
+    applyFailed: 'No se pudo aplicar: ',
+    loadFailed: 'No se pudo cargar el prompt',
+    invalidLink: 'Enlace no válido',
+    invalidLinkHint:
+      'Este enlace no incluye ningún prompt. Vuelve a LangBot Space y pulsa "Usar" otra vez.',
+    noPermission: 'Sin permiso de edición',
+    noPermissionHint:
+      'Solo puedes ver recursos en este Workspace. Pide ayuda a un administrador o cambia a un Workspace que gestiones.',
   },
   spaceShare: {
     modeNew: 'Publicar como nuevo',

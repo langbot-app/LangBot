@@ -1,10 +1,15 @@
 """Tests for resource evidence that is safe to collect in CI and containers."""
 
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
+import json
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
-from tools.regression.observations import read_process_snapshot, read_system_snapshot
+from tools.runners.control_plane_probe import main as control_plane_probe
+from tools.base.observations import read_process_snapshot, read_system_snapshot
 
 
 class ObservationTests(unittest.TestCase):
@@ -49,6 +54,40 @@ class ObservationTests(unittest.TestCase):
             self.assertEqual(snapshot['memory']['MemAvailable'], 25 * 1024)
             self.assertEqual(snapshot['pressure']['cpu']['some_avg10'], 1)
             self.assertEqual(snapshot['pressure']['memory'], {})
+
+    def test_control_plane_probe_requires_a_valid_response_from_both_endpoints(self):
+        class Response(BytesIO):
+            status = 200
+            headers = {'Content-Type': 'application/json'}
+
+            def getcode(self):
+                return self.status
+
+        for valid in (True, False):
+            with self.subTest(valid=valid):
+
+                def open_response(request, *, timeout):
+                    self.assertEqual(timeout, 5)
+                    if request.full_url.endswith('/healthz'):
+                        data = {'code': 0}
+                    else:
+                        fields = {'version': '1', 'edition': 'oss', 'enable_marketplace': False}
+                        data = {'code': 0, 'data': fields if valid else {}}
+                    return Response(json.dumps(data).encode())
+
+                output = StringIO()
+                with (
+                    patch('tools.base.observations._DIRECT_HTTP_OPENER.open', side_effect=open_response),
+                    redirect_stdout(output),
+                ):
+                    code = control_plane_probe(
+                        ['--backend-url', 'http://example.test', '--requests', '4', '--max-error-rate', '1']
+                    )
+                result = json.loads(output.getvalue())
+                self.assertEqual(code, 0 if valid else 1)
+                self.assertEqual(result['contract_errors'], 0 if valid else 2)
+                self.assertEqual(len(result['samples']), 4)
+                self.assertEqual(set(result['endpoints']), {'/healthz', '/api/v1/system/info'})
 
 
 if __name__ == '__main__':

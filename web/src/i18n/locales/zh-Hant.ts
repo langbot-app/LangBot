@@ -120,6 +120,44 @@ const zhHant = {
     },
   },
   workspaceSandbox: {
+    available: '可用',
+    activeBadge: '使用中',
+    selectTitle: '選擇執行環境',
+    testConnection: '測試連線',
+    connectionOk: '連線正常',
+    noStdioMcpShort: '不支援 stdio MCP',
+    customizeLimits: '自訂',
+    collapseLimits: '收起',
+    saveConfig: '儲存設定',
+    saveAndSwitch: '儲存並切換為 {{backend}}',
+    unsavedChanges: '有未儲存的變更',
+    backendDescriptions: {
+      docker: '本機容器隔離',
+      e2b: '雲端遠端沙箱',
+      nsjail: '輕量核心隔離',
+    },
+    limitGroups: {
+      perSandbox: '單個沙箱資源',
+      runtimePolicy: '執行與並行',
+    },
+    limitSummary: {
+      cpus: '{{value}} 核心',
+      memory: '{{value}} MiB',
+      quota: '磁碟 {{value}} MiB',
+      timeout: '逾時 {{value}}s',
+      idle: '閒置 {{value}}s',
+      sessions: '最多 {{value}} 沙箱',
+    },
+    e2bHints: {
+      apiUrl:
+        'E2B 控制面 API 位址，用於建立與管理沙箱（對應 E2B_API_URL）。使用官方服務通常為 https://api.e2b.app；自建或第三方相容服務請從服務商主控台或部署文件取得。',
+      sandboxUrl:
+        '沙箱代理入口位址，用於執行命令與傳輸檔案（對應 E2B_SANDBOX_URL）。可在服務商主控台或自建代理設定中取得。',
+      apiKey:
+        '用於驗證身分的 E2B API Key，可在 E2B 主控台或服務商後台建立。儲存後不回顯；修改服務位址時需重新填寫。',
+      template:
+        '啟動沙箱使用的範本名稱或範本 ID，決定沙箱預裝環境（預設 base）。可在服務商主控台的範本清單或透過 e2b template ls 查看。',
+    },
     quotaCheck: '磁碟配額於命令執行前後檢查，並非持續生效的檔案系統硬配額。',
     testRun: '測試執行',
     testRunCost: '會建立暫時沙箱、占用一個名額，並可能產生費用。',
@@ -132,6 +170,8 @@ const zhHant = {
     limitMax: '上限：{{value}}',
     limitUnsupported: '此後端或部署原則不支援此項',
     e2bLimitUnsupported: '由 E2B 範本或服務控制，不支援此設定',
+    nsjailCgroupUnsupported:
+      '目前主機未啟用 nsjail cgroup 限制；主機啟用 cgroup v2（或設定 box.nsjail.cgroup_v1_parent）後自動支援',
     invalidLimits: '請輸入顯示範圍內的有效數值',
 
     confirm: '確認儲存',
@@ -162,7 +202,20 @@ const zhHant = {
       cpus: 'CPU 核心數',
       memory_mb: '記憶體（MiB）',
       pids_limit: '處理程序上限',
-      workspace_quota_mb: '工作區磁碟配額（MiB）',
+      workspace_quota_mb: '沙箱磁碟配額（MiB）',
+    },
+    limitHints: {
+      timeout_sec: '單次命令的最長執行時間；逾時會終止命令並重設該沙箱。',
+      idle_ttl_sec:
+        '單個沙箱無操作後的自動回收時間；到期後自動停止並釋放資源。',
+      max_sessions: '目前工作區允許同時運行的沙箱執行個體總數上限。',
+      cpus: '單個沙箱可使用的 CPU 核心數上限（支援小數，如 0.5 表示半核）。',
+      memory_mb:
+        '單個沙箱可使用的最大記憶體（MiB）；超限時處理程序可能被 OOM 終止。',
+      pids_limit:
+        '單個沙箱內允許同時運行的處理程序與執行緒總數上限，用於防止 fork 炸彈等資源耗盡。',
+      workspace_quota_mb:
+        '單個沙箱內工作目錄（/workspace）的磁碟空間上限；在命令執行前後檢查，不是持續生效的檔案系統硬配額。',
     },
     reasons: {
       resource_not_found: '请求的服务资源不存在',
@@ -4876,6 +4929,50 @@ const zhHant = {
     replaceTitle: '取代目前提示詞？',
     replaceDescription: '目前提示詞內容會被覆蓋（儲存前仍可放棄修改）。',
     selectHint: '從左側選擇一個提示詞預覽',
+  },
+  usePrompt: {
+    title: '使用提示詞',
+    fromSpace: '來自 LangBot Space',
+    showContent: '檢視提示詞內容',
+    hideContent: '收合提示詞內容',
+    applyTo: '套用到',
+    applyToHint: '選擇一個現有的，或新建一個',
+    targetPipeline: '聊天',
+    targetAgent: 'Agent',
+    kindMismatch:
+      '這條提示詞是為另一種情境撰寫的，套用到「{{target}}」前請確認是否合適。',
+    search: '搜尋{{target}}',
+    createNew: '新建{{target}}',
+    createNewHint: '用這條提示詞建立，稍後可以再調整',
+    noMatch: '沒有符合的結果',
+    name: '名稱',
+    runner: '運行器',
+    runnerPlaceholder: '選擇運行器',
+    noPromptRunner: '目前沒有支援提示詞的運行器，請先在擴充中安裝 LocalAgent。',
+    inspecting: '正在讀取設定…',
+    inspectFailed: '讀取設定失敗',
+    noPromptField: '這個運行器沒有提示詞設定',
+    noPromptFieldHint:
+      '「{{runner}}」不使用提示詞，請選擇其他目標，或新建一個。',
+    currentRunner: '運行器：{{runner}}',
+    modeReplace: '取代',
+    modeAppend: '附加',
+    currentWillBeReplaced: '目前的提示詞將被取代：',
+    currentWillBeKept: '新提示詞會附加在目前提示詞之後：',
+    currentEmpty: '目前提示詞為空，將直接填入。',
+    footerNew: '將新建{{target}}並填入這條提示詞',
+    footerExisting: '將把提示詞寫入所選設定，儲存後立即生效',
+    createAndApply: '新建並套用',
+    apply: '套用',
+    applied: '已套用提示詞',
+    applyFailed: '套用失敗：',
+    loadFailed: '提示詞載入失敗',
+    invalidLink: '連結無效',
+    invalidLinkHint:
+      '這個連結缺少提示詞資訊，請回到 LangBot Space 重新點擊「一鍵使用」。',
+    noPermission: '沒有修改權限',
+    noPermissionHint:
+      '你在目前 Workspace 中只有檢視權限，請聯絡管理員，或切換到你能管理的 Workspace。',
   },
   spaceShare: {
     modeNew: '發布為新內容',

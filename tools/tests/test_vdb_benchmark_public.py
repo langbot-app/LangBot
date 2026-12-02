@@ -3,8 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
-from tools.entrypoints.vdb_benchmark_public import latency
-from tools.regression import vdb_benchmark_public as bench
+from tools.capabilities.vdb_public_run import latency
+from tools.capabilities import vdb_benchmark_public as bench
 
 
 class PublicBenchmarkTest(TestCase):
