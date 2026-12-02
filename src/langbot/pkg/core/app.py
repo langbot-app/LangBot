@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import traceback
 import os
+import datetime
 from typing import TYPE_CHECKING
 
 from ..platform import botmgr as im_mgr
@@ -30,6 +31,7 @@ from ..api.http.service import totp as totp_service
 from ..api.http.service import model as model_service
 from ..api.http.service import provider as provider_service
 from ..api.http.service import pipeline as pipeline_service
+from ..api.http.service import workflow as workflow_service
 from ..api.http.service import agent as agent_service
 from ..api.http.service import bot as bot_service
 from ..api.http.service import knowledge as knowledge_service
@@ -43,6 +45,8 @@ from ..api.http.service import maintenance as maintenance_service
 from ..discover import engine as discover_engine
 from ..storage import mgr as storagemgr
 from ..utils import bounded_executor, event_loop_monitor, gc_maintenance, logcache
+from ..persistence.repositories.schedule import SchedulerRepository
+from ..schedule.engine import SchedulerEngine
 from . import taskmgr
 from . import entities as core_entities
 from ..rag.knowledge import kbmgr as rag_mgr
@@ -67,6 +71,7 @@ from ..api.http.context import ExecutionContext, PrincipalContext, PrincipalType
 from ..api.application import ApplicationAPI
 
 if TYPE_CHECKING:
+    from ..workflow.scheduler import WorkflowScheduler
     from ..agent.runner import RunnerRegistry, AgentRunOrchestrator, RunnerDefaultConfigService
 
 
@@ -126,6 +131,8 @@ class Application:
     # =========================
 
     plugin_connector: plugin_connector.PluginRuntimeConnector = None
+
+    scheduler_mgr: SchedulerEngine = None
 
     query_pool: pool.QueryPool = None
 
@@ -203,6 +210,8 @@ class Application:
 
     agent_service: agent_service.AgentService = None
 
+    schedule_service = None
+
     bot_service: bot_service.BotService = None
 
     knowledge_service: knowledge_service.KnowledgeService = None
@@ -212,6 +221,9 @@ class Application:
     apikey_service: apikey_service.ApiKeyService = None
 
     webhook_service: webhook_service.WebhookService = None
+
+    workflow_service: workflow_service.WorkflowService = None
+    workflow_scheduler: WorkflowScheduler | None = None
 
     telemetry: telemetry_module.TelemetryManager = None
 
@@ -365,6 +377,9 @@ class Application:
         except Exception as exc:
             self.logger.warning(f'Plugin runtime unavailable during startup; reconnecting in background: {exc}')
             self.plugin_connector.schedule_reconnect()
+        finally:
+            if self.scheduler_mgr is not None:
+                await self.scheduler_mgr.set_ready()
 
     def _start_plugin_runtime_initialization(self) -> asyncio.Task | None:
         task = getattr(self, '_plugin_runtime_initialization_task', None)
@@ -378,6 +393,14 @@ class Application:
         )
         self._plugin_runtime_initialization_task = task
         return task
+
+    async def _project_workflow_schedules(self, workflow_service) -> None:
+        try:
+            count = await workflow_service.reconcile_all_schedules()
+            if count:
+                self.logger.info(f'Projected schedule triggers of {count} workflow(s) into scheduled tasks.')
+        except Exception as exc:
+            self.logger.warning(f'Projecting workflow schedules failed: {type(exc).__name__}: {exc}')
 
     async def run(self):
         from ..persistence.session_summary_backfill import initialize_application_summaries
@@ -429,6 +452,12 @@ class Application:
                     core_entities.LifecycleControlScope.PLATFORM,
                 ],
             )
+            if getattr(self, 'workflow_scheduler', None) is not None and self.scheduler_mgr is None:
+                self.task_mgr.create_task(
+                    self.workflow_scheduler.run(),
+                    name='workflow-scheduler',
+                    scopes=[core_entities.LifecycleControlScope.APPLICATION],
+                )
             if self.alert_service is not None:
                 self.task_mgr.create_task(
                     self.alert_service.run(),
@@ -446,6 +475,20 @@ class Application:
                 scopes=[core_entities.LifecycleControlScope.APPLICATION],
             )
             self._start_plugin_runtime_initialization()
+
+            # Start the scheduler in the background. Its run loop waits for
+            # the plugin/runtime readiness signal, or its bounded timeout.
+            if self.scheduler_mgr is not None:
+                await self.scheduler_mgr.start(wait_for_ready=False)
+                workflow_service = getattr(self, 'workflow_service', None)
+                if workflow_service is not None and callable(
+                    getattr(workflow_service, 'reconcile_all_schedules', None)
+                ):
+                    self.task_mgr.create_task(
+                        self._project_workflow_schedules(workflow_service),
+                        name='workflow-schedule-projection',
+                        scopes=[core_entities.LifecycleControlScope.APPLICATION],
+                    )
 
             # Telemetry instance heartbeat (startup + daily); respects
             # space.disable_telemetry via TelemetryManager.send().
@@ -511,6 +554,8 @@ class Application:
             )
 
             maintenance_intervals: dict[str, float] = {}
+            if self.persistence_mgr is not None:
+                maintenance_intervals['scheduled_runs'] = monitoring_interval_seconds
             if monitoring_enabled:
                 maintenance_intervals['monitoring'] = monitoring_interval_seconds
             if storage_enabled:
@@ -519,6 +564,15 @@ class Application:
                 maintenance_intervals['invitations'] = 3600.0
             if operation_log_enabled:
                 maintenance_intervals['operation_logs'] = operation_log_interval_seconds
+            if self.persistence_mgr is not None:
+                # Each Workspace sets how long assistant conversations are kept; 0 keeps them.
+                maintenance_intervals['assistant_records'] = 3600.0
+            if getattr(self, 'workflow_service', None) is not None:
+                # Workflow runs lost with a stopped process would otherwise stay "running".
+                maintenance_intervals['workflow_runs'] = 3600.0
+            if getattr(self, 'box_service', None) is not None and getattr(self.box_service, 'enabled', False):
+                # Files of assistant sandboxes nobody used for box.assistant_sandbox_retention_days.
+                maintenance_intervals['assistant_sandbox'] = 3600.0
             dedicated_members = None
             if getattr(self, 'user_service', None) is not None:
                 dedicated_members = self.user_service._space_dedicated_members()
@@ -574,6 +628,73 @@ class Application:
                                     except Exception as exc:
                                         self.logger.warning(
                                             f'Monitoring auto-cleanup failed for '
+                                            f'Workspace {context.workspace_uuid}: {exc}'
+                                        )
+                                if 'assistant_records' in due:
+                                    try:
+                                        from ..api.http.service.assistant_records import shared_records
+
+                                        removed = await shared_records(self).cleanup(context.workspace_uuid)
+                                        if any(removed.values()):
+                                            self.logger.info(
+                                                f'Assistant record retention for Workspace {context.workspace_uuid}: '
+                                                f'removed {removed}'
+                                            )
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Assistant record retention failed for '
+                                            f'Workspace {context.workspace_uuid}: {exc}'
+                                        )
+                                if 'workflow_runs' in due:
+                                    try:
+                                        stale = await self.workflow_service.fail_stale_runs(context)
+                                        if stale:
+                                            self.logger.warning(
+                                                f'{stale} workflow runs of Workspace {context.workspace_uuid} '
+                                                f'stopped with their process; marked as failed'
+                                            )
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Workflow run cleanup failed for Workspace {context.workspace_uuid}: {exc}'
+                                        )
+                                if 'assistant_sandbox' in due:
+                                    try:
+                                        if await self.box_service.assistant.cleanup_idle(context):
+                                            self.logger.info(
+                                                f'Assistant sandbox of Workspace {context.workspace_uuid} '
+                                                f'was idle past its retention; its files were deleted'
+                                            )
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Assistant sandbox cleanup failed for '
+                                            f'Workspace {context.workspace_uuid}: {exc}'
+                                        )
+                                if 'scheduled_runs' in due:
+                                    try:
+                                        scheduler_repository = SchedulerRepository(self.persistence_mgr)
+                                        await scheduler_repository.reconcile_workspace_counter(context.workspace_uuid)
+                                        removed = await scheduler_repository.cleanup_terminal_runs(
+                                            context.workspace_uuid,
+                                            datetime.datetime.now(datetime.timezone.utc)
+                                            - datetime.timedelta(days=retention_days),
+                                            batch_size=delete_batch_size,
+                                        )
+                                        if removed:
+                                            self.logger.info(
+                                                f'Scheduled task run cleanup for Workspace {context.workspace_uuid}: '
+                                                f'removed {removed} terminal records'
+                                            )
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Scheduled task run cleanup failed for '
                                             f'Workspace {context.workspace_uuid}: {exc}'
                                         )
                                 if 'storage' in due:
@@ -724,6 +845,9 @@ class Application:
             if mcp_mount is not None:
                 with contextlib.suppress(Exception):
                     await mcp_mount.stop_session_manager()
+            if self.scheduler_mgr is not None:
+                with contextlib.suppress(Exception):
+                    await self.scheduler_mgr.shutdown(drain_timeout=10.0)
             if self.platform_mgr is not None:
                 with contextlib.suppress(Exception):
                     await self.platform_mgr.shutdown()

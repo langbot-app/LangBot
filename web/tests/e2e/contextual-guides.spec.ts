@@ -403,9 +403,7 @@ test('runner guide covers selection, parameters, event tools, and event debuggin
     guide.getByRole('heading', { name: 'Test event handling' }),
   ).toBeVisible();
   await expect(page.locator('[data-guide="agent-event-debug"]')).toBeVisible();
-  await expect(
-    guide.getByText(/platform actions are simulated/i),
-  ).toBeVisible();
+  await expect(guide.getByText(/bot actions are simulated/i)).toBeVisible();
   await guide.getByRole('button', { name: 'Previous' }).click();
   await expect(
     guide.getByRole('heading', { name: 'Set events and tools' }),
@@ -635,7 +633,7 @@ for (const available of [true, false]) {
       await expect(
         guide.getByRole('heading', { name: 'Test plugin event handling' }),
       ).toBeVisible();
-      await expect(guide).toContainText('Platform actions are simulated');
+      await expect(guide).toContainText('Bot actions are simulated');
     }
     await guide.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(

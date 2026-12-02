@@ -687,6 +687,7 @@
         "persistence",
         "pipeline",
         "provider",
+        "schedule",
         "storage",
         "telemetry",
         "utils"
@@ -900,6 +901,17 @@
         }
       }
     },
+    "workflow": {
+      "layer": "orchestration",
+      "depends_on": [
+        "agent",
+        "entity",
+        "persistence",
+        "schedule",
+        "storage",
+        "utils"
+      ]
+    },
     "api": {
       "layer": "interface",
       "depends_on": [
@@ -915,6 +927,7 @@
         "persistence",
         "pipeline",
         "platform",
+        "schedule",
         "plugin",
         "provider",
         "rag",
@@ -922,6 +935,7 @@
         "storage",
         "telemetry",
         "utils",
+        "workflow",
         "workspace"
       ],
       "legacy_upward_depends_on": [
@@ -958,9 +972,11 @@
         "message_policy",
         "persistence",
         "pipeline",
+        "schedule",
         "plugin",
         "telemetry",
         "utils",
+        "workflow",
         "workspace"
       ],
       "legacy_upward_depends_on": [
@@ -979,6 +995,10 @@
           "notes": "E25 (platform->core): aiocqhttp and websocket_adapter well covered, but botmgr.shutdown (0/13L), credential_setup (35.3%B), and legacy gewechat/qqbotpy lack tests."
         }
       }
+    },
+    "schedule": {
+      "layer": "domain",
+      "depends_on": []
     },
     "core": {
       "layer": "bootstrap",
@@ -1001,12 +1021,14 @@
         "plugin",
         "provider",
         "rag",
+        "schedule",
         "skill",
         "storage",
         "survey",
         "telemetry",
         "utils",
         "vector",
+        "workflow",
         "workspace"
       ]
     }

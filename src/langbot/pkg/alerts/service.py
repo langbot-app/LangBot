@@ -306,6 +306,9 @@ class AlertService:
             return
 
         incident_id = str(uuid.uuid4())
+        subject_name = signal.subject_name
+        if subject_name == signal.subject_id:
+            subject_name = await self._subject_name(workspace_uuid, signal.rule, signal.subject_id) or subject_name
         try:
             await self._execute(
                 workspace_uuid,
@@ -315,7 +318,7 @@ class AlertService:
                     rule=signal.rule,
                     fingerprint=fingerprint,
                     subject_id=signal.subject_id,
-                    subject_name=signal.subject_name,
+                    subject_name=subject_name,
                     state=alert_entity.INCIDENT_FIRING,
                     event_count=count,
                     error_type=error_type,
@@ -332,6 +335,27 @@ class AlertService:
         self._firing[firing_key] = (incident_id, signal.at)
         self._windows.pop((workspace_uuid, signal.rule, signal.subject_id), None)
         self._active_workspaces.add(workspace_uuid)
+
+    async def _subject_name(self, workspace_uuid: str, rule: str, subject_id: str) -> str | None:
+        """The name of an Agent or workflow whose runs failed; reporters only know its id."""
+        try:
+            if rule == 'agent_failures':
+                from ..entity.persistence.agent import Agent as model
+            elif rule == 'workflow_failures':
+                from ..entity.persistence.workflow import Workflow as model
+            else:
+                return None
+            row = (
+                await self._execute(
+                    workspace_uuid,
+                    sqlalchemy.select(model.name).where(
+                        model.workspace_uuid == workspace_uuid, model.uuid == subject_id
+                    ),
+                )
+            ).first()
+            return str(row[0])[:255] if row is not None and row[0] else None
+        except Exception:
+            return None
 
     async def _resolve(self, workspace_uuid: str, fingerprint: str) -> None:
         Incident = alert_entity.AlertIncident

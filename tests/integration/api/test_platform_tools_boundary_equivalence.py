@@ -33,7 +33,7 @@ from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.agent.runner.execution_context import build_execution_query
 from langbot.pkg.agent.runner.host_models import AgentBinding, AgentEventEnvelope
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
-from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME, freeze_platform_context
+from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME, REMINDER_API, freeze_platform_context
 from langbot.pkg.agent.runner.registry import RunnerRegistry
 from langbot.pkg.agent.runner.session_registry import get_session_registry
 from langbot.pkg.api.http.context import ExecutionContext
@@ -213,7 +213,9 @@ TOOL_NAMES = [*CASES, CARD_TOOL]
 
 def test_all_platform_tools_have_boundary_cases():
     assert len(TOOL_NAMES) == 25
-    assert set(TOOL_NAMES) == set(PLATFORM_TOOLS_BY_NAME)
+    # Reminder tools call no adapter: they run Unified API operations (tests/unit_tests/schedule/test_reminders.py).
+    adapter_tools = {name for name, tool in PLATFORM_TOOLS_BY_NAME.items() if tool.api != REMINDER_API}
+    assert set(TOOL_NAMES) == adapter_tools
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')

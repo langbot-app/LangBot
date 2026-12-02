@@ -156,6 +156,7 @@ class RuntimePipeline:
         self.enable_all_mcp_servers = extensions_prefs['enable_all_mcp_servers'] is True
         self.workspace_operations = extensions_prefs.get('workspace_operations', [])
         self.allowed_platform_tools = extensions_prefs.get('allowed_platform_tools', [])
+        self.allow_reminders = extensions_prefs.get('allow_reminders', True)
         pipeline_config = pipeline_entity.config or {}
         runner_config: dict[str, typing.Any] = {}
         runner_id = RunnerConfigResolver.resolve_runner_id(pipeline_config)
@@ -248,6 +249,7 @@ class RuntimePipeline:
             query.variables['_pipeline_mcp_resource_agent_read_enabled'] = self.mcp_resource_agent_read_enabled
             query.variables['_pipeline_workspace_operations'] = self.workspace_operations
             query.variables['_pipeline_allowed_platform_tools'] = self.allowed_platform_tools
+            query.variables['_pipeline_allow_reminders'] = self.allow_reminders
             # Telemetry: the bindings this lane runs with. None means "all enabled",
             # which the *_all flags make explicit in the chain record.
             try:
@@ -498,6 +500,16 @@ class RuntimePipeline:
             is_local_stage = self._is_local_non_mutating_stage(stage_inst)
             is_processor_stage = type(stage_inst) is _PROCESSOR_STAGE_CLASS
             is_response_wrapper_stage = type(stage_inst) is _RESPONSE_WRAPPER_STAGE_CLASS
+
+            if getattr(query, '_workflow_admitted', False) and stage_container.inst_name in {
+                'BanSessionCheckStage',
+                'GroupRespondRuleCheckStage',
+                'RequireRateLimitOccupancy',
+                'ReleaseRateLimitOccupancy',
+                'PreContentFilterStage',
+            }:
+                i += 1
+                continue
 
             query.current_stage_name = stage_container.inst_name  # 标记到 Query 对象里
 

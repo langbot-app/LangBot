@@ -8,6 +8,7 @@ DESCRIPTIONS = {
     'stop': 'Stop the current reply',
     'retry': 'Regenerate the last reply',
     'undo': 'Remove the last turn',
+    'remind': 'List or cancel reminders in this chat',
     'whoami': 'Show sender and session IDs',
     'status': 'Show session status',
     'usage': 'Show session usage',

@@ -445,6 +445,9 @@ jobs:
           uv run --no-sync pytest tests/e2e -m "not local_agent and not p0_image" \
             --ignore=tests/e2e/test_artifact_mixed_acceptance.py \
             --ignore=tests/e2e/test_artifact_lifecycle_soak.py \
+            --ignore=tests/e2e/test_scheduled_tasks_e2e.py \
+            --ignore=tests/e2e/test_scheduled_tasks_soak.py \
+            --ignore=tests/e2e/test_workflow_e2e.py \
             --ignore=tests/e2e/test_artifact_persistence.py \
             --ignore=tests/e2e/test_deployed_content.py \
             --ignore=tests/e2e/test_network_file_plugin_runtime.py \
@@ -581,11 +584,77 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Test Status: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
 
+  scheduled-tasks-contracts:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.selection)['scheduled-tasks-contracts']
+    name: Scheduled Tasks Contract Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TEST_POSTGRES_URL: postgresql+asyncpg://postgres@localhost:5432/langbot_test
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: langbot_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd="pg_isready -U postgres -d langbot_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --dev --frozen
+
+      - name: Run Scheduled Tasks contract suite (SQLite + PostgreSQL RLS + SDK)
+        run: |
+          uv run --no-sync pytest \
+            tests/unit_tests/schedule \
+            tests/unit_tests/persistence/test_schedule_repository.py \
+            sdk/tests/api/test_scheduled_tasks.py \
+            -o xfail_strict=true -q --tb=short -rs --durations=10 --junitxml=scheduled-tasks-results.xml
+          python tools/verify_junit.py scheduled-tasks-results.xml
+
+      - name: Upload Scheduled Tasks test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheduled-tasks-results
+          path: scheduled-tasks-results.xml
+          if-no-files-found: warn
+
+      - name: Scheduled Tasks Test Summary
+        if: always()
+        run: |
+          echo "## Scheduled Tasks Contract Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Test Status: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
+
   coverage:
     name: Coverage Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [plan, test, integration, api-contracts, postgres-contracts, sqlalchemy-compat, e2e, local-agent-contracts, box-integration]
+    needs: [plan, test, integration, api-contracts, postgres-contracts, scheduled-tasks-contracts, sqlalchemy-compat, e2e, local-agent-contracts, box-integration]
     if: always()
 
     steps:

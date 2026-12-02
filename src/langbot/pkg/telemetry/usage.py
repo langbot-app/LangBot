@@ -40,11 +40,20 @@ SCHEMA = {
     'ugc.library.browse': ('kind',),
     'ugc.prompt.apply': ('kind',),
     'ugc.install': ('type', 'source', 'outcome', 'unfilled'),
+    'workflow.run': ('trigger', 'outcome'),
+    'workflow.step': ('step', 'outcome'),
 }
+# How a workflow run started: a message, command, platform event, schedule, webhook, or another processor.
+WORKFLOW_TRIGGERS = ('message', 'command', 'event', 'schedule', 'webhook', 'workflow')
+# Step types of the workflow catalog (workflow/graph.py CATALOG).
+WORKFLOW_STEPS = (
+    'start agent tool operation call llm classify extract knowledge random code history tts asr platform '
+    'condition remember set transform reply ask send http handoff loop delay table'
+).split()
 ALERT_ENUMS = {
     'enabled': ('yes', 'no'),
     'channel': ('auto', 'instance', 'space', 'off'),
-    'rule': ('pipeline_failures', 'model_failures', 'bot_offline', 'other'),
+    'rule': ('pipeline_failures', 'model_failures', 'agent_failures', 'workflow_failures', 'bot_offline', 'other'),
     'event': ('opened', 'resolved'),
     'notice': ('fired', 'reminder', 'resolved', 'test'),
     'via': ('email', 'space', 'webhook'),
@@ -59,7 +68,9 @@ ENUMS = {
     'size': ('<1M', '<10M', '<50M', '>=50M'),
     'parser': ('builtin', 'plugin'),
     'outcome': ('ok', 'failed', 'cancelled'),
-    'origin': ('pipeline', 'agent', 'plugin', 'webui_test', 'api'),
+    'origin': ('pipeline', 'agent', 'workflow', 'plugin', 'webui_test', 'api'),
+    'trigger': WORKFLOW_TRIGGERS,
+    'step': WORKFLOW_STEPS,
     'hit': ('empty', 'nonempty'),
     'type': ('prompt', 'skill', 'mcp', 'plugin'),
     'mode': ('new', 'update'),
@@ -83,6 +94,8 @@ MCP_DOMAINS = (
     'model',
     'mcp',
     'skill',
+    'workflow',
+    'schedule',
 )
 MCP_GROUPS = frozenset(f'mcp:{domain}' for domain in MCP_DOMAINS)
 
@@ -242,6 +255,8 @@ def retrieval_origin(context) -> str:
         return 'pipeline'
     if getattr(principal, 'processor_kind', None) == 'agent':
         return 'agent'
+    if getattr(principal, 'processor_kind', None) == 'workflow':
+        return 'workflow'
     if getattr(principal, 'principal_type', None) == 'account':
         return 'webui_test'
     return 'api'

@@ -68,7 +68,7 @@ test('workspace member list displays each member email without overlapping contr
       }),
   );
 
-  await page.goto('/home?action=showWorkspaceSettings');
+  await page.goto('/home?action=showWorkspaceMembers');
 
   await expect(page.getByText('RockChinQ')).toBeVisible();
   await expect(page.getByText('rock@example.com')).toBeVisible();

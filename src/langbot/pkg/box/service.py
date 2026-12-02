@@ -6,6 +6,7 @@ import contextlib
 import collections
 import datetime as _dt
 import enum
+import functools
 import hashlib
 import json
 import mimetypes
@@ -136,6 +137,13 @@ class BoxService:
         self._runtime_max_sessions: int | None = None
         self._connector_error: str = ''
         self._reconnecting = False
+
+    @functools.cached_property
+    def assistant(self):
+        """The sandbox of the workspace assistant."""
+        from .assistant import AssistantSandbox
+
+        return AssistantSandbox(self)
 
     @property
     def enabled(self) -> bool:

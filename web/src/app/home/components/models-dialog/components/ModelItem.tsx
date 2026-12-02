@@ -198,13 +198,13 @@ export default function ModelItem({
     >
       <PopoverTrigger asChild>
         <div
-          className={`flex items-center gap-3 py-2 px-3 rounded-md border bg-background ${
+          className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 ${
             isPopoverDisabled
               ? 'cursor-not-allowed opacity-60'
-              : 'hover:bg-accent cursor-pointer'
+              : 'cursor-pointer hover:bg-muted/50'
           }`}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2 flex-wrap">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 max-sm:basis-full">
             <span className="break-all text-sm font-medium">{model.name}</span>
             <Badge variant="secondary" className="text-xs">
               {modelType === 'llm'

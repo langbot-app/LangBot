@@ -73,6 +73,7 @@ import {
   GetPipelineMetadataResponseData,
   GetAgentMetadataResponseData,
   AgentPlatformTool,
+  WorkflowOperation,
   WorkspaceOperationItem,
   DomainMeta,
   AsyncTask,
@@ -111,6 +112,22 @@ import {
   RagMigrationStatusResp,
   ApiRespTools,
   ApiRespToolDetail,
+  ApiRespWorkflows,
+  ApiRespWorkflow,
+  DataTable,
+  DataTableColumn,
+  DataTableFilter,
+  DataTableRow,
+  DataTableValue,
+  WorkflowVersion,
+  ApiRespWorkflowExecutions,
+  ApiRespWorkflowExecution,
+  ApiRespWorkflowTest,
+  AssistantRecordSettings,
+  AssistantSandboxState,
+  CreateWorkflowRequest,
+  UpdateWorkflowRequest,
+  WorkflowTestRequest,
   Skill,
   ApiRespSkills,
   ApiRespSkill,
@@ -154,12 +171,98 @@ import type {
   OperationLogPage,
   OperationLogQuery,
 } from '@/app/infra/entities/operation-log';
+import type {
+  SchedulePreview,
+  ScheduleActionType,
+  ScheduleOwnerType,
+  ScheduleStatus,
+  ScheduledTask,
+  ScheduledTaskRun,
+} from '@/app/infra/entities/schedule';
 
 /**
  * 后端服务客户端
  * 负责与后端 API 的所有交互
  */
 export class BackendClient extends BaseHttpClient {
+  // ============ Scheduled tasks API ============
+  public getSchedules(
+    params: {
+      status?: ScheduleStatus;
+      owner_type?: ScheduleOwnerType;
+      action_type?: ScheduleActionType;
+      include_archived?: boolean;
+    } = {},
+  ): Promise<{ schedules: ScheduledTask[] }> {
+    return this.get('/api/v1/schedules', params);
+  }
+
+  public getSchedule(uuid: string): Promise<ScheduledTask> {
+    return this.get(`/api/v1/schedules/${encodeURIComponent(uuid)}`);
+  }
+
+  public createSchedule(
+    payload: Record<string, unknown>,
+  ): Promise<ScheduledTask> {
+    return this.post('/api/v1/schedules', payload);
+  }
+
+  public updateSchedule(
+    uuid: string,
+    payload: Record<string, unknown>,
+  ): Promise<ScheduledTask> {
+    return this.put(`/api/v1/schedules/${encodeURIComponent(uuid)}`, payload);
+  }
+
+  public deleteSchedule(uuid: string): Promise<{ deleted: boolean }> {
+    return this.delete(`/api/v1/schedules/${encodeURIComponent(uuid)}`);
+  }
+
+  public previewSchedule(
+    payload: Record<string, unknown>,
+  ): Promise<SchedulePreview> {
+    return this.post('/api/v1/schedules/preview', payload);
+  }
+
+  public pauseSchedule(uuid: string): Promise<ScheduledTask> {
+    return this.post(`/api/v1/schedules/${encodeURIComponent(uuid)}/pause`, {});
+  }
+
+  public resumeSchedule(uuid: string, run_at?: string): Promise<ScheduledTask> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}/resume`,
+      run_at ? { run_at } : {},
+    );
+  }
+
+  public archiveSchedule(uuid: string): Promise<ScheduledTask> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}/archive`,
+      {},
+    );
+  }
+
+  public triggerSchedule(uuid: string): Promise<ScheduledTaskRun> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}/trigger`,
+      {},
+    );
+  }
+
+  public getScheduleRuns(uuid: string): Promise<{ runs: ScheduledTaskRun[] }> {
+    return this.get(`/api/v1/schedules/${encodeURIComponent(uuid)}/runs`);
+  }
+
+  public cancelScheduleRun(
+    scheduleUuid: string,
+    runUuid: string,
+  ): Promise<ScheduledTaskRun> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(scheduleUuid)}/runs/${encodeURIComponent(runUuid)}/cancel`,
+      {},
+    );
+  }
+
   public getWorkspaceSandbox(
     refresh = false,
   ): Promise<WorkspaceSandboxSettings> {
@@ -204,6 +307,19 @@ export class BackendClient extends BaseHttpClient {
 
   public setWorkspaceLanguage(language: string): Promise<{ language: string }> {
     return this.put('/api/v1/workspaces/current/language', { language });
+  }
+
+  public getWorkspaceTimezone(): Promise<{
+    timezone: string;
+    configured: boolean;
+  }> {
+    return this.get('/api/v1/workspaces/current/timezone');
+  }
+
+  public setWorkspaceTimezone(
+    timezone: string,
+  ): Promise<{ timezone: string; configured: boolean }> {
+    return this.put('/api/v1/workspaces/current/timezone', { timezone });
   }
 
   constructor(baseURL: string) {
@@ -637,7 +753,13 @@ export class BackendClient extends BaseHttpClient {
       revision: number;
       text?: string;
       approved?: boolean;
+      choices?: Record<string, string>;
+      continue_run?: boolean;
       model_uuid?: string;
+      /** The tab asking, so pages open there. */
+      viewer?: string;
+      /** The page it was sent from. */
+      page?: object;
     },
     onEvent: (event: { kind: string; data: unknown }) => void,
     signal: AbortSignal,
@@ -740,6 +862,7 @@ export class BackendClient extends BaseHttpClient {
   public getPipelineExtensions(uuid: string): Promise<{
     available_platform_tools?: AgentPlatformTool[];
     allowed_platform_tools?: string[];
+    allow_reminders?: boolean;
     enable_all_plugins: boolean;
     enable_all_mcp_servers: boolean;
     enable_all_skills: boolean;
@@ -786,6 +909,7 @@ export class BackendClient extends BaseHttpClient {
     mcp_resource_agent_read_enabled?: boolean,
     workspace_operations?: string[],
     allowed_platform_tools?: string[],
+    allow_reminders?: boolean,
   ): Promise<object> {
     const payload: Record<string, unknown> = {
       bound_plugins,
@@ -806,6 +930,9 @@ export class BackendClient extends BaseHttpClient {
     }
     if (allowed_platform_tools !== undefined) {
       payload.allowed_platform_tools = allowed_platform_tools;
+    }
+    if (allow_reminders !== undefined) {
+      payload.allow_reminders = allow_reminders;
     }
     return this.put(`/api/v1/pipelines/${uuid}/extensions`, payload);
   }
@@ -2952,6 +3079,172 @@ export class BackendClient extends BaseHttpClient {
     }>;
   }): Promise<object> {
     return this.post('/api/v1/survey/feedback', data);
+  }
+
+  public getWorkflows(): Promise<ApiRespWorkflows> {
+    return this.get('/api/v1/workflows');
+  }
+  public getWorkflow(uuid: string): Promise<ApiRespWorkflow> {
+    return this.get(`/api/v1/workflows/${uuid}`);
+  }
+  public createWorkflow(
+    workflow: CreateWorkflowRequest,
+  ): Promise<ApiRespWorkflow> {
+    return this.post('/api/v1/workflows', workflow);
+  }
+  public updateWorkflow(
+    uuid: string,
+    workflow: UpdateWorkflowRequest,
+  ): Promise<ApiRespWorkflow> {
+    return this.put(`/api/v1/workflows/${uuid}`, workflow);
+  }
+  public deleteWorkflow(uuid: string): Promise<object> {
+    return this.delete(`/api/v1/workflows/${uuid}`);
+  }
+  public copyWorkflow(uuid: string): Promise<ApiRespWorkflow> {
+    return this.post(`/api/v1/workflows/${uuid}/copy`);
+  }
+  public testWorkflow(
+    uuid: string,
+    input: WorkflowTestRequest,
+  ): Promise<ApiRespWorkflowTest> {
+    return this.post(`/api/v1/workflows/${uuid}/test`, input);
+  }
+  public getAssistantRecordSettings(): Promise<AssistantRecordSettings> {
+    return this.get('/api/v1/assistant/records/settings');
+  }
+  public setAssistantRecordSettings(
+    retentionDays: number,
+  ): Promise<AssistantRecordSettings> {
+    return this.put('/api/v1/assistant/records/settings', {
+      retention_days: retentionDays,
+    });
+  }
+  /** Every member's assistant turns started in the range, as JSON Lines. */
+  public async exportAssistantRecords(range: {
+    since?: string;
+    until?: string;
+  }): Promise<Blob> {
+    const response = await this.instance.get<Blob>(
+      '/api/v1/assistant/records/export',
+      { params: range, responseType: 'blob', timeout: 300_000 },
+    );
+    return response.data;
+  }
+  public getAssistantSandbox(): Promise<AssistantSandboxState> {
+    return this.get('/api/v1/assistant/sandbox');
+  }
+  public updateAssistantSandbox(settings: {
+    enabled?: boolean;
+    network?: boolean;
+  }): Promise<AssistantSandboxState> {
+    return this.put('/api/v1/assistant/sandbox', settings);
+  }
+  public resetAssistantSandbox(): Promise<AssistantSandboxState> {
+    return this.post(
+      '/api/v1/assistant/sandbox/reset',
+      {},
+      { timeout: 180_000 },
+    );
+  }
+  public getWorkflowNodeTypes(): Promise<{
+    node_types: { type: string; available?: boolean; reason?: string }[];
+    platform_tools?: AgentPlatformTool[];
+    operations?: WorkflowOperation[];
+  }> {
+    return this.get('/api/v1/workflows/_/node-types');
+  }
+  public getWorkflowExecutions(
+    uuid: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<ApiRespWorkflowExecutions> {
+    return this.get(
+      `/api/v1/workflows/${uuid}/executions?limit=${limit}&offset=${offset}`,
+    );
+  }
+  public getWorkflowVersions(
+    uuid: string,
+  ): Promise<{ versions: WorkflowVersion[] }> {
+    return this.get(`/api/v1/workflows/${uuid}/versions`);
+  }
+  public getWorkflowVersion(
+    uuid: string,
+    version: number,
+  ): Promise<{ version: WorkflowVersion }> {
+    return this.get(`/api/v1/workflows/${uuid}/versions/${version}`);
+  }
+  public restoreWorkflowVersion(
+    uuid: string,
+    version: number,
+  ): Promise<ApiRespWorkflow> {
+    return this.post(`/api/v1/workflows/${uuid}/versions/${version}/restore`);
+  }
+  public getDataTables(): Promise<{ tables: DataTable[] }> {
+    return this.get('/api/v1/workflows/_/tables');
+  }
+  public getDataTable(uuid: string): Promise<{ table: DataTable }> {
+    return this.get(`/api/v1/workflows/_/tables/${uuid}`);
+  }
+  public createDataTable(table: {
+    name: string;
+    description?: string;
+    columns: DataTableColumn[];
+  }): Promise<{ table: DataTable }> {
+    return this.post('/api/v1/workflows/_/tables', table);
+  }
+  public updateDataTable(
+    uuid: string,
+    table: { name?: string; description?: string; columns?: DataTableColumn[] },
+  ): Promise<{ table: DataTable }> {
+    return this.put(`/api/v1/workflows/_/tables/${uuid}`, table);
+  }
+  public deleteDataTable(uuid: string): Promise<object> {
+    return this.delete(`/api/v1/workflows/_/tables/${uuid}`);
+  }
+  public queryDataTableRows(
+    uuid: string,
+    query: {
+      filters?: DataTableFilter[];
+      order_by?: string;
+      descending?: boolean;
+      offset?: number;
+      limit?: number;
+    },
+  ): Promise<{ rows: DataTableRow[]; total: number }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/query`, query);
+  }
+  public addDataTableRow(
+    uuid: string,
+    values: Record<string, DataTableValue>,
+  ): Promise<{ row: DataTableRow }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/add`, { values });
+  }
+  public updateDataTableRow(
+    uuid: string,
+    rowId: string,
+    values: Record<string, DataTableValue>,
+  ): Promise<{ rows: DataTableRow[]; count: number }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/update`, {
+      row_id: rowId,
+      values,
+    });
+  }
+  public deleteDataTableRow(
+    uuid: string,
+    rowId: string,
+  ): Promise<{ count: number }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/delete`, {
+      row_id: rowId,
+    });
+  }
+  public getWorkflowExecution(
+    workflowUuid: string,
+    executionUuid: string,
+  ): Promise<ApiRespWorkflowExecution> {
+    return this.get(
+      `/api/v1/workflows/${workflowUuid}/executions/${executionUuid}`,
+    );
   }
 
   // ============ Skills API ============

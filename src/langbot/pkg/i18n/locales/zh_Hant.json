@@ -181,5 +181,16 @@
   "Artifact access requires an active run lease": "資產存取需要有效的執行租約",
   "Artifact knowledge ingestion requires an account or API key": "Artifact 知識庫匯入需要帳戶或 API 金鑰",
   "Artifact ZIP ingestion is not supported; use the existing document upload entrypoint": "不支援透過 Artifact 匯入 ZIP；請使用現有的文件上傳入口",
-  "Knowledge base deletion is pending; retry deletion before admitting new files": "知識庫刪除尚未完成；請重試刪除後再新增檔案"
+  "Knowledge base deletion is pending; retry deletion before admitting new files": "知識庫刪除尚未完成；請重試刪除後再新增檔案",
+  "Usage: /{command} {usage}": "用法：/{command} {usage}",
+  "List or cancel reminders in this chat": "查看或取消本會話的提醒",
+  "No reminders in this chat": "本會話沒有提醒",
+  "Paused": "已暫停",
+  "Cancel with {command} <id>": "取消：{command} <編號>",
+  "Cancelled {count} reminder(s)": "已取消 {count} 條提醒",
+  "Paused {count} reminder(s)": "已暫停 {count} 條提醒",
+  "Resumed {count} reminder(s)": "已恢復 {count} 條提醒",
+  "You can only manage reminders you set yourself": "你只能管理自己設定的提醒",
+  "No such reminder in this chat": "本會話沒有這條提醒",
+  "Usage: {command} [list | cancel <id|all> | off | on]": "用法：{command} [list | cancel <編號|all> | off | on]"
 }

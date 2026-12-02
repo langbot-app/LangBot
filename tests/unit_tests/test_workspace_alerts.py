@@ -540,3 +540,31 @@ async def test_usage_database_events_reach_workspace_heartbeat(env):
     assert usage.take_batch('another-workspace') is None
     usage.ack(WS, batch)
     assert usage.take_batch(WS) is None
+
+
+async def test_workflow_and_agent_failures_open_named_incidents(env):
+    from langbot.pkg.entity.persistence.agent import Agent
+    from langbot.pkg.entity.persistence.workflow import Workflow
+
+    async with env.engine.begin() as connection:
+        await connection.run_sync(
+            lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__, Workflow.__table__])
+        )
+        await connection.execute(
+            sqlalchemy.insert(Workflow).values(uuid='wf-1', workspace_uuid=WS, name='Sign in', graph={})
+        )
+    service = env.service
+    for _ in range(3):
+        service.observe_failure(WS, 'workflow_failures', 'wf-1', error_type='workflow_run_failed', error_message='x')
+    for _ in range(4):
+        service.observe_failure(WS, 'agent_failures', 'agent-1', error_type='agent_run_failed')
+    await _drain(service)
+    incidents = {item.rule: item for item in await _incidents(env.engine)}
+    # Workflows alert at 3 failures by default, Agents at 5.
+    assert set(incidents) == {'workflow_failures'}
+    assert incidents['workflow_failures'].subject_name == 'Sign in'
+    service.observe_failure(WS, 'agent_failures', 'agent-1', error_type='agent_run_failed')
+    await _drain(service)
+    incidents = {item.rule: item for item in await _incidents(env.engine)}
+    # An Agent that no longer exists keeps its id as the name.
+    assert incidents['agent_failures'].subject_name == 'agent-1'

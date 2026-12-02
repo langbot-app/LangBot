@@ -125,7 +125,7 @@ def test_alert_outcome_is_metric_specific(ap):
     assert usage.ALERT_ENUMS == {
         'enabled': ('yes', 'no'),
         'channel': ('auto', 'instance', 'space', 'off'),
-        'rule': ('pipeline_failures', 'model_failures', 'bot_offline', 'other'),
+        'rule': ('pipeline_failures', 'model_failures', 'agent_failures', 'workflow_failures', 'bot_offline', 'other'),
         'event': ('opened', 'resolved'),
         'notice': ('fired', 'reminder', 'resolved', 'test'),
         'via': ('email', 'space', 'webhook'),

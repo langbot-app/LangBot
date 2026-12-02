@@ -22,7 +22,9 @@
   "kb_file_count": 123,                 // 无法得到时为 -1（Cloud runtime 和其他资源计数一样给 -1）
   "deploy_source": "lbctl",             // 取环境变量 LANGBOT_DEPLOY_SOURCE，只接受 ^[a-z0-9_-]{1,32}$，否则省略
   "deploy_tool_version": "0.4.1",       // 取 LANGBOT_DEPLOY_TOOL_VERSION，只接受 ^[0-9A-Za-z.+_-]{1,32}$，否则省略
-  "lbctl_versions": ["0.4.1"]           // 本批次内见过的 lbctl UA 版本，最多 5 个
+  "lbctl_versions": ["0.4.1"],          // 本批次内见过的 lbctl UA 版本，最多 5 个
+  "workflow_count": 3,                  // 工作流数量；无法得到时为 -1（2026-12 起）
+  "workflow_table_count": 1             // 工作流数据表数量；无法得到时为 -1
 }
 ```
 
@@ -42,7 +44,7 @@
 | `kb.file.upload` | engine, ext, size | ext = pdf/docx/doc/md/txt/html/xlsx/csv/pptx/json/zip/other；size = <1M / <10M / <50M / >=50M |
 | `kb.file.ingest` | engine, parser, outcome, err, dur | parser = builtin/plugin；outcome = ok/failed/cancelled；err = 异常类名（匹配 `^[A-Za-z0-9_.]{0,64}$`，成功时为 ""）；dur = <10s / <60s / <5m / >=5m |
 | `kb.file.delete` | engine | |
-| `kb.retrieve` | engine, origin, outcome, hit, dur | origin = pipeline/agent/plugin/webui_test/api；outcome = ok/failed；hit = empty/nonempty；dur = <500ms / <2s / <10s / >=10s |
+| `kb.retrieve` | engine, origin, outcome, hit, dur | origin = pipeline/agent/workflow/plugin/webui_test/api；outcome = ok/failed；hit = empty/nonempty；dur = <500ms / <2s / <10s / >=10s |
 | `kb.migration.run` | outcome | ok/failed |
 | `ugc.share.preview` | type | prompt/skill/mcp/plugin |
 | `ugc.share.submit` | type, mode, outcome, err | mode = new/update；outcome = ok/failed；err 同上 |
@@ -53,6 +55,8 @@
 | `alert.settings.update` | enabled, channel | 同上 |
 | `alert.incident` | rule, event | rule = pipeline_failures/model_failures/bot_offline/other；event = opened/resolved |
 | `alert.delivery` | notice, via, outcome | notice = fired/reminder/resolved/test；via = email/space/webhook；outcome = ok/failed/rate_limited |
+| `workflow.run` | trigger, outcome | 工作流的一次运行（试运行不计）。trigger = message/command/event/schedule/webhook/workflow（被其他处理器调用）；outcome = ok/failed |
+| `workflow.step` | step, outcome | 一次运行里走过的每个步骤。step = `telemetry/usage.py` 的 `WORKFLOW_STEPS`（与 `workflow/graph.py` 的 CATALOG 一致）之一，否则 `other`；outcome = ok/failed |
 
 告警扩展（LANG-508）：`alert.state` 在每个 Workspace 的 heartbeat 构建时、取 usage 批次前计一次；只有实例和工作区同时启用时 enabled=yes，无设置行时采用 `default_enabled()`（默认关闭），channel 为保存的 email_channel。设置读取使用缓存，最多等待一秒；不可用时跳过，不影响心跳。`alert.settings.update` 在成功保存后使用工作区保存值计一次。
 
@@ -88,3 +92,8 @@ Core 新增一个未在文档中公开的环境变量 `LANGBOT_TELEMETRY_HEARTBE
 `command.run` counts `builtin`, `plugin` and `processor` outcomes (`ok`, `denied`, `failed`, `intercepted`). Only built-in command names are reported; other names collapse to `plugin`. The corresponding execution-node family is `command` with operation `builtin:<name>`, `plugin` or `processor`.
 
 `policy.drop` and `message_policy` execution nodes record the rule, `bot|route` layer and `discarded` outcome. Rules: `access-control`, `group-respond-rules`, `rate-limit`, `ignore-rules`, `content-filter`, `outbound-content-filter`. `hook.intercept` identifies the lifecycle event and `output.transform` the action kind. Suppressed branches and telemetry-disabled instances send none of these observations.
+
+### 6. 工作流（2026-12，LANG-746）
+
+- `api.call` 的 MCP group 增加 `mcp:workflow`、`mcp:schedule`。
+- 执行链：一次在事件链内的工作流运行，在链上记一个 `family=runner, operation=execute, mode=workflow, runner=workflow` 节点（outcome success/failed，error 已脱敏）；机器人路由投递时还有 `event_route` 节点 `mode=workflow`。Space 的节点 mode 白名单必须包含 `workflow`。

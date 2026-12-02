@@ -122,3 +122,12 @@ mounts and the legacy mode retain their existing behavior. Output snapshot
 preparation requires a writable workspace; network exports from a read-only workspace fail before any transfer and require
 a writable profile or legacy mode. Command timeouts/cancellation still retire the
 sandbox; container-local uncommitted files are not durable across that retirement.
+
+## Durable workspaces
+
+A session with `durable_workspace` uses a directory that belongs to a Workspace and a
+name. It is not removed with the session, on Runtime shutdown or by the idle reaper;
+`box_delete_durable_workspace` removes it and `box_get_durable_workspace` reports its
+size. They need network workspaces without admission, announced as the
+`durable_workspace` feature in the Runtime status. A workspace over its quota stays
+usable to tidy up until twice the quota. See `box/assistant.py` for the only user.

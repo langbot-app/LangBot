@@ -1,33 +1,12 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
-import {
-  Copy,
-  ArrowRight,
-  Loader2,
-  Trash2,
-  UserPlus,
-  Users,
-} from 'lucide-react';
+import { TimezonePicker } from '@/app/home/schedules/parts';
+import { localTimezone } from '@/app/home/schedules/helpers';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { ArrowRight, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle,
-} from '@/components/ui/item';
 import {
   Select,
   SelectContent,
@@ -35,32 +14,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import type {
-  CurrentWorkspace,
-  WorkspaceInvitation,
-  WorkspaceMembership,
-  WorkspaceRole,
-} from '@/app/infra/entities/workspace';
+import type { CurrentWorkspace } from '@/app/infra/entities/workspace';
 import { backendClient, systemInfo } from '@/app/infra/http';
 import {
   PanelBody,
-  PanelToolbar,
+  SettingRow,
+  SettingsGroup,
 } from '@/app/home/components/settings-dialog/panel-layout';
 import WorkspacePlanBadge from './WorkspacePlanBadge';
 import { WorkspaceDailyMessageQuota } from '@/app/home/components/workspace-quota/DailyMessageQuotaMeter';
 
 const CloudPlansDialog = lazy(() => import('./CloudPlansDialog'));
-
-interface WorkspaceSettingsPanelProps {
-  active: boolean;
-}
-
-const ASSIGNABLE_ROLES: Exclude<WorkspaceRole, 'owner'>[] = [
-  'admin',
-  'developer',
-  'operator',
-  'viewer',
-];
 
 const MESSAGE_LANGUAGES: Record<string, string> = {
   en_US: 'English',
@@ -73,75 +37,97 @@ const MESSAGE_LANGUAGES: Record<string, string> = {
   vi_VN: 'Tiếng Việt',
 };
 
-export default function WorkspaceSettingsPanel({
-  active,
-}: WorkspaceSettingsPanelProps) {
-  const { t } = useTranslation();
-  const [plansOpen, setPlansOpen] = useState(false);
+/** The current Workspace and its plan; opens the plan comparison on Cloud. */
+export function useWorkspaceInfo(active: boolean) {
   const [workspaceInfo, setWorkspaceInfo] = useState<CurrentWorkspace | null>(
     null,
   );
-  const [members, setMembers] = useState<WorkspaceMembership[]>([]);
-  const [invitations, setInvitations] = useState<WorkspaceInvitation[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [plansOpen, setPlansOpen] = useState(false);
+  const reload = useCallback(async () => {
+    const current = await backendClient.getCurrentWorkspace();
+    setWorkspaceInfo(current);
+    return current;
+  }, []);
+  useEffect(() => {
+    if (active) void reload().catch(() => undefined);
+  }, [active, reload]);
+  const isCloudProjection =
+    workspaceInfo?.workspace.source === 'cloud_projection';
+  const plansDialog = isCloudProjection && workspaceInfo && plansOpen && (
+    <Suspense fallback={null}>
+      <CloudPlansDialog
+        key={workspaceInfo.workspace.uuid}
+        open={plansOpen}
+        onOpenChange={setPlansOpen}
+        workspace={workspaceInfo}
+        spaceURL={systemInfo.cloud_service_url}
+      />
+    </Suspense>
+  );
+  return {
+    workspaceInfo,
+    reload,
+    isCloudProjection,
+    permissions: new Set(workspaceInfo?.permissions ?? []),
+    openPlans: () => setPlansOpen(true),
+    plansDialog,
+  };
+}
+
+/** General: who this Workspace is, its plan, and the language and time it speaks in. */
+export default function WorkspaceSettingsPanel({
+  active,
+}: {
+  active: boolean;
+}) {
+  const { t } = useTranslation();
+  const {
+    workspaceInfo,
+    isCloudProjection,
+    permissions,
+    openPlans,
+    plansDialog,
+  } = useWorkspaceInfo(active);
+  const canUpdate = permissions.has('workspace.update');
   const [messageLanguage, setMessageLanguage] = useState('en_US');
   const [supportedLanguages, setSupportedLanguages] = useState<string[]>([]);
   const [savingLanguage, setSavingLanguage] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] =
-    useState<Exclude<WorkspaceRole, 'owner'>>('viewer');
-  const [inviteLoading, setInviteLoading] = useState(false);
-  const [oneTimeInviteLink, setOneTimeInviteLink] = useState<string | null>(
-    null,
-  );
+  const [timezone, setTimezone] = useState<{
+    timezone: string;
+    configured: boolean;
+  } | null>(null);
+  const [savingTimezone, setSavingTimezone] = useState(false);
 
-  const permissions = useMemo(
-    () => new Set(workspaceInfo?.permissions ?? []),
-    [workspaceInfo],
-  );
-  const isCloudProjection =
-    workspaceInfo?.workspace.source === 'cloud_projection';
-  const canViewMembers = permissions.has('member.view');
-  const canInvite = permissions.has('member.invite');
-  const canUpdateMembers = permissions.has('member.update_role');
-  const canRemoveMembers = permissions.has('member.remove');
-  // Cloud plans cap members; pending invitations reserve seats too, matching
-  // the backend check. Self-hosted workspaces report no member limit.
-  const maxMembers = isCloudProjection
-    ? (workspaceInfo?.limitation?.max_members ?? -1)
-    : -1;
-  const memberLimitReached =
-    canViewMembers &&
-    maxMembers >= 0 &&
-    members.length + invitations.length >= maxMembers;
+  useEffect(() => {
+    if (!active) return;
+    let current = true;
+    Promise.all([
+      backendClient.getWorkspaceLanguage(),
+      backendClient.getWorkspaceTimezone().catch(() => null),
+    ])
+      .then(([language, zone]) => {
+        if (!current) return;
+        setMessageLanguage(language.language);
+        setSupportedLanguages(language.supported_languages);
+        setTimezone(zone);
+      })
+      .catch(() => current && toast.error(t('workspace.loadFailed')));
+    return () => {
+      current = false;
+    };
+  }, [active, t]);
 
-  const loadWorkspace = useCallback(async () => {
-    setLoading(true);
+  async function saveTimezone(value: string) {
+    setSavingTimezone(true);
     try {
-      const [current, languageSettings] = await Promise.all([
-        backendClient.getCurrentWorkspace(),
-        backendClient.getWorkspaceLanguage(),
-      ]);
-      setWorkspaceInfo(current);
-      setMessageLanguage(languageSettings.language);
-      setSupportedLanguages(languageSettings.supported_languages);
-
-      const [memberResponse, invitationResponse] = await Promise.all([
-        current.permissions.includes('member.view')
-          ? backendClient.getWorkspaceMembers(current.workspace.uuid)
-          : Promise.resolve({ members: [] }),
-        current.permissions.includes('member.invite')
-          ? backendClient.getWorkspaceInvitations(current.workspace.uuid)
-          : Promise.resolve({ invitations: [] }),
-      ]);
-      setMembers(memberResponse.members);
-      setInvitations(invitationResponse.invitations);
+      setTimezone(await backendClient.setWorkspaceTimezone(value));
+      toast.success(t('workspaceTimezone.saved'));
     } catch {
-      toast.error(t('workspace.loadFailed'));
+      toast.error(t('workspaceTimezone.saveFailed'));
     } finally {
-      setLoading(false);
+      setSavingTimezone(false);
     }
-  }, [t]);
+  }
 
   async function saveLanguage(locale: string) {
     setSavingLanguage(true);
@@ -156,413 +142,131 @@ export default function WorkspaceSettingsPanel({
     }
   }
 
-  useEffect(() => {
-    if (active) void loadWorkspace();
-  }, [active, loadWorkspace]);
-
-  async function createInvitation() {
-    if (!workspaceInfo || !inviteEmail.trim()) return;
-    setInviteLoading(true);
-    try {
-      const response = await backendClient.createWorkspaceInvitation(
-        workspaceInfo.workspace.uuid,
-        inviteEmail.trim(),
-        inviteRole,
-      );
-      setOneTimeInviteLink(response.link);
-      setInviteEmail('');
-      await loadWorkspace();
-      toast.success(t(`workspace.delivery.${response.delivery.status}`));
-    } catch (error) {
-      if ((error as { code?: unknown })?.code === 'member_limit_reached') {
-        toast.error(t('workspace.memberLimitReachedToast'));
-        await loadWorkspace();
-      } else {
-        toast.error(t('workspace.invitationCreateFailed'));
-      }
-    } finally {
-      setInviteLoading(false);
-    }
-  }
-
-  async function copyInvitationLink() {
-    if (!oneTimeInviteLink) return;
-    await navigator.clipboard.writeText(oneTimeInviteLink);
-    toast.success(t('workspace.invitationCopied'));
-  }
-
-  async function updateMemberRole(
-    member: WorkspaceMembership,
-    role: WorkspaceRole,
-  ) {
-    if (!workspaceInfo || member.role === role) return;
-    try {
-      await backendClient.updateWorkspaceMemberRole(
-        workspaceInfo.workspace.uuid,
-        member.account_uuid,
-        role,
-      );
-      await loadWorkspace();
-      toast.success(t('workspace.memberUpdated'));
-    } catch {
-      toast.error(t('workspace.memberUpdateFailed'));
-    }
-  }
-
-  async function removeMember(member: WorkspaceMembership) {
-    if (!workspaceInfo) return;
-    if (!window.confirm(t('workspace.removeMemberConfirm'))) return;
-    try {
-      await backendClient.removeWorkspaceMember(
-        workspaceInfo.workspace.uuid,
-        member.account_uuid,
-      );
-      await loadWorkspace();
-      toast.success(t('workspace.memberRemoved'));
-    } catch {
-      toast.error(t('workspace.memberRemoveFailed'));
-    }
-  }
-
-  async function revokeInvitation(invitation: WorkspaceInvitation) {
-    if (!workspaceInfo) return;
-    try {
-      await backendClient.revokeWorkspaceInvitation(
-        workspaceInfo.workspace.uuid,
-        invitation.uuid,
-      );
-      await loadWorkspace();
-      toast.success(t('workspace.invitationRevoked'));
-    } catch {
-      toast.error(t('workspace.invitationRevokeFailed'));
-    }
-  }
-
-  if (loading && !workspaceInfo) {
+  if (!workspaceInfo) {
     return (
       <div className="flex flex-1 items-center justify-center">
         <Loader2 className="size-6 animate-spin" />
       </div>
     );
   }
+  const name = workspaceInfo.workspace.name || t('workspace.title');
+  const local = localTimezone();
 
   return (
     <>
-      <PanelToolbar className="gap-4 py-4">
-        <div className="min-w-0 flex-1 basis-56 space-y-1.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <p className="truncate text-sm font-semibold">
-              {workspaceInfo?.workspace.name ?? t('workspace.title')}
-            </p>
-            {workspaceInfo && (
-              <Badge
-                variant="secondary"
-                className="shrink-0 text-[11px] font-normal"
-              >
-                {t(`workspace.roles.${workspaceInfo.membership.role}`)}
-              </Badge>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {t(
-              isCloudProjection
-                ? 'workspace.cloudManagedDescription'
-                : 'workspace.ossSingletonDescription',
-            )}
-          </p>
-        </div>
-        {isCloudProjection && workspaceInfo && (
-          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-3">
-            <div className="space-y-1 text-right">
-              <p className="text-[11px] text-muted-foreground">
-                {t('workspace.currentPlan')}
-              </p>
-              <WorkspacePlanBadge planName={workspaceInfo.plan_name} />
-            </div>
-            <Button
-              size="sm"
-              className="shrink-0"
-              onClick={() => setPlansOpen(true)}
-            >
-              {t('cloudPlans.title')}
-              <ArrowRight className="size-3.5" />
-            </Button>
-          </div>
-        )}
-      </PanelToolbar>
-
       <PanelBody className="space-y-6">
-        <WorkspaceDailyMessageQuota onUpgrade={() => setPlansOpen(true)} />
-        <section className="space-y-3">
-          <div>
-            <h3 id="workspace-language-label" className="text-sm font-semibold">
-              {t('workspaceLanguage.label')}
-            </h3>
-            <p
-              id="workspace-language-description"
-              className="text-xs text-muted-foreground"
-            >
-              {t('workspaceLanguage.description')}
-            </p>
-          </div>
-          <Select
-            value={messageLanguage}
-            onValueChange={saveLanguage}
-            disabled={
-              loading || savingLanguage || !permissions.has('workspace.update')
-            }
-          >
-            <SelectTrigger
-              className="w-full sm:w-64"
-              aria-labelledby="workspace-language-label"
-              aria-describedby="workspace-language-description"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {supportedLanguages.map((locale) => (
-                <SelectItem key={locale} value={locale}>
-                  {MESSAGE_LANGUAGES[locale] || locale}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </section>
-        {canInvite && (
-          <section className="space-y-3">
-            <div>
-              <h3 className="text-sm font-semibold">
-                {t('workspace.inviteMember')}
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                {t('workspace.inviteDescription')}
-              </p>
-            </div>
-            {memberLimitReached && (
+        <SettingsGroup data-testid="workspace-identity">
+          <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
               <div
-                role="status"
-                data-testid="workspace-member-limit-cta"
-                className="flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 sm:flex-row sm:items-center"
+                aria-hidden="true"
+                className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-base font-semibold text-primary"
               >
-                <p className="flex-1 text-xs text-muted-foreground">
-                  {t('workspace.memberLimitReached', { max: maxMembers })}
+                {name.trim().charAt(0).toUpperCase()}
+              </div>
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <p className="truncate text-sm font-semibold">{name}</p>
+                  <Badge
+                    variant="secondary"
+                    className="shrink-0 text-[11px] font-normal"
+                  >
+                    {t(`workspace.roles.${workspaceInfo.membership.role}`)}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {t(
+                    isCloudProjection
+                      ? 'workspace.cloudManagedDescription'
+                      : 'workspace.ossSingletonDescription',
+                  )}
                 </p>
-                <Button
-                  size="sm"
-                  className="shrink-0"
-                  onClick={() => setPlansOpen(true)}
-                >
-                  {t('workspace.upgradePlan')}
+              </div>
+            </div>
+            {isCloudProjection && (
+              <div className="flex items-center gap-3 sm:justify-end">
+                <WorkspacePlanBadge planName={workspaceInfo.plan_name} />
+                <Button size="sm" variant="outline" onClick={openPlans}>
+                  {t('cloudPlans.title')}
                   <ArrowRight className="size-3.5" />
                 </Button>
               </div>
             )}
-            {systemInfo?.edition === 'cloud' &&
-              !isCloudProjection &&
-              systemInfo.cloud_service_url && (
-                <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-xs sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-muted-foreground">
-                    {t('workspace.dedicatedSpaceMembersHint')}
-                  </p>
-                  <Button size="sm" variant="outline" asChild>
-                    <a
-                      href={`${systemInfo.cloud_service_url.replace(/\/+$/, '')}/cloud`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {t('workspace.manageOnSpace')}
-                      <ArrowRight className="size-3.5" />
-                    </a>
-                  </Button>
-                </div>
-              )}
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                type="email"
-                value={inviteEmail}
-                onChange={(event) => setInviteEmail(event.target.value)}
-                placeholder={t('workspace.emailPlaceholder')}
-                className="flex-1"
-                disabled={memberLimitReached}
-              />
-              <Select
-                disabled={memberLimitReached}
-                value={inviteRole}
-                onValueChange={(value) =>
-                  setInviteRole(value as Exclude<WorkspaceRole, 'owner'>)
-                }
-              >
-                <SelectTrigger className="w-full sm:w-36">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ASSIGNABLE_ROLES.map((role) => (
-                    <SelectItem key={role} value={role}>
-                      {t(`workspace.roles.${role}`)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                onClick={createInvitation}
-                disabled={
-                  memberLimitReached || inviteLoading || !inviteEmail.trim()
-                }
-              >
-                {inviteLoading ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <UserPlus className="size-4" />
-                )}
-                {t('workspace.createInvitation')}
-              </Button>
-            </div>
+          </div>
+        </SettingsGroup>
 
-            {oneTimeInviteLink && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
-                <p className="mb-2 text-xs text-muted-foreground">
-                  {t('workspace.oneTimeLinkWarning')}
-                </p>
-                <div className="flex gap-2">
-                  <Input value={oneTimeInviteLink} readOnly />
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={copyInvitationLink}
-                    aria-label={t('workspace.copyInvitation')}
-                  >
-                    <Copy className="size-4" />
-                  </Button>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+        <WorkspaceDailyMessageQuota onUpgrade={openPlans} />
 
-        {canViewMembers && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold">
-                {t('workspace.members')}
-              </h3>
-            </div>
-            <div className="space-y-2">
-              {members.map((member) => {
-                const isSelf =
-                  member.account_uuid ===
-                  workspaceInfo?.membership.account_uuid;
-                return (
-                  <Item
-                    key={member.uuid}
-                    size="sm"
-                    variant="muted"
-                    className="rounded-lg"
-                  >
-                    <ItemMedia variant="icon">
-                      <Users className="size-4" />
-                    </ItemMedia>
-                    <ItemContent className="min-w-0">
-                      <ItemTitle>
-                        {member.display_name}
-                        {isSelf && (
-                          <Badge variant="outline">{t('workspace.you')}</Badge>
-                        )}
-                      </ItemTitle>
-                      <ItemDescription className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                        <span className="break-all">{member.email}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{t(`workspace.roles.${member.role}`)}</span>
-                      </ItemDescription>
-                    </ItemContent>
-                    <ItemActions className="max-sm:basis-full max-sm:justify-end max-sm:pl-10">
-                      {canUpdateMembers && member.role !== 'owner' && (
-                        <Select
-                          value={member.role}
-                          onValueChange={(role) =>
-                            void updateMemberRole(member, role as WorkspaceRole)
-                          }
+        <SettingsGroup title={t('workspaceSettings.preferences')}>
+          <SettingRow
+            labelId="workspace-language-label"
+            label={t('workspaceLanguage.label')}
+            description={
+              <span id="workspace-language-description">
+                {t('workspaceLanguage.description')}
+              </span>
+            }
+          >
+            <Select
+              value={messageLanguage}
+              onValueChange={saveLanguage}
+              disabled={savingLanguage || !canUpdate}
+            >
+              <SelectTrigger
+                className="w-full sm:w-52"
+                aria-labelledby="workspace-language-label"
+                aria-describedby="workspace-language-description"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {supportedLanguages.map((locale) => (
+                  <SelectItem key={locale} value={locale}>
+                    {MESSAGE_LANGUAGES[locale] || locale}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SettingRow>
+          <div data-testid="workspace-timezone">
+            <SettingRow
+              labelId="workspace-timezone-label"
+              label={t('workspaceTimezone.label')}
+              description={
+                <>
+                  <span>{t('workspaceTimezone.description')}</span>
+                  {timezone && !timezone.configured && (
+                    <span className="mt-1 block text-amber-700 dark:text-amber-400">
+                      {t('workspaceTimezone.notSet')}
+                      {local !== timezone.timezone && canUpdate && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="sm"
+                          className="ml-1 h-auto p-0 text-xs"
+                          disabled={savingTimezone}
+                          onClick={() => void saveTimezone(local)}
                         >
-                          <SelectTrigger size="sm" className="w-32">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {ASSIGNABLE_ROLES.map((role) => (
-                              <SelectItem key={role} value={role}>
-                                {t(`workspace.roles.${role}`)}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          {t('workspaceTimezone.useLocal', { timezone: local })}
+                        </Button>
                       )}
-                      {canRemoveMembers &&
-                        !isSelf &&
-                        member.role !== 'owner' && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => void removeMember(member)}
-                            aria-label={t('workspace.removeMember')}
-                          >
-                            <Trash2 className="size-4" />
-                          </Button>
-                        )}
-                    </ItemActions>
-                  </Item>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {canInvite && invitations.length > 0 && (
-          <section className="space-y-3">
-            <h3 className="text-sm font-semibold">
-              {t('workspace.pendingInvitations')}
-            </h3>
-            <div className="space-y-2">
-              {invitations.map((invitation) => (
-                <Item
-                  key={invitation.uuid}
-                  size="sm"
-                  variant="outline"
-                  className="rounded-lg"
-                >
-                  <ItemContent>
-                    <ItemTitle>{invitation.normalized_email}</ItemTitle>
-                    <ItemDescription>
-                      {t(`workspace.roles.${invitation.role}`)} ·{' '}
-                      {t('workspace.expiresAt', {
-                        date: new Date(invitation.expires_at).toLocaleString(),
-                      })}
-                    </ItemDescription>
-                  </ItemContent>
-                  <ItemActions>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => void revokeInvitation(invitation)}
-                      aria-label={t('workspace.revokeInvitation')}
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
-                  </ItemActions>
-                </Item>
-              ))}
-            </div>
-          </section>
-        )}
+                    </span>
+                  )}
+                </>
+              }
+            >
+              <div className="w-full sm:w-52">
+                <TimezonePicker
+                  value={timezone?.timezone ?? 'UTC'}
+                  onChange={(value) => void saveTimezone(value)}
+                  disabled={savingTimezone || !timezone || !canUpdate}
+                />
+              </div>
+            </SettingRow>
+          </div>
+        </SettingsGroup>
       </PanelBody>
-      {isCloudProjection && workspaceInfo && plansOpen && (
-        <Suspense fallback={null}>
-          <CloudPlansDialog
-            key={workspaceInfo.workspace.uuid}
-            open={plansOpen}
-            onOpenChange={setPlansOpen}
-            workspace={workspaceInfo}
-            spaceURL={systemInfo.cloud_service_url}
-          />
-        </Suspense>
-      )}
+      {plansDialog}
     </>
   );
 }

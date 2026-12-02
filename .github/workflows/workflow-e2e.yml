@@ -1,0 +1,146 @@
+name: Workflow E2E
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/langbot/pkg/workflow/**'
+      - 'src/langbot/pkg/api/http/service/workflow*.py'
+      - 'src/langbot/pkg/api/http/controller/groups/workflows/**'
+      - 'src/langbot/pkg/api/application/workflow_operations.py'
+      - 'src/langbot/pkg/schedule/**'
+      - 'tests/unit_tests/workflow/**'
+      - 'tests/unit_tests/platform/test_workflow_routing.py'
+      - 'tests/integration/persistence/test_workflow_migration.py'
+      - 'tests/e2e/test_workflow_e2e.py'
+      - 'web/src/app/home/workflows/**'
+      - 'web/tests/e2e/workflow.spec.ts'
+      - '.github/workflows/workflow-e2e.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  workflow-contracts:
+    name: Workflow Contracts (Unit + Migration + PG)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      TEST_POSTGRES_URL: postgresql+asyncpg://postgres@localhost:5432/langbot_test
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: langbot_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd="pg_isready -U postgres -d langbot_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - run: uv sync --dev --frozen
+      - name: Run Workflow unit, routing, bridge, and migration suites
+        run: |
+          uv run --no-sync pytest \
+            tests/unit_tests/workflow \
+            tests/unit_tests/platform/test_workflow_routing.py \
+            tests/integration/persistence/test_workflow_migration.py \
+            -o xfail_strict=true -q --tb=short -rs --durations=10 --junitxml=workflow-contracts.xml
+          python tools/verify_junit.py workflow-contracts.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workflow-contracts
+          path: workflow-contracts.xml
+          if-no-files-found: warn
+
+  workflow-e2e:
+    name: Workflow Full-Stack E2E (OneBot + Schedule + Box)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      LANGBOT_TEST_WORKFLOW_BOX: '1'
+      LANGBOT_TEST_WORKFLOW_BOX_IMAGE: python:3.12-alpine
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - run: uv sync --dev --frozen
+      - name: Verify Docker and pre-pull Box sandbox image
+        run: |
+          docker info
+          docker pull "$LANGBOT_TEST_WORKFLOW_BOX_IMAGE"
+      - name: Run Workflow full-stack E2E suite
+        run: |
+          uv run --no-sync pytest tests/e2e/test_workflow_e2e.py \
+            -o xfail_strict=true -q --tb=short -rs --durations=10 --junitxml=workflow-e2e.xml
+          python tools/verify_junit.py workflow-e2e.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workflow-e2e
+          path: workflow-e2e.xml
+          if-no-files-found: warn
+
+  workflow-webui-e2e:
+    name: Workflow WebUI E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 8.9.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Run Workflow WebUI checks in Chromium
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: workflow-junit.xml
+          PLAYWRIGHT_HTML_OPEN: never
+        run: |
+          pnpm test:e2e tests/e2e/workflow.spec.ts --reporter=list,html,junit
+          python ../tools/verify_junit.py workflow-junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workflow-webui-e2e
+          path: |
+            web/playwright-report
+            web/test-results
+            web/workflow-junit.xml
+          if-no-files-found: ignore

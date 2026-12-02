@@ -7,7 +7,9 @@ assistant and `lbctl` share this boundary through protocol adapters.
 
 ## Workspace assistant
 
-The assistant offers four tools. `workspace_search` and `workspace_describe`
+The assistant reaches Workspace operations through three tools; what it builds
+workflows with and how it reads the web is described in
+`dev-docs/architecture/workflow-system.md`. `workspace_search` and `workspace_describe`
 discover the caller's granted operations. `workspace_call` invokes them through
 ApplicationAPI after the user approves any write. `present_setup_plan` collects
 choices. The assistant validates the saved batch again at approval time.
@@ -65,6 +67,8 @@ Workspace management capabilities:
 | Area | Capabilities |
 | --- | --- |
 | Pipelines and agents | CRUD, metadata, extension configuration, migration preview/execute, diagnostic runs, run history and events |
+| Workflows | CRUD, copy, options, test runs, run history, version history and restore, Workspace data tables and rows (`workflow.*`) |
+| Scheduled tasks | CRUD, preview, pause/resume/archive, trigger, runs and cancellation, chat reminders (`schedule.*`) |
 | Models and providers | LLM/embedding/rerank CRUD and tests, defaults, discovery, provider credential authorization |
 | Bots and platforms | CRUD, routes and dry runs, messages, administrators, adapter metadata and credential setup sessions |
 | Knowledge | Bases, ingestion tasks, files, retrieval, engine schemas and parser discovery |
@@ -147,6 +151,14 @@ Workspace and plugin. Arguments cannot override the run ID or fall back to the
 legacy plugin path by omitting it. Plugin-only operations remain explicit and
 cannot be called with a run-bound context. Stream isolation also prevents one
 consumer's context from escaping into another consumer's task.
+
+### Workflow runs
+
+A running workflow is the third trusted caller, next to an installation and a run: `WorkflowExecutionContext`, built by
+Core from the stored definition. `ExecutionAPI.workflow_catalog()` lists its operations. Shared ids run the same code as
+plugin actions (`capabilities.py`); scope `workflow` operations are absent from `catalog()`, so the SDK contract is
+unchanged. Storage owner `workspace` is the plugins' workspace storage; `workflow` is private to one definition. State
+operations read and write workflow memory. `call_application_operation` is limited to the operations in the saved graph.
 
 ## Scope and adoption
 

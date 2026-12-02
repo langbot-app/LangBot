@@ -147,6 +147,20 @@ class RuntimeProvider:
 
     async def _record_call(self, query, model, state, status, error, produced_output: bool | None = None):
         state.mark('total_ms')
+        observer = request_policy.llm_call_observer.get()
+        if observer is not None:
+            try:
+                observer(
+                    {
+                        'model': model.model_entity.name,
+                        'status': status,
+                        'error': (error or {}).get('code'),
+                        'timing': dict(state.metrics),
+                        'usage': dict(state.usage) if isinstance(state.usage, dict) else None,
+                    }
+                )
+            except Exception as exc:
+                self.requester.ap.logger.warning(f'LLM call observer failed: {type(exc).__name__}')
         if query is None:
             return
         stream_usage = query.variables.pop(STREAM_USAGE_QUERY_VARIABLE, None)

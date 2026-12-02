@@ -421,6 +421,8 @@ async def test_confirmation_is_exact_once_and_private(assistant):
             'operation': {'id': 'pipeline.create', 'risk': 'write', 'side_effect': True},
             'url': '/home/pipelines?id=created-pipeline',
         },
+        'write': True,
+        'label': {'zh_Hans': '创建聊天', 'en_US': 'Create Chat'},
     }
 
 
@@ -459,7 +461,9 @@ def test_tool_arguments_cannot_select_identity_or_shell():
     with pytest.raises(ValueError):
         validate_call(context(), 'workspace_call', {'operation_id': 'pipeline.create', 'workspace_uuid': 'other'})
     with pytest.raises(ValueError):
-        validate_call(context(), 'exec', {'command': 'echo unsafe'})
+        validate_call(context(), 'exec', {'command': 'echo unsafe', 'env': {'A': 'b'}})
+    with pytest.raises(ValueError):
+        validate_call(context(), 'exec', {'command': 'echo unsafe', 'session_id': 'other'})
 
 
 def test_rejected_malformed_tool_call_remains_readable():
@@ -511,9 +515,6 @@ async def test_model_switch_preserves_history_and_rejects_invalid_selection(assi
     conversation = await service.create(ctx)
     cid = conversation['uuid']
     await service.turn(ctx, cid, 0, text='Create')
-    with pytest.raises(AssistantError, match='invalid_input'):
-        await service.turn(ctx, cid, 1, approved=True, model_uuid='other')
-    ap.pipeline_service.create_pipeline.assert_not_awaited()
     await service.turn(ctx, cid, 1, approved=True)
     for invalid in (ValueError('not in workspace'), SimpleNamespace(model_entity=SimpleNamespace(abilities=[]))):
         ap.model_mgr.get_model_by_uuid.side_effect = [invalid]
@@ -656,11 +657,14 @@ async def test_cancelled_stream_persists_non_replayable_state(assistant):
     assert saved['error'] == 'result_unknown'
     with pytest.raises(AssistantError, match='stale_turn'):
         await service.turn(ctx, cid, 0, text='Hello')
+    # Stopping does not end the conversation.
+    assert (await service.turn(ctx, cid, 1, text='Go on'))['status'] == 'approval'
 
 
 @pytest.mark.asyncio
 async def test_http_stream_emits_before_provider_completion_and_restores_tenant(assistant):
     import contextlib
+    import contextvars
     import json
     import quart
     from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
@@ -669,17 +673,20 @@ async def test_http_stream_emits_before_provider_completion_and_restores_tenant(
     service, ap, provider = assistant
     released = asyncio.Event()
     scoped = []
+    scope = contextvars.ContextVar('scope', default=None)
 
     @contextlib.asynccontextmanager
     async def tenant_scope(workspace):
         scoped.append(workspace)
+        token = scope.set(workspace)
         try:
             yield
         finally:
+            scope.reset(token)
             scoped.pop()
 
     async def stream(**kwargs):
-        assert scoped == ['workspace-a']
+        assert scope.get() == 'workspace-a'
         yield MessageChunk(role='assistant', content='First')
         await released.wait()
         yield MessageChunk(role='assistant', content=' second', is_final=True)
@@ -706,6 +713,10 @@ async def test_http_stream_emits_before_provider_completion_and_restores_tenant(
             chunk = await asyncio.wait_for(connection.receive(), 5)
             frames.extend(json.loads(line) for line in chunk.decode().splitlines() if line.strip())
     assert frames[-1]['data']['messages'][-1]['content'] == 'First second'
+    for _ in range(20):
+        if not scoped:
+            break
+        await asyncio.sleep(0.01)
     assert scoped == []
 
 

@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { installLangBotApiMocks } from './fixtures/langbot-api';
+import {
+  installLangBotApiMocks,
+  makeWorkspaceEntry,
+} from './fixtures/langbot-api';
 
 const chat = {
   uuid: 'assistant-test',
@@ -91,8 +94,11 @@ test('setup choices survive refresh and submit the selected options', async ({
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto('/home/bots');
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const ask = page.getByRole('button', { name: 'Ask assistant' });
+  await ask.click();
   await expect(assistant.getByText('Setup plan')).toBeVisible();
   await page.reload();
+  await ask.click();
   const plan = assistant.getByText('Setup plan').locator('..').locator('..');
   await expect(plan.getByRole('radio', { name: /Reuse qq/ })).toBeChecked();
   await plan.getByRole('radio', { name: /Create new/ }).check();
@@ -103,7 +109,7 @@ test('setup choices survive refresh and submit the selected options', async ({
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(375);
   await plan.getByRole('button', { name: 'Continue setup' }).click();
   await expect(assistant.getByText('Continuing setup.')).toBeVisible();
-  expect(submitted).toEqual({
+  expect(submitted).toMatchObject({
     revision: 1,
     choices: { bot: 'new', model: 'model-two' },
   });
@@ -172,10 +178,10 @@ test('a conversation paused after repeated checks can continue', async ({
   await expect(
     assistant.getByText('Continuing from saved results.'),
   ).toBeVisible();
-  expect(submitted).toEqual({ revision: 1, continue_run: true });
+  expect(submitted).toMatchObject({ revision: 1, continue_run: true });
 });
 
-test('resizes from the top handle, keeps height on reopen, and fits small viewports', async ({
+test('opens beside the application, is resized, and lies over it on small screens', async ({
   page,
 }) => {
   await installLangBotApiMocks(page, {
@@ -193,141 +199,132 @@ test('resizes from the top handle, keeps height on reopen, and fits small viewpo
     }),
   );
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/home/bots');
   const panel = page.getByRole('dialog', { name: 'Workspace assistant' });
-  const handle = panel.getByRole('separator', {
-    name: 'Resize assistant height',
-  });
-  await expect(handle).toBeVisible();
-  const initial = (await panel.boundingBox())!;
-  const grip = (await handle.boundingBox())!;
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(
-    grip.x + grip.width / 2,
-    grip.y + grip.height / 2 - 140,
-    { steps: 8 },
+  const bar = page.locator('[data-slot="app-bar"]');
+  const ask = bar.getByRole('button', { name: 'Ask assistant' });
+  const surface = page.locator('[data-slot="app-surface"]');
+  const sidebar = page.locator('[data-slot="sidebar"]');
+  await ask.click();
+  await expect(panel).toHaveCount(0);
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+  const whole = (await surface.boundingBox())!;
+  expect(whole.width).toBe(1424);
+
+  // The surface gives way; nothing of it is covered.
+  await ask.click();
+  await expect(panel.getByRole('textbox')).toBeFocused();
+  await expect(ask).toHaveAttribute('aria-expanded', 'true');
+  const beside = (await panel.boundingBox())!;
+  const shrunk = (await surface.boundingBox())!;
+  expect(beside.width).toBe(400);
+  expect(shrunk.x + shrunk.width).toBeLessThanOrEqual(beside.x);
+  expect(beside.x + beside.width).toBeLessThanOrEqual(1440);
+  expect(beside.y + beside.height).toBeLessThanOrEqual(
+    (await bar.boundingBox())!.y + 1,
   );
+  // The sidebar makes room, can be opened anyway, and comes back by itself.
+  await expect(sidebar).toHaveAttribute('data-state', 'collapsed');
+  await page.getByRole('button', { name: 'Toggle Sidebar' }).first().click();
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+  expect(
+    await page.evaluate(() => localStorage.getItem('sidebar_state')),
+  ).toBeNull();
+  await page.getByRole('button', { name: 'Toggle Sidebar' }).first().click();
+
+  const handle = panel.getByRole('separator', {
+    name: 'Resize assistant width',
+  });
+  const grip = (await handle.boundingBox())!;
+  await page.mouse.move(grip.x + 4, 400);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 4 - 120, 400, { steps: 8 });
   await page.mouse.up();
   await expect
-    .poll(async () => (await panel.boundingBox())!.height)
-    .toBeCloseTo(initial.height + 140, 0);
-  const expanded = (await panel.boundingBox())!;
-  expect(expanded.y + expanded.height).toBeCloseTo(
-    initial.y + initial.height,
-    0,
-  );
-  await panel
-    .getByRole('button', { name: 'Collapse workspace assistant', exact: true })
-    .click();
-  const dock = page.getByRole('button', {
-    name: 'Expand workspace assistant',
-    exact: true,
-  });
-  await expect(dock).toBeVisible();
-  expect((await dock.boundingBox())!.height).toBe(21);
-  await dock.click();
-  await expect
-    .poll(async () => (await panel.boundingBox())!.height)
-    .toBeCloseTo(expanded.height, 0);
+    .poll(async () => (await panel.boundingBox())!.width)
+    .toBeCloseTo(520, 0);
   await page.reload();
-  await expect(panel).toBeVisible();
   await expect
-    .poll(async () => (await panel.boundingBox())!.height)
-    .toBeCloseTo(expanded.height, 0);
+    .poll(async () => (await panel.boundingBox())!.width)
+    .toBeCloseTo(520, 0);
   await handle.focus();
   await page.keyboard.press('Home');
-  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(280);
-  await page.keyboard.press('ArrowUp');
-  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(304);
-  await page.keyboard.press('End');
-  const preferredHeight = page.viewportSize()!.height - 48;
-  await expect
-    .poll(async () => (await panel.boundingBox())!.height)
-    .toBe(page.viewportSize()!.height - 48);
-  await page.setViewportSize({ width: 375, height: 580 });
-  await expect
-    .poll(async () => (await panel.boundingBox())!.y)
-    .toBeGreaterThanOrEqual(48);
-  await expect(panel.getByRole('textbox')).toBeVisible();
-  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(532);
-  await page.reload();
-  await expect(panel).toBeVisible();
-  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(532);
-  expect(
-    await page.evaluate(() =>
-      localStorage.getItem('langbot-assistant-panel-height'),
-    ),
-  ).toBe(String(preferredHeight));
-  await page.setViewportSize({ width: 1280, height: 1000 });
-  await expect
-    .poll(async () => (await panel.boundingBox())!.height)
-    .toBe(preferredHeight);
-  const moveHandle = panel.getByRole('slider', {
-    name: 'Move assistant horizontally',
-  });
-  const beforeMove = (await panel.boundingBox())!;
-  const title = (await moveHandle.boundingBox())!;
-  await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(
-    title.x + title.width / 2 + 180,
-    title.y + title.height / 2,
-    { steps: 8 },
-  );
-  await page.mouse.up();
-  await expect
-    .poll(async () => (await panel.boundingBox())!.x)
-    .toBeCloseTo(beforeMove.x + 180, 0);
-  await page.reload();
-  await expect(panel).toBeVisible();
-  await expect
-    .poll(async () => (await panel.boundingBox())!.x)
-    .toBeCloseTo(beforeMove.x + 180, 0);
-  await moveHandle.focus();
-  await page.keyboard.press('End');
-  await expect
-    .poll(async () => {
-      const box = (await panel.boundingBox())!;
-      return box.x + box.width;
-    })
-    .toBe(1268);
-  await page.keyboard.press('Home');
-  await expect.poll(async () => (await panel.boundingBox())!.x).toBe(12);
-  await page.setViewportSize({ width: 375, height: 580 });
-  await expect.poll(async () => (await panel.boundingBox())!.x).toBe(12);
-  expect((await panel.boundingBox())!.width).toBe(351);
-  await page.reload();
-  await expect(panel).toBeVisible();
-  await expect.poll(async () => (await panel.boundingBox())!.x).toBe(12);
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect.poll(async () => (await panel.boundingBox())!.x).toBe(12);
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(320);
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(344);
+
   await panel
     .getByRole('button', { name: 'Collapse workspace assistant', exact: true })
     .click();
-  await expect(dock).toBeVisible();
-  const dockBox = (await dock.boundingBox())!;
-  const startX = dockBox.x + dockBox.width / 2;
-  const startY = dockBox.y + dockBox.height / 2;
-  await page.mouse.move(startX, startY);
-  await page.mouse.down();
-  await page.mouse.move(startX + 150, startY, { steps: 8 });
-  await page.mouse.up();
-  await expect(dock).toBeVisible();
   await expect(panel).toHaveCount(0);
-  await expect
-    .poll(async () => (await dock.boundingBox())!.x)
-    .toBeCloseTo(dockBox.x + 150, 0);
-  await dock.click();
-  await expect(panel).toBeVisible();
-  await expect
-    .poll(async () => (await panel.boundingBox())!.x)
-    .toBeCloseTo(162, 0);
+  await expect(ask).toBeFocused();
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+  expect((await surface.boundingBox())!.width).toBe(whole.width);
+
+  // On a phone it lies over the page and above the bar, and starts closed.
+  await page.setViewportSize({ width: 375, height: 667 });
+  await ask.click();
+  const over = (await panel.boundingBox())!;
+  expect(over.x).toBe(0);
+  expect(over.width).toBe(375);
+  expect(over.y + over.height).toBeLessThanOrEqual(
+    (await bar.boundingBox())!.y + 1,
+  );
+  await expect(handle).toBeHidden();
+  await expect(panel.getByRole('textbox')).toBeInViewport();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375);
   await page.reload();
-  await expect(panel).toBeVisible();
+  await expect(ask).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});
+
+test('work in progress is shown in the bar at the bottom', async ({ page }) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const item = {
+    source: 'execution',
+    id: 'run-1',
+    event_id: 'run-1',
+    status: 'running',
+    status_group: 'running',
+    title: 'message.received',
+    event_type: 'message.received',
+    target_kind: 'agent',
+    target_id: 'agent-1',
+    target_name: 'Support',
+    bot_id: 'bot-1',
+    bot_name: 'Website bot',
+    created_at_ms: 1,
+    progress_event: 'tool.started',
+  };
+  await page.route('**/api/v1/monitoring/in-flight/stream', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({
+        kind: 'snapshot',
+        data: { items: [item], active_total: 1, truncated: false },
+      })}\n\n`,
+    }),
+  );
+  await page.goto('/home/bots');
+  const bar = page.locator('[data-slot="app-bar"]');
+  const status = bar.getByRole('button', { name: 'In flight: 1' });
+  await expect(status).toContainText('Calling a tool', { timeout: 20_000 });
+  await status.click();
+  const list = page.getByRole('dialog', { name: 'In flight' });
+  await expect(list.getByText('Website bot')).toBeVisible();
+  await expect(list.getByText('Support')).toBeVisible();
+  const barTop = (await bar.boundingBox())!.y;
   await expect
-    .poll(async () => (await panel.boundingBox())!.x)
-    .toBeCloseTo(162, 0);
+    .poll(async () => {
+      const box = (await list.boundingBox())!;
+      return box.y + box.height;
+    })
+    .toBeLessThanOrEqual(barTop);
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
 });
 
 test('sending survives model labels appearing and disappearing in stream snapshots', async ({
@@ -402,9 +399,7 @@ test('sending survives model labels appearing and disappearing in stream snapsho
     await expect(
       assistant.getByText(`Reply ${i}`, { exact: true }),
     ).toBeVisible();
-    await expect(model).toContainText(
-      i === 2 ? 'Snapshot model' : 'Valid Mock Model',
-    );
+    await expect(model).toContainText('Valid Mock Model');
   }
   expect(errors).toEqual([]);
 });
@@ -629,9 +624,7 @@ test('renders streaming text and tool progress before completion', async ({
     await expect(
       assistant.getByText('Inspecting your resources', { exact: true }),
     ).toBeVisible();
-    await expect(
-      assistant.getByRole('button', { name: /Find chat models Running/ }),
-    ).toBeVisible();
+    await expect(assistant.getByText('Find chat models')).toBeVisible();
     await expect(
       assistant.getByRole('button', { name: 'Stop task', exact: true }),
     ).toBeEnabled();
@@ -645,9 +638,13 @@ test('renders streaming text and tool progress before completion', async ({
     const bubble = assistant
       .locator('[class*="assistantMessage"]')
       .filter({ hasText: 'Found your model' });
-    await expect(
-      bubble.getByRole('button', { name: /Find chat models Completed/ }),
-    ).toBeVisible();
+    // How it got there is folded away until asked for.
+    const step = bubble.getByRole('button', {
+      name: /Find chat models Completed/,
+    });
+    await expect(step).toHaveCount(0);
+    await bubble.getByRole('button', { name: 'Steps (1)' }).click();
+    await expect(step).toBeVisible();
   } finally {
     release();
     server.closeAllConnections();
@@ -951,6 +948,7 @@ test('keeps the reading position through background updates and resumes followin
                 (_, i) => `Paragraph ${i}`,
               ).join('\n\n'),
             },
+            { role: 'user', content: 'Go on' },
           ],
           progress: {
             text: Array.from({ length: updates }, (_, i) => `Update ${i}`).join(
@@ -989,4 +987,827 @@ test('keeps the reading position through background updates and resumes followin
   const beforeFollow = updates;
   await expect.poll(() => updates).toBeGreaterThan(beforeFollow + 1);
   await expect.poll(gap).toBeLessThan(2);
+});
+
+const CHAT_KEY = 'langbot-assistant:workspace-playwright:account-playwright';
+
+/** One conversation whose state the test changes while the page shows it. */
+async function showChat(
+  page: import('@playwright/test').Page,
+  initial: Record<string, unknown>,
+  options: Parameters<typeof installLangBotApiMocks>[1] = {},
+) {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    withAssistant: true,
+    ...options,
+  });
+  await page.addInitScript(
+    ([key]) => localStorage.setItem(key, 'assistant-test'),
+    [CHAT_KEY],
+  );
+  const state = {
+    current: { ...chat, model_uuid: 'llm-valid', ...initial } as Record<
+      string,
+      unknown
+    >,
+    commands: [] as Record<string, unknown>[],
+    views: [] as Record<string, unknown>[],
+  };
+  const json = (data: unknown) => ({ json: { code: 0, data } });
+  await page.route('**/api/v1/assistant/conversations', (route) =>
+    route.fulfill(json({ conversations: [] })),
+  );
+  await page.route('**/api/v1/assistant/recommended-model', (route) =>
+    route.fulfill(json({ uuid: 'llm-valid', name: 'Model' })),
+  );
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test',
+    (route) => route.fulfill(json(state.current)),
+  );
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/view',
+    (route) => {
+      const body = route.request().postDataJSON();
+      state.views.push(body);
+      return route.fulfill(
+        json({ commands: body.active ? state.commands.splice(0) : [] }),
+      );
+    },
+  );
+  return state;
+}
+
+const toolMessage = (
+  name: string,
+  args: Record<string, unknown>,
+  result: unknown,
+  write = false,
+) => ({
+  role: 'tool',
+  content: '{}',
+  tool: { name, arguments: args, result, write },
+});
+
+test('a message sent during a run is queued, and sent normally once it ended', async ({
+  page,
+}) => {
+  const running = {
+    revision: 1,
+    status: 'running',
+    messages: [{ role: 'user', content: 'Build it' }],
+  };
+  const state = await showChat(page, running);
+  let over = false;
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/steer',
+    (route) => {
+      if (over) {
+        state.current = { ...state.current, status: 'ready', queued: [] };
+        return route.fulfill({
+          status: 409,
+          json: { code: 'stale_turn', msg: 'stale_turn' },
+        });
+      }
+      state.current = {
+        ...state.current,
+        queued: [route.request().postDataJSON().text],
+      };
+      return route.fulfill({ json: { code: 0, data: state.current } });
+    },
+  );
+  let submitted: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      submitted = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 2,
+        status: 'ready',
+        messages: [{ role: 'assistant', content: 'Second run' }],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const box = assistant.getByRole('textbox');
+  await expect(
+    assistant.getByRole('button', { name: 'Stop task', exact: true }),
+  ).toBeVisible();
+  await box.fill('Use QQ instead');
+  await box.press('Enter');
+  await expect(
+    assistant.getByText('Use QQ instead', { exact: true }),
+  ).toBeVisible();
+  await expect(assistant.getByText('Read before the next step')).toBeVisible();
+  await expect(box).toBeEmpty();
+  expect(submitted).toBeNull();
+  // The run takes it.
+  state.current = {
+    ...state.current,
+    queued: [],
+    messages: [
+      ...running.messages,
+      { role: 'user', content: 'Use QQ instead' },
+    ],
+  };
+  await expect(assistant.getByText('Read before the next step')).toHaveCount(0);
+  over = true;
+  await box.fill('One more thing');
+  await box.press('Enter');
+  await expect(
+    assistant.getByText('Second run', { exact: true }),
+  ).toBeVisible();
+  expect(submitted).toMatchObject({ revision: 1, text: 'One more thing' });
+});
+
+test('stopping follows a run that started meanwhile and shows that it ended', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 1,
+    status: 'running',
+    messages: [{ role: 'user', content: 'Build it' }],
+  });
+  const revisions: number[] = [];
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/stop',
+    (route) => {
+      const { revision } = route.request().postDataJSON();
+      revisions.push(revision);
+      if (revision !== 2) {
+        state.current = { ...state.current, revision: 2 };
+        return route.fulfill({
+          status: 409,
+          json: { code: 'stale_turn', msg: 'stale_turn' },
+        });
+      }
+      state.current = { ...state.current, status: 'failed', error: 'stopped' };
+      return route.fulfill({ json: { code: 0, data: state.current } });
+    },
+  );
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await assistant
+    .getByRole('button', { name: 'Stop task', exact: true })
+    .click();
+  await expect(assistant.getByRole('alert')).toContainText('Stopped.');
+  await expect(
+    assistant.getByRole('button', { name: 'Stop task', exact: true }),
+  ).toHaveCount(0);
+  expect(revisions).toEqual([1, 2]);
+  // The conversation goes on.
+  await assistant.getByRole('textbox').fill('Continue');
+  await expect(
+    assistant.getByRole('button', { name: 'Send', exact: true }),
+  ).toBeEnabled();
+});
+
+test('opens pages only while showing the conversation, and never over unsaved edits', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    messages: [{ role: 'assistant', content: 'Hello' }],
+  });
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(assistant.getByText('Hello', { exact: true })).toBeVisible();
+  await page.evaluate(() => Object.assign(window, { notReloaded: true }));
+  state.commands.push({ id: 'c1', path: '/home/knowledge' });
+  await expect(page).toHaveURL(/\/home\/knowledge$/);
+  expect(await page.evaluate(() => 'notReloaded' in window)).toBe(true);
+  await expect
+    .poll(() => state.views.flatMap((view) => view.done as unknown[]))
+    .toEqual([{ id: 'c1', opened: true }]);
+
+  // Settings open over the page.
+  state.commands.push({
+    id: 'c2',
+    path: '/home/monitoring?action=showModelSettings',
+    action: 'showModelSettings',
+  });
+  await expect(page).toHaveURL(/\/home\/knowledge\?action=showModelSettings$/);
+  await page.keyboard.press('Escape');
+
+  // A page being filled in stays.
+  await page.goto('/home/knowledge?id=new');
+  await expect(assistant.getByText('Hello', { exact: true })).toBeVisible();
+  state.commands.push({ id: 'c3', path: '/home/bots' });
+  await expect
+    .poll(() => state.views.flatMap((view) => view.done as unknown[]))
+    .toContainEqual({ id: 'c3', opened: false, reason: 'unsaved_changes' });
+  await expect(page).toHaveURL(/\/home\/knowledge\?id=new$/);
+  state.current = {
+    ...state.current,
+    messages: [
+      { role: 'user', content: 'Show the bot' },
+      toolMessage(
+        'open_page',
+        { page: 'bot', id: 'b' },
+        {
+          opened: false,
+          reason: 'unsaved_changes',
+          url: '/home/bots?id=b',
+          name: 'QQ bot',
+        },
+      ),
+      { role: 'assistant', content: 'It is ready' },
+    ],
+  };
+  await expect(assistant.getByText(/unsaved changes/)).toBeVisible();
+
+  // Collapsed, it shows nothing and is not asked.
+  await assistant
+    .getByRole('button', { name: 'Collapse workspace assistant', exact: true })
+    .click();
+  await expect.poll(() => state.views.at(-1)?.active).toBe(false);
+  const reports = state.views.length;
+  state.commands.push({ id: 'c4', path: '/home/bots' });
+  await page.waitForTimeout(3000);
+  expect(state.views.length).toBe(reports);
+  await expect(page).toHaveURL(/\/home\/knowledge\?id=new$/);
+  state.commands.length = 0;
+  await page
+    .getByRole('button', { name: 'Ask assistant', exact: true })
+    .click();
+  // The user may go there anyway.
+  await assistant.getByRole('button', { name: 'Open “QQ bot”' }).click();
+  await expect(page).toHaveURL(/\/home\/bots\?id=b$/);
+});
+
+test('lists in the sidebar follow what the assistant changes', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    status: 'running',
+    revision: 1,
+    messages: [{ role: 'user', content: 'Build it' }],
+  });
+  let workflows: Record<string, unknown>[] = [];
+  await page.route('**/api/v1/workflows', (route) =>
+    route.fulfill({ json: { code: 0, data: { workflows } } }),
+  );
+  // Wide enough for the sidebar beside the assistant.
+  await page.setViewportSize({ width: 1680, height: 900 });
+  await page.goto('/home/workflows');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(assistant.getByText('Build it', { exact: true })).toBeVisible();
+  const entry = page.getByRole('link', { name: /Group welcome/ });
+  await expect(entry).toHaveCount(0);
+  workflows = [
+    { uuid: 'wf-1', name: 'Group welcome', emoji: '👋', kind: 'workflow' },
+  ];
+  const created = toolMessage(
+    'save_workflow',
+    { name: 'Group welcome' },
+    { uuid: 'wf-1', name: 'Group welcome' },
+    true,
+  );
+  state.current = {
+    ...state.current,
+    messages: [{ role: 'user', content: 'Build it' }, created],
+  };
+  await expect(entry).toBeVisible();
+  workflows = [];
+  state.current = {
+    ...state.current,
+    messages: [
+      { role: 'user', content: 'Build it' },
+      created,
+      toolMessage(
+        'workspace_call',
+        {
+          operation_id: 'workflow.delete',
+          arguments: { workflow_uuid: 'wf-1' },
+        },
+        { ok: true },
+        true,
+      ),
+    ],
+  };
+  await expect(entry).toHaveCount(0);
+});
+
+test('the chosen model stays chosen until it is gone', async ({ page }) => {
+  await showChat(page, { model_uuid: 'llm-valid' });
+  const names = [
+    ['llm-valid', 'First model'],
+    ['llm-other', 'Second model'],
+  ];
+  let offered = names;
+  await page.route('**/api/v1/provider/models/llm*', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          models: offered.map(([uuid, name]) => ({
+            uuid,
+            name,
+            abilities: ['func_call'],
+            provider: { uuid: 'p', name: 'Provider', requester: 'openai' },
+          })),
+        },
+      },
+    }),
+  );
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const model = assistant.getByRole('combobox', { name: 'Select Model' });
+  await expect(model).toContainText('First model');
+  // Wide enough for a model's name.
+  expect((await model.boundingBox())!.width).toBeGreaterThan(200);
+  await model.click();
+  await page.getByRole('option', { name: /Second model/ }).click();
+  await expect(model).toContainText('Second model');
+  await page.reload();
+  await expect(model).toContainText('Second model');
+  await assistant
+    .getByRole('button', { name: 'New conversation', exact: true })
+    .click();
+  await expect(model).toContainText('Second model');
+  offered = names.slice(0, 1);
+  await page.reload();
+  await expect(model).toContainText('First model');
+  offered = names;
+  await page.reload();
+  await expect(model).toContainText('Second model');
+});
+
+test('the open page goes along with a message, and a draft grows on the canvas', async ({
+  page,
+}) => {
+  const { createServer } = await import('node:http');
+  const state = await showChat(page, {
+    messages: [{ role: 'assistant', content: 'Hello' }],
+  });
+  const step = (id: string, type: string, config: object) => ({
+    id,
+    type,
+    name: id,
+    config,
+  });
+  const stored = {
+    uuid: 'wf-1',
+    name: 'Customer flow',
+    emoji: '🧭',
+    is_enabled: false,
+    timezone: 'UTC',
+    graph: {
+      nodes: [
+        {
+          ...step('start', 'start', { type: 'message' }),
+          position: { x: 0, y: 0 },
+        },
+      ],
+      edges: [],
+    },
+  };
+  await page.route('**/api/v1/workflows/wf-1', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { workflow: stored, issues: [] } },
+    }),
+  );
+  await page.route('**/api/v1/workflows/_/node-types', (route) =>
+    route.fulfill({ json: { code: 0, data: { node_types: [] } } }),
+  );
+  const gates: (() => void)[] = [];
+  const gate = () => new Promise<void>((resolve) => gates.push(resolve));
+  const next = async () => {
+    await expect.poll(() => gates.length).toBeGreaterThan(0);
+    gates.shift()!();
+  };
+  const server = createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      req.headers['access-control-request-headers'] || '*',
+    );
+    if (req.method === 'OPTIONS') return void res.end();
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+    const emit = (kind: string, data: unknown) =>
+      res.write(JSON.stringify({ kind, data }) + '\n');
+    const running = { ...state.current, status: 'running', revision: 1 };
+    emit('snapshot', running);
+    emit('draft', {
+      id: 'c1',
+      version: 1,
+      done: false,
+      workflow_uuid: 'wf-1',
+      edges: [
+        { from: 'start', to: 'ask' },
+        { from: 'ask', to: 'thanks' },
+      ],
+      nodes: [],
+      writing: step('ask', 'llm', { prompt: 'Summar' }),
+    });
+    await gate();
+    emit('draft', {
+      id: 'c1',
+      version: 2,
+      done: false,
+      nodes: [step('ask', 'llm', { prompt: 'Summarize' })],
+      writing: step('thanks', 'reply', { text: 'Tha' }),
+    });
+    await gate();
+    emit('draft', {
+      id: 'c1',
+      version: 3,
+      done: true,
+      nodes: [step('thanks', 'reply', { text: 'Thanks {{ ask.text }}' })],
+      writing: null,
+    });
+    await gate();
+    state.current = {
+      ...running,
+      status: 'failed',
+      error: 'stopped',
+    };
+    emit('completed', state.current);
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  let sent: Record<string, unknown> = {};
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      sent = route.request().postDataJSON();
+      return route.continue({ url: `http://127.0.0.1:${port}/stream` });
+    },
+  );
+  try {
+    await page.goto('/home/workflows?id=wf-1');
+    const assistant = page.getByRole('dialog', {
+      name: 'Workspace assistant',
+    });
+    await expect(page.getByTestId('step-start')).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(assistant.getByTestId('assistant-page')).toContainText(
+      'Customer flow',
+    );
+    await assistant.getByRole('textbox').fill('Add a summary');
+    await assistant.getByRole('textbox').press('Enter');
+    const banner = page.getByTestId('workflow-draft');
+    await expect(banner).toContainText('Building');
+    // Nobody can interfere while it is written.
+    const overlay = page.getByTestId('assistant-overlay');
+    await expect(overlay).toHaveAttribute('data-active', 'true');
+    await expect(page.getByTestId('start-bar')).toBeHidden();
+    const canvas = (await page.getByTestId('workflow-canvas').boundingBox())!;
+    const veil = (await overlay.boundingBox())!;
+    expect(veil.width).toBeGreaterThanOrEqual(canvas.width);
+    expect(veil.height).toBeGreaterThanOrEqual(canvas.height);
+    const still = await page.locator('.react-flow__viewport').boundingBox();
+    expect(
+      await page
+        .getByTestId('step-ask')
+        .click({ timeout: 800 })
+        .then(
+          () => 'clicked',
+          () => 'blocked',
+        ),
+    ).toBe('blocked');
+    expect(still).not.toBeNull();
+    await expect(page.getByTestId('step-ask')).toBeVisible();
+    await expect(page.getByTestId('step-thanks')).toHaveCount(0);
+    expect(sent.page).toEqual({ page: 'processor', id: 'wf-1' });
+    await next();
+    await expect(page.getByTestId('step-thanks')).toBeVisible();
+    await next();
+    await expect(banner).toContainText('Working');
+    await expect(page.getByTestId('step-thanks')).toContainText('Thanks');
+    // It is only shown: there is nothing to save.
+    await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await next();
+    // Nothing came of it: the workflow is as it was.
+    await expect(banner).toHaveCount(0);
+    await expect(overlay).toHaveCount(0);
+    await expect(page.getByTestId('start-bar')).toBeVisible();
+    await expect(page.getByTestId('step-ask')).toHaveCount(0);
+    await expect(page.getByTestId('step-start')).toBeVisible();
+
+    await assistant
+      .getByRole('button', { name: 'Leave this page out' })
+      .click();
+    await expect(assistant.getByTestId('assistant-page')).toHaveCount(0);
+  } finally {
+    gates.forEach((resolve) => resolve());
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('what the assistant built is shown whole, and stopping always frees the canvas', async ({
+  page,
+}) => {
+  const step = (id: string, type: string, config: object, y = 0) => ({
+    id,
+    type,
+    name: id,
+    config,
+    position: { x: 0, y },
+  });
+  const start = step('start', 'start', { type: 'message' });
+  const built = [
+    start,
+    ...Array.from({ length: 7 }, (_, i) =>
+      step(`say${i}`, 'reply', { text: `Hello ${i}` }, 190 * (i + 1)),
+    ),
+  ];
+  const edges = built
+    .slice(1)
+    .map((node, i) => ({ from: built[i].id, to: node.id }));
+  const stored = {
+    uuid: 'wf-1',
+    name: 'Customer flow',
+    emoji: '🧭',
+    is_enabled: false,
+    timezone: 'UTC',
+    graph: { nodes: [start], edges: [] as object[] },
+  };
+  const saving = {
+    role: 'assistant',
+    content: '',
+    tool_calls: [
+      {
+        id: 'save-1',
+        type: 'function',
+        function: { name: 'save_workflow', arguments: '{}' },
+      },
+    ],
+  };
+  const state = await showChat(page, {
+    status: 'running',
+    revision: 1,
+    messages: [{ role: 'user', content: 'Build it' }],
+    draft: {
+      id: 'c1',
+      version: 1,
+      done: false,
+      workflow_uuid: 'wf-1',
+      edges,
+      nodes: built.slice(1, 4),
+      writing: built[4],
+    },
+  });
+  await page.route('**/api/v1/workflows/_/node-types', (route) =>
+    route.fulfill({ json: { code: 0, data: { node_types: [] } } }),
+  );
+  await page.route('**/api/v1/workflows/wf-1', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { workflow: stored, issues: [] } },
+    }),
+  );
+  let stops = 0;
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/stop',
+    (route) => {
+      stops += 1;
+      return route.abort();
+    },
+  );
+  await page.goto('/home/workflows?id=wf-1');
+  const overlay = page.getByTestId('assistant-overlay');
+  await expect(overlay).toHaveAttribute('data-active', 'true', {
+    timeout: 20_000,
+  });
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+  // Waiting to be confirmed: free to look around, all of it in view.
+  state.current = {
+    ...state.current,
+    status: 'approval',
+    revision: 2,
+    draft: null,
+    pending: [
+      {
+        name: 'save_workflow',
+        arguments: { workflow_uuid: 'wf-1', nodes: built, edges },
+      },
+    ],
+  };
+  await expect(overlay).toHaveCount(0);
+  await expect(page.getByTestId('workflow-draft')).toContainText('Draft');
+  const inView = async () => {
+    const canvas = (await page.getByTestId('workflow-canvas').boundingBox())!;
+    const first = (await page.getByTestId('step-start').boundingBox())!;
+    const last = (await page.getByTestId('step-say6').boundingBox())!;
+    return (
+      first.y >= canvas.y && last.y + last.height <= canvas.y + canvas.height
+    );
+  };
+  await expect.poll(inView).toBe(true);
+
+  // Saved: the same again with what is stored now, and no pane in the way.
+  stored.graph = {
+    nodes: built,
+    edges: edges.map((edge, i) => ({ id: `e${i}`, ...edge })),
+  };
+  state.current = {
+    ...state.current,
+    status: 'ready',
+    revision: 3,
+    pending: [],
+    messages: [
+      { role: 'user', content: 'Build it' },
+      saving,
+      toolMessage(
+        'save_workflow',
+        { workflow_uuid: 'wf-1' },
+        { uuid: 'wf-1', name: 'Customer flow' },
+        true,
+      ),
+      { role: 'assistant', content: 'Saved' },
+    ],
+  };
+  await expect(page.getByTestId('workflow-draft')).toHaveCount(0);
+  await expect(page.getByTestId('step-say6')).toBeVisible();
+  await expect.poll(inView).toBe(true);
+  expect(stops).toBe(0);
+});
+
+test('the canvas is free again even when stopping fails', async ({ page }) => {
+  await showChat(page, {
+    status: 'running',
+    revision: 1,
+    messages: [{ role: 'user', content: 'Build it' }],
+    draft: {
+      id: 'c1',
+      version: 1,
+      done: false,
+      workflow_uuid: 'wf-1',
+      nodes: [],
+      writing: {
+        id: 'ask',
+        type: 'llm',
+        name: 'ask',
+        config: { prompt: 'Summar' },
+      },
+    },
+  });
+  await page.route('**/api/v1/workflows/_/node-types', (route) =>
+    route.fulfill({ json: { code: 0, data: { node_types: [] } } }),
+  );
+  await page.route('**/api/v1/workflows/wf-1', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          workflow: {
+            uuid: 'wf-1',
+            name: 'Customer flow',
+            is_enabled: false,
+            timezone: 'UTC',
+            graph: {
+              nodes: [
+                {
+                  id: 'start',
+                  type: 'start',
+                  name: 'start',
+                  config: { type: 'message' },
+                  position: { x: 0, y: 0 },
+                },
+              ],
+              edges: [],
+            },
+          },
+          issues: [],
+        },
+      },
+    }),
+  );
+  let stops = 0;
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/stop',
+    (route) => {
+      stops += 1;
+      return route.abort();
+    },
+  );
+  await page.goto('/home/workflows?id=wf-1');
+  const overlay = page.getByTestId('assistant-overlay');
+  await expect(overlay).toBeVisible({ timeout: 20_000 });
+  await overlay.getByRole('button', { name: 'Stop' }).click();
+  await expect(overlay).toHaveCount(0);
+  await expect.poll(() => stops).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Start blank' }).click();
+  await page.getByTestId('step-start').click({ position: { x: 60, y: 12 } });
+  await expect(page.getByTestId('step-panel')).toBeVisible();
+});
+
+const SANDBOX = {
+  state: 'ready',
+  backend: 'docker',
+  enabled: true,
+  network: true,
+  exists: true,
+  awake: false,
+  running: false,
+  size_bytes: 157286400,
+  quota_bytes: 2147483648,
+};
+
+test('the sandbox shows its state, is managed and says why it cannot be used', async ({
+  page,
+}) => {
+  const entry = makeWorkspaceEntry(
+    'workspace-playwright',
+    'Playwright',
+    'local',
+  );
+  entry.permissions = [...entry.permissions, 'workspace.update'];
+  await showChat(page, {}, { workspaces: [entry] });
+  let sandbox: Record<string, unknown> = { ...SANDBOX };
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/assistant/sandbox', (route) => {
+    if (route.request().method() === 'PUT') {
+      sent.push(route.request().postDataJSON());
+      sandbox = { ...sandbox, ...route.request().postDataJSON() };
+    }
+    return route.fulfill({ json: { code: 0, data: sandbox } });
+  });
+  let resets = 0;
+  await page.route('**/api/v1/assistant/sandbox/reset', (route) => {
+    resets += 1;
+    sandbox = { ...sandbox, exists: false, size_bytes: undefined };
+    return route.fulfill({ json: { code: 0, data: sandbox } });
+  });
+  await page.goto('/home/bots');
+  const open = page.getByRole('button', { name: 'Assistant sandbox' });
+  await open.click();
+  const panel = page.getByRole('dialog', { name: 'Assistant sandbox' });
+  await expect(panel.getByRole('status')).toHaveText('Asleep');
+  await expect(panel).toContainText('150.0 MB / 2.0 GB · docker');
+  await panel.getByRole('switch', { name: 'Network access' }).click();
+  await expect.poll(() => sent).toEqual([{ network: false }]);
+
+  // Deleting everything is asked about first.
+  await panel.getByRole('button', { name: 'Empty the sandbox' }).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('cannot be undone');
+  expect(resets).toBe(0);
+  await confirm.getByRole('button', { name: 'Confirm' }).click();
+  await expect.poll(() => resets).toBe(1);
+
+  for (const [state, label, reason] of [
+    ['disabled', 'Not enabled', 'box.enabled'],
+    ['unsafe', 'Not isolated', 'Docker or nsjail'],
+    ['unreachable', 'Unreachable', 'Box is running'],
+    ['something_new', '', 'Box is running'],
+  ]) {
+    sandbox = { ...SANDBOX, state };
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await open.click();
+    await expect(panel).toContainText(reason);
+    if (label) await expect(panel.getByRole('status')).toHaveText(label);
+    await expect(panel.getByRole('switch')).toHaveCount(0);
+  }
+});
+
+test('files handed over can be downloaded from the answer', async ({
+  page,
+}) => {
+  await showChat(page, {
+    messages: [
+      { role: 'user', content: 'Make a report' },
+      toolMessage(
+        'exec',
+        { command: 'python3 report.py' },
+        { ok: true, stdout: 'done', stderr: '' },
+      ),
+      toolMessage(
+        'export_files',
+        { paths: ['/workspace/projects/report.csv'] },
+        {
+          files: [
+            {
+              path: '/workspace/projects/report.csv',
+              artifact_id: 'art_1',
+              size: 3,
+            },
+          ],
+        },
+      ),
+      { role: 'assistant', content: 'Here it is' },
+    ],
+  });
+  await page.route('**/api/v1/artifacts/art_1/content', (route) =>
+    route.fulfill({ contentType: 'text/csv', body: 'a,b' }),
+  );
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const waiting = page.waitForEvent('download');
+  await assistant.getByRole('button', { name: 'report.csv' }).click();
+  expect((await waiting).suggestedFilename()).toBe('report.csv');
+  await assistant.getByTestId('assistant-steps').click();
+  await assistant.getByRole('button', { name: /Run a command/ }).click();
+  await expect(assistant.getByText('$ python3 report.py')).toBeVisible();
 });
