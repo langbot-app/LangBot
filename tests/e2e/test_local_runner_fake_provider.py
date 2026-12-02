@@ -669,7 +669,7 @@ def test_local_runner_shared_provider_counts_and_group_history(
     monkeypatch.setenv('LITELLM_LOCAL_MODEL_COST_MAP', 'True')
     from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message
     from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester
-    from tools.entrypoints.mock_llm import MockServer
+    from tools.base.fake_llm import MockServer
 
     record_path = local_agent_e2e_tmpdir / 'shared-provider-requests.jsonl'
     with MockServer(('127.0.0.1', 0), {'gpt-4o': {'steps': [{'content': 'CONCURRENT_OK'}]}}, record_path) as server:

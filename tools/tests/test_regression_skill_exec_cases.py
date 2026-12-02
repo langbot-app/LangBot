@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.regression.regression_skill_exec_cases import (
+from tools.cases.skill_exec import (
     INSTRUCTIONS_MARKER,
     RESULT_MARKER,
     RUNNER,
@@ -83,9 +83,9 @@ def _run(folder, *, tool_source='skill', tool_result=INSTRUCTIONS_MARKER, run_er
 
     def execute():
         with (
-            patch('tools.regression.regression_skill_exec_cases.request', side_effect=request),
-            patch('tools.regression.regression_skill_exec_cases.api', side_effect=api),
-            patch('tools.regression.regression_skill_exec_cases.expected_access'),
+            patch('tools.cases.skill_exec.request', side_effect=request),
+            patch('tools.cases.skill_exec.api', side_effect=api),
+            patch('tools.cases.skill_exec.expected_access'),
         ):
             return skill_exec_pipeline(suite, row)
 

@@ -1,6 +1,6 @@
 # LangBot Cloud 24 小时资源 Soak 门禁
 
-`scripts/cloud_runtime_soak.py` 是生产候选拓扑的最终资源稳定性门禁。它不替代单元测试、历史 churn 探针或 nsjail 隔离测试；它把以下三类证据按同一时间轴采集并给出可机读的 pass/fail：
+`scripts/probes/cloud_runtime_soak.py` 是生产候选拓扑的最终资源稳定性门禁。它不替代单元测试、历史 churn 探针或 nsjail 隔离测试；它把以下三类证据按同一时间轴采集并给出可机读的 pass/fail：
 
 - Core、Plugin Runtime 和 Box Runtime 的 HTTP liveness/readiness。
 - 三个 Python 进程的 event-loop recent max/p95 调度延迟。
@@ -24,7 +24,7 @@ Kubernetes/containerd 生成的 cgroup 路径不是稳定 API。每次生产候�
 ## 标准 24 小时命令
 
 ```bash
-uv run python scripts/cloud_runtime_soak.py \
+uv run python scripts/probes/cloud_runtime_soak.py \
   --duration 24h \
   --startup-grace 5m \
   --sample-interval 15s \

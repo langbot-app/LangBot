@@ -15,7 +15,7 @@ and LangBot's own Local Agent) working with the LangBot ecosystem.
 | [`langbot-dev`](skills/langbot-dev) | Core backend + web frontend development (Quart, Vite, API, migrations, MCP server) |
 | [`langbot-plugin-dev`](skills/langbot-plugin-dev) | Plugin components, Workspace/platform API catalogs, permissions, debugging, publishing |
 | [`langbot-deploy`](skills/langbot-deploy) | Docker / Compose / Kubernetes deployment, config.yaml, Box runtime, global API key |
-| [`langbot-testing`](skills/langbot-testing) | WebUI / e2e QA harness, cases, fixtures, troubleshooting (the `bin/lbs` CLI) |
+| [`langbot-testing`](skills/langbot-testing) | Agent and Browser (WebUI) QA cases, fixtures, and troubleshooting (the `bin/lbs` CLI) |
 | [`langbot-env-setup`](skills/langbot-env-setup) | Local dev/test environment, browser access, OAuth, proxy, startup |
 | [`langbot-mcp-ops`](skills/langbot-mcp-ops) | Operating a LangBot instance through its MCP server (`/mcp`) |
 | [`langbot-space-ops`](skills/langbot-space-ops) | Browsing the LangBot Space marketplaces through the Space MCP server |
@@ -35,7 +35,15 @@ and LangBot's own Local Agent) working with the LangBot ecosystem.
 
 ## The `lbs` CLI
 
-The testing assets ship with a small CLI (`bin/lbs`, Node >= 22.6). The
+`lbs` is the Agent and Browser (WebUI) QA entrypoint. Use it to plan and run
+browser workflows and Agent scenarios such as Debug Chat, and to collect
+case-specific evidence. It uses the Python `mock_llm` and `log_scan` tools for
+fake provider setup and backend log analysis.
+
+Use the [backend regression tools](../tools/README.md) for Core smoke,
+backend load and regression, control-plane checks, and standalone log scans.
+
+The CLI requires Node >= 22.6. The
 `bin/lbs` wrapper is a generated local entrypoint; on a fresh checkout, run
 `npm run bootstrap` once if it is missing. `npm install` also regenerates it via
 the `prepare` script.
@@ -48,6 +56,7 @@ bin/lbs env show     # inspect resolved env defaults (redacted)
 bin/lbs env doctor   # diagnose local environment readiness
 bin/lbs case list --ready
 bin/lbs test plan <case-id>
+bin/lbs suite plan browser-smoke
 bin/lbs suite plan langbot-debug-chat-load-gate
 ```
 

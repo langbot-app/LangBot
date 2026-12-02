@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.regression.vdb_benchmark_memory import (
+from tools.capabilities.vdb_benchmark_memory import (
     CgroupTracker,
     MemorySampler,
     ProcessIdentity,

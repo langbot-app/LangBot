@@ -69,7 +69,7 @@ uv run lbp rt                                  # or: lbp box, for standalone deb
 cd sdk && uv run pytest -q                     # SDK's own environment (Python >=3.10)
 ```
 
-CI mirrors this: Core jobs use the same local source, `sdk-tests.yml` tests the SDK alone, and the main Core job proves in-tree SDK provenance and retains the affected cross-component contracts. Official plugin checks preserve their independent released-SDK and candidate-SDK paths. Before publishing the standalone Core PyPI package, release the SDK (`sdk/vX.Y.Z` tag → PyPI), update the Core pin and pass `scripts/check_sdk_release_pin.py`. Docker/source deployments do not require that SDK publication. Never create a GitHub Release for the SDK. Details: `sdk/RELEASING.md`.
+CI mirrors this: Core jobs use the same local source, `sdk-tests.yml` tests the SDK alone, and the main Core job proves in-tree SDK provenance and retains the affected cross-component contracts. Official plugin checks preserve their independent released-SDK and candidate-SDK paths. Before publishing the standalone Core PyPI package, release the SDK (`sdk/vX.Y.Z` tag → PyPI), update the Core pin and pass `scripts/build/check_sdk_release_pin.py`. Docker/source deployments do not require that SDK publication. Never create a GitHub Release for the SDK. Details: `sdk/RELEASING.md`.
 
 Config keys in `data/config.yaml` / `src/langbot/templates/config.yaml`: `plugin.runtime_ws_url` (Docker default `langbot_plugin_runtime:5400/control/ws`), `box.enabled` / `box.backend` / `box.runtime.endpoint` (Docker default `langbot_box:5410`), `api.global_api_key`.
 
@@ -77,9 +77,9 @@ Config keys in `data/config.yaml` / `src/langbot/templates/config.yaml`: `plugin
 
 - New schema changes use Alembic under `src/langbot/pkg/persistence/alembic/versions/`. LangBot 4.x does not support upgrading 3.x databases.
 - Platform adapters only translate platform protocols; pipeline and business logic belong in `pkg/pipeline/` or services.
-- Module boundaries (`scripts/module_graph.json`): runtime imports across `src/langbot/pkg/` must follow layer direction (`foundation` -> `infrastructure` -> `domain` -> `orchestration` -> `interface` -> `bootstrap`) and avoid `private_submodules`; put type-only references under `if typing.TYPE_CHECKING:` and never add entries to shrink-only `legacy_upward_depends_on`. Verify with `python scripts/check_module_graph.py`.
+- Module boundaries (`scripts/gates/module_graph.json`): runtime imports across `src/langbot/pkg/` must follow layer direction (`foundation` -> `infrastructure` -> `domain` -> `orchestration` -> `interface` -> `bootstrap`) and avoid `private_submodules`; put type-only references under `if typing.TYPE_CHECKING:` and never add entries to shrink-only `legacy_upward_depends_on`. Verify with `python scripts/gates/check_module_graph.py`.
 - Storage boundaries: keep SQLite/PostgreSQL dialects, drivers, `.dialect.name` checks, dialect SQL functions, and raw `get_db_engine().connect()/begin()` inside `src/langbot/pkg/persistence/`; HTTP controllers must go through services rather than importing `sqlalchemy` or `pkg/persistence`.
-- Architecture debt cleanup: when removing a legacy upward edge or storage boundary violation, delete its entry from `scripts/module_graph.json` (`legacy_upward_depends_on`) or the storage ratchet baseline in the same PR.
+- Architecture debt cleanup: when removing a legacy upward edge or storage boundary violation, delete its entry from `scripts/gates/module_graph.json` (`legacy_upward_depends_on`) or the storage ratchet baseline in the same PR.
 - Conversation payload columns, including new ones, must use `MediaReferenceText` and persist image references only. See the [media persistence contract](ARCHITECTURE.md#persistence-and-configuration).
 - Interactive session lists use `SessionSummaryReader` to read only `monitoring_sessions`; `SessionSummaryWriter` maintains summaries in the source transaction. Historical initialization completes before writers start, never in requests or application background tasks. Follow the [conversation summary contract](ARCHITECTURE.md#conversation-summary-boundary) and keep `uv run pytest --required-suite session_summary` passing.
 - User-facing behavior changes update `docs/` (zh/en/ja) in the same pass; internal contract changes update the matching `dev-docs/` note.
@@ -104,7 +104,7 @@ When adding or changing a Workspace capability:
    - **Workflows**: Workspace operations with exposure `all` appear in the "Use LangBot" step; execution operations are added in `workflow_operations.py` on top of `capabilities.py`. Steps never call services or managers directly.
    - **`lbctl`** compatibility in `langbot-cli`.
    Existing HTTP/MCP entrypoints are still being migrated onto this boundary; do not add a second implementation beside it.
-3. If the plugin-visible catalog changed, regenerate the SDK typed proxy with `uv run python scripts/generate_plugin_workspace_api.py` (writes `sdk/src/langbot_plugin/api/proxies/workspace_domains.py`; `--check` detects drift) and ship it in an SDK release.
+3. If the plugin-visible catalog changed, regenerate the SDK typed proxy with `uv run python scripts/build/generate_plugin_workspace_api.py` (writes `sdk/src/langbot_plugin/api/proxies/workspace_domains.py`; `--check` detects drift) and ship it in an SDK release.
 4. Update `docs/*/plugin/dev/apis/workspace.mdx` and `permissions.mdx` when operations, risks or permissions change.
 5. Verify through every adopted transport: denied access, missing resources, invalid input, cancellation and secret handling.
 
@@ -123,7 +123,7 @@ EBA adapters live in `src/langbot/pkg/platform/adapters/<platform>/`. `pkg/platf
 ## Plugin Development
 
 - SDK, `lbp` CLI and Plugin Runtime: `sdk/` (package `langbot-plugin`). Author docs: `docs/en/plugin/dev/` (`basic-info`, `permissions`, `components/*` for EventListener, Command, Tool, Runner, KnowledgeEngine, KnowledgeRetriever, Parser, Page, Webhook, and `apis/*` for common, messages, platform, workspace, agent-run, llm-requests, pipeline-events).
-- API catalogs: plugins call Workspace operations through `self.plugin.workspace.<domain>.<op>()` (runners: `ctx.api.workspace`), limited to operations declared in `spec.permissions` and granted by a member. `self.plugin.workspace.list()` returns the granted catalog at runtime; the full catalogs come from `ApplicationAPI.operation_catalog()` and `scripts/export_execution_catalog.py`. Runners expose only `ctx.resources.workspace_operations` to models.
+- API catalogs: plugins call Workspace operations through `self.plugin.workspace.<domain>.<op>()` (runners: `ctx.api.workspace`), limited to operations declared in `spec.permissions` and granted by a member. `self.plugin.workspace.list()` returns the granted catalog at runtime; the full catalogs come from `ApplicationAPI.operation_catalog()` and `scripts/build/export_execution_catalog.py`. Runners expose only `ctx.resources.workspace_operations` to models.
 - Reference implementations: `plugins/` (start from `plugins/catalog.json`; `misc/HelloPlugin` is the minimal example, `Runner/LocalAgent` the full Runner).
 - Workflow and pitfalls: the `langbot-plugin-dev` skill. Release rules: `plugins/RELEASING.md`.
 

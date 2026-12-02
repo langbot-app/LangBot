@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
@@ -324,5 +326,76 @@ async def test_nested_tenant_write_uow_reuses_the_owned_transaction(tmp_path) ->
             assert (await outer.execute(sa.select(workspace.Workspace.uuid))).scalar_one() == 'workspace-a'
             async with manager.tenant_write_uow('workspace-a') as inner:
                 assert (await inner.execute(sa.select(workspace.Workspace.uuid))).scalar_one() == 'workspace-a'
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_database_maintenance_hooks_use_only_the_sqlite_engine(tmp_path, monkeypatch):
+    from langbot.pkg.persistence import sqlite_reclamation, sqlite_startup
+    from langbot.pkg.persistence.databases.postgresql import PostgreSQLDatabaseManager
+
+    checkpoint = AsyncMock()
+    reclaim = AsyncMock()
+    monkeypatch.setattr(sqlite_startup, 'checkpoint_after_migration', checkpoint)
+    monkeypatch.setattr(sqlite_reclamation, 'reclaim_free_pages', reclaim)
+    ap = _application(tmp_path)
+    sqlite = SQLiteDatabaseManager(ap)
+    await sqlite.initialize()
+    try:
+        postgres = PostgreSQLDatabaseManager(ap)
+        for db in (sqlite, postgres):
+            await db.checkpoint_after_migration()
+            await db.enable_foreign_keys_after_migration()
+            db.enable_foreign_keys()
+            assert await db.reclaim_storage() is None
+        checkpoint.assert_awaited_once_with(sqlite.engine)
+        reclaim.assert_awaited_once_with(sqlite.engine)
+        async with sqlite.engine.connect() as connection:
+            assert await connection.scalar(sa.text('PRAGMA foreign_keys')) == 1
+    finally:
+        await sqlite.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_reclaim_uses_the_overridden_engine(tmp_path, monkeypatch):
+    from langbot.pkg.persistence import sqlite_reclamation
+    from langbot.pkg.persistence.databases.postgresql import PostgreSQLDatabaseManager
+
+    manager = PersistenceManager(_application(tmp_path))
+    manager.db = PostgreSQLDatabaseManager(manager.ap)
+    engine = create_async_engine('sqlite+aiosqlite://')
+    monkeypatch.setattr(manager, 'get_db_engine', lambda: engine)
+    reclaim = AsyncMock()
+    monkeypatch.setattr(sqlite_reclamation, 'reclaim_free_pages', reclaim)
+    try:
+        await manager.reclaim_storage()
+        reclaim.assert_awaited_once_with(engine)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_spec_mock_database_preserves_verified_sqlite_migration_backup(tmp_path):
+    from langbot.pkg.persistence import alembic_runner
+
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "legacy.db"}')
+    manager = PersistenceManager(_application(tmp_path))
+    manager.db = Mock(spec=SQLiteDatabaseManager)
+    manager.db.engine = engine
+    manager.db.get_engine.return_value = engine
+    source = '0041_resource_urls'
+    target = '0042_sqlite_incremental_vacuum'
+    try:
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql('PRAGMA auto_vacuum=NONE')
+        await alembic_runner.run_alembic_stamp(engine, source)
+        await manager._run_alembic_migrations(target)
+
+        assert await alembic_runner.get_alembic_current(engine) == target
+        (backup,) = (tmp_path / 'migration-backups').glob('*.sqlite3')
+        with closing(sqlite3.connect(f'{backup.as_uri()}?mode=ro', uri=True)) as snapshot:
+            assert snapshot.execute('PRAGMA quick_check').fetchall() == [('ok',)]
+            assert snapshot.execute('SELECT version_num FROM alembic_version').fetchall() == [(source,)]
     finally:
         await engine.dispose()

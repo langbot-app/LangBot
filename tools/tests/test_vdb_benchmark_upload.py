@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.entrypoints import vdb_benchmark_upload as runner
+from tools.capabilities import vdb_upload as runner
 
 
 class UploadMemoryTests(unittest.TestCase):

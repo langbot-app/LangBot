@@ -1,3 +1,4 @@
+import { toolsPython } from "../src/python-tools.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -490,15 +491,17 @@ async function startFakeProviderForTest(): Promise<{
   baseUrl: string;
   stop: () => Promise<void>;
 }> {
+  const repoRoot = join(root, "..");
   const child = spawn(
-    process.execPath,
+    toolsPython(repoRoot),
     [
-      join(root, "scripts/e2e/fake-openai-provider.mjs"),
+      "-m", "tools.runners.mock_llm",
+      "--e2e-fixture=tools/fixtures/mock_llm/e2e_local_agent.json",
       "--host=127.0.0.1",
       "--port=0",
     ],
     {
-      cwd: root,
+      cwd: repoRoot,
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -648,7 +651,7 @@ test("index includes case summaries for agent discovery", () => {
   assert.ok(
     testing.suite_summaries.some(
       (item: { id: string; cases: string[] }) =>
-        item.id === "core-smoke" && item.cases.includes("pipeline-debug-chat"),
+        item.id === "browser-smoke" && item.cases.includes("pipeline-debug-chat"),
     ),
   );
   assert.ok(
@@ -819,16 +822,16 @@ test("suite list and plan expose reusable case groups", () => {
   assert.ok(
     suites.some(
       (suite: { id: string; cases: string[] }) =>
-        suite.id === "core-smoke" && suite.cases.includes("webui-login-state"),
+        suite.id === "browser-smoke" && suite.cases.includes("webui-login-state"),
     ),
   );
 
   const plan = capture(() =>
-    commandSuitePlan(ctx(["suite", "plan", "core-smoke", "--json"])),
+    commandSuitePlan(ctx(["suite", "plan", "browser-smoke", "--json"])),
   );
   assert.equal(plan.code, 0);
   const suitePlan = JSON.parse(plan.output);
-  assert.equal(suitePlan.id, "core-smoke");
+  assert.equal(suitePlan.id, "browser-smoke");
   assert.ok(
     suitePlan.cases.some(
       (item: { id: string; evidence_required: string[] }) =>
@@ -879,9 +882,9 @@ test("suite start creates a run handoff with per-case evidence commands", () => 
         ctx([
           "suite",
           "start",
-          "core-smoke",
+          "browser-smoke",
           "--run-id",
-          "core-smoke-local",
+          "browser-smoke-local",
           "--evidence-dir",
           evidenceRoot,
           "--json",
@@ -890,12 +893,12 @@ test("suite start creates a run handoff with per-case evidence commands", () => 
     );
     assert.equal(result.code, 0);
     const start = JSON.parse(result.output);
-    assert.equal(start.suite.id, "core-smoke");
-    assert.equal(start.run_id, "core-smoke-local");
+    assert.equal(start.suite.id, "browser-smoke");
+    assert.equal(start.run_id, "browser-smoke-local");
     assert.equal(start.evidence_root, evidenceRoot);
     assert.equal(start.manifest_path, join(evidenceRoot, "suite-start.json"));
     assert.equal(start.handoff_path, join(evidenceRoot, "suite-start.md"));
-    assert.match(start.report_command, /bin\/lbs suite report core-smoke/);
+    assert.match(start.report_command, /bin\/lbs suite report browser-smoke/);
     assert.ok(existsSync(join(evidenceRoot, "suite-start.json")));
     assert.ok(existsSync(join(evidenceRoot, "suite-start.md")));
     const pipeline = start.cases.find(
@@ -943,7 +946,7 @@ test("suite report aggregates case result JSON files", () => {
         ctx([
           "suite",
           "report",
-          "core-smoke",
+          "browser-smoke",
           "--run-id",
           runId,
           "--evidence-dir",
@@ -993,7 +996,7 @@ test("suite report treats pass without required evidence as incomplete", () => {
         ctx([
           "suite",
           "report",
-          "core-smoke",
+          "browser-smoke",
           "--run-id",
           runId,
           "--evidence-dir",
@@ -1034,7 +1037,7 @@ test("suite report marks missing case evidence as incomplete", () => {
         ctx([
           "suite",
           "report",
-          "core-smoke",
+          "browser-smoke",
           "--run-id",
           runId,
           "--evidence-dir",
@@ -1089,7 +1092,7 @@ test("suite report rejects result files from the wrong case or run", () => {
         ctx([
           "suite",
           "report",
-          "core-smoke",
+          "browser-smoke",
           "--run-id",
           runId,
           "--evidence-dir",
@@ -4419,7 +4422,7 @@ test("test report promotes loaded automation evidence into result section", () =
       JSON.stringify({
         status: "pass",
         reason: "latency thresholds passed",
-        url: "http://127.0.0.1:5300",
+        url: "http://127.0.0.1:3000",
         artifacts: { metrics_json: join(tmp, "metrics.json") },
       }),
     );
@@ -4429,7 +4432,7 @@ test("test report promotes loaded automation evidence into result section", () =
         ctx([
           "test",
           "report",
-          "langbot-live-backend-latency",
+          "pipeline-debug-chat-performance",
           "--evidence-dir",
           tmp,
           "--no-auto-log",
@@ -4442,7 +4445,7 @@ test("test report promotes loaded automation evidence into result section", () =
       result.output,
       /## Result\n- result: pass\n- reason: latency thresholds passed/,
     );
-    assert.match(result.output, /- target_tested: http:\/\/127\.0\.0\.1:5300/);
+    assert.match(result.output, /- target_tested: http:\/\/127\.0\.0\.1:3000/);
     assert.doesNotMatch(result.output, /target_tested: TODO/);
     assert.match(result.output, /## Automation Result/);
   } finally {

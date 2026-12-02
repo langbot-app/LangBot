@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import socket
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import time
@@ -14,8 +15,9 @@ from unittest.mock import patch
 import urllib.error
 import urllib.request
 
-import tools.regression.regression_lifecycle_cases as lifecycle
-from tools.entrypoints.log_scan import blocking_anomalies, scan
+import tools.cases.lifecycle as lifecycle
+from tools.runners import restart_checks
+from tools.base.log_scan import blocking_anomalies, scan
 
 
 RUNTIME_NOT_CONNECTED_LOGS = (
@@ -343,7 +345,7 @@ class LifecycleTest(unittest.TestCase):
         original = json.loads(path.read_text())
         original['execution'] = {'total_seconds': 1800, 'drain_seconds': 120, 'cooldown_seconds': 60}
         snapshot = json.dumps(original, sort_keys=True)
-        profile = lifecycle.restart_profile(original)
+        profile = restart_checks.restart_profile(original)
         self.assertEqual(json.dumps(original, sort_keys=True), snapshot)
         self.assertNotIn('execution', profile)
         self.assertEqual(profile['coverage_suite'], 'scenarios')
@@ -353,13 +355,13 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(len(profile['resources']), 7)
 
     def test_restart_preflight_records_real_ledger_rows_and_preserves_failed_history(self):
-        from tools.entrypoints.regression_suite import Suite
+        from tools.runners.suite_engine import Suite
 
         for fail_history in (False, True):
             with self.subTest(fail_history=fail_history), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 path = root / 'runs.db'
-                with sqlite3.connect(path) as connection:
+                with closing(sqlite3.connect(path)) as connection, connection:
                     connection.execute(
                         'CREATE TABLE agent_run (id INTEGER PRIMARY KEY, run_id TEXT, workspace_id TEXT, '
                         'conversation_id TEXT, status TEXT, finished_at TEXT, status_reason TEXT)'
@@ -379,7 +381,7 @@ class LifecycleTest(unittest.TestCase):
                     is_slow = 'slow-bot' in case['http_group']['url']
                     if session_id.startswith('qa-runtime-recovered-'):
                         restart_times['recovery'] = datetime.now(timezone.utc)
-                    with sqlite3.connect(path) as connection:
+                    with closing(sqlite3.connect(path)) as connection, connection:
                         count = connection.execute('SELECT COUNT(*) FROM agent_run').fetchone()[0]
                         run_id = f'run-{count}'
                         connection.execute(
@@ -395,7 +397,7 @@ class LifecycleTest(unittest.TestCase):
                     if is_slow:
                         if not release.wait(2):
                             raise TimeoutError('Runtime restart was never invoked')
-                        with sqlite3.connect(path) as connection:
+                        with closing(sqlite3.connect(path)) as connection, connection:
                             connection.execute(
                                 "UPDATE agent_run SET status='failed',finished_at='done' WHERE run_id=?", (run_id,)
                             )
@@ -419,7 +421,7 @@ class LifecycleTest(unittest.TestCase):
                     self.assertEqual(method, 'GET')
                     self.assertEqual(headers, {'Authorization': 'Bearer test-only-user-token'})
                     run_id = resource.split('/')[-1].split('?')[0]
-                    with sqlite3.connect(path) as connection:
+                    with closing(sqlite3.connect(path)) as connection, connection:
                         status = connection.execute(
                             'SELECT status FROM agent_run WHERE run_id=?', (run_id,)
                         ).fetchone()[0]
@@ -428,10 +430,10 @@ class LifecycleTest(unittest.TestCase):
                 with (
                     patch.object(Suite, 'prepare', prepare),
                     patch.object(Suite, 'call', return_value={'workspace_uuid': 'workspace'}),
-                    patch.object(lifecycle, 'group_request', side_effect=group_request),
-                    patch.object(lifecycle, 'api', side_effect=public_api),
+                    patch.object(restart_checks, 'group_request', side_effect=group_request),
+                    patch.object(restart_checks, 'api', side_effect=public_api),
                 ):
-                    result = lifecycle.run_restart_checks(
+                    result = restart_checks.run_restart_checks(
                         profile,
                         profile_path,
                         root / 'preflight',
@@ -440,7 +442,7 @@ class LifecycleTest(unittest.TestCase):
                     )
                 self.assertEqual(result['passed'], not fail_history, result)
                 self.assertEqual(
-                    json.loads((root / 'preflight/profile.json').read_text()), lifecycle.restart_profile(profile)
+                    json.loads((root / 'preflight/profile.json').read_text()), restart_checks.restart_profile(profile)
                 )
                 self.assertEqual(restarts, ['core'] if fail_history else ['core', 'runtime'])
                 self.assertEqual(json.loads((root / 'preflight/owned.json').read_text())['resources'], [])
@@ -504,7 +506,7 @@ class LifecycleTest(unittest.TestCase):
                 write=lambda name, value: (output / name).write_text(json.dumps(value), encoding='utf-8'),
             )
             row = {'case': 'runtime_restart_recovery'}
-            lifecycle.declare_restart_window_anomalies(suite, row, started=start, finished=end)
+            restart_checks.declare_restart_window_anomalies(suite, row, started=start, finished=end)
             rules = json.loads((output / 'expected-log-anomalies.json').read_text())
             self.assertEqual(rules, row['expected_log_anomalies'])
             self.assertEqual(len(rules), 4)
@@ -537,12 +539,12 @@ class LifecycleTest(unittest.TestCase):
                 self.assertEqual([(group['kind'], group['count']) for group in duplicate], [('error', 1)])
 
     def test_restart_missing_user_token_is_incomplete_before_preparation(self):
-        from tools.entrypoints.regression_suite import Suite
+        from tools.runners.suite_engine import Suite
 
         path = Path(__file__).resolve().parents[1] / 'profiles' / 'smoke.json'
         profile = json.loads(path.read_text())
         with tempfile.TemporaryDirectory() as directory, patch.object(Suite, 'prepare') as prepare:
-            result = lifecycle.run_restart_checks(profile, path, Path(directory) / 'preflight', {}, None)
+            result = restart_checks.run_restart_checks(profile, path, Path(directory) / 'preflight', {}, None)
         prepare.assert_not_called()
         self.assertFalse(result['passed'])
         self.assertEqual(result['outcome'], 'INCOMPLETE')

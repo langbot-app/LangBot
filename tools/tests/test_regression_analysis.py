@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.entrypoints.regression_analysis import compare, container_metrics, resource_verdict, workload_contract
+from tools.capabilities.analysis import compare, container_metrics, resource_verdict, workload_contract
 
 
 class AnalysisTests(unittest.TestCase):

@@ -5,10 +5,11 @@ from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 
-from tools.regression.regression_mixed import verify_mixed
+from tools.cases.mixed import verify_mixed
 
 
 class MixedEvidenceTest(unittest.TestCase):
@@ -36,7 +37,7 @@ class MixedEvidenceTest(unittest.TestCase):
                 }
             }
         }
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.executescript("""
                 CREATE TABLE agent_run (run_id TEXT, status TEXT, conversation_id TEXT,
                     bot_id TEXT, started_at TEXT, finished_at TEXT);
@@ -203,7 +204,7 @@ class MixedEvidenceTest(unittest.TestCase):
             "UPDATE agent_run_event SET created_at=NULL WHERE run_id='a-1'",
         ):
             with self.subTest(mutation=mutation):
-                with sqlite3.connect(self.db) as db:
+                with closing(sqlite3.connect(self.db)) as db, db:
                     db.execute(mutation)
                 result = self.verdict()
                 self.assertFalse(result['passed'])
@@ -231,7 +232,7 @@ class MixedEvidenceTest(unittest.TestCase):
                 self.assertFalse(self.verdict()['passed'])
 
     def test_serial_tool_execution_fails_even_when_http_and_agent_runs_overlap(self):
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             for run in ('b-1', 'b-2'):
                 db.execute(
                     "UPDATE agent_run_event SET created_at=datetime(created_at,'+5 seconds') WHERE run_id=?",

@@ -82,7 +82,7 @@ From a development environment with LangBot dependencies installed, set
 `LLM_BENCHMARK_API_KEY` securely in the environment, then run:
 
 ```sh
-python scripts/llm_latency_probe.py --opencode /path/to/opencode \
+python scripts/probes/llm_latency_probe.py --opencode /path/to/opencode \
   --opencode-version 2.0.16 --base-url https://gateway.example/v1 \
   --model claude-haiku-4.5 --long-prefix --cache-control --rounds 6 \
   --output /path/outside/repository/latency.json
