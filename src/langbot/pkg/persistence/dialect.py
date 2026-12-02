@@ -67,6 +67,15 @@ def resolve_dialect_name(target: typing.Any) -> str:
     raise ValueError(f'Unsupported database dialect target: {target!r}')
 
 
+def is_supported_dialect(target: typing.Any) -> bool:
+    """Return whether ``target`` resolves to a dialect this layer supports."""
+
+    try:
+        return resolve_dialect_name(target) in SUPPORTED_DIALECTS
+    except ValueError:
+        return False
+
+
 def upsert_insert(target: typing.Any, table: typing.Any):
     """Return a SQLite or PostgreSQL INSERT statement supporting ON CONFLICT."""
 
@@ -178,8 +187,32 @@ def time_bucket(
     raise ValueError(f'Unsupported database dialect for time bucketing: {dialect_name}')
 
 
-def json_text(target: typing.Any, column: typing.Any, key: str):
-    """Extract a top-level string field from a text-backed JSON column."""
+def _normalize_json_path(path: tuple[typing.Any, ...]) -> tuple[typing.Any, ...]:
+    # Legacy tuple/list paths also allow integer array indices.
+    legacy_path = len(path) == 1 and isinstance(path[0], (list, tuple))
+    segments = tuple(path[0]) if legacy_path else path
+    if not segments:
+        raise ValueError('json_text requires at least one JSON path segment')
+    for segment in segments:
+        if legacy_path and isinstance(segment, int) and not isinstance(segment, bool):
+            if segment < 0:
+                raise ValueError('json_text integer path segments must be non-negative')
+            continue
+        if not isinstance(segment, str) or not segment:
+            raise ValueError('json_text path segments must be non-empty strings')
+        if '"' in segment or '\x00' in segment:
+            raise ValueError('json_text path segments cannot contain double quotes or NUL')
+    return segments
+
+
+def json_text(target: typing.Any, column: typing.Any, key: str | typing.Sequence[str], *more: str):
+    """Extract a string field from a text-backed JSON column.
+
+    ``json_text(target, column, 'key')`` reads a top-level field. Additional
+    string segments read nested objects, for example
+    ``json_text(engine, column, 'steering', 'target_run_id')``. A legacy single
+    tuple path (which may include integer array indices) is still accepted.
+    """
 
     dialect_name = resolve_dialect_name(target)
     if dialect_name == 'sqlite':
@@ -188,7 +221,17 @@ def json_text(target: typing.Any, column: typing.Any, key: str):
         expression = sqlalchemy.cast(column, sqlalchemy.JSON)
     else:
         raise ValueError(f'Unsupported database dialect for JSON extraction: {dialect_name}')
-    return expression[key].as_string()
+    segments = _normalize_json_path((key, *more))
+    if not more and isinstance(key, (tuple, list)):
+        return expression[segments].as_string()
+    if dialect_name == 'postgresql' and more:
+        # PostgreSQL tuple paths interpret numeric keys as indices on arrays.
+        for segment in segments:
+            expression = expression[segment]
+        return expression.as_string()
+    if not more:
+        return expression[key].as_string()
+    return expression[segments].as_string()
 
 
 def _iter_exception_chain(exc: BaseException) -> typing.Iterator[BaseException]:
