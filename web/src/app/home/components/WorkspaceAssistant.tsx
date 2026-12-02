@@ -1784,7 +1784,7 @@ function AssistantPanel({
                   </div>
                 )}
                 {!!attachments.length && (
-                  <div className="flex flex-wrap gap-2 px-1 pt-1">
+                  <div className="max-h-28 overflow-y-auto overscroll-contain flex flex-wrap gap-2 px-1 pt-1">
                     {attachments.map((file, index) => {
                       const Icon = attachmentIcon(file.name);
                       return (

@@ -461,6 +461,121 @@ test('selects the available local model on entry and submits the visible model',
   ).toBeVisible();
 });
 
+test('multiple attachments keep the visible prompt accessible and send it unchanged', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    withAssistant: true,
+  });
+  await page.route('**/api/v1/provider/providers', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { providers: [{ uuid: 'provider' }] } },
+    }),
+  );
+  await page.route('**/api/v1/assistant/recommended-model', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { uuid: 'llm-valid', name: 'Recommended model' } },
+    }),
+  );
+  await page.route('**/api/v1/assistant/conversations', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data:
+          route.request().method() === 'POST' ? chat : { conversations: [] },
+      },
+    }),
+  );
+  let submitted: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    async (route) => {
+      submitted = route.request().postDataJSON();
+      await route.fulfill({
+        contentType: 'application/x-ndjson',
+        body:
+          JSON.stringify({
+            kind: 'completed',
+            data: {
+              ...chat,
+              revision: 1,
+              model_uuid: 'llm-valid',
+              model_name: 'Recommended model',
+              messages: [
+                {
+                  role: 'user',
+                  content: 'Compare these attachments carefully.',
+                },
+                { role: 'assistant', content: 'Mocked response' },
+              ],
+            },
+          }) + '\n',
+      });
+    },
+  );
+
+  await page.setViewportSize({ width: 480, height: 520 });
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(
+    assistant.getByRole('combobox', { name: 'Select Model' }),
+  ).toContainText('Valid Mock Model');
+  await assistant.locator('input[type="file"]').setInputFiles([
+    {
+      name: 'one.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{}'),
+    },
+    {
+      name: 'two.yaml',
+      mimeType: 'application/yaml',
+      buffer: Buffer.from('a: 1'),
+    },
+    { name: 'three.txt', mimeType: 'text/plain', buffer: Buffer.from('three') },
+    { name: 'four.png', mimeType: 'image/png', buffer: Buffer.from('image') },
+    {
+      name: 'five.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF'),
+    },
+  ]);
+
+  const textbox = assistant.getByRole('textbox');
+  await expect(textbox).toHaveValue('Please inspect the attached file(s).');
+  await textbox.fill('Compare these attachments carefully.');
+  await expect(textbox).toHaveValue('Compare these attachments carefully.');
+  const cards = assistant.locator('div.w-44');
+  await expect(cards).toHaveCount(5);
+  const widths = await cards.evaluateAll((elements) =>
+    elements.map((element) => element.getBoundingClientRect().width),
+  );
+  expect(new Set(widths).size).toBe(1);
+  const textBounds = await textbox.boundingBox();
+  const dialogBounds = await assistant.boundingBox();
+  expect(textBounds).not.toBeNull();
+  expect(dialogBounds).not.toBeNull();
+  expect(textBounds!.y + textBounds!.height).toBeLessThan(
+    dialogBounds!.y + dialogBounds!.height,
+  );
+  await assistant.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(
+    assistant.getByText('Compare these attachments carefully.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(submitted).toMatchObject({
+    text: 'Compare these attachments carefully.',
+    attachments: [
+      { name: 'one.json' },
+      { name: 'two.yaml' },
+      { name: 'three.txt' },
+      { name: 'four.png' },
+      { name: 'five.pdf' },
+    ],
+  });
+});
+
 test('late recommendation cannot overwrite manual selection, including request payload', async ({
   page,
 }) => {
