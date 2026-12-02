@@ -25,25 +25,52 @@ class PlatformStorageCasesTests(unittest.TestCase):
     def test_file_uses_the_returned_artifact_and_attempts_delete_once(self):
         self.row['case'] = 'file_upload_roundtrip'
         meta = {'id': 'art_' + 'a' * 32}
+        account_meta = {'id': 'art_' + 'b' * 32}
+        state = {'content': None}
 
         def upload(suite, path, name, content, **kwargs):
             self.assertEqual(path, '/api/v1/files/images')
-            meta.update(name=name, digest=hashlib.sha256(content).hexdigest(), size=len(content), mime_type='image/png')
-            raw.side_effect = [(200, {'content-type': 'image/png'}, content), (200, {}, content)]
-            return 200, {}, {'code': 0, 'data': {'file_key': 'sample.png', 'artifact_id': meta['id']}}
+            if name.endswith('.exe') or name.startswith('qa/'):
+                return 200, {}, {'code': 400, 'msg': 'rejected'}
+            target = account_meta if 'account' in name else meta
+            target.update(
+                name=name, digest=hashlib.sha256(content).hexdigest(), size=len(content), mime_type='image/png'
+            )
+            state['content'] = content
+            return 200, {}, {'code': 0, 'data': {'file_key': 'sample.png', 'artifact_id': target['id']}}
+
+        def raw_response(suite, method, path, *args, **kwargs):
+            if path.startswith('/api/v1/files/image/qa-missing-'):
+                return 404, {}, b''
+            return 200, {'content-type': 'image/png'}, state['content']
 
         with (
             patch.object(cases, 'auth_headers', return_value={}),
+            patch.object(cases, 'user_headers', return_value={'Authorization': 'Bearer user'}),
             patch.object(cases, 'multipart_upload', side_effect=upload),
-            patch.object(resources, 'raw_request', return_value=(404, {}, b'')) as raw,
-            patch.object(cases, 'request', side_effect=[meta, {'code': 'artifact_in_use'}]) as requests,
+            patch.object(resources, 'raw_request', side_effect=raw_response) as raw,
+            patch.object(
+                cases,
+                'request',
+                side_effect=[meta, account_meta, {'code': 'artifact_in_use'}],
+            ) as requests,
         ):
             cases.file_upload_roundtrip(self.suite, {'expect': 'OK'}, self.row)
         path = '/api/v1/artifacts/' + meta['id']
-        self.assertEqual([call.args[2:4] for call in requests.call_args_list], [('GET', path), ('DELETE', path)])
+        account_path = '/api/v1/artifacts/' + account_meta['id']
+        self.assertEqual(
+            [call.args[2:4] for call in requests.call_args_list],
+            [('GET', path), ('GET', account_path), ('DELETE', path)],
+        )
         self.assertEqual(self.row['assertions']['legacy_alias_delete_guarded'], 'passed')
-        self.assertEqual(self.row['owned_resources'][0]['state'], 'pinned_by_legacy_alias')
+        self.assertEqual(self.row['assertions']['image_invalid_extension_rejected'], 'passed')
+        self.assertEqual(self.row['assertions']['image_path_separator_rejected'], 'passed')
+        self.assertEqual(
+            [entry['state'] for entry in self.row['owned_resources']],
+            ['pinned_by_legacy_alias', 'pinned_by_legacy_alias'],
+        )
         self.assertEqual(self.row['expected_log_anomalies'][-1]['pattern'], f'core|CORE.HTTP|access||DELETE {path} 409')
+        self.assertIn(('GET', path + '/content'), [call.args[1:3] for call in raw.call_args_list])
 
     def test_unknown_bot_fingerprint(self):
         with patch.object(resources, 'raw_request', return_value=(404, {}, b'{"error":"Bot not found"}')) as raw:

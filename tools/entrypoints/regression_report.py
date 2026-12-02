@@ -27,6 +27,7 @@ DAILY_WORKLOAD_BUDGETS = {
     'state': 300,
     'isolation': 300,
     'cli': 180,
+    'fuzz': 600,
     'plugin-lifecycle': 600,
 }
 
@@ -38,7 +39,7 @@ def daily_workload(root, profile, gate):
         recorded = 'mixed'
     elif coverage_suite == 'scenarios':
         recorded = 'legacy' if 'execution' in profile else 'contracts'
-    elif coverage_suite in ('state', 'isolation', 'cli', 'plugin-lifecycle'):
+    elif coverage_suite in ('state', 'isolation', 'cli', 'plugin-lifecycle', 'fuzz'):
         recorded = coverage_suite
 
     marker = root.parent / 'daily-workload.txt'
@@ -68,6 +69,8 @@ def daily_details(workload, budget, gate, suite, profile, mixed, coverage):
         print('One finite durable-state lifecycle pass across owned Runtime and Core restarts.\n')
     elif workload == 'isolation':
         print('One finite concurrency and cancellation isolation pass.\n')
+    elif workload == 'fuzz':
+        print(f'Seed: {suite.get("fuzz_seed")}. Observed HTTP status counts: {suite.get("http_status_buckets")}.')
     elif workload == 'cli':
         print('One finite CLI compatibility pass.\n')
     elif workload == 'plugin-lifecycle':
@@ -168,7 +171,7 @@ def summarize(mode, root, sha=None, step_outcome=None):
     elif 'mixed' in gate:
         recorded_suite = 'endurance'
     if mode == 'daily':
-        allowed_suites = ('scenarios', 'endurance', 'state', 'isolation', 'cli', 'plugin-lifecycle')
+        allowed_suites = ('scenarios', 'endurance', 'state', 'isolation', 'cli', 'plugin-lifecycle', 'fuzz')
         label = 'Daily regression'
         workload = daily_workload(root, profile, gate)
         budget = DAILY_WORKLOAD_BUDGETS[workload]

@@ -2842,6 +2842,18 @@ class RuntimeConnectionHandler(handler.Handler):
             return inbound_context
         return None
 
+    def resolve_effective_action_context(
+        self,
+        action_context: InstallationBinding | ActionContext | dict[str, Any] | None = None,
+    ) -> InstallationBinding | ActionContext | None:
+        """Apply the installation scope to file-transfer operations too."""
+        if action_context is not None:
+            return super().resolve_effective_action_context(action_context)
+        scoped_context = self._outbound_installation_context.get()
+        if scoped_context is not _OUTBOUND_INSTALLATION_CONTEXT_UNSET:
+            return typing.cast(InstallationBinding | None, scoped_context)
+        return super().resolve_effective_action_context()
+
     def require_outbound_installation_context(self) -> InstallationBinding:
         binding = self._outbound_installation_context.get(None)
         if not isinstance(binding, InstallationBinding):
@@ -2955,8 +2967,9 @@ class RuntimeConnectionHandler(handler.Handler):
             timeout=600,  # dependency install can be slow
         )
 
-        async for ret in gen:
-            yield ret
+        async with contextlib.aclosing(gen):
+            async for ret in gen:
+                yield ret
 
     async def upgrade_plugin(self, plugin_author: str, plugin_name: str) -> typing.AsyncGenerator[dict[str, Any], None]:
         """Upgrade plugin"""
@@ -2969,8 +2982,9 @@ class RuntimeConnectionHandler(handler.Handler):
             timeout=600,  # dependency install can be slow
         )
 
-        async for ret in gen:
-            yield ret
+        async with contextlib.aclosing(gen):
+            async for ret in gen:
+                yield ret
 
     async def delete_plugin(self, plugin_author: str, plugin_name: str) -> typing.AsyncGenerator[dict[str, Any], None]:
         """Delete plugin"""
@@ -2982,8 +2996,9 @@ class RuntimeConnectionHandler(handler.Handler):
             },
         )
 
-        async for ret in gen:
-            yield ret
+        async with contextlib.aclosing(gen):
+            async for ret in gen:
+                yield ret
 
     async def list_plugins(self) -> list[dict[str, Any]]:
         """List plugins"""
@@ -3027,8 +3042,9 @@ class RuntimeConnectionHandler(handler.Handler):
                 'plugin_name': plugin_name,
             },
         )
-        async for ret in gen:
-            pass
+        async with contextlib.aclosing(gen):
+            async for _ in gen:
+                pass
 
         return {}
 
@@ -3132,9 +3148,7 @@ class RuntimeConnectionHandler(handler.Handler):
         plugin_icon_file_key = result['plugin_icon_file_key']
         mime_type = result['mime_type']
 
-        plugin_icon_bytes = await self.read_local_file(plugin_icon_file_key)
-
-        await self.delete_local_file(plugin_icon_file_key)
+        plugin_icon_bytes = await self._read_and_delete_local_file(plugin_icon_file_key)
 
         return {
             'plugin_icon_base64': (await asyncio.to_thread(base64.b64encode, plugin_icon_bytes)).decode('utf-8'),
@@ -3161,8 +3175,7 @@ class RuntimeConnectionHandler(handler.Handler):
         if not readme_file_key:
             return ''
 
-        readme_bytes = await self.read_local_file(readme_file_key)
-        await self.delete_local_file(readme_file_key)
+        readme_bytes = await self._read_and_delete_local_file(readme_file_key)
 
         return readme_bytes.decode('utf-8')
 
@@ -3209,8 +3222,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 'mime_type': '',
             }
         mime_type = result['mime_type']
-        asset_bytes = await self.read_local_file(asset_file_key)
-        await self.delete_local_file(asset_file_key)
+        asset_bytes = await self._read_and_delete_local_file(asset_file_key)
         return {
             'asset_base64': (await asyncio.to_thread(base64.b64encode, asset_bytes)).decode('utf-8'),
             'mime_type': mime_type,
@@ -3418,8 +3430,7 @@ class RuntimeConnectionHandler(handler.Handler):
         package_file_key = result.get('package_file_key')
         package_bytes = b''
         if package_file_key:
-            package_bytes = await self.read_local_file(package_file_key)
-            await self.delete_local_file(package_file_key)
+            package_bytes = await self._read_and_delete_local_file(package_file_key)
         return {
             'package': package_bytes,
             'filename': result.get('filename', ''),
@@ -3540,3 +3551,32 @@ class RuntimeConnectionHandler(handler.Handler):
             timeout=300,
         )
         return result
+
+    async def _read_and_delete_local_file(self, file_key: str) -> bytes:
+        """Consume a Runtime file and clean it up when reading fails or is cancelled."""
+        try:
+            content = await self.read_local_file(file_key)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await self._delete_local_file_after_read(file_key)
+            raise
+        await self._delete_local_file_after_read(file_key)
+        return content
+
+    async def _delete_local_file_after_read(self, file_key: str) -> None:
+        cleanup = asyncio.create_task(self.delete_local_file(file_key))
+        cancelled = False
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                cancelled = True
+            except Exception:
+                if cancelled:
+                    break
+                raise
+        if cancelled:
+            if not cleanup.cancelled():
+                with contextlib.suppress(Exception):
+                    cleanup.result()
+            raise asyncio.CancelledError

@@ -15,11 +15,13 @@ import json
 import time
 import datetime
 import hashlib
+import mimetypes
 from Crypto.Cipher import AES
 import tempfile
 import os
 import threading
 
+from langbot.pkg.platform import lark_resource
 from langbot.pkg.utils import httpclient
 import lark_oapi.ws.exception
 import quart
@@ -38,6 +40,12 @@ import langbot_plugin.api.entities.builtin.provider.session as provider_session
 
 
 _MAX_LARK_MEDIA_BYTES = 10 * 1024 * 1024
+_LARK_MARKDOWN_IMAGE_PATTERN = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
+_LARK_PARAGRAPH_PATTERN = re.compile(r'\n\s*\n')
+_LARK_MULTIPLE_NEWLINES_PATTERN = re.compile(r'\n{3,}')
+_LARK_MENTION_PATTERN = re.compile(r'@_user_[\d]+')
+_LARK_TABLE_PATTERN = re.compile(r'^\s*\|.+\|\s*$', re.MULTILINE)
+_LARK_TABLE_SEPARATOR_PATTERN = re.compile(r'^\s*\|\s*-+(\s*\|\s*-+)*\s*\|\s*$', re.MULTILINE)
 
 
 async def _cancel_lark_ws_cache_task(client: typing.Any) -> None:
@@ -529,14 +537,12 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         pending_paragraph = []
 
         # Regex pattern to match Markdown image syntax: ![alt](url)
-        markdown_image_pattern = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
-
         async def process_text_with_images(text: str) -> typing.Tuple[str, list]:
             """Extract Markdown images from text and return cleaned text + image URLs."""
             extracted_urls = []
 
             # Find all Markdown images
-            matches = list(markdown_image_pattern.finditer(text))
+            matches = list(_LARK_MARKDOWN_IMAGE_PATTERN.finditer(text))
             if not matches:
                 return text, []
 
@@ -549,7 +555,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                 cleaned_text = cleaned_text[: match.start()] + cleaned_text[match.end() :]
 
             # Clean up multiple consecutive newlines that might result from removing images
-            cleaned_text = re.sub(r'\n{3,}', '\n\n', cleaned_text)
+            cleaned_text = _LARK_MULTIPLE_NEWLINES_PATTERN.sub('\n\n', cleaned_text)
             cleaned_text = cleaned_text.strip()
 
             return cleaned_text, extracted_urls
@@ -572,7 +578,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                 # Lark truncates md elements at the first \n\n, so we must use the
                 # post format's native paragraph structure instead.
                 if cleaned_text:
-                    segments = re.split(r'\n\s*\n', cleaned_text)
+                    segments = _LARK_PARAGRAPH_PATTERN.split(cleaned_text)
                     for i, segment in enumerate(segments):
                         segment = segment.strip()
                         if not segment:
@@ -667,8 +673,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                 if text_ele['text'] == '':
                     return []
 
-                at_pattern = re.compile(r'@_user_[\d]+')
-                at_matches = at_pattern.findall(text_ele['text'])
+                at_matches = _LARK_MENTION_PATTERN.findall(text_ele['text'])
 
                 name_mapping = {}
                 for mathc in at_matches:
@@ -729,6 +734,14 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     'tag': 'audio',
                     'file_key': message_content['file_key'],
                     'duration': message_content.get('duration', 0),
+                }
+            ]
+        elif message.message_type == 'media':
+            message_content['content'] = [
+                {
+                    'tag': 'media',
+                    'file_key': message_content.get('file_key', ''),
+                    'file_name': message_content.get('file_name', ''),
                 }
             ]
 
@@ -809,38 +822,30 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
             elif ele['tag'] == 'file':
                 file_key = ele['file_key']
                 file_name = ele['file_name']
-
-                request: GetMessageResourceRequest = (
-                    GetMessageResourceRequest.builder()
-                    .message_id(message.message_id)
-                    .file_key(file_key)
-                    .type('file')
-                    .build()
-                )
-
-                response: GetMessageResourceResponse = await api_client.im.v1.message_resource.aget(request)
-
-                if not response.success():
-                    raise Exception(
-                        f'client.im.v1.message_resource.get failed, code: {response.code}, msg: {response.msg}, log_id: {response.get_log_id()}, resp: \n{json.dumps(json.loads(response.raw.content), indent=4, ensure_ascii=False)}'
+                file_bytes = await lark_resource.read_inline_file(api_client, message.message_id, file_key)
+                if file_bytes is None:
+                    lb_msg_list.append(
+                        lark_resource.deferred_file(message.message_id, file_key, file_name, default_name='file')
                     )
-
-                file_bytes = await asyncio.to_thread(
-                    _read_lark_response_file_limited,
-                    response,
-                )
+                    continue
                 file_base64 = (await asyncio.to_thread(base64.b64encode, file_bytes)).decode()
-
-                file_format = response.raw.headers['content-type']
-
-                file_size = len(file_bytes)
+                file_format = mimetypes.guess_type(file_name)[0] or 'application/octet-stream'
 
                 lb_msg_list.append(
                     platform_message.File(
                         id=file_key,
                         name=file_name,
-                        size=file_size,
+                        size=len(file_bytes),
                         base64=f'data:{file_format};base64,{file_base64}',
+                    )
+                )
+            elif ele['tag'] == 'media':
+                lb_msg_list.append(
+                    lark_resource.deferred_file(
+                        message.message_id,
+                        ele.get('file_key') or '',
+                        ele.get('file_name') or '',
+                        default_name='video.mp4',
                     )
                 )
 
@@ -1005,6 +1010,7 @@ class LarkEventConverter(abstract_platform_adapter.AbstractEventConverter):
                     elif isinstance(comp, platform_message.Plain):
                         # Add text with context prefix
                         message_chain.append(platform_message.Plain(text=f'[引用消息] {comp.text}'))
+        lark_resource.bind_tenant(message_chain, getattr(getattr(event, 'header', None), 'tenant_key', None))
 
         if event.event.message.chat_type == 'p2p':
             return platform_events.FriendMessage(
@@ -1491,6 +1497,17 @@ class LarkAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
             self.request_tenant_access_token(tenant_key)
         return self.tenant_access_tokens.get(tenant_key)['token'] if self.tenant_access_tokens.get(tenant_key) else None
 
+    async def open_file_stream(self, file_id: str) -> typing.AsyncGenerator[bytes, None]:
+        """Stream an inbound file that was deferred when its message arrived."""
+        resource = lark_resource.LarkResource.decode(file_id)
+        if resource is None:
+            raise lark_resource.LarkResourceError('unknown file')
+        token = None
+        if self.config.get('app_type', 'self') == 'isv':
+            token = await asyncio.to_thread(self.get_tenant_access_token, resource.tenant_key)
+        async for chunk in lark_resource.stream_resource(self.api_client, resource, tenant_token=token):
+            yield chunk
+
     def get_launcher_id(self, event: platform_events.MessageEvent) -> str | None:
         """
         Get topic-scoped launcher_id for thread-aware session isolation.
@@ -1551,15 +1568,12 @@ class LarkAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         - A separator line with pipes and dashes (|---|)
         """
         # Regex to detect markdown table: lines with pipes and separator lines with dashes
-        table_pattern = re.compile(r'^\s*\|.+\|\s*$', re.MULTILINE)
-        separator_pattern = re.compile(r'^\s*\|\s*-+(\s*\|\s*-+)*\s*\|\s*$', re.MULTILINE)
-
         for paragraph in text_elements:
             for ele in paragraph:
                 if ele.get('tag') == 'md':
                     text = ele.get('text', '')
                     # Quick check: if has pipes and separator line, it's likely a table
-                    if '|' in text and table_pattern.search(text) and separator_pattern.search(text):
+                    if '|' in text and _LARK_TABLE_PATTERN.search(text) and _LARK_TABLE_SEPARATOR_PATTERN.search(text):
                         return True
         return False
 

@@ -1843,10 +1843,12 @@ function findSidebarChildForPath(pathname: string): SidebarChildVO | undefined {
 
   // Keep the legacy Pipeline URL usable after Pipelines and Agents were
   // unified under the Processors section.
+  // The "use this prompt" page applies a prompt to a Pipeline / Agent.
   if (
     pathname === '/home/workflows' ||
     pathname === '/home/pipelines' ||
-    pathname.startsWith('/home/pipelines/')
+    pathname.startsWith('/home/pipelines/') ||
+    pathname === '/home/use-prompt'
   ) {
     return sidebarConfigList.find(
       (childConfig) => childConfig.id === 'pipelines',

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 import json
 import sqlalchemy
@@ -64,8 +65,12 @@ class PipelineService:
         from ....utils import paths as path_utils
 
         template_path = path_utils.get_resource_path('templates/default-pipeline-config.json')
-        with open(template_path, 'r', encoding='utf-8') as f:
-            config = json.load(f)
+
+        def load_template(path):
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+
+        config = await asyncio.to_thread(load_template, template_path)
 
         registry = getattr(self.ap, 'runner_registry', None)
         if registry is None:
@@ -199,6 +204,8 @@ class PipelineService:
         runner_id: str | None = None,
     ) -> str:
         workspace_uuid = require_workspace_uuid(context)
+        if not isinstance(pipeline_data.get('name'), str) or not pipeline_data['name'].strip():
+            raise ValueError('name is required and must be a non-empty string')
         if 'extensions_preferences' in pipeline_data:
             self._validate_extension_preferences(pipeline_data['extensions_preferences'])
         if 'config' in pipeline_data:

@@ -23,6 +23,8 @@ from langbot.pkg.platform.qqofficial_faces import parse_qqofficial_face_componen
 from ...utils import image
 from ..logger import EventLogger
 
+_QQ_BASE64_PATTERN = re.compile(r'[A-Za-z0-9+/=\s]{20,}')
+
 
 def _is_base64_data(value: str) -> bool:
     """Check if a string contains base64-encoded data rather than a URL."""
@@ -35,7 +37,7 @@ def _is_base64_data(value: str) -> bool:
     if value.startswith(('http://', 'https://', '/', './', '../')):
         return False
     # Check if it looks like base64 (only valid chars, reasonable length)
-    return bool(re.fullmatch(r'[A-Za-z0-9+/=\s]{20,}', value))
+    return bool(_QQ_BASE64_PATTERN.fullmatch(value))
 
 
 class QQOfficialMessageConverter(abstract_platform_adapter.AbstractMessageConverter):

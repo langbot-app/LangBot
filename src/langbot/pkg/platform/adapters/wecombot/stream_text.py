@@ -3,6 +3,15 @@
 import re
 
 
+_PARTIAL_THINK_TAG_PATTERN = re.compile(
+    r'<(?:/?t(?:h(?:i(?:n(?:k)?)?)?)?|/?)$',
+    re.IGNORECASE,
+)
+_THINK_TOKEN_PATTERN = re.compile(r'(</?think\s*>)', re.IGNORECASE)
+_THINK_OPEN_PATTERN = re.compile(r'<think\s*>', re.IGNORECASE)
+_THINK_CLOSE_PATTERN = re.compile(r'</think\s*>', re.IGNORECASE)
+
+
 def format_stream_text(content: str) -> str:
     if content.strip().lower() in {'<', '<t', '<th', '<thi', '<thin', '<think'}:
         return ''
@@ -10,15 +19,15 @@ def format_stream_text(content: str) -> str:
         return content
     # Every invocation receives the full snapshot, so split tags may simply
     # wait for the next snapshot instead of leaking into the visible answer.
-    content = re.sub(r'<(?:/?t(?:h(?:i(?:n(?:k)?)?)?)?|/?)$', '', content, flags=re.IGNORECASE)
-    tokens = re.split(r'(</?think\s*>)', content, flags=re.IGNORECASE)
+    content = _PARTIAL_THINK_TAG_PATTERN.sub('', content)
+    tokens = _THINK_TOKEN_PATTERN.split(content)
     thoughts: list[str] = []
     answers: list[str] = []
     thinking = False
     for token in tokens:
-        if re.fullmatch(r'<think\s*>', token, flags=re.IGNORECASE):
+        if _THINK_OPEN_PATTERN.fullmatch(token):
             thinking = True
-        elif re.fullmatch(r'</think\s*>', token, flags=re.IGNORECASE):
+        elif _THINK_CLOSE_PATTERN.fullmatch(token):
             thinking = False
         elif token.strip():
             (thoughts if thinking else answers).append(token.strip())

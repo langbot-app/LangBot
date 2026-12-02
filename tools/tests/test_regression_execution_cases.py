@@ -55,8 +55,10 @@ class ExecutionCasesTests(unittest.TestCase):
         primary_status=None,
         recovery_status='completed',
         delete_ok=True,
-        recycled=False,
         box_suffix='-backend-docker',
+        backend='docker',
+        recovery_generation='generation-recreated',
+        recovery_session=True,
     ):
         expected = {
             'execution.cancel_cleanup': 'cancelled',
@@ -94,6 +96,14 @@ class ExecutionCasesTests(unittest.TestCase):
         box_key = 'qa-fault-' + hashlib.sha256((str(self.root.resolve()) + scenario).encode()).hexdigest()[:24]
         box_session_id = 'runner-' + hashlib.sha256(box_key.encode()).hexdigest() + box_suffix
 
+        def session(generation):
+            return {
+                'session_id': box_session_id,
+                'status': 'idle',
+                'backend_name': backend,
+                'session_generation': generation,
+            }
+
         def api(_suite, method, path, body=None):
             if method == 'DELETE':
                 self.deleted = True
@@ -101,9 +111,13 @@ class ExecutionCasesTests(unittest.TestCase):
             if method == 'GET' and path == '/api/v1/agents/agent':
                 return 404, {'code': -1}
             if path == '/api/v1/box/sessions':
-                if recycled and len(runs) == 1:
+                if scenario in {'execution.cancel_cleanup', 'execution.timeout_cleanup'} and len(runs) == 1:
                     return 200, {'code': 0, 'data': []}
-                return 200, {'code': 0, 'data': [{'session_id': box_session_id, 'status': 'idle'}]}
+                if scenario in {'execution.cancel_cleanup', 'execution.timeout_cleanup'} and len(runs) > 1:
+                    if not recovery_session:
+                        return 200, {'code': 0, 'data': []}
+                    return 200, {'code': 0, 'data': [session(recovery_generation)]}
+                return 200, {'code': 0, 'data': [session('generation-initial')]}
             if path.endswith('/events'):
                 run_id = path.split('/')[-2]
                 return 200, {'code': 0, 'data': {'items': events[run_id], 'has_more': False}}
@@ -158,6 +172,8 @@ class ExecutionCasesTests(unittest.TestCase):
                 )
             if tool == 'exec':
                 row['box_session_id'] = box_session_id
+                if index == 1 and scenario in {'execution.cancel_cleanup', 'execution.timeout_cleanup'}:
+                    row['box_before_interrupt'] = session('generation-initial')
             return [
                 *[{'kind': 'result', 'data': event} for event in events[run_id]],
                 {'kind': 'result', 'data': {'type': 'message.delta', 'data': {'chunk': {'content': 'LANGBOT_'}}}},
@@ -237,20 +253,44 @@ class ExecutionCasesTests(unittest.TestCase):
         self.assertEqual(self.row['recovery_exec_results'][0]['result']['exit_code'], 42)
         self.assertTrue(self.deleted)
 
-    def test_recycled_box_requires_the_same_persistent_file_check(self):
-        for scenario in ('execution.cancel_cleanup', 'execution.timeout_cleanup'):
-            with self.subTest(scenario=scenario):
-                with sqlite3.connect(self.ledger) as db:
-                    db.execute('DELETE FROM agent_run')
-                result = self.run_fixture(scenario, recycled=True)
-                self.assertEqual(result['result'], 'FAULT_CASE_OK')
-                self.assertIsNone(self.row['box_after_interrupt'])
-                self.assertEqual(self.row['assertions']['no_late_side_effect'], 'passed')
-                with sqlite3.connect(self.ledger) as db:
-                    db.execute('DELETE FROM agent_run')
-                with self.assertRaisesRegex(ValueError, 'INTERRUPT_LATE_SIDE_EFFECT'):
-                    self.run_fixture(scenario, recycled=True, tool_ok=False, recovery_status='failed')
-                self.assertEqual(self.row['assertions']['no_late_side_effect'], 'failed')
+    def test_interrupt_recovery_unifies_docker_and_host_session_contracts(self):
+        for backend in ('docker', 'host'):
+            for scenario in ('execution.cancel_cleanup', 'execution.timeout_cleanup'):
+                with self.subTest(backend=backend, scenario=scenario):
+                    with sqlite3.connect(self.ledger) as db:
+                        db.execute('DELETE FROM agent_run')
+                    result = self.run_fixture(scenario, backend=backend)
+                    self.assertEqual(result['result'], 'FAULT_CASE_OK')
+                    self.assertIsNone(self.row['box_after_interrupt'])
+                    self.assertEqual(self.row['box_backend'], backend)
+                    self.assertEqual(self.row['assertions']['session_recycled'], 'passed')
+                    self.assertNotEqual(
+                        self.row['box_before_interrupt']['session_generation'],
+                        self.row['box_after_recovery']['session_generation'],
+                    )
+                    self.assertEqual(self.row['assertions']['no_late_side_effect'], 'passed')
+
+    def test_session_recycled_rejects_unchanged_empty_or_missing_recovery_session(self):
+        for kwargs in (
+            {'recovery_generation': 'generation-initial'},
+            {'recovery_generation': ''},
+            {'recovery_session': False},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesRegex(ValueError, 'session was not cleanly recycled'):
+                    self.run_fixture('execution.cancel_cleanup', **kwargs)
+                self.assertEqual(self.row['assertions']['session_recycled'], 'failed')
+
+    def test_timeout_cleanup_enforces_session_recycled(self):
+        with self.assertRaisesRegex(ValueError, 'session was not cleanly recycled'):
+            self.run_fixture('execution.timeout_cleanup', recovery_generation='generation-initial')
+        self.assertEqual(self.row['assertions']['session_recycled'], 'failed')
+
+    def test_missing_or_unsupported_backend_name_fails_cleanly(self):
+        for backend in (None, 'unsupported'):
+            with self.subTest(backend=backend), self.assertRaisesRegex(ValueError, 'supported backend'):
+                self.run_fixture('execution.cancel_cleanup', backend=backend)
+            self.assertEqual(self.row['assertions']['box_backend'], 'failed')
 
     def test_recovery_command_distinguishes_missing_setup_and_late_side_effect(self):
         scenarios = json.loads(
@@ -262,13 +302,15 @@ class ExecutionCasesTests(unittest.TestCase):
         )
         ready, leaked = self.root / 'fixture-ready', self.root / 'fixture-leak'
         for setup, leak, status, output in (
-            (False, False, 41, 'INTERRUPT_SETUP_MISSING'),
+            (False, False, 0, 'INTERRUPT_CLEANUP_OK'),
+            (True, False, 43, 'INTERRUPT_SETUP_PRESERVED'),
             (True, True, 42, 'INTERRUPT_LATE_SIDE_EFFECT'),
-            (True, False, 0, 'INTERRUPT_CLEANUP_OK'),
         ):
             with self.subTest(setup=setup, leak=leak):
                 if setup:
                     ready.write_text('SETUP_READY')
+                else:
+                    ready.unlink(missing_ok=True)
                 if leak:
                     leaked.write_text('LATE_SIDE_EFFECT')
                 else:

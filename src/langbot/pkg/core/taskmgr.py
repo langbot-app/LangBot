@@ -156,18 +156,22 @@ class TaskWrapper:
         self.created_at = time.time()
 
     def assume_exception(self):
+        if self.task.cancelled():
+            return None
         try:
             exception = self.task.exception()
             if self.task_stack is None:
                 self.task_stack = self.task.get_stack()
             return exception
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             return None
 
     def assume_result(self):
+        if self.task.cancelled():
+            return None
         try:
             return self.task.result()
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             return None
 
     def to_dict(self) -> dict:
@@ -181,15 +185,22 @@ class TaskWrapper:
             and exception.error.code == 'plugin_incompatible_langbot_version'
         ):
             error = {'error': {'code': exception.error.code, 'details': exception.error.details}}
-        if self.assume_exception() is not None:
+        if exception is not None:
             exception_traceback = 'Traceback (most recent call last):\n'
 
-            for frame in self.task_stack:
+            for frame in self.task_stack or ():
                 exception_traceback += (
                     f'  File "{frame.f_code.co_filename}", line {frame.f_lineno}, in {frame.f_code.co_name}\n'
                 )
 
-            exception_traceback += f'    {self.assume_exception().__str__()}\n'
+            exception_traceback += f'    {exception.__str__()}\n'
+
+        result = self.assume_result()
+        if result is not None:
+            try:
+                json.dumps(result)
+            except (TypeError, ValueError):
+                result = None
 
         return {
             'id': self.id,
@@ -206,9 +217,9 @@ class TaskWrapper:
                 **error,
                 'done': self.task.done(),
                 'state': self.task._state,
-                'exception': self.assume_exception().__str__() if self.assume_exception() is not None else None,
+                'exception': exception.__str__() if exception is not None else None,
                 'exception_traceback': exception_traceback,
-                'result': self.assume_result() if self.assume_result() is not None else None,
+                'result': result,
             },
         }
 

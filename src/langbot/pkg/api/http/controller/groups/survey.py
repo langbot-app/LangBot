@@ -18,7 +18,7 @@ class SurveyRouterGroup(group.RouterGroup):
         @self.route('/respond', methods=['POST'], auth_type=group.AuthType.USER_TOKEN)
         async def _respond() -> str:
             """Submit survey response."""
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             survey_id = json_data.get('survey_id')
             answers = json_data.get('answers', {})
             completed = json_data.get('completed', True)
@@ -87,7 +87,7 @@ class SurveyRouterGroup(group.RouterGroup):
         @self.route('/dismiss', methods=['POST'], auth_type=group.AuthType.USER_TOKEN)
         async def _dismiss() -> str:
             """Dismiss survey."""
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             survey_id = json_data.get('survey_id')
 
             if not survey_id:

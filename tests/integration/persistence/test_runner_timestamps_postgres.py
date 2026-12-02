@@ -317,3 +317,65 @@ async def test_transcript_timestamp_and_retention(pg_engine, offset):
     cutoff = NOW.replace(tzinfo=None) if offset is None else NOW.astimezone(dt.timezone(dt.timedelta(hours=offset)))
     assert await store.cleanup_transcripts_older_than(cutoff) == 0
     assert await store.cleanup_transcripts_older_than(cutoff + dt.timedelta(seconds=1)) == 1
+
+
+@pytest.mark.contract('runner_timestamps')
+async def test_concurrent_pop_of_same_turn_has_one_winner(pg_engine):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from langbot.pkg.entity.persistence.runner_state import RunnerState
+
+    # Transcript visibility consults the conversation reset marker.
+    async with pg_engine.begin() as conn:
+        await conn.run_sync(RunnerState.__table__.create, checkfirst=True)
+    store = transcript_store.TranscriptStore(pg_engine)
+    for role, content in [('user', 'previous'), ('assistant', 'one'), ('user', 'latest'), ('assistant', 'two')]:
+        await store.append_transcript(None, 'e', 'c', role, content=content)
+
+    # Both transactions have selected the latest turn before either sends its DELETE.
+    ready = asyncio.Barrier(2)
+
+    class CompetingSession(AsyncSession):
+        reads = 0
+
+        async def scalars(self, *args, **kwargs):
+            result = await super().scalars(*args, **kwargs)
+            self.reads += 1
+            if self.reads == 2:
+                await ready.wait()
+            return result
+
+    store._session_factory = async_sessionmaker(pg_engine, class_=CompetingSession, expire_on_commit=False)
+    async with asyncio.timeout(5):
+        popped = await asyncio.gather(*(store.pop_last_turn('c', None, None, None) for _ in range(2)))
+    assert popped.count(None) == 1
+    assert [message.content for message in popped if message] == ['latest']
+    assert [m.content for m in await store.get_legacy_provider_messages('c')] == ['previous', 'one']
+
+
+@pytest.mark.contract('runner_timestamps')
+async def test_pop_preserves_turn_committed_between_reads(pg_engine):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+    from langbot.pkg.entity.persistence.runner_state import RunnerState
+
+    async with pg_engine.begin() as conn:
+        await conn.run_sync(RunnerState.__table__.create, checkfirst=True)
+    writer = transcript_store.TranscriptStore(pg_engine)
+    await writer.append_transcript(None, 'e', 'c', 'user', content='first')
+    await writer.append_transcript(None, 'e', 'c', 'assistant', content='one')
+
+    class InterleavedSession(AsyncSession):
+        first_read = True
+
+        async def scalars(self, *args, **kwargs):
+            result = await super().scalars(*args, **kwargs)
+            if self.first_read:
+                self.first_read = False
+                await writer.append_transcript(None, 'e', 'c', 'user', content='second')
+                await writer.append_transcript(None, 'e', 'c', 'assistant', content='two')
+            return result
+
+    reader = transcript_store.TranscriptStore(pg_engine)
+    reader._session_factory = async_sessionmaker(pg_engine, class_=InterleavedSession, expire_on_commit=False)
+    assert await reader.pop_last_turn('c', None, None, None) is None
+    assert [m.content for m in await writer.get_legacy_provider_messages('c')] == ['first', 'one', 'second', 'two']

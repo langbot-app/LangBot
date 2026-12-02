@@ -32,6 +32,8 @@ def normalize_filter(
     """
     if not raw:
         return []
+    if not isinstance(raw, dict):
+        raise ValueError('Filter must be a dict')
 
     triples: list[tuple[str, str, Any]] = []
     for field, condition in raw.items():

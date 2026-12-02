@@ -164,11 +164,13 @@ class ModelProvidersRouterGroup(group.RouterGroup):
                 await self.ap.provider_service.update_provider(request_context, provider_uuid, json_data)
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
-            # Record which provider was reconfigured and which fields moved;
-            # credential-looking keys are redacted by ``changed_fields``.
+            # Record only fields submitted in this update; credential-looking
+            # keys and URL credentials are redacted by ``changed_fields``.
+            submitted = json_data if isinstance(json_data, dict) else {}
+            previous_subset = {key: previous.get(key) for key in submitted} if isinstance(previous, dict) else {}
             changes = settings_service.changed_fields(
-                previous if isinstance(previous, dict) else {},
-                json_data if isinstance(json_data, dict) else {},
+                previous_subset,
+                submitted,
                 ignore=('uuid', 'created_at', 'updated_at', 'llm_count', 'embedding_count', 'rerank_count'),
             )
             rule = settings_service.ACTION_RULES_BY_ACTION.get('update')

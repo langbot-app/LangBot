@@ -13,6 +13,7 @@ GROUPS = {
     'api': 'tools.regression.regression_api_cases',
     'isolation': 'tools.regression.regression_isolation_cases',
     'plugin-lifecycle': 'tools.regression.regression_plugin_lifecycle',
+    'fuzz': 'tools.regression.regression_fuzz',
     'cli': 'tools.regression.regression_cli_cases',
 }
 

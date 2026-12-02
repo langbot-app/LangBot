@@ -37,7 +37,7 @@ import ModelsPanel from '@/app/home/components/models-dialog/ModelsPanel';
 import StorageAnalysisPanel from '@/app/home/components/storage-analysis-dialog/StorageAnalysisPanel';
 import WorkspaceSettingsPanel from '@/app/home/components/workspace-settings/WorkspaceSettingsPanel';
 import WorkspaceMembersPanel from '@/app/home/components/workspace-settings/WorkspaceMembersPanel';
-import WorkspaceSandboxPanel from '@/app/home/components/workspace-settings/WorkspaceSandboxPanel';
+import ExecutionEnvironmentPanel from '@/app/home/components/workspace-settings/ExecutionEnvironmentPanel';
 import AssistantSettingsPanel from '@/app/home/components/workspace-settings/AssistantSettingsPanel';
 import AlertsPanel from '@/app/home/components/alerts/AlertsPanel';
 import OperationTracePanel from '@/app/home/components/workspace-settings/OperationTracePanel';
@@ -48,7 +48,7 @@ import { useCurrentWorkspace } from '@/app/infra/http';
 export type SettingsSection =
   | 'workspace'
   | 'members'
-  | 'sandbox'
+  | 'executionEnvironment'
   | 'assistant'
   | 'operationTrace'
   | 'alerts'
@@ -63,7 +63,7 @@ export type SettingsSection =
 export const SETTINGS_ACTION_BY_SECTION: Record<SettingsSection, string> = {
   workspace: 'showWorkspaceSettings',
   members: 'showWorkspaceMembers',
-  sandbox: 'showWorkspaceSandbox',
+  executionEnvironment: 'showExecutionEnvironmentSettings',
   assistant: 'showAssistantSettings',
   operationTrace: 'showOperationTrace',
   alerts: 'showAlerts',
@@ -73,13 +73,16 @@ export const SETTINGS_ACTION_BY_SECTION: Record<SettingsSection, string> = {
   storageAnalysis: 'showStorageAnalysis',
 };
 
-export const SETTINGS_SECTION_BY_ACTION: Record<string, SettingsSection> =
-  Object.fromEntries(
+export const SETTINGS_SECTION_BY_ACTION: Record<string, SettingsSection> = {
+  ...Object.fromEntries(
     Object.entries(SETTINGS_ACTION_BY_SECTION).map(([section, action]) => [
       action,
       section as SettingsSection,
     ]),
-  );
+  ),
+  // Earlier name of the execution environment link.
+  showWorkspaceSandbox: 'executionEnvironment',
+};
 
 interface SettingsDialogProps {
   open: boolean;
@@ -123,7 +126,7 @@ export function useSettingsNavItems() {
       group: 'workspace',
     },
     {
-      id: 'sandbox',
+      id: 'executionEnvironment',
       label: t('settingsDialog.nav.sandbox'),
       title: t('workspaceSettings.sandbox.title'),
       description: t('workspaceSettings.sandbox.description'),
@@ -385,8 +388,10 @@ export default function SettingsDialog({
               {section === 'members' && (
                 <WorkspaceMembersPanel active={open && section === 'members'} />
               )}
-              {section === 'sandbox' && (
-                <WorkspaceSandboxPanel active={open && section === 'sandbox'} />
+              {section === 'executionEnvironment' && (
+                <ExecutionEnvironmentPanel
+                  active={open && section === 'executionEnvironment'}
+                />
               )}
               {section === 'assistant' && (
                 <AssistantSettingsPanel

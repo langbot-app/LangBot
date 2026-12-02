@@ -120,7 +120,7 @@ async def test_full_text_and_hybrid_sanitize_percent_signs_for_pyseekdb() -> Non
     )
     ft_call = collection.hybrid_search.call_args.kwargs
     assert '%' not in ft_call['query']['where_document']['$contains']
-    assert ft_call['query']['where_document']['$contains'] == '5 of adults and 10 in women'
+    assert ft_call['query']['where_document']['$contains'] == '5 adults 10 women'
 
     await adapter.search(
         collection='knowledge_base',
@@ -132,7 +132,11 @@ async def test_full_text_and_hybrid_sanitize_percent_signs_for_pyseekdb() -> Non
     )
     hyb_call = collection.hybrid_search.call_args.kwargs
     assert '%' not in hyb_call['query']['where_document']['$contains']
-    assert hyb_call['query']['where_document']['$contains'] == '50 s improvement'
+    assert hyb_call['query']['where_document']['$contains'] == '50 improvement'
+    assert hyb_call['query']['n_results'] == 20
+    assert hyb_call['knn']['n_results'] == 20
+    assert hyb_call['rank']['rrf']['rank_constant'] == 60
+    assert hyb_call['rank']['rrf']['weights'] == pytest.approx([0.3, 0.7])
 
     # Percent-only query degrades cleanly without passing '%' to pyseekdb
     empty_ft = await adapter.search(
@@ -153,3 +157,29 @@ async def test_full_text_and_hybrid_sanitize_percent_signs_for_pyseekdb() -> Non
     )
     assert fallback_hyb['ids'] == [['d1']]
     collection.query.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_hybrid_search_falls_back_when_server_rejects_weighted_rrf() -> None:
+    collection = MagicMock()
+    collection.hybrid_search.side_effect = [
+        ValueError('Weighted RRF (rank.rrf.weights) requires SeekDB >= 1.1.0.'),
+        {'ids': [['d1']], 'metadatas': [[{}]], 'distances': [[0.03]]},
+    ]
+    adapter = _adapter_with_collection(collection)
+
+    results = await adapter.search(
+        collection='knowledge_base',
+        query_embedding=[1.0, 0.0, 0.0],
+        k=5,
+        search_type='hybrid',
+        query_text='orchid flower',
+        vector_weight=0.7,
+    )
+
+    assert results['ids'] == [['d1']]
+    assert collection.hybrid_search.call_count == 2
+    first_rank = collection.hybrid_search.call_args_list[0].kwargs['rank']
+    second_rank = collection.hybrid_search.call_args_list[1].kwargs['rank']
+    assert 'weights' in first_rank['rrf']
+    assert second_rank == {'rrf': {'rank_constant': 60}}

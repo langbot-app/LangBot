@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from collections.abc import Sequence
 
@@ -62,6 +63,7 @@ def _remaining_seconds(deadline: float) -> float:
     return remaining
 
 
+@functools.lru_cache(maxsize=256)
 def _compile(pattern: str):
     try:
         return regex.compile(pattern)

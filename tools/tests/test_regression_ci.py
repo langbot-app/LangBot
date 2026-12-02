@@ -21,8 +21,11 @@ from tools.entrypoints.regression_ci import (
     _stop_owned_process,
     apply_thread_drift_allowance,
     main,
+    merge_skill_exec_scenarios,
     merge_restart_log_anomalies,
     mixed_scenarios,
+    skill_exec_scenarios,
+    state_pgvector_config,
     suite_profile,
 )
 from tools.entrypoints.regression_coverage import load_catalog
@@ -76,6 +79,29 @@ class PipelinePermissionProfileTests(unittest.TestCase):
 
 
 class CIProfileTest(unittest.TestCase):
+    def test_state_pgvector_backend_is_scoped_to_postgresql_state(self):
+        for database_url, suite in ((None, 'state'), ('postgresql+asyncpg://user@host/db', 'endurance')):
+            with self.subTest(database_url=database_url, suite=suite):
+                config = {'vdb': {'use': 'chroma'}}
+                self.assertIs(state_pgvector_config(config, database_url, suite), config)
+                self.assertEqual(config['vdb'], {'use': 'chroma'})
+        config = {'vdb': {'use': 'chroma', 'pgvector': {'index_type': 'hnsw'}}}
+        state_pgvector_config(config, 'postgresql+asyncpg://user@host/db', 'state')
+        self.assertEqual(config['vdb']['use'], 'pgvector')
+        self.assertTrue(config['vdb']['pgvector']['use_business_database'])
+        self.assertEqual(config['vdb']['pgvector']['index_type'], 'hnsw')
+        self.assertEqual(
+            config['vdb']['pgvector']['allowed_dimensions'],
+            [384, 512, 768, 1024, 1536, 2048, 3072],
+        )
+
+    def test_skill_exec_scenarios_merge_and_fail_closed_on_collision(self):
+        merged = skill_exec_scenarios()
+        self.assertIn('mock-skill-exec', merged)
+        self.assertIn('mock-chat', merged)
+        with self.assertRaises(ValueError):
+            merge_skill_exec_scenarios({'mock-chat': {}}, {'mock-chat': {}})
+
     def test_merge_restart_log_anomalies_preserves_both_evidence_sources(self):
         with tempfile.TemporaryDirectory() as folder:
             restart = Path(folder) / 'restart-checks'
@@ -976,6 +1002,7 @@ class MixedScheduleTest(unittest.TestCase):
             (True, False, manual, 0),
             (False, False, workload_only, 0),
             (False, False, {**workload_only, 'persistence-runtime': 'skipped'}, 1),
+            (False, False, {**workload_only, 'fuzz-contracts': 'failure'}, 1),
             (False, False, {**workload_only, 'postgres-endurance': 'skipped'}, 1),
             (False, False, {**workload_only, 'postgres-endurance': 'failure'}, 1),
             (True, True, {name: state for name, state in daily.items() if name != 'migrations'}, 1),
@@ -1007,8 +1034,10 @@ class MixedScheduleTest(unittest.TestCase):
             ('isolation', 300),
             ('cli', 180),
             ('plugin-lifecycle', 600),
+            ('fuzz', 600),
         ):
             with self.subTest(suite=suite_name), tempfile.TemporaryDirectory() as folder:
+                self.assertEqual(SUITE_BUDGETS[suite_name], expected_budget)
                 root = Path(folder) / suite_name / 'run'
                 (root / 'gate/suite').mkdir(parents=True)
                 (root.parent / 'daily-workload.txt').write_text(suite_name + '\n')
@@ -1035,7 +1064,7 @@ class MixedScheduleTest(unittest.TestCase):
         self.assertEqual(set(workflow[True].keys()), {'schedule', 'workflow_dispatch'})
         for pr_workflow in ('.github/workflows/run-tests.yml', '.github/workflows/core-smoke.yml'):
             text = (repo_root / pr_workflow).read_text(encoding='utf-8')
-            for suite_name in ('state', 'isolation', 'cli', 'plugin-lifecycle'):
+            for suite_name in ('state', 'isolation', 'cli', 'plugin-lifecycle', 'fuzz'):
                 self.assertNotIn(f'--suite {suite_name}', text)
 
         jobs = workflow['jobs']
@@ -1068,10 +1097,10 @@ class MixedScheduleTest(unittest.TestCase):
             )
             calls = [line.split() for line in (root / 'calls.txt').read_text().splitlines()]
             expected_suites = ['state', 'isolation', 'cli', 'plugin-lifecycle']
-            self.assertEqual(len(calls), 4)
+            self.assertEqual(len(calls), len(expected_suites))
             self.assertEqual([args[args.index('--suite') + 1] for args in calls], expected_suites)
             outputs = [args[args.index('--output') + 1] for args in calls]
-            self.assertEqual(len(set(outputs)), 4)
+            self.assertEqual(len(set(outputs)), len(expected_suites))
             self.assertEqual(outputs, [f'.qa/daily-state-isolation/{name}/run' for name in expected_suites])
             for args in calls:
                 self.assertIn('--collect-coverage', args)
@@ -1107,7 +1136,7 @@ class MixedScheduleTest(unittest.TestCase):
                 },
             )
             self.assertEqual(failed.returncode, 1)
-            self.assertEqual(len((root / 'calls.txt').read_text().splitlines()), 4)
+            self.assertEqual(len((root / 'calls.txt').read_text().splitlines()), len(expected_suites))
             self.assertEqual((root / '.qa/daily-state-isolation/state/step-outcome.txt').read_text().strip(), 'failure')
             for name in ('isolation', 'cli', 'plugin-lifecycle'):
                 self.assertEqual(
@@ -1146,7 +1175,7 @@ class MixedScheduleTest(unittest.TestCase):
             )
             uv_wrapper.chmod(0o700)
             (root / 'tools').symlink_to(repo_root / 'tools')
-            for suite_name in ('state', 'isolation', 'cli', 'plugin-lifecycle'):
+            for suite_name in expected_suites:
                 run_dir = root / '.qa/daily-state-isolation' / suite_name / 'run'
                 run_dir.mkdir(parents=True)
                 for log_name in ('core.log', 'runtime.log', 'box.log'):
@@ -1190,7 +1219,7 @@ class MixedScheduleTest(unittest.TestCase):
         coverage_job = jobs['coverage']
         self.assertEqual(
             coverage_job['needs'],
-            ['endurance', 'api-contracts', 'state-isolation-contracts', 'postgres-endurance'],
+            ['endurance', 'api-contracts', 'state-isolation-contracts', 'fuzz-contracts', 'postgres-endurance'],
         )
         steps = {step.get('name'): step for step in coverage_job['steps']}
         self.assertEqual(
@@ -1204,6 +1233,10 @@ class MixedScheduleTest(unittest.TestCase):
         self.assertEqual(
             steps['Download daily state and isolation artifacts']['with']['name'],
             'daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+        self.assertEqual(
+            steps['Download daily fuzz artifacts']['with'],
+            {'name': 'daily-fuzz-${{ github.run_id }}-${{ github.run_attempt }}', 'path': '.qa/artifacts/fuzz'},
         )
         self.assertEqual(
             steps['Download daily PostgreSQL artifacts']['with']['name'],
@@ -1287,6 +1320,7 @@ class MixedScheduleTest(unittest.TestCase):
                 (root / '.qa/artifacts/state-isolation/state/run', 'state', (), 'sqlite'),
                 (root / '.qa/artifacts/state-isolation/isolation/run', 'isolation', (), 'sqlite'),
                 (root / '.qa/artifacts/state-isolation/.qa/daily-state-isolation/cli/run', 'cli', (), 'sqlite'),
+                (root / '.qa/artifacts/fuzz/run', 'fuzz', (), 'sqlite'),
                 (root / '.qa/artifacts/state-isolation/plugin-lifecycle/run', 'plugin-lifecycle', (), 'sqlite'),
                 (root / '.qa/artifacts/pg/mixed/run', 'endurance', (), 'postgresql'),
                 (root / '.qa/artifacts/pg/state/run', 'state', (), 'postgresql'),
@@ -1372,8 +1406,9 @@ class MixedScheduleTest(unittest.TestCase):
                 report = json.loads((root / '.qa/daily-coverage/e2e-coverage-report.json').read_text())
                 return report['coverage_json']
 
-            self.assertEqual(len(core_inputs()), 7)
-            self.assertIn('Coverage inputs: 7', summary_text)
+            self.assertIn('.qa/artifacts/fuzz/run/gate/e2e-coverage.json', core_inputs())
+            self.assertEqual(len(core_inputs()), 8)
+            self.assertIn('Coverage inputs: 8', summary_text)
             for workload in ('mixed', 'faults'):
                 partial = subprocess.run(
                     ['bash', '-e', '-c', aggregate_cmd],
@@ -1383,7 +1418,7 @@ class MixedScheduleTest(unittest.TestCase):
                     env={**env, 'WORKLOAD': workload},
                 )
                 self.assertEqual(partial.returncode, 0, partial.stderr)
-                self.assertEqual(len(core_inputs()), 6)
+                self.assertEqual(len(core_inputs()), 7)
                 self.assertFalse(any('/contracts/' in path for path in core_inputs()))
 
             gate = root / '.qa/artifacts/api/gate'

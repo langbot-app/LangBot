@@ -64,7 +64,7 @@
   },
   {
     "id": "langbot-team/CodexAgent",
-    "version": "0.1.22",
+    "version": "0.1.23",
     "category": "Runner",
     "path": "Runner/codex-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent"
