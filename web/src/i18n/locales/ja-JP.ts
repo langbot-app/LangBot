@@ -212,6 +212,11 @@ const jaJP = {
       invalid_configuration: 'E2B の URL または認証情報が不完全',
       not_checked: '設定が変更されました。再確認してください',
     },
+    inUse: '使用中',
+    available: '利用可能',
+    e2bTitle: 'E2B 接続',
+    limitsSet: '{{count}} 項目をカスタマイズ',
+    limitsDefault: '環境の既定値を使用',
   },
   workspaceLanguage: {
     label: 'ワークスペースの言語',
@@ -219,6 +224,27 @@ const jaJP = {
       'バックエンドの通知とボットの既定の返信に使用します。個人の表示言語には影響しません。',
     saved: '言語設定を保存しました',
     saveFailed: '言語設定の保存に失敗しました',
+  },
+  workspaceSettings: {
+    preferences: '基本設定',
+    seats: '{{used}} / {{max}} 席使用中',
+    memberCount: 'メンバー {{count}} 人',
+    general: {
+      title: '一般',
+      description: 'ワークスペースの情報、プラン、言語、タイムゾーン',
+    },
+    members: {
+      title: 'メンバー',
+      description: 'メンバーを招待し、それぞれの権限を設定します',
+    },
+    sandbox: {
+      title: '実行環境',
+      description: 'ワークスペースのツールとコードの実行場所と使えるリソース',
+    },
+    assistant: {
+      title: 'アシスタント',
+      description: 'ワークスペースアシスタントの会話記録の保存方法',
+    },
   },
   assistantRecords: {
     label: 'アシスタントの会話記録',
@@ -244,6 +270,8 @@ const jaJP = {
       'エクスポートにはこのワークスペースの全メンバーのアシスタントの会話が含まれます。シークレットはマスクされます。',
     empty: 'この範囲に記録はありません',
     exportFailed: 'エクスポートに失敗しました',
+    keepHelp: '期限を過ぎた会話と記録は 1 時間ごとに削除されます。',
+    exportLabel: '記録をエクスポート',
   },
   workspaceTimezone: {
     label: 'ワークスペースのタイムゾーン',
@@ -4370,6 +4398,8 @@ const jaJP = {
       operator: 'オペレーター',
       viewer: '閲覧者',
     },
+    inviteRole: '招待するメンバーのロール',
+    memberRole: '{{name}} のロール',
   },
   monitoring: {
     rangeDays: '過去 {{days}} 日間',
@@ -4867,6 +4897,14 @@ const jaJP = {
       api: 'API',
       storage: 'ストレージ',
       account: 'アカウント',
+      general: '一般',
+      members: 'メンバー',
+      sandbox: '実行環境',
+      assistant: 'アシスタント',
+    },
+    groups: {
+      workspace: 'ワークスペース',
+      personal: '個人',
     },
   },
   operationTrace: {

@@ -212,6 +212,11 @@ const enUS = {
       invalid_configuration: 'E2B URLs or credentials are incomplete',
       not_checked: 'Configuration changed; check again',
     },
+    inUse: 'In use',
+    available: 'Available',
+    e2bTitle: 'E2B connection',
+    limitsSet: '{{count}} custom limits',
+    limitsDefault: 'Using the defaults of the environment',
   },
   workspaceLanguage: {
     label: 'Workspace language',
@@ -219,6 +224,28 @@ const enUS = {
       'Language for backend messages and default bot replies. Your interface language stays independent.',
     saved: 'Language saved',
     saveFailed: 'Failed to save language',
+  },
+  workspaceSettings: {
+    preferences: 'Preferences',
+    seats: '{{used}} / {{max}} seats',
+    memberCount: '{{count}} members',
+    general: {
+      title: 'General',
+      description: 'Workspace identity, plan, language and time zone',
+    },
+    members: {
+      title: 'Members',
+      description: 'Invite people and choose what each of them may do',
+    },
+    sandbox: {
+      title: 'Execution environment',
+      description:
+        'Where tools and code of this workspace run, and how much they may use',
+    },
+    assistant: {
+      title: 'Assistant',
+      description: 'What the workspace assistant keeps of its conversations',
+    },
   },
   assistantRecords: {
     label: 'Assistant conversation records',
@@ -243,6 +270,8 @@ const enUS = {
       'The export holds the assistant conversations of every member of this workspace; secrets are masked.',
     empty: 'No records in this range',
     exportFailed: 'Export failed',
+    keepHelp: 'Older conversations and records are deleted every hour.',
+    exportLabel: 'Export records',
   },
   workspaceTimezone: {
     label: 'Workspace time zone',
@@ -4355,6 +4384,8 @@ const enUS = {
       operator: 'Operator',
       viewer: 'Viewer',
     },
+    inviteRole: 'Role of the invited member',
+    memberRole: 'Role of {{name}}',
   },
   monitoring: {
     rangeDays: 'Last {{days}} days',
@@ -4850,6 +4881,14 @@ const enUS = {
       api: 'API',
       storage: 'Storage',
       account: 'Account',
+      general: 'General',
+      members: 'Members',
+      sandbox: 'Execution',
+      assistant: 'Assistant',
+    },
+    groups: {
+      workspace: 'Workspace',
+      personal: 'Personal',
     },
   },
   operationTrace: {

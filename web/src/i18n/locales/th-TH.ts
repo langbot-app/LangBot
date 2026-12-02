@@ -200,6 +200,11 @@ const thTH = {
       invalid_configuration: 'URL หรือข้อมูลรับรอง E2B ไม่ครบ',
       not_checked: 'การตั้งค่าเปลี่ยนแล้ว โปรดตรวจสอบอีกครั้ง',
     },
+    inUse: 'In use',
+    available: 'Available',
+    e2bTitle: 'E2B connection',
+    limitsSet: '{{count}} custom limits',
+    limitsDefault: 'Using the defaults of the environment',
   },
   workspaceLanguage: {
     label: 'ภาษาของพื้นที่ทำงาน',
@@ -207,6 +212,28 @@ const thTH = {
       'ใช้สำหรับข้อความจากระบบและคำตอบเริ่มต้นของบอต โดยไม่เปลี่ยนภาษาอินเทอร์เฟซของคุณ',
     saved: 'บันทึกภาษาแล้ว',
     saveFailed: 'บันทึกภาษาไม่สำเร็จ',
+  },
+  workspaceSettings: {
+    preferences: 'Preferences',
+    seats: '{{used}} / {{max}} seats',
+    memberCount: '{{count}} members',
+    general: {
+      title: 'General',
+      description: 'Workspace identity, plan, language and time zone',
+    },
+    members: {
+      title: 'Members',
+      description: 'Invite people and choose what each of them may do',
+    },
+    sandbox: {
+      title: 'Execution environment',
+      description:
+        'Where tools and code of this workspace run, and how much they may use',
+    },
+    assistant: {
+      title: 'Assistant',
+      description: 'What the workspace assistant keeps of its conversations',
+    },
   },
   assistantRecords: {
     label: 'Assistant conversation records',
@@ -231,6 +258,8 @@ const thTH = {
       'The export holds the assistant conversations of every member of this workspace; secrets are masked.',
     empty: 'No records in this range',
     exportFailed: 'Export failed',
+    keepHelp: 'Older conversations and records are deleted every hour.',
+    exportLabel: 'Export records',
   },
   workspaceTimezone: {
     label: 'Workspace time zone',
@@ -4261,6 +4290,8 @@ const thTH = {
       operator: 'Operator',
       viewer: 'Viewer',
     },
+    inviteRole: 'Role of the invited member',
+    memberRole: 'Role of {{name}}',
   },
   monitoring: {
     rangeDays: '{{days}} วันที่ผ่านมา',
@@ -4757,6 +4788,14 @@ const thTH = {
       api: 'API',
       storage: 'พื้นที่จัดเก็บ',
       account: 'บัญชี',
+      general: 'General',
+      members: 'Members',
+      sandbox: 'Execution',
+      assistant: 'Assistant',
+    },
+    groups: {
+      workspace: 'Workspace',
+      personal: 'Personal',
     },
   },
   operationTrace: {
