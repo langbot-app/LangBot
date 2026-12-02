@@ -13,9 +13,9 @@ Install the checked-out development dependencies and supply an existing
 the effective schedule first (this does not start any services):
 
 ```bash
-uv run --no-sync python -m tools.regression.profiled_mixload \
+uv run --no-sync python -m tools.runners.profiled_mixload \
   --profile tools/profiles/mixload-smoke.json
-uv run --no-sync python -m tools.entrypoints.regression_ci --suite endurance \
+uv run --no-sync python -m tools.runners.regression_ci --suite endurance \
   --mixload-profile tools/profiles/mixload-smoke.json --plugins plugins \
   --lbctl /path/to/lbctl --output .qa/mixload-smoke-001
 ```
@@ -108,7 +108,7 @@ disposable Chroma-backed test instance and explicitly install the bundled
 LongTermMemory fixture in this lane:
 
 ```sh
-.venv/bin/python -m tools.entrypoints.regression_ci \
+.venv/bin/python -m tools.runners.regression_ci \
   --suite endurance --mixload-profile tools/profiles/mixload-plugins-smoke.json \
   --box-backend host --plugin-wheelhouse /path/to/offline-wheels \
   --plugins plugins --extra-plugins KnowledgeEngine/LongTermMemory \

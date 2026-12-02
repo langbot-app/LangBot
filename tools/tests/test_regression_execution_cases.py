@@ -14,8 +14,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import tools.regression.regression_execution_cases as cases
-from tools.regression.mock_llm_server import MockServer
+import tools.cases.execution as cases
+from tools.base.fake_llm import MockServer
 
 
 class ExecutionCasesTests(unittest.TestCase):

@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from tools.regression.log_scanner import blocking_anomalies, gate_summary, scan
-from tools.regression.ci_scenarios import suite_profile
-from tools.regression.regression_local_cases import DEFAULT_GROUPS
-from tools.regression.evidence import declare_expected_log_anomaly
-from tools.regression.regression_plugin_lifecycle import (
+from tools.base.log_scan import blocking_anomalies, gate_summary, scan
+from tools.runners.ci_scenarios import suite_profile
+from tools.cases.local import DEFAULT_GROUPS
+from tools.base.evidence import declare_expected_log_anomaly
+from tools.capabilities.plugin_lifecycle import (
     CASE_NAMES,
     PLUGIN_READY_TIMEOUT_SECONDS,
     PLUGIN_TASK_TIMEOUT_SECONDS,
@@ -22,7 +22,7 @@ from tools.regression.regression_plugin_lifecycle import (
     wait_plugin_ready,
     workers_stopped,
 )
-from tools.regression.suite import validate
+from tools.runners.suite_engine import validate
 
 
 class PluginLifecycleTests(unittest.TestCase):
@@ -127,15 +127,15 @@ class PluginLifecycleTests(unittest.TestCase):
         state['token'] = None
         stopped = Mock()
         with (
-            patch('tools.regression.regression_plugin_lifecycle.api', side_effect=fake_api),
-            patch('tools.regression.regression_plugin_lifecycle.request', side_effect=fake_request),
-            patch('tools.regression.regression_plugin_lifecycle.package', return_value=b'package'),
-            patch('tools.regression.regression_plugin_lifecycle.upload', side_effect=fake_upload),
-            patch('tools.regression.regression_plugin_lifecycle.cleanup', side_effect=fake_cleanup),
-            patch('tools.regression.regression_plugin_lifecycle.journal'),
-            patch('tools.regression.regression_plugin_lifecycle.workers_stopped', stopped),
+            patch('tools.capabilities.plugin_lifecycle.api', side_effect=fake_api),
+            patch('tools.capabilities.plugin_lifecycle.request', side_effect=fake_request),
+            patch('tools.capabilities.plugin_lifecycle.package', return_value=b'package'),
+            patch('tools.capabilities.plugin_lifecycle.upload', side_effect=fake_upload),
+            patch('tools.capabilities.plugin_lifecycle.cleanup', side_effect=fake_cleanup),
+            patch('tools.capabilities.plugin_lifecycle.journal'),
+            patch('tools.capabilities.plugin_lifecycle.workers_stopped', stopped),
             patch(
-                'tools.regression.regression_plugin_lifecycle.process_identity',
+                'tools.capabilities.plugin_lifecycle.process_identity',
                 side_effect=lambda pid: f'start-{pid}',
             ),
         ):
@@ -180,7 +180,7 @@ class PluginLifecycleTests(unittest.TestCase):
             row = {}
             with (
                 self.subTest(responses=responses),
-                patch('tools.regression.regression_plugin_lifecycle.api', side_effect=responses),
+                patch('tools.capabilities.plugin_lifecycle.api', side_effect=responses),
             ):
                 with self.assertRaises(ValueError):
                     failed_generation_safe(None, row, path, Mock())
@@ -193,7 +193,7 @@ class PluginLifecycleTests(unittest.TestCase):
             row, verify_good = {}, Mock()
             with (
                 self.subTest(responses=responses),
-                patch('tools.regression.regression_plugin_lifecycle.api', side_effect=responses),
+                patch('tools.capabilities.plugin_lifecycle.api', side_effect=responses),
             ):
                 failed_generation_safe(None, row, path, verify_good)
                 self.assertEqual(row['assertions']['failed_generation_safe'], 'passed')
@@ -203,7 +203,7 @@ class PluginLifecycleTests(unittest.TestCase):
             row, verify_good = {}, Mock(side_effect=state_error)
             with (
                 self.subTest(state_error=state_error),
-                patch('tools.regression.regression_plugin_lifecycle.api', return_value=plugin('0.0.1', 'initialized')),
+                patch('tools.capabilities.plugin_lifecycle.api', return_value=plugin('0.0.1', 'initialized')),
             ):
                 if state_error:
                     with self.assertRaisesRegex(ValueError, 'lost configuration'):
@@ -351,7 +351,7 @@ class PluginLifecycleTests(unittest.TestCase):
         self.assertGreaterEqual(PLUGIN_TASK_TIMEOUT_SECONDS, 2 * PLUGIN_READY_TIMEOUT_SECONDS)
         observed = []
         suite = SimpleNamespace(timeout=lambda seconds: observed.append(seconds) or 0)
-        with patch('tools.regression.regression_plugin_lifecycle.request', return_value={'id': 7, 'status': 'running'}):
+        with patch('tools.capabilities.plugin_lifecycle.request', return_value={'id': 7, 'status': 'running'}):
             with self.assertRaisesRegex(TimeoutError, 'did not finish'):
                 wait_task(suite, {}, 7, 'succeeded', 'broken_upgrade')
         self.assertEqual(observed, [PLUGIN_TASK_TIMEOUT_SECONDS])
@@ -366,31 +366,29 @@ class PluginLifecycleTests(unittest.TestCase):
         ):
             with (
                 self.subTest(task=task),
-                patch('tools.regression.regression_plugin_lifecycle.request', return_value=task),
+                patch('tools.capabilities.plugin_lifecycle.request', return_value=task),
             ):
                 with self.assertRaises(ValueError):
                     wait_task(suite, {}, 7, 'failed', 'broken_upgrade')
         row = {}
         task = {'id': 7, 'status': 'failed', 'error': {'type': 'task_failed'}}
-        with patch('tools.regression.regression_plugin_lifecycle.request', return_value=task):
+        with patch('tools.capabilities.plugin_lifecycle.request', return_value=task):
             wait_task(suite, row, 7, 'failed', 'broken_upgrade')
         self.assertEqual(row['assertions']['broken_upgrade_task'], 'passed')
         self.assertEqual(row['plugin_tasks'][0]['status'], 'failed')
 
     def test_live_worker_is_a_cleanup_failure_but_reused_pid_is_not(self):
         suite = SimpleNamespace(timeout=lambda seconds: 0)
-        with patch('tools.regression.regression_plugin_lifecycle.process_identity', return_value='same-start'):
+        with patch('tools.capabilities.plugin_lifecycle.process_identity', return_value='same-start'):
             with self.assertRaisesRegex(ValueError, 'worker remains'):
                 workers_stopped(suite, {'100': 'same-start'})
         for identity in (None, 'new-start'):
-            with patch('tools.regression.regression_plugin_lifecycle.process_identity', return_value=identity):
+            with patch('tools.capabilities.plugin_lifecycle.process_identity', return_value=identity):
                 workers_stopped(suite, {'100': 'same-start'})
 
     def test_unfinished_task_cannot_be_accepted(self):
         suite = SimpleNamespace(timeout=lambda seconds: 0)
-        with patch(
-            'tools.regression.regression_plugin_lifecycle.request', Mock(return_value={'id': 7, 'status': 'running'})
-        ):
+        with patch('tools.capabilities.plugin_lifecycle.request', Mock(return_value={'id': 7, 'status': 'running'})):
             with self.assertRaisesRegex(TimeoutError, 'did not finish'):
                 wait_task(suite, {}, 7, 'succeeded', 'install')
 
@@ -407,11 +405,11 @@ class PluginLifecycleTests(unittest.TestCase):
         confirmed = {'enabled': True, 'pending_confirmation': False}
         with (
             patch(
-                'tools.regression.regression_plugin_lifecycle.request',
+                'tools.capabilities.plugin_lifecycle.request',
                 side_effect=[task, permission_state, confirmed],
             ) as request_mock,
             patch(
-                'tools.regression.regression_plugin_lifecycle.api',
+                'tools.capabilities.plugin_lifecycle.api',
                 side_effect=[
                     (404, {'code': -1}),
                     (200, {'code': 0, 'data': {'plugin': {'status': 'mounted', 'enabled': True}}}),
@@ -449,7 +447,7 @@ class PluginLifecycleTests(unittest.TestCase):
         suite = SimpleNamespace(timeout=lambda seconds: seconds, write=Mock())
         row = {'case': 'permission_readiness'}
         with patch(
-            'tools.regression.regression_plugin_lifecycle.api',
+            'tools.capabilities.plugin_lifecycle.api',
             side_effect=[
                 (404, {'code': -1}),
                 (200, {'code': 0, 'data': {'plugin': {'status': 'mounted', 'enabled': True}}}),
@@ -478,8 +476,8 @@ class PluginLifecycleTests(unittest.TestCase):
             events.append(('ready',))
 
         with (
-            patch('tools.regression.regression_plugin_lifecycle.request', side_effect=fake_request),
-            patch('tools.regression.regression_plugin_lifecycle.wait_plugin_ready', side_effect=fake_ready),
+            patch('tools.capabilities.plugin_lifecycle.request', side_effect=fake_request),
+            patch('tools.capabilities.plugin_lifecycle.wait_plugin_ready', side_effect=fake_ready),
         ):
             confirm_permissions(suite, row, '/api/v1/plugins/regression-qa/probe/permissions', 'install_v1')
         self.assertEqual(
@@ -496,7 +494,7 @@ class PluginLifecycleTests(unittest.TestCase):
         row = {}
         with (
             patch(
-                'tools.regression.regression_plugin_lifecycle.request',
+                'tools.capabilities.plugin_lifecycle.request',
                 side_effect=[
                     {'id': 7, 'status': 'succeeded', 'pending_permission_confirmation': True},
                     ValueError('permission confirmation failed'),

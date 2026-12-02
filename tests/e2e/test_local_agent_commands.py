@@ -6,7 +6,7 @@ import pytest
 from tests.e2e import test_runner_plugin_runtime as runtime
 from tests.e2e import test_llm_request_chain as wire
 from tests.e2e.test_local_runner_fake_provider import LOCAL_RUNNER_ID, _package_local_agent_plugin
-from tools.regression.http_bot import signed_headers
+from tools.base.http_bot import signed_headers
 
 runner_runtime_ports = runtime.runner_runtime_ports
 runner_runtime_process = runtime.runner_runtime_process

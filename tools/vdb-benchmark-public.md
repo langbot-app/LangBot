@@ -46,7 +46,7 @@ Use the same wheelhouse across repeated trials. `pyarrow` is only needed for
 the WikiText RSS suite; `onnxruntime` is only needed for SciFact.
 
 ```bash
-uv run --no-sync python -m tools.entrypoints.vdb_benchmark_local --suite scifact \
+uv run --no-sync python -m tools.runners.vdb_benchmark_local --suite scifact \
   --profile tools/profiles/vdb-public-scifact-smoke.json \
   --plugin-wheelhouse "$QA_ROOT/wheels" --output "$QA_ROOT/scifact-smoke"
 ```

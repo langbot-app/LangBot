@@ -13,10 +13,10 @@ from unittest.mock import patch
 import yaml
 
 from tests.e2e.utils.config_factory import create_minimal_config, parse_postgresql_url
-from tools.regression.env import ledger_reference, validate_database_options
-from tools.regression.suite import Suite
-from tools.regression.regression_mixed import interval
-from tools.regression.run_ledger import DatabaseRow, connect_readonly, suite_ledger_reference
+from tools.base.env import ledger_reference, validate_database_options
+from tools.runners.suite_engine import Suite
+from tools.cases.mixed import interval
+from tools.base.ledger import DatabaseRow, connect_readonly, suite_ledger_reference
 
 
 class PostgreSQLConfigTests(unittest.TestCase):
@@ -198,7 +198,7 @@ class PostgreSQLConfigTests(unittest.TestCase):
             self.assertNotIn('dsn', calls[0])
 
     def test_postgresql_query_conversion_handles_braces_and_parameter_mismatch(self):
-        from tools.regression.run_ledger import PostgreSQLReadonlyConnection
+        from tools.base.ledger import PostgreSQLReadonlyConnection
 
         self.assertEqual(
             PostgreSQLReadonlyConnection._query("SELECT '{value}' WHERE id=?", (7,)),
@@ -224,8 +224,8 @@ class PostgreSQLConfigTests(unittest.TestCase):
                 connect_readonly(Path('missing.db'))
 
     def test_profile_validation_accepts_sqlite_or_postgresql_database_backend_only(self):
-        from tools.regression.ci_scenarios import suite_profile
-        from tools.regression.suite import validate
+        from tools.runners.ci_scenarios import suite_profile
+        from tools.runners.suite_engine import validate
 
         for backend in ('sqlite', 'postgresql'):
             with self.subTest(backend=backend):

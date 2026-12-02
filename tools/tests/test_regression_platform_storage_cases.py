@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from tools.regression import regression_platform_storage_cases as cases
-from tools.regression import regression_resource_cases as resources
+from tools.cases import platform_storage as cases
+from tools.cases import resource as resources
 
 
 class PlatformStorageCasesTests(unittest.TestCase):

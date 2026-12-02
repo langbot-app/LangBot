@@ -189,7 +189,7 @@ class CoverageWorkflowTests(unittest.TestCase):
         flags = ('CORE', 'CORE_FULL', 'SDK', 'COMPATIBILITY', 'PERSISTENCE', 'PERMISSIONS', 'BOX', 'FRONTEND')
         cases = [
             ('pull_request', ['src/langbot/pkg/api/http/controller/groups/skills.py'], {'CORE'}, True),
-            ('pull_request', ['tools/regression/regression_api_resources.py'], set(flags), True),
+            ('pull_request', ['tools/capabilities/api_resources.py'], set(flags), True),
             ('pull_request', [], set(flags), True),
             ('pull_request', ['docs/index.mdx'], set(), False),
             ('schedule', [], set(flags), False),
@@ -239,7 +239,7 @@ class CoverageWorkflowTests(unittest.TestCase):
                 )
                 args = result.stdout.splitlines()
                 suite = args.index('--suite')
-                self.assertIn('tools.entrypoints.regression_ci', args)
+                self.assertIn('tools.runners.regression_ci', args)
                 self.assertEqual(args[suite + 1 : args.index('--lbctl')], ['api', *expected])
 
     def test_daily_fuzz_seed_and_standalone_coverage(self):

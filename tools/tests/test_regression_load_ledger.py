@@ -14,9 +14,9 @@ import unittest
 from unittest.mock import patch, Mock
 from uuid import uuid4
 
-from tools.entrypoints.regression_traffic import main
-from tools.regression.traffic import sample_containers
-from tools.regression.run_ledger import reconcile_runs
+from tools.runners.regression_traffic import main
+from tools.capabilities.traffic import sample_containers
+from tools.base.ledger import reconcile_runs
 
 
 class LoadLedgerTests(unittest.TestCase):
@@ -84,7 +84,7 @@ class LoadLedgerTests(unittest.TestCase):
             with (
                 self.subTest(limit=limit, shared=shared),
                 patch.object(sys, 'argv', argv),
-                patch('tools.regression.traffic.subprocess.run', side_effect=response),
+                patch('tools.capabilities.traffic.subprocess.run', side_effect=response),
                 redirect_stdout(io.StringIO()),
             ):
                 main()
@@ -132,7 +132,7 @@ class LoadLedgerTests(unittest.TestCase):
             with (
                 self.subTest(unknown=unknown),
                 patch.object(sys, 'argv', argv),
-                patch('tools.regression.traffic.subprocess.run', return_value=result) as run,
+                patch('tools.capabilities.traffic.subprocess.run', return_value=result) as run,
                 redirect_stdout(io.StringIO()),
                 self.assertRaises(SystemExit) as caught,
             ):
@@ -175,7 +175,7 @@ class LoadLedgerTests(unittest.TestCase):
 
         with (
             patch.object(sys, 'argv', argv),
-            patch('tools.regression.traffic.subprocess.run', side_effect=late_response),
+            patch('tools.capabilities.traffic.subprocess.run', side_effect=late_response),
             redirect_stdout(io.StringIO()),
             self.assertRaises(SystemExit) as caught,
         ):
@@ -281,11 +281,11 @@ class LoadLedgerTests(unittest.TestCase):
             patch.object(sys, 'argv', argv),
             patch.dict('os.environ', {'TEST_GROUP_SECRET': 'test'}),
             patch(
-                'tools.regression.traffic.time',
+                'tools.capabilities.traffic.time',
                 SimpleNamespace(monotonic=monotonic, time=time.time),
             ),
-            patch('tools.regression.run_ledger.sqlite3.connect', side_effect=slow_connect),
-            patch('tools.regression.traffic.group_request', side_effect=response),
+            patch('tools.base.ledger.sqlite3.connect', side_effect=slow_connect),
+            patch('tools.capabilities.traffic.group_request', side_effect=response),
             redirect_stdout(io.StringIO()),
         ):
             main()

@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.regression.log_scanner import classify, scan
-from tools.regression.service_logs import records
+from tools.base.log_scan import classify, scan
+from tools.base.service_logs import records
 
 
 OLD = '[11-22 19:29:28.964] (worker) app.py (42) - [WARNING] : '
@@ -86,7 +86,7 @@ class LogScanTests(unittest.TestCase):
             self.assertFalse(scan(files, rules, baselines)['anomalies'])
 
     def test_empty_allowlist(self):
-        from tools.entrypoints.log_scan import main
+        from tools.runners.log_scan import main
 
         with tempfile.TemporaryDirectory() as directory:
             tmp_path = Path(directory)
@@ -107,7 +107,7 @@ class LineFindingsTests(unittest.TestCase):
         from contextlib import redirect_stdout
         from io import StringIO
 
-        from tools.entrypoints.log_scan import main
+        from tools.runners.log_scan import main
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'back end.log'
@@ -151,7 +151,7 @@ class LineFindingsTests(unittest.TestCase):
         from contextlib import redirect_stdout
         from io import StringIO
 
-        from tools.entrypoints.log_scan import main
+        from tools.runners.log_scan import main
 
         output = StringIO()
         with (

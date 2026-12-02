@@ -7,9 +7,9 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from tools.regression.http_bot import signed_headers
-from tools.regression.resource_cleanup import cleanup
-from tools.regression.run_ledger import connect_readonly, high_water_mark, run_event_rows
+from tools.base.http_bot import signed_headers
+from tools.base.cleanup import cleanup
+from tools.base.ledger import connect_readonly, high_water_mark, run_event_rows
 
 
 class RegressionHelpersTest(unittest.TestCase):

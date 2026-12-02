@@ -8,9 +8,9 @@ import sys
 import tempfile
 import unittest
 
-from tools.regression.evidence import checked
+from tools.base.evidence import checked
 
-from tools.regression.coverage import (
+from tools.capabilities.coverage import (
     check_required_priorities,
     collect,
     http_observations,
@@ -304,7 +304,7 @@ class CoverageTest(unittest.TestCase):
             self.assertNotIn('secret', json.dumps(result))
 
     def test_suite_finalization_rejects_missing_evidence_for_direct_callers(self):
-        from tools.regression.suite import Suite
+        from tools.runners.suite_engine import Suite
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -353,16 +353,16 @@ class Routes:
                 if name not in profiles:
                     path = Path(__file__).resolve().parents[1] / 'profiles' / f'{name}.json'
                     if name in ('api', 'state', 'isolation', 'plugin-lifecycle', 'cli', 'fuzz'):
-                        from tools.regression.ci_scenarios import suite_profile
+                        from tools.runners.ci_scenarios import suite_profile
 
                         profile, _ = suite_profile(name, 'catalog-test')
                     elif name == 'scenarios':
-                        from tools.regression.regression_scenarios import expanded_profile
-                        from tools.regression.regression_local_cases import DEFAULT_GROUPS
+                        from tools.runners.scenarios import expanded_profile
+                        from tools.cases.local import DEFAULT_GROUPS
 
                         profile = expanded_profile(DEFAULT_GROUPS)
                         if 'lifecycle' in DEFAULT_GROUPS:
-                            from tools.regression.regression_lifecycle_cases import restart_profile
+                            from tools.runners.restart_checks import restart_profile
 
                             profile['cases'] += restart_profile(profile)['cases']
                     else:
@@ -550,7 +550,7 @@ class Routes:
                 [
                     sys.executable,
                     '-m',
-                    'tools.entrypoints.regression_coverage',
+                    'tools.runners.regression_coverage',
                     '--run',
                     str(run_dir),
                     '--output',
@@ -582,7 +582,7 @@ class Routes:
                 [
                     sys.executable,
                     '-m',
-                    'tools.entrypoints.regression_coverage',
+                    'tools.runners.regression_coverage',
                     '--run',
                     str(run_dir),
                     '--output',

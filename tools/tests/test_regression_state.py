@@ -7,16 +7,16 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.regression.ci_scenarios import SUITE_BUDGETS, suite_profile
-from tools.regression.regression_state import (
+from tools.runners.ci_scenarios import SUITE_BUDGETS, suite_profile
+from tools.runners.state import (
     document_absent,
     document_visible,
     monitor_run,
     pgvector_teardown,
     run_state_checks,
 )
-from tools.regression.regression_vector_skill_cases import pgvector_lifecycle
-from tools.regression.suite import Suite, validate
+from tools.cases.vector_skill import pgvector_lifecycle
+from tools.runners.suite_engine import Suite, validate
 
 
 class StateLifecycleTest(unittest.TestCase):
@@ -44,8 +44,8 @@ class StateLifecycleTest(unittest.TestCase):
         }
         auth = {'Authorization': 'Bearer test-token'}
         with (
-            patch('tools.regression.regression_state.user_headers', return_value=auth),
-            patch('tools.regression.regression_state.request') as request,
+            patch('tools.runners.state.user_headers', return_value=auth),
+            patch('tools.runners.state.request') as request,
         ):
             row = {}
             request.return_value = readable
@@ -120,7 +120,7 @@ class PgvectorTeardownTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch(
-                'tools.regression.regression_state.pgvector_row_counts',
+                'tools.runners.state.pgvector_row_counts',
                 return_value={'vectors': 0, 'knowledge_bases': 0, 'dimensions': []},
             ) as counts,
         ):
@@ -137,7 +137,7 @@ class PgvectorTeardownTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch(
-                'tools.regression.regression_state.pgvector_row_counts',
+                'tools.runners.state.pgvector_row_counts',
                 return_value={'vectors': 3, 'knowledge_bases': 1, 'dimensions': [3]},
             ),
         ):
@@ -154,7 +154,7 @@ class PgvectorTeardownTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch(
-                'tools.regression.regression_state.pgvector_row_counts',
+                'tools.runners.state.pgvector_row_counts',
                 side_effect=TimeoutError('database timed out'),
             ),
         ):
@@ -175,7 +175,7 @@ class PgvectorTeardownTest(unittest.TestCase):
                 self.subTest(primary_status=primary_status),
                 tempfile.TemporaryDirectory() as folder,
                 patch(
-                    'tools.regression.regression_state.pgvector_row_counts',
+                    'tools.runners.state.pgvector_row_counts',
                     return_value={'vectors': 1, 'knowledge_bases': 0, 'dimensions': []},
                 ),
             ):
@@ -192,9 +192,9 @@ class PgvectorTeardownTest(unittest.TestCase):
     def test_run_state_checks_reports_the_pgvector_contract_as_passed(self):
         with (
             tempfile.TemporaryDirectory() as folder,
-            patch('tools.regression.regression_state._state_lifecycle') as lifecycle,
+            patch('tools.runners.state._state_lifecycle') as lifecycle,
             patch(
-                'tools.regression.regression_state.pgvector_row_counts',
+                'tools.runners.state.pgvector_row_counts',
                 return_value={'vectors': 0, 'knowledge_bases': 0, 'dimensions': []},
             ),
         ):
@@ -229,8 +229,8 @@ class PgvectorTeardownTest(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as folder,
-            patch('tools.regression.regression_state._state_lifecycle') as lifecycle,
-            patch('tools.regression.suite.Suite.cleanup', autospec=True, side_effect=cleanup),
+            patch('tools.runners.state._state_lifecycle') as lifecycle,
+            patch('tools.runners.suite_engine.Suite.cleanup', autospec=True, side_effect=cleanup),
         ):
             root = Path(folder)
             profile, _ = suite_profile('state', 'budget-test')
@@ -345,16 +345,16 @@ class PgvectorLifecycleTest(unittest.TestCase):
 
         def execute():
             with (
-                patch('tools.regression.regression_vector_skill_cases.request', side_effect=request),
+                patch('tools.cases.vector_skill.request', side_effect=request),
                 patch(
-                    'tools.regression.regression_vector_skill_cases.api',
+                    'tools.cases.vector_skill.api',
                     side_effect=lambda *args, **kwargs: (
                         (404, {'code': 40401}) if state['kb_deleted'] else (200, {'code': 0, 'data': {}})
                     ),
                 ),
-                patch('tools.regression.regression_vector_skill_cases.expected_access'),
+                patch('tools.cases.vector_skill.expected_access'),
                 patch(
-                    'tools.regression.regression_vector_skill_cases.pgvector_row_counts',
+                    'tools.cases.vector_skill.pgvector_row_counts',
                     side_effect=lambda *args, **kwargs: next(counts),
                 ),
             ):

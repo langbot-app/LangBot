@@ -8,9 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.regression.regression_scenarios import ExecutionWindow, expanded_profile
-from tools.regression.regression_smoke import run_smoke
-from tools.regression.suite import Suite, validate
+from tools.runners.scenarios import ExecutionWindow, expanded_profile
+from tools.cases.smoke import run_smoke
+from tools.runners.suite_engine import Suite, validate
 
 
 class ScenarioExecutionTests(unittest.TestCase):
@@ -52,7 +52,7 @@ class ScenarioExecutionTests(unittest.TestCase):
             return value
 
         self.suite.call = call
-        with patch('tools.regression.regression_smoke.read_endpoint_snapshot', return_value={'http.ok': 1}):
+        with patch('tools.cases.smoke.read_endpoint_snapshot', return_value={'http.ok': 1}):
             result = run_smoke(self.suite)
         return result, calls
 
@@ -94,9 +94,7 @@ class ScenarioExecutionTests(unittest.TestCase):
             'http_probe': {'url': 'http://unused.invalid', 'auth': 'missing'},
             'expect': '401',
         }
-        with patch(
-            'tools.regression.regression_smoke.api_probe', side_effect=ConnectionResetError('peer reset')
-        ) as probe:
+        with patch('tools.cases.smoke.api_probe', side_effect=ConnectionResetError('peer reset')) as probe:
             result, calls = self.execute(iter(['OK'] * 4))
         self.assertEqual(probe.call_count, 1)
         self.assertEqual(len(calls), 2)
@@ -125,7 +123,7 @@ class ScenarioExecutionTests(unittest.TestCase):
                     connection.execute('DELETE FROM agent_run')
                     connection.execute('DELETE FROM agent_run_event')
                 window = self.suite.execution = ExecutionWindow(self.suite)
-                with patch('tools.regression.regression_smoke.read_endpoint_snapshot', return_value={'http.ok': 1}):
+                with patch('tools.cases.smoke.read_endpoint_snapshot', return_value={'http.ok': 1}):
                     result = run_smoke(self.suite)
                 self.assertTrue(result['ledger']['matched'])
                 self.assertEqual(result['errors'], [])
@@ -188,7 +186,7 @@ class ScenarioExecutionTests(unittest.TestCase):
     def test_cli_timeout_shrinks_to_shared_deadline_and_cleanup_reuses_it(self):
         self.now = 87
         value = subprocess.CompletedProcess([], 0, '{"data": {}}', '')
-        with patch('tools.regression.suite.subprocess.run', return_value=value) as run:
+        with patch('tools.runners.suite_engine.subprocess.run', return_value=value) as run:
             self.suite.call(['provider', 'list'])
             self.assertEqual(run.call_args.kwargs['timeout'], 3)
             self.now = 90
@@ -207,7 +205,7 @@ class ScenarioExecutionTests(unittest.TestCase):
         self.profile['observe']['pids'] = {'missing': 999999999}
         window = ExecutionWindow(self.suite)
         result = {'errors': []}
-        with patch('tools.regression.regression_scenarios.read_endpoint_snapshot', return_value={'http.ok': 1}):
+        with patch('tools.runners.scenarios.read_endpoint_snapshot', return_value={'http.ok': 1}):
             window.start()
             window.finish(result)
         self.assertTrue(any('process sample failed' in error for error in result['errors']))

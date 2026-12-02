@@ -15,8 +15,8 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import tools.regression.mock_llm_server as mock_llm
-from tools.regression.mock_llm_server import MockServer, validate_scenarios
+import tools.base.fake_llm as mock_llm
+from tools.base.fake_llm import MockServer, validate_scenarios
 
 
 class MockLLMTest(unittest.TestCase):
@@ -438,7 +438,7 @@ def fixture_body(text, *, tools=(), previous=(), **options):
 
 class MockFixtureTest(unittest.TestCase):
     def test_handler_routes_completion_and_records_over_in_memory_transport(self):
-        from tools.regression.mock_llm_control import MockControl
+        from tools.base.fake_llm_control import MockControl
 
         control = MockControl('qa-model', {'first_token_delay_ms': 0, 'chunk_delay_ms': 0})
         server = Mock(
@@ -461,8 +461,8 @@ class MockFixtureTest(unittest.TestCase):
         self.assertEqual(recent[0]['content_chunk_count'], 1)
 
     def select(self, text, *, tools=(), previous=(), request_id='example'):
-        from tools.regression.mock_llm_control import DEFAULT_CONFIG
-        from tools.regression.mock_llm_fixture import select_fixture_message
+        from tools.base.fake_llm_control import DEFAULT_CONFIG
+        from tools.base.fake_llm_fixture import select_fixture_message
 
         return select_fixture_message(
             fixture_body(text, tools=tools, previous=previous),
