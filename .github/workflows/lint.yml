@@ -13,6 +13,8 @@ on:
       - 'scripts/storage_boundaries_baseline.json'
       - 'scripts/storage_boundaries_readiness.json'
       - 'scripts/*check_module_graph.py'
+      - 'scripts/check_tools_boundaries.py'
+      - 'scripts/test_check_tools_boundaries.py'
       - 'scripts/module_graph.json'
       - 'scripts/*check_refactor_readiness.py'
       - 'pyproject.toml'
@@ -64,6 +66,11 @@ jobs:
         run: |
           python scripts/test_check_module_graph.py
           python scripts/check_module_graph.py
+      - name: Check tools import boundaries
+        if: ${{ !cancelled() }}
+        run: |
+          python scripts/test_check_tools_boundaries.py
+          python scripts/check_tools_boundaries.py
       - name: Check refactor readiness manifests
         if: ${{ !cancelled() }}
         run: |
