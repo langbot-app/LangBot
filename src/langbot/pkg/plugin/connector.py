@@ -2870,9 +2870,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
 
         execution_context = await self._current_execution_context()
         settings = await self._load_workspace_settings(execution_context)
-        settings_by_plugin_id = {
-            f'{setting.plugin_author}/{setting.plugin_name}': setting for setting in settings
-        }
+        settings_by_plugin_id = {f'{setting.plugin_author}/{setting.plugin_name}': setting for setting in settings}
         for setting in settings:
             plugin_id = f'{setting.plugin_author}/{setting.plugin_name}'
             if (

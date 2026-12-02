@@ -354,10 +354,7 @@ class ModelProviderService:
         if row is None:
             raise WorkspaceNotFoundError('Provider not found')
 
-        return {
-            label: getattr(row, label) or 0
-            for label, _model_type in model_types
-        }
+        return {label: getattr(row, label) or 0 for label, _model_type in model_types}
 
     async def find_or_create_provider(
         self,

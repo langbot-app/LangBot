@@ -211,11 +211,15 @@ class AssistantService:
             for field in ('resp_message_id', 'provider_specific_fields'):
                 value = getattr(chunk, field, None)
                 if value is not None:
-                    message_overhead = None
                     if field == 'provider_specific_fields':
-                        message[field] = {**message.get(field, {}), **value}
-                    else:
+                        existing = message.get(field)
+                        merged = {**(existing or {}), **value}
+                        if merged != existing:
+                            message[field] = merged
+                            message_overhead = None
+                    elif message.get(field) != value:
                         message[field] = value
+                        message_overhead = None
             changed_call_ids = set()
             for call in chunk.tool_calls or []:
                 value = call.model_dump(mode='json')
@@ -245,7 +249,7 @@ class AssistantService:
                     message_overhead = message_size - content_json_length - 2
             else:
                 message_size = message_overhead + content_json_length + 2
-            calls_size = sum(call_json_lengths.values(), 2) if calls else 2
+            calls_size = sum(call_json_lengths.values()) if calls else 2
             if message_size + calls_size > _RESPONSE_SIZE_LIMIT:
                 raise AssistantError('response_too_large')
             if content or chunk.all_content is not None:

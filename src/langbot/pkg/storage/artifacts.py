@@ -21,7 +21,7 @@ from ..entity.persistence.skill import SkillVersion
 from ..entity.persistence.plugin import PluginSetting
 from ..entity.persistence.agent_run import AgentRun
 from ..entity.persistence.apikey import ApiKey
-from ..persistence.dialect import lock_rows_for_write
+from ..persistence.dialect import lock_rows_for_write, resolve_dialect_name
 
 MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
 MAX_PLUGIN_ARTIFACT_BYTES = 256 * 1024
@@ -269,6 +269,23 @@ class ArtifactService:
             raise ArtifactError('artifact_expired', 'Artifact has expired', 410)
         return row
 
+    async def _lock_artifacts(self, uow, *conditions):
+        """Acquire deterministic write locks across SQLite and PostgreSQL.
+
+        PostgreSQL ``UPDATE ... WHERE id IN (...)`` has no guaranteed row lock
+        order; ``SELECT ... ORDER BY id FOR UPDATE`` locks every matching row
+        in canonical ``Artifact.id`` order in one round trip. SQLite acquires a
+        database-wide write reservation via ``lock_rows_for_write``.
+        """
+        try:
+            is_postgresql = resolve_dialect_name(uow) == 'postgresql'
+        except ValueError:
+            is_postgresql = False
+        if is_postgresql:
+            await uow.execute(sa.select(Artifact.id).where(*conditions).order_by(Artifact.id).with_for_update())
+            return
+        await lock_rows_for_write(uow, Artifact, *conditions)
+
     async def _rows(
         self,
         uow,
@@ -308,7 +325,7 @@ class ArtifactService:
             else:
                 conditions.extend((Artifact.owner_type == owner[0], Artifact.owner_id == owner[1]))
         if lock:
-            await lock_rows_for_write(uow, Artifact, *conditions)
+            await self._lock_artifacts(uow, *conditions)
         rows = {
             row['id']: row
             for row in (await uow.execute(sa.select(Artifact.__table__).where(*conditions))).mappings().all()
@@ -798,21 +815,28 @@ class ArtifactService:
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             if not ids:
                 return 0
-            # The discovery query already applies these predicates. Recheck
-            # them under one write lock so concurrent changes remain safe.
-            conditions = [
-                Artifact.workspace_uuid == context.workspace_uuid,
-                Artifact.id.in_(ids),
-                Artifact.owner_type == owner[0],
-                Artifact.owner_id == owner[1],
-                Artifact.manager_type.is_(None),
-                Artifact.deleted_at.is_(None),
-                Artifact.expires_at.is_not(None),
-                Artifact.expires_at > now,
-            ]
-            await lock_rows_for_write(uow, Artifact, *conditions)
-            result = await uow.execute(sa.update(Artifact).where(*conditions).values(expires_at=now))
-            return int(result.rowcount or 0)
+            # The discovery query already applies these predicates and orders by
+            # Artifact.id. Recheck and lock in bounded sorted batches so large
+            # expirations stay within parameter limits and keep a deterministic
+            # PostgreSQL lock order.
+            expired = 0
+            batch_size = 500
+            for offset in range(0, len(ids), batch_size):
+                batch = ids[offset : offset + batch_size]
+                conditions = [
+                    Artifact.workspace_uuid == context.workspace_uuid,
+                    Artifact.id.in_(batch),
+                    Artifact.owner_type == owner[0],
+                    Artifact.owner_id == owner[1],
+                    Artifact.manager_type.is_(None),
+                    Artifact.deleted_at.is_(None),
+                    Artifact.expires_at.is_not(None),
+                    Artifact.expires_at > now,
+                ]
+                await self._lock_artifacts(uow, *conditions)
+                result = await uow.execute(sa.update(Artifact).where(*conditions).values(expires_at=now))
+                expired += int(result.rowcount or 0)
+            return expired
 
     async def _create_owned(self, context, owner, filename, content, mime_type, ttl_seconds):
         if (

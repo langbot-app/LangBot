@@ -34,10 +34,7 @@ class _UnitOfWork:
 @pytest.mark.parametrize('file_count', [0, 3, 501])
 async def test_knowledge_delete_batches_chunk_and_file_deletes(monkeypatch, file_count):
     calls: list[object] = []
-    files = [
-        SimpleNamespace(uuid=f'file-{index}', status='complete', artifact_id=None)
-        for index in range(file_count)
-    ]
+    files = [SimpleNamespace(uuid=f'file-{index}', status='complete', artifact_id=None) for index in range(file_count)]
 
     class _Persistence:
         def tenant_uow(self, _workspace_uuid):

@@ -173,9 +173,7 @@ async def test_bind_run_inputs_checks_the_lease_once_and_reuses_existing_pins():
 
     uow = Uow()
     application.persistence_mgr.tenant_uow.return_value = uow
-    context = SimpleNamespace(
-        instance_uuid='instance', workspace_uuid='workspace', placement_generation=1
-    )
+    context = SimpleNamespace(instance_uuid='instance', workspace_uuid='workspace', placement_generation=1)
     await service.bind_run_inputs(context, context, [second, first])
 
     service._rows.assert_awaited_once()
@@ -189,9 +187,7 @@ async def test_commit_run_outputs_preserves_caller_order_after_batch_load():
         first: _artifact_row(first, owner_type='run_output', owner_id='run-1'),
         second: _artifact_row(second, owner_type='run_output', owner_id='run-1'),
     }
-    manager_context = SimpleNamespace(
-        instance_uuid='instance', workspace_uuid='workspace', placement_generation=1
-    )
+    manager_context = SimpleNamespace(instance_uuid='instance', workspace_uuid='workspace', placement_generation=1)
     application = SimpleNamespace(
         persistence_mgr=SimpleNamespace(tenant_write_uow=Mock()),
         storage_mgr=SimpleNamespace(content_store=SimpleNamespace(_validate=AsyncMock())),
@@ -217,9 +213,7 @@ async def test_commit_run_outputs_preserves_caller_order_after_batch_load():
             return _RowsResult()
 
     application.persistence_mgr.tenant_write_uow.return_value = Uow()
-    context = SimpleNamespace(
-        instance_uuid='instance', workspace_uuid='workspace', placement_generation=1
-    )
+    context = SimpleNamespace(instance_uuid='instance', workspace_uuid='workspace', placement_generation=1)
     result = await service.commit_run_outputs(context, [second, first])
 
     assert [item['id'] for item in result] == [second, first]
@@ -252,6 +246,93 @@ async def test_expire_run_outputs_empty_batch_is_a_noop():
     assert await service.expire_run_outputs(context) == 0
 
 
+@pytest.mark.asyncio
+async def test_assistant_stream_keeps_cached_overhead_for_repeated_resp_message_id_and_exact_call_size(monkeypatch):
+    import json
+
+    from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, ToolCall
+
+    from langbot.pkg.api.http.service import assistant as assistant_module
+
+    dumps_calls = 0
+    real_dumps = json.dumps
+
+    def counting_dumps(obj, *args, **kwargs):
+        nonlocal dumps_calls
+        if isinstance(obj, dict) and 'role' in obj and 'content' in obj:
+            dumps_calls += 1
+        return real_dumps(obj, *args, **kwargs)
+
+    monkeypatch.setattr(assistant_module.json, 'dumps', counting_dumps)
+
+    tool_call = ToolCall(id='call-1', type='function', function=FunctionCall(name='ping', arguments='{"x":1}'))
+    chunks = [
+        MessageChunk(role='assistant', content='a', resp_message_id='msg-1', tool_calls=[tool_call]),
+        MessageChunk(role='assistant', content='b', resp_message_id='msg-1'),
+        MessageChunk(role='assistant', content='c', resp_message_id='msg-1', is_final=True),
+    ]
+
+    async def stream(**_kwargs):
+        for chunk in chunks:
+            yield chunk
+
+    service = AssistantService(SimpleNamespace())
+    model = SimpleNamespace(provider=SimpleNamespace(invoke_llm_stream=stream))
+    result = await service._invoke(model, {}, lambda _event: _noop())
+
+    assert result.content == 'abc'
+    assert dumps_calls == 1
+
+    # Verify exact boundary without +2 overcount on non-empty calls.
+    expected_msg = {'role': 'assistant', 'content': 'abc', 'resp_message_id': 'msg-1'}
+    expected_calls = {'call-1': tool_call.model_dump(mode='json')}
+    exact_limit = len(real_dumps(expected_msg, ensure_ascii=False)) + len(real_dumps(expected_calls))
+    monkeypatch.setattr(assistant_module, '_RESPONSE_SIZE_LIMIT', exact_limit)
+    result = await service._invoke(model, {}, lambda _event: _noop())
+    assert result.content == 'abc'
+
+    monkeypatch.setattr(assistant_module, '_RESPONSE_SIZE_LIMIT', exact_limit - 1)
+    with pytest.raises(AssistantError, match='response_too_large'):
+        await service._invoke(model, {}, lambda _event: _noop())
+
+
+@pytest.mark.asyncio
+async def test_expire_run_outputs_chunks_large_candidate_batches(monkeypatch):
+    ids = [_artifact_id(i) for i in range(1, 502)]
+    manager = SimpleNamespace(tenant_uow=Mock())
+    service = ArtifactService(
+        SimpleNamespace(
+            persistence_mgr=manager,
+            storage_mgr=SimpleNamespace(content_store=SimpleNamespace(_validate=AsyncMock())),
+        )
+    )
+    service._run_owner = lambda _context: ('run', 'run-1')
+    lock = AsyncMock()
+    monkeypatch.setattr(artifacts_module, 'lock_rows_for_write', lock)
+    context = SimpleNamespace(workspace_uuid='workspace')
+
+    phase = {'n': 0}
+    update_calls = []
+
+    class ChunkedUow:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def execute(self, statement):
+            phase['n'] += 1
+            if phase['n'] == 1:
+                return _RowsResult(ids)
+            update_calls.append(statement)
+            return _RowsResult(rowcount=500 if len(update_calls) == 1 else 1)
+
+    manager.tenant_uow.return_value = ChunkedUow()
+    assert await service.expire_run_outputs(context) == 501
+    assert len(update_calls) == 2
+    assert lock.await_count == 2
+
+
 async def _noop():
     return None
-

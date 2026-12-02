@@ -651,29 +651,33 @@ class BotService:
             elif target_type == 'agent' and target_uuid:
                 agent_uuids.add(target_uuid)
 
-        pipelines = {}
+        pipelines: set[str] = set()
         if pipeline_uuids:
             result = await self.ap.persistence_mgr.execute_async(
                 scope_statement(
-                    sqlalchemy.select(persistence_pipeline.LegacyPipeline).where(
+                    sqlalchemy.select(persistence_pipeline.LegacyPipeline.uuid).where(
                         persistence_pipeline.LegacyPipeline.uuid.in_(pipeline_uuids)
                     ),
                     persistence_pipeline.LegacyPipeline,
                     context,
                 )
             )
-            pipelines = {pipeline.uuid: pipeline for pipeline in result.scalars().all()}
+            pipelines = set(result.scalars().all())
 
         agents = {}
         if agent_uuids:
             result = await self.ap.persistence_mgr.execute_async(
                 scope_statement(
-                    sqlalchemy.select(persistence_agent.Agent).where(persistence_agent.Agent.uuid.in_(agent_uuids)),
+                    sqlalchemy.select(
+                        persistence_agent.Agent.uuid,
+                        persistence_agent.Agent.kind,
+                        persistence_agent.Agent.supported_event_patterns,
+                    ).where(persistence_agent.Agent.uuid.in_(agent_uuids)),
                     persistence_agent.Agent,
                     context,
                 )
             )
-            agents = {agent.uuid: agent for agent in result.scalars().all()}
+            agents = {agent.uuid: agent for agent in result.all()}
 
         normalized: list[dict] = []
         for index, raw_binding in enumerate(bindings):
