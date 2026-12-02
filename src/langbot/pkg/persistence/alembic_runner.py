@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
 
 
+RESOURCE_SCOPE_ALEMBIC_REVISION = '0010_scope_resources'
+
 _ALEMBIC_DIR = os.path.join(os.path.dirname(__file__), 'alembic')
 
 

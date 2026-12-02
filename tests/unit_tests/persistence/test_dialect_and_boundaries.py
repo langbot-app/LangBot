@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import datetime
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -44,6 +47,14 @@ from langbot.pkg.persistence.workspace_metadata import (
     upsert_workspace_metadata,
 )
 from langbot.pkg.utils import execution_lease
+
+
+def test_dialect_imports_in_a_fresh_process():
+    subprocess.run(
+        [sys.executable, '-c', 'import langbot.pkg.persistence.dialect'],
+        cwd=Path(__file__).resolve().parents[3] / 'src',
+        check=True,
+    )
 
 
 def _compile(statement, dialect_name: str) -> str:
@@ -613,3 +624,34 @@ async def test_bot_admin_duplicate_translates_to_409_without_leaking_driver_erro
         assert not hasattr(bots_controller_module, 'IntegrityError')
     finally:
         await engine.dispose()
+
+
+def test_backfill_extracts_nested_sender_only_for_platform_messages():
+    from langbot.pkg.persistence.session_summary_backfill import SessionSummaryBackfill
+
+    engine = sa.create_engine('sqlite://')
+    backfill = SessionSummaryBackfill(None, engine)
+    try:
+        with engine.begin() as connection:
+            EventLog.__table__.create(connection)
+            for event_id, source, payload in [
+                ('1', 'platform', '{"sender":{"id":"user-42"}}'),
+                ('2', 'webui', 'invalid JSON outside the backfill scope'),
+            ]:
+                connection.execute(
+                    sa.insert(EventLog).values(
+                        event_id=event_id, event_type='message.received', source=source, input_json=payload
+                    )
+                )
+            sender = backfill._json_text(EventLog.input_json, ('sender', 'id'))
+            assert connection.scalars(sa.select(sender).order_by(EventLog.event_id)).all() == ['user-42', None]
+    finally:
+        engine.dispose()
+
+
+def test_summary_dialect_errors_remain_distinct():
+    with pytest.raises(KeyError) as unsupported:
+        SessionSummaryWriter('mysql')
+    assert unsupported.value.args == ('mysql',)
+    with pytest.raises(ValueError, match='Unsupported database dialect target'):
+        SessionSummaryWriter(object())

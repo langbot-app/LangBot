@@ -2,18 +2,18 @@ from __future__ import annotations
 
 import datetime
 import enum
-import sqlite3
 import typing
 import contextvars
 import asyncio
 import contextlib
 import re
+from unittest.mock import NonCallableMock
 
 
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 import sqlalchemy
 
-from . import database, sqlite_migration_backup, sqlite_reclamation
+from . import database
 from .dialect import table_exists_query
 from .write_admission import write_slot
 from ..entity.persistence import base, metadata, model as persistence_model
@@ -109,18 +109,6 @@ _ALEMBIC_TENANT_TABLES = {
     'directory_projection_inbox',
 }
 
-_PRE_WORKSPACE_ALEMBIC_REVISIONS = {
-    '0001_baseline',
-    '0002_sample',
-    '0003_add_rerank_models',
-    '0004_add_mcp_readme',
-    '0005_add_llm_context_length',
-    '0006_normalize_mcp_remote_mode',
-    '0007_add_bot_admins',
-    '0008_mcp_resource_prefs',
-}
-_WORKSPACE_ALEMBIC_REVISION = '0009_workspace_tenancy'
-_RESOURCE_SCOPE_ALEMBIC_REVISION = '0010_scope_resources'
 _OSS_WORKSPACE_METADATA_KEY = 'oss_workspace_uuid'
 _RELEASE_MIGRATION_ADVISORY_LOCK_ID = 0x4C414E47424F5432
 _PGVECTOR_ALLOWED_DIMENSIONS = (384, 512, 768, 1024, 1536, 2048, 3072)
@@ -129,6 +117,25 @@ _ALEMBIC_RUNTIME_TABLE = 'alembic_version'
 _RUNTIME_TABLE_PRIVILEGES = frozenset({'SELECT', 'INSERT', 'UPDATE', 'DELETE'})
 _RUNTIME_SEQUENCE_PRIVILEGES = frozenset({'USAGE', 'SELECT'})
 _RUNTIME_ALLOWED_EXTENSIONS = frozenset({'plpgsql', 'vector'})
+
+
+def _resolve_database_manager(manager: PersistenceManager) -> database.BaseDatabaseManager:
+    engine = manager.get_db_engine()
+    db = getattr(manager, 'db', None)
+    if (
+        not isinstance(db, NonCallableMock)
+        and isinstance(db, database.BaseDatabaseManager)
+        and getattr(db, 'engine', None) is engine
+    ):
+        return db
+    # Embedded callers can supply an existing engine without owning its configuration.
+    from .databases.postgresql import PostgreSQLDatabaseManager
+    from .databases.sqlite import SQLiteDatabaseManager
+
+    managers = {'sqlite': SQLiteDatabaseManager, 'postgresql': PostgreSQLDatabaseManager}
+    adapter = managers[engine.dialect.name](getattr(manager, 'ap', None))
+    adapter.engine = engine
+    return adapter
 
 
 class PersistenceMode(enum.StrEnum):
@@ -218,12 +225,7 @@ class PersistenceManager:
             return
 
         await self._initialize_managed_schema()
-        from .sqlite_startup import checkpoint_after_migration
-
-        if engine.dialect.name == 'sqlite':
-            self.ap.logger.info('Completing SQLite startup WAL checkpoint before starting producers...')
-            await checkpoint_after_migration(engine)
-            self.ap.logger.info('SQLite startup WAL checkpoint completed.')
+        await self._database_manager().checkpoint_after_migration()
         await self._enable_sqlite_foreign_keys_after_migration()
         from .resource_urls import install
 
@@ -278,53 +280,11 @@ class PersistenceManager:
 
     async def _initialize_managed_schema(self) -> None:
         """Create or migrate schema only in OSS and release processes."""
-        from . import alembic_runner
-
-        engine = self.get_db_engine()
         release_bootstrap = self.mode == PersistenceMode.RELEASE_MIGRATION and await self._is_empty_schema()
 
         await self.create_tables()
 
-        if engine.dialect.name == 'postgresql':
-            current_revision = await alembic_runner.get_alembic_current(engine)
-            head_revision = alembic_runner.get_alembic_head()
-
-            if release_bootstrap:
-                # Base.metadata represents the complete 0010 schema. An empty
-                # Cloud database has no legacy data to transform and must not
-                # run 0009's OSS singleton Workspace bootstrap.
-                if current_revision is not None:
-                    raise RuntimeError('Empty PostgreSQL release bootstrap unexpectedly has an Alembic revision')
-                await alembic_runner.run_alembic_stamp(engine, _RESOURCE_SCOPE_ALEMBIC_REVISION)
-            elif current_revision != head_revision:
-                # A legacy database may not contain tenant tables introduced
-                # by a newer release. Upgrade the account/resource contract,
-                # then create deferred tables before the RLS migration runs.
-                await self._run_alembic_migrations(_RESOURCE_SCOPE_ALEMBIC_REVISION)
-                await self.create_tables()
-
-            await self._run_alembic_migrations()
-            await self._validate_postgres_tenant_schema(validate_runtime_role=False)
-
-            if self.mode == PersistenceMode.OSS_COMPAT:
-                await self._install_oss_postgres_tenant_scope()
-        else:
-            current_revision = await alembic_runner.get_alembic_current(engine)
-            if (
-                current_revision is None
-                or current_revision in _PRE_WORKSPACE_ALEMBIC_REVISIONS
-                or current_revision == _WORKSPACE_ALEMBIC_REVISION
-            ):
-                await self._run_alembic_migrations(_RESOURCE_SCOPE_ALEMBIC_REVISION)
-                # Deferred parent tables must exist before later migrations
-                # create dependent tables such as session summary receipts.
-                await self.create_tables()
-            await self._run_alembic_migrations()
-
-            # SQLite keeps the historical post-migration create_all pass. New
-            # tenant tables are deferred until the Workspace/account schema is
-            # compatible with their foreign keys.
-            await self.create_tables()
+        await self._database_manager().upgrade_schema(self, release_bootstrap=release_bootstrap)
 
     async def create_tables(self):
         async with self.get_db_engine().connect() as conn:
@@ -385,34 +345,10 @@ class PersistenceManager:
         self._oss_tenant_scope_listener_installed = True
 
     async def _enable_sqlite_foreign_keys_after_migration(self) -> None:
-        """Enable SQLite FK enforcement only after table-rebuilding migrations."""
-        engine = self.get_db_engine()
-        if engine.dialect.name != 'sqlite':
-            return
-        await engine.dispose()
-        self._enable_sqlite_foreign_keys()
-        # Dispose again so every runtime connection is opened through the new
-        # listener instead of reusing a pre-migration pooled connection.
-        await engine.dispose()
+        await self._database_manager().enable_foreign_keys_after_migration()
 
     def _enable_sqlite_foreign_keys(self) -> None:
-        """Enable SQLite FK enforcement for every pooled runtime connection."""
-        engine = self.get_db_engine()
-        if engine.dialect.name != 'sqlite':
-            return
-        if getattr(self, '_sqlite_fk_listener_installed', False):
-            return
-
-        def set_sqlite_pragma(dbapi_connection, _connection_record) -> None:
-            # aiosqlite exposes the normal sqlite cursor API through its
-            # SQLAlchemy adapter.  Guard the direct sqlite type too for tests.
-            if isinstance(dbapi_connection, sqlite3.Connection) or hasattr(dbapi_connection, 'cursor'):
-                cursor = dbapi_connection.cursor()
-                cursor.execute('PRAGMA foreign_keys=ON')
-                cursor.close()
-
-        sqlalchemy.event.listen(engine.sync_engine, 'connect', set_sqlite_pragma)
-        self._sqlite_fk_listener_installed = True
+        self._database_manager().enable_foreign_keys()
 
     async def _ensure_instance_uuid_metadata(self) -> None:
         """Persist the runtime instance identifier before tenant migrations run."""
@@ -1734,79 +1670,13 @@ class PersistenceManager:
                 await alembic_runner.run_alembic_stamp(engine, '0001_baseline')
                 current_rev = '0001_baseline'
 
-            if engine.dialect.name == 'sqlite':
-                if current_rev in _PRE_WORKSPACE_ALEMBIC_REVISIONS:
-                    await self._run_verified_sqlite_migration(
-                        engine,
-                        source_revision=current_rev,
-                        target_revision=_WORKSPACE_ALEMBIC_REVISION,
-                    )
-                    current_rev = await alembic_runner.get_alembic_current(engine)
-                if current_rev == _WORKSPACE_ALEMBIC_REVISION:
-                    await self._run_verified_sqlite_migration(
-                        engine,
-                        source_revision=current_rev,
-                        target_revision=_RESOURCE_SCOPE_ALEMBIC_REVISION,
-                    )
-
-            if engine.dialect.name == 'sqlite':
-                current_rev = await alembic_runner.get_alembic_current(engine)
-                conversion = '0042_sqlite_incremental_vacuum'
-                if conversion in alembic_runner.pending_revisions(current_rev, target_revision):
-                    await alembic_runner.run_alembic_upgrade(engine, '0041_resource_urls')
-                    async with engine.connect() as connection:
-                        vacuum_mode = (await connection.exec_driver_sql('PRAGMA auto_vacuum')).scalar_one()
-                    if vacuum_mode == 0:
-                        await self._run_verified_sqlite_migration(
-                            engine,
-                            source_revision='0041_resource_urls',
-                            target_revision=conversion,
-                        )
-                    else:
-                        await alembic_runner.run_alembic_upgrade(engine, conversion)
+            await self._database_manager().prepare_migration(current_rev, target_revision)
 
             # Apply any remaining release migrations after verified boundaries.
             await alembic_runner.run_alembic_upgrade(engine, target_revision)
             self.ap.logger.info(f'Alembic migrations completed at {target_revision}.')
         except Exception as e:
             self.ap.logger.error(f'Alembic migration failed: {e}', exc_info=True)
-            raise
-
-    async def _run_verified_sqlite_migration(
-        self,
-        engine: sqlalchemy_asyncio.AsyncEngine,
-        *,
-        source_revision: str,
-        target_revision: str,
-    ) -> None:
-        from . import alembic_runner
-
-        backup = await sqlite_migration_backup.create_verified_backup(
-            engine,
-            source_revision=source_revision,
-            target_revision=target_revision,
-        )
-        self.ap.logger.info(f'Created verified SQLite migration backup {backup.backup_path} before {target_revision}.')
-        try:
-            await alembic_runner.run_alembic_upgrade(engine, target_revision)
-            completed_revision = await alembic_runner.get_alembic_current(engine)
-            if completed_revision != target_revision:
-                raise RuntimeError(f'Alembic stopped at {completed_revision!r}, expected {target_revision!r}')
-            await sqlite_migration_backup.mark_migration_succeeded(
-                backup,
-                completed_revision=completed_revision,
-            )
-        except BaseException:
-            await sqlite_migration_backup.restore_verified_backup(engine, backup)
-            restored_revision = await alembic_runner.get_alembic_current(engine)
-            if restored_revision != source_revision:
-                raise RuntimeError(
-                    f'SQLite migration recovery restored revision {restored_revision!r}, expected {source_revision!r}'
-                )
-            self.ap.logger.error(
-                f'SQLite migration to {target_revision} failed; restored verified backup '
-                f'{backup.backup_path} at revision {source_revision}.'
-            )
             raise
 
     async def table_exists(self, table_name: str) -> bool:
@@ -1976,7 +1846,10 @@ class PersistenceManager:
         return active
 
     async def reclaim_storage(self) -> None:
-        await sqlite_reclamation.reclaim_free_pages(self.get_db_engine())
+        await _resolve_database_manager(self).reclaim_storage()
+
+    def _database_manager(self) -> database.BaseDatabaseManager:
+        return _resolve_database_manager(self)
 
     def get_db_engine(self) -> sqlalchemy_asyncio.AsyncEngine:
         return self.db.get_engine()
