@@ -12,7 +12,7 @@ import unittest
 
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
-REPO_ROOT = SCRIPTS_DIR.parent
+REPO_ROOT = SCRIPTS_DIR.parents[1]
 GATE = SCRIPTS_DIR / 'check_module_graph.py'
 GRAPH_FILE = SCRIPTS_DIR / 'module_graph.json'
 

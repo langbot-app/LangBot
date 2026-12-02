@@ -13,7 +13,7 @@ import unittest
 
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
-REPO_ROOT = SCRIPTS_DIR.parent
+REPO_ROOT = SCRIPTS_DIR.parents[1]
 GATE = SCRIPTS_DIR / 'check_storage_boundaries.py'
 BASELINE_FILE = SCRIPTS_DIR / 'storage_boundaries_baseline.json'
 READINESS_FILE = SCRIPTS_DIR / 'storage_boundaries_readiness.json'

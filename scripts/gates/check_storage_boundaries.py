@@ -17,7 +17,7 @@ This gate prevents business and domain modules from bypassing persistence abstra
   * ``pkg/persistence/`` (excluding frozen Alembic migrations) importing upper layers at
     runtime (outside ``if TYPE_CHECKING:``).
 
-Existing debt tracked in #3196 is recorded in ``scripts/storage_boundaries_baseline.json``
+Existing debt tracked in #3196 is recorded in ``scripts/gates/storage_boundaries_baseline.json``
 as a ratchet: any new or increased violation fails immediately with replacement guidance,
 while removing legacy debt prints a tightening hint (or fails under ``--strict-baseline``).
 """
@@ -36,7 +36,7 @@ import sys
 import tokenize
 
 
-DEFAULT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BASELINE = Path(__file__).resolve().with_name('storage_boundaries_baseline.json')
 DEFAULT_READINESS = Path(__file__).resolve().with_name('storage_boundaries_readiness.json')
 
@@ -433,7 +433,7 @@ def evaluate(
         elif len(found) < allowed:
             stale_notices.append(
                 f'{path}: {rule} baseline allows {allowed} but only {len(found)} remain '
-                '(run `python scripts/check_storage_boundaries.py --update-baseline`)'
+                '(run `python scripts/gates/check_storage_boundaries.py --update-baseline`)'
             )
 
     return failures, stale_notices
@@ -474,6 +474,19 @@ def _load_json_from_git_ref(root: Path, git_ref: str, rel_path: str) -> object:
         capture_output=True,
         text=True,
     )
+    if proc.returncode and rel_path in {
+        'scripts/gates/storage_boundaries_baseline.json',
+        'scripts/gates/storage_boundaries_readiness.json',
+    }:
+        # Base refs can predate the relocation of the gate manifests.
+        legacy_path = rel_path.replace('scripts/gates/', 'scripts/', 1)
+        legacy = subprocess.run(
+            ['git', '-C', str(root), 'show', f'{git_ref}:{legacy_path}'],
+            capture_output=True,
+            text=True,
+        )
+        if legacy.returncode == 0:
+            proc = legacy
     if proc.returncode != 0:
         detail = proc.stderr.strip() or f'exit code {proc.returncode}'
         raise ValueError(f'Failed to load {rel_path} from git ref {git_ref!r}: {detail}')
@@ -491,7 +504,7 @@ def load_baseline_from_ref_or_path(root: Path, baseline_path: Path, base_spec: s
     candidate = Path(base_spec)
     if candidate.is_file():
         return load_baseline(candidate)
-    rel_path = _repo_rel_or_default(root, baseline_path, 'scripts/storage_boundaries_baseline.json')
+    rel_path = _repo_rel_or_default(root, baseline_path, 'scripts/gates/storage_boundaries_baseline.json')
     raw = _load_json_from_git_ref(root, base_spec, rel_path)
     return _parse_baseline(raw, f'{base_spec}:{rel_path}')
 
@@ -513,7 +526,7 @@ def load_readiness_from_ref_or_path(root: Path, readiness_path: Path, base_spec:
     candidate = Path(base_spec)
     if candidate.is_file():
         return load_readiness(candidate)
-    rel_path = _repo_rel_or_default(root, readiness_path, 'scripts/storage_boundaries_readiness.json')
+    rel_path = _repo_rel_or_default(root, readiness_path, 'scripts/gates/storage_boundaries_readiness.json')
     raw = _load_json_from_git_ref(root, base_spec, rel_path)
     return _parse_readiness(raw, f'{base_spec}:{rel_path}')
 
@@ -582,7 +595,7 @@ def validate_readiness(
     baseline: dict[str, dict[str, int]],
     readiness: dict[str, dict[str, dict]],
     *,
-    source_label: str = 'scripts/storage_boundaries_readiness.json',
+    source_label: str = 'scripts/gates/storage_boundaries_readiness.json',
 ) -> list[str]:
     errors: list[str] = []
     if not isinstance(readiness, dict):
@@ -725,14 +738,14 @@ def check_refactor_admission(
         validate_readiness(
             base_baseline,
             base_readiness,
-            source_label='base:scripts/storage_boundaries_readiness.json',
+            source_label='base:scripts/gates/storage_boundaries_readiness.json',
         )
     )
     errors.extend(
         validate_readiness(
             target_baseline,
             target_readiness,
-            source_label='target:scripts/storage_boundaries_readiness.json',
+            source_label='target:scripts/gates/storage_boundaries_readiness.json',
         )
     )
     if errors:
@@ -750,7 +763,7 @@ def check_refactor_admission(
             unexpected = sorted(set(target_items.keys()) - set(base_items.keys()))
             if unexpected:
                 errors.append(
-                    f'scripts/storage_boundaries_readiness.json: UNKNOWN_REMAINING_ITEM_ID '
+                    f'scripts/gates/storage_boundaries_readiness.json: UNKNOWN_REMAINING_ITEM_ID '
                     f'{file_path}:{rule} target contains item IDs not in base: {unexpected}'
                 )
                 continue
@@ -764,7 +777,7 @@ def check_refactor_admission(
                     and item['mutation_status'] == 'verified'
                 ):
                     errors.append(
-                        f'scripts/storage_boundaries_baseline.json: UNADMITTED_REFACTOR '
+                        f'scripts/gates/storage_boundaries_baseline.json: UNADMITTED_REFACTOR '
                         f'{item_id} ({file_path}:{rule}) reduced/removed without base admission '
                         f'(coverage_tier={item["coverage_tier"]!r}, '
                         f'mutation_status={item["mutation_status"]!r}, '

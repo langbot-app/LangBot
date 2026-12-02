@@ -11,7 +11,7 @@ import unittest
 
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
-REPO_ROOT = SCRIPTS_DIR.parent
+REPO_ROOT = SCRIPTS_DIR.parents[1]
 GATE = SCRIPTS_DIR / 'check_refactor_readiness.py'
 
 
@@ -36,7 +36,7 @@ class RefactorReadinessGateTests(unittest.TestCase):
         _git(root, 'init')
         _git(root, 'config', 'user.email', 'test@example.com')
         _git(root, 'config', 'user.name', 'Test User')
-        scripts_dir = root / 'scripts'
+        scripts_dir = root / 'scripts/gates'
         scripts_dir.mkdir(parents=True, exist_ok=True)
 
         graph = {
@@ -137,7 +137,7 @@ class RefactorReadinessGateTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._init_repo_with_base(root)
-            scripts_dir = root / 'scripts'
+            scripts_dir = root / 'scripts/gates'
             graph_file = scripts_dir / 'module_graph.json'
             baseline_file = scripts_dir / 'storage_boundaries_baseline.json'
             readiness_file = scripts_dir / 'storage_boundaries_readiness.json'

@@ -33,7 +33,7 @@ jobs:
           fi
 
       - name: Stamp build revision
-        run: python3 scripts/stamp_build_revision.py
+        run: python3 scripts/build/stamp_build_revision.py
 
       - name: Make Temp Directory
         run: |
@@ -85,5 +85,5 @@ jobs:
         run: |
           # 本目录下所有文件打包成zip
           zip -r "$RUNNER_TEMP/langbot-${{ steps.check_version.outputs.version }}-all.zip" . -x 'plugins/*' '*.lbpkg' '.git/*' 'sdk/tests/*' 'sdk/examples/*' 'sdk/docs/*' 'sdk/scripts/*' 'sdk/local_e2e/*' 'sdk/data/*' '*/.venv/*' '*/__pycache__/*' '*/.pytest_cache/*' '*/.mypy_cache/*' '*/.ruff_cache/*' '*.pyc'
-          python3 scripts/check_core_artifacts.py --source "$RUNNER_TEMP/langbot-${{ steps.check_version.outputs.version }}-all.zip"
+          python3 scripts/build/check_core_artifacts.py --source "$RUNNER_TEMP/langbot-${{ steps.check_version.outputs.version }}-all.zip"
           gh release upload ${{ github.event.release.tag_name }} "$RUNNER_TEMP/langbot-${{ steps.check_version.outputs.version }}-all.zip"

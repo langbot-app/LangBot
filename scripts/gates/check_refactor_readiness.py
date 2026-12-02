@@ -2,9 +2,9 @@
 
 Checks both architectural debt inventories against their readiness manifests:
 1. Module dependency graph ``legacy_upward_depends_on`` / ``legacy_upward_readiness``
-   (``scripts/module_graph.json``).
-2. Storage & layer boundary ratchet ``scripts/storage_boundaries_baseline.json`` /
-   ``scripts/storage_boundaries_readiness.json``.
+   (``scripts/gates/module_graph.json``).
+2. Storage & layer boundary ratchet ``scripts/gates/storage_boundaries_baseline.json`` /
+   ``scripts/gates/storage_boundaries_readiness.json``.
 
 Modes:
 - ``--summary``: validate both readiness manifests and print current readiness counts.
@@ -31,7 +31,7 @@ import check_module_graph as module_graph_gate  # noqa: E402
 import check_storage_boundaries as storage_gate  # noqa: E402
 
 
-DEFAULT_ROOT = SCRIPTS_DIR.parent
+DEFAULT_ROOT = SCRIPTS_DIR.parents[1]
 
 
 def _load_target_graph(root: Path, graph_path: Path, target_ref: str | None) -> dict:

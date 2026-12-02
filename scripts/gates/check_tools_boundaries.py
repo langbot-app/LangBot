@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tokenize
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 LAYERS = ('base', 'capabilities', 'cases', 'evaluation', 'runners')
 REMOVED_LAYERS = ('entrypoints', 'regression')
 

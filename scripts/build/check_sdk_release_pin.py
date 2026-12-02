@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SDK_PACKAGE = 'langbot-plugin'
 SHIPPED_SDK_PATHS = ('sdk/src', 'sdk/pyproject.toml')
 

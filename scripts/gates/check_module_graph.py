@@ -2,7 +2,7 @@
 
 Inspired by Tach / architectural fitness functions, this zero-dependency static gate:
 1. Requires every top-level package under ``src/langbot/pkg/`` to be explicitly declared in
-   ``scripts/module_graph.json``.
+   ``scripts/gates/module_graph.json``.
 2. Enforces layer direction: ``depends_on`` may only declare same-layer or downward
    dependencies; historical upward edges live in shrink-only ``legacy_upward_depends_on``.
 3. Rejects any runtime cross-package import (outside ``if TYPE_CHECKING:`` and frozen
@@ -86,13 +86,23 @@ def load_graph_from_ref_or_path(root: Path, graph_path: Path, base_spec: str) ->
     try:
         rel_graph = graph_path.resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
-        rel_graph = 'scripts/module_graph.json'
+        rel_graph = 'scripts/gates/module_graph.json'
 
     proc = subprocess.run(
         ['git', '-C', str(root), 'show', f'{base_spec}:{rel_graph}'],
         capture_output=True,
         text=True,
     )
+    if proc.returncode and rel_graph == 'scripts/gates/module_graph.json':
+        # Base refs can predate the relocation of the gate manifests.
+        legacy = subprocess.run(
+            ['git', '-C', str(root), 'show', f'{base_spec}:scripts/module_graph.json'],
+            capture_output=True,
+            text=True,
+        )
+        if legacy.returncode == 0:
+            proc = legacy
+            rel_graph = 'scripts/module_graph.json'
     if proc.returncode != 0:
         detail = proc.stderr.strip() or f'exit code {proc.returncode}'
         raise ValueError(f'Failed to load base module graph from {base_spec!r} ({rel_graph}): {detail}')
@@ -100,7 +110,7 @@ def load_graph_from_ref_or_path(root: Path, graph_path: Path, base_spec: str) ->
     return _parse_graph(raw, f'{base_spec}:{rel_graph}')
 
 
-def validate_readiness(graph: dict, *, source_label: str = 'scripts/module_graph.json') -> list[GraphViolation]:
+def validate_readiness(graph: dict, *, source_label: str = 'scripts/gates/module_graph.json') -> list[GraphViolation]:
     modules = graph['modules']
     violations: list[GraphViolation] = []
 
@@ -118,7 +128,7 @@ def validate_readiness(graph: dict, *, source_label: str = 'scripts/module_graph
                         detail=f'legacy upward edge `{mod} -> {dep}` is missing `legacy_upward_readiness[{dep!r}]`',
                         guidance=(
                             'declare coverage_tier, mutation_status, refactor_admitted, tests, and notes '
-                            'under `legacy_upward_readiness` in scripts/module_graph.json'
+                            'under `legacy_upward_readiness` in scripts/gates/module_graph.json'
                         ),
                     )
                 )
@@ -261,8 +271,8 @@ def validate_readiness(graph: dict, *, source_label: str = 'scripts/module_graph
 
 def check_refactor_admission(base_graph: dict, target_graph: dict) -> list[GraphViolation]:
     violations: list[GraphViolation] = []
-    violations.extend(validate_readiness(base_graph, source_label='base:scripts/module_graph.json'))
-    violations.extend(validate_readiness(target_graph, source_label='target:scripts/module_graph.json'))
+    violations.extend(validate_readiness(base_graph, source_label='base:scripts/gates/module_graph.json'))
+    violations.extend(validate_readiness(target_graph, source_label='target:scripts/gates/module_graph.json'))
     if violations:
         return violations
 
@@ -288,7 +298,7 @@ def check_refactor_admission(base_graph: dict, target_graph: dict) -> list[Graph
         ):
             violations.append(
                 GraphViolation(
-                    path='scripts/module_graph.json',
+                    path='scripts/gates/module_graph.json',
                     line=1,
                     code='UNADMITTED_REFACTOR',
                     detail=(
@@ -396,17 +406,17 @@ def check_repo(
                 line=1,
                 code='UNREGISTERED_MODULE',
                 detail=f'top-level package `langbot.pkg.{missing}` is not declared in module_graph.json',
-                guidance='declare its layer and allowed `depends_on` in scripts/module_graph.json',
+                guidance='declare its layer and allowed `depends_on` in scripts/gates/module_graph.json',
             )
         )
     for ghost in sorted(declared_pkgs - actual_pkgs):
         violations.append(
             GraphViolation(
-                path='scripts/module_graph.json',
+                path='scripts/gates/module_graph.json',
                 line=1,
                 code='STALE_DECLARED_MODULE',
                 detail=f'declared module `langbot.pkg.{ghost}` does not exist under src/langbot/pkg/',
-                guidance='remove obsolete entry from scripts/module_graph.json',
+                guidance='remove obsolete entry from scripts/gates/module_graph.json',
             )
         )
 
@@ -422,7 +432,7 @@ def check_repo(
             if src_rank is not None and dep_rank is not None and dep_rank > src_rank:
                 violations.append(
                     GraphViolation(
-                        path='scripts/module_graph.json',
+                        path='scripts/gates/module_graph.json',
                         line=1,
                         code='UPWARD_DEPENDENCY_IN_DEPENDS_ON',
                         detail=(
@@ -441,7 +451,7 @@ def check_repo(
             if dep in depends_on:
                 violations.append(
                     GraphViolation(
-                        path='scripts/module_graph.json',
+                        path='scripts/gates/module_graph.json',
                         line=1,
                         code='INVALID_LEGACY_UPWARD_EDGE',
                         detail=f'`{mod} -> {dep}` is duplicated in both `depends_on` and `legacy_upward_depends_on`',
@@ -454,7 +464,7 @@ def check_repo(
             elif src_rank is not None and dep_rank is not None and dep_rank <= src_rank:
                 violations.append(
                     GraphViolation(
-                        path='scripts/module_graph.json',
+                        path='scripts/gates/module_graph.json',
                         line=1,
                         code='INVALID_LEGACY_UPWARD_EDGE',
                         detail=(
@@ -523,7 +533,7 @@ def check_repo(
                             guidance = (
                                 'keep dependencies aligned with the architecture graph, use '
                                 '`if typing.TYPE_CHECKING:` for type-only imports, or explicitly '
-                                'review and update `depends_on` in scripts/module_graph.json'
+                                'review and update `depends_on` in scripts/gates/module_graph.json'
                             )
                         violations.append(
                             GraphViolation(
@@ -563,12 +573,12 @@ def check_repo(
             if dep not in observed_edges.get(mod, set()):
                 violations.append(
                     GraphViolation(
-                        path='scripts/module_graph.json',
+                        path='scripts/gates/module_graph.json',
                         line=1,
                         code='STALE_LEGACY_UPWARD_EDGE',
                         detail=f'legacy upward dependency `{mod} -> {dep}` is no longer imported at runtime',
                         guidance=(
-                            'remove it from `legacy_upward_depends_on` in scripts/module_graph.json '
+                            'remove it from `legacy_upward_depends_on` in scripts/gates/module_graph.json '
                             'to ratchet down debt'
                         ),
                     )

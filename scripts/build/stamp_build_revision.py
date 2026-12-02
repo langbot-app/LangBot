@@ -20,4 +20,4 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--revision')
     args = parser.parse_args()
-    print(stamp(Path(__file__).resolve().parents[1], args.revision))
+    print(stamp(Path(__file__).resolve().parents[2], args.revision))

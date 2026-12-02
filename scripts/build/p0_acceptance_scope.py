@@ -12,8 +12,8 @@ import subprocess
 IMAGE_INPUTS = {
     '.github/actions/classify-test-changes/action.yml',
     '.github/actions/classify-test-changes/classify.py',
-    'scripts/check_core_artifacts.py',
-    'scripts/stamp_build_revision.py',
+    'scripts/build/check_core_artifacts.py',
+    'scripts/build/stamp_build_revision.py',
     'web/package.json',
     'web/pnpm-lock.yaml',
 }
@@ -31,7 +31,7 @@ def select(paths):
             'pytest.ini',
             'tests/conftest.py',
             'tests/e2e/conftest.py',
-            'scripts/p0_acceptance_scope.py',
+            'scripts/build/p0_acceptance_scope.py',
             'tests/utils/required_suites.py',
             'tests/e2e/test_image_upgrade.py',
             'tests/integration/api/test_plugin_permission_lifecycle.py',
