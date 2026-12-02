@@ -439,6 +439,96 @@ async def test_external_artifact_delete_failure_retries_on_next_sweep(external_a
         assert await connection.scalar(sa.select(ContentObject.ref).where(ContentObject.ref == content_ref)) is None
 
 
+@pytest.mark.asyncio
+async def test_orphaned_external_backend_error_does_not_block_other_collections(external_artifact_service):
+    service, content, engine = external_artifact_service
+    bad_ref = 'ct1_' + '1' * 64
+    good_orphan_ref = 'ct1_' + '2' * 64
+    live_artifact_id = 'art_' + '3' * 32
+    live_content_ref = 'ct1_' + '3' * 64
+    deleted_keys = []
+
+    async def delete(key):
+        deleted_keys.append(key)
+
+    good_provider = SimpleNamespace(delete=delete)
+
+    async def resolve_s3(backend, locator=None):
+        if backend == 'removed-s3':
+            raise RuntimeError('S3 backend removed')
+        return good_provider, {}
+
+    content._s3 = AsyncMock(side_effect=resolve_s3)
+    content._validate = AsyncMock()
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.insert(ContentObject).values(
+                [
+                    {
+                        'ref': bad_ref,
+                        'workspace_uuid': WORKSPACE,
+                        'owner_type': 'artifact',
+                        'owner': 'art_' + '1' * 32,
+                        'key': 'art_' + '1' * 32,
+                        'digest': '1' * 64,
+                        'size': 3,
+                        'backend': 'removed-s3',
+                        'locator': {'key': 'content/legacy-missing'},
+                        'value': None,
+                    },
+                    {
+                        'ref': good_orphan_ref,
+                        'workspace_uuid': WORKSPACE,
+                        'owner_type': 'artifact',
+                        'owner': 'art_' + '2' * 32,
+                        'key': 'art_' + '2' * 32,
+                        'digest': '2' * 64,
+                        'size': 3,
+                        'backend': 's3',
+                        'locator': {'key': 'content/good-orphan'},
+                        'value': None,
+                    },
+                    {
+                        'ref': live_content_ref,
+                        'workspace_uuid': WORKSPACE,
+                        'owner_type': 'artifact',
+                        'owner': live_artifact_id,
+                        'key': live_artifact_id,
+                        'digest': '3' * 64,
+                        'size': 3,
+                        'backend': 's3',
+                        'locator': {'key': 'content/expired-after-orphan'},
+                        'value': None,
+                    },
+                ]
+            )
+        )
+        await connection.execute(
+            sa.insert(Artifact).values(
+                id=live_artifact_id,
+                workspace_uuid=WORKSPACE,
+                owner_type='account',
+                owner_id=ACCOUNT,
+                name='expired.bin',
+                mime_type='application/octet-stream',
+                size=3,
+                digest='3' * 64,
+                content_ref=live_content_ref,
+                expires_at=dt.datetime.now(dt.UTC) - dt.timedelta(seconds=1),
+            )
+        )
+
+    assert await service.collect_expired(_execution_context(), limit=10) == 2
+    assert deleted_keys == ['content/good-orphan', 'content/expired-after-orphan']
+    async with engine.connect() as connection:
+        assert await connection.scalar(sa.select(ContentObject.ref).where(ContentObject.ref == bad_ref)) == bad_ref
+        assert await connection.scalar(sa.select(ContentObject.ref).where(ContentObject.ref == good_orphan_ref)) is None
+        assert await connection.scalar(sa.select(Artifact.id).where(Artifact.id == live_artifact_id)) is None
+        assert (
+            await connection.scalar(sa.select(ContentObject.ref).where(ContentObject.ref == live_content_ref)) is None
+        )
+
+
 def _run(awaitable):
     import asyncio
 

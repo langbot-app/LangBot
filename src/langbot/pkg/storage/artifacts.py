@@ -1159,8 +1159,8 @@ class ArtifactService:
         return collected
 
     async def _delete_orphaned_external_content(self, context, content_ref: str, backend: str, locator: dict) -> bool:
-        external_provider, _ = await self.content._s3(backend, locator)
         try:
+            external_provider, _ = await self.content._s3(backend, locator)
             await external_provider.delete(locator['key'])
         except Exception:
             self.ap.logger.exception('Artifact external object deletion failed; ContentObject retained for retry')
@@ -1210,8 +1210,11 @@ class ArtifactService:
             )
         swept = 0
         for item in orphans:
-            if await self._delete_orphaned_external_content(context, item['ref'], item['backend'], item['locator']):
-                swept += 1
+            try:
+                if await self._delete_orphaned_external_content(context, item['ref'], item['backend'], item['locator']):
+                    swept += 1
+            except Exception:
+                self.ap.logger.exception('Orphaned external content sweep failed; ContentObject retained for retry')
         return swept
 
     async def _collect_one(self, context, artifact_id):
