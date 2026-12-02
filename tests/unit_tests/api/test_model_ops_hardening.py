@@ -152,17 +152,49 @@ async def test_inline_provider_name_keeps_the_host_and_port(tenant_services):
 
 
 async def test_scan_failure_logs_provider_identity_without_requester_credentials(tenant_services, caplog):
+    import quart
+
+    from langbot.pkg.api.http.controller.groups.provider.providers import ModelProvidersRouterGroup
+
     ap, _ = tenant_services
     ap.logger = logging.getLogger(__name__)
     ap.model_mgr.load_provider.return_value = SimpleNamespace(
         token_mgr=SimpleNamespace(tokens=[]),
-        requester=SimpleNamespace(scan_models=AsyncMock(side_effect=RuntimeError(RAW_URL))),
+        requester=SimpleNamespace(
+            scan_models=AsyncMock(side_effect=RuntimeError(f'request failed for {RAW_URL} with secret-a'))
+        ),
     )
-    with caplog.at_level(logging.WARNING), pytest.raises(ValueError):
+    with caplog.at_level(logging.WARNING), pytest.raises(ValueError) as exc_info:
         await ap.provider_service.scan_provider_models(WORKSPACE_A, 'provider-a')
     assert 'provider-a' in caplog.text
-    assert 'password' not in caplog.text
-    assert 'token=first' not in caplog.text
+    for leaked in ('password', 'token=first', 'secret-a'):
+        assert leaked not in caplog.text
+        assert leaked not in str(exc_info.value)
+    assert MASKED_URL in str(exc_info.value)
+
+    # Verify the HTTP route returns a redacted 400 JSON body.
+    app = quart.Quart(__name__)
+    account = SimpleNamespace(uuid='account-a', user='user@example.com')
+    access = SimpleNamespace(
+        workspace=SimpleNamespace(uuid=WORKSPACE_A),
+        membership=SimpleNamespace(uuid='membership-a', role='owner', projection_revision=1),
+        execution=SimpleNamespace(instance_uuid='instance-a', placement_generation=1),
+    )
+    ap.user_service = SimpleNamespace(get_authenticated_account=AsyncMock(return_value=account))
+    ap.apikey_service = SimpleNamespace(authenticate_api_key=AsyncMock(return_value=None))
+    ap.workspace_collaboration_service = SimpleNamespace(resolve_account_workspace=AsyncMock(return_value=access))
+    group = ModelProvidersRouterGroup(ap, app)
+    await group.initialize()
+    client = app.test_client()
+    response = await client.get(
+        '/api/v1/provider/providers/provider-a/scan-models',
+        headers={'Authorization': 'Bearer test-token'},
+    )
+    assert response.status_code == 400
+    body = await response.get_json()
+    for leaked in ('password', 'token=first', 'secret-a'):
+        assert leaked not in body['msg']
+    assert MASKED_URL in body['msg']
 
 
 def _context(*permissions):

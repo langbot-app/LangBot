@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from urllib.parse import urlsplit
 
@@ -22,6 +23,18 @@ from .secrets import (
     restore_url_secret_placeholders,
 )
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
+
+
+_ERROR_URL_RE = re.compile(r'https?://[^\s\'",;>)\]]+')
+
+
+def _sanitize_provider_error(exc: Exception, provider: dict | None = None) -> str:
+    message = _ERROR_URL_RE.sub(lambda match: redact_url_secrets(match.group(0)), str(exc))
+    if isinstance(provider, dict):
+        for raw_key in provider.get('api_keys') or []:
+            if isinstance(raw_key, str) and raw_key:
+                message = message.replace(raw_key, SECRET_MASK)
+    return message or type(exc).__name__
 
 
 def _url_authority(base_url: str) -> str:
@@ -511,7 +524,7 @@ class ModelProviderService:
             raise ValueError('current provider does not support model scanning')
         except Exception as exc:
             self.ap.logger.warning('Model scan failed for provider %s (%s)', provider_uuid, type(exc).__name__)
-            raise ValueError(str(exc)) from exc
+            raise ValueError(_sanitize_provider_error(exc, provider)) from exc
 
         if isinstance(scan_result, dict):
             scanned_models = scan_result.get('models', [])
