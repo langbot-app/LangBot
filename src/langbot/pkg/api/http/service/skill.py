@@ -203,12 +203,18 @@ class SkillService:
         previous = await repository.get_skill_package(
             execution_context, skill_name, current['revision'], metadata_only=True
         )
-        before = {entry['path']: entry for entry in previous['manifest']['files']}
+        return self._revision_plan(
+            context, skill_name, current['revision'], proposed['revision'], previous['manifest'], manifest
+        )
+
+    @staticmethod
+    def _revision_plan(context, skill_name, base_revision, proposed_revision, previous, manifest):
+        before = {entry['path']: entry for entry in previous['files']}
         after = {entry['path']: entry for entry in manifest['files']}
         return {
             'skill_name': skill_name,
-            'base_revision': current['revision'],
-            'proposed_revision': proposed['revision'],
+            'base_revision': base_revision,
+            'proposed_revision': proposed_revision,
             'dry_run': True,
             'required_permissions': ['resource.view', 'resource.manage'],
             'can_publish': has_permission(context, Permission.RESOURCE_MANAGE),
@@ -230,6 +236,22 @@ class SkillService:
                 raise ValueError(t('Skill package name must match the requested Skill'))
             _, manifest = store._package_manifest(proposed['package_root'])
             return proposed, manifest
+
+    async def select_retained_revision(
+        self, context: RequestContext, skill_name: str, revision: str, base_revision: str, *, apply: bool
+    ) -> dict:
+        require_permission(context, Permission.RESOURCE_VIEW)
+        if apply:
+            require_permission(context, Permission.RESOURCE_MANAGE)
+        skill_name = SkillStore._validate_skill_name(skill_name)
+        before, after = await self._repository().select_retained_revision(
+            context, skill_name, revision, base_revision, apply=apply
+        )
+        plan = self._revision_plan(context, skill_name, base_revision, revision, before, after)
+        if apply:
+            await self._reload_skills(context)
+            plan.update(dry_run=False, skill={'name': skill_name, 'revision': revision})
+        return plan
 
     async def publish_skill_package(
         self, context: RequestContext, skill_name: str, file_bytes: bytes, base_revision: str

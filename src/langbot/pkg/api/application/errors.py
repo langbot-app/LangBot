@@ -29,6 +29,13 @@ def error_from_exception(exc: Exception, *, operation_id: str = '') -> Applicati
         return exc.error
     if isinstance(exc, AuthorizationError):
         return ApplicationAPIError(exc.error_code, str(exc), exc.status_code)
+    if operation_id in {'skill.revision.preview', 'skill.revision.restore'}:
+        from langbot_plugin.skill_store import SkillRevisionConflictError, SkillRevisionNotFoundError
+
+        if isinstance(exc, SkillRevisionConflictError):
+            return ApplicationAPIError('skill_revision_conflict', str(exc), 409)
+        if isinstance(exc, SkillRevisionNotFoundError):
+            return ApplicationAPIError('resource_not_found', 'Resource not found', 404)
     if isinstance(exc, (WorkspaceNotFoundError, FileNotFoundError)):
         return ApplicationAPIError('resource_not_found', 'Resource not found', 404)
     if isinstance(exc, WorkspaceExecutionUnavailableError):

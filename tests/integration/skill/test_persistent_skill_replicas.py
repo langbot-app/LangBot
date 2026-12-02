@@ -493,6 +493,51 @@ async def test_list_retained_skill_revisions(replicas):
     assert missing.status_code == 404 and (await missing.get_json())['code'] == 'resource_not_found'
 
 
+@pytest.mark.contract('skill_publication_recovery')
+@pytest.mark.parametrize('skill_backend', ['database', 'filesystem'])
+async def test_restore_exact_retained_skill_revisions(replicas, skill_backend):
+    a, b = replicas.a, replicas.b
+    if skill_backend == 'filesystem':
+        for replica in (a, b):
+            replica.app.instance_config.data['skills'] = {
+                'persistence': 'filesystem',
+                'root': str(a.root / 'shared-skills'),
+            }
+            replica.app.skill_repository = SkillRepository(replica.app)
+    headers = _auth(replicas.token, a.context.workspace_uuid)
+    url = f'/api/v1/skills/{_NAME}'
+    created = await _data(
+        await a.client.post('/api/v1/skills', headers=headers, json={'name': _NAME, 'description': 'First'})
+    )
+    first = created['skill']
+    initial_zip = await (await b.client.get(f'{url}/package', headers=headers)).get_data()
+    edited = await _data(
+        await a.client.put(url, headers=headers, json={'base_revision': first['revision'], 'description': 'Second'})
+    )
+    base = edited['skill']['revision']
+    assert base != first['revision']
+    payload = {'skill_name': _NAME, 'revision': first['revision'], 'base_revision': base}
+    prefix = '/api/v1/operations/skill.revision.'
+    preview = await _data(await b.client.post(prefix + 'preview', headers=headers, json=payload))
+    assert preview['dry_run'] is True and preview['proposed_revision'] == first['revision']
+    assert preview['changes'] == {'added': [], 'deleted': [], 'modified': ['SKILL.md']}
+    assert (await _data(await a.client.get(url, headers=headers)))['skill']['revision'] == base
+    restored = await _data(await b.client.post(prefix + 'restore', headers=headers, json=payload))
+    assert restored['dry_run'] is False and restored['skill'] == {'name': _NAME, 'revision': first['revision']}
+    actual = (await _data(await a.client.get(url, headers=headers)))['skill']
+    assert actual['description'] == 'First' and actual['created_at'] == first['created_at']
+    assert await (await a.client.get(f'{url}/package', headers=headers)).get_data() == initial_zip
+    for operation in ('preview', 'restore'):
+        stale = await b.client.post(prefix + operation, headers=headers, json=payload)
+        assert stale.status_code == 409 and (await stale.get_json())['code'] == 'skill_revision_conflict'
+        missing = await b.client.post(
+            prefix + operation,
+            headers=headers,
+            json={**payload, 'base_revision': first['revision'], 'revision': 'sha256:' + '0' * 64},
+        )
+        assert missing.status_code == 404 and (await missing.get_json())['code'] == 'resource_not_found'
+
+
 @pytest.mark.contract('persistent_media_isolation')
 async def test_persistent_public_media_and_private_uploads_cross_replicas(replicas):
     a, b = replicas.a, replicas.b

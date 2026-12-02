@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import datetime
 import hashlib
 import mimetypes
 import os
@@ -170,6 +171,59 @@ class SkillRepository:
         if self._database is None:
             raise SkillRevisionListingUnavailable
         return await self._database.list_retained_revisions(execution_context, name, limit, after_revision)
+
+    async def select_retained_revision(
+        self, context: TenantContext, name: str, revision: str, base_revision: str, *, apply: bool
+    ):
+        context = await self._validated_execution_context(context)
+        name = SkillStore._validate_skill_name(name)
+        if self._database is not None:
+            return await self._database.select_retained_revision(context, name, revision, base_revision, apply=apply)
+        namespace = self._namespace(context)
+        async with self._workspace_lock(namespace):
+            with blocking_work_scope(f'skill:{namespace}'):
+                return await run_blocking_atomic(
+                    self._select_filesystem_revision,
+                    self._store.scoped(namespace),
+                    name,
+                    revision,
+                    base_revision,
+                    apply,
+                )
+
+    @staticmethod
+    def _select_filesystem_revision(store: SkillStore, name: str, revision: str, base_revision: str, apply: bool):
+        def verified_publication(digest: str, registry: dict):
+            skill = store._load_published_skill(name, revision=digest, registry=registry)
+            actual, manifest = store._package_manifest(skill['package_root'])
+            if actual != digest:
+                raise ValueError('Retained Skill publication does not match its identity')
+            store._require_matching_revision_manifest(store._revision_directory(digest), digest, manifest)
+            return skill, manifest
+
+        # Share the SDK's cross-process lock with edits, deletion and package publication.
+        with store._skill_lock(name):
+            registry = store._read_registry(name)
+            if registry is None:
+                raise FileNotFoundError('Skill not found')
+            store._require_base_revision(name, registry, base_revision)
+            _, before = verified_publication(base_revision, registry)
+            if revision == base_revision:
+                return before, before
+            skill, after = verified_publication(revision, registry)
+            if apply:
+                store._write_registry_atomic(
+                    name,
+                    {
+                        **registry,
+                        'current_revision': revision,
+                        'updated_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                        'metadata': {
+                            key: skill[key] for key in ('display_name', 'description', 'entry_file', 'python_project')
+                        },
+                    },
+                )
+            return before, after
 
     async def get_skill(
         self,

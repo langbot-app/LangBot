@@ -2248,6 +2248,22 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='read',
         exposure='all',
     ),
+    'skill.revision.preview': OperationDoc(
+        domain='skill',
+        label={'zh_Hans': '预览技能版本恢复', 'en_US': 'Preview Skill Revision Restore'},
+        summary='Compare the current Skill with a retained publication before restoring it.',
+        description='Requires resource.view and a matching base_revision. Returns the paths added, modified and removed by switching to the selected revision.',
+        risk='read',
+        exposure='all',
+    ),
+    'skill.revision.restore': OperationDoc(
+        domain='skill',
+        label={'zh_Hans': '恢复保留的技能版本', 'en_US': 'Restore Retained Skill Revision'},
+        summary='Make an existing immutable publication the current Skill revision.',
+        description='Requires resource.manage, resource.view and the reviewed base_revision. An outdated base fails without changing the registered Skill.',
+        risk='write',
+        exposure='all',
+    ),
     'skill.package.preview': OperationDoc(
         domain='skill',
         label={'zh_Hans': '预览技能整包更新', 'en_US': 'Preview Skill Package Update'},

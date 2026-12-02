@@ -10,7 +10,7 @@ from functools import lru_cache
 from uuid import UUID
 
 from pydantic import Field, create_model
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 from ..authz import Permission, require_permission
 from ..context import PrincipalType
@@ -1711,6 +1711,23 @@ class SkillRevisionPage(TypedDict):
     next_after_revision: str | None
 
 
+class SkillRevisionSelectionInput(Input):
+    skill_name: str = Field(min_length=1, max_length=64)
+    revision: str = Field(pattern=r'^sha256:[0-9a-f]{64}$')
+    base_revision: str = Field(pattern=r'^sha256:[0-9a-f]{64}$')
+
+
+class SkillRevisionPlan(TypedDict):
+    skill_name: str
+    base_revision: str
+    proposed_revision: str
+    dry_run: bool
+    required_permissions: list[str]
+    can_publish: bool
+    changes: dict[str, list[str]]
+    skill: NotRequired[dict[str, str]]
+
+
 class BotUUIDInput(Input):
     bot_uuid: str = Field(min_length=1, description='UUID of the bot; get it from bot.list')
 
@@ -1960,6 +1977,27 @@ def _special_operations():
             lambda ap, context, payload: ap.skill_service.list_skill_revisions(context, **payload.model_dump()),
             SkillRevisionListInput,
             SkillRevisionPage,
+            principals=members,
+        ),
+        Operation(
+            'skill.revision.preview',
+            Permission.RESOURCE_VIEW,
+            lambda ap, context, payload: ap.skill_service.select_retained_revision(
+                context, **payload.model_dump(), apply=False
+            ),
+            SkillRevisionSelectionInput,
+            SkillRevisionPlan,
+            principals=members,
+        ),
+        Operation(
+            'skill.revision.restore',
+            Permission.RESOURCE_MANAGE,
+            lambda ap, context, payload: ap.skill_service.select_retained_revision(
+                context, **payload.model_dump(), apply=True
+            ),
+            SkillRevisionSelectionInput,
+            SkillRevisionPlan,
+            True,
             principals=members,
         ),
         Operation(
