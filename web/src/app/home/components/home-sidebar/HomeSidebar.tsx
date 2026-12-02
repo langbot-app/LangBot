@@ -2385,7 +2385,8 @@ export default function HomeSidebar({
                   </SidebarMenuButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
-                  className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg"
+                  // Scrolls on short screens without a scrollbar gutter beside the entries.
+                  className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                   side={isMobile ? 'bottom' : 'right'}
                   align="end"
                   sideOffset={4}
@@ -2440,7 +2441,7 @@ export default function HomeSidebar({
                   {/* Every settings section, in the order of the settings dialog. */}
                   {(['workspace', 'personal'] as const).map((group) => (
                     <DropdownMenuGroup key={group}>
-                      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                      <DropdownMenuLabel className="py-1 text-xs font-normal text-muted-foreground">
                         {t(`settingsDialog.groups.${group}`)}
                       </DropdownMenuLabel>
                       {settingsNavItems
@@ -2449,6 +2450,7 @@ export default function HomeSidebar({
                           <DropdownMenuItem
                             key={item.id}
                             data-settings-entry={item.id}
+                            className="py-1"
                             onClick={() => {
                               setUserMenuOpen(false);
                               openSettings(item.id);
