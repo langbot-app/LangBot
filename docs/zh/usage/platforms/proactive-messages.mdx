@@ -1,0 +1,33 @@
+---
+title: "主动消息"
+description: "各消息平台是否允许机器人主动发消息（定时任务、提醒、工作流发送），以及平台规定的时间窗和限额。"
+---
+定时任务、会话提醒和工作流的「发送消息」步骤都是机器人**先开口**：用户刚才并没有发消息。各平台对这种主动消息的规定差别很大，有的随时可以发，有的只能在用户发言后的一段时间内发，有的按月计费。
+
+在定时任务编辑器里选好机器人、在机器人详情页选好平台后，都会显示这个平台的规定；Agent 在受限平台上设置提醒时，也会被告知这些限制并提醒用户。
+
+下表根据各平台官方开发文档整理，核对日期为 2026-12-02。平台会调整规则，以官方文档为准。
+
+| 平台 | 能否主动发 | 条件与限额 | 官方说明 |
+| --- | --- | --- | --- |
+| QQ 官方机器人 | 受限 | 收到消息后 60 分钟内可回复（私聊最多 4 条、群聊 5 条）；私聊之后只能在用户最后一次发言后 30 天内按时间段各发 1 条召回消息，用户可关闭主动消息；群聊每群每分钟 20 条、每天 1000 条。腾讯一直在收紧主动消息，请用自己的机器人实测。 | [消息说明](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html) |
+| 微信公众号 | 受限 | 客服消息：用户发消息后 48 小时内最多 5 条；点击菜单、关注或扫码后 1 分钟内最多 3 条。之外只有认证服务号能发模板消息或用户订阅过的通知。 | [客服消息](https://developers.weixin.qq.com/doc/service/api/customer/message/api_sendcustommessage.html) |
+| 企业微信自建应用 | 可以 | 发给应用可见范围内的成员；同一成员每分钟 30 条、每小时 1000 条，超出丢弃；每应用每天账号席位数 × 200 人次。 | [发送应用消息](https://developer.work.weixin.qq.com/document/path/90236) |
+| 企业微信智能机器人 | 受限 | 仅长连接模式，且只能发到用户已经给机器人发过消息的会话；每会话每分钟 30 条、每小时 1000 条（与回复共用）。 | [主动回复消息](https://developer.work.weixin.qq.com/document/path/101463) |
+| 微信客服 | 受限 | 客户最后一次发消息后 48 小时内最多 5 条。 | [发送消息](https://developer.work.weixin.qq.com/document/path/94677) |
+| 飞书 / Lark | 可以 | 发给应用可用范围内的用户；群聊中机器人需在群里并允许发言；每个用户、每个群每秒 5 条。 | [发送消息](https://open.feishu.cn/document/server-docs/im-v1/message/create) |
+| 钉钉 | 可以 | 机器人需安装到组织并开启单聊；群自定义机器人（Webhook）每分钟 20 条，超出后限流 10 分钟。 | [自定义机器人](https://open.dingtalk.com/document/orgapp/custom-robots-send-group-messages) |
+| Telegram | 受限 | 用户需先启动机器人或把它拉进群；每个会话约每秒 1 条、每个群每分钟 20 条，总计约每秒 30 条。 | [Bot FAQ](https://core.telegram.org/bots/faq) |
+| Discord | 可以 | 发到机器人有权限的频道；用户不接受私信时私信会失败；每个机器人每秒 50 次请求。 | [Rate limits](https://docs.discord.com/developers/topics/rate-limits) |
+| Slack | 可以 | 机器人需在频道中；每个频道约每秒 1 条。 | [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage) |
+| LINE | 受限 | 只能发给加了好友且没有屏蔽账号的用户；主动推送占用 LINE 套餐的每月额度（日本免费方案每月 200 条），回复不计数。 | [Pricing](https://developers.line.biz/en/docs/messaging-api/pricing/) |
+| KOOK | 可以 | 每个开发者账号每天最多 10000 条，所有机器人共用。 | [速率限制](https://developer.kookapp.cn/doc/rate-limit) |
+| OneBot（NapCat 等） | 可以 | 非官方客户端，没有公开限额，但频繁主动发消息可能导致 QQ 账号被风控。 | — |
+| 个人微信（非官方协议） | 可以 | 非官方协议，主动发消息可能导致微信账号受限。 | — |
+| Satori | 视后端平台 | 遵循 Satori 服务后端所连平台的规则。 | [Passive messages](https://satori.js.org/en-US/advanced/passive.html) |
+| Matrix | 可以 | 机器人已加入的房间；受 Homeserver 限流（Synapse 默认约每 5 秒 1 条，可突发 10 条）。 | [Synapse 配置](https://element-hq.github.io/synapse/latest/usage/configuration/config_documentation.html) |
+| Mattermost | 可以 | 服务器限流默认关闭，开启后默认每秒 10 次请求。 | [Rate limiting](https://docs.mattermost.com/administration-guide/configure/rate-limiting-configuration-settings.html) |
+| HTTP 机器人 | 可以 | 发送到你的回调地址，没有平台限额。 | — |
+| 网页聊天 / WebSocket | 受限 | 只能送达当时开着聊天页面的访客。 | — |
+
+发送失败时，定时任务的运行记录会写明原因；会话提醒在受限平台上可能无法送达，Agent 设置提醒时会告诉用户。

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .proactive import proactive_info
 from . import event_waiting
 from ..cloud.plan_policy import require_workspace_platform
 
@@ -3798,6 +3799,9 @@ class PlatformManager:
             if component.metadata.name == 'websocket':
                 continue
             item = component.to_plain_dict()
+            # Whether the platform lets a bot write first, for scheduled sends and reminders.
+            if isinstance(item.get('spec'), dict):
+                item['spec']['proactive'] = proactive_info(component.metadata.name)
             adapter_class = self.adapter_dict.get(component.metadata.name)
             if adapter_class is not None and hasattr(adapter_class, 'command_registration_capability'):
                 item['spec']['command_registration'] = dataclasses.asdict(
@@ -3823,6 +3827,8 @@ class PlatformManager:
         for component in self.adapter_components:
             if component.metadata.name == name:
                 item = component.to_plain_dict()
+                if isinstance(item.get('spec'), dict):
+                    item['spec']['proactive'] = proactive_info(name)
                 adapter_class = self.adapter_dict.get(name)
                 if adapter_class is not None and hasattr(adapter_class, 'command_registration_capability'):
                     item['spec']['command_registration'] = dataclasses.asdict(

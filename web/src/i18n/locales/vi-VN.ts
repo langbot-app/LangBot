@@ -293,6 +293,14 @@ const viVN = {
         'Những gì trợ lý không gian làm việc lưu lại từ các cuộc hội thoại',
     },
   },
+  proactive: {
+    limited:
+      'Nền tảng này giới hạn tin nhắn bot gửi trước (tác vụ theo lịch, lời nhắc):',
+    open: 'Trên nền tảng này bot có thể nhắn trước.',
+    details: 'Giới hạn của nền tảng này',
+    checked: 'Kiểm tra ngày {{date}}',
+    source: 'Quy định chính thức',
+  },
   assistantRecords: {
     label: 'Bản ghi hội thoại của trợ lý',
     description:

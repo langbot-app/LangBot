@@ -26,6 +26,7 @@ import {
 } from '@/app/home/components/entity-select/EntityOptions';
 import { formatDateTime, sessionTarget, type ScheduleDraft } from './helpers';
 import { ACTION_ICONS, Choice, Field } from './parts';
+import ProactiveNotice from '@/app/home/components/proactive/ProactiveNotice';
 
 const KINDS = ['conversation', 'bot_message', 'agent'] as const;
 
@@ -247,6 +248,10 @@ export default function ActionFields({
               </p>
             )}
           </Field>
+          <ProactiveNotice
+            adapter={bots.find((bot) => bot.uuid === draft.bot_uuid)?.adapter}
+            className="-mt-2"
+          />
           <Field
             label={
               draft.action_type === 'conversation'

@@ -301,6 +301,14 @@ const esES = {
         'Qué conserva el asistente del espacio de trabajo de sus conversaciones',
     },
   },
+  proactive: {
+    limited:
+      'Esta plataforma limita los mensajes que el bot envía por iniciativa propia (tareas programadas, recordatorios):',
+    open: 'En esta plataforma el bot puede escribir primero.',
+    details: 'Límites de esta plataforma',
+    checked: 'Comprobado el {{date}}',
+    source: 'Reglas oficiales',
+  },
   assistantRecords: {
     label: 'Registros de conversaciones del asistente',
     description:

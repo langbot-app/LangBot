@@ -274,6 +274,13 @@ const zhHant = {
       description: '工作區助手的會話記錄如何保存',
     },
   },
+  proactive: {
+    limited: '這個平台限制機器人主動發訊息（排程任務、提醒）：',
+    open: '這個平台允許機器人主動發訊息。',
+    details: '這個平台的限制',
+    checked: '核對於 {{date}}',
+    source: '官方規則',
+  },
   assistantRecords: {
     label: '助手會話記錄',
     description:

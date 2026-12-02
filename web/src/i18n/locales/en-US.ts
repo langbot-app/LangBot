@@ -297,6 +297,14 @@ const enUS = {
       description: 'What the workspace assistant keeps of its conversations',
     },
   },
+  proactive: {
+    limited:
+      'This platform limits messages the bot sends first (scheduled tasks, reminders):',
+    open: 'The bot can send messages first on this platform.',
+    details: 'Limits on this platform',
+    checked: 'Checked {{date}}',
+    source: 'Official rules',
+  },
   assistantRecords: {
     label: 'Assistant conversation records',
     description:
