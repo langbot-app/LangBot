@@ -10,8 +10,10 @@ from tools.capabilities.e2e_coverage_report import ROOT, build_report, render_ma
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--coverage-json', type=Path, nargs='+', required=True)
-    parser.add_argument('--module-graph', type=Path, default=ROOT / 'scripts/module_graph.json')
-    parser.add_argument('--storage-boundaries', type=Path, default=ROOT / 'scripts/storage_boundaries_readiness.json')
+    parser.add_argument('--module-graph', type=Path, default=ROOT / 'scripts/gates/module_graph.json')
+    parser.add_argument(
+        '--storage-boundaries', type=Path, default=ROOT / 'scripts/gates/storage_boundaries_readiness.json'
+    )
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)
     args.output.mkdir(parents=True, exist_ok=True)

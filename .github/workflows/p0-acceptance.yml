@@ -25,7 +25,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/p0_acceptance_scope.py
+        run: python3 scripts/build/p0_acceptance_scope.py
 
   persistence:
     needs: changes

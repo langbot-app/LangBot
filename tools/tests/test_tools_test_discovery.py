@@ -92,7 +92,7 @@ class ToolsTestDiscoveryTests(unittest.TestCase):
 
     def test_script_self_tests_are_covered_by_lint_workflow(self):
         workflow = (ROOT / '.github/workflows/lint.yml').read_text()
-        scripts = sorted((ROOT / 'scripts').glob('test_*.py'))
+        scripts = sorted((ROOT / 'scripts').rglob('test_*.py'))
         self.assertTrue(scripts, 'expected at least one script self-test')
         for script in scripts:
             relative = script.relative_to(ROOT).as_posix()

@@ -9,7 +9,7 @@ post-load tail shows a material leak or sustained CPU pressure.
 
 Examples:
 
-    uv run python scripts/cloud_runtime_soak.py \
+    uv run python scripts/probes/cloud_runtime_soak.py \
       --duration 24h --startup-grace 5m --cooldown 30m \
       --endpoint core=http://langbot:5300/healthz \
       --endpoint plugin=http://langbot-plugin-runtime:5400/healthz \
@@ -51,7 +51,7 @@ from typing import Any, TextIO
 
 
 if __name__ == '__main__' and not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.base.observations import read_endpoint_snapshot, read_optional_text, read_process_snapshot  # noqa: E402
 

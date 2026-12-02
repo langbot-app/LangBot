@@ -11,6 +11,8 @@ GATE = Path(__file__).with_name('check_traceback_logging.py').resolve()
 
 
 def main(ruff):
+    if Path(ruff[0]).is_file():
+        ruff = [str(Path(ruff[0]).resolve()), *ruff[1:]]
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         path = root / 'sdk/src/langbot_plugin/legacy.py'

@@ -124,14 +124,14 @@ class CoverageWorkflowTests(unittest.TestCase):
     def test_p0_image_covers_image_inputs_without_enabling_other_suites(self):
         import runpy
 
-        select = runpy.run_path(str(ROOT / 'scripts/p0_acceptance_scope.py'))['select']
+        select = runpy.run_path(str(ROOT / 'scripts/build/p0_acceptance_scope.py'))['select']
         for path in (
             'web/package.json',
             'web/pnpm-lock.yaml',
             '.github/actions/classify-test-changes/action.yml',
             '.github/actions/classify-test-changes/classify.py',
-            'scripts/stamp_build_revision.py',
-            'scripts/check_core_artifacts.py',
+            'scripts/build/stamp_build_revision.py',
+            'scripts/build/check_core_artifacts.py',
             'Dockerfile',
         ):
             with self.subTest(path=path):

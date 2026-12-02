@@ -281,8 +281,8 @@ jobs:
           fi
           uv run --no-sync python -m tools.runners.e2e_coverage_report \
             --coverage-json "$coverage_json" \
-            --module-graph scripts/module_graph.json \
-            --storage-boundaries scripts/storage_boundaries_readiness.json \
+            --module-graph scripts/gates/module_graph.json \
+            --storage-boundaries scripts/gates/storage_boundaries_readiness.json \
             --output .qa/daily/e2e-coverage
           printf '\n' >> "$GITHUB_STEP_SUMMARY"
           cat .qa/daily/e2e-coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"

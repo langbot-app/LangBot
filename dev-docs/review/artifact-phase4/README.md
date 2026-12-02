@@ -47,7 +47,7 @@ uv run --no-sync pytest tests/unit_tests/storage/test_artifact_reader.py \
   tests/unit_tests/storage/test_skill_resource_parallel.py -q -rs
 uv run --no-sync pytest tests/integration/storage -q -rs
 uv run --no-sync pytest tests/integration/plugin --required-suite sdk_core -q -rs
-uv run --no-sync python scripts/generate_plugin_workspace_api.py --check
+uv run --no-sync python scripts/build/generate_plugin_workspace_api.py --check
 ```
 
 Use the exact `skill_persistence` and `skill_network` commands and opt-in settings

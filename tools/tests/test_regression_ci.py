@@ -1300,9 +1300,9 @@ class MixedScheduleTest(unittest.TestCase):
 
             # Run the real aggregation entrypoints against the same tiny source tree as the coverage inputs.
             shutil.copytree(repo_root / 'tools', root / 'tools', ignore=shutil.ignore_patterns('__pycache__', 'tests'))
-            (root / 'scripts').mkdir()
-            (root / 'scripts/module_graph.json').write_text('{"modules": {}}')
-            (root / 'scripts/storage_boundaries_readiness.json').write_text('{}')
+            (root / 'scripts/gates').mkdir(parents=True)
+            (root / 'scripts/gates/module_graph.json').write_text('{"modules": {}}')
+            (root / 'scripts/gates/storage_boundaries_readiness.json').write_text('{}')
             source = root / 'src/langbot/a.py'
             source.parent.mkdir(parents=True)
             source.write_text('value = 1\n')

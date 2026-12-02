@@ -87,8 +87,8 @@ def classify(paths):
             '.dockerignore',
             'pyproject.toml',
             'uv.lock',
-            'scripts/stamp_build_revision.py',
-            'scripts/check_core_artifacts.py',
+            'scripts/build/stamp_build_revision.py',
+            'scripts/build/check_core_artifacts.py',
             '.github/workflows/core-packaging.yml',
             '.github/actions/classify-test-changes/action.yml',
             '.github/actions/classify-test-changes/classify.py',
@@ -135,9 +135,9 @@ def classify(paths):
             '.gitattributes',
             '.gitignore',
             'MANIFEST.in',
-            'scripts/check_core_artifacts.py',
-            'scripts/check_sdk_release_pin.py',
-            'scripts/stamp_build_revision.py',
+            'scripts/build/check_core_artifacts.py',
+            'scripts/build/check_sdk_release_pin.py',
+            'scripts/build/stamp_build_revision.py',
         }:
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
         elif under(path, 'src/langbot/', 'tests/'):
