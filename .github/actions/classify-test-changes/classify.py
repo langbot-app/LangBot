@@ -53,6 +53,7 @@ CI_TOOL_PATHS = {
 # Tools modules imported directly by tests/e2e/*.py (keep full E2E and LocalAgent active).
 E2E_TOOL_PATHS = {
     'tools/runners/mock_llm.py',
+    'tools/base/env.py',
     'tools/base/fake_llm.py',
     'tools/base/http_bot.py',
     'tools/cases/lifecycle.py',
