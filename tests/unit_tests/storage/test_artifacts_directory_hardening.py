@@ -18,8 +18,8 @@ from langbot.pkg.cloud.directory import (
     DirectoryWorkspace,
 )
 from langbot.pkg.cloud.directory_projection import DirectoryProjectionService
-from langbot.pkg.entity.persistence.agent_run import AgentRun
-from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
+from langbot.pkg.entity.persistence.agent_run import AgentRun  # noqa: F401
+from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference  # noqa: F401
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.content import ContentObject
 from langbot.pkg.entity.persistence.workspace import Workspace
@@ -211,17 +211,20 @@ def test_directory_projection_models_reject_duplicate_membership_identity():
 @pytest.fixture
 async def external_artifact_service(tmp_path):
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "artifact-cleanup.db"}')
+
+    @sa.event.listens_for(engine.sync_engine, 'connect')
+    def _enable_sqlite_fk(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute('PRAGMA foreign_keys=ON')
+        cursor.close()
+
+    from langbot.pkg.entity.persistence import plugin as _plugin_entities  # noqa: F401
+    from langbot.pkg.entity.persistence import rag as _rag_entities  # noqa: F401
+    from langbot.pkg.entity.persistence import skill as _skill_entities  # noqa: F401
+    from langbot.pkg.entity.persistence import user as _user_entities  # noqa: F401
+
     async with engine.begin() as connection:
-        await connection.run_sync(
-            Base.metadata.create_all,
-            tables=[
-                Workspace.__table__,
-                ContentObject.__table__,
-                Artifact.__table__,
-                ArtifactReference.__table__,
-                AgentRun.__table__,
-            ],
-        )
+        await connection.run_sync(Base.metadata.create_all)
         await connection.execute(
             sa.insert(Workspace).values(uuid=WORKSPACE, instance_uuid=INSTANCE, name='Workspace', slug='workspace')
         )
@@ -234,7 +237,11 @@ async def external_artifact_service(tmp_path):
     )
     content = ContentStore(application)
     service = ArtifactService(
-        SimpleNamespace(persistence_mgr=manager, storage_mgr=SimpleNamespace(content_store=content))
+        SimpleNamespace(
+            persistence_mgr=manager,
+            storage_mgr=SimpleNamespace(content_store=content),
+            logger=logging.getLogger('artifact-hardening'),
+        )
     )
     try:
         yield service, content, engine
@@ -254,6 +261,7 @@ async def test_external_artifact_cleanup_is_commit_deferred(external_artifact_se
 
     provider = SimpleNamespace(delete=delete)
     content._s3 = AsyncMock(return_value=(provider, {}))
+    content._validate = AsyncMock()
     async with engine.begin() as connection:
         await connection.execute(
             sa.insert(ContentObject).values(
@@ -288,6 +296,146 @@ async def test_external_artifact_cleanup_is_commit_deferred(external_artifact_se
     assert observed_transaction_state == [False]
     async with engine.connect() as connection:
         assert await connection.scalar(sa.select(Artifact.id).where(Artifact.id == artifact_id)) is None
+        assert await connection.scalar(sa.select(ContentObject.ref).where(ContentObject.ref == content_ref)) is None
+
+
+@pytest.mark.asyncio
+async def test_external_artifact_fk_restrict_preserves_s3_object(external_artifact_service):
+    from langbot.pkg.entity.persistence.rag import File as RagFile
+    from langbot.pkg.entity.persistence.rag import KnowledgeBase
+
+    service, content, engine = external_artifact_service
+    artifact_id = 'art_' + 'c' * 32
+    content_ref = 'ct1_' + 'd' * 64
+    deleted_keys = []
+
+    async def delete(key):
+        deleted_keys.append(key)
+
+    provider = SimpleNamespace(delete=delete)
+    content._s3 = AsyncMock(return_value=(provider, {}))
+    content._validate = AsyncMock()
+
+    async with engine.begin() as connection:
+        await connection.run_sync(
+            Base.metadata.create_all,
+            tables=[KnowledgeBase.__table__, RagFile.__table__],
+        )
+        await connection.execute(
+            sa.insert(ContentObject).values(
+                ref=content_ref,
+                workspace_uuid=WORKSPACE,
+                owner_type='artifact',
+                owner=artifact_id,
+                key=artifact_id,
+                digest='c' * 64,
+                size=3,
+                backend='s3',
+                locator={'key': 'content/fk-protected'},
+                value=None,
+            )
+        )
+        await connection.execute(
+            sa.insert(Artifact).values(
+                id=artifact_id,
+                workspace_uuid=WORKSPACE,
+                owner_type='account',
+                owner_id=ACCOUNT,
+                name='kb.pdf',
+                mime_type='application/pdf',
+                size=3,
+                digest='c' * 64,
+                content_ref=content_ref,
+                expires_at=dt.datetime.now(dt.UTC) - dt.timedelta(seconds=1),
+            )
+        )
+        await connection.execute(
+            sa.insert(KnowledgeBase).values(
+                uuid='kb-1',
+                workspace_uuid=WORKSPACE,
+                name='KB',
+                description='',
+            )
+        )
+        await connection.execute(
+            sa.insert(RagFile).values(
+                uuid='file-1',
+                workspace_uuid=WORKSPACE,
+                kb_id='kb-1',
+                file_name='kb.pdf',
+                extension='.pdf',
+                artifact_id=artifact_id,
+                status='completed',
+            )
+        )
+
+    assert await service.collect_expired(_execution_context(), limit=10) == 0
+    assert deleted_keys == []
+    async with engine.connect() as connection:
+        assert await connection.scalar(sa.select(Artifact.id).where(Artifact.id == artifact_id)) == artifact_id
+        assert (
+            await connection.scalar(sa.select(ContentObject.ref).where(ContentObject.ref == content_ref)) == content_ref
+        )
+
+
+@pytest.mark.asyncio
+async def test_external_artifact_delete_failure_retries_on_next_sweep(external_artifact_service):
+    service, content, engine = external_artifact_service
+    artifact_id = 'art_' + 'e' * 32
+    content_ref = 'ct1_' + 'f' * 64
+    attempts = []
+
+    async def flaky_delete(key):
+        attempts.append(key)
+        if len(attempts) == 1:
+            raise RuntimeError('transient s3 outage')
+
+    provider = SimpleNamespace(delete=flaky_delete)
+    content._s3 = AsyncMock(return_value=(provider, {}))
+    content._validate = AsyncMock()
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.insert(ContentObject).values(
+                ref=content_ref,
+                workspace_uuid=WORKSPACE,
+                owner_type='artifact',
+                owner=artifact_id,
+                key=artifact_id,
+                digest='e' * 64,
+                size=3,
+                backend='s3',
+                locator={'key': 'content/retry-me'},
+                value=None,
+            )
+        )
+        await connection.execute(
+            sa.insert(Artifact).values(
+                id=artifact_id,
+                workspace_uuid=WORKSPACE,
+                owner_type='account',
+                owner_id=ACCOUNT,
+                name='retry.bin',
+                mime_type='application/octet-stream',
+                size=3,
+                digest='e' * 64,
+                content_ref=content_ref,
+                expires_at=dt.datetime.now(dt.UTC) - dt.timedelta(seconds=1),
+            )
+        )
+
+    # First sweep removes Artifact, tries S3 (fails), and retains ContentObject.
+    assert await service.collect_expired(_execution_context(), limit=10) == 0
+    assert attempts == ['content/retry-me']
+    async with engine.connect() as connection:
+        assert await connection.scalar(sa.select(Artifact.id).where(Artifact.id == artifact_id)) is None
+        assert (
+            await connection.scalar(sa.select(ContentObject.ref).where(ContentObject.ref == content_ref)) == content_ref
+        )
+
+    # Next sweep retries S3 delete from orphaned ContentObject and removes it.
+    assert await service.collect_expired(_execution_context(), limit=10) == 1
+    assert attempts == ['content/retry-me', 'content/retry-me']
+    async with engine.connect() as connection:
         assert await connection.scalar(sa.select(ContentObject.ref).where(ContentObject.ref == content_ref)) is None
 
 
