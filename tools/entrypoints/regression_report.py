@@ -27,7 +27,7 @@ DAILY_WORKLOAD_BUDGETS = {
     'state': 300,
     'isolation': 300,
     'cli': 180,
-    'fuzz': 300,
+    'fuzz': 600,
     'plugin-lifecycle': 600,
 }
 
