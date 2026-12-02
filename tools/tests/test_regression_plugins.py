@@ -45,6 +45,7 @@ class SourcePluginsTests(unittest.TestCase):
                     self.assertEqual(response.read(), content)
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     urllib.request.urlopen(url + '/runner.lbpkg')
+                self.addCleanup(error.exception.close)
                 self.assertEqual(error.exception.code, 404)
 
     def test_selected_sources_build_in_isolation_and_record_actual_artifacts(self):

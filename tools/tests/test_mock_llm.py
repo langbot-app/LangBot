@@ -127,6 +127,7 @@ class MockLLMTest(unittest.TestCase):
         for messages in ([second], [first, second], [other, reply, second]):
             with self.subTest(messages=messages), self.assertRaises(HTTPError) as failure:
                 self.post(messages=messages)
+            self.addCleanup(failure.exception.close)
             self.assertEqual(failure.exception.code, 400)
 
     def test_embedding_http_float_base64_and_validation(self):
@@ -142,6 +143,7 @@ class MockLLMTest(unittest.TestCase):
         for patch in ({'input': []}, {'dimensions': 0}, {'encoding_format': 'bad'}, {'model': 'unknown'}):
             with self.subTest(patch=patch), self.assertRaises(HTTPError) as caught:
                 self.embed(**patch)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
 
     def box_turn(self, streaming=False):
@@ -199,6 +201,7 @@ class MockLLMTest(unittest.TestCase):
     def test_rag_requires_expected_model_input(self):
         with self.assertRaises(HTTPError) as caught:
             self.post('mock-rag')
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 400)
         response = json.loads(
             self.post(
@@ -216,6 +219,7 @@ class MockLLMTest(unittest.TestCase):
         for leaked in ('aurora-parser-rag-9137', 'cedar-isolation-4826'):
             with self.subTest(leaked=leaked), self.assertRaises(HTTPError) as caught:
                 self.post('mock-daily-empty-rag-chat', messages=[{'role': 'user', 'content': leaked}])
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
 
     def test_concurrent_scopes_fail_independently_then_recover(self):
@@ -224,6 +228,7 @@ class MockLLMTest(unittest.TestCase):
             body = {'messages': [{'role': 'user', 'content': f'hello LB_MOCK_SCOPE={scope}'}]}
             with self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', **body)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 503)
             self.assertIn('LANGBOT_CHAT_OK', self.post())
             self.assertIn('LANGBOT_RECOVERY_OK', self.post('mock-recover-503', **body))
@@ -243,7 +248,8 @@ class MockLLMTest(unittest.TestCase):
                 self.post('mock-recover-503', mock_scope='same-scope')
                 return 200
             except HTTPError as exc:
-                return exc.code
+                with exc:
+                    return exc.code
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             statuses = list(pool.map(request, range(8)))
@@ -289,6 +295,7 @@ class MockLLMTest(unittest.TestCase):
             scope = f'embed-{status}'
             with self.assertRaises(HTTPError) as caught:
                 self.embed(model=f'mock-embedding-{status}', mock_scope=scope)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, status)
             self.assertEqual(self.records(scope, 1)[0]['faults'], [{'kind': 'http_error', 'status': status}])
         with self.assertRaises(TimeoutError):
@@ -315,6 +322,7 @@ class MockLLMTest(unittest.TestCase):
         def conversation(scope):
             with self.assertRaises(HTTPError) as caught:
                 self.embed(model='mock-embedding-recover-503', mock_scope=scope)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 503)
             result = self.embed(model='mock-embedding-recover-503', mock_scope=scope)
             self.assertEqual(result['data'], expected)
@@ -327,6 +335,7 @@ class MockLLMTest(unittest.TestCase):
     def test_markers_select_current_scope_and_invalid_input_does_not_advance(self):
         with self.assertRaises(HTTPError) as caught:
             self.post('mock-recover-503', messages=[], mock_scope='marker-current')
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 400)
         with self.assertRaises(HTTPError) as caught:
             self.post(
@@ -337,6 +346,7 @@ class MockLLMTest(unittest.TestCase):
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'LB_MOCK_SCOPE=marker-current'}]},
                 ],
             )
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 503)
         self.assertEqual(self.records('marker-current', 1)[0]['attempt'], 1)
         self.assertIn('LANGBOT_RECOVERY_OK', self.post('mock-recover-503', mock_scope='marker-current'))
@@ -344,6 +354,7 @@ class MockLLMTest(unittest.TestCase):
         self.assertEqual(self.release('marker-old')['released'], 0)
         with self.assertRaises(HTTPError) as caught:
             self.embed(model='mock-embedding-recover-503', input=['LB_MOCK_SCOPE=marker-embed'])
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 503)
         self.assertEqual(self.records('marker-embed', 1)[0]['attempt'], 1)
         self.release('marker-embed')
@@ -352,22 +363,27 @@ class MockLLMTest(unittest.TestCase):
         for scope in (None, '', [], 'x' * 129, 'bad/scope'):
             with self.subTest(scope=scope), self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', mock_scope=scope)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
         with patch.object(mock_llm, 'MAX_FAULT_SCOPES', len(self.server.fault_scopes) + 1):
             with self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', mock_scope='capacity-a')
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 503)
             with self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', mock_scope='capacity-b')
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
             self.assertIn('scope limit', caught.exception.read().decode())
             self.assertIn('LANGBOT_RECOVERY_OK', self.post('mock-recover-503', mock_scope='capacity-a'))
             self.assertEqual(self.release('capacity-a')['released'], 1)
             with self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', mock_scope='capacity-b')
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 503)
             with patch.object(mock_llm, 'FAULT_SCOPE_TTL_SECONDS', 0), self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', mock_scope='capacity-b')
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 503)
         self.assertEqual(self.release('capacity-b')['released'], 1)
         self.assertEqual(self.release('capacity-b')['released'], 0)
@@ -394,6 +410,7 @@ class MockLLMTest(unittest.TestCase):
         for status in (401, 429, 503):
             with self.subTest(status=status), self.assertRaises(HTTPError) as caught:
                 self.post(f'mock-{status}')
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, status)
         for kwargs in (
             {'model': 'unknown'},
@@ -403,6 +420,7 @@ class MockLLMTest(unittest.TestCase):
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(HTTPError) as caught:
                 self.post(**kwargs)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
         messages = [
             {'role': 'user', 'content': 'test'},
@@ -410,10 +428,12 @@ class MockLLMTest(unittest.TestCase):
         ]
         with self.assertRaises(HTTPError) as caught:
             self.post('mock-box', messages=messages)
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 400)
         messages.append({'role': 'tool', 'tool_call_id': 'call1', 'content': 'wrong output'})
         with self.assertRaises(HTTPError) as caught:
             self.post('mock-box', messages=messages)
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 400)
 
     def test_record_omits_authorization(self):
@@ -551,6 +571,7 @@ class MockFixtureHTTPTest(unittest.TestCase):
         self.request('/__qa/config', {'config': config})
         with self.assertRaises(HTTPError) as fault:
             self.request('/chat/completions', fixture_body('Reply "abcdef"', stream=True))
+        self.addCleanup(fault.exception.close)
         self.assertEqual(fault.exception.code, 429)
         stream = self.request('/v1/chat/completions', fixture_body('Reply "abcdef"', stream=True))
         self.assertIn('"content": "abc"', stream)

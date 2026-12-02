@@ -428,6 +428,7 @@ class ExecutionCasesTests(unittest.TestCase):
                 for invalid in (None, 'unsafe;echo', '../../escape'):
                     with self.subTest(scope=invalid), self.assertRaises(HTTPError) as caught:
                         request(invalid)
+                    self.addCleanup(caught.exception.close)
                     self.assertEqual(caught.exception.code, 400)
             finally:
                 server.shutdown()
