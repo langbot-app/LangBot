@@ -1382,6 +1382,9 @@ const enUS = {
     less: 'Less',
     noItems: 'No items',
     createdAt: 'Created',
+    beta: 'Beta',
+    betaHint:
+      'Still being tested. Features and the interface may change in later versions.',
   },
   notFound: {
     title: 'Page not found',

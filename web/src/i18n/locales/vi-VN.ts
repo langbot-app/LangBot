@@ -1376,6 +1376,9 @@ const viVN = {
     less: 'Thu gọn',
     noItems: 'Không có mục nào',
     createdAt: 'Đã tạo',
+    beta: 'Beta',
+    betaHint:
+      'Đang thử nghiệm. Tính năng và giao diện có thể thay đổi ở các phiên bản sau.',
   },
   notFound: {
     title: 'Không tìm thấy trang',

@@ -69,6 +69,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { LanguageSelector } from '@/components/ui/language-selector';
 import { Badge } from '@/components/ui/badge';
+import BetaBadge from '@/app/home/components/beta/BetaBadge';
 import { Button } from '@/components/ui/button';
 import WorkspaceSwitcher, {
   OPEN_WORKSPACE_SETTINGS_EVENT,
@@ -596,6 +597,9 @@ function NavItems({
                 <span className="cursor-pointer select-none">
                   {config.name}
                 </span>
+                {config.id === 'schedules' && (
+                  <BetaBadge className="ml-auto group-data-[collapsible=icon]:hidden" />
+                )}
               </SidebarMenuButton>
             </SidebarMenuItem>
           );

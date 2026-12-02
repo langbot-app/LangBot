@@ -51,6 +51,7 @@ import {
   rememberDeepLink,
 } from '@/app/infra/pending-deep-link';
 import { ContentLoading, PageLoading } from '@/components/RouteLoading';
+import BetaBadge from '@/app/home/components/beta/BetaBadge';
 
 // Routes that belong to the "Extensions" section
 const EXTENSIONS_ROUTES = [
@@ -304,6 +305,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                   className={cn(canvas && 'shrink-0 @max-3xl/header:hidden')}
                 >
                   <BreadcrumbPage>{title}</BreadcrumbPage>
+                  {pathname.startsWith('/home/schedules') && <BetaBadge />}
                 </BreadcrumbItem>
                 {detailEntityName && (
                   <>
@@ -321,6 +323,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                       >
                         {detailEntityName}
                       </BreadcrumbPage>
+                      {pathname === '/home/workflows' && <BetaBadge />}
                     </BreadcrumbItem>
                   </>
                 )}

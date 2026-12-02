@@ -1302,6 +1302,8 @@ const zhHans = {
     less: '收起',
     noItems: '暂无内容',
     createdAt: '创建时间',
+    beta: 'Beta',
+    betaHint: '正在测试中，功能和界面后续可能会调整。',
   },
   notFound: {
     title: '页面不存在',
