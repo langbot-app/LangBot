@@ -9,7 +9,7 @@ assistant and `lbctl` share this boundary through protocol adapters.
 
 The assistant reaches Workspace operations through three tools; what it builds
 workflows with and how it reads the web is described in
-`docs/development/workflow-system.md`. `workspace_search` and `workspace_describe`
+`dev-docs/architecture/workflow-system.md`. `workspace_search` and `workspace_describe`
 discover the caller's granted operations. `workspace_call` invokes them through
 ApplicationAPI after the user approves any write. `present_setup_plan` collects
 choices. The assistant validates the saved batch again at approval time.
@@ -67,6 +67,8 @@ Workspace management capabilities:
 | Area | Capabilities |
 | --- | --- |
 | Pipelines and agents | CRUD, metadata, extension configuration, migration preview/execute, diagnostic runs, run history and events |
+| Workflows | CRUD, copy, options, test runs, run history, version history and restore, Workspace data tables and rows (`workflow.*`) |
+| Scheduled tasks | CRUD, preview, pause/resume/archive, trigger, runs and cancellation, chat reminders (`schedule.*`) |
 | Models and providers | LLM/embedding/rerank CRUD and tests, defaults, discovery, provider credential authorization |
 | Bots and platforms | CRUD, routes and dry runs, messages, administrators, adapter metadata and credential setup sessions |
 | Knowledge | Bases, ingestion tasks, files, retrieval, engine schemas and parser discovery |

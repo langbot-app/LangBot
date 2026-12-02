@@ -1,4 +1,4 @@
-export type ExecutionSource = 'agent' | 'pipeline' | 'event';
+export type ExecutionSource = 'agent' | 'pipeline' | 'event' | 'workflow';
 export type ExecutionSourceFilter = 'all' | ExecutionSource;
 export type ExecutionModeFilter = 'all' | 'real' | 'debug';
 /** How the message was handled: AI, command, plugin hook or message policy. */
@@ -26,6 +26,8 @@ export interface ExecutionRow {
     | string;
   title: string;
   input_preview?: string;
+  /** How a workflow run started: message, command, event, schedule, webhook or workflow. */
+  trigger?: string;
   event_type?: string;
   status_reason?: string | null;
   target_kind: 'agent' | 'pipeline' | 'processor' | string;

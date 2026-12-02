@@ -40,6 +40,7 @@ class WorkflowRuntime:
     session_id: str = ''
     user_id: str = ''
     workflow_uuid: str = ''
+    workflow_name: str = ''
     run_id: str = ''
     api: typing.Callable[[str, dict, dict], typing.Awaitable[dict]] | None = None
     """Invoke one operation of the Execution API as this run."""

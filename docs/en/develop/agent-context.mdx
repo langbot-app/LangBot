@@ -160,8 +160,9 @@ are kept in lockstep with the HTTP API:
 
 1. **MCP server** — `src/langbot/pkg/api/mcp/` exposes a curated subset of the API
    as MCP tools at `/mcp` (API-key authenticated, including `api.global_api_key`
-   from config.yaml). `server.py` defines the tools (calling the service layer
-   directly); `mount.py` is the ASGI dispatcher.
+   from config.yaml). `declarative.py` maps Application API operations to tools
+   (bots, processors, workflows and their runs, versions and data tables, scheduled
+   tasks, …); `server.py` serves them and `mount.py` is the ASGI dispatcher.
 2. **In-repo skills** — the `skills/` directory is the **single source of truth**
    for all LangBot agent skills (plugin dev, core dev, deployment, e2e, MCP
    operations). Docs and the landing page link here rather than copying content.
@@ -170,7 +171,7 @@ are kept in lockstep with the HTTP API:
 
 > **Maintenance rule (important).** When you add, remove, or change an HTTP API
 > endpoint that should be agent-accessible, you MUST update **both** the matching
-> MCP tool in `src/langbot/pkg/api/mcp/server.py` **and** the relevant skill under
+> MCP tool in `src/langbot/pkg/api/mcp/declarative.py` **and** the relevant skill under
 > `skills/` (especially `skills/skills/langbot-mcp-ops`). API, MCP tools, and
 > skills are one system — drift between them is a bug.
 

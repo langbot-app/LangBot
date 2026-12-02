@@ -29,7 +29,7 @@ Steps reach LangBot only through the Unified API (`pkg/api/application`). `workf
 
 The `operation` step invokes any Workspace operation with exposure `all`, as a `workflow` processor principal limited to the operations in the saved graph. Adding one needs its permission (`WorkflowService.check_grants`), also for test runs of a draft and for Agents inside steps. Changes are simulated in test runs.
 
-Workflow management itself is `workflow.*` in the Workspace catalog; HTTP, MCP, `/operations`, plugins and Agents share those handlers.
+Workflow management itself is `workflow.*` in the Workspace catalog (definitions, runs, versions and data tables); HTTP, `/operations`, plugins and Agents share those handlers, and MCP exposes all of them through `api/mcp/declarative.py` (data-table tools are named `*_workflow_data_table*` so MCP usage counts under `mcp:workflow`). `lbctl` maps them to `workflow …` commands.
 
 New step capabilities belong in this catalog, not in a step.
 
@@ -55,9 +55,28 @@ While `ask` waits, `runtime.pause` gives back the per-user queue and `runtime.id
 
 `bots.plugin_processors` entries with `kind: workflow` run a workflow next to the primary route. Listeners skip message admission, show no typing indicator and do not write message records.
 
-## Records
+## Loops, delays and data tables
 
-Workflow routes write the received message and every reply to `monitoring_messages`; a called chat records the message itself. The `history` step reads these records as text. Run records and expired memory follow the monitoring retention.
+`loop` has the fixed branches `each` and `else`. `flow.execute_flow` keeps a stack of open loops: when the path of an item ends (no next step), the walker starts the next item at `each`, and after the last one continues at `else` with `results` holding the outputs of the last step of every pass. Nested loops work through the stack; a `handoff` ends the run even inside a loop. A run takes at most `flow.MAX_STEPS` (1000) steps, counting every pass. `steps.loop_items` turns lists, lines, JSON lists, objects and counts into items (at most 500).
+
+`delay` pauses the run budget like `ask` (`flow.WAITING`) and, like `ask`, enters `runtime.idle`/`runtime.pause` while it sleeps, so the bot and the conversation take other messages. It lasts at most 24 hours and lives in memory: a process that stops drops the waiting run. Test runs (`runtime.simulate`) return without waiting.
+
+Data tables are Workspace rows in `workflow_tables` / `workflow_table_rows` (migration 0065, RLS). `api/http/service/workflow_tables.py` validates typed columns (text, number, boolean, date) and filters in Python over at most 10,000 rows per table; 100 tables and 50 columns per Workspace/table. The `table` step reaches it only through the Execution API operation `data_table` (scope `workflow`); simulated runs read for real and check, but never perform, writes.
+
+## Version history
+
+`WorkflowService.update_workflow` keeps the definition (`name`, `graph`, `timezone`) in `workflow_versions` before and after every change of those fields; an unchanged definition adds no version, and the oldest beyond 50 are deleted. `restore_version` writes an old version back through the normal update path (grants are checked again), so the restore is itself a new version with note `restore:<n>`. Version reads mask secrets like the workflow itself.
+
+## Records and observability
+
+- **Run records.** Every run writes `workflow_executions` (status `running` → `completed`/`failed`, trigger, bot, session, error) and its steps; times are naive UTC like the rest of monitoring. Test runs have trigger `test` and are the debug rows of monitoring. Runs still `running` 25 hours after they started (longer than any wait) are marked failed by the hourly `workflow_runs` maintenance, because their process stopped.
+- **Monitoring.** `MonitoringService.get_executions` lists runs as source `workflow` (`target_kind: workflow`, `trigger`, `status_reason`), counts them in `summary.by_source.workflow`, status groups and duration percentiles, and filters them by the processor filter (`pipeline_ids`). Workflow routes also write the received message and every reply to `monitoring_messages` (`handled_by: workflow:<uuid>`, `status: error` when the run failed) for sessions and the `history` step; those rows are excluded from the Chat execution list so a run is listed once. The WebUI opens a workflow row in the workflow's run history (`/home/workflows?id=…&tab=logs&run=…`).
+- **In flight.** `WorkflowService` notifies `inflight_hub` when a run starts and ends; running rows, including runs waiting at `ask` or `delay` and scheduled or webhook runs, appear in the in-flight bar.
+- **Model calls.** The `invoke_llm` operation records each model call of an `llm` step through `monitoring_service.record_llm_call` (processor = the workflow), using `request_policy.llm_call_observer`; Agent steps are recorded by the Agent orchestrator as usual. Test runs are not recorded.
+- **Logs.** Each finished run logs one line `workflow_run run_id=… workflow=… trigger=… outcome=… steps=… duration_ms=…` (warning with the error when it failed); bot routes additionally write route traces.
+- **Telemetry.** Heartbeats carry `workflow_count` and `workflow_table_count` per Workspace. Usage counters (`telemetry/usage.py`) are `workflow.run{trigger, outcome}` and `workflow.step{step, outcome}` (test runs excluded); `kb.retrieve` has origin `workflow`, and MCP usage groups include `mcp:workflow` and `mcp:schedule`. Execution chains get a `runner` node with mode `workflow` for each run inside a traced event. LangBot Space must accept these fields: see `docs/usage-telemetry.md` in langbot-space.
+
+The `history` step reads the message records as text. Run records and expired memory follow the monitoring retention.
 
 ## Values
 

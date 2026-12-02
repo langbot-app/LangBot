@@ -4574,6 +4574,7 @@ const viVN = {
         agent: 'Tác nhân',
         pipeline: 'Chat',
         processor: 'Bộ xử lý',
+        workflow: 'Quy trình làm việc',
       },
       columns: {
         time: 'Thời gian',

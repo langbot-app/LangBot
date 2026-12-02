@@ -126,6 +126,8 @@ This reference covers every operation a plugin can request in the current LangBo
 | Routing Status<br/>Get active message routing bindings and rules for a bot. | `bot.routes.status`<br/>`workspace.bot.routes.status()` | Read | `resource.view` |
 | Bot Runtime Status<br/>Inspect live connection state and health of a bot. | `bot.runtime.get`<br/>`workspace.bot.runtime.get()` | Read | `resource.view` |
 | Update Bot<br/>Update settings or Chat bindings for an existing bot. | `bot.update`<br/>`workspace.bot.update()` | Write | `resource.manage` |
+| Sync Platform Commands<br/>Synchronize enabled bot commands with its platform. | `bot.platform_commands.sync`<br/>`workspace.bot.platform_commands.sync()` | Write | `resource.manage` |
+| List Bot Plugin Registrations<br/>List plugin commands and hooks available on a bot route. | `bot.plugin.registrations.list`<br/>`workspace.bot.plugin.registrations.list()` | Read | `resource.view` |
 
 ### Extension (`extension`)
 
@@ -193,6 +195,8 @@ This reference covers every operation a plugin can request in the current LangBo
 | List Reranks by Provider<br/>List rerank models configured under a specific provider. | `model.rerank.list_by_provider`<br/>`workspace.model.rerank.list_by_provider()` | Read | `resource.view` |
 | Test Rerank Model<br/>Test connectivity and scoring capability of a rerank model. | `model.rerank.test`<br/>`workspace.model.rerank.test()` | Write | `provider_secret.manage` |
 | Update Rerank Model<br/>Update configuration and parameters of a rerank model. | `model.rerank.update`<br/>`workspace.model.rerank.update()` | Write | `provider_secret.manage` |
+| List ASR Models<br/>List configured speech recognition models. | `model.asr.list`<br/>`workspace.model.asr.list()` | Read | `resource.view` |
+| List TTS Models<br/>List configured text-to-speech models. | `model.tts.list`<br/>`workspace.model.tts.list()` | Read | `resource.view` |
 
 ### Monitoring (`monitoring`)
 
@@ -252,6 +256,7 @@ This reference covers every operation a plugin can request in the current LangBo
 | Search Plugin Marketplace<br/>Search the LangBot Plugin Marketplace for installable plugins. | `plugin.marketplace.search`<br/>`workspace.plugin.marketplace.search()` | Read | `resource.view` |
 | Plugin Readme<br/>Get documentation and usage instructions for a plugin. | `plugin.readme`<br/>`workspace.plugin.readme()` | Read | `resource.view` |
 | Plugin Webhooks<br/>List the public webhook URLs of a plugin. | `plugin.webhooks`<br/>`workspace.plugin.webhooks()` | Read | `resource.view` |
+| List Plugin Commands<br/>List commands provided by installed plugins. | `plugin.commands.list`<br/>`workspace.plugin.commands.list()` | Read | `resource.view` |
 
 ### Model Provider (`provider`)
 
@@ -271,6 +276,23 @@ This reference covers every operation a plugin can request in the current LangBo
 | --- | --- | --- | --- |
 | Get Requester<br/>Get configuration and capabilities of an HTTP requester. | `requester.get`<br/>`workspace.requester.get()` | Read | `resource.view` |
 | List Requesters<br/>List HTTP request client adapters used for model calls. | `requester.list`<br/>`workspace.requester.list()` | Read | `resource.view` |
+
+### Scheduled Task (`schedule`)
+
+| Operation | ID and method | Risk | Granting member needs |
+| --- | --- | --- | --- |
+| Archive Scheduled Task<br/>Archive a scheduled task while retaining its run history. | `schedule.archive`<br/>`workspace.schedule.archive()` | High risk | `resource.manage` |
+| Create Scheduled Task<br/>Create a tenant-scoped scheduled task. | `schedule.create`<br/>`workspace.schedule.create()` | High risk | `resource.manage` |
+| Delete Scheduled Task<br/>Delete a scheduled task and its retained history. | `schedule.delete`<br/>`workspace.schedule.delete()` | High risk | `resource.manage` |
+| Get Scheduled Task<br/>Get one scheduled task from the authenticated Workspace. | `schedule.get`<br/>`workspace.schedule.get()` | Read | `resource.view` |
+| List Scheduled Tasks<br/>List scheduled tasks in the authenticated Workspace. | `schedule.list`<br/>`workspace.schedule.list()` | Read | `resource.view` |
+| Pause Scheduled Task<br/>Pause a scheduled task without deleting its definition. | `schedule.pause`<br/>`workspace.schedule.pause()` | Write | `resource.manage` |
+| Preview Schedule<br/>Preview upcoming fire times without creating a task. | `schedule.preview`<br/>`workspace.schedule.preview()` | Read | `resource.view` |
+| Resume Scheduled Task<br/>Resume a paused scheduled task. | `schedule.resume`<br/>`workspace.schedule.resume()` | Write | `resource.manage` |
+| Cancel Scheduled Run<br/>Cancel one running scheduled occurrence. | `schedule.run_cancel`<br/>`workspace.schedule.run_cancel()` | High risk | `resource.manage` |
+| List Scheduled Runs<br/>List recent runs for one scheduled task. | `schedule.runs`<br/>`workspace.schedule.runs()` | Read | `resource.view` |
+| Trigger Scheduled Task<br/>Run a scheduled task immediately. | `schedule.trigger`<br/>`workspace.schedule.trigger()` | High risk | `resource.manage` |
+| Update Scheduled Task<br/>Update a scheduled task definition. | `schedule.update`<br/>`workspace.schedule.update()` | High risk | `resource.manage` |
 
 ### Skill (`skill`)
 
@@ -292,6 +314,12 @@ This reference covers every operation a plugin can request in the current LangBo
 | Operation | ID and method | Risk | Granting member needs |
 | --- | --- | --- | --- |
 | Basic Statistics<br/>Get workspace overview counters for bots, models, and Chats. | `stats.basic`<br/>`workspace.stats.basic()` | Read | `resource.view` |
+
+### System (`system`)
+
+| Operation | ID and method | Risk | Granting member needs |
+| --- | --- | --- | --- |
+| System Information<br/>Get LangBot system identity and version information. | `system.info`<br/>`workspace.system.info()` | Read | `workspace.view` |
 
 ### Task (`task`)
 
@@ -316,10 +344,40 @@ A search goes through LangBot Models of the Workspace and uses credits of its ac
 | List Repository Files<br/>List the files of a public GitHub repository. Free. | `web.repository.files`<br/>`workspace.web.repository.files()` | Read | `runtime.operate` |
 | Web Search<br/>Search the web; returns titles, addresses and summaries. | `web.search`<br/>`workspace.web.search()` | Read | `runtime.operate` |
 
+### Workflow (`workflow`)
+
+Workflows, their runs, version history and the Workspace data tables used by the Data table step. A graph replaces the whole graph on update; see [Workflows](/en/usage/workflows).
+
+| Operation | ID and method | Risk | Granting member needs |
+| --- | --- | --- | --- |
+| Copy Workflow<br/>Copy a workflow without its secrets. | `workflow.copy`<br/>`workspace.workflow.copy()` | Write | `resource.manage` |
+| Create Workflow<br/>Create a workflow. | `workflow.create`<br/>`workspace.workflow.create()` | Write | `resource.manage` |
+| Delete Workflow<br/>Delete a workflow with its records and remembered values. | `workflow.delete`<br/>`workspace.workflow.delete()` | High risk | `resource.manage` |
+| Get Workflow Run<br/>Read one run with the input and output of its steps. | `workflow.execution.get`<br/>`workspace.workflow.execution.get()` | Read | `resource.view` |
+| List Workflow Runs<br/>List runs of a workflow. | `workflow.execution.list`<br/>`workspace.workflow.execution.list()` | Read | `resource.view` |
+| Get Workflow<br/>Read a saved workflow and its validation issues. | `workflow.get`<br/>`workspace.workflow.get()` | Read | `resource.view` |
+| List Workflows<br/>List workflows in this workspace. | `workflow.list`<br/>`workspace.workflow.list()` | Read | `resource.view` |
+| Workflow Options<br/>List step types and what steps may use. | `workflow.options`<br/>`workspace.workflow.options()` | Read | `resource.view` |
+| Create Data Table<br/>Create a data table. | `workflow.table.create`<br/>`workspace.workflow.table.create()` | Write | `resource.manage` |
+| Delete Data Table<br/>Delete a data table and all its rows. | `workflow.table.delete`<br/>`workspace.workflow.table.delete()` | High risk | `resource.manage` |
+| Get Data Table<br/>Read the columns of a data table. | `workflow.table.get`<br/>`workspace.workflow.table.get()` | Read | `resource.view` |
+| List Data Tables<br/>List the data tables of this workspace. | `workflow.table.list`<br/>`workspace.workflow.table.list()` | Read | `resource.view` |
+| Add Data Table Row<br/>Add a row to a data table. | `workflow.table.row.add`<br/>`workspace.workflow.table.row.add()` | Write | `resource.manage` |
+| Delete Data Table Rows<br/>Delete one row or the rows matching filters. | `workflow.table.row.delete`<br/>`workspace.workflow.table.row.delete()` | High risk | `resource.manage` |
+| List Data Table Rows<br/>Find rows of a data table. | `workflow.table.row.list`<br/>`workspace.workflow.table.row.list()` | Read | `resource.view` |
+| Update Data Table Rows<br/>Change columns of one row or the rows matching filters. | `workflow.table.row.update`<br/>`workspace.workflow.table.row.update()` | Write | `resource.manage` |
+| Update Data Table<br/>Rename a data table or change its columns. | `workflow.table.update`<br/>`workspace.workflow.table.update()` | Write | `resource.manage` |
+| Test Workflow<br/>Run a saved workflow or test an unsaved graph. | `workflow.test`<br/>`workspace.workflow.test()` | Write | `runtime.operate` |
+| Update Workflow<br/>Change a workflow. | `workflow.update`<br/>`workspace.workflow.update()` | Write | `resource.manage` |
+| Get Workflow Version<br/>Read one saved version of a workflow, with its graph. | `workflow.version.get`<br/>`workspace.workflow.version.get()` | Read | `resource.view` |
+| List Workflow Versions<br/>List the saved versions of a workflow. | `workflow.version.list`<br/>`workspace.workflow.version.list()` | Read | `resource.view` |
+| Restore Workflow Version<br/>Make an earlier version the current workflow. | `workflow.version.restore`<br/>`workspace.workflow.version.restore()` | Write | `resource.manage` |
+
 ### Workspace (`workspace`)
 
 | Operation | ID and method | Risk | Granting member needs |
 | --- | --- | --- | --- |
 | Get Workspace Language<br/>Get the Workspace language used for backend messages and default bot replies. | `workspace.language.get`<br/>`workspace.workspace.language.get()` | Read | `workspace.view` |
+| Get Workspace Time Zone<br/>Get the Workspace time zone used for schedules and the current time given to Agents. | `workspace.timezone.get`<br/>`workspace.workspace.timezone.get()` | Read | `workspace.view` |
 
 `workspace.language.get` returns `{"language": "zh_Hans", "supported_languages": [...]}`. `language` is the Workspace message language set under Workspace settings (default `en_US`), not a member's WebUI language. Plugins and Agents can use it to localize replies and generated content. Changing the language stays with members.

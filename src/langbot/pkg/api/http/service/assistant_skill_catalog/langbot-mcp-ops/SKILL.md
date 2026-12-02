@@ -93,12 +93,77 @@ Use `get_workspace_sandbox(refresh=true)` to detect selectable environments and 
 
 ## Tool surface
 
+## Scheduled tasks
+
+Scheduled-task tools operate only in the Workspace selected by the MCP API key.
+Use `list_schedules` before mutating a task and pass its `schedule_uuid` to
+`get_schedule`, `update_schedule`, `pause_schedule`, `resume_schedule`,
+`archive_schedule`, `delete_schedule` or `trigger_schedule`. `preview_schedule`
+calculates future occurrences without persistence. `list_schedule_runs` returns
+bounded run history and `cancel_schedule_run` requests cancellation of one run.
+
+`create_schedule` and `update_schedule` accept an `action_spec` whose `type` is
+`agent`, `workflow`, `bot_message`, `plugin_handler` or `box_script`. Box scripts
+always execute through the configured Box runtime. They are denied when Box is
+disabled, and script output delivery is controlled by `output_policy` with
+`mode: "bot_target"` and conditions `always`, `on_failure` or `on_non_empty`.
+The MCP surface intentionally exposes workspace-level `schedule.*` operations
+only. Plugin-owned `schedule.self.*` operations remain private to plugins.
+
 `create_bot` requires `bot_data.name` and `bot_data.adapter` as non-empty strings,
 and `bot_data.adapter_config` as an object with the adapter's settings.
 For `update_pipeline`, fetch the current Chat before editing: `config`
 preserves omitted top-level sections and replaces each supplied section in full,
 without deep merging. Supplied sections must be objects. The merged configuration
 is validated before persistence; secret placeholders retain existing values.
+
+Workflows are message-event processors alongside Agents, Chats (Pipelines),
+plugin processors and command processors. Use `list_workflows` and `get_workflow` to inspect the current
+Workspace. `create_workflow(workflow_data)` and `update_workflow(workflow_uuid, workflow_data)`
+require `resource.manage`; both return the saved definition and validation `issues`.
+A supplied `graph` replaces the entire graph. `test_workflow(workflow_uuid, text, session_type, graph?)` requires
+`runtime.operate` and returns the execution ID, status, replies and steps. An
+unsaved `graph` also requires `resource.manage` and does not change the saved workflow.
+Manual runs do not send messages to a bot; nodes requiring an explicit bot fail.
+`session_type` is `person` or `group`. `list_workflow_runs(workflow_uuid, status?)` and
+`get_workflow_run(workflow_uuid, execution_uuid)` read saved runs with every step's inputs, outputs and error;
+runs of every trigger (message, command, event, schedule, webhook, called by another processor) also appear in
+`get_monitoring_executions` with `source: workflow`. `copy_workflow` makes a disabled copy without secrets;
+`delete_workflow` is refused while a bot routes to the workflow.
+Every save that changes the graph, name or timezone keeps a version (last 50): `list_workflow_versions`,
+`get_workflow_version(workflow_uuid, version)` and `restore_workflow_version` (the restored state is saved as
+the newest version, so it can be undone).
+A graph has one `start` node per trigger, and the start's `config` is the trigger: `{type: message}` (needs a bot route),
+`{type: command, name, aliases, args: [{name, required}], admin_only, bots: "all" | [bot_uuid]}`,
+`{type: schedule, cron | every (minutes), bot_uuid, targets: [{type: person|group, id}]}` evaluated in
+`workflow_data.timezone`, `{type: event, events: [one event or pattern]}` (needs a bot route) and
+`{type: webhook, bot_uuid}` (the secret is generated on save and kept when you send it back redacted; POST JSON to
+`/api/v1/workflows/hooks/<bot_uuid>/<workflow_uuid>/<secret>`). Each start leads into its own flow; flows and
+branches may share later steps but never form a loop, and a slot leads to one step. Reference a step as
+`{{ step_id.key }}`, or `{{ trigger.key }}` in steps several starts lead to.
+A lone reference keeps its type in conditions: use `is_true`/`is_false` for booleans, `gt`/`gte`/`lt`/`lte` for numbers.
+`{type: set, config: {items: [{key, type: text|number|boolean, value}]}}` names a value read as `{{ memory.run.<key> }}`;
+use one key in several branches to feed one later step. `transform` converts one value (`mode: map|default|replace|…`).
+`{type: agent, config: {agent: {runner: {id}, runner_config: {<id>: {...}}, allowed_tools: []}, input, deliver: collect|reply, use_history, fields?}}`
+runs an Agent; `call` (`target_type: agent|chat|workflow|event_processor`, `target_uuid`, `deliver`) uses an existing processor;
+`tool` (`tool`, `source`, `source_id`, `params`) uses a plugin or MCP tool. `graph.settings: [{key, type, value}]` are read as
+`{{ settings.<key> }}`; secrets come back as `***` and are kept when sent back. `{type: ask, config: {text, mode: choice|form, options: [{id, label}], fields, timeout}}` asks
+the user and branches by option id, or `else` without an answer. `{type: operation, config: {operation, params}}` uses
+an operation listed by `get_workflow_options`; adding a workspace operation needs a member (API keys cannot grant it). Any step may set `on_error: continue`.
+`{type: loop, config: {items, limit}}` runs the steps after branch `each` once per item (a list, lines of text, a JSON
+list or a number of times; at most 500) and reads it as `{{ loop_id.item }}`/`index`; when that path ends the next item
+starts, after the last one the flow goes on at branch `else`, where `{{ loop_id.results }}` holds what the last step of
+every pass produced. A run takes at most 1000 steps. `{type: delay, config: {amount, unit: seconds|minutes|hours}}` waits
+up to 24 hours (the bot keeps handling other messages; a restart drops the waiting run).
+`{type: table, config: {table, action: insert|find|update|delete|count, values, filters: [{column, op, value}], row_id,
+order_by, descending, limit}}` reads and writes a Workspace data table; `update`/`delete` need `row_id` or a filter.
+Manage tables with `list_workflow_data_tables`, `get_workflow_data_table`, `create_workflow_data_table(name, columns:
+[{key, label, type: text|number|boolean|date}])`, `update_workflow_data_table`, `delete_workflow_data_table` and rows with
+`list_workflow_data_table_rows(table_uuid, filters?, order_by?)`, `add_workflow_data_table_row`,
+`update_workflow_data_table_rows` and `delete_workflow_data_table_rows`. Limits: 100 tables, 50 columns, 10,000 rows.
+Test runs simulate tools and non-GET requests unless `simulate: false`; they read data tables for real but never
+write them, and do not wait at `delay`. `workflow.triggers` is derived from the
+starts; do not set it. Test a command by sending `/name args`.
 
 Slack quick setup: create a disabled `slack-omni` bot draft first, then use
 `start_slack_setup` with the user's App Configuration access/refresh tokens.
@@ -139,6 +204,16 @@ with `enable_all_plugins=false` denies its AI-callable tools, while allowing its
 | `list_knowledge_bases` / `get_knowledge_base` / `retrieve_knowledge_base` | RAG knowledge bases (incl. semantic search) |
 | `list_mcp_servers` | External MCP servers LangBot connects to (as a client) |
 | `list_skills` / `get_skill` | Installed skills |
+| `list_workflows` / `get_workflow` / `get_workflow_options` / `create_workflow` / `update_workflow` / `copy_workflow` / `delete_workflow` | Manage workflows; `get_workflow_options` lists step types, platform actions and operations a graph may use |
+| `test_workflow` | Test a saved or unsaved graph; requires `runtime.operate`; simulated by default |
+| `list_workflow_runs` / `get_workflow_run` | Saved runs of a workflow with per-step inputs, outputs and errors |
+| `list_workflow_versions` / `get_workflow_version` / `restore_workflow_version` | Version history (last 50 saves) and restore |
+| `list_workflow_data_tables` / `get_workflow_data_table` / `create_workflow_data_table` / `update_workflow_data_table` / `delete_workflow_data_table` | Workspace data tables used by the workflow `table` step |
+| `list_workflow_data_table_rows` / `add_workflow_data_table_row` / `update_workflow_data_table_rows` / `delete_workflow_data_table_rows` | Read and change rows; updates and deletes need `row_id` or filters |
+| `list_schedules` / `get_schedule` / `preview_schedule` | Inspect schedules and preview upcoming occurrences |
+| `create_schedule` / `update_schedule` / `pause_schedule` / `resume_schedule` | Create and operate scheduled tasks |
+| `archive_schedule` / `delete_schedule` / `trigger_schedule` | Archive, delete or run a scheduled task immediately |
+| `list_schedule_runs` / `cancel_schedule_run` | Inspect and cancel scheduled task runs |
 | `list_knowledge_engines` / `get_knowledge_creation_schema` / `get_knowledge_retrieval_schema` / `list_knowledge_parsers` | Discover RAG configuration |
 | `get_pipeline_extensions` / `update_pipeline_extensions` | Read or completely replace extension bindings; all lists and switches required |
 | `run_pipeline` | One fresh-session turn; requires `runtime.operate`, executes configured models/tools, never auto-retry an unknown outcome |

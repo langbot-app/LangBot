@@ -25,7 +25,7 @@ from langbot.pkg.api.http.service.monitoring import MonitoringService
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.entity.persistence import monitoring as models
 from langbot.pkg.entity.persistence.workspace import Workspace
-from langbot.pkg.entity.persistence.workflow import WorkflowExecution
+from langbot.pkg.entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
 from langbot.pkg.persistence.tenant_uow import TenantScopeRequiredError
 from langbot.pkg.pipeline.monitoring_helper import MonitoringHelper
@@ -368,7 +368,7 @@ async def test_rls_is_enforced_without_application_workspace_predicates(service,
         await service.ap.persistence_mgr.execute_async(sa.select(models.MonitoringMessage.id))
 
 
-async def test_workflow_snapshot_uses_workspace_rls(service, cloud_database):
+async def test_workflow_detail_uses_workspace_rls(service, cloud_database):
     _, admin = cloud_database
     now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
     async with admin.begin() as conn:
@@ -386,11 +386,34 @@ async def test_workflow_snapshot_uses_workspace_rls(service, cloud_database):
                     input_text='hello',
                 )
             )
+            await conn.execute(
+                sa.insert(WorkflowExecutionStep).values(
+                    workspace_uuid=workspace,
+                    execution_uuid=workspace,
+                    seq=1,
+                    node_id=workspace,
+                    node_type='reply',
+                    node_name='Reply',
+                    status='completed',
+                    started_at=now,
+                    inputs='{}',
+                    outputs='{}',
+                )
+            )
     for workspace in (WORKSPACE_A, WORKSPACE_B):
+        context = _context(workspace)
+        detail = await _read(service, 'get_execution_detail', context, 'workflow', workspace)
+        assert [step['node_id'] for step in detail['steps']] == [workspace]
+        with pytest.raises(ValueError, match='Execution not found'):
+            await _read(
+                service,
+                'get_execution_detail',
+                context,
+                'workflow',
+                WORKSPACE_B if workspace == WORKSPACE_A else WORKSPACE_A,
+            )
         async with service.ap.persistence_mgr.tenant_uow(workspace) as uow:
             assert (await uow.session.scalars(sa.select(WorkflowExecution.uuid))).all() == [workspace]
-        snapshot = await service.get_inflight_snapshot(_context(workspace))
-        assert [row['id'] for row in snapshot['items'] if row['source'] == 'workflow'] == [workspace]
 
 
 async def test_shared_resource_urls_preserve_cloud_workspace_authorization(service, cloud_database):

@@ -4500,6 +4500,7 @@ const thTH = {
         agent: 'เอเจนต์',
         pipeline: 'แชท',
         processor: 'ตัวประมวลผล',
+        workflow: 'เวิร์กโฟลว์',
       },
       columns: {
         time: 'เวลา',

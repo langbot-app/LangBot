@@ -4330,6 +4330,7 @@ const zhHans = {
         agent: 'Agent',
         pipeline: '聊天',
         processor: '处理器',
+        workflow: '工作流',
       },
       columns: {
         time: '时间',

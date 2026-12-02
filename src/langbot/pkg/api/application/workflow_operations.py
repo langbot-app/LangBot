@@ -92,19 +92,54 @@ def own(action, input_type, output_type, *, side_effect=False):
 @shared('invoke_llm')
 async def invoke_llm(ap, context, data):
     from ...provider.modelmgr.reasoning import model_with_reasoning_level
+    from ...provider.modelmgr.request_policy import llm_call_observer
 
     model = await capabilities.llm_model(ap, context.execution, data.llm_model_uuid)
-    message = await capabilities.invoke_llm(
-        ap,
-        context.execution,
-        model_with_reasoning_level(model, data.reasoning_level),
-        data.messages,
-        extra_args=data.extra_args,
-        remove_think=data.remove_think,
-    )
+    calls = []
+    observing = llm_call_observer.set(calls.append)
+    try:
+        message = await capabilities.invoke_llm(
+            ap,
+            context.execution,
+            model_with_reasoning_level(model, data.reasoning_level),
+            data.messages,
+            extra_args=data.extra_args,
+            remove_think=data.remove_think,
+        )
+    finally:
+        llm_call_observer.reset(observing)
+        await _record_llm_calls(ap, context, calls)
     if isinstance(message, tuple):
         message = message[0]
     return {'message': message.model_dump(mode='json')}
+
+
+async def _record_llm_calls(ap, context, calls):
+    """Model calls of a workflow step go into the monitoring records like those of a Chat."""
+    runtime = context.runtime
+    service = getattr(ap, 'monitoring_service', None)
+    if service is None or runtime is None or getattr(runtime, 'test', False):
+        return
+    for call in calls:
+        try:
+            usage = call.get('usage') or {}
+            await service.record_llm_call(
+                context.execution,
+                bot_id=getattr(context.execution, 'bot_uuid', None) or '',
+                bot_name='',
+                pipeline_id=context.workflow_uuid,
+                pipeline_name=getattr(runtime, 'workflow_name', '') or '',
+                session_id=getattr(runtime, 'session_id', '') or '',
+                model_name=call.get('model') or '',
+                input_tokens=usage.get('prompt_tokens', 0) or 0,
+                output_tokens=usage.get('completion_tokens', 0) or 0,
+                duration=int((call.get('timing') or {}).get('total_ms') or 0),
+                status='success' if call.get('status') == 'success' else 'error',
+                error_message=call.get('error'),
+                details={'workflow_run': context.run_id},
+            )
+        except Exception as exc:
+            ap.logger.warning(f'Failed to record a workflow model call: {type(exc).__name__}')
 
 
 @shared('get_llm_models')

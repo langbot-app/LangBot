@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
 import uuid
 import weakref
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import sqlalchemy
@@ -37,6 +38,8 @@ from ...application.workflow_catalog import step_operations
 from ...application.workflow_operations import bind
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.values import YES_NO
+from ....telemetry import usage as telemetry_usage
+from ....telemetry.execution import record as record_execution
 from ....i18n.workspace import get_workspace_language
 from ....entity.persistence.model import ASRModel, LLMModel, TTSModel
 from ....storage.media import MediaCache
@@ -44,6 +47,22 @@ from ...context import ExecutionContext, PrincipalContext, PrincipalType
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 
 BASIC_STEPS = tuple(CATALOG)
+
+
+def _utcnow():
+    # Run times are naive UTC like every other monitoring record.
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _notify_inflight(workspace):
+    try:
+        from ....utils.inflight import inflight_hub
+
+        inflight_hub.notify(workspace)
+    except Exception:
+        pass
+
+
 # Versions kept for each workflow; older ones are dropped when a new one is saved.
 MAX_VERSIONS = 50
 
@@ -745,6 +764,7 @@ class WorkflowService:
         runtime.session_id = session_id
         runtime.user_id = str(user_id or '')
         runtime.workflow_uuid = workflow_uuid
+        runtime.workflow_name = workflow.get('name') or ''
         runtime.run_id = execution_uuid
         runtime.operations = access.workspace_operations(graph)
         bind(self.ap, runtime)
@@ -804,10 +824,13 @@ class WorkflowService:
                 session_id=session_id,
                 input_text=message['text'],
                 status='running',
-                started_at=datetime.now(),
+                started_at=_utcnow(),
             )
         )
+        started = time.monotonic()
+        _notify_inflight(workspace)
         error = None
+        steps = []
         try:
             issues = await self.validate_graph(execution_context, graph)
             start = start or self._start_of(graph, triggers, trigger_type, message['event_type'])
@@ -911,12 +934,70 @@ class WorkflowService:
                 status='failed' if error else 'completed',
                 error=hide(error, secrets),
                 handoff=runtime.handoff,
-                finished_at=datetime.now(),
+                finished_at=_utcnow(),
             )
+        )
+        _notify_inflight(workspace)
+        self._observe_run(
+            execution_context,
+            workflow_uuid,
+            execution_uuid,
+            trigger_type,
+            steps,
+            hide(error, secrets) if error else None,
+            time.monotonic() - started,
         )
         if error:
             raise WorkflowExecutionFailedError(execution_uuid, hide(error, secrets))
         return execution_uuid, runtime
+
+    async def fail_stale_runs(self, context) -> int:
+        """Mark runs as failed that outlived any wait a run can have (24 h) plus its own time."""
+        model = persistence_workflow.WorkflowExecution
+        cutoff = _utcnow() - timedelta(hours=25)
+        result = await self.ap.persistence_mgr.execute_async(
+            scope_statement(
+                sqlalchemy.update(model).where(model.status == 'running', model.started_at < cutoff),
+                model,
+                context,
+            ).values(status='failed', error='The run stopped with its LangBot process', finished_at=_utcnow())
+        )
+        return int(getattr(result, 'rowcount', 0) or 0)
+
+    def _observe_run(self, context, workflow_uuid, execution_uuid, trigger_type, steps, error, seconds):
+        """Log a finished run and count it for telemetry; never raises."""
+        try:
+            outcome = 'failed' if error else 'ok'
+            log = self.ap.logger.warning if error else self.ap.logger.info
+            log(
+                f'workflow_run run_id={execution_uuid} workflow={workflow_uuid} trigger={trigger_type} '
+                f'outcome={outcome} steps={len(steps)} duration_ms={round(seconds * 1000)}'
+                + (f' error={error[:300]}' if error else '')
+            )
+            if trigger_type == 'test':
+                return
+            workspace = require_workspace_uuid(context)
+            telemetry_usage.inc(self.ap, workspace, 'workflow.run', trigger=trigger_type, outcome=outcome)
+            for step in steps:
+                telemetry_usage.inc(
+                    self.ap,
+                    workspace,
+                    'workflow.step',
+                    type=step.get('node_type', ''),
+                    outcome='failed' if step.get('status') == 'failed' else 'ok',
+                )
+            record_execution(
+                self.ap,
+                context,
+                family='runner',
+                operation='execute',
+                mode='workflow',
+                runner='workflow',
+                outcome='failed' if error else 'success',
+                error=error or '',
+            )
+        except Exception:
+            pass
 
     @staticmethod
     def _start_of(graph, triggers, trigger_type, event_type):

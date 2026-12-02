@@ -4325,6 +4325,7 @@ const zhHant = {
         agent: 'Agent',
         pipeline: '聊天',
         processor: '處理器',
+        workflow: '工作流',
       },
       columns: {
         time: '時間',
