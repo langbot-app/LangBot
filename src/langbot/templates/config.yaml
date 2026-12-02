@@ -522,6 +522,11 @@ box:
     # SaaS or managed deployments can configure explicit ceilings here.
     # Example: {timeout_sec: 120, idle_ttl_sec: 3600, max_sessions: 8, cpus: 2, memory_mb: 2048, pids_limit: 256, workspace_quota_mb: 2048}
     workspace_limit_caps: {}
+    # The workspace assistant keeps its sandbox files (/workspace) between
+    # conversations. When a Workspace has not used its assistant sandbox for
+    # this many days, the hourly maintenance deletes those files. 0 keeps them.
+    # Can be written via BOX__ASSISTANT_SANDBOX_RETENTION_DAYS.
+    assistant_sandbox_retention_days: 30
     local:
         profile: 'default'  # Network enabled by default. Use 'offline' to disable network by default.
         image: ''  # Custom local sandbox image. Leave empty to use the profile default.

@@ -8,6 +8,7 @@ nor bind it, and its ``/workspace`` outlives the session that happens to serve i
 from __future__ import annotations
 
 import asyncio
+import datetime
 import posixpath
 import uuid
 import weakref
@@ -21,6 +22,11 @@ from ..persistence.workspace_metadata import get_workspace_metadata, upsert_work
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
 
 SETTINGS_KEY = 'assistant_sandbox'
+#: When the sandbox was last used (ISO time, UTC); what idle cleanup measures.
+LAST_USED_KEY = 'assistant_sandbox_last_used'
+#: Recording a use more often than this would only add writes.
+LAST_USED_EVERY = datetime.timedelta(hours=1)
+DEFAULT_RETENTION_DAYS = 30
 IDLE_SEC = 600
 QUOTA_MB = 2048
 #: How long a call waits for another conversation to finish its command.
@@ -124,6 +130,69 @@ class AssistantSandbox:
                 # The next call starts one that fits; the files are the same.
                 await self._stop(context)
         return await self.describe(context)
+
+    def retention_days(self) -> int:
+        config = (getattr(self.ap, 'instance_config', None) and self.ap.instance_config.data or {}).get('box') or {}
+        try:
+            days = int(config.get('assistant_sandbox_retention_days', DEFAULT_RETENTION_DAYS))
+        except (TypeError, ValueError):
+            return DEFAULT_RETENTION_DAYS
+        return max(days, 0)
+
+    async def last_used(self, workspace_uuid: str) -> datetime.datetime | None:
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+            stored = await get_workspace_metadata(uow, workspace_uuid, LAST_USED_KEY)
+        try:
+            return datetime.datetime.fromisoformat(stored) if stored else None
+        except ValueError:
+            return None
+
+    async def _set_last_used(self, workspace_uuid: str, when: datetime.datetime | None) -> None:
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+            await upsert_workspace_metadata(
+                uow,
+                workspace_uuid,
+                LAST_USED_KEY,
+                when.isoformat() if when else '',
+                target=self.ap.persistence_mgr,
+            )
+
+    async def touch(self, workspace_uuid: str) -> None:
+        """Note a use; best effort, never in the way of the command itself."""
+        now = datetime.datetime.now(datetime.UTC)
+        try:
+            previous = await self.last_used(workspace_uuid)
+            if previous is None or now - previous >= LAST_USED_EVERY:
+                await self._set_last_used(workspace_uuid, now)
+        except Exception as exc:
+            self.ap.logger.warning(f'Could not record use of the assistant sandbox: {type(exc).__name__}')
+
+    async def cleanup_idle(self, context, *, now: datetime.datetime | None = None) -> bool:
+        """Delete the files of a sandbox nobody used for the retention period; True when deleted.
+
+        A sandbox that holds files but has no recorded use yet (kept from before
+        uses were recorded) starts its period now.
+        """
+        days = self.retention_days()
+        if days <= 0:
+            return False
+        state = await self.state(context)
+        if state['state'] not in ('ready', 'off'):
+            return False
+        now = now or datetime.datetime.now(datetime.UTC)
+        last_used = await self.last_used(context.workspace_uuid)
+        if last_used is None:
+            kept = await self.describe(context)
+            if kept.get('exists'):
+                await self._set_last_used(context.workspace_uuid, now)
+            return False
+        if now - last_used < datetime.timedelta(days=days):
+            return False
+        async with self._lock(context):
+            execution, spec = await self._spec(context)
+            await self.box.client.delete_durable_workspace(spec, action_context=self.box._action_context(execution))
+        await self._set_last_used(context.workspace_uuid, None)
+        return True
 
     async def reset(self, context) -> dict:
         """Delete everything in it."""
@@ -264,10 +333,12 @@ class _Opened:
         except TimeoutError:
             raise SandboxUnavailable('busy') from None
         try:
-            return await self.sandbox._open(self.context)
+            query = await self.sandbox._open(self.context)
         except BaseException:
             self.lock.release()
             raise
+        await self.sandbox.touch(self.context.workspace_uuid)
+        return query
 
     async def __aexit__(self, *_):
         self.lock.release()
