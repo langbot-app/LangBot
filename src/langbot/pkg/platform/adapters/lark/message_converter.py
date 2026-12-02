@@ -92,6 +92,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         message_elements: list[list[dict]] = []
         media_items: list[dict] = []
         pending_paragraph: list[dict] = []
+
         async def process_text_with_images(text: str) -> tuple[str, list[str]]:
             matches = list(_LARK_MARKDOWN_IMAGE_PATTERN.finditer(text))
             if not matches:

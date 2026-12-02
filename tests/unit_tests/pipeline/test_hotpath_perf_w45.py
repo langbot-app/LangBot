@@ -51,9 +51,12 @@ async def test_lark_plain_conversion_keeps_paragraphs():
 def test_legacy_lark_table_detection_keeps_markdown_result():
     from langbot.pkg.platform.sources.lark import LarkAdapter
 
-    assert LarkAdapter._has_markdown_table(
-        [[{'tag': 'md', 'text': '| name | value |\n| --- | --- |\n| fixture | test |'}]]
-    ) is True
+    assert (
+        LarkAdapter._has_markdown_table(
+            [[{'tag': 'md', 'text': '| name | value |\n| --- | --- |\n| fixture | test |'}]]
+        )
+        is True
+    )
     assert LarkAdapter._has_markdown_table([[{'tag': 'md', 'text': 'plain text'}]]) is False
 
 
