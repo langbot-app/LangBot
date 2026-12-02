@@ -9,7 +9,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tools.cases import platform_storage as cases
-from tools.cases import resource as resources
 
 
 class PlatformStorageCasesTests(unittest.TestCase):
@@ -48,7 +47,7 @@ class PlatformStorageCasesTests(unittest.TestCase):
             patch.object(cases, 'auth_headers', return_value={}),
             patch.object(cases, 'user_headers', return_value={'Authorization': 'Bearer user'}),
             patch.object(cases, 'multipart_upload', side_effect=upload),
-            patch.object(resources, 'raw_request', side_effect=raw_response) as raw,
+            patch.object(cases, 'raw_request', side_effect=raw_response) as raw,
             patch.object(
                 cases,
                 'request',
@@ -73,7 +72,7 @@ class PlatformStorageCasesTests(unittest.TestCase):
         self.assertIn(('GET', path + '/content'), [call.args[1:3] for call in raw.call_args_list])
 
     def test_unknown_bot_fingerprint(self):
-        with patch.object(resources, 'raw_request', return_value=(404, {}, b'{"error":"Bot not found"}')) as raw:
+        with patch.object(cases, 'raw_request', return_value=(404, {}, b'{"error":"Bot not found"}')) as raw:
             cases._verify_webhook_boundary(self.suite, self.row)
         self.assertRegex(raw.call_args.args[2], r'^/bots/[0-9a-f-]{36}$')
         (rule,) = self.row['expected_log_anomalies']
