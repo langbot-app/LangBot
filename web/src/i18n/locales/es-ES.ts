@@ -653,7 +653,7 @@ const esES = {
   },
   guidedTour: {
     eventDebugDescription:
-      'Elige un evento compatible, introduce datos de prueba y revisa la salida y los resultados de las herramientas. Las acciones de plataforma se simulan; los modelos y las demás herramientas se ejecutan según su configuración.',
+      'Elige un evento compatible, introduce datos de prueba y revisa la salida y los resultados de las herramientas. Las acciones del bot se simulan; los modelos y las demás herramientas se ejecutan según su configuración.',
     pipeline: {
       trigger: {
         title: 'Elige a qué mensajes responder',
@@ -5711,7 +5711,7 @@ const esES = {
       reply: 'Responder',
       send: 'Enviar a un chat',
       http: 'Petición HTTP',
-      platform: 'Acción de plataforma',
+      platform: 'Acción del bot',
       handoff: 'Derivar',
       set: 'Constante',
       transform: 'Convertir',
@@ -6081,8 +6081,7 @@ const esES = {
       event: 'Evento',
       eventType: 'Evento a simular',
       sendEvent: 'Simular evento',
-      mockHint:
-        'Las acciones de plataforma se simulan, como al depurar un Agent.',
+      mockHint: 'Las acciones del bot se simulan, como al depurar un Agent.',
       startFrom: 'Empezar desde',
       live: 'Enviar peticiones y usar herramientas de verdad',
       liveHint: 'Se ejecutan de verdad y pueden enviar o cambiar cosas',
@@ -6283,6 +6282,8 @@ const esES = {
         more: 'Más APIs de plataforma',
         specific: 'Propias de la plataforma',
       },
+      providedByLangBot:
+        'La proporciona LangBot, así que todos los bots pueden usarla. Cuando llega un recordatorio, el bot escribe primero y se aplican las reglas de mensajes proactivos de la plataforma.',
     },
     triggers: {
       intro: 'Se ejecuta con cualquiera de estos; añade más si quieres.',

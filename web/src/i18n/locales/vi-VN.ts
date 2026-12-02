@@ -5588,7 +5588,7 @@ const viVN = {
       reply: 'Trả lời',
       send: 'Gửi đến cuộc trò chuyện khác',
       http: 'Gọi HTTP',
-      platform: 'Thao tác nền tảng',
+      platform: 'Thao tác bot',
       handoff: 'Chuyển giao',
       set: 'Hằng số',
       transform: 'Chuyển đổi',
@@ -5954,7 +5954,7 @@ const viVN = {
       event: 'Sự kiện',
       eventType: 'Sự kiện mô phỏng',
       sendEvent: 'Mô phỏng sự kiện',
-      mockHint: 'Thao tác nền tảng được mô phỏng như khi gỡ lỗi Agent.',
+      mockHint: 'Thao tác bot được mô phỏng như khi gỡ lỗi Agent.',
       startFrom: 'Bắt đầu từ',
       live: 'Gửi yêu cầu và dùng công cụ thật',
       liveHint: 'Chạy thật, có thể gửi hoặc thay đổi dữ liệu',
@@ -6153,6 +6153,8 @@ const viVN = {
         more: 'API nền tảng khác',
         specific: 'Riêng của nền tảng',
       },
+      providedByLangBot:
+        'Do LangBot cung cấp nên mọi bot đều dùng được. Khi đến giờ nhắc, bot sẽ gửi trước nên phải tuân theo quy định tin nhắn chủ động của từng nền tảng.',
     },
     triggers: {
       intro: 'Chạy khi gặp bất kỳ cách nào bên dưới.',

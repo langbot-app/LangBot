@@ -419,3 +419,12 @@ async def test_stale_runs_are_failed(tmp_path):
         rows = dict((await conn.execute(sa.select(WorkflowExecution.uuid, WorkflowExecution.status))).all())
     assert rows == {'old': 'failed', 'new': 'running', 'done': 'completed'}
     await engine.dispose()
+
+
+def test_reminder_actions_are_provided_by_langbot():
+    from langbot.pkg.agent.runner.platform_tools import platform_tool_catalog
+
+    by_name = {tool['name']: tool for tool in platform_tool_catalog()}
+    assert by_name['reminder_cancel']['provided_by'] == 'langbot'
+    assert by_name['reminder_create']['provided_by'] == 'langbot'
+    assert by_name['event_delete_message']['provided_by'] == 'adapter'

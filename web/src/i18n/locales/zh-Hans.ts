@@ -606,7 +606,7 @@ const zhHans = {
   },
   guidedTour: {
     eventDebugDescription:
-      '选择支持的事件并填写测试数据，运行后查看输出和工具调用结果。平台操作仅模拟执行，模型和其他工具按实际配置执行。',
+      '选择支持的事件并填写测试数据，运行后查看输出和工具调用结果。机器人操作仅模拟执行，模型和其他工具按实际配置执行。',
     pipeline: {
       trigger: {
         title: '选择要回复的消息',
@@ -5295,7 +5295,7 @@ const zhHans = {
       reply: '回复消息',
       send: '发到其他会话',
       http: '调用接口',
-      platform: '平台操作',
+      platform: '机器人操作',
       handoff: '交给处理器',
       set: '常量',
       transform: '转换',
@@ -5659,7 +5659,7 @@ const zhHans = {
       eventType: '模拟的事件',
       sendEvent: '模拟触发',
       mockHint:
-        '平台操作在这里是模拟执行的（和 Agent 调试一样），不会真的调用平台。',
+        '机器人操作在这里是模拟执行的（和 Agent 调试一样），不会真的调用平台。',
       startFrom: '从哪个起点开始',
       live: '真的发送请求、使用工具',
       liveHint: '会真的执行，可能发出或改动内容',
@@ -5857,6 +5857,8 @@ const zhHans = {
         more: '更多平台接口',
         specific: '平台专属',
       },
+      providedByLangBot:
+        '由 LangBot 提供，所有机器人都能用。提醒到点后由机器人主动发消息，受各平台的主动消息规则限制。',
     },
     triggers: {
       intro: '满足任意一种方式时运行，可以添加多种。',

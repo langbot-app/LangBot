@@ -605,7 +605,7 @@ const zhHant = {
   },
   guidedTour: {
     eventDebugDescription:
-      '選擇支援的事件並填寫測試資料，執行後查看輸出和工具呼叫結果。平台操作僅模擬執行，模型和其他工具依實際配置執行。',
+      '選擇支援的事件並填寫測試資料，執行後查看輸出和工具呼叫結果。機器人操作僅模擬執行，模型和其他工具依實際配置執行。',
     pipeline: {
       trigger: {
         title: '選擇要回覆的訊息',
@@ -5290,7 +5290,7 @@ const zhHant = {
       reply: '回覆訊息',
       send: '傳到其他對話',
       http: '呼叫介面',
-      platform: '平台操作',
+      platform: '機器人操作',
       handoff: '交給處理器',
       set: '常數',
       transform: '轉換',
@@ -5654,7 +5654,7 @@ const zhHant = {
       eventType: '模擬的事件',
       sendEvent: '模擬觸發',
       mockHint:
-        '平台操作在這裡是模擬執行的（和 Agent 除錯一樣），不會真的呼叫平台。',
+        '機器人操作在這裡是模擬執行的（和 Agent 除錯一樣），不會真的呼叫平台。',
       startFrom: '從哪個起點開始',
       live: '真的傳送請求、使用工具',
       liveHint: '會真的執行，可能送出或改動內容',
@@ -5852,6 +5852,8 @@ const zhHant = {
         more: '更多平台介面',
         specific: '平台專屬',
       },
+      providedByLangBot:
+        '由 LangBot 提供，所有機器人都能用。提醒到時後由機器人主動發訊息，受各平台的主動訊息規則限制。',
     },
     triggers: {
       intro: '滿足任意一種方式時執行，可以新增多種。',

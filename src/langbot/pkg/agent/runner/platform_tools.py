@@ -566,6 +566,8 @@ def platform_tool_catalog() -> list[dict[str, typing.Any]]:
             'description': item.description,
             'event_patterns': list(item.event_patterns),
             'parameters': copy.deepcopy(item.parameters),
+            # Reminders are served by LangBot for every bot, not by an adapter API.
+            'provided_by': 'langbot' if item.api == REMINDER_API else 'adapter',
         }
         for item in PLATFORM_TOOL_DEFINITIONS
     ]
