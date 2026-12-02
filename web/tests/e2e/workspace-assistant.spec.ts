@@ -533,7 +533,14 @@ test('multiple attachments keep the visible prompt accessible and send it unchan
       buffer: Buffer.from('a: 1'),
     },
     { name: 'three.txt', mimeType: 'text/plain', buffer: Buffer.from('three') },
-    { name: 'four.png', mimeType: 'image/png', buffer: Buffer.from('image') },
+    {
+      name: 'four.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X8sAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    },
     {
       name: 'five.pdf',
       mimeType: 'application/pdf',
