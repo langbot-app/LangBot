@@ -491,3 +491,28 @@ async def test_sqlite_null_checkpoint_value_and_cas_conflict_and_aexit_error_han
         assert legacy_migration._LEASE_SECONDS == 300
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_first_checkpoint_insert_preserves_a_concurrent_completion(monkeypatch):
+    ctx = _valid_context()
+    ap, engine = await _make_sqlite_app(ctx)
+    try:
+        original = WorkspaceMigration(ap, ctx, 'skills-v1')
+        async with original:
+            async with original.transaction(complete=True) as (_, progress):
+                progress['files'] = 3
+
+        contender = WorkspaceMigration(ap, ctx, 'skills-v1')
+        read = contender._read
+
+        async def initially_missing(uow):
+            monkeypatch.setattr(contender, '_read', read)
+            return None
+
+        monkeypatch.setattr(contender, '_read', initially_missing)
+        async with contender:
+            assert contender.completed
+            assert contender.progress == {'files': 3}
+    finally:
+        await engine.dispose()

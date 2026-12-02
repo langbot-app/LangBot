@@ -2,7 +2,9 @@
 
 ## 这个仓库解决什么
 
-`langbot-skills` 是给 agent 使用的 LangBot 测试资产库。开发者 clone 后，可以让 Codex、Claude Code、Computer Use 或 Playwright MCP 复用已有环境配置、测试路径和故障知识，像 QA 一样操作 LangBot WebUI。
+`bin/lbs` 是 LangBot 的 Agent 和浏览器（WebUI）QA 入口。用它复用测试环境、用例和故障知识，验证 WebUI 与 Agent 的 Debug Chat 等交互，并收集用例证据。假模型响应和后端日志异常识别由 Python 的 `mock_llm` 和 `log_scan` 提供。
+
+后端冒烟、回归、压测、控制面检查和独立日志扫描从 LangBot 仓库根目录运行，入口见[后端回归工具](../../tools/README.md)。
 
 核心目标：
 
@@ -71,10 +73,10 @@ bin/lbs case list --json --priority p0 --automation
 bin/lbs case list --ready
 bin/lbs case list --machine-ready
 bin/lbs suite list
-bin/lbs suite plan core-smoke
+bin/lbs suite plan browser-smoke
 bin/lbs suite plan agent-runner-release-gate
-bin/lbs suite start core-smoke
-bin/lbs suite start core-smoke --run-id core-smoke-local --evidence-dir reports/evidence/core-smoke-local
+bin/lbs suite start browser-smoke
+bin/lbs suite start browser-smoke --run-id browser-smoke-local --evidence-dir reports/evidence/browser-smoke-local
 ```
 
 `case list` 支持按 `--type`、`--area`、`--tag`、`--priority`、`--risk`、`--automation`
@@ -120,7 +122,7 @@ Readiness 是执行前门禁；如果 readiness 缺失，应先补配置或将�
 agent 应该：
 
 - 读 `skills/.env`
-- 优先查看 `bin/lbs suite plan core-smoke`，或查找 `type: smoke` 的 cases
+- 优先查看 `bin/lbs suite plan browser-smoke`，或查找 `type: smoke` 的 cases
 - 生成 test plan
 - 用浏览器执行 UI 操作
 - 检查 console、截图、后端日志
@@ -261,15 +263,15 @@ bin/lbs case new my-feature --title "My Feature Works"
 bin/lbs suite list
 bin/lbs suite list --json --priority p1
 bin/lbs suite show local-agent-gate
-bin/lbs suite plan core-smoke
+bin/lbs suite plan browser-smoke
 bin/lbs suite plan local-agent-gate --json
-bin/lbs suite start core-smoke
-bin/lbs suite start core-smoke --run-id core-smoke-local --evidence-dir reports/evidence/core-smoke-local
-bin/lbs suite run core-smoke --dry-run --json
-bin/lbs suite run core-smoke --run-id core-smoke-local --evidence-dir reports/evidence/core-smoke-local
-bin/lbs suite start core-smoke --json
-bin/lbs suite report core-smoke --evidence-dir reports/evidence/<suite-run-id>
-bin/lbs suite report core-smoke --evidence-dir reports/evidence/<suite-run-id> --json
+bin/lbs suite start browser-smoke
+bin/lbs suite start browser-smoke --run-id browser-smoke-local --evidence-dir reports/evidence/browser-smoke-local
+bin/lbs suite run browser-smoke --dry-run --json
+bin/lbs suite run browser-smoke --run-id browser-smoke-local --evidence-dir reports/evidence/browser-smoke-local
+bin/lbs suite start browser-smoke --json
+bin/lbs suite report browser-smoke --evidence-dir reports/evidence/<suite-run-id>
+bin/lbs suite report browser-smoke --evidence-dir reports/evidence/<suite-run-id> --json
 bin/lbs suite new my-feature-gate --title "My Feature Gate"
 ```
 

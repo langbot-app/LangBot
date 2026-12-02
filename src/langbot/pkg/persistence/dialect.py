@@ -11,6 +11,7 @@ import re
 import typing
 
 import sqlalchemy
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 
 from .tenant_uow import TenantUnitOfWork
@@ -79,19 +80,22 @@ def is_supported_dialect(target: typing.Any) -> bool:
         return False
 
 
+_UPSERT_INSERTS = {'sqlite': sqlite.insert, 'postgresql': postgresql.insert}
+
+
+def upsert_insert_factory(dialect_name: str):
+    return _UPSERT_INSERTS[dialect_name]
+
+
 def upsert_insert(target: typing.Any, table: typing.Any):
     """Return a SQLite or PostgreSQL INSERT statement supporting ON CONFLICT."""
 
     dialect_name = resolve_dialect_name(target)
-    if dialect_name == 'postgresql':
-        from sqlalchemy.dialects.postgresql import insert
-
-        return insert(table)
-    if dialect_name == 'sqlite':
-        from sqlalchemy.dialects.sqlite import insert
-
-        return insert(table)
-    raise ValueError(f'Unsupported database dialect for upsert: {dialect_name}')
+    try:
+        insert = upsert_insert_factory(dialect_name)
+    except KeyError:
+        raise ValueError(f'Unsupported database dialect for upsert: {dialect_name}') from None
+    return insert(table)
 
 
 def _anchor_column(model: typing.Any, anchor_column: typing.Any = None):

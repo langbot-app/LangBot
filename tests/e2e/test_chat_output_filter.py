@@ -6,7 +6,7 @@ from websockets.sync.client import connect
 
 from tests.e2e import test_runner_plugin_runtime as runtime
 from tests.unit_tests.platform.onebot_mock import OneBotMock
-from tools.regression.http_bot import signed_headers
+from tools.base.http_bot import signed_headers
 
 runner_client = runtime.runner_client
 runner_e2e_tmpdir = runtime.runner_e2e_tmpdir

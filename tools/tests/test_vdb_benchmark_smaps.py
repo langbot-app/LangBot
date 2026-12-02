@@ -6,8 +6,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.regression.vdb_benchmark_memory import MemorySampler
-from tools.regression.vdb_benchmark_smaps import (
+from tools.capabilities.vdb_benchmark_memory import MemorySampler
+from tools.base.vdb_smaps import (
     aggregate_mappings,
     mapping_summary,
     parse_smaps,

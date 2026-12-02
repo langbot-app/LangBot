@@ -725,7 +725,7 @@ def test_host_orchestrator_runs_runner_and_records_ledger(
     assert result['final_text'] == 'e2e echo: hello from orchestrator e2e'
     assert result['outputs'][0]['role'] == 'assistant'
 
-    from tools.regression.service_logs import records
+    from tools.base.service_logs import records
 
     runtime_file = runner_e2e_tmpdir / 'plugin-runtime.stderr.log'
     with runtime_file.open() as stream:
@@ -768,7 +768,7 @@ def test_host_orchestrator_runs_runner_and_records_ledger(
 
 
 def test_http_bot_plugin_lifecycle(runner_client, runner_e2e_tmpdir):
-    from tools.regression.http_bot import signed_headers
+    from tools.base.http_bot import signed_headers
 
     client = runner_client
     token = _init_and_auth(client)
@@ -892,7 +892,7 @@ def test_http_bot_plugin_lifecycle(runner_client, runner_e2e_tmpdir):
 
 @pytest.mark.parametrize('kind', ['person', 'group'])
 def test_aggregated_messages_reach_plugin_separately(runner_client, runner_e2e_tmpdir, kind):
-    from tools.regression.http_bot import signed_headers
+    from tools.base.http_bot import signed_headers
 
     client = runner_client
     token = _init_and_auth(client)
@@ -952,7 +952,7 @@ def test_aggregated_messages_reach_plugin_separately(runner_client, runner_e2e_t
 
 def test_missing_agent_route_reports_failure(runner_client, runner_e2e_tmpdir):
     from uuid import uuid4
-    from tools.regression.http_bot import signed_headers
+    from tools.base.http_bot import signed_headers
 
     client = runner_client
     token = _init_and_auth(client)
@@ -1256,8 +1256,8 @@ def test_http_bot_builtin_commands(runner_client, runner_e2e_tmpdir):
 @pytest.mark.parametrize('kind', ['person', 'group'])
 def test_agent_stream_policy_callbacks(runner_client, runner_e2e_tmpdir, kind):
     from datetime import datetime
-    from tools.regression.http_bot import signed_headers
-    from tools.regression.regression_lifecycle_cases import CallbackReceiver
+    from tools.base.http_bot import signed_headers
+    from tools.cases.lifecycle import CallbackReceiver
 
     client = runner_client
     token = _init_and_auth(client)
@@ -1341,7 +1341,7 @@ def test_agent_stream_policy_callbacks(runner_client, runner_e2e_tmpdir, kind):
 
 
 def test_chat_runner_failure_policy(runner_client, runner_e2e_tmpdir):
-    from tools.regression.http_bot import signed_headers
+    from tools.base.http_bot import signed_headers
 
     client = runner_client
     token = _init_and_auth(client)
@@ -1461,7 +1461,7 @@ def test_http_agent_message_policy(runner_client, runner_e2e_tmpdir):
 
 @pytest.mark.parametrize('kind', ['person', 'group'])
 def test_subscription_replies_after_primary_denial(runner_client, runner_e2e_tmpdir, kind):
-    from tools.regression.http_bot import signed_headers
+    from tools.base.http_bot import signed_headers
 
     client = runner_client
     token = _init_and_auth(client)
@@ -1539,7 +1539,7 @@ def test_subscription_replies_after_primary_denial(runner_client, runner_e2e_tmp
 @pytest.mark.parametrize('kind', ['person', 'group'])
 def test_command_rate_limit_window(runner_client, runner_e2e_tmpdir, kind):
     from concurrent.futures import ThreadPoolExecutor
-    from tools.regression.http_bot import signed_headers
+    from tools.base.http_bot import signed_headers
 
     client = runner_client
     headers = {'Authorization': 'Bearer ' + _init_and_auth(client)}
@@ -1598,7 +1598,7 @@ def test_command_rate_limit_window(runner_client, runner_e2e_tmpdir, kind):
 
 
 def test_command_processor_collision_and_instance_parameters(runner_client, runner_e2e_tmpdir):
-    from tools.regression.http_bot import signed_headers
+    from tools.base.http_bot import signed_headers
 
     client = runner_client
     token = _init_and_auth(client)
@@ -1764,7 +1764,7 @@ def _create_boundary_pipeline(client, token):
 
 
 def test_chat_normal_hook_execution_owner(runner_client, runner_e2e_tmpdir):
-    from tools.regression.http_bot import signed_headers
+    from tools.base.http_bot import signed_headers
 
     client = runner_client
     token = _init_and_auth(client)
@@ -1831,7 +1831,7 @@ def test_chat_normal_hook_execution_owner(runner_client, runner_e2e_tmpdir):
 def test_dashboard_chat_uses_neutral_policy(runner_client, runner_e2e_tmpdir):
     from websockets.sync.client import connect
 
-    from tools.regression.http_bot import signed_headers
+    from tools.base.http_bot import signed_headers
 
     client = runner_client
     token = _init_and_auth(client)

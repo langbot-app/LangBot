@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.regression_gate import supervise
+from tools.capabilities.gate import supervise
 
 
 class GateTest(unittest.TestCase):
@@ -47,7 +47,7 @@ class GateTest(unittest.TestCase):
             self.assertLess(result['elapsed_seconds'], 2)
 
     def test_teardown_failure_overrides_successful_smoke_verdict(self):
-        from tools.entrypoints.regression_ci import main
+        from tools.runners.regression_ci import main
 
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'ci'
@@ -59,12 +59,12 @@ class GateTest(unittest.TestCase):
                 raise RuntimeError('sandbox teardown failed')
 
             with (
-                patch('tools.entrypoints.regression_ci.run', side_effect=fail_teardown),
+                patch('tools.runners.ci_engine.run', side_effect=fail_teardown),
                 patch.object(
                     sys,
                     'argv',
                     [
-                        'tools.entrypoints.regression_ci',
+                        'tools.runners.regression_ci',
                         '--output',
                         str(output),
                         '--lbctl',
@@ -135,7 +135,7 @@ class GateTest(unittest.TestCase):
             actions_path = output / 'suite' / 'actions.jsonl'
             code = (
                 'import time; from pathlib import Path; '
-                'from tools.regression.observability_contract import ActionWriter; '
+                'from tools.capabilities.observability_contract import ActionWriter; '
                 f'w = ActionWriter(Path({str(actions_path)!r})); '
                 'w.begin("suite_action", trace_id="Y-1111222233334444"); '
                 'time.sleep(30)'
@@ -160,7 +160,7 @@ class GateTest(unittest.TestCase):
             actions_path = output / 'suite' / 'actions.jsonl'
             code = (
                 'import os, signal; from pathlib import Path; '
-                'from tools.regression.observability_contract import ActionWriter; '
+                'from tools.capabilities.observability_contract import ActionWriter; '
                 f'w = ActionWriter(Path({str(actions_path)!r})); '
                 'w.begin("killed_action", trace_id="Y-9999888877776666"); '
                 'os.kill(os.getpid(), signal.SIGKILL)'
@@ -213,7 +213,7 @@ class GateTest(unittest.TestCase):
             command = [
                 sys.executable,
                 '-m',
-                'tools.entrypoints.regression_traffic',
+                'tools.runners.regression_traffic',
                 '--lbctl',
                 str(cli),
                 '--config',
@@ -250,7 +250,7 @@ class GateTest(unittest.TestCase):
             actions_path = output / 'suite' / 'actions.jsonl'
             code = (
                 'from pathlib import Path; '
-                'from tools.regression.observability_contract import ActionWriter; '
+                'from tools.capabilities.observability_contract import ActionWriter; '
                 f'w = ActionWriter(Path({str(actions_path)!r})); '
                 'w.begin("drain_op", trace_id="Y-5555666677778888"); '
                 'w.interrupt_active(reason="timeout"); '
@@ -271,7 +271,7 @@ class GateTest(unittest.TestCase):
             actions_path = output / 'suite' / 'actions.jsonl'
             code = (
                 'import os, signal; from pathlib import Path; '
-                'from tools.regression.observability_contract import ActionWriter, inflight_journal_path; '
+                'from tools.capabilities.observability_contract import ActionWriter, inflight_journal_path; '
                 f'p = Path({str(actions_path)!r}); '
                 'w = ActionWriter(p); '
                 'w.begin("good_action", trace_id="Y-aaaa1111bbbb2222"); '
@@ -288,6 +288,109 @@ class GateTest(unittest.TestCase):
             self.assertGreaterEqual(manifest['actions']['interrupted'], 2)
             self.assertEqual(manifest['actions']['corrupt_lines'], 1)
             self.assertEqual(manifest['trace_index']['traces'], 1)
+
+    def test_gate_creates_private_nested_output_and_refuses_existing_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'nested' / 'gate'
+            code = (
+                'from pathlib import Path; import json; '
+                f'p=Path({str(output / "suite")!r}); p.mkdir(); '
+                '(p/"summary.json").write_text(json.dumps({"passed":True}))'
+            )
+            result = supervise([sys.executable, '-c', code], output, 5, {})
+            self.assertTrue(result['passed'])
+            self.assertEqual(output.stat().st_mode & 0o777, 0o700)
+            with self.assertRaises(FileExistsError):
+                supervise([sys.executable, '-c', 'pass'], output, 5, {})
+
+    def test_gate_samples_record_relative_elapsed_and_zero_peaks_on_missing_pid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'gate'
+            code = (
+                'import time; from pathlib import Path; import json; time.sleep(0.05); '
+                f'p=Path({str(output / "suite")!r}); p.mkdir(); '
+                '(p/"summary.json").write_text(json.dumps({"passed":True}))'
+            )
+            with patch(
+                'tools.capabilities.gate.read_process_snapshot',
+                side_effect=OSError('process exited'),
+            ):
+                result = supervise([sys.executable, '-c', code], output, 5, {'dead': 999999})
+            self.assertFalse(result['passed'])
+            self.assertEqual(
+                result['resource_peaks']['dead'],
+                {'rss_bytes': 0, 'threads': 0, 'open_fds': 0},
+            )
+            samples = [json.loads(line) for line in (output / 'resources.jsonl').read_text().splitlines()]
+            self.assertTrue(samples)
+            self.assertGreaterEqual(samples[0]['elapsed_seconds'], 0)
+            self.assertLessEqual(samples[0]['elapsed_seconds'], result['elapsed_seconds'])
+
+    def test_gate_records_zero_resource_peaks_when_process_exits_without_samples(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'gate'
+            with patch('subprocess.Popen') as popen:
+                proc = popen.return_value
+                proc.poll.return_value = 0
+                proc.returncode = 0
+                result = supervise([sys.executable, '-c', 'pass'], output, 5, {'worker': os.getpid()})
+            self.assertEqual(
+                result['resource_peaks']['worker'],
+                {'rss_bytes': 0, 'threads': 0, 'open_fds': 0},
+            )
+
+    def test_gate_classifies_sighup_as_signal_1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'gate'
+            code = 'import os, signal; os.kill(os.getpid(), signal.SIGHUP)'
+            result = supervise([sys.executable, '-c', code], output, 5, {})
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['exit_code'], -signal.SIGHUP)
+            manifest = json.loads((output / 'run-manifest.json').read_text())
+            self.assertEqual(manifest['interrupted_reason'], f'signal_{int(signal.SIGHUP)}')
+
+    def test_gate_indexes_corrupt_actions_file_without_failing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'gate'
+            actions_path = output / 'suite' / 'actions.jsonl'
+            child = (
+                'from pathlib import Path; import json\n'
+                f'p = Path({str(actions_path)!r})\n'
+                'p.parent.mkdir(parents=True)\n'
+                'good = json.dumps({"event": "action_completed", "trace_id": "Y-1234567890abcdef", "action": "ok"})\n'
+                'p.write_text(good + chr(10) + "{truncated")\n'
+                '(p.parent / "summary.json").write_text(json.dumps({"passed": True}))\n'
+            )
+            result = supervise([sys.executable, '-c', child], output, 5, {})
+            self.assertTrue(result['passed'])
+            trace_index = json.loads((output / 'trace-index.json').read_text())
+            self.assertEqual(trace_index['corrupt_lines'], 1)
+            self.assertEqual(trace_index['traces'], 1)
+
+    def test_gate_registers_custom_named_inflight_journals_with_and_without_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'gate'
+            worker_a = output / 'suite' / 'worker_a.jsonl'
+            worker_b = output / 'suite' / 'worker_b.jsonl'
+            child = (
+                'import json, os, signal\n'
+                'from pathlib import Path\n'
+                'from tools.capabilities.observability_contract import ActionWriter, inflight_journal_path\n'
+                f'pa, pb = Path({str(worker_a)!r}), Path({str(worker_b)!r})\n'
+                'wa = ActionWriter(pa)\n'
+                'wa.begin("active_op", trace_id="Y-1111222233334444")\n'
+                'pb.parent.mkdir(parents=True, exist_ok=True)\n'
+                'pb.write_text(json.dumps({"event": "action_completed", "trace_id": "Y-5555666677778888", "action": "done"}) + chr(10))\n'
+                'inflight_journal_path(pb).write_text("")\n'
+                'os.kill(os.getpid(), signal.SIGKILL)\n'
+            )
+            result = supervise([sys.executable, '-c', child], output, 5, {})
+            self.assertFalse(result['passed'])
+            manifest = json.loads((output / 'run-manifest.json').read_text())
+            artifact_names = {Path(a['path']).name for a in manifest['artifacts']}
+            self.assertIn('worker_a.jsonl', artifact_names)
+            self.assertIn('worker_b.jsonl', artifact_names)
+            self.assertGreaterEqual(manifest['trace_index']['traces'], 2)
 
 
 if __name__ == '__main__':

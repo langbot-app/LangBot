@@ -75,7 +75,7 @@ INTEGRATION_AREAS = {
     'workflow': ('persistence', 'api'),
     'workspace': ('api', 'persistence', 'pipeline', 'plugin', 'skill', 'storage', 'vector'),
 }
-TEST_ROOTS = ('tests/unit_tests', 'tests/integration', 'tests/smoke', 'tests/e2e', 'tests/integration_tests')
+TEST_ROOTS = ('tests/unit_tests', 'tests/integration', 'tests/smoke', 'tests/e2e')
 FULL = (['tests/unit_tests', 'tests/smoke'], ['tests/integration'])
 
 
@@ -112,7 +112,7 @@ def select_core_tests(paths, full, root):
                 return FULL
             if test_root == 'tests/unit_tests':
                 unit.add(name)
-            elif test_root == 'tests/integration':
+            elif test_root == 'tests/integration' and not name.startswith('tests/integration/box/'):
                 # Probe the area, not just the changed file: a slow-only file is
                 # deselected in the fast lane, but may run in a service-backed lane.
                 area = '/'.join(path.parts[:3])
@@ -149,7 +149,7 @@ def build_plan():
     full_e2e = any(flags[flag] for flag in ('core_full', 'sdk', 'compatibility', 'permissions', 'box'))
     full_e2e = full_e2e or any(path.startswith('tests/e2e/') for path in paths)
     box = flags['box'] or flags['sdk'] or flags['compatibility']
-    box = box or any(path.startswith('tests/integration_tests/') for path in paths)
+    box = box or any(path.startswith('tests/integration/box/') for path in paths)
     scheduled_tasks_prefixes = (
         'src/langbot/pkg/schedule/',
         'src/langbot/pkg/persistence/repositories/schedule.py',

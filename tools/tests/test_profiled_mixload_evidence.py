@@ -8,8 +8,8 @@ import sqlite3
 import tempfile
 import unittest
 
-from tools.regression.profiled_mixload import verify_profiled_run
-from tools.regression.regression_mixed import RECOVERY_QUEUES
+from tools.runners.profiled_mixload import verify_profiled_run
+from tools.cases.mixed import RECOVERY_QUEUES
 
 
 class ProfiledEvidenceTests(unittest.TestCase):

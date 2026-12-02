@@ -13,7 +13,8 @@ import unittest
 
 import yaml
 
-from tools.entrypoints import log_scan
+from tools.runners.log_scan import main as log_scan_main
+from tools.base import log_scan as log_scan
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,7 +65,7 @@ class LogScanHardGateTests(unittest.TestCase):
         stdout = io.StringIO()
         stderr = io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            rc = log_scan.main(argv)
+            rc = log_scan_main(argv)
         return rc, stdout.getvalue(), stderr.getvalue()
 
     def test_missing_input_logs_exits_nonzero(self):
@@ -82,12 +83,12 @@ class LogScanHardGateTests(unittest.TestCase):
             ]
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as ctx:
-                log_scan.main(argv)
+                log_scan_main(argv)
             self.assertEqual(ctx.exception.code, 2)
             self.assertIn('no input logs matched', stderr.getvalue())
 
             proc = subprocess.run(
-                [sys.executable, '-m', 'tools.entrypoints.log_scan', *argv],
+                [sys.executable, '-m', 'tools.runners.log_scan', *argv],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
@@ -104,7 +105,7 @@ class LogScanHardGateTests(unittest.TestCase):
             allow.write_text('[]\n', encoding='utf-8')
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as ctx:
-                log_scan.main(
+                log_scan_main(
                     [
                         '--input',
                         str(root / '*.log'),
@@ -124,7 +125,7 @@ class LogScanHardGateTests(unittest.TestCase):
             log_file.write_text(INFO_LINE + '\n', encoding='utf-8')
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as ctx:
-                log_scan.main(
+                log_scan_main(
                     [
                         '--input',
                         str(log_file),
@@ -174,7 +175,7 @@ class LogScanHardGateTests(unittest.TestCase):
                 [
                     sys.executable,
                     '-m',
-                    'tools.entrypoints.log_scan',
+                    'tools.runners.log_scan',
                     '--input',
                     str(log_file),
                     '--allowlist',
@@ -733,7 +734,7 @@ class LogScanHardGateTests(unittest.TestCase):
         steps = workflow['jobs']['persistence-runtime']['steps']
         scan_step = next(step for step in steps if step.get('name') == 'Scan persistence service logs')
         self.assertFalse(scan_step.get('continue-on-error', False))
-        self.assertIn('tools.entrypoints.log_scan', scan_step['run'])
+        self.assertIn('tools.runners.log_scan', scan_step['run'])
         self.assertIn('exit "$status"', scan_step['run'])
         upload_step = next(step for step in steps if step.get('name') == 'Upload persistence and Runtime evidence')
         self.assertIn('skill-network-processes/**/langbot.*.log', upload_step['with']['path'])
@@ -762,7 +763,7 @@ class LogScanHardGateTests(unittest.TestCase):
         self.assertLess(scan_idx, names.index('Preserve verdicts and resource samples'))
         scan_step = steps[scan_idx]
         self.assertFalse(scan_step.get('continue-on-error', False))
-        self.assertIn('tools.entrypoints.log_scan', scan_step['run'])
+        self.assertIn('tools.runners.log_scan', scan_step['run'])
         upload_step = next(step for step in steps if step.get('name') == 'Preserve verdicts and resource samples')
         self.assertIn('.qa/core-smoke/log-anomalies.*', upload_step['with']['path'])
 
@@ -943,7 +944,7 @@ class LogScanHardGateTests(unittest.TestCase):
         steps = workflow['jobs']['endurance']['steps']
         scan_step = next(step for step in steps if step.get('name') == 'Scan service logs')
         self.assertFalse(scan_step.get('continue-on-error', False))
-        self.assertIn('tools.entrypoints.log_scan', scan_step['run'])
+        self.assertIn('tools.runners.log_scan', scan_step['run'])
         self.assertIn('tools/log_scan_allowlist.yaml', scan_step['run'])
         self.assertIn('tools/log_scan_fault_allowlist.yaml', scan_step['run'])
 

@@ -11,11 +11,10 @@ import re
 import uuid
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ..api.http.context import ExecutionContext
 from ..entity.persistence.metadata import WorkspaceMetadata
+from .dialect import upsert_insert
 
 
 _LEASE_SECONDS = 300
@@ -160,11 +159,8 @@ class WorkspaceMigration:
                     'lease_until': 0,
                     'progress': {},
                 }
-                insert = (
-                    sqlite_insert if self.ap.persistence_mgr.get_db_engine().dialect.name == 'sqlite' else pg_insert
-                )
                 await uow.execute(
-                    insert(WorkspaceMetadata)
+                    upsert_insert(self.ap.persistence_mgr, WorkspaceMetadata)
                     .values(workspace_uuid=self.context.workspace_uuid, key=self.key, value=self._encode(state))
                     .on_conflict_do_nothing(index_elements=['workspace_uuid', 'key'])
                 )

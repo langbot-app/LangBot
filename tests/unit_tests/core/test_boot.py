@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from langbot.pkg.core import boot
-from tools.regression.service_logs import records as parse_service_logs
+from tools.base.service_logs import records as parse_service_logs
 
 
 @pytest.mark.asyncio

@@ -103,29 +103,11 @@ Recommended first fault models:
 - RAG parser fixture fails once and recovers on retry.
 - Backend API endpoint returns 5xx from a controlled local proxy.
 
-## Starter Live Probes
+## Backend Checks
 
-The starter gate separates QA-harness contracts from live product checks:
-
-- `langbot-overhead-accounting-contract` verifies that reports can carry
-  overhead accounting metrics. It uses deterministic synthetic samples and is
-  not live product performance.
-- `langbot-fault-taxonomy-contract` verifies that fault scenarios declare
-  expected status, recovery, and cleanup before destructive chaos tests are
-  added.
-- `langbot-live-backend-latency` checks the unauthenticated `/healthz`
-  endpoint for basic backend responsiveness.
-- `langbot-live-control-plane-api` checks `/healthz` and
-  `/api/v1/system/info` for HTTP 200, JSON `code: 0`, response shape, and
-  per-endpoint p95 latency.
-- `langbot-live-backend-log-health` scans the recent backend log window for
-  fail-severity runtime findings. It is the reliability guard that should fail
-  the gate when HTTP probes pass but backend logs contain Traceback, ImportError,
-  ERROR, unclosed sessions, or unawaited coroutine signals.
-
-Do not treat these starter live probes as Debug Chat or model-provider
-performance. They are control-plane readiness checks; user-facing performance
-needs browser/WebSocket/message-path measurements.
+Run Core smoke, load, control-plane latency, and standalone log scans from the
+[backend regression tools](../../../../tools/README.md). Use the browser or
+Debug Chat gates below for user-facing latency.
 
 ## Debug Chat Load And Fake Provider Baseline
 
@@ -210,9 +192,6 @@ Use the smallest gate that answers the quality question:
 - `langbot-performance-contract-gate`: fast synthetic checks for report shape,
   threshold accounting, and fault taxonomy. Good for PR feedback when no live
   service is running.
-- `langbot-live-backend-gate`: live backend `/healthz`,
-  `/api/v1/system/info`, and backend log health. Good after starting a local
-  LangBot backend.
 - `langbot-user-path-performance-gate`: browser-visible user path performance,
   starting with Chat Debug Chat send-to-visible-completion latency. Run it
   only when the browser profile and target Chat are ready.
@@ -223,8 +202,6 @@ Use the smallest gate that answers the quality question:
 - `langbot-debug-chat-isolation-gate`: manual cross-pipeline Debug Chat
   isolation regression gate. Current releases may fail because of #2286; keep it
   separate from the normal load gate until that product fix lands.
-- `langbot-performance-reliability-gate`: combined starter gate for synthetic
-  contracts plus live backend checks.
 
 Keep environment diagnostics separate from product regressions. For example, a
 SOCKS proxy without Python `socksio` support should be fixed or clearly
@@ -276,8 +253,8 @@ use it as a quality requirement for future local-agent behavior.
 Start with the reusable suite:
 
 ```bash
-rtk bin/lbs suite plan langbot-performance-reliability-gate
-rtk bin/lbs suite start langbot-performance-reliability-gate --run-id langbot-perf-rel-local
+rtk bin/lbs suite plan langbot-performance-contract-gate
+rtk bin/lbs suite start langbot-performance-contract-gate --run-id langbot-perf-contract-local
 ```
 
 Run synthetic contract probes first. Run live probes only after the selected

@@ -12,9 +12,15 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from tools.entrypoints import regression_ci
-from tools.entrypoints.regression_coverage import route_inventory
-from tools.regression import regression_fuzz as fuzz
+from tools.runners.regression_ci import main as regression_ci_main
+from tools.runners.ci_scenarios import suite_profile
+from tools.capabilities import fuzz_oracle
+from tools.capabilities.coverage import route_inventory
+from tools.capabilities.fuzz_generators import SENTINEL, examples, invalid_archives, package, query_examples
+from tools.capabilities.fuzz_inventory import ROUTE_MATRIX_SKIP_SUBSTRINGS, discover_matrix_routes
+from tools.capabilities.fuzz_mcp import RESOURCE_TEXT, loopback_mcp
+from tools.capabilities.fuzz_oracle import COLLECTIONS, PIPELINES, SKILLS, finish_evidence
+from tools.cases import fuzz as fuzz
 
 
 class FuzzTests(unittest.TestCase):
@@ -51,10 +57,10 @@ class FuzzTests(unittest.TestCase):
             self.assertFalse(set(contract['routes']) - routes)
 
     def test_discover_matrix_routes_covers_core_and_skips_destructive_endpoints(self):
-        routes = fuzz.discover_matrix_routes()
+        routes = discover_matrix_routes()
         self.assertGreaterEqual(len(routes), 150)
         for _, template in routes:
-            for skipped in fuzz.ROUTE_MATRIX_SKIP_SUBSTRINGS:
+            for skipped in ROUTE_MATRIX_SKIP_SUBSTRINGS:
                 self.assertNotIn(skipped, template)
 
     def test_migration_rejections_require_the_original_preview_and_preserved_edit(self):
@@ -64,7 +70,7 @@ class FuzzTests(unittest.TestCase):
             secrets=[],
         )
         edited = {'description': 'Edited after migration preview', 'config': {'runner': 'legacy'}}
-        execute = fuzz.PIPELINES + '/_/migration/execute'
+        execute = PIPELINES + '/_/migration/execute'
 
         def preview(uid):
             data = {
@@ -77,7 +83,7 @@ class FuzzTests(unittest.TestCase):
 
         for conserved in (True, False):
             with self.subTest(conserved=conserved):
-                fixtures = [nullcontext((fuzz.PIPELINES + '/' + uid, uid)) for uid in ('edited', 'deleted')]
+                fixtures = [nullcontext((PIPELINES + '/' + uid, uid)) for uid in ('edited', 'deleted')]
                 after = edited if conserved else {**edited, 'config': {'runner': 'changed'}}
                 replies = [
                     preview('edited'),
@@ -91,8 +97,8 @@ class FuzzTests(unittest.TestCase):
                 ]
                 with (
                     patch.object(fuzz, 'owned_resource', side_effect=fixtures),
-                    patch('tools.regression.regression_api_checks.api', side_effect=replies) as api,
-                    patch('tools.regression.regression_storage_cases.expected_access'),
+                    patch('tools.capabilities.api_checks.api', side_effect=replies) as api,
+                    patch('tools.cases.storage.expected_access'),
                 ):
                     row = {'case': 'fuzz.migration'}
                     if not conserved:
@@ -108,7 +114,7 @@ class FuzzTests(unittest.TestCase):
                         for uid in ('edited', 'deleted')
                     ],
                 )
-                self.assertEqual(api.call_args_list[-2].args[1:3], ('DELETE', fuzz.PIPELINES + '/deleted'))
+                self.assertEqual(api.call_args_list[-2].args[1:3], ('DELETE', PIPELINES + '/deleted'))
                 self.assertEqual(row['assertions']['deleted_preview_rejected'], 'passed')
 
     def test_fuzz_cli_passes_seed_to_profile(self):
@@ -116,12 +122,12 @@ class FuzzTests(unittest.TestCase):
             argv = ['regression_ci', '--suite', 'fuzz', '--output', tmp + '/run', '--lbctl', 'lbctl']
             for extra, expected in (([], 20261201), (['--fuzz-seed', '927'], 927)):
                 with self.subTest(seed=expected), patch.object(sys, 'argv', argv + extra):
-                    with patch.object(regression_ci, 'run', return_value={'passed': True}) as run:
+                    with patch('tools.runners.ci_engine.run', return_value={'passed': True}) as run:
                         with self.assertRaises(SystemExit) as stopped:
-                            regression_ci.main()
+                            regression_ci_main()
                     self.assertEqual(stopped.exception.code, 0)
                     args = run.call_args.args[0]
-                    profile, _ = regression_ci.suite_profile(args.suite, 'fixture', fuzz_seed=args.fuzz_seed)
+                    profile, _ = suite_profile(args.suite, 'fixture', fuzz_seed=args.fuzz_seed)
                     self.assertEqual(profile['vars']['fuzz_seed'], expected)
                     self.assertEqual(profile['scenario_groups'], ['fuzz'])
                     self.assertEqual([case['name'] for case in profile['cases']], list(fuzz.CASE_NAMES))
@@ -167,9 +173,9 @@ class FuzzTests(unittest.TestCase):
             ]
             inventory = {'routes': routes, 'unresolved': [prefix + 'dynamic.py:6']}
             (directory / 'coverage.json').write_text(json.dumps({'route_inventory': inventory}))
-            (root / 'core.log').write_text(f'first {fuzz.SENTINEL}\nsecond {fuzz.SENTINEL}\n')
+            (root / 'core.log').write_text(f'first {SENTINEL}\nsecond {SENTINEL}\n')
             gate = {'passed': True}
-            fuzz.finish_evidence(root, 1729, gate)
+            finish_evidence(root, 1729, gate)
             summary = json.loads(summary_path.read_text())
             self.assertFalse(gate['passed'])
             self.assertFalse(summary['passed'])
@@ -186,15 +192,15 @@ class FuzzTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec('hypothesis'), 'Hypothesis is installed in the dev environment')
     def test_seed_replays_generated_inputs_and_archive_bytes(self):
         def generate(seed):
-            return [(number, tuple(fuzz.invalid_archives('fixture', sample))) for number, sample in fuzz.examples(seed)]
+            return [(number, tuple(invalid_archives('fixture', sample))) for number, sample in examples(seed)]
 
         first = generate(357)
         self.assertTrue(first)
         self.assertEqual(first, generate(357))
         self.assertNotEqual(first, generate(358))
         self.assertEqual(len(dict(first[0][1])), 8)
-        self.assertEqual(fuzz.query_examples(357), fuzz.query_examples(357))
-        self.assertNotEqual(fuzz.query_examples(357), fuzz.query_examples(358))
+        self.assertEqual(query_examples(357), query_examples(357))
+        self.assertNotEqual(query_examples(357), query_examples(358))
 
     def suite(self):
         return SimpleNamespace(
@@ -229,7 +235,7 @@ class FuzzTests(unittest.TestCase):
             return obj['result']
 
         headers = {'Content-Type': 'application/json'}
-        with fuzz.loopback_mcp() as (url, methods):
+        with loopback_mcp() as (url, methods):
             peer = urlsplit(url)
             self.assertEqual(peer.hostname, '127.0.0.1')
             conn = HTTPConnection(peer.hostname, peer.port, timeout=2)
@@ -244,7 +250,7 @@ class FuzzTests(unittest.TestCase):
                 )
                 uri = rpc('resources/list')['resources'][0]['uri']
                 self.assertIn('uriTemplate', rpc('resources/templates/list')['resourceTemplates'][0])
-                self.assertEqual(rpc('resources/read', {'uri': uri})['contents'][0]['text'], fuzz.RESOURCE_TEXT)
+                self.assertEqual(rpc('resources/read', {'uri': uri})['contents'][0]['text'], RESOURCE_TEXT)
                 self.assertEqual(methods[-1], 'resources/read')
                 conn.request('DELETE', '/mcp', headers=headers)
                 response = conn.getresponse()
@@ -278,7 +284,7 @@ class FuzzTests(unittest.TestCase):
                 return ok(starred)
             if path.endswith('/_/metadata') or path in ('/api/v1/knowledge/engines', '/api/v1/knowledge/parsers'):
                 return ok({})
-            for kind, (collection, _, identity) in fuzz.COLLECTIONS.items():
+            for kind, (collection, _, identity) in COLLECTIONS.items():
                 if path == collection or (kind == 'pipeline' and path.endswith('/copy')):
                     if path.endswith('/copy'):
                         body = {'name': objects[path.removesuffix('/copy')]['name'] + ' (Copy)'}
@@ -303,7 +309,7 @@ class FuzzTests(unittest.TestCase):
                     files[path] = body
                 return ok(files[path])
             if path.endswith('/files'):
-                if path.startswith(fuzz.SKILLS):
+                if path.startswith(SKILLS):
                     return ok({'entries': [{'path': 'notes.txt'}]})
                 return ok({'files': []})
             if path.endswith('/retrieve'):
@@ -316,11 +322,11 @@ class FuzzTests(unittest.TestCase):
                 return ok(objects[path.removesuffix('/preview')])
             if path.endswith('/package'):
                 content = files[path.removesuffix('/package') + '/files/notes.txt']['content']
-                return 200, {}, fuzz.package([('notes.txt', content.encode())])
+                return 200, {}, package([('notes.txt', content.encode())])
             if path not in objects:
                 return 404, {}, b'{"code":-1}'
             item = objects[path]
-            kind = next(k for k, (c, _, _) in fuzz.COLLECTIONS.items() if path.startswith(c + '/'))
+            kind = next(k for k, (c, _, _) in COLLECTIONS.items() if path.startswith(c + '/'))
             if method == 'PUT':
                 item.update(body)
                 if kind != 'skill':
@@ -342,13 +348,13 @@ class FuzzTests(unittest.TestCase):
             return ok({kind: visible})
 
         with (
-            patch.object(fuzz, 'raw_request', side_effect=respond),
+            patch.object(fuzz_oracle, 'raw_request', side_effect=respond),
             patch.object(fuzz, 'loopback_mcp', return_value=nullcontext(('http://127.0.0.1:9', methods))),
             patch.object(fuzz, 'exercise_mcp'),
         ):
             row = {'case': 'fuzz.stateful_lifecycle'}
             fuzz.run_case(suite, {'scenario': row['case'], 'expect': 'OK'}, row)
-        self.assertEqual(set(created), set(fuzz.COLLECTIONS))
+        self.assertEqual(set(created), set(COLLECTIONS))
         self.assertGreaterEqual(row['stateful_steps_executed'], 20)
         self.assertEqual(row['assertions']['input_contract'], 'passed')
         self.assertEqual(starred['uuid'], 'original')
@@ -386,7 +392,7 @@ class FuzzTests(unittest.TestCase):
             return 200, {}, json.dumps({'code': 0, 'data': payload}).encode()
 
         with (
-            patch.object(fuzz, 'raw_request', side_effect=respond),
+            patch.object(fuzz_oracle, 'raw_request', side_effect=respond),
             patch.object(fuzz, 'query_examples', return_value=[]),
         ):
             row = {'case': 'fuzz.monitoring_queries'}
@@ -423,14 +429,14 @@ class FuzzTests(unittest.TestCase):
                     items = []
                 return 200, {}, json.dumps({'operations': items}).encode()
             elif path.endswith('/operations/artifact.publication.get'):
-                target = fuzz.PIPELINES + '/' + body['producer_id']
+                target = PIPELINES + '/' + body['producer_id']
                 if target in removed:
                     return 404, {}, b'{"code":"resource_not_found"}'
                 self.assertIn(target, created)
                 result = {**body, 'enabled': False, 'revision': None}
             elif path.endswith('/operations/nonexistent-id') or path in removed:
                 return 404, {}, b'{"code":"not_found"}'
-            elif path in (fuzz.PIPELINES, '/api/v1/platform/bots'):
+            elif path in (PIPELINES, '/api/v1/platform/bots'):
                 created[path + '/owned'] = body
                 result = {'uuid': 'owned'}
             elif path in created:
@@ -494,7 +500,7 @@ class FuzzTests(unittest.TestCase):
             with (
                 self.subTest(widget=widget),
                 patch.object(fuzz, 'query_examples', return_value=[(1, 1, 'x')]),
-                patch.object(fuzz, 'raw_request', side_effect=respond),
+                patch.object(fuzz_oracle, 'raw_request', side_effect=respond),
             ):
                 case = {'scenario': row['case'], 'expect': 'OK'}
                 if widget == b'owned':
@@ -504,7 +510,7 @@ class FuzzTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'Widget did not embed'):
                         fuzz.run_case(suite, case, row)
                 self.assertEqual(language, 'en_US')
-                self.assertEqual(removed, ['/api/v1/platform/bots/owned', fuzz.PIPELINES + '/owned'])
+                self.assertEqual(removed, ['/api/v1/platform/bots/owned', PIPELINES + '/owned'])
                 self.assertEqual(invitations, [])
                 issued = any(
                     step['method'] == 'POST' and step['path'].endswith('/invitations') for step in row['http_steps']

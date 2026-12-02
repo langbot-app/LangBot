@@ -121,11 +121,8 @@ Fast contract gate, no live service required:
 bin/lbs suite run langbot-performance-contract-gate --run-id langbot-contract-local
 ```
 
-Live backend gate:
-
-```bash
-bin/lbs suite run langbot-live-backend-gate --run-id langbot-backend-local
-```
+For live Core smoke, control-plane latency, and standalone backend log
+checks, use the [backend regression tools](../../tools/README.md).
 
 Browser-visible user-path performance gate:
 

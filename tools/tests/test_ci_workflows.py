@@ -81,6 +81,10 @@ class CoverageWorkflowTests(unittest.TestCase):
             select_core_tests(['tests/integration/persistence/test_migrations_postgres.py'], False, ROOT),
             (['tests/smoke'], ['tests/integration/persistence']),
         )
+        self.assertEqual(
+            select_core_tests(['tests/integration/box/test_box_integration.py'], False, ROOT),
+            (['tests/smoke'], []),
+        )
         for paths in ([], ['src/langbot/new_boundary.py'], ['tests/integration/persistence/test_removed.py']):
             with self.subTest(paths=paths):
                 self.assertEqual(select_core_tests(paths, False, ROOT), FULL)
@@ -124,14 +128,14 @@ class CoverageWorkflowTests(unittest.TestCase):
     def test_p0_image_covers_image_inputs_without_enabling_other_suites(self):
         import runpy
 
-        select = runpy.run_path(str(ROOT / 'scripts/p0_acceptance_scope.py'))['select']
+        select = runpy.run_path(str(ROOT / 'scripts/build/p0_acceptance_scope.py'))['select']
         for path in (
             'web/package.json',
             'web/pnpm-lock.yaml',
             '.github/actions/classify-test-changes/action.yml',
             '.github/actions/classify-test-changes/classify.py',
-            'scripts/stamp_build_revision.py',
-            'scripts/check_core_artifacts.py',
+            'scripts/build/stamp_build_revision.py',
+            'scripts/build/check_core_artifacts.py',
             'Dockerfile',
         ):
             with self.subTest(path=path):
@@ -189,7 +193,7 @@ class CoverageWorkflowTests(unittest.TestCase):
         flags = ('CORE', 'CORE_FULL', 'SDK', 'COMPATIBILITY', 'PERSISTENCE', 'PERMISSIONS', 'BOX', 'FRONTEND')
         cases = [
             ('pull_request', ['src/langbot/pkg/api/http/controller/groups/skills.py'], {'CORE'}, True),
-            ('pull_request', ['tools/regression/regression_api_resources.py'], set(flags), True),
+            ('pull_request', ['tools/capabilities/api_resources.py'], set(flags), True),
             ('pull_request', [], set(flags), True),
             ('pull_request', ['docs/index.mdx'], set(), False),
             ('schedule', [], set(flags), False),
@@ -239,7 +243,7 @@ class CoverageWorkflowTests(unittest.TestCase):
                 )
                 args = result.stdout.splitlines()
                 suite = args.index('--suite')
-                self.assertIn('tools.entrypoints.regression_ci', args)
+                self.assertIn('tools.runners.regression_ci', args)
                 self.assertEqual(args[suite + 1 : args.index('--lbctl')], ['api', *expected])
 
     def test_daily_fuzz_seed_and_standalone_coverage(self):
