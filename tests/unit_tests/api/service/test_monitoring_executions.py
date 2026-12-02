@@ -508,7 +508,7 @@ async def test_execution_summary_uses_explicit_denominator(engine, service):
     executions = summary['executions']
 
     # completed = run-done + run-debug + msg-user; failed = run-failed.
-    assert executions['by_source'] == {'agent': 3, 'pipeline': 2}
+    assert executions['by_source'] == {'agent': 3, 'pipeline': 2, 'workflow': 0}
     assert executions['completed'] == 3
     assert executions['failed'] == 1
     assert executions['ignored'] == 1
@@ -1601,3 +1601,83 @@ def test_legacy_policy_drop_reason_still_names_layer_and_rule():
     assert facts == {'handling': 'policy', 'policy_item': 'group-respond-rules', 'policy_layer': 'bot'}
     route = event_handling({'routes': [{'failure_code': 'message_policy', 'reason': 'route:r1: safety.rate-limit'}]})
     assert (route['policy_layer'], route['policy_item']) == ('route', 'rate-limit')
+
+
+@pytest.mark.asyncio
+async def test_workflow_runs_are_their_own_executions(engine, service):
+    from langbot.pkg.entity.persistence import workflow as persistence_workflow
+
+    async with AsyncSession(engine) as session:
+        session.add(persistence_workflow.Workflow(uuid='wf-1', workspace_uuid=WORKSPACE, name='Sign in', graph={}))
+        for uuid, status, trigger, hour in (
+            ('run-ok', 'completed', 'message', 9),
+            ('run-bad', 'failed', 'schedule', 8),
+            ('run-live', 'running', 'webhook', 7),
+            ('run-test', 'completed', 'test', 6),
+        ):
+            session.add(
+                persistence_workflow.WorkflowExecution(
+                    uuid=uuid,
+                    workspace_uuid=WORKSPACE,
+                    workflow_uuid='wf-1',
+                    status=status,
+                    trigger=trigger,
+                    bot_uuid='bot-1',
+                    session_id='s',
+                    input_text='hi',
+                    error='boom' if status == 'failed' else None,
+                    started_at=_dt(hour),
+                    finished_at=None if status == 'running' else _dt(hour, 0, 2),
+                )
+            )
+        session.add(
+            persistence_workflow.WorkflowExecution(
+                uuid='other-ws',
+                workspace_uuid='other',
+                workflow_uuid='wf-1',
+                status='completed',
+                trigger='message',
+                session_id='s',
+                input_text='x',
+                started_at=_dt(9),
+            )
+        )
+        # The message record a workflow keeps for the conversation is not a Chat run.
+        session.add(
+            persistence_monitoring.MonitoringMessage(
+                id='msg-wf',
+                workspace_uuid=WORKSPACE,
+                timestamp=_dt(9),
+                bot_id='bot-1',
+                bot_name='b',
+                pipeline_id='wf-1',
+                pipeline_name='Sign in',
+                message_content='hi',
+                session_id='s',
+                status='error',
+                handled_by='workflow:wf-1',
+                level='info',
+            )
+        )
+        await session.commit()
+
+    result = await service.get_executions(WORKSPACE, source='workflow')
+    rows = {row['id']: row for row in result['items']}
+    assert set(rows) == {'run-ok', 'run-bad', 'run-live', 'run-test'}
+    assert rows['run-bad']['status_group'] == 'failed' and rows['run-bad']['status_reason'] == 'boom'
+    assert rows['run-ok']['target_kind'] == 'workflow' and rows['run-ok']['target_name'] == 'Sign in'
+    assert rows['run-ok']['duration_ms'] == 2000 and rows['run-live']['status_group'] == 'running'
+    assert rows['run-test']['debug'] is True and rows['run-bad']['trigger'] == 'schedule'
+
+    every = await service.get_executions(WORKSPACE)
+    assert 'msg-wf' not in {row['id'] for row in every['items']}
+    summary = every['summary']['executions']
+    assert summary['by_source']['workflow'] == 4
+    real = (await service.get_executions(WORKSPACE, mode='real', source='workflow'))['items']
+    assert {row['id'] for row in real} == {'run-ok', 'run-bad', 'run-live'}
+    assert {row['id'] for row in (await service.get_executions(WORKSPACE, pipeline_ids=['wf-1']))['items']} >= {
+        'run-ok',
+        'run-bad',
+    }
+    running = await service.get_executions(WORKSPACE, statuses=['running'], include_summary=False)
+    assert [row['id'] for row in running['items'] if row['source'] == 'workflow'] == ['run-live']

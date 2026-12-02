@@ -567,6 +567,9 @@ class Application:
             if self.persistence_mgr is not None:
                 # Each Workspace sets how long assistant conversations are kept; 0 keeps them.
                 maintenance_intervals['assistant_records'] = 3600.0
+            if getattr(self, 'workflow_service', None) is not None:
+                # Workflow runs lost with a stopped process would otherwise stay "running".
+                maintenance_intervals['workflow_runs'] = 3600.0
             if getattr(self, 'box_service', None) is not None and getattr(self.box_service, 'enabled', False):
                 # Files of assistant sandboxes nobody used for box.assistant_sandbox_retention_days.
                 maintenance_intervals['assistant_sandbox'] = 3600.0
@@ -643,6 +646,20 @@ class Application:
                                         self.logger.warning(
                                             f'Assistant record retention failed for '
                                             f'Workspace {context.workspace_uuid}: {exc}'
+                                        )
+                                if 'workflow_runs' in due:
+                                    try:
+                                        stale = await self.workflow_service.fail_stale_runs(context)
+                                        if stale:
+                                            self.logger.warning(
+                                                f'{stale} workflow runs of Workspace {context.workspace_uuid} '
+                                                f'stopped with their process; marked as failed'
+                                            )
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Workflow run cleanup failed for Workspace {context.workspace_uuid}: {exc}'
                                         )
                                 if 'assistant_sandbox' in due:
                                     try:

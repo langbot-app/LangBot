@@ -1,7 +1,7 @@
 import LoadErrorState from '@/components/LoadErrorState';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowUpRight,
   ChevronRight,
@@ -54,6 +54,8 @@ import PolicyTimeline from './PolicyTimeline';
 
 export type ExecutionSelection = Pick<ExecutionRow, 'id'> & {
   source: ExecutionRow['source'] | 'auto';
+  /** The workflow of a workflow run, whose own page shows the run. */
+  target_id?: string | null;
 };
 
 // Keep transport metadata in the payload disclosure, not in the message body.
@@ -168,6 +170,16 @@ export default function ExecutionDetailSheet({
   const [refresh, setRefresh] = useState(0);
   const [diagnostic, setDiagnostic] = useState<ExecutionSection | null>(null);
   const request = useRef(0);
+  const navigate = useNavigate();
+  // A workflow run is shown step by step on its workflow's run history.
+  const workflowRun = row?.source === 'workflow' && row.target_id ? row : null;
+  useEffect(() => {
+    if (!workflowRun) return;
+    navigate(
+      `/home/workflows?id=${encodeURIComponent(workflowRun.target_id!)}&tab=logs&run=${encodeURIComponent(workflowRun.id)}`,
+    );
+    onClose();
+  }, [workflowRun, navigate, onClose]);
   const identity = `${workspace}:${row?.source}:${row?.id}`;
   const requestedIdentity = useRef('');
   const [loadedIdentity, setLoadedIdentity] = useState('');
@@ -188,7 +200,7 @@ export default function ExecutionDetailSheet({
     setSectionError({});
     setBusy({});
     pendingSections.current.clear();
-    if (!id || !source) {
+    if (!id || !source || source === 'workflow') {
       setLoading(false);
       return;
     }
@@ -686,7 +698,7 @@ export default function ExecutionDetailSheet({
   };
   return (
     <Sheet
-      open={row !== null}
+      open={row !== null && row.source !== 'workflow'}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}

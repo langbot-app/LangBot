@@ -59,6 +59,7 @@ export function executionStatusVariant(
 const KIND_GROUPS = [
   'agent',
   'pipeline',
+  'workflow',
   'processor',
   'event_processor',
   'event',
@@ -68,6 +69,7 @@ export function executionKindLabel(row: ExecutionRow, t: TFunction): string {
   if (KIND_GROUPS.includes(row.target_kind)) {
     if (row.target_kind === 'event_processor')
       return t('monitoring.execution.kind.processor');
+    if (row.target_kind === 'workflow') return t('workflows.title');
     if (row.target_kind === 'event' && workflowHandlerId(row.handled_by))
       return t('workflows.title');
     if (row.target_kind === 'event')
@@ -121,7 +123,10 @@ export function useWorkflowName(): (uuid: string) => string | undefined {
 
 export function ExecutionKindBadge({ row }: { row: ExecutionRow }) {
   const { t } = useTranslation();
-  if (row.target_kind === 'event' && workflowHandlerId(row.handled_by)) {
+  if (
+    row.target_kind === 'workflow' ||
+    (row.target_kind === 'event' && workflowHandlerId(row.handled_by))
+  ) {
     return (
       <Badge
         variant="outline"
