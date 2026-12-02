@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { open, readFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { env } from "node:process";
+import { fileURLToPath } from "node:url";
 import { toolsPython } from "../../src/python-tools.mjs";
 import {
   apiJson,
@@ -33,15 +34,17 @@ const writeEnv = process.argv.includes("--write-env");
 const frontendUrl = env.LANGBOT_FRONTEND_URL || "";
 const backendUrl = env.LANGBOT_BACKEND_URL || "";
 const envLocalPath = resolve("skills/.env.local");
-const repoRoot = resolve(env.LANGBOT_REPO || "..");
-const fakeStateDir = resolve(env.LANGBOT_FAKE_PROVIDER_STATE_DIR || resolve(repoRoot, ".qa/fake-provider"));
+const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
+const fakeStateDir = resolve(
+  env.LANGBOT_FAKE_PROVIDER_STATE_DIR || resolve(env.LANGBOT_REPO || repoRoot, ".qa/fake-provider"),
+);
 const fakeStatePath = resolve(fakeStateDir, "state.json");
 const fakeStdoutPath = resolve(fakeStateDir, "fake-provider.stdout.log");
 const fakeStderrPath = resolve(fakeStateDir, "fake-provider.stderr.log");
 const pipelineName = env.LANGBOT_FAKE_PROVIDER_PIPELINE_NAME || DEFAULT_PIPELINE_NAME;
 const providerName = env.LANGBOT_FAKE_PROVIDER_NAME || DEFAULT_PROVIDER_NAME;
 const requester = env.LANGBOT_FAKE_PROVIDER_REQUESTER || DEFAULT_REQUESTER;
-const modelName = env.LANGBOT_FAKE_PROVIDER_MODEL_NAME || DEFAULT_MODEL_NAME;
+const modelName = env.LANGBOT_FAKE_PROVIDER_MODEL_NAME || env.LANGBOT_FAKE_PROVIDER_MODEL || DEFAULT_MODEL_NAME;
 const fallbackModelNames = textList(env.LANGBOT_FAKE_PROVIDER_FALLBACK_MODEL_NAMES)
   .filter((name) => name !== modelName);
 

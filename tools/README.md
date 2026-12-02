@@ -15,6 +15,26 @@ uv run python -m tools.entrypoints.log_scan --input daily/{core,runtime,box,serv
 
 Pass `--baseline previous1 previous2` with directories containing earlier JSON reports from the same workload to check warning growth. Without baselines, allowlist limits still apply. For a WARN-only replay, use `--input 'data/logs/*.log.wf'` instead of the full logs to avoid double counting.
 
+For per-line findings from a single file on a running instance, select a time
+window and print JSON. This reporting mode exits successfully when it can
+scan the input. Use the allowlist-based command with `--strict` for gate
+exit codes.
+
+```sh
+uv run --no-sync python -m tools.entrypoints.log_scan --input data/logs/langbot-EXAMPLE.log \
+  --findings-json --since 2026-12-02T09:00:00+08:00
+```
+
+Check an existing Core instance's public `/healthz` and `/api/v1/system/info`
+response contracts and per-endpoint p95 latency:
+
+```sh
+uv run --no-sync python -m tools.entrypoints.control_plane_probe --backend-url "$LANGBOT_BACKEND_URL"
+```
+
+The JSON report includes sample errors and each endpoint's p95 budget. The
+command exits nonzero on a response contract violation or a breached budget.
+
 Run module entrypoints from the repository root:
 
 ```sh
@@ -113,6 +133,17 @@ in the previous tool results; `expect_prompt` checks the submitted messages.
 The server returns tool calls; it never executes
 their commands. Request recordings contain prompts, tool results, responses,
 status, and disconnects, but no HTTP headers. Use test data only.
+
+For Agent and Browser QA, load the LocalAgent fixture to expose the fixture
+model and runtime controls:
+
+```sh
+python3 -m tools.entrypoints.mock_llm --e2e-fixture tools/fixtures/mock_llm/e2e_local_agent.json
+```
+
+This starts on a free port by default and prints the provider URL as JSON.
+Pass `--state-file` to save the startup record. `lbs` uses `/__qa/config`
+and `/__qa/reset` for fault controls and request timing evidence.
 
 Run the focused HTTP checks on the Linux test host:
 

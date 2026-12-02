@@ -272,15 +272,21 @@ def _flatten_numeric_json(
     return output
 
 
+class EndpointContractError(RuntimeError):
+    """A response did not satisfy the requested control-plane JSON contract."""
+
+
 def read_endpoint_snapshot(
     url: str,
     *,
     timeout_seconds: float,
     opener: Callable[..., Any] | None = None,
     require_ready_json: bool = False,
+    required_data_fields: tuple[str, ...] | None = None,
 ) -> dict[str, float]:
     """Fetch a bounded health response and flatten numeric resource gauges."""
 
+    require_ready_json = require_ready_json or required_data_fields is not None
     request = urllib.request.Request(
         url,
         headers={
@@ -315,7 +321,19 @@ def read_endpoint_snapshot(
         try:
             payload = json.loads(body)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise RuntimeError('health endpoint returned invalid JSON') from exc
+            error = EndpointContractError if required_data_fields is not None else RuntimeError
+            raise error('health endpoint returned invalid JSON') from exc
+        if required_data_fields is not None:
+            code = payload.get('code') if isinstance(payload, Mapping) else None
+            if type(code) not in (int, float) or code != 0:
+                raise EndpointContractError('control-plane response requires code=0')
+            data = payload.get('data')
+            if required_data_fields and (
+                not isinstance(data, Mapping) or any(field not in data for field in required_data_fields)
+            ):
+                raise EndpointContractError(
+                    'control-plane response requires data fields: ' + ', '.join(required_data_fields)
+                )
         if require_ready_json and not isinstance(payload, Mapping):
             raise RuntimeError('readiness endpoint must return a JSON object')
         if isinstance(payload, Mapping):
