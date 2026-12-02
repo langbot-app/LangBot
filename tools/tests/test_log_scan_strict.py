@@ -899,6 +899,44 @@ class LogScanHardGateTests(unittest.TestCase):
                 )
                 self.assertEqual(rc_over, 1)
 
+    def test_daily_fuzz_log_scan_requires_all_services_and_blocks_unexpected_errors(self):
+        jobs = yaml.safe_load((ROOT / '.github/workflows/daily-endurance.yml').read_text())['jobs']
+        scan = next(step for step in jobs['fuzz-contracts']['steps'] if step.get('name') == 'Scan service logs')
+        self.assertEqual(scan['if'], 'always()')
+        self.assertFalse(scan.get('continue-on-error', False))
+        self.assertIn('--expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json"', scan['run'])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            self._make_uv_python_wrapper(bindir)
+            (root / 'tools').symlink_to(ROOT / 'tools')
+            run = root / '.qa/daily-fuzz/run'
+            (run / 'gate/suite').mkdir(parents=True)
+            (run / 'gate/suite/expected-log-anomalies.json').write_text('[]')
+            for service in ('core', 'runtime', 'box'):
+                (run / f'{service}.log').write_text(INFO_LINE + '\n')
+            wf = run / '.private/data/logs/core.log.wf.1'
+            wf.parent.mkdir(parents=True)
+            wf.write_text('rotation')
+
+            def execute():
+                env = {
+                    **os.environ,
+                    'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                    'PYTHONPATH': str(ROOT),
+                    'GITHUB_STEP_SUMMARY': str(root / 'summary.md'),
+                }
+                return subprocess.run(['bash', '-e', '-c', scan['run']], cwd=root, env=env, capture_output=True)
+
+            ok = execute()
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertEqual((run / wf.name).read_text(), 'rotation')
+            (run / 'box.log').write_text('')
+            self.assertNotEqual(execute().returncode, 0)
+            (run / 'box.log').write_text(ERROR_LINE + '\n')
+            self.assertNotEqual(execute().returncode, 0)
+
     def test_daily_endurance_workflow_enforces_hard_log_scan_gate_and_isolates_fault_allowlist(self):
         workflow_path = ROOT / '.github/workflows/daily-endurance.yml'
         workflow = yaml.safe_load(workflow_path.read_text(encoding='utf-8'))
