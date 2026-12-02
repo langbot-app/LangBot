@@ -1322,6 +1322,7 @@ const esES = {
     more: 'Más ({{count}})',
     less: 'Menos',
     noItems: 'Sin elementos',
+    createdAt: 'Created',
   },
   notFound: {
     title: 'Página no encontrada',
@@ -1546,6 +1547,7 @@ const esES = {
       fallbackList: 'Modelos de respaldo',
       addFallback: 'Añadir modelo de respaldo',
     },
+    customProviders: 'Your providers',
   },
   upgradeChecks: {
     banner: 'Hay {{count}} cambios de la actualización por revisar',
@@ -4319,6 +4321,12 @@ const esES = {
     space_account_binding_requiredTitle: 'LangBot Account connection required',
     space_account_binding_required:
       'This local account must connect a LangBot Account from Account settings before using LangBot Account login.',
+    typeSpace: 'LangBot account',
+    typeLocal: 'Local account',
+    signInTitle: 'Sign-in',
+    bound: 'Bound',
+    renamePasskey: 'Rename',
+    deletePasskey: 'Delete',
   },
   dailyMessageQuota: {
     planLimited: '{{count}} mensajes al día',

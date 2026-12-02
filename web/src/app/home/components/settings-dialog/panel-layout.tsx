@@ -128,3 +128,38 @@ export function SettingRow({
     </div>
   );
 }
+
+/** What an empty list in a {@link SettingsGroup} says. */
+export function SettingsEmpty({
+  icon,
+  children,
+  className,
+}: {
+  icon?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground [&_svg]:size-5 [&_svg]:opacity-60',
+        className,
+      )}
+    >
+      {icon}
+      <div>{children}</div>
+    </div>
+  );
+}
+
+/** Class for an `Item` listed inside a {@link SettingsGroup}: the card draws the borders. */
+export const SETTINGS_ITEM_CLASS = 'rounded-none border-0 px-4';
+
+/** A loading state for a whole panel. */
+export function PanelLoading() {
+  return (
+    <div className="flex flex-1 items-center justify-center py-12">
+      <span className="size-6 animate-spin rounded-full border-2 border-muted border-t-foreground/60" />
+    </div>
+  );
+}

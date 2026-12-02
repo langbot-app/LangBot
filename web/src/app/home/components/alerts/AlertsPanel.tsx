@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import langbotIcon from '@/app/assets/langbot-logo.webp';
@@ -40,6 +41,7 @@ import type {
 import {
   PanelBody,
   PanelToolbar,
+  SettingsGroup,
 } from '@/app/home/components/settings-dialog/panel-layout';
 
 interface AlertsPanelProps {
@@ -64,20 +66,17 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-lg border bg-background">
-      <div className="flex items-start gap-2.5 border-b px-4 py-3">
-        {icon && <div className="mt-0.5 text-muted-foreground">{icon}</div>}
-        <div className="min-w-0">
-          <h3 className="text-sm font-medium">{title}</h3>
-          {description && (
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {description}
-            </p>
-          )}
-        </div>
-      </div>
-      <div className="px-4 py-3">{children}</div>
-    </section>
+    <SettingsGroup
+      title={
+        <span className="flex items-center gap-2">
+          {icon && <span className="text-muted-foreground">{icon}</span>}
+          {title}
+        </span>
+      }
+      description={description}
+    >
+      <div className="px-4 py-3.5">{children}</div>
+    </SettingsGroup>
   );
 }
 
@@ -426,7 +425,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
           )}
         </div>
       </PanelToolbar>
-      <PanelBody className="space-y-4">
+      <PanelBody className="space-y-6">
         {!data.enabled_instance_wide && (
           <div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground">
             <CircleAlert className="size-4 text-amber-500" />
@@ -444,11 +443,13 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
           {!channels.instance.configured &&
             !channels.space.available &&
             channels.space.supported && <SignInCta />}
-          <div
-            className={cn(
-              'grid gap-2',
-              channelOptions.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2',
-            )}
+          <RadioGroup
+            value={draft.email_channel}
+            onValueChange={(value) =>
+              update({ email_channel: value as AlertEmailChannel })
+            }
+            aria-label={t('alerts.emailTitle')}
+            className="gap-0 divide-y overflow-hidden rounded-md border"
           >
             {channelOptions.map((option) => {
               const selected = draft.email_channel === option.value;
@@ -456,39 +457,50 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
                 !canEdit ||
                 (!option.available && option.value !== draft.email_channel);
               return (
-                <button
+                <div
                   key={option.value}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => update({ email_channel: option.value })}
                   className={cn(
-                    'rounded-md border px-3 py-2.5 text-left transition-colors',
-                    selected
-                      ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                      : 'hover:bg-muted/50',
-                    disabled && 'cursor-not-allowed opacity-50',
+                    'flex items-start gap-3 px-3 py-2.5',
+                    selected && 'bg-muted/40',
                   )}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium">{option.label}</span>
-                    {option.value !== 'auto' && option.value !== 'off' && (
-                      <Badge
-                        variant={option.available ? 'secondary' : 'outline'}
-                        className="text-[10px]"
-                      >
-                        {option.available
-                          ? t('alerts.channel.ready')
-                          : t('alerts.channel.unavailable')}
-                      </Badge>
+                  <RadioGroupItem
+                    id={`alerts-channel-${option.value}`}
+                    value={option.value}
+                    disabled={disabled}
+                    className="mt-0.5"
+                    aria-label={option.label}
+                  />
+                  <Label
+                    htmlFor={`alerts-channel-${option.value}`}
+                    className={cn(
+                      'min-w-0 flex-1 flex-col items-start gap-0.5 font-normal',
+                      disabled
+                        ? 'cursor-not-allowed opacity-60'
+                        : 'cursor-pointer',
                     )}
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {option.description}
-                  </p>
-                </button>
+                  >
+                    <span className="flex items-center gap-2 text-sm font-medium">
+                      {option.label}
+                      {option.value !== 'auto' && option.value !== 'off' && (
+                        <Badge
+                          variant={option.available ? 'secondary' : 'outline'}
+                          className="text-[10px] font-normal"
+                        >
+                          {option.available
+                            ? t('alerts.channel.ready')
+                            : t('alerts.channel.unavailable')}
+                        </Badge>
+                      )}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {option.description}
+                    </span>
+                  </Label>
+                </div>
               );
             })}
-          </div>
+          </RadioGroup>
 
           <div className="mt-4 space-y-2">
             <p className="text-xs font-medium text-muted-foreground">

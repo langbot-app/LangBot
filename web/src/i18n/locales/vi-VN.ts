@@ -1306,6 +1306,7 @@ const viVN = {
     more: 'Thêm ({{count}})',
     less: 'Thu gọn',
     noItems: 'Không có mục nào',
+    createdAt: 'Created',
   },
   notFound: {
     title: 'Không tìm thấy trang',
@@ -1524,6 +1525,7 @@ const viVN = {
       fallbackList: 'Mô hình dự phòng',
       addFallback: 'Thêm mô hình dự phòng',
     },
+    customProviders: 'Your providers',
   },
   upgradeChecks: {
     banner: 'Có {{count}} thay đổi do nâng cấp cần xem lại',
@@ -4233,6 +4235,12 @@ const viVN = {
     space_account_binding_requiredTitle: 'LangBot Account connection required',
     space_account_binding_required:
       'This local account must connect a LangBot Account from Account settings before using LangBot Account login.',
+    typeSpace: 'LangBot account',
+    typeLocal: 'Local account',
+    signInTitle: 'Sign-in',
+    bound: 'Bound',
+    renamePasskey: 'Rename',
+    deletePasskey: 'Delete',
   },
   dailyMessageQuota: {
     planLimited: '{{count}} tin nhắn mỗi ngày',

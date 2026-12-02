@@ -95,8 +95,9 @@ test('an OSS owner opens storage analysis from its storage-icon menu item', asyn
   });
   await page.goto('/home/bots');
   await page.getByRole('button', { name: /admin@example\.com/i }).click();
+  // The account menu names each settings section as the dialog navigation does.
   const menuItem = page.getByRole('menuitem', {
-    name: 'Storage Analysis',
+    name: 'Storage',
     exact: true,
   });
   await expect(menuItem).toBeVisible();

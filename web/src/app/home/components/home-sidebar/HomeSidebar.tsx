@@ -27,7 +27,6 @@ import {
   Lightbulb,
   LogOut,
   KeyRound,
-  Settings,
   Star,
   Ellipsis,
   ArrowUp,
@@ -39,7 +38,6 @@ import {
   Github,
   Zap,
   FilePlus2,
-  History,
   Sparkles,
   Server,
   Puzzle,
@@ -47,8 +45,6 @@ import {
   Bot,
   Workflow,
   ListTree,
-  UsersRound,
-  HardDrive,
 } from 'lucide-react';
 import { useTheme } from '@/components/providers/theme-provider';
 
@@ -85,6 +81,7 @@ import SettingsDialog, {
   SettingsSection,
   SETTINGS_ACTION_BY_SECTION,
   SETTINGS_SECTION_BY_ACTION,
+  useSettingsNavItems,
 } from '@/app/home/components/settings-dialog/SettingsDialog';
 import { GitHubRelease } from '@/app/infra/http/CloudServiceClient';
 import {
@@ -1914,12 +1911,8 @@ export default function HomeSidebar({
   const showWorkspaceSwitcher =
     workspaces.length > 1 ||
     currentWorkspace?.workspace.source === 'cloud_projection';
-  const canViewStorageAnalysis =
-    currentWorkspace?.workspace.source !== 'cloud_projection' &&
-    currentWorkspace?.permissions.includes('audit.view');
-  // The operation log is an audit surface: owner / admin only.
-  const canViewOperationTrace =
-    currentWorkspace?.permissions.includes('audit.view') ?? false;
+  // The account menu lists every settings section the dialog shows, in its order.
+  const { navItems: settingsNavItems } = useSettingsNavItems();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>('models');
@@ -2444,48 +2437,31 @@ export default function HomeSidebar({
                   </div>
                   <DropdownMenuSeparator />
 
-                  {/* Account actions */}
+                  {/* Every settings section, in the order of the settings dialog. */}
+                  {(['workspace', 'personal'] as const).map((group) => (
+                    <DropdownMenuGroup key={group}>
+                      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                        {t(`settingsDialog.groups.${group}`)}
+                      </DropdownMenuLabel>
+                      {settingsNavItems
+                        .filter((item) => item.group === group)
+                        .map((item) => (
+                          <DropdownMenuItem
+                            key={item.id}
+                            data-settings-entry={item.id}
+                            onClick={() => {
+                              setUserMenuOpen(false);
+                              openSettings(item.id);
+                            }}
+                          >
+                            {item.icon}
+                            {item.label}
+                          </DropdownMenuItem>
+                        ))}
+                    </DropdownMenuGroup>
+                  ))}
+                  <DropdownMenuSeparator />
                   <DropdownMenuGroup>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        openSettings('account');
-                      }}
-                    >
-                      <Settings />
-                      {t('account.settings')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        openSettings('workspace');
-                      }}
-                    >
-                      <UsersRound />
-                      {t('workspace.settings')}
-                    </DropdownMenuItem>
-                    {canViewStorageAnalysis && (
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          openSettings('storageAnalysis');
-                        }}
-                      >
-                        <HardDrive />
-                        {t('storageAnalysis.title')}
-                      </DropdownMenuItem>
-                    )}
-                    {canViewOperationTrace && (
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          openSettings('operationTrace');
-                        }}
-                      >
-                        <History />
-                        {t('operationTrace.title')}
-                      </DropdownMenuItem>
-                    )}
                     <DropdownMenuItem
                       onClick={() => {
                         setUserMenuOpen(false);

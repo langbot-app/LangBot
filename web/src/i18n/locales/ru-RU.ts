@@ -1319,6 +1319,7 @@ const ruRU = {
     more: 'Ещё ({{count}})',
     less: 'Свернуть',
     noItems: 'Нет элементов',
+    createdAt: 'Created',
   },
   notFound: {
     title: 'Страница не найдена',
@@ -1542,6 +1543,7 @@ const ruRU = {
       fallbackList: 'Резервные модели',
       addFallback: 'Добавить резервную модель',
     },
+    customProviders: 'Your providers',
   },
   upgradeChecks: {
     banner: 'Изменений после обновления для проверки: {{count}}',
@@ -4286,6 +4288,12 @@ const ruRU = {
     space_account_binding_requiredTitle: 'LangBot Account connection required',
     space_account_binding_required:
       'This local account must connect a LangBot Account from Account settings before using LangBot Account login.',
+    typeSpace: 'LangBot account',
+    typeLocal: 'Local account',
+    signInTitle: 'Sign-in',
+    bound: 'Bound',
+    renamePasskey: 'Rename',
+    deletePasskey: 'Delete',
   },
   dailyMessageQuota: {
     planLimited: '{{count}} сообщений в день',

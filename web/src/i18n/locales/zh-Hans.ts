@@ -1246,6 +1246,7 @@ const zhHans = {
     more: '更多 ({{count}})',
     less: '收起',
     noItems: '暂无内容',
+    createdAt: '创建时间',
   },
   notFound: {
     title: '页面不存在',
@@ -1456,6 +1457,7 @@ const zhHans = {
       fallbackList: '备用模型',
       addFallback: '添加备用模型',
     },
+    customProviders: '自定义提供商',
   },
   upgradeChecks: {
     banner: '本次升级有 {{count}} 项变化待确认',
@@ -4011,6 +4013,12 @@ const zhHans = {
     space_account_binding_requiredTitle: '需要绑定 LangBot 账号',
     space_account_binding_required:
       '此本地账户必须先在账户设置中绑定 LangBot 账号，才能使用 LangBot 账号登录。',
+    typeSpace: 'LangBot 账号',
+    typeLocal: '本地账号',
+    signInTitle: '登录方式',
+    bound: '已绑定',
+    renamePasskey: '重命名',
+    deletePasskey: '删除',
   },
   dailyMessageQuota: {
     planLimited: '每日消息 {{count}} 条',
