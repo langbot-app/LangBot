@@ -249,6 +249,7 @@ async def service():
         await conn.run_sync(Base.metadata.create_all)
 
     class Persistence:
+        reclaim_storage = PersistenceManager.reclaim_storage
         serialize_model = PersistenceManager.serialize_model
         active_transaction = contextvars.ContextVar('summary-test-transaction', default=None)
 

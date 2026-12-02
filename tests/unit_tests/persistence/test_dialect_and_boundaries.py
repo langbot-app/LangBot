@@ -35,6 +35,7 @@ from langbot.pkg.persistence.dialect import (
     upsert_insert,
 )
 from langbot.pkg.persistence.mgr import PersistenceManager
+from langbot.pkg.persistence.session_summary_writer import SessionSummaryWriter
 from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork, _validate_scoped_statement_call
 from langbot.pkg.persistence.workspace_metadata import (
     delete_workspace_metadata,
@@ -80,6 +81,24 @@ def test_resolve_dialect_name_supports_manager_engine_dialect_and_string():
     )
     with pytest.raises(ValueError, match='Unsupported database dialect target'):
         resolve_dialect_name(object())
+
+
+@pytest.mark.parametrize(
+    ('url', 'insert', 'collation'),
+    [('sqlite+aiosqlite://', sqlite.insert, 'BINARY'), ('postgresql+asyncpg://', postgresql.insert, 'C')],
+)
+def test_summary_writer_accepts_engine(url, insert, collation):
+    writer = SessionSummaryWriter(create_async_engine(url))
+
+    assert writer._insert is insert
+    assert writer._collation == collation
+
+
+async def test_reclaim_storage_skips_postgresql():
+    manager = PersistenceManager(SimpleNamespace())
+    manager.db = SimpleNamespace(get_engine=lambda: SimpleNamespace(dialect=postgresql.dialect()))
+
+    assert await manager.reclaim_storage() is None
 
 
 @pytest.mark.parametrize(

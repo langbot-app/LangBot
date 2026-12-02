@@ -202,7 +202,7 @@ class MonitoringService(ExecutionDetailsMixin):
             yield uow.session
 
     def _summary_writer(self):
-        return SessionSummaryWriter(self.ap.persistence_mgr.get_db_engine().dialect.name)
+        return SessionSummaryWriter(self.ap.persistence_mgr.get_db_engine())
 
     @asynccontextmanager
     async def _summary_write_session(self, workspace: str, operation='monitoring.summary'):
@@ -431,9 +431,7 @@ class MonitoringService(ExecutionDetailsMixin):
         else:
             deleted_counts = await delete_records()
 
-        from ....persistence.sqlite_reclamation import reclaim_free_pages
-
-        await reclaim_free_pages(self.ap.persistence_mgr.get_db_engine())
+        await self.ap.persistence_mgr.reclaim_storage()
         return deleted_counts
 
     async def _delete_expired_in_batches(
