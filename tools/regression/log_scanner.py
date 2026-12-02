@@ -12,7 +12,7 @@ import sys
 
 import yaml
 
-from tools.regression.service_logs import TRACE, records
+from tools.regression.service_logs import ANSI, TRACE, records
 
 
 BLOCKING_KINDS = frozenset({'error', 'traceback', 'http_5xx', 'empty_exception_message'})
@@ -197,6 +197,136 @@ def classify(record):
         [record.service, record.module or record.file, record.func, record.exc_type, redact(message)]
     )
     return kind, fingerprint
+
+
+# Standalone service output can include records without a LangBot log prefix.
+INLINE_FINDINGS = (
+    ('python_traceback', 'Traceback', r'\bTraceback(?: \(most recent call last\))?', re.I),
+    ('unretrieved_task_exception', 'Task exception was never retrieved', r'Task exception was never retrieved', re.I),
+    (
+        'unawaited_coroutine',
+        'RuntimeWarning: coroutine .* was never awaited',
+        r'RuntimeWarning:\s+coroutine .* was never awaited',
+        re.I,
+    ),
+    ('unclosed_client_session', 'Unclosed client session', r'Unclosed client session', re.I),
+    ('unclosed_connector', 'Unclosed connector', r'Unclosed connector', re.I),
+    ('key_error', 'KeyError', r'(?<![A-Za-z])KeyError\b', 0),
+    ('type_error', 'TypeError', r'(?<![A-Za-z])TypeError\b', 0),
+    ('attribute_error', 'AttributeError', r'(?<![A-Za-z])AttributeError\b', 0),
+    ('http_5xx', 'HTTP 5xx resource failure', r'HTTP/\d(?:\.\d)?\s+5\d\d\b', re.I),
+)
+INLINE_FINDINGS = [(kind, label, re.compile(pattern, flags)) for kind, label, pattern, flags in INLINE_FINDINGS]
+INLINE_ERROR = re.compile(r'\b(?:ERROR|CRITICAL)\b')
+LOG_TIMESTAMP = re.compile(r'^\[?(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]| ?[+-]\d{2}:?\d{2})?)')
+SHORT_TIMESTAMP = re.compile(r'^\[(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\]')
+SECRET_VALUE = re.compile(r'\bsk-[A-Za-z0-9_-]{6,}\b|\bbearer\s+[A-Za-z0-9._~+/=-]{8,}', re.I)
+SECRET_ASSIGNMENT = re.compile(
+    r'\b(api[_-]?key|authorization|credential|jwt|oauth|password|secret|token)(\s*[:=]\s*["\']?)([^"\',\s]+)',
+    re.I,
+)
+
+
+def _log_timestamp(text, reference):
+    text = ANSI.sub('', text)
+    try:
+        if match := LOG_TIMESTAMP.match(text):
+            value = datetime.fromisoformat(match[1].replace('z', 'Z').replace(' +', '+').replace(' -', '-'))
+            return value if value.tzinfo else value.astimezone()
+        if match := SHORT_TIMESTAMP.match(text):
+            return datetime.fromisoformat(f'{reference.year}-{match[1]}').replace(tzinfo=reference.tzinfo)
+    except ValueError:
+        pass
+    return None
+
+
+def _findings_excerpt(text):
+    secret = bool(SECRET_VALUE.search(text))
+
+    def assignment(match):
+        nonlocal secret
+        value = match[3].lower()
+        if (
+            len(value) < 8
+            or value.startswith(('your-', '<', '${', 'example-', 'placeholder', '[redacted]'))
+            or re.fullmatch(r'error|invalid|missing|none|null|undefined|redacted', value)
+        ):
+            return match[0]
+        secret = True
+        return match[1] + match[2] + '[redacted]'
+
+    excerpt = SECRET_ASSIGNMENT.sub(assignment, text)
+    excerpt = SECRET_VALUE.sub(
+        lambda m: 'Bearer [redacted]' if m[0].lower().startswith('bearer') else '[redacted]', excerpt
+    )
+    return secret, excerpt.strip()
+
+
+def _lines_in_window(lines, since, until, tail_lines):
+    reference = since or until or datetime.now().astimezone()
+    timestamped = 0
+    selected = []
+    include = since is None and until is None
+    for number, line in enumerate(lines, 1):
+        if timestamp := _log_timestamp(line, reference):
+            timestamped += 1
+            include = (since is None or timestamp >= since) and (until is None or timestamp <= until)
+        if include:
+            selected.append(number)
+    if not timestamped:
+        selected = list(range(1, len(lines) + 1))
+    return selected[-tail_lines:] if tail_lines else selected, timestamped
+
+
+def line_findings(text, *, since=None, until=None, tail_lines=None):
+    """Return individual backend findings with 1-based source lines."""
+    lines = text.split('\n')
+    selected, timestamped = _lines_in_window(lines, since, until, tail_lines)
+    ranges = []
+    for number in selected:
+        if ranges and ranges[-1][1] + 1 == number:
+            ranges[-1][1] = number
+        else:
+            ranges.append([number, number])
+
+    findings = []
+
+    def add(kind, pattern, severity, number, excerpt):
+        findings.append(dict(kind=kind, pattern=pattern, severity=severity, line=number, excerpt=excerpt))
+
+    for start, end in ranges:
+        for record in records(lines[start - 1 : end], 'backend'):
+            first = start + record.log_line - 1
+            last = first + len(record.continuation)
+            classified = classify(record)
+            for number in range(first, last + 1):
+                raw = ANSI.sub('', lines[number - 1]).rstrip('\r')
+                secret, excerpt = _findings_excerpt(raw)
+                kinds = set()
+                for kind, pattern, regex in INLINE_FINDINGS:
+                    if regex.search(raw):
+                        add(kind, pattern, 'fail', number, excerpt)
+                        kinds.add(kind)
+                if number == first and classified:
+                    kind, _ = classified
+                    if kind == 'traceback':
+                        if 'python_traceback' not in kinds:
+                            add('python_traceback', 'Traceback', 'fail', number, excerpt)
+                    elif kind == 'http_5xx':
+                        if 'http_5xx' not in kinds:
+                            add(kind, 'HTTP 5xx service response', 'fail', number, excerpt)
+                    elif kind == 'empty_exception_message':
+                        if not kinds:
+                            add(kind, 'Empty exception message', 'fail', number, excerpt)
+                    elif kind == 'error':
+                        add('error_log', 'ERROR or CRITICAL log line', 'warning', number, excerpt)
+                    else:
+                        add(kind, 'Backend warning', 'warning', number, excerpt)
+                elif not kinds and INLINE_ERROR.search(raw):
+                    add('error_log', 'ERROR or CRITICAL log line', 'warning', number, excerpt)
+                if secret:
+                    add('secret_leak', 'secret-like value in logs', 'fail', number, excerpt)
+    return {'findings': findings, 'ranges': ranges, 'timestamped_line_count': timestamped}
 
 
 def scan(files, allowlist, baselines, expected_anomalies=None):

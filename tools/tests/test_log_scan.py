@@ -100,3 +100,67 @@ class LogScanTests(unittest.TestCase):
                 main()
             report = json.loads((tmp_path / 'log-anomalies.json').read_text())
         self.assertEqual(report['anomalies'][0]['kind'], 'warn')
+
+
+class LineFindingsTests(unittest.TestCase):
+    def test_standalone_cli_window_retains_original_lines_and_continuations(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        from tools.entrypoints.log_scan import main
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'back end.log'
+            path.write_text(
+                '\n'.join(
+                    (
+                        '[11-23 13:49:00.000] app.py (1) - [ERROR] : old error',
+                        NEW + 'Query failed',
+                        '\tTraceback (most recent call last):',
+                        '\tTypeError: unexpected input',
+                        '[11-23 13:50:28.000] app.py (1) - [INFO] : api_key=sk-fixture-secret',
+                        '[2026-11-23 05:50:29 +0000] [2785] [INFO] 127.0.0.1 GET /healthz 1.1 503 0 0',
+                        '[11-23 13:51:00.000] app.py (1) - [ERROR] : later error',
+                    )
+                )
+            )
+            output = StringIO()
+            with redirect_stdout(output):
+                code = main(
+                    [
+                        '--input',
+                        str(path),
+                        '--findings-json',
+                        '--since',
+                        '2026-11-23T13:50:27+08:00',
+                        '--until',
+                        '2026-11-23T13:50:29+08:00',
+                    ]
+                )
+        self.assertEqual(code, 0)
+        self.assertNotIn('sk-fixture-secret', output.getvalue())
+        report = json.loads(output.getvalue())
+        self.assertEqual(report['ranges'], [[2, 6]])
+        self.assertEqual(report['timestamped_line_count'], 5)
+        self.assertEqual(
+            {(row['line'], row['kind']) for row in report['findings']},
+            {(2, 'python_traceback'), (3, 'python_traceback'), (4, 'type_error'), (5, 'secret_leak'), (6, 'http_5xx')},
+        )
+
+    def test_plain_stdin_uses_tail_when_no_timestamps_are_available(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        from tools.entrypoints.log_scan import main
+
+        output = StringIO()
+        with (
+            patch('sys.stdin', StringIO('ERROR earlier\nUnclosed client session\n')),
+            redirect_stdout(output),
+        ):
+            code = main(['--input', '-', '--findings-json', '--since', '2026-11-23T10:00:00Z', '--tail-lines', '2'])
+        self.assertEqual(code, 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report['ranges'], [[2, 3]])
+        self.assertEqual(report['timestamped_line_count'], 0)
+        self.assertEqual([(row['line'], row['kind']) for row in report['findings']], [(2, 'unclosed_client_session')])
