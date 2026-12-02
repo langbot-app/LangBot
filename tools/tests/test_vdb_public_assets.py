@@ -48,7 +48,8 @@ class PublicAssetsTest(TestCase):
             request.assert_not_called()
 
     def test_experiment_rejects_cache_or_output_inside_checkout(self):
-        from tools.entrypoints.vdb_benchmark_local import ROOT, external_path
+        from tools.regression.env import ROOT
+        from tools.regression.vdb_benchmark_local import external_path
 
         with self.assertRaisesRegex(ValueError, 'outside the repository'):
             external_path(ROOT / 'results', '--output')

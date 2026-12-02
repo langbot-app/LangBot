@@ -12,10 +12,11 @@ from tools.regression.evidence import checked
 from tools.regression.run_ledger import after_id, completed
 from tools.regression.regression_release_migration import check_release_migration
 from tools.regression.regression_storage_cases import runner_state
-from tools.regression.regression_local_cases import require
+from tools.regression.common import require
 from tools.regression.regression_vector_skill_cases import pgvector_lifecycle, pgvector_row_counts
 from tools.regression.run_ledger import reconcile_scenario_runs
-from tools.entrypoints.regression_suite import Suite, contains_fields, resolve, validate
+from tools.regression.common import contains_fields, resolve
+from tools.regression.suite import Suite, validate
 from tools.regression.http_bot import group_request
 
 

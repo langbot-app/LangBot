@@ -9,7 +9,8 @@ from pathlib import Path
 import re
 import sqlite3
 
-from tools.entrypoints.mock_llm import group_ack, group_markers, select_message
+from tools.regression.suite import validate
+from tools.regression.mock_llm_server import group_ack, group_markers, select_message
 from tools.regression.run_ledger import connect_readonly, run_event_rows
 from tools.regression.mixload_pacing import planned_group_slots
 from tools.regression.mixload_profile import compile_mixload, load_mixload
@@ -388,8 +389,6 @@ def verify_profiled_run(output_suite_dir, ledger_db, provider_records, profile):
 def main():
     """Compile a scenario plan without starting services or touching a deployment."""
     import argparse
-
-    from tools.entrypoints.regression_suite import validate
 
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument('--profile', required=True, type=Path)

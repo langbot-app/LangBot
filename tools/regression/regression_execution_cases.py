@@ -10,7 +10,7 @@ import urllib.request
 from uuid import uuid4
 
 from tools.regression.evidence import checked
-from tools.regression.regression_local_cases import api, endpoint, headers, require
+from tools.regression.common import api, endpoint, auth_headers, require
 from tools.regression.run_ledger import record_run
 
 GROUP = 'faults'
@@ -119,7 +119,7 @@ def _stream(suite, agent, scope, row, *, interrupt=None, box_session_id=None, fr
     request = urllib.request.Request(
         endpoint(suite, f'/api/v1/agents/{agent}/debug/stream'),
         data=json.dumps({'text': f'Run the QA scenario LB_MOCK_SCOPE={scope}', 'conversation_id': scope}).encode(),
-        headers={**headers(suite), 'Content-Type': 'application/json'},
+        headers={**auth_headers(suite), 'Content-Type': 'application/json'},
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     frames = []

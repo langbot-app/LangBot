@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.regression.regression_local_cases import ScenarioUnavailable
+from tools.regression.common import ScenarioUnavailable
 from tools.regression.regression_resource_cases import run_case
 
 

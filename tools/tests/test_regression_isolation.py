@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.regression_ci import suite_profile
+from tools.regression.ci_scenarios import suite_profile
 from tools.regression.regression_isolation_cases import (
     CASE_NAMES,
     cancel_neighbor,
@@ -19,7 +19,7 @@ from tools.regression.regression_isolation_cases import (
 )
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
 from tools.regression.regression_scenarios import expanded_profile
-from tools.entrypoints.regression_suite import validate
+from tools.regression.suite import validate
 
 
 class IsolationTests(unittest.TestCase):

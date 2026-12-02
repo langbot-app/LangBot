@@ -8,11 +8,11 @@ from uuid import uuid4
 
 from tools.regression.evidence import checked
 from tools.regression.run_ledger import ledger
-from tools.regression.regression_local_cases import api, require
+from tools.regression.common import api, require
 from tools.regression.resource_cleanup import cleanup, journal
 from tools.regression.http_bot import signed_headers
 from tools.regression.regression_smoke import check_mock_requests
-from tools.entrypoints.regression_suite import resolve
+from tools.regression.common import resolve
 
 GROUP = 'plugins'
 CASE_NAMES = {'plugins.command_version', 'plugins.faq_crud'}

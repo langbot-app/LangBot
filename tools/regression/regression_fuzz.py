@@ -14,8 +14,8 @@ from urllib.parse import urlencode
 from uuid import uuid4
 from zipfile import ZipFile, ZipInfo
 
-from tools.entrypoints.log_scan import VARIABLE
-from tools.entrypoints.regression_coverage import route_inventory
+from tools.regression.log_scanner import VARIABLE
+from tools.regression.coverage import route_inventory
 from tools.regression.fuzz_mcp import RESOURCE_TEXT, RESOURCE_URI, loopback_mcp
 from tools.regression.regression_api_checks import (
     check,
@@ -25,7 +25,7 @@ from tools.regression.regression_api_checks import (
     unique_name,
     user_headers,
 )
-from tools.regression.regression_local_cases import require
+from tools.regression.common import require
 from tools.regression.regression_resource_cases import raw_request
 from tools.regression.resource_cleanup import cleanup
 

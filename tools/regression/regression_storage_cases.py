@@ -20,7 +20,7 @@ from tools.regression.regression_api_checks import (
     user_headers,
 )
 from tools.regression.regression_live_cases import OneBotSandboxPeer, _onebot_ws_uri
-from tools.regression.regression_local_cases import require
+from tools.regression.common import require
 from tools.regression.regression_plugin_lifecycle import upload, wait_task
 from tools.regression.resource_cleanup import cleanup
 
