@@ -382,6 +382,7 @@ const zhHant = {
     placeholder: '描述你想建構的應用…',
     addAttachment: '新增附件',
     removeAttachment: '移除附件',
+    inspectAttachments: '請查看附件。',
     dropFiles: '放開以新增附件',
     attachmentUnsupported:
       '支援 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 和 PNG/JPEG/GIF/WebP 圖片',

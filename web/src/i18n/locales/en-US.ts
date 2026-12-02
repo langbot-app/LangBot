@@ -411,6 +411,7 @@ const enUS = {
     placeholder: 'Describe your application…',
     addAttachment: 'Add attachment',
     removeAttachment: 'Remove attachment',
+    inspectAttachments: 'Please inspect the attached file(s).',
     dropFiles: 'Drop files to attach',
     attachmentUnsupported:
       'Supported: JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF, and WebP',

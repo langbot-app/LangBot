@@ -938,8 +938,13 @@ function AssistantPanel({
         ...(isImage ? { preview: dataUrl } : {}),
       });
     }
-    if (accepted.length)
+    if (accepted.length) {
       setAttachments((current) => [...current, ...accepted].slice(0, 5));
+      // Keep the prompt that is sent with attachment-only messages visible and editable.
+      setText((current) =>
+        current.trim() ? current : t('assistant.inspectAttachments'),
+      );
+    }
   }
 
   // Restore the reading position when reopening; new conversations start at the bottom.
@@ -1008,7 +1013,7 @@ function AssistantPanel({
           revision: current.revision,
           ...(sendingText
             ? {
-                text: sentText || 'Please inspect the attached file(s).',
+                text: sentText || t('assistant.inspectAttachments'),
                 attachments: sentAttachments.map(
                   ({ name, mime_type, data }) => ({ name, mime_type, data }),
                 ),
@@ -1780,34 +1785,42 @@ function AssistantPanel({
                 )}
                 {!!attachments.length && (
                   <div className="flex flex-wrap gap-2 px-1 pt-1">
-                    {attachments.map((file, index) => (
-                      <div
-                        key={`${file.name}-${index}`}
-                        className="flex items-center gap-2 rounded-md border bg-background px-2 py-1 text-xs"
-                      >
-                        {file.preview ? (
-                          <img
-                            src={file.preview}
-                            alt=""
-                            className="size-8 rounded object-cover"
-                          />
-                        ) : (
-                          <Paperclip className="size-3" />
-                        )}
-                        <span className="max-w-32 truncate">{file.name}</span>
-                        <button
-                          type="button"
-                          aria-label={t('assistant.removeAttachment')}
-                          onClick={() =>
-                            setAttachments((current) =>
-                              current.filter((_, i) => i !== index),
-                            )
-                          }
+                    {attachments.map((file, index) => {
+                      const Icon = attachmentIcon(file.name);
+                      return (
+                        <div
+                          key={`${file.name}-${index}`}
+                          className="flex h-12 w-44 min-w-0 shrink-0 items-center gap-2 overflow-hidden rounded-md border bg-background px-2 py-1 text-xs"
                         >
-                          <X className="size-3" />
-                        </button>
-                      </div>
-                    ))}
+                          {file.preview ? (
+                            <img
+                              src={file.preview}
+                              alt={file.name}
+                              className="size-8 shrink-0 rounded object-cover"
+                            />
+                          ) : (
+                            <Icon className="size-5 shrink-0 text-muted-foreground" />
+                          )}
+                          <span
+                            className="min-w-0 flex-1 truncate"
+                            title={file.name}
+                          >
+                            {file.name}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={t('assistant.removeAttachment')}
+                            onClick={() =>
+                              setAttachments((current) =>
+                                current.filter((_, i) => i !== index),
+                              )
+                            }
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
                 <textarea

@@ -383,6 +383,7 @@ const zhHans = {
     placeholder: '描述你想构建的应用…',
     addAttachment: '添加附件',
     removeAttachment: '移除附件',
+    inspectAttachments: '请查看附件。',
     dropFiles: '松开以添加附件',
     attachmentUnsupported:
       '支持 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 和 PNG/JPEG/GIF/WebP 图片',

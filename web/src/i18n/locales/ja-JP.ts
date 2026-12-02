@@ -412,6 +412,7 @@ const jaJP = {
     placeholder: '作りたいアプリを説明…',
     addAttachment: '添付ファイルを追加',
     removeAttachment: '添付ファイルを削除',
+    inspectAttachments: '添付ファイルを確認してください。',
     dropFiles: 'ドロップして添付',
     attachmentUnsupported:
       'JSON、YAML、TXT、CSV、DOCX、XLSX、PDF、PNG、JPEG、GIF、WebP に対応しています',
