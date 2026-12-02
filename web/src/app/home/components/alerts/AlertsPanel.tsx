@@ -50,6 +50,8 @@ interface AlertsPanelProps {
 
 const RULE_ORDER: AlertRuleName[] = [
   'pipeline_failures',
+  'agent_failures',
+  'workflow_failures',
   'model_failures',
   'bot_offline',
 ];

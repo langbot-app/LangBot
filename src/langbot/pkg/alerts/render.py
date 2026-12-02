@@ -33,6 +33,8 @@ _TEXT = {
         'rule': {
             'pipeline_failures': 'Chat failures',
             'model_failures': 'Model call failures',
+            'agent_failures': 'Agent run failures',
+            'workflow_failures': 'Workflow run failures',
             'bot_offline': 'Bot stopped with an error',
         },
         'events': '{count} failure(s), first at {opened_at} UTC',
@@ -61,6 +63,8 @@ _TEXT = {
         'rule': {
             'pipeline_failures': '聊天处理失败',
             'model_failures': '模型调用失败',
+            'agent_failures': 'Agent 运行失败',
+            'workflow_failures': '工作流运行失败',
             'bot_offline': '机器人异常退出',
         },
         'events': '{count} 次失败，首次发生于 {opened_at} UTC',

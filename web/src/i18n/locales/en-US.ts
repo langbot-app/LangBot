@@ -6845,6 +6845,12 @@ const enUS = {
       bot_offline: 'Bot stopped with an error',
       bot_offlineDescription:
         'Alerts immediately; recovers when the bot starts again',
+      agent_failures: 'Agent run failures',
+      agent_failuresDescription:
+        'Failed runs of the same Agent (debug runs excluded)',
+      workflow_failures: 'Workflow run failures',
+      workflow_failuresDescription:
+        'Failed runs of the same workflow (test runs excluded)',
     },
     webhooksTitle: 'Webhooks',
     webhooksDescription:

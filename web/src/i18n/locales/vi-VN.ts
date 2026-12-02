@@ -6803,6 +6803,12 @@ const viVN = {
       model_failuresDescription: 'Yêu cầu thất bại tới một mô hình',
       bot_offline: 'Bot dừng do lỗi',
       bot_offlineDescription: 'Cảnh báo ngay; phục hồi khi bot khởi động lại',
+      agent_failures: 'Agent chạy lỗi',
+      agent_failuresDescription:
+        'Các lần chạy lỗi của cùng một Agent (không gồm gỡ lỗi)',
+      workflow_failures: 'Quy trình chạy lỗi',
+      workflow_failuresDescription:
+        'Các lần chạy lỗi của cùng một quy trình (không gồm chạy thử)',
     },
     webhooksTitle: 'Webhook',
     webhooksDescription:

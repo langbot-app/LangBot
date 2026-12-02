@@ -6871,6 +6871,11 @@ const ruRU = {
       bot_offline: 'Бот остановился с ошибкой',
       bot_offlineDescription:
         'Оповещает сразу; восстанавливается при повторном запуске бота',
+      agent_failures: 'Сбои запусков Agent',
+      agent_failuresDescription: 'Неудачные запуски одного Agent (без отладки)',
+      workflow_failures: 'Сбои запусков сценария',
+      workflow_failuresDescription:
+        'Неудачные запуски одного сценария (без тестовых)',
     },
     webhooksTitle: 'Webhook',
     webhooksDescription:

@@ -977,6 +977,15 @@ class WorkflowService:
             if trigger_type == 'test':
                 return
             workspace = require_workspace_uuid(context)
+            alert_service = getattr(self.ap, 'alert_service', None)
+            if error and alert_service is not None:
+                alert_service.observe_failure(
+                    workspace,
+                    'workflow_failures',
+                    workflow_uuid,
+                    error_type='workflow_run_failed',
+                    error_message=error,
+                )
             telemetry_usage.inc(self.ap, workspace, 'workflow.run', trigger=trigger_type, outcome=outcome)
             for step in steps:
                 telemetry_usage.inc(

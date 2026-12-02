@@ -6701,6 +6701,12 @@ const thTH = {
       model_failuresDescription: 'คำขอไปยังโมเดลเดียวล้มเหลว',
       bot_offline: 'บอทหยุดทำงานด้วยข้อผิดพลาด',
       bot_offlineDescription: 'แจ้งทันที และกลับมาปกติเมื่อบอทเริ่มใหม่',
+      agent_failures: 'Agent รันล้มเหลว',
+      agent_failuresDescription:
+        'การรันของ Agent เดียวกันที่ล้มเหลว (ไม่รวมดีบัก)',
+      workflow_failures: 'เวิร์กโฟลว์รันล้มเหลว',
+      workflow_failuresDescription:
+        'การรันของเวิร์กโฟลว์เดียวกันที่ล้มเหลว (ไม่รวมการทดสอบ)',
     },
     webhooksTitle: 'Webhook',
     webhooksDescription:
