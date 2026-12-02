@@ -1489,6 +1489,91 @@ class MonitoringService(ExecutionDetailsMixin):
             'calls_with_usage': calls_with_usage or 0,
         }
 
+    def _workflow_conditions(
+        self, workspace, bot_ids=None, processor_ids=None, start=None, end=None, statuses=None, handling=None
+    ):
+        run = persistence_workflow.WorkflowExecution
+        conditions = [
+            run.workspace_uuid == workspace,
+            run.bot_uuid.is_not(None),
+            run.bot_uuid != constants.WEBSOCKET_PROXY_BOT_UUID,
+            run.trigger.not_in(('test', 'debug')),
+            ~run.session_id.like('debug:%'),
+        ]
+        if bot_ids:
+            conditions.append(run.bot_uuid.in_(bot_ids))
+        if processor_ids:
+            conditions.append(run.workflow_uuid.in_(processor_ids))
+        if start:
+            conditions.append(run.started_at >= start)
+        if end:
+            conditions.append(run.started_at <= end)
+        if statuses:
+            conditions.append(run.status.in_(['completed' if status == 'success' else status for status in statuses]))
+        if handling:
+            conditions.append(
+                run.trigger == 'command'
+                if handling == 'command'
+                else run.trigger != 'command'
+                if handling == 'ai'
+                else sqlalchemy.false()
+            )
+        return conditions
+
+    async def _workflow_rows(self, workspace, ids):
+        if not ids:
+            return []
+        run = persistence_workflow.WorkflowExecution
+        workflow = persistence_workflow.Workflow
+        result = await self._execution_query(
+            workspace,
+            sqlalchemy.select(
+                run.uuid,
+                run.status,
+                run.trigger,
+                run.bot_uuid,
+                run.session_id,
+                run.workflow_uuid,
+                run.started_at,
+                run.finished_at,
+                run.error,
+                sqlalchemy.func.substr(run.input_text, 1, 200).label('preview'),
+                workflow.name,
+            )
+            .outerjoin(
+                workflow, sqlalchemy.and_(workflow.workspace_uuid == workspace, workflow.uuid == run.workflow_uuid)
+            )
+            .where(*self._workflow_conditions(workspace), run.uuid.in_(ids)),
+        )
+        return [
+            {
+                'source': 'workflow',
+                'id': row.uuid,
+                'target_kind': 'workflow',
+                'target_id': row.workflow_uuid,
+                'target_name': row.name,
+                'title': row.name,
+                'bot_id': row.bot_uuid,
+                'session_id': row.session_id,
+                'conversation_id': row.session_id,
+                'status': row.status,
+                'status_group': 'success' if row.status == 'completed' else row.status,
+                'trigger': row.trigger,
+                'handling': 'command' if row.trigger == 'command' else 'ai',
+                'debug': False,
+                'created_at_ms': _epoch_ms(row.started_at),
+                'started_at_ms': _epoch_ms(row.started_at),
+                'finished_at_ms': _epoch_ms(row.finished_at),
+                'duration_ms': int(round((row.finished_at - row.started_at).total_seconds() * 1000))
+                if row.finished_at
+                else None,
+                'status_reason': row.error,
+                'has_error': bool(row.error) or row.status == 'failed',
+                'input_preview': row.preview,
+            }
+            for row in result.all()
+        ]
+
     async def _get_execution_summary(
         self,
         workspace_uuid: str,
@@ -1632,13 +1717,36 @@ class MonitoringService(ExecutionDetailsMixin):
             group = _status_group(status, 'pipeline')
             by_status[group] = by_status.get(group, 0) + count
 
+        workflow_total = 0
+        if mode != 'debug':
+            run = persistence_workflow.WorkflowExecution
+            conditions = self._workflow_conditions(
+                workspace_uuid, bot_ids, pipeline_ids, start_time, end_time, statuses
+            )
+            counts = await self._execution_query(
+                workspace_uuid,
+                sqlalchemy.select(run.status, sqlalchemy.func.count()).where(*conditions).group_by(run.status),
+            )
+            for status, count in counts:
+                workflow_total += count
+                by_status[status] = by_status.get(status, 0) + count
+            if workflow_total:
+                timings = await self._execution_query(
+                    workspace_uuid,
+                    sqlalchemy.select(run.started_at, run.finished_at)
+                    .where(*conditions, run.status == 'completed', run.finished_at.is_not(None))
+                    .order_by(run.started_at.desc())
+                    .limit(self._detail_limit()),
+                )
+                durations.extend((finish - start).total_seconds() * 1000 for start, finish in timings)
+                durations.sort()
         completed = by_status.get('completed', 0)
         failed = by_status.get('failed', 0)
         denominator = completed + failed
-        total = agent_total + pipeline_total
+        total = agent_total + pipeline_total + workflow_total
         return {
             'total': total,
-            'by_source': {'agent': agent_total, 'pipeline': pipeline_total},
+            'by_source': {'agent': agent_total, 'pipeline': pipeline_total, 'workflow': workflow_total},
             'by_status': by_status,
             'completed': completed,
             'failed': failed,
@@ -1699,7 +1807,7 @@ class MonitoringService(ExecutionDetailsMixin):
         workspace_uuid = require_workspace_uuid(context)
         handling = handling if handling in EXECUTION_HANDLINGS else None
         limit, offset = self.normalize_page_window(limit, offset)
-        if source not in {'all', 'agent', 'pipeline', 'event'}:
+        if source not in {'all', 'agent', 'pipeline', 'event', 'workflow'}:
             source = 'all'
         if mode not in {'all', 'real', 'debug'}:
             mode = 'all'
@@ -1707,6 +1815,16 @@ class MonitoringService(ExecutionDetailsMixin):
         branches = []
         AgentRun = persistence_agent_run.AgentRun
         Message = persistence_monitoring.MonitoringMessage
+        if source in {'all', 'workflow'} and not agent_ids and mode != 'debug':
+            run = persistence_workflow.WorkflowExecution
+            conditions = self._workflow_conditions(
+                workspace_uuid, bot_ids, pipeline_ids, start_time, end_time, statuses, handling
+            )
+            branches.append(
+                sqlalchemy.select(
+                    sqlalchemy.literal('workflow').label('source'), run.uuid.label('id'), run.started_at.label('time')
+                ).where(*conditions)
+            )
         if source in {'all', 'agent'}:
             conditions = self._agent_run_conditions(
                 workspace_uuid,
@@ -1775,7 +1893,12 @@ class MonitoringService(ExecutionDetailsMixin):
                     .limit(limit)
                 )
             ).all()
-            by_key = {}
+            by_key = {
+                ('workflow', row['id']): row
+                for row in await self._workflow_rows(
+                    workspace_uuid, [ref.id for ref in refs if ref.source == 'workflow']
+                )
+            }
             for kind, model, identity_column in [
                 ('agent', AgentRun, AgentRun.run_id),
                 ('pipeline', Message, Message.id),
@@ -1865,6 +1988,13 @@ class MonitoringService(ExecutionDetailsMixin):
         )
         items = {(r['source'], r['id']): r for r in recent['items'] + active['items'] if r['source'] != 'event'}
         # Keep the actual terminal state of older runs that just left the active set.
+        missing_workflows = [
+            row['id']
+            for row in (previous or [])[:100]
+            if row['source'] == 'workflow' and ('workflow', row['id']) not in items
+        ]
+        for row in await self._workflow_rows(workspace, missing_workflows):
+            items[('workflow', row['id'])] = row
         for kind, model, column, scope in [
             (
                 'agent',
@@ -1929,6 +2059,9 @@ class MonitoringService(ExecutionDetailsMixin):
                 .join(Run, sqlalchemy.and_(Run.workspace_id == workspace, Run.run_id == Message.run_id))
                 .where(Message.workspace_uuid == workspace)
             )
+        if not links:
+            inflight_hub.track(workspace, [])
+            return snapshot
         linked = await self.ap.persistence_mgr.execute_async(
             links[0] if len(links) == 1 else sqlalchemy.union_all(*links)
         )

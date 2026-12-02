@@ -25,6 +25,7 @@ from langbot.pkg.api.http.service.monitoring import MonitoringService
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.entity.persistence import monitoring as models
 from langbot.pkg.entity.persistence.workspace import Workspace
+from langbot.pkg.entity.persistence.workflow import WorkflowExecution
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
 from langbot.pkg.persistence.tenant_uow import TenantScopeRequiredError
 from langbot.pkg.pipeline.monitoring_helper import MonitoringHelper
@@ -365,6 +366,31 @@ async def test_rls_is_enforced_without_application_workspace_predicates(service,
             assert rows == [(workspace,)]
     with pytest.raises(TenantScopeRequiredError):
         await service.ap.persistence_mgr.execute_async(sa.select(models.MonitoringMessage.id))
+
+
+async def test_workflow_snapshot_uses_workspace_rls(service, cloud_database):
+    _, admin = cloud_database
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    async with admin.begin() as conn:
+        for workspace in (WORKSPACE_A, WORKSPACE_B):
+            await conn.execute(
+                sa.insert(WorkflowExecution).values(
+                    uuid=workspace,
+                    workspace_uuid=workspace,
+                    workflow_uuid='workflow',
+                    bot_uuid='bot',
+                    session_id='person_1',
+                    trigger='message',
+                    status='running',
+                    started_at=now,
+                    input_text='hello',
+                )
+            )
+    for workspace in (WORKSPACE_A, WORKSPACE_B):
+        async with service.ap.persistence_mgr.tenant_uow(workspace) as uow:
+            assert (await uow.session.scalars(sa.select(WorkflowExecution.uuid))).all() == [workspace]
+        snapshot = await service.get_inflight_snapshot(_context(workspace))
+        assert [row['id'] for row in snapshot['items'] if row['source'] == 'workflow'] == [workspace]
 
 
 async def test_shared_resource_urls_preserve_cloud_workspace_authorization(service, cloud_database):

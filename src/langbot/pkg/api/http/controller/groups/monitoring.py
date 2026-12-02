@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import quart
+from .....workspace.errors import WorkspaceNotFoundError
 
 from ...authz import Permission
 from ...context import RequestContext
@@ -145,7 +146,7 @@ class MonitoringRouterGroup(group.RouterGroup):
                     offset=quart.request.args.get('offset', 0),
                     limit=quart.request.args.get('limit', 100),
                 )
-            except ValueError as exc:
+            except (ValueError, WorkspaceNotFoundError) as exc:
                 return self.fail(404, str(exc))
             return self.success(data=detail)
 
