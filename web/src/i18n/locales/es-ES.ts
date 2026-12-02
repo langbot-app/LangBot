@@ -6941,6 +6941,12 @@ const esES = {
       bot_offline: 'Bot detenido con error',
       bot_offlineDescription:
         'Avisa de inmediato; se recupera cuando el bot vuelve a iniciarse',
+      agent_failures: 'Fallos de ejecución del Agent',
+      agent_failuresDescription:
+        'Ejecuciones fallidas del mismo Agent (sin depuración)',
+      workflow_failures: 'Fallos de ejecución del flujo',
+      workflow_failuresDescription:
+        'Ejecuciones fallidas del mismo flujo de trabajo (sin pruebas)',
     },
     webhooksTitle: 'Webhooks',
     webhooksDescription:

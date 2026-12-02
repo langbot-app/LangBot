@@ -917,6 +917,7 @@ class AgentRunOrchestrator:
                 error=execution_error,
                 node=node,
             )
+            self._observe_agent_alert(binding, event, execution_outcome, execution_error)
             self._note_runner_on_trace(descriptor.id, binding)
             trace_mod.reset_run(run_token)
             if trace_binding is not None and trace_mod.unbind_root(trace_binding):
@@ -1014,6 +1015,27 @@ class AgentRunOrchestrator:
         ) as results:
             async for result in results:
                 yield result
+
+    def _observe_agent_alert(self, binding, event, outcome, error) -> None:
+        """Feed a failed Agent run to Workspace alerts; debug runs and cancellations do not count."""
+        try:
+            alert_service = getattr(self.ap, 'alert_service', None)
+            if (
+                alert_service is None
+                or binding.processor_type != 'agent'
+                or outcome not in ('failed', 'timeout')
+                or event.source == 'webui'
+            ):
+                return
+            alert_service.observe_failure(
+                event.workspace_id,
+                'agent_failures',
+                binding.processor_id or binding.agent_id,
+                error_type=f'agent_run_{outcome}',
+                error_message=error or outcome,
+            )
+        except Exception:
+            pass
 
     @staticmethod
     def _note_runner_on_trace(runner_id: str, binding) -> None:

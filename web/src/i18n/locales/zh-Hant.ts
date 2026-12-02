@@ -6490,6 +6490,10 @@ const zhHant = {
       model_failuresDescription: '同一個模型的請求失敗',
       bot_offline: '機器人異常退出',
       bot_offlineDescription: '立即告警；機器人重新啟動後自動恢復',
+      agent_failures: 'Agent 執行失敗',
+      agent_failuresDescription: '同一個 Agent 的執行失敗（不含偵錯）',
+      workflow_failures: '工作流執行失敗',
+      workflow_failuresDescription: '同一個工作流的執行失敗（不含試執行）',
     },
     webhooksTitle: 'Webhook',
     webhooksDescription:

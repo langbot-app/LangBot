@@ -6495,6 +6495,10 @@ const zhHans = {
       model_failuresDescription: '同一个模型的请求失败',
       bot_offline: '机器人异常退出',
       bot_offlineDescription: '立即告警；机器人重新启动后自动恢复',
+      agent_failures: 'Agent 运行失败',
+      agent_failuresDescription: '同一个 Agent 的运行失败（不含调试）',
+      workflow_failures: '工作流运行失败',
+      workflow_failuresDescription: '同一个工作流的运行失败（不含试运行）',
     },
     webhooksTitle: 'Webhook',
     webhooksDescription:

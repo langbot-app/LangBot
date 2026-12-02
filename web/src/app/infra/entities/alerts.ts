@@ -1,6 +1,10 @@
 export type AlertEmailChannel = 'auto' | 'instance' | 'space' | 'off';
 export type AlertRuleName =
-  'pipeline_failures' | 'model_failures' | 'bot_offline';
+  | 'pipeline_failures'
+  | 'model_failures'
+  | 'agent_failures'
+  | 'workflow_failures'
+  | 'bot_offline';
 
 export interface AlertRuleSetting {
   enabled: boolean;

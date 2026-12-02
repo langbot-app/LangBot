@@ -6847,6 +6847,11 @@ const jaJP = {
       model_failuresDescription: '同じモデルへのリクエスト失敗',
       bot_offline: 'ボットがエラーで停止',
       bot_offlineDescription: '即時に通知し、ボットが再起動すると復旧',
+      agent_failures: 'Agent の実行失敗',
+      agent_failuresDescription: '同じ Agent の実行失敗（デバッグ実行を除く）',
+      workflow_failures: 'ワークフローの実行失敗',
+      workflow_failuresDescription:
+        '同じワークフローの実行失敗（テスト実行を除く）',
     },
     webhooksTitle: 'Webhook',
     webhooksDescription:
