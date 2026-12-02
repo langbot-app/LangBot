@@ -872,6 +872,16 @@ def truncate(value: typing.Any, limit: int) -> typing.Any:
     return text[: max(limit - 1, 0)] + '…'
 
 
+def _redact_url_field(value: typing.Any, *, depth: int = 0) -> typing.Any:
+    if isinstance(value, str):
+        return redact_url_secrets(value)
+    if isinstance(value, (list, tuple)):
+        if depth > 4:
+            return REDACTED_SENTINEL
+        return [_redact_url_field(item, depth=depth + 1) for item in value]
+    return redact_payload(value, depth=depth)
+
+
 def redact_payload(payload: typing.Any, *, depth: int = 0) -> typing.Any:
     """Recursively drop sensitive keys from a payload before persisting it."""
 
@@ -886,7 +896,7 @@ def redact_payload(payload: typing.Any, *, depth: int = 0) -> typing.Any:
                 redacted[str(key)] = REDACTED_SENTINEL
                 continue
             if is_url_key(key):
-                redacted[str(key)] = redact_url_secrets(value)
+                redacted[str(key)] = _redact_url_field(value, depth=depth + 1)
                 continue
             redacted[str(key)] = redact_payload(value, depth=depth + 1)
         return redacted
@@ -929,8 +939,8 @@ def changed_fields(
             )
             continue
         if is_url_key(field_name):
-            old_redacted = redact_url_secrets(old_value)
-            new_redacted = redact_url_secrets(new_value)
+            old_redacted = _redact_url_field(old_value)
+            new_redacted = _redact_url_field(new_value)
         else:
             old_redacted = redact_payload(old_value)
             new_redacted = redact_payload(new_value)

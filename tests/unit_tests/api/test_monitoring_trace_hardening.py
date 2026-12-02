@@ -436,3 +436,45 @@ async def test_provider_update_audit_omits_unchanged_fields_and_redacts_url_cred
             'after': 'https://***@api.example.com/v2?token=***',
         }
     ]
+
+
+def test_url_named_container_fields_recursively_redact_nested_secrets():
+    old_obj = {
+        'url': 'https://alice:old-pass@api.example.com/v1?token=old-tok',
+        'password': 'old-nested-password',
+        'token': 'old-nested-token',
+    }
+    new_obj = {
+        'url': 'https://bob:new-pass@api.example.com/v2?api_key=new-key',
+        'password': 'new-nested-password',
+        'token': 'new-nested-token',
+    }
+
+    redacted = trace.redact_payload(
+        {
+            'proxy_url': new_obj,
+            'endpoint_url': ['https://carol:list-pass@api.example.com/v3?token=list-tok', new_obj],
+        }
+    )
+    changes = trace.changed_fields({'proxy_url': old_obj}, {'proxy_url': new_obj})
+    serialized = json.dumps({'redacted': redacted, 'changes': changes}, ensure_ascii=False)
+    for leaked in (
+        'old-pass',
+        'old-tok',
+        'old-nested-password',
+        'old-nested-token',
+        'new-pass',
+        'new-key',
+        'new-nested-password',
+        'new-nested-token',
+        'list-pass',
+        'list-tok',
+    ):
+        assert leaked not in serialized
+    assert redacted['proxy_url'] == {
+        'url': 'https://***@api.example.com/v2?api_key=***',
+        'password': trace.REDACTED_SENTINEL,
+        'token': trace.REDACTED_SENTINEL,
+    }
+    assert redacted['endpoint_url'][0] == 'https://***@api.example.com/v3?token=***'
+    assert redacted['endpoint_url'][1] == redacted['proxy_url']
