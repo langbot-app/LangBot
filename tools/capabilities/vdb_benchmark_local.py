@@ -49,7 +49,9 @@ def installed_versions(dependencies):
         try:
             versions[dependency] = version(dependency)
         except PackageNotFoundError as exc:
-            raise ValueError(f'Missing benchmark dependency: {dependency}; see tools/vdb-benchmark-public.md') from exc
+            raise ValueError(
+                f'Missing benchmark dependency: {dependency}; see tools/docs/vdb-benchmark-public.md'
+            ) from exc
     return versions
 
 
