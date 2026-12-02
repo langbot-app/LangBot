@@ -84,6 +84,7 @@ The Workspace assistant has a sandbox of its own to run code, work with files an
 
 - There is one per Workspace, shared by every member who can use the assistant: **members see each other's files**. Plugins, Agents and workflows do not see it.
 - Files in `/workspace` and installed packages are kept, also across restarts. After 10 idle minutes it goes to sleep and wakes up when used again.
+- When a Workspace has not used its assistant sandbox for 30 days, the hourly maintenance deletes its files. Set the number of days with `box.assistant_sandbox_retention_days`; `0` keeps them.
 - Network access is on by default; an administrator can turn it off in the panel. A command may take 120 seconds, and one runs at a time.
 - The limit is 2 GB unless the disk quota under **Settings → Workspace → Execution → Workspace limits** sets another. When it is full, ask the assistant to tidy up, or have an administrator **empty the sandbox**, which cannot be undone.
 - Files the assistant exports can be downloaded below its answer. A plugin it built is previewed first and installed when you confirm.

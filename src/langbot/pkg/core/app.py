@@ -567,6 +567,9 @@ class Application:
             if self.persistence_mgr is not None:
                 # Each Workspace sets how long assistant conversations are kept; 0 keeps them.
                 maintenance_intervals['assistant_records'] = 3600.0
+            if getattr(self, 'box_service', None) is not None and getattr(self.box_service, 'enabled', False):
+                # Files of assistant sandboxes nobody used for box.assistant_sandbox_retention_days.
+                maintenance_intervals['assistant_sandbox'] = 3600.0
             dedicated_members = None
             if getattr(self, 'user_service', None) is not None:
                 dedicated_members = self.user_service._space_dedicated_members()
@@ -639,6 +642,20 @@ class Application:
                                     except Exception as exc:
                                         self.logger.warning(
                                             f'Assistant record retention failed for '
+                                            f'Workspace {context.workspace_uuid}: {exc}'
+                                        )
+                                if 'assistant_sandbox' in due:
+                                    try:
+                                        if await self.box_service.assistant.cleanup_idle(context):
+                                            self.logger.info(
+                                                f'Assistant sandbox of Workspace {context.workspace_uuid} '
+                                                f'was idle past its retention; its files were deleted'
+                                            )
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Assistant sandbox cleanup failed for '
                                             f'Workspace {context.workspace_uuid}: {exc}'
                                         )
                                 if 'scheduled_runs' in due:
