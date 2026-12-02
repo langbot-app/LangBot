@@ -1173,6 +1173,153 @@ async def _workflow_copy(ap, context, payload):
     return _workflow_result(context, payload, await _workflow_response(ap, context, workflow_uuid))
 
 
+class WorkflowVersionInput(WorkflowInput):
+    version: int = Field(ge=1, description='Version number; get it from workflow.version.list')
+
+
+async def _workflow_versions(ap, context, payload):
+    if await ap.workflow_service.get_workflow(context, payload.workflow_uuid) is None:
+        raise WorkspaceNotFoundError('Workflow not found')
+    return {'versions': await ap.workflow_service.list_versions(context, payload.workflow_uuid)}
+
+
+async def _workflow_version_get(ap, context, payload):
+    from ..http.service.workflow import public_graph
+    from ..secrets import redact_secrets
+
+    found = await ap.workflow_service.get_version(context, payload.workflow_uuid, payload.version)
+    if found is None:
+        raise WorkspaceNotFoundError('Version not found')
+    return {'version': redact_secrets({**found, 'graph': public_graph(found['graph'])})}
+
+
+async def _workflow_version_restore(ap, context, payload):
+    if await ap.workflow_service.get_version(context, payload.workflow_uuid, payload.version) is None:
+        raise WorkspaceNotFoundError('Version not found')
+    await ap.workflow_service.restore_version(context, payload.workflow_uuid, payload.version)
+    return _workflow_result(
+        context,
+        WorkflowGetInput(workflow_uuid=payload.workflow_uuid),
+        await _workflow_response(ap, context, payload.workflow_uuid),
+    )
+
+
+class TableInput(Input):
+    table_uuid: str = Field(min_length=1, description='UUID of the table; get it from workflow.table.list')
+
+
+class TableColumn(Input):
+    key: str = Field(min_length=1, max_length=64, description='Identifier used in steps, e.g. phone')
+    label: str = Field(default='', max_length=100)
+    type: typing.Literal['text', 'number', 'boolean', 'date'] = 'text'
+
+
+class TableCreateInput(Input):
+    name: str = Field(min_length=1, max_length=255)
+    description: str = Field(default='', max_length=2000)
+    columns: list[TableColumn] = Field(min_length=1, max_length=50)
+
+
+class TableUpdateInput(TableInput):
+    name: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+    columns: list[TableColumn] | None = Field(
+        default=None, max_length=50, description='Replaces all columns; values of removed columns are hidden'
+    )
+
+
+class TableFilter(Input):
+    column: str = Field(min_length=1, description='Column key, or id')
+    op: typing.Literal[
+        'equals', 'not_equals', 'contains', 'not_contains', 'gt', 'gte', 'lt', 'lte', 'is_empty', 'not_empty'
+    ] = 'equals'
+    value: typing.Any = None
+
+
+class TableRowsInput(TableInput):
+    filters: list[TableFilter] = Field(default_factory=list, description='Rows must match every filter')
+    order_by: str | None = Field(default=None, description='Column key or created_at')
+    descending: bool = False
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+class TableRowAddInput(TableInput):
+    values: dict = Field(description='Column key to value')
+
+
+class TableRowChangeInput(TableInput):
+    row_id: str | None = Field(default=None, description='One row by id; otherwise the rows matching filters')
+    filters: list[TableFilter] = Field(default_factory=list)
+
+
+class TableRowUpdateInput(TableRowChangeInput):
+    values: dict = Field(description='Column key to new value; other columns keep theirs')
+
+
+def _tables(ap):
+    from ..http.service.workflow_tables import shared_tables
+
+    return shared_tables(ap)
+
+
+def _filters(payload):
+    return [item.model_dump() for item in payload.filters]
+
+
+async def _table_list(ap, context, payload):
+    return {'tables': await _tables(ap).list_tables(context)}
+
+
+async def _table_get(ap, context, payload):
+    return {'table': await _tables(ap).get_table(context, payload.table_uuid)}
+
+
+async def _table_create(ap, context, payload):
+    columns = [item.model_dump() for item in payload.columns]
+    return {'table': await _tables(ap).create_table(context, payload.name, columns, payload.description)}
+
+
+async def _table_update(ap, context, payload):
+    columns = None if payload.columns is None else [item.model_dump() for item in payload.columns]
+    table = await _tables(ap).update_table(
+        context, payload.table_uuid, name=payload.name, description=payload.description, columns=columns
+    )
+    return {'table': table}
+
+
+async def _table_delete(ap, context, payload):
+    await _tables(ap).delete_table(context, payload.table_uuid)
+
+
+async def _table_rows(ap, context, payload):
+    return await _tables(ap).list_rows(
+        context,
+        payload.table_uuid,
+        filters=_filters(payload),
+        order_by=payload.order_by,
+        descending=payload.descending,
+        offset=payload.offset,
+        limit=payload.limit,
+    )
+
+
+async def _table_row_add(ap, context, payload):
+    return {'row': await _tables(ap).add_row(context, payload.table_uuid, payload.values)}
+
+
+async def _table_row_update(ap, context, payload):
+    rows = await _tables(ap).update_rows(
+        context, payload.table_uuid, payload.values, filters=_filters(payload), row_id=payload.row_id
+    )
+    return {'rows': rows, 'count': len(rows)}
+
+
+async def _table_row_delete(ap, context, payload):
+    count = await _tables(ap).delete_rows(context, payload.table_uuid, filters=_filters(payload), row_id=payload.row_id)
+    return {'count': count}
+
+
 async def _workflow_delete(ap, context, payload):
     await ap.workflow_service.delete_workflow(context, payload.workflow_uuid)
 
@@ -1440,6 +1587,29 @@ def _special_operations():
         Operation('workflow.delete', Permission.RESOURCE_MANAGE, _workflow_delete, WorkflowInput, type(None), True),
         Operation('workflow.execution.list', Permission.RESOURCE_VIEW, _workflow_runs, WorkflowRunsInput, dict),
         Operation('workflow.execution.get', Permission.RESOURCE_VIEW, _workflow_run_get, WorkflowRunGetInput, dict),
+        Operation('workflow.version.list', Permission.RESOURCE_VIEW, _workflow_versions, WorkflowInput, dict),
+        Operation('workflow.version.get', Permission.RESOURCE_VIEW, _workflow_version_get, WorkflowVersionInput, dict),
+        Operation(
+            'workflow.version.restore',
+            Permission.RESOURCE_MANAGE,
+            _workflow_version_restore,
+            WorkflowVersionInput,
+            dict,
+            True,
+        ),
+        Operation('workflow.table.list', Permission.RESOURCE_VIEW, _table_list, Input, dict),
+        Operation('workflow.table.get', Permission.RESOURCE_VIEW, _table_get, TableInput, dict),
+        Operation('workflow.table.create', Permission.RESOURCE_MANAGE, _table_create, TableCreateInput, dict, True),
+        Operation('workflow.table.update', Permission.RESOURCE_MANAGE, _table_update, TableUpdateInput, dict, True),
+        Operation('workflow.table.delete', Permission.RESOURCE_MANAGE, _table_delete, TableInput, type(None), True),
+        Operation('workflow.table.row.list', Permission.RESOURCE_VIEW, _table_rows, TableRowsInput, dict),
+        Operation('workflow.table.row.add', Permission.RESOURCE_MANAGE, _table_row_add, TableRowAddInput, dict, True),
+        Operation(
+            'workflow.table.row.update', Permission.RESOURCE_MANAGE, _table_row_update, TableRowUpdateInput, dict, True
+        ),
+        Operation(
+            'workflow.table.row.delete', Permission.RESOURCE_MANAGE, _table_row_delete, TableRowChangeInput, dict, True
+        ),
         Operation('bot.routes.preview', Permission.RESOURCE_MANAGE, _route_preview, RoutePreviewInput, dict),
         Operation(
             'pipeline.migration.preview', Permission.RESOURCE_VIEW, _migration_preview, Input, dict, principals=account

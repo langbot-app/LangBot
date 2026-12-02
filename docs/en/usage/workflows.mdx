@@ -78,6 +78,9 @@ Click a start to set its trigger:
 | Logic & data | Remember | Set, add, append, remove or forget values for this run, each user, this chat, each group, each user of this bot or the whole workflow. They can expire at the end of the day or after some hours: sign-ins, daily limits, leaderboards |
 | Logic & data | Chat history | Recent messages of this conversation or group, e.g. for summaries |
 | Logic & data | Code | Python in the sandbox (up to 10 seconds); needs Box |
+| Logic & data | Loop | Runs the steps under "Each item" once for every item of a list (an earlier result, lines of text, or a number of times), which they read as "Current item"; then the flow goes on under "After the loop", where "Results of each pass" holds what the last step of every pass produced. Up to 500 items |
+| Logic & data | Wait | Pause for seconds, minutes or hours (up to 24 hours) before going on. Test runs do not wait |
+| Logic & data | Data table | Add, find, update, delete or count rows of a workspace data table; see below |
 | Actions | Reply | Reply to the sender, optionally with an image or voice. Quoting and @mentions follow the bot's message policy |
 | Actions | Send to a chat | Send to a group or person through this or another bot |
 | Actions | HTTP request | Call an HTTP service and get the status, body and JSON. Internal addresses are blocked |
@@ -114,6 +117,23 @@ Every event comes with its own actions: accept or reject a friend request, look 
 
 While it waits for an answer, the bot handles other messages. Restarting LangBot ends the wait.
 
+## Data tables
+
+Data tables are tables of the workspace that workflows read and write, such as sign-ups, points or orders. Create them in the editor under **⋯ → Data tables**, or with "Manage tables" in the Data table step: every column has an ID that steps use (e.g. `user_id`), a name and a type (text, number, yes/no, date). You can also view, add, edit and delete rows there.
+
+The **Data table** step takes a table and an action:
+
+- **Find rows**: rows matching conditions (is, contains, greater than, is empty, ...), optionally sorted and limited. "Rows" holds them all, "First row" the first one; read a column as "First row → column". Combine with **Loop** to handle rows one by one.
+- **Add a row**: a value per column; variables can be inserted.
+- **Update rows / Delete rows**: at least one condition (or a row ID), so that not every row changes; an update changes only the columns you fill in.
+- **Count rows**: "Count" is how many rows match.
+
+Test runs read for real when finding and counting, and only check additions, updates and deletions without writing them. A workspace has up to 100 tables; a table has up to 50 columns and 10,000 rows.
+
+## Version history
+
+Each save that changes the steps, name or time zone keeps a version; the last 50 stay. Under **⋯ → Version history** in the editor you can see them and restore any one; the state it replaces stays in the history, so you can go back.
+
 ## Workflow settings
 
 Put what changes often, such as wording, limits and recipients, into **Workflow settings** and insert it into steps as a variable. A **secret** is hidden after saving and never appears in run records or exports; use one for request headers instead of typing the key there.
@@ -137,6 +157,7 @@ Inserted variables look like `{{ step_id.result }}`. Remembered values are `{{ m
 
 ## Limits
 
-- A run follows one path; there is no parallel execution and no loops. A problem in one flow does not stop the others.
-- A run lasts at most 600 seconds.
+- A run follows one path; there is no parallel execution, and a loop runs its steps item by item. A problem in one flow does not stop the others.
+- A run lasts at most 600 seconds (waiting and asking do not count) and takes at most 1,000 steps (every pass of a loop counts).
+- Like a question waiting for an answer, a waiting run lets the bot handle other messages meanwhile, but it is lost when LangBot restarts; use a scheduled start for work that should happen later or regularly.
 - The **Code** step needs the Box sandbox enabled on the instance.

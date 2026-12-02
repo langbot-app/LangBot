@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import json
 import operator
 
@@ -27,7 +28,9 @@ API_STEPS = {
     'tts',
     'asr',
     'platform',
+    'table',
 }
+MAX_LOOP_ITEMS = 500
 NUMBER_OPS = {'gt': operator.gt, 'gte': operator.ge, 'lt': operator.lt, 'lte': operator.le}
 
 
@@ -146,6 +149,17 @@ async def via_api(kind, step_id, config, message, ap, runtime):
                 'step_id': step_id,
             },
         )
+    if kind == 'table':
+        payload = {
+            key: config[key]
+            for key in ('table', 'action', 'values', 'filters', 'row_id', 'order_by')
+            if config.get(key)
+        }
+        if config.get('descending') is not None:
+            payload['descending'] = yes_no(config['descending']) is True
+        if config.get('limit') not in (None, ''):
+            payload['limit'] = int(number(config['limit']) or 0) or None
+        return await api('data_table', payload)
     if kind in ('tool', 'operation'):
         from . import agents
 
@@ -195,6 +209,35 @@ async def via_api(kind, step_id, config, message, ap, runtime):
     )
 
 
+def loop_items(value, limit=None):
+    """What a loop goes through: a list, the lines or JSON list of a text, or a number of times."""
+    cap = max(1, min(MAX_LOOP_ITEMS, int(number(limit) or 100)))
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith('['):
+            try:
+                value = json.loads(stripped)
+            except ValueError:
+                pass
+        if isinstance(value, str):
+            count = number(stripped)
+            if count is not None and float(count).is_integer() and '\n' not in stripped:
+                value = int(count)
+            else:
+                value = [line.strip() for line in stripped.splitlines() if line.strip()]
+    if isinstance(value, bool) or value is None:
+        raise ValueError('A loop goes through a list, lines of text or a number of times')
+    if isinstance(value, (int, float)):
+        if value < 0 or not float(value).is_integer():
+            raise ValueError('A loop runs a whole number of times')
+        return list(range(1, min(int(value), cap) + 1))
+    if isinstance(value, dict):
+        value = [{'key': key, 'value': item} for key, item in value.items()]
+    if not isinstance(value, list):
+        raise ValueError('A loop goes through a list, lines of text or a number of times')
+    return value[:cap]
+
+
 async def run_step(
     kind, config, message, *, ap, runtime, memory, save_memory, history, now=None, words=None, step_id=''
 ):
@@ -204,6 +247,29 @@ async def run_step(
         return await via_api(kind, step_id, config, message, ap, runtime), None
     if kind == 'random':
         return {'value': operations.draw(config, now)}, None
+    if kind == 'loop':
+        items = loop_items(config.get('items'), config.get('limit'))
+        first = items[0] if items else None
+        return {'item': first, 'index': 0 if items else None, 'count': len(items), 'items': items, 'results': []}, (
+            'each' if items else 'else'
+        )
+    if kind == 'delay':
+        from .graph import DELAY_UNITS, MAX_DELAY_SECONDS
+
+        amount = number(config.get('amount'))
+        unit = DELAY_UNITS.get(config.get('unit') or 'minutes')
+        if amount is None or unit is None or not 0 < amount * unit <= MAX_DELAY_SECONDS:
+            raise ValueError('A delay is more than 0 and at most 24 hours')
+        seconds = amount * unit
+        if getattr(runtime, 'simulate', False):
+            # A test run shows the wait without waiting.
+            return {'waited': seconds, 'simulated': True}, None
+        # Like a question waiting for an answer, the wait frees the bot and the conversation.
+        async with contextlib.AsyncExitStack() as waiting:
+            for free in filter(None, (getattr(runtime, 'idle', None), getattr(runtime, 'pause', None))):
+                await waiting.enter_async_context(free())
+            await asyncio.sleep(seconds)
+        return {'waited': seconds}, None
     if kind == 'start':
         return message, None
     if kind == 'llm':

@@ -544,6 +544,39 @@ async def conversation_messages(ap, context, data):
     return await operations.history(data.model_dump(exclude_none=True), ap, context.runtime)
 
 
+@own(
+    'data_table',
+    _input(
+        'ExecutionDataTableInput',
+        table=(Text, ...),
+        action=(Literal['insert', 'find', 'update', 'delete', 'count'], ...),
+        values=(Object, {}),
+        filters=(list[Object], []),
+        row_id=(str | None, None),
+        order_by=(str | None, None),
+        descending=(bool, False),
+        limit=(Annotated[int, Field(ge=1, le=200)] | None, None),
+    ),
+    _output(
+        'ExecutionDataTableOutput',
+        rows=(list[Object], ...),
+        row=(Object | None, None),
+        count=(Nonnegative, ...),
+        id=(str | None, None),
+    ),
+    side_effect=True,
+)
+async def data_table(ap, context, data):
+    """Add, find, update, delete or count rows of a Workspace data table."""
+    from ..http.service.workflow_tables import shared_tables
+
+    return await shared_tables(ap).step(
+        context.execution,
+        data.model_dump(),
+        simulate=getattr(context.runtime, 'simulate', False) is True,
+    )
+
+
 # Other processors
 
 

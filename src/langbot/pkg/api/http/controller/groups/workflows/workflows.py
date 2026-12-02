@@ -216,3 +216,93 @@ class WorkflowsRouterGroup(group.RouterGroup):
                     **self._include_secret(request_context),
                 },
             )
+
+        @self.route(
+            '/<workflow_uuid>/versions',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(workflow_uuid: str, request_context: RequestContext) -> str:
+            return await self._execute(request_context, 'workflow.version.list', {'workflow_uuid': workflow_uuid})
+
+        @self.route(
+            '/<workflow_uuid>/versions/<int:version>',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(workflow_uuid: str, version: int, request_context: RequestContext) -> str:
+            return await self._execute(
+                request_context, 'workflow.version.get', {'workflow_uuid': workflow_uuid, 'version': version}
+            )
+
+        @self.route(
+            '/<workflow_uuid>/versions/<int:version>/restore',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def _(workflow_uuid: str, version: int, request_context: RequestContext) -> str:
+            return await self._execute(
+                request_context, 'workflow.version.restore', {'workflow_uuid': workflow_uuid, 'version': version}
+            )
+
+        async def body() -> dict | None:
+            payload = await quart.request.get_json(silent=True)
+            return payload if isinstance(payload, dict) else None
+
+        @self.route(
+            '/_/tables',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(request_context: RequestContext) -> str:
+            return await self._execute(request_context, 'workflow.table.list', {})
+
+        @self.route(
+            '/_/tables',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(request_context: RequestContext) -> str:
+            payload = await body()
+            if payload is None:
+                return self.http_status(400, -1, 'The request body must be a JSON object')
+            return await self._execute(request_context, 'workflow.table.create', payload)
+
+        @self.route(
+            '/_/tables/<table_uuid>',
+            methods=['GET', 'PUT', 'DELETE'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(table_uuid: str, request_context: RequestContext) -> str:
+            method = quart.request.method
+            if method == 'GET':
+                return await self._execute(request_context, 'workflow.table.get', {'table_uuid': table_uuid})
+            if method == 'DELETE':
+                return await self._execute(request_context, 'workflow.table.delete', {'table_uuid': table_uuid})
+            payload = await body()
+            if payload is None:
+                return self.http_status(400, -1, 'The request body must be a JSON object')
+            return await self._execute(request_context, 'workflow.table.update', {**payload, 'table_uuid': table_uuid})
+
+        @self.route(
+            '/_/tables/<table_uuid>/rows/<action>',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(table_uuid: str, action: str, request_context: RequestContext) -> str:
+            operation = {'query': 'list', 'add': 'add', 'update': 'update', 'delete': 'delete'}.get(action)
+            payload = await body()
+            if operation is None:
+                return self.http_status(404, -1, 'Not found')
+            if payload is None:
+                return self.http_status(400, -1, 'The request body must be a JSON object')
+            return await self._execute(
+                request_context, f'workflow.table.row.{operation}', {**payload, 'table_uuid': table_uuid}
+            )

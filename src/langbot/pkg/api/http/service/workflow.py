@@ -44,6 +44,8 @@ from ...context import ExecutionContext, PrincipalContext, PrincipalType
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 
 BASIC_STEPS = tuple(CATALOG)
+# Versions kept for each workflow; older ones are dropped when a new one is saved.
+MAX_VERSIONS = 50
 
 
 def initial_graph():
@@ -238,6 +240,7 @@ class WorkflowService:
             )
         )
         await self._reconcile_schedules(workspace_uuid, workflow_uuid, await self.get_workflow(context, workflow_uuid))
+        await self.save_version(context, workflow_uuid)
         return workflow_uuid
 
     @staticmethod
@@ -266,7 +269,7 @@ class WorkflowService:
                 raise ValueError('Unknown workflow timezone') from exc
         return values
 
-    async def update_workflow(self, context, workflow_uuid, workflow_data):
+    async def update_workflow(self, context, workflow_uuid, workflow_data, *, note=None):
         stored = await self.get_workflow(context, workflow_uuid)
         if stored is None:
             raise ValueError('Workflow not found')
@@ -278,6 +281,9 @@ class WorkflowService:
             self.check_masked(values['graph'])
             self.check_grants(context, stored['graph'], values['graph'])
         if values:
+            if {'graph', 'name', 'timezone'} & set(values):
+                # Workflows saved before version history get their current definition kept first.
+                await self.save_version(context, workflow_uuid)
             model = persistence_workflow.Workflow
             await self.ap.persistence_mgr.execute_async(
                 scope_statement(sqlalchemy.update(model).where(model.uuid == workflow_uuid), model, context).values(
@@ -288,6 +294,110 @@ class WorkflowService:
             await self._reconcile_schedules(
                 workspace_uuid, workflow_uuid, await self.get_workflow(context, workflow_uuid)
             )
+            if {'graph', 'name', 'timezone'} & set(values):
+                await self.save_version(context, workflow_uuid, note=note)
+
+    # Version history
+
+    async def save_version(self, context, workflow_uuid, *, note=None) -> int | None:
+        """Keep the saved definition as a new version unless it equals the latest one."""
+        stored = await self.get_workflow(context, workflow_uuid)
+        if stored is None:
+            return None
+        model = persistence_workflow.WorkflowVersion
+        db = self.ap.persistence_mgr.execute_async
+        latest = (
+            await db(
+                scope_statement(
+                    sqlalchemy.select(model.version, model.name, model.graph, model.timezone)
+                    .where(model.workflow_uuid == workflow_uuid)
+                    .order_by(model.version.desc())
+                    .limit(1),
+                    model,
+                    context,
+                )
+            )
+        ).first()
+        if latest is not None and (latest.name, latest.graph, latest.timezone) == (
+            stored['name'],
+            stored['graph'],
+            stored['timezone'],
+        ):
+            return latest.version
+        version = (latest.version if latest is not None else 0) + 1
+        principal = getattr(context, 'principal', None)
+        await db(
+            sqlalchemy.insert(model).values(
+                uuid=str(uuid.uuid4()),
+                workspace_uuid=require_workspace_uuid(context),
+                workflow_uuid=workflow_uuid,
+                version=version,
+                name=stored['name'],
+                graph=stored['graph'],
+                timezone=stored['timezone'],
+                saved_by=str(principal.principal_type) if principal is not None else None,
+                note=(note or '')[:255] or None,
+            )
+        )
+        await db(
+            scope_statement(
+                sqlalchemy.delete(model).where(
+                    model.workflow_uuid == workflow_uuid, model.version <= version - MAX_VERSIONS
+                ),
+                model,
+                context,
+            )
+        )
+        return version
+
+    async def list_versions(self, context, workflow_uuid) -> list[dict]:
+        model = persistence_workflow.WorkflowVersion
+        rows = await self.ap.persistence_mgr.execute_async(
+            scope_statement(
+                sqlalchemy.select(model).where(model.workflow_uuid == workflow_uuid).order_by(model.version.desc()),
+                model,
+                context,
+            )
+        )
+        return [self._version(row) for row in rows.all()]
+
+    async def get_version(self, context, workflow_uuid, version) -> dict | None:
+        """One version with its graph; the graph still holds its secrets, callers mask it."""
+        model = persistence_workflow.WorkflowVersion
+        row = (
+            await self.ap.persistence_mgr.execute_async(
+                scope_statement(
+                    sqlalchemy.select(model).where(model.workflow_uuid == workflow_uuid, model.version == version),
+                    model,
+                    context,
+                )
+            )
+        ).first()
+        return None if row is None else {**self._version(row), 'graph': row.graph}
+
+    async def restore_version(self, context, workflow_uuid, version) -> None:
+        found = await self.get_version(context, workflow_uuid, version)
+        if found is None:
+            raise ValueError('Version not found')
+        await self.update_workflow(
+            context,
+            workflow_uuid,
+            {'name': found['name'], 'graph': found['graph'], 'timezone': found['timezone']},
+            note=f'restore:{version}',
+        )
+
+    @staticmethod
+    def _version(row) -> dict:
+        nodes = (row.graph or {}).get('nodes') if isinstance(row.graph, dict) else None
+        return {
+            'version': row.version,
+            'name': row.name,
+            'timezone': row.timezone,
+            'saved_by': row.saved_by,
+            'note': row.note,
+            'step_count': len(nodes) if isinstance(nodes, list) else 0,
+            'created_at': row.created_at.isoformat() + 'Z' if row.created_at else None,
+        }
 
     async def execution_context_for_workspace(self, workspace_uuid: str) -> ExecutionContext:
         """Build an ``ExecutionContext`` for background/scheduled workflow execution."""
@@ -435,7 +545,11 @@ class WorkflowService:
                 sqlalchemy.delete(node_model).where(node_model.execution_uuid.in_(executions)), node_model, context
             )
         )
-        for model in (persistence_workflow.WorkflowMemory, persistence_workflow.WorkflowExecution):
+        for model in (
+            persistence_workflow.WorkflowMemory,
+            persistence_workflow.WorkflowExecution,
+            persistence_workflow.WorkflowVersion,
+        ):
             await self.ap.persistence_mgr.execute_async(
                 scope_statement(sqlalchemy.delete(model).where(model.workflow_uuid == workflow_uuid), model, context)
             )
