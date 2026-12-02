@@ -1177,6 +1177,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             settings = await self._load_workspace_settings(execution_context)
             desired_states = await self._load_workspace_desired_states(execution_context, settings=settings)
             desired_by_uuid = {state.binding.installation_uuid: state for state in desired_states}
+            settings_by_uuid = {setting.installation_uuid: setting for setting in settings}
             previous_ids = set(self._workspace_installations.get(execution_context.workspace_uuid, set()))
             for installation_uuid in previous_ids - set(desired_by_uuid):
                 changed = True
@@ -1190,7 +1191,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             for installation_uuid, desired in desired_by_uuid.items():
                 if self._known_desired_states.get(installation_uuid) == desired:
                     continue
-                setting = next(item for item in settings if item.installation_uuid == installation_uuid)
+                setting = settings_by_uuid.get(installation_uuid)
+                if setting is None:
+                    # Preserve the legacy StopIteration behavior for malformed
+                    # state while keeping the normal path O(1).
+                    setting = next(item for item in settings if item.installation_uuid == installation_uuid)
                 if setting.permission_declaration is None:
                     from ..api.application.plugin_permissions import warn_compatibility
 
@@ -2581,8 +2586,16 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if task_context is not None:
             task_context.set_current_action('validating plugin package')
             task_context.metadata['progress_percent'] = 32
-        install_info, verified_certificate = self._admit_plugin_archive(file_bytes, install_info)
-        manifest_author, manifest_name = self._inspect_plugin_package(file_bytes, task_context)
+        install_info, verified_certificate = await asyncio.to_thread(
+            self._admit_plugin_archive,
+            file_bytes,
+            install_info,
+        )
+        manifest_author, manifest_name = await asyncio.to_thread(
+            self._inspect_plugin_package,
+            file_bytes,
+            task_context,
+        )
         if not manifest_author or not manifest_name:
             raise ValueError('Plugin package manifest identity is missing')
         if plugin_author and plugin_author != manifest_author:
@@ -2590,7 +2603,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if plugin_name and plugin_name != manifest_name:
             raise ValueError('Plugin package name does not match the requested plugin')
         plugin_author, plugin_name = manifest_author, manifest_name
-        manifest, _, _ = inspect_plugin_archive_metadata(file_bytes, require_manifest=True)
+        manifest, _, _ = await asyncio.to_thread(
+            inspect_plugin_archive_metadata,
+            file_bytes,
+            require_manifest=True,
+        )
         status = compatibility(manifest)
         if status['status'] in {'invalid', 'incompatible'} and install_info.get('allow_incompatible') is not True:
             raise incompatible_package(status)
@@ -2853,6 +2870,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
 
         execution_context = await self._current_execution_context()
         settings = await self._load_workspace_settings(execution_context)
+        settings_by_plugin_id = {f'{setting.plugin_author}/{setting.plugin_name}': setting for setting in settings}
         for setting in settings:
             plugin_id = f'{setting.plugin_author}/{setting.plugin_name}'
             if (
@@ -2862,13 +2880,18 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             ):
                 plugins.append(self._pending_plugin_info(setting))
                 seen_plugin_ids.add(plugin_id)
-            from ..api.application.plugin_permissions import permission_status
+        from ..api.application.plugin_permissions import permission_status
 
-            for plugin in plugins:
-                metadata = plugin.get('manifest', {}).get('manifest', {}).get('metadata', {})
-                if plugin_id == f'{metadata.get("author", "")}/{metadata.get("name", "")}':
-                    plugin['permission_status'] = permission_status(self.ap, setting)
-                    self._apply_setting_install_source(plugin, setting)
+        plugins_by_id = {}
+        for plugin in plugins:
+            metadata = plugin.get('manifest', {}).get('manifest', {}).get('metadata', {})
+            plugin_id = f'{metadata.get("author", "")}/{metadata.get("name", "")}'
+            plugins_by_id[plugin_id] = plugin
+        for plugin_id, setting in settings_by_plugin_id.items():
+            plugin = plugins_by_id.get(plugin_id)
+            if plugin is not None:
+                plugin['permission_status'] = permission_status(self.ap, setting)
+                self._apply_setting_install_source(plugin, setting)
 
         # Filter plugins by component kinds if specified
         if component_kinds is not None:
@@ -3318,7 +3341,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         package = await self._load_artifact_package(execution_context, setting.artifact_digest)
         if package is None:
             raise ValueError('The installed plugin package is missing; reinstall the plugin and try again')
-        manifest, _, _ = inspect_plugin_archive_metadata(package, require_manifest=True)
+        manifest, _, _ = await asyncio.to_thread(
+            inspect_plugin_archive_metadata,
+            package,
+            require_manifest=True,
+        )
         metadata = (manifest or {}).get('metadata') or {}
         version = str(metadata.get('version') or '')
         return {

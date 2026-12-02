@@ -84,7 +84,18 @@ def make_service(*, stored_bot=None, runtime_bot=None):
     ap = SimpleNamespace(
         instance_config=SimpleNamespace(data={}),
         persistence_mgr=SimpleNamespace(
-            execute_async=AsyncMock(return_value=Mock(first=Mock(return_value=('found',)), rowcount=1))
+            execute_async=AsyncMock(
+                return_value=Mock(
+                    first=Mock(return_value=('found',)),
+                    scalars=Mock(return_value=Mock(all=Mock(return_value=['processor']))),
+                    all=Mock(
+                        return_value=[
+                            SimpleNamespace(uuid='processor', kind='messaging', supported_event_patterns=None),
+                        ]
+                    ),
+                    rowcount=1,
+                )
+            )
         ),
         platform_mgr=SimpleNamespace(
             get_bot_by_uuid=AsyncMock(return_value=runtime_bot),
