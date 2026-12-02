@@ -13,6 +13,7 @@ import {
   MessageCircle,
   MessageCircleQuestion,
   Mic,
+  Repeat,
   Reply,
   ScanText,
   Send,
@@ -20,6 +21,8 @@ import {
   Settings2,
   Sparkles,
   Split,
+  Table2,
+  Timer,
   Type,
   Waypoints,
   Wand,
@@ -37,7 +40,8 @@ export interface StepMeta {
   tone: string;
   /** Static output keys; dynamic keys come from `outputs()`. */
   outputs: string[];
-  branching?: 'categories' | 'cases' | 'options';
+  /** Where the branches come from; a loop has the fixed `each` and `else`. */
+  branching?: 'categories' | 'cases' | 'options' | 'loop';
   terminal?: boolean;
   defaults: () => Record<string, unknown>;
 }
@@ -310,6 +314,31 @@ export const STEP_META: Record<WorkflowStepType, StepMeta> = {
     outputs: ['result'],
     defaults: () => ({ action: '', params: {} }),
   },
+  loop: {
+    type: 'loop',
+    category: 'logic',
+    icon: Repeat,
+    tone: LOGIC,
+    outputs: ['item', 'index', 'count', 'results'],
+    branching: 'loop',
+    defaults: () => ({ items: '', limit: 100 }),
+  },
+  delay: {
+    type: 'delay',
+    category: 'logic',
+    icon: Timer,
+    tone: LOGIC,
+    outputs: ['waited'],
+    defaults: () => ({ amount: 5, unit: 'minutes' }),
+  },
+  table: {
+    type: 'table',
+    category: 'logic',
+    icon: Table2,
+    tone: DATA,
+    outputs: ['rows', 'row', 'count', 'id'],
+    defaults: () => ({ table: '', action: 'find', filters: [], values: {} }),
+  },
   handoff: {
     type: 'handoff',
     category: 'action',
@@ -346,6 +375,9 @@ export const EDITABLE_TYPES = new Set<WorkflowStepType>([
   'tts',
   'asr',
   'platform',
+  'loop',
+  'delay',
+  'table',
 ]);
 
 /** Order of steps in the picker; types the server does not offer are hidden. */
@@ -359,8 +391,11 @@ export const PICKER_ORDER: WorkflowStepType[] = [
   'tts',
   'asr',
   'condition',
+  'loop',
+  'delay',
   'set',
   'transform',
+  'table',
   'random',
   'remember',
   'history',
@@ -429,6 +464,15 @@ function ownOutputs(step: WorkflowStep): string[] {
   if (step.type === 'platform') {
     return [...meta.outputs, ...platformResults(step)];
   }
+  if (step.type === 'table') {
+    // Columns of a found row can be read as row.<column>.
+    const columns = Array.isArray(step.config.columns)
+      ? (step.config.columns as unknown[]).filter(
+          (key): key is string => typeof key === 'string' && key !== '',
+        )
+      : [];
+    return [...meta.outputs, ...columns.map((key) => `row.${key}`)];
+  }
   if (step.type === 'extract') {
     return [
       ...rows(step.config.fields)
@@ -473,9 +517,15 @@ export function stepBranches(
   step: WorkflowStep,
   elseLabel: string,
   fallback: (index: number) => string,
+  loop: { each: string; done: string } = { each: 'each', done: elseLabel },
 ): BranchInfo[] | null {
   const meta = STEP_META[step.type];
   if (!meta?.branching) return null;
+  if (meta.branching === 'loop')
+    return [
+      { id: 'each', label: loop.each },
+      { id: 'else', label: loop.done, isElse: true },
+    ];
   const list = rows(step.config[meta.branching]).map((row, index) => ({
     id: String(row.id ?? ''),
     label: String(row.label ?? '').trim() || fallback(index),

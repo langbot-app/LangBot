@@ -51,9 +51,10 @@ test('workflow client tests drafts and does not expose obsolete endpoints', () =
   );
   assert.match(source, /testWorkflow\(/);
   assert.match(source, /\/api\/v1\/workflows\/\$\{uuid\}\/test/);
+  // Versions are kept by the server on every save; restoring saves again.
+  assert.match(source, /\/api\/v1\/workflows\/\$\{uuid\}\/versions/);
   for (const method of [
     'runWorkflow',
-    'getWorkflowVersions',
     'rollbackWorkflow',
     'toggleWorkflow',
     'publishWorkflow',

@@ -114,6 +114,12 @@ import {
   ApiRespToolDetail,
   ApiRespWorkflows,
   ApiRespWorkflow,
+  DataTable,
+  DataTableColumn,
+  DataTableFilter,
+  DataTableRow,
+  DataTableValue,
+  WorkflowVersion,
   ApiRespWorkflowExecutions,
   ApiRespWorkflowExecution,
   ApiRespWorkflowTest,
@@ -3156,6 +3162,81 @@ export class BackendClient extends BaseHttpClient {
     return this.get(
       `/api/v1/workflows/${uuid}/executions?limit=${limit}&offset=${offset}`,
     );
+  }
+  public getWorkflowVersions(
+    uuid: string,
+  ): Promise<{ versions: WorkflowVersion[] }> {
+    return this.get(`/api/v1/workflows/${uuid}/versions`);
+  }
+  public getWorkflowVersion(
+    uuid: string,
+    version: number,
+  ): Promise<{ version: WorkflowVersion }> {
+    return this.get(`/api/v1/workflows/${uuid}/versions/${version}`);
+  }
+  public restoreWorkflowVersion(
+    uuid: string,
+    version: number,
+  ): Promise<ApiRespWorkflow> {
+    return this.post(`/api/v1/workflows/${uuid}/versions/${version}/restore`);
+  }
+  public getDataTables(): Promise<{ tables: DataTable[] }> {
+    return this.get('/api/v1/workflows/_/tables');
+  }
+  public getDataTable(uuid: string): Promise<{ table: DataTable }> {
+    return this.get(`/api/v1/workflows/_/tables/${uuid}`);
+  }
+  public createDataTable(table: {
+    name: string;
+    description?: string;
+    columns: DataTableColumn[];
+  }): Promise<{ table: DataTable }> {
+    return this.post('/api/v1/workflows/_/tables', table);
+  }
+  public updateDataTable(
+    uuid: string,
+    table: { name?: string; description?: string; columns?: DataTableColumn[] },
+  ): Promise<{ table: DataTable }> {
+    return this.put(`/api/v1/workflows/_/tables/${uuid}`, table);
+  }
+  public deleteDataTable(uuid: string): Promise<object> {
+    return this.delete(`/api/v1/workflows/_/tables/${uuid}`);
+  }
+  public queryDataTableRows(
+    uuid: string,
+    query: {
+      filters?: DataTableFilter[];
+      order_by?: string;
+      descending?: boolean;
+      offset?: number;
+      limit?: number;
+    },
+  ): Promise<{ rows: DataTableRow[]; total: number }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/query`, query);
+  }
+  public addDataTableRow(
+    uuid: string,
+    values: Record<string, DataTableValue>,
+  ): Promise<{ row: DataTableRow }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/add`, { values });
+  }
+  public updateDataTableRow(
+    uuid: string,
+    rowId: string,
+    values: Record<string, DataTableValue>,
+  ): Promise<{ rows: DataTableRow[]; count: number }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/update`, {
+      row_id: rowId,
+      values,
+    });
+  }
+  public deleteDataTableRow(
+    uuid: string,
+    rowId: string,
+  ): Promise<{ count: number }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/delete`, {
+      row_id: rowId,
+    });
   }
   public getWorkflowExecution(
     workflowUuid: string,

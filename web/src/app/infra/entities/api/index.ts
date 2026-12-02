@@ -1272,7 +1272,10 @@ export type WorkflowStepType =
   | 'random'
   | 'code'
   | 'history'
-  | 'platform';
+  | 'platform'
+  | 'loop'
+  | 'delay'
+  | 'table';
 
 export interface WorkflowStep {
   id: string;
@@ -1356,6 +1359,60 @@ export interface ApiRespWorkflows {
 export interface ApiRespWorkflow {
   workflow: Workflow;
   issues: WorkflowIssue[];
+}
+
+/** A saved state of a workflow, newest first in lists. */
+export interface WorkflowVersion {
+  version: number;
+  name: string;
+  timezone: string;
+  saved_by: string | null;
+  /** `restore:<n>` when the version came from restoring version n. */
+  note: string | null;
+  step_count: number;
+  created_at: string | null;
+  graph?: WorkflowGraph;
+}
+
+export type DataTableColumnType = 'text' | 'number' | 'boolean' | 'date';
+
+export interface DataTableColumn {
+  key: string;
+  label: string;
+  type: DataTableColumnType;
+}
+
+export interface DataTable {
+  uuid: string;
+  name: string;
+  description: string;
+  columns: DataTableColumn[];
+  updated_at: string | null;
+  row_count?: number;
+}
+
+export type DataTableValue = string | number | boolean | null;
+
+export interface DataTableRow {
+  id: string;
+  values: Record<string, DataTableValue>;
+  created_at: string | null;
+}
+
+export interface DataTableFilter {
+  column: string;
+  op:
+    | 'equals'
+    | 'not_equals'
+    | 'contains'
+    | 'not_contains'
+    | 'gt'
+    | 'gte'
+    | 'lt'
+    | 'lte'
+    | 'is_empty'
+    | 'not_empty';
+  value?: DataTableValue;
 }
 
 export interface WorkflowStepRun {

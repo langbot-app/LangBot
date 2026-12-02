@@ -14,11 +14,13 @@ import {
   Download,
   Ellipsis,
   FlaskConical,
+  History,
   Info,
   Pencil,
   Settings2,
   SlidersHorizontal,
   Sparkles,
+  Table2,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -83,6 +85,8 @@ import StepPanel from './editor/StepPanel';
 import TestRunPanel from './editor/TestRunPanel';
 import TemplateChooser from './editor/TemplateChooser';
 import RunHistory from './history/RunHistory';
+import VersionsDialog from './history/VersionsDialog';
+import DataTablesDialog from './tables/DataTablesDialog';
 import { parseIssue } from './lib/issues';
 import { previewDraft } from './lib/draft';
 import { withPositions } from './lib/layout';
@@ -314,6 +318,8 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const [basicInfoOpen, setBasicInfoOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [tablesOpen, setTablesOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
 
   const replaceGraph = useCallback((next: WorkflowGraph | null) => {
@@ -819,6 +825,15 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                       <DropdownMenuSeparator />
                     </>
                   )}
+                  <DropdownMenuItem onClick={() => setVersionsOpen(true)}>
+                    <History className="size-4" />
+                    {t('workflows.versions.title')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setTablesOpen(true)}>
+                    <Table2 className="size-4" />
+                    {t('workflows.tables.title')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={() => importInput.current?.click()}
                   >
@@ -1048,6 +1063,15 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         }
       />
       <WorkflowSettings open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <VersionsDialog
+        workflowId={id}
+        open={versionsOpen}
+        onOpenChange={setVersionsOpen}
+        dirty={dirty}
+        canRestore={canManage}
+        onRestored={() => void load()}
+      />
+      <DataTablesDialog open={tablesOpen} onOpenChange={setTablesOpen} />
       <EntityBasicInfoDialog
         open={basicInfoOpen}
         onOpenChange={setBasicInfoOpen}

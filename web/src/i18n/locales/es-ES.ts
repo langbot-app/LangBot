@@ -5719,6 +5719,9 @@ const esES = {
       tool: 'Usar una herramienta',
       operation: 'Usar LangBot',
       ask: 'Preguntar',
+      loop: 'Bucle',
+      delay: 'Esperar',
+      table: 'Tabla de datos',
     },
     stepDesc: {
       start: 'Cuándo se ejecuta este flujo',
@@ -5746,6 +5749,9 @@ const esES = {
       operation:
         'Consulta o cambia bots, chats, bases de conocimiento, almacenamiento…',
       ask: 'Botones o formulario; continúa con la respuesta',
+      loop: 'Ejecuta los pasos siguientes una vez por cada elemento de una lista',
+      delay: 'Hace una pausa y luego continúa',
+      table: 'Añade, busca, actualiza o elimina filas de una tabla de datos',
     },
     picker: {
       search: 'Buscar pasos',
@@ -5821,6 +5827,14 @@ const esES = {
       count: 'Cantidad',
       answer: 'Respuesta',
       answered: 'Hubo respuesta',
+      item: 'Elemento actual',
+      index: 'Posición',
+      items: 'Todos los elementos',
+      results: 'Resultados de cada vuelta',
+      waited: 'Segundos de espera',
+      rows: 'Filas',
+      row: 'Primera fila',
+      id: 'ID de fila',
     },
     issues: {
       start_missing: 'Falta el inicio',
@@ -5846,6 +5860,7 @@ const esES = {
       setting_duplicate: 'Dos ajustes tienen el mismo nombre',
       operation_not_found: 'La operación no está disponible',
       event_action_mismatch: 'El evento de este flujo no ofrece esta acción',
+      out_of_range: 'El valor está fuera de rango',
     },
     form: {
       model: 'Modelo',
@@ -6681,6 +6696,130 @@ const esES = {
       changed: 'El asistente actualizó este flujo',
       changedElsewhere:
         'El asistente guardó otra versión. Si guardas aquí la sustituyes; recarga para verla.',
+    },
+    loop: {
+      each: 'Cada elemento',
+      done: 'Después del bucle',
+      items: 'Recorrer',
+      itemsHint:
+        'Una lista de un paso anterior, líneas de texto o un número de veces',
+      itemsPlaceholder: 'p. ej., las filas de una tabla de datos',
+      limit: 'Como máximo',
+      limitHint:
+        'Los elementos que superen esta cantidad se omiten (hasta 500)',
+      explain:
+        'Los pasos de «Cada elemento» se ejecutan una vez por elemento y lo leen como «Elemento actual». Al terminar, empieza el siguiente elemento; tras el último, el flujo continúa en «Después del bucle», donde «Resultados de cada vuelta» contiene lo que produjo el último paso de cada vuelta. Una ejecución tiene como máximo 1000 pasos en total.',
+    },
+    delay: {
+      amount: 'Esperar',
+      unit: 'Unidad',
+      units: {
+        seconds: 'Segundos',
+        minutes: 'Minutos',
+        hours: 'Horas',
+      },
+      hint: 'Hasta 24 horas. Las ejecuciones de prueba no esperan. Una ejecución en espera se pierde si LangBot se reinicia; para tareas posteriores o repetidas, usa un inicio programado.',
+      summary: 'Esperar {{amount}} {{unit}}',
+    },
+    table: {
+      table: 'Tabla',
+      manage: 'Gestionar tablas',
+      none: 'Aún no hay tablas de datos.',
+      create: 'Crear tabla',
+      choose: 'Elige una tabla',
+      action: 'Acción',
+      actions: {
+        find: 'Buscar filas',
+        insert: 'Añadir una fila',
+        update: 'Actualizar filas',
+        delete: 'Eliminar filas',
+        count: 'Contar filas',
+      },
+      values: 'Valores',
+      valuesUpdateHint:
+        'Solo cambian las columnas rellenadas; las demás conservan su valor',
+      filters: 'Qué filas',
+      filtersHint: 'Sin condiciones, se incluyen todas las filas',
+      filtersRequired:
+        'Al menos una condición, para que no cambien todas las filas',
+      column: 'Columna',
+      op: 'Condición',
+      ops: {
+        equals: 'es',
+        not_equals: 'no es',
+        contains: 'contiene',
+        not_contains: 'no contiene',
+        gt: 'mayor que',
+        gte: 'como mínimo',
+        lt: 'menor que',
+        lte: 'como máximo',
+        is_empty: 'está vacío',
+        not_empty: 'no está vacío',
+      },
+      value: 'Valor',
+      addFilter: 'Añadir condición',
+      rowId: 'ID de fila',
+      orderBy: 'Ordenar por',
+      createdAt: 'Fecha de alta',
+      limit: 'Como máximo',
+      descending: 'Más recientes o mayores primero',
+      types: {
+        text: 'Texto',
+        number: 'Número',
+        boolean: 'Sí / no',
+        date: 'Fecha',
+      },
+      explain: {
+        find: '«Filas» contiene las filas encontradas y «Primera fila», la primera de ellas; lee una columna como «Primera fila» → columna.',
+        insert:
+          '«ID de fila» es el ID de la nueva fila. Las ejecuciones de prueba comprueban los valores sin añadir la fila.',
+        update:
+          '«Filas» contiene las filas modificadas. Las ejecuciones de prueba no cambian nada.',
+        delete:
+          '«Cantidad» es el número de filas eliminadas. Las ejecuciones de prueba no eliminan nada.',
+        count: '«Cantidad» es el número de filas que coinciden.',
+      },
+    },
+    tables: {
+      title: 'Tablas de datos',
+      description:
+        'Tablas de este espacio de trabajo que los flujos de trabajo leen y escriben, como inscripciones, puntos o pedidos.',
+      new: 'Nueva tabla',
+      empty:
+        'Crea una tabla y luego usa el paso «Tabla de datos» para añadir, buscar y cambiar sus filas.',
+      rowCount: '{{count}} filas',
+      addRow: 'Añadir fila',
+      editRow: 'Editar fila',
+      columns: 'Columnas',
+      noRows: 'Aún no hay filas.',
+      deleteTitle: '¿Eliminar la tabla «{{name}}»?',
+      deleteHint:
+        'También se eliminan todas sus filas. Los flujos de trabajo que la usan fallarán en su paso «Tabla de datos».',
+      editTable: 'Editar tabla',
+      columnsHint:
+        'El ID de columna es lo que usan los pasos, p. ej., user_id; el nombre es lo que ven las personas. Los valores de una columna eliminada quedan ocultos.',
+      name: 'Nombre',
+      descriptionLabel: 'Descripción',
+      columnKey: 'ID de columna',
+      columnLabel: 'Nombre',
+      columnType: 'Tipo',
+      addColumn: 'Añadir columna',
+    },
+    versions: {
+      title: 'Historial de versiones',
+      description:
+        'Cada guardado que cambia los pasos, el nombre o la zona horaria se conserva; se mantienen las últimas 50 versiones.',
+      empty: 'Aún no hay versiones guardadas.',
+      current: 'Actual',
+      steps: '{{count}} pasos',
+      restoredFrom: 'restaurada desde v{{version}}',
+      restore: 'Restaurar',
+      restored: 'Se restauró v{{version}}',
+      confirmTitle: '¿Restaurar v{{version}}?',
+      confirm:
+        'El flujo de trabajo vuelve a esta versión. El estado actual queda en el historial, así que puedes volver a él.',
+      confirmDirty:
+        'Se descartan tus cambios sin guardar y el flujo de trabajo vuelve a esta versión. El estado guardado queda en el historial.',
     },
   },
   sensitiveTools: {
