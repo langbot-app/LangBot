@@ -84,7 +84,7 @@ Click a start to set its trigger:
 | Actions | Reply | Reply to the sender, optionally with an image or voice. Quoting and @mentions follow the bot's message policy |
 | Actions | Send to a chat | Send to a group or person through this or another bot |
 | Actions | HTTP request | Call an HTTP service and get the status, body and JSON. Internal addresses are blocked |
-| Actions | Platform action | The same platform actions Agents use. "This message or event" needs no IDs: recall this message, mute or remove this member, accept or reject this friend request or group invite, look up the sender or this group. Every other standard platform API (messages, groups, moderation, users and friends, files) runs on the IDs you fill in, and adapter-specific actions are available too. The picker shows which of your bots support an action; the step fails where the platform lacks it |
+| Actions | Bot action | The same bot actions Agents use. "This message or event" needs no IDs: recall this message, mute or remove this member, accept or reject this friend request or group invite, look up the sender or this group. Every other standard platform API (messages, groups, moderation, users and friends, files) runs on the IDs you fill in, and adapter-specific actions are available too. The picker shows which of your bots support an action; the step fails where the platform lacks it |
 | Actions | Use a tool | Call a tool of a plugin or MCP server; its parameters follow the tool. Sending email or writing spreadsheets comes from plugins and MCP servers |
 | Actions | Use LangBot | Look up or change LangBot itself: bots, Chats, Agents, knowledge bases, monitoring, storage and more, with the same operations plugins and Agents use. Adding such a step takes the permission of its operation; workspace storage is shared with plugins |
 | Actions | Ask a question | Send buttons or a form and wait; every button is a branch, and no answer takes "Other". Platforms without buttons get a text to answer, without forms one question after another |
@@ -101,7 +101,7 @@ Conditions offer the comparisons that fit:
 - Values with few possibilities, such as the chat type or a category, are picked from a list.
 - Dragging a variable onto a condition replaces what it compares, and the comparison follows.
 
-A yes/no inserted into text reads as "Yes" or "No" in the Workspace's message language. HTTP requests and platform actions still receive `true` or `false`.
+A yes/no inserted into text reads as "Yes" or "No" in the Workspace's message language. HTTP requests and bot actions still receive `true` or `false`.
 
 ## Example: one reply for group and private chats
 
@@ -148,7 +148,7 @@ Messages one person sends in one chat are handled one after another.
 
 - **Test run** uses the steps currently on the canvas, including unsaved changes. Replies only show there and are not sent to any bot. Steps that ran turn green with their duration, skipped branches turn gray, and clicking a step shows its input and output.
 - Messages of one test conversation belong together: remembered values and chat history carry over until you press **Clear**. Nothing outside changes by default: requests other than GET and tools are simulated unless you turn on **Really send requests and use tools**.
-- With several starts, choose where to start: type text for messages and commands, edit the sample data for events, or fill in the request body for webhooks. As in Agent debugging, platform actions are simulated and never reach a platform.
+- With several starts, choose where to start: type text for messages and commands, edit the sample data for events, or fill in the request body for webhooks. As in Agent debugging, bot actions are simulated and never reach a platform.
 - The **Runs** tab lists every run with each step's input, output and errors.
 - Every real run — from a message, command, platform event, schedule, webhook or another processor — also appears in the Dashboard's execution records as a **Workflow** row (filter by processor to see one workflow); opening it takes you to the run here. Model calls of **Single model call** steps are counted in the Dashboard's model calls, and failed runs count as failures. Runs in progress, including ones waiting for an answer or at a **Wait** step, show in the **In flight** list at the bottom. Test runs are listed as debug runs.
 

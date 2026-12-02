@@ -648,7 +648,7 @@ const enUS = {
   },
   guidedTour: {
     eventDebugDescription:
-      'Choose a supported event, enter test data, and review the output and tool results. Platform actions are simulated; models and other tools run as configured.',
+      'Choose a supported event, enter test data, and review the output and tool results. Bot actions are simulated; models and other tools run as configured.',
     pipeline: {
       trigger: {
         title: 'Choose which messages to answer',
@@ -5611,7 +5611,7 @@ const enUS = {
       reply: 'Reply',
       send: 'Send to a chat',
       http: 'HTTP request',
-      platform: 'Platform action',
+      platform: 'Bot action',
       handoff: 'Hand off',
       set: 'Constant',
       transform: 'Convert',
@@ -5985,7 +5985,7 @@ const enUS = {
       eventType: 'Event to simulate',
       sendEvent: 'Simulate event',
       mockHint:
-        'Platform actions are simulated here, like in Agent debugging: nothing is sent to a real platform.',
+        'Bot actions are simulated here, like in Agent debugging: nothing is sent to a real platform.',
       startFrom: 'Start from',
       live: 'Really send requests and use tools',
       liveHint: 'Requests and tools really run, and may send or change things',
@@ -6188,6 +6188,8 @@ const enUS = {
         more: 'More platform APIs',
         specific: 'Platform-specific',
       },
+      providedByLangBot:
+        "Provided by LangBot, so every bot can use it. When a reminder is due the bot writes first, so the platform's proactive-message rules apply.",
     },
     triggers: {
       intro: 'This workflow runs on any of these. Add more as needed.',

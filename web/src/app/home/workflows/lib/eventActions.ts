@@ -90,6 +90,7 @@ export function eventActions(
       unsupported:
         tool.name !== 'request_interaction' &&
         tool.name !== 'event_reply' &&
+        tool.provided_by !== 'langbot' &&
         !supports(tool.api),
     }));
 }

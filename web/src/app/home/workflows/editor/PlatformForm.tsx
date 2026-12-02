@@ -239,7 +239,12 @@ export function PlatformForm({ step, config, set }: FormProps) {
           {extractI18nObject(tool.description)}
         </p>
       )}
-      {action && botAdapters.length > 0 && (
+      {tool?.provided_by === 'langbot' && (
+        <p className="-mt-2 text-xs text-muted-foreground">
+          {t('workflows.platform.providedByLangBot')}
+        </p>
+      )}
+      {action && tool?.provided_by !== 'langbot' && botAdapters.length > 0 && (
         <p
           className={
             supported.length

@@ -408,6 +408,8 @@ export interface AgentPlatformTool {
   description: I18nObject;
   event_patterns: string[];
   parameters: Record<string, unknown>;
+  /** `langbot` when LangBot serves it for every bot (reminders), not an adapter API. */
+  provided_by?: 'langbot' | 'adapter';
 }
 
 export interface Pipeline {

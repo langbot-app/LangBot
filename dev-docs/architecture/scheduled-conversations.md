@@ -95,7 +95,7 @@ A reminder is a scheduled task with `owner_type='conversation'` and `owner_ref='
 
 - Group chats whose Chat uses per-member context (`groupmember_*` conversation scope) do not see the proactive message in each member's history. It is recorded under the group conversation, the scope shared-context Chats and Agents use.
 - Chats with an external conversation id (Dify and similar, `using_conversation.uuid`) keep their history on the provider side; the transcript write does not reach it.
-- No proactive-messaging capability check per adapter: platforms that cannot push without a recent user message fail at send time as before.
+- Proactive-messaging rules per platform are shown (`platform/proactive.py`: scheduled-task editor, bot page, reminder tool result) but not enforced: platforms that cannot push without a recent user message still fail at send time and the run records why.
 - No quiet hours, rate limit or loop guard for proactive messages yet (beyond the scheduler's own recursion guard).
 
 ## Verification
