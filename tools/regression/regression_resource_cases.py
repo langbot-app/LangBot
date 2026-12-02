@@ -16,8 +16,8 @@ from tools.regression import regression_vector_skill_cases as publications
 from tools.regression.evidence import checked
 from tools.regression.regression_api_checks import rejection_probe
 from tools.regression.resource_cleanup import cleanup, journal
-from tools.regression.regression_local_cases import ScenarioUnavailable, api, auth_headers, endpoint, require
-from tools.entrypoints.regression_suite import resolve
+from tools.regression.common import ScenarioUnavailable, api, auth_headers, endpoint, require
+from tools.regression.common import resolve
 
 GROUP = 'resources'
 CASE_NAMES = {

@@ -21,7 +21,7 @@ from tools.regression.regression_api_checks import (
     unique_name,
     user_headers,
 )
-from tools.regression.regression_local_cases import api, require
+from tools.regression.common import api, require
 from tools.regression.resource_cleanup import cleanup, journal
 from tools.regression.run_ledger import parse_postgresql_reference
 

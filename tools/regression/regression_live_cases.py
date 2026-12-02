@@ -17,7 +17,7 @@ import urllib.request
 from uuid import uuid4
 
 from tools.regression.evidence import checked
-from tools.regression.regression_local_cases import api, auth_headers, require
+from tools.regression.common import api, auth_headers, require
 from tools.regression.resource_cleanup import cleanup, journal
 from tools.regression.run_ledger import check_run, high_water_mark, ledger
 

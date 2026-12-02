@@ -5,7 +5,6 @@ import argparse
 import copy
 from datetime import datetime, timezone
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -17,54 +16,13 @@ import urllib.request
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
+from tools.regression.common import api, contains_fields, merge, number, resolve
 from tools.regression.regression_api_checks import expected_access
 from tools.regression.http_bot import group_request, valid_group_settings
 from tools.regression.resource_cleanup import verify_cleanup
 
 
 KINDS = {'provider', 'model', 'pipeline', 'knowledge-base', 'bot'}
-REFERENCE = re.compile(r'\$\{([a-zA-Z][a-zA-Z0-9_-]*)\}')
-
-
-def resolve(value, variables):
-    if isinstance(value, dict):
-        return {key: resolve(item, variables) for key, item in value.items()}
-    if isinstance(value, list):
-        return [resolve(item, variables) for item in value]
-    if isinstance(value, str):
-        return REFERENCE.sub(lambda match: str(variables[match[1]]), value)
-    return value
-
-
-def merge(base, patch):
-    result = copy.deepcopy(base)
-    for key, value in patch.items():
-        result[key] = (
-            merge(result[key], value) if isinstance(value, dict) and isinstance(result.get(key), dict) else value
-        )
-    return result
-
-
-def contains_fields(actual, expected):
-    """Check submitted fields while allowing server-generated defaults."""
-    if isinstance(expected, dict):
-        return isinstance(actual, dict) and all(
-            key in actual and contains_fields(actual[key], value) for key, value in expected.items()
-        )
-    if isinstance(expected, list):
-        return (
-            isinstance(actual, list)
-            and len(actual) == len(expected)
-            and all(contains_fields(left, right) for left, right in zip(actual, expected))
-        )
-    return actual == expected
-
-
-def number(value, label, *, minimum=0, integer=False):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError(f'{label} must be a finite number')
-    if value < minimum or (integer and not isinstance(value, int)):
-        raise ValueError(f'{label} must be {"an integer " if integer else ""}>= {minimum}')
 
 
 LOAD_ARGUMENTS = (
@@ -789,7 +747,6 @@ class Suite:
                 )
             if kind == 'pipeline' and item['id'] == 'memory_pipeline':
                 from tools.regression.regression_api_checks import user_headers
-                from tools.regression.regression_local_cases import api
 
                 headers = user_headers(self)
                 bindings = {

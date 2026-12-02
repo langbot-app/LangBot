@@ -125,7 +125,7 @@ def resource_verdict(directory, limits):
 
 def workload_contract(profile, profile_path):
     """Fingerprint stimuli and load geometry, excluding target addresses and generated UUIDs."""
-    from tools.entrypoints.regression_suite import resolve
+    from tools.regression.common import resolve
 
     profile_path = Path(profile_path).resolve()
     variables = {

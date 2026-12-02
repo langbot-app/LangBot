@@ -13,7 +13,7 @@ import tools.regression.regression_execution_cases as execution
 from tools.regression.regression_api_checks import owned_resource
 from tools.regression.evidence import checked
 from tools.regression.run_ledger import after_id, ledger
-from tools.regression.regression_local_cases import require
+from tools.regression.common import require
 from tools.regression.run_ledger import record_run
 from tools.regression.run_ledger import check_run, completed_run
 from tools.regression.http_bot import group_request

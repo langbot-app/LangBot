@@ -23,7 +23,7 @@ from tools.regression.run_ledger import (
     reconcile_scenario_runs,
     record_run,
 )
-from tools.regression.regression_local_cases import ScenarioUnavailable, api, require
+from tools.regression.common import ScenarioUnavailable, api, require
 
 GROUP = 'lifecycle'
 CASE_NAMES = {'callback_retry_identity'}
@@ -328,7 +328,8 @@ def declare_restart_window_anomalies(suite, row, *, started, finished):
 
 def run_restart_checks(profile, profile_path, output, env, restart_owned):
     """Run owned-service restart checks once, before fixed-PID resource sampling starts."""
-    from tools.entrypoints.regression_suite import Suite, resolve
+    from tools.regression.common import resolve
+    from tools.entrypoints.regression_suite import Suite
 
     started = time.monotonic()
     deadline = started + 120

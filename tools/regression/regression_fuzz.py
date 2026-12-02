@@ -25,7 +25,7 @@ from tools.regression.regression_api_checks import (
     unique_name,
     user_headers,
 )
-from tools.regression.regression_local_cases import require
+from tools.regression.common import require
 from tools.regression.regression_resource_cases import raw_request
 from tools.regression.resource_cleanup import cleanup
 

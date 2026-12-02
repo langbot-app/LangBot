@@ -4,7 +4,7 @@ import subprocess
 
 from tools.regression.regression_api_checks import check, request, tracked_resource, unique_name
 from tools.regression.evidence import checked
-from tools.regression.regression_local_cases import require
+from tools.regression.common import require
 from tools.regression.resource_cleanup import journal
 
 CASE_NAMES = ('cli.identity', 'cli.pipeline_roundtrip', 'cli.invalid_credential')

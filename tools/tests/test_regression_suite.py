@@ -14,7 +14,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.regression_suite import Suite, main, merge, resolve, validate
+from tools.regression.common import merge, resolve
+from tools.entrypoints.regression_suite import Suite, main, validate
 
 
 FAKE_CLI = r"""

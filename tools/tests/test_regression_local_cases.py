@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.regression.regression_local_cases import DEFAULT_GROUPS, ScenarioUnavailable
+from tools.regression.common import ScenarioUnavailable
+from tools.regression.regression_local_cases import DEFAULT_GROUPS
 from tools.regression.regression_scenarios import expanded_profile
 from tools.regression.regression_smoke import run_smoke
 from tools.entrypoints.regression_suite import Suite, validate

@@ -14,7 +14,8 @@ import time
 
 import yaml
 
-from tools.entrypoints.regression_suite import Suite, add_load_arguments, number, phase_overrides, resolve, validate
+from tools.regression.common import number, resolve
+from tools.entrypoints.regression_suite import Suite, add_load_arguments, phase_overrides, validate
 from tools.regression.observations import read_endpoint_snapshot
 from tools.regression.regression_plugins import install_plugins, prepare_published_plugins
 from tools.entrypoints.regression_traffic import owned_box_containers
