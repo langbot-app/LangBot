@@ -27,6 +27,30 @@ from tools.regression.regression_local_cases import ScenarioUnavailable, api, re
 
 GROUP = 'lifecycle'
 CASE_NAMES = {'callback_retry_identity'}
+RESTART_WINDOW_ANOMALIES = (
+    (
+        'plugin:langbot-team/LocalAgent|PLUGIN.langbot-team/LocalAgent|add_line||'
+        'Agent run assembly failed AgentAPIException: ConnectionClosedError: '
+        'Connection closed by local runtime',
+        'The owned Runtime restart can interrupt LocalAgent during run assembly.',
+    ),
+    (
+        'core|CORE.AGENT|invoke||Runner plugin:langbot-team/LocalAgent/default '
+        'unexpected error:*PluginRuntimeNotConnectedError: Plugin runtime is not connected',
+        'The owned Runtime restart can reject a LocalAgent invocation while the Runtime is not connected.',
+    ),
+    (
+        'core|CORE.PIPELINE|_check_output||Agent runner plugin:langbot-team/LocalAgent/default '
+        'execution failed: Plugin runtime is not connected',
+        'Pipeline records the expected runner failure while the owned Runtime is not connected.',
+    ),
+    (
+        'core|CORE.PIPELINE|handle||Conversation(#) Request Failed:*RunnerExecutionError: '
+        'Agent runner plugin:langbot-team/LocalAgent/default execution failed: '
+        'Plugin runtime is not connected',
+        'Pipeline chat handler logs the expected RunnerExecutionError while the owned Runtime is not connected.',
+    ),
+)
 
 
 def add_cases(profile):
@@ -287,6 +311,21 @@ def restart_profile(profile):
     return current
 
 
+def declare_restart_window_anomalies(suite, row, *, started, finished):
+    """Declare the bounded log anomalies an owned Runtime restart may produce."""
+    for pattern, reason in RESTART_WINDOW_ANOMALIES:
+        declare_expected_log_anomaly(
+            suite,
+            row,
+            pattern=pattern,
+            case=row['case'],
+            reason=reason,
+            max_count=1,
+            not_before=started,
+            not_after=finished,
+        )
+
+
 def run_restart_checks(profile, profile_path, output, env, restart_owned):
     """Run owned-service restart checks once, before fixed-PID resource sampling starts."""
     from tools.entrypoints.regression_suite import Suite, resolve
@@ -430,19 +469,12 @@ def run_restart_checks(profile, profile_path, output, env, restart_owned):
                         return run
 
                     row['public_terminal'] = checked(row, 'interrupted_terminal', public_terminal)
-                    declare_expected_log_anomaly(
+                    interruption_finished = datetime.now(timezone.utc)
+                    declare_restart_window_anomalies(
                         suite,
                         row,
-                        pattern=(
-                            'plugin:langbot-team/LocalAgent|PLUGIN.langbot-team/LocalAgent|add_line||'
-                            'Agent run assembly failed AgentAPIException: ConnectionClosedError: '
-                            'Connection closed by local runtime'
-                        ),
-                        case=row['case'],
-                        reason='The owned Runtime restart can interrupt LocalAgent during run assembly.',
-                        max_count=1,
-                        not_before=interruption_started,
-                        not_after=datetime.now(timezone.utc),
+                        started=interruption_started,
+                        finished=interruption_finished,
                     )
                     record_run(suite, row, terminal['run_id'], terminal['status'])
                     recovery = resolve(current['cases'][0], suite.variables)
