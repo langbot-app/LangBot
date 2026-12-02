@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.regression.ci_runner import suite_profile
+from tools.regression.ci_scenarios import suite_profile
 from tools.regression.regression_isolation_cases import (
     CASE_NAMES,
     cancel_neighbor,

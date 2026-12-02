@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from tools.entrypoints.regression_ci import main as regression_ci_main
-from tools.regression import ci_runner as regression_ci
+from tools.regression.ci_scenarios import suite_profile
 from tools.regression.coverage import route_inventory
 from tools.regression import regression_fuzz as fuzz
 
@@ -117,12 +117,12 @@ class FuzzTests(unittest.TestCase):
             argv = ['regression_ci', '--suite', 'fuzz', '--output', tmp + '/run', '--lbctl', 'lbctl']
             for extra, expected in (([], 20261201), (['--fuzz-seed', '927'], 927)):
                 with self.subTest(seed=expected), patch.object(sys, 'argv', argv + extra):
-                    with patch.object(regression_ci, 'run', return_value={'passed': True}) as run:
+                    with patch('tools.regression.ci_runner.run', return_value={'passed': True}) as run:
                         with self.assertRaises(SystemExit) as stopped:
                             regression_ci_main()
                     self.assertEqual(stopped.exception.code, 0)
                     args = run.call_args.args[0]
-                    profile, _ = regression_ci.suite_profile(args.suite, 'fixture', fuzz_seed=args.fuzz_seed)
+                    profile, _ = suite_profile(args.suite, 'fixture', fuzz_seed=args.fuzz_seed)
                     self.assertEqual(profile['vars']['fuzz_seed'], expected)
                     self.assertEqual(profile['scenario_groups'], ['fuzz'])
                     self.assertEqual([case['name'] for case in profile['cases']], list(fuzz.CASE_NAMES))

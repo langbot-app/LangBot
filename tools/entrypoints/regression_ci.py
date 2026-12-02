@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
 from tools.regression import ci_runner
+from tools.regression.ci_scenarios import SUITE_BUDGETS, suite_profile
+from tools.regression.env import ROOT, validate_database_options
 
 
 def main():
@@ -20,7 +22,7 @@ def main():
     parser.add_argument(
         '--extra-plugins', nargs='*', default=[], help='Additional paths under --plugins, e.g. misc/HelloPlugin'
     )
-    parser.add_argument('--suite', choices=tuple(ci_runner.SUITE_BUDGETS), default='smoke')
+    parser.add_argument('--suite', choices=tuple(SUITE_BUDGETS), default='smoke')
     parser.add_argument(
         '--database-url',
         default=None,
@@ -67,7 +69,7 @@ def main():
     if args.database_url is None:
         args.database_url = os.environ.get('LANGBOT_REGRESSION_DATABASE_URL')
     try:
-        ci_runner.validate_database_options(
+        validate_database_options(
             args.database_url,
             sqlite_queue=os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE'),
             sqlite_timing=os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_TIMING'),
@@ -93,13 +95,13 @@ def main():
     if args.load_profile is not None:
         try:
             args.load_settings = json.loads(args.load_profile.read_text())
-            ci_runner.suite_profile('endurance', 'validation', load_settings=args.load_settings)
+            suite_profile('endurance', 'validation', load_settings=args.load_settings)
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
     if args.mixload_profile is not None and args.suite != 'endurance':
         parser.error('--mixload-profile requires --suite endurance')
     if args.box_backend == 'host':
-        if args.plugins is None or args.plugins.resolve() != (ci_runner.ROOT / 'plugins').resolve():
+        if args.plugins is None or args.plugins.resolve() != (ROOT / 'plugins').resolve():
             parser.error('Host requires --plugins pointing to this checkout’s bundled trusted fixtures')
         if args.plugin_wheelhouse is None or not any(args.plugin_wheelhouse.glob('*.whl')):
             parser.error('Host requires --plugin-wheelhouse with prefetched local wheels')

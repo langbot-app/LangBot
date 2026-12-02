@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tools.regression.regression_cli_cases import identity, invalid_credential, pipeline_roundtrip
-from tools.regression.ci_runner import suite_profile
+from tools.regression.ci_scenarios import suite_profile
 from tools.regression.suite import Suite, validate
 
 

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tools.regression.log_scanner import blocking_anomalies, gate_summary, scan
-from tools.regression.ci_runner import suite_profile
+from tools.regression.ci_scenarios import suite_profile
 from tools.regression.regression_local_cases import DEFAULT_GROUPS
 from tools.regression.evidence import declare_expected_log_anomaly
 from tools.regression.regression_plugin_lifecycle import (

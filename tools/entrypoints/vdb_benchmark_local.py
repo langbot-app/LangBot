@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import signal
 import subprocess
-from tools.regression.ci_runner import ROOT
+from tools.regression.env import ROOT
 from tools.regression.vdb_benchmark_local import run
 
 

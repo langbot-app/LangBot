@@ -22,7 +22,7 @@ import yaml
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
 from tools.regression.vdb_upload import load_profile
 from tools.regression.vdb_corpus import URL, WIKITEXT_SHA256, prepare
-from tools.regression.ci_runner import HOST_RUNTIME, ROOT, allocate_ports, host_environment, ready
+from tools.regression.env import HOST_RUNTIME, ROOT, allocate_ports, host_environment, ready
 from tools.regression.vdb_benchmark_public import ASSETS, MODEL as PUBLIC_MODEL, plan
 from tools.regression.vdb_public_assets import fetch_asset
 from tools.regression.regression_plugins import package_marketplace, prepare_source_plugins
