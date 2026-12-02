@@ -17,7 +17,7 @@ export default function BetaBadge({ className }: { className?: string }) {
           variant="outline"
           aria-label={`${t('common.beta')}: ${t('common.betaHint')}`}
           className={cn(
-            'h-4 shrink-0 cursor-help rounded px-1 text-[10px] leading-none font-medium tracking-wide text-amber-700 uppercase border-amber-300/70 bg-amber-50/70 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300',
+            'h-4 shrink-0 cursor-help rounded px-1 text-[10px] leading-none font-medium tracking-wide text-amber-700 uppercase border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300',
             className,
           )}
         >
