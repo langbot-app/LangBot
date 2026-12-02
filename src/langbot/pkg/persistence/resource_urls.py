@@ -15,7 +15,6 @@ import sqlite3
 from collections import OrderedDict
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 
@@ -71,10 +70,11 @@ def intern(connection, raw, created_at=None, identities_out=None):
     identities = {url: identity for url, identity in known.items() if identity in valid}
     urls -= identities.keys()
     hashes = dict(sorted((digest(url), url) for url in urls))
-    insert = {'sqlite': sqlite.insert, 'postgresql': postgresql.insert}[connection.dialect.name]
     if hashes:
+        from .dialect import upsert_insert
+
         connection.execute(
-            insert(table)
+            upsert_insert(connection, table)
             .values(
                 [
                     dict(id=str(uuid.uuid4()), url=url, url_hash=key, created_at=created_at or stamp, updated_at=stamp)
