@@ -1386,6 +1386,9 @@ const jaJP = {
     less: '折りたたむ',
     noItems: '項目がありません',
     createdAt: '作成日',
+    beta: 'Beta',
+    betaHint:
+      'テスト中の機能です。今後のバージョンで機能や画面が変わる可能性があります。',
   },
   notFound: {
     title: 'ページが見つかりません',

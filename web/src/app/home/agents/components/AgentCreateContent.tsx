@@ -42,6 +42,7 @@ import type { GetAgentMetadataResponseData } from '@/app/infra/entities/api';
 import { getDefaultValues } from '@/app/home/components/dynamic-form/DynamicFormItemConfig';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
+import BetaBadge from '@/app/home/components/beta/BetaBadge';
 
 export default function AgentCreateContent({
   onCreated,
@@ -295,8 +296,9 @@ export default function AgentCreateContent({
           <Icon className="size-4" />
         </span>
         <span className="min-w-0 space-y-1">
-          <span className="block text-sm font-medium text-foreground">
+          <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
             {option.title}
+            {option.kind === 'workflow' && <BetaBadge />}
           </span>
           <span className="block text-sm font-normal leading-relaxed text-muted-foreground">
             {option.description}

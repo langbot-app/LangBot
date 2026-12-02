@@ -1297,6 +1297,8 @@ const zhHant = {
     less: '收起',
     noItems: '暫無內容',
     createdAt: '建立時間',
+    beta: 'Beta',
+    betaHint: '正在測試中，功能和介面後續可能會調整。',
   },
   notFound: {
     title: '頁面不存在',

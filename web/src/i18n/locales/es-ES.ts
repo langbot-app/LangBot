@@ -1404,6 +1404,9 @@ const esES = {
     less: 'Menos',
     noItems: 'Sin elementos',
     createdAt: 'Creado',
+    beta: 'Beta',
+    betaHint:
+      'Todavía en pruebas. Las funciones y la interfaz pueden cambiar en próximas versiones.',
   },
   notFound: {
     title: 'Página no encontrada',
