@@ -1178,7 +1178,7 @@ def test_http_bot_builtin_commands(runner_client, runner_e2e_tmpdir):
     data(client.put('/api/v1/workspaces/current/language', headers=headers, json={'language': 'zh_Hans'}))
     pipeline = data(client.post('/api/v1/pipelines', headers=headers, json={'name': 'QA Chat'}))['uuid']
     catalog = data(client.get('/api/v1/platform/bots/_/builtin-commands', headers=headers))['commands']
-    assert len(catalog) == 12
+    assert len(catalog) == 13
     print('catalog:', catalog[0])
     settings = {'denied_reply': 'silent', 'builtin': {}, 'plugin_permissions': {}}
     bot = data(
