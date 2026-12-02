@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
-from ...persistence.dialect import json_text, upsert_insert
+from ...persistence.dialect import json_text, run_write_transaction, upsert_insert
 
 from ...entity.persistence.event_log import EventLog
 from ...entity.persistence.agent_run import AgentRun
@@ -138,9 +138,12 @@ class EventLogStore:
         if session is not None:
             await self._append_in_transaction(session, values, input_json)
         else:
-            async with self._session_factory() as owned:
-                await self._append_in_transaction(owned, values, input_json)
-                await owned.commit()
+            await run_write_transaction(
+                self.engine,
+                lambda owned: self._append_in_transaction(owned, values, input_json),
+                session_factory=self._session_factory,
+                operation_name='event_log.append_event',
+            )
         return event_id
 
     async def _append_in_transaction(self, session, values, input_json):
@@ -261,7 +264,8 @@ class EventLogStore:
 
     async def reserve_steering_recovery(self, event_id: str, *, run_id: str) -> bool:
         """Atomically assign a pending source event to one replacement run."""
-        async with self._session_factory() as session:
+
+        async def write(session):
             row = (
                 await session.execute(sqlalchemy.select(EventLog).where(EventLog.event_id == event_id))
             ).scalar_one_or_none()
@@ -296,14 +300,21 @@ class EventLogStore:
                 .values(metadata_json=json.dumps(metadata))
                 .execution_options(synchronize_session=False)
             )
-            await session.commit()
             return result.rowcount == 1
+
+        return await run_write_transaction(
+            self.engine,
+            write,
+            session_factory=self._session_factory,
+            operation_name='event_log.reserve_steering_recovery',
+        )
 
     async def claim_steering_delivery(
         self, event_id: str, *, run_id: str, delivery_id: str, lease_expires_at: int
     ) -> bool:
         """Fence delivery across replacement runs and Host processes."""
-        async with self._session_factory() as session:
+
+        async def write(session):
             row = (
                 await session.execute(sqlalchemy.select(EventLog).where(EventLog.event_id == event_id))
             ).scalar_one_or_none()
@@ -331,8 +342,14 @@ class EventLogStore:
                 .values(metadata_json=json.dumps(metadata))
                 .execution_options(synchronize_session=False)
             )
-            await session.commit()
             return result.rowcount == 1
+
+        return await run_write_transaction(
+            self.engine,
+            write,
+            session_factory=self._session_factory,
+            operation_name='event_log.claim_steering_delivery',
+        )
 
     async def update_steering_status(
         self,
@@ -345,7 +362,8 @@ class EventLogStore:
         owner_run_id: str | None = None,
     ) -> bool:
         """Update durable steering delivery state for one source event."""
-        async with self._session_factory() as session:
+
+        async def write(session):
             row = (
                 await session.execute(sqlalchemy.select(EventLog).where(EventLog.event_id == event_id))
             ).scalar_one_or_none()
@@ -377,8 +395,11 @@ class EventLogStore:
                 .values(metadata_json=json.dumps(metadata))
                 .execution_options(synchronize_session=False)
             )
-            await session.commit()
             return result.rowcount == 1
+
+        return await run_write_transaction(
+            self.engine, write, session_factory=self._session_factory, operation_name='event_log.update_steering_status'
+        )
 
     async def acknowledge_steering_deliveries(
         self,
@@ -392,7 +413,8 @@ class EventLogStore:
         requested = {str(item) for item in delivery_ids if item}
         if not requested:
             return []
-        async with self._session_factory() as session:
+
+        async def write(session):
             query = sqlalchemy.select(EventLog).where(
                 EventLog.event_type == 'message.received', self._steering_field('delivery_id').in_(requested)
             )
@@ -420,8 +442,14 @@ class EventLogStore:
                 if updated.rowcount != 1:
                     raise ValueError('Concurrent steering update; retry acknowledgement')
                 acknowledged.append(steering['delivery_id'])
-            await session.commit()
             return sorted(acknowledged)
+
+        return await run_write_transaction(
+            self.engine,
+            write,
+            session_factory=self._session_factory,
+            operation_name='event_log.acknowledge_steering_deliveries',
+        )
 
     async def page_events(
         self,
@@ -552,12 +580,19 @@ class EventLogStore:
         before: datetime.datetime,
     ) -> int:
         """Delete EventLog rows created before the supplied timestamp."""
-        async with self._session_factory() as session:
+
+        async def write(session):
             result = await session.execute(
                 sqlalchemy.delete(EventLog).where(EventLog.created_at < as_naive_utc(before))
             )
-            await session.commit()
             return result.rowcount or 0
+
+        return await run_write_transaction(
+            self.engine,
+            write,
+            session_factory=self._session_factory,
+            operation_name='event_log.cleanup_events_older_than',
+        )
 
     def _row_to_dict(self, row: EventLog) -> dict[str, typing.Any]:
         """Convert an EventLog row to dict."""

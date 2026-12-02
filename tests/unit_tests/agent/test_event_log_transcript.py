@@ -73,68 +73,63 @@ class TestEventLogStore:
     @pytest.mark.asyncio
     async def test_append_event(self, mock_db_engine):
         """Test appending an event to EventLog."""
-        from unittest.mock import AsyncMock, MagicMock, patch
+        from unittest.mock import AsyncMock, MagicMock
 
         store = EventLogStore(mock_db_engine)
 
         mock_session = AsyncMock()
         mock_db_engine.dialect.name = 'sqlite'
         mock_session.execute.return_value = MagicMock(rowcount=1)
-        mock_session.commit = AsyncMock()
 
-        with patch.object(store, '_session_factory') as mock_factory:
-            mock_factory.return_value.__aenter__.return_value = mock_session
+        event_id = await store.append_event(
+            session=mock_session,
+            event_id='evt_1',
+            event_type='message.received',
+            source='platform',
+            bot_id='bot_1',
+            conversation_id='conv_1',
+            actor_type='user',
+            actor_id='user_1',
+            input_summary='Hello world',
+            run_id='run_1',
+            runner_id='plugin:test/plugin/runner',
+        )
 
-            event_id = await store.append_event(
-                event_id='evt_1',
-                event_type='message.received',
-                source='platform',
-                bot_id='bot_1',
-                conversation_id='conv_1',
-                actor_type='user',
-                actor_id='user_1',
-                input_summary='Hello world',
-                run_id='run_1',
-                runner_id='plugin:test/plugin/runner',
-            )
-
-            assert event_id == 'evt_1'
-            stored_event = mock_session.execute.call_args.args[0].compile().params
-            assert stored_event['metadata_json'] is None
+        assert event_id == 'evt_1'
+        mock_session.commit.assert_not_awaited()
+        stored_event = mock_session.execute.call_args.args[0].compile().params
+        assert stored_event['metadata_json'] is None
 
     @pytest.mark.asyncio
     async def test_append_event_stores_metadata_json(self, mock_db_engine):
         """EventLog metadata records steering dispatch/audit facts."""
-        from unittest.mock import AsyncMock, MagicMock, patch
+        from unittest.mock import AsyncMock, MagicMock
 
         store = EventLogStore(mock_db_engine)
 
         mock_session = AsyncMock()
         mock_db_engine.dialect.name = 'sqlite'
         mock_session.execute.return_value = MagicMock(rowcount=1)
-        mock_session.commit = AsyncMock()
 
-        with patch.object(store, '_session_factory') as mock_factory:
-            mock_factory.return_value.__aenter__.return_value = mock_session
+        event_id = await store.append_event(
+            session=mock_session,
+            event_id='evt_steering',
+            event_type='message.received',
+            source='platform',
+            run_id='run_1',
+            runner_id='plugin:test/plugin/runner',
+            metadata={
+                'steering': {
+                    'status': 'queued',
+                    'claimed_by_run_id': 'run_1',
+                }
+            },
+        )
 
-            event_id = await store.append_event(
-                event_id='evt_steering',
-                event_type='message.received',
-                source='platform',
-                run_id='run_1',
-                runner_id='plugin:test/plugin/runner',
-                metadata={
-                    'steering': {
-                        'status': 'queued',
-                        'claimed_by_run_id': 'run_1',
-                    }
-                },
-            )
-
-            assert event_id == 'evt_steering'
-            stored_event = mock_session.execute.call_args.args[0].compile().params
-            assert '"status": "queued"' in stored_event['metadata_json']
-            assert '"claimed_by_run_id": "run_1"' in stored_event['metadata_json']
+        assert event_id == 'evt_steering'
+        stored_event = mock_session.execute.call_args.args[0].compile().params
+        assert '"status": "queued"' in stored_event['metadata_json']
+        assert '"claimed_by_run_id": "run_1"' in stored_event['metadata_json']
 
     @pytest.mark.asyncio
     async def test_pending_steering_survives_claim_until_ack(self):
@@ -652,3 +647,39 @@ def mock_db_engine():
 
     engine = MagicMock(spec=AsyncEngine)
     return engine
+
+
+async def test_pop_last_turn_losing_delete_returns_none(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import Delete
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    from langbot.pkg.agent.runner import transcript_store
+    from langbot.pkg.entity.persistence.base import Base
+
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path}/turns.db')
+    winner, loser = TranscriptStore(engine), TranscriptStore(engine)
+    won = []
+
+    class PausedBeforeDelete(AsyncSession):
+        async def execute(self, statement, *args, **kwargs):
+            if isinstance(statement, Delete):
+                won.append(await winner.pop_last_turn('c', None, None, None))
+            return await super().execute(statement, *args, **kwargs)
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        for role, content in [('user', 'first'), ('assistant', 'one'), ('user', 'second'), ('assistant', 'two')]:
+            await winner.append_transcript(None, 'e', 'c', role, content=content)
+
+        # Model the PostgreSQL path: both sessions can read the same turn before either deletes it.
+        monkeypatch.setattr(transcript_store, 'reserve_write_lock', AsyncMock())
+        loser._session_factory = async_sessionmaker(engine, class_=PausedBeforeDelete, expire_on_commit=False)
+        assert await loser.pop_last_turn('c', None, None, None) is None
+        assert [message.content for message in won] == ['second']
+        remaining = await winner.get_legacy_provider_messages('c')
+        assert [message.content for message in remaining] == ['first', 'one']
+    finally:
+        await engine.dispose()

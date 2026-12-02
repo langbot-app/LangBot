@@ -24,7 +24,7 @@ from .state_scope import (
     normalize_state_key,
 )
 from ...entity.persistence.runner_state import RunnerState
-from ...persistence.dialect import is_supported_dialect, upsert_insert
+from ...persistence.dialect import is_supported_dialect, run_write_transaction, upsert_insert
 
 
 # Maximum value_json size (256KB)
@@ -238,7 +238,9 @@ class PersistentStateStore:
         binding_identity = get_binding_identity(binding)
 
         now = datetime.utcnow()
-        async with self._db_engine.begin() as conn:
+
+        async def write(session):
+            conn = await session.connection()
             await self._upsert_state_row(
                 conn,
                 {
@@ -261,6 +263,7 @@ class PersistentStateStore:
                 },
             )
 
+        await run_write_transaction(self._db_engine, write, operation_name='runner_state.apply_update_from_event')
         return True, None
 
     async def state_get(
@@ -316,7 +319,9 @@ class PersistentStateStore:
         context = context or {}
 
         now = datetime.utcnow()
-        async with self._db_engine.begin() as conn:
+
+        async def write(session):
+            conn = await session.connection()
             await self._upsert_state_row(
                 conn,
                 {
@@ -339,6 +344,7 @@ class PersistentStateStore:
                 },
             )
 
+        await run_write_transaction(self._db_engine, write, operation_name='runner_state.state_set')
         return True, None
 
     async def state_delete(
@@ -352,11 +358,13 @@ class PersistentStateStore:
         """
         state_key = normalize_state_key(state_key)
 
-        async with self._db_engine.begin() as conn:
-            result = await conn.execute(
+        async def write(session):
+            result = await session.execute(
                 delete(RunnerState).where(RunnerState.scope_key == scope_key).where(RunnerState.state_key == state_key)
             )
             return (result.rowcount or 0) > 0
+
+        return await run_write_transaction(self._db_engine, write, operation_name='runner_state.state_delete')
 
     async def state_list(
         self,
