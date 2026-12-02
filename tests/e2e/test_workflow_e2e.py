@@ -409,7 +409,12 @@ def test_workflow_onebot_message_policy_monitoring_and_delete_guard(
                             headers=owner,
                         )
                     )
-                    delivered = [row for row in page['items'] if row.get('handled_by') == f'workflow:{workflow_uuid}']
+                    delivered = [
+                        row
+                        for row in page['items']
+                        if row['source'] == 'workflow' and row['target_id'] == workflow_uuid
+                    ]
+                    assert not any(row.get('handled_by') == f'workflow:{workflow_uuid}' for row in page['items'])
                     dropped = [row for row in page['items'] if row.get('handling') == 'policy']
                     if len(delivered) >= 2 and dropped:
                         break
@@ -423,7 +428,21 @@ def test_workflow_onebot_message_policy_monitoring_and_delete_guard(
                     for row in [*delivered, dropped[0]]
                 ]
                 trace_blob = json.dumps(traces)
-                assert 'long_text' in trace_blob and 'message_policy' in trace_blob, traces
+                assert all(
+                    [step['node_id'] for step in trace['steps']] == ['start', 'remember', 'reply']
+                    for trace in traces[:-1]
+                )
+                related = [
+                    item
+                    for trace in traces[:-1]
+                    for item in trace['pages']['related']['items']
+                    if item['source'] == 'pipeline'
+                ]
+                policy_traces = [
+                    _data(await aclient.get(f'/api/v1/monitoring/executions/pipeline/{item["id"]}', headers=owner))
+                    for item in related
+                ]
+                assert 'long_text' in json.dumps(policy_traces) and 'message_policy' in trace_blob
 
         asyncio.run(_drive())
 

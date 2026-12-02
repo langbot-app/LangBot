@@ -180,18 +180,18 @@ class AssistantSandbox:
         if state['state'] not in ('ready', 'off'):
             return False
         now = now or datetime.datetime.now(datetime.UTC)
-        last_used = await self.last_used(context.workspace_uuid)
-        if last_used is None:
-            kept = await self.describe(context)
-            if kept.get('exists'):
-                await self._set_last_used(context.workspace_uuid, now)
-            return False
-        if now - last_used < datetime.timedelta(days=days):
-            return False
         async with self._lock(context):
+            last_used = await self.last_used(context.workspace_uuid)
+            if last_used is None:
+                kept = await self.describe(context)
+                if kept.get('exists'):
+                    await self._set_last_used(context.workspace_uuid, now)
+                return False
+            if now - last_used < datetime.timedelta(days=days):
+                return False
             execution, spec = await self._spec(context)
             await self.box.client.delete_durable_workspace(spec, action_context=self.box._action_context(execution))
-        await self._set_last_used(context.workspace_uuid, None)
+            await self._set_last_used(context.workspace_uuid, None)
         return True
 
     async def reset(self, context) -> dict:
@@ -334,10 +334,10 @@ class _Opened:
             raise SandboxUnavailable('busy') from None
         try:
             query = await self.sandbox._open(self.context)
+            await self.sandbox.touch(self.context.workspace_uuid)
         except BaseException:
             self.lock.release()
             raise
-        await self.sandbox.touch(self.context.workspace_uuid)
         return query
 
     async def __aexit__(self, *_):

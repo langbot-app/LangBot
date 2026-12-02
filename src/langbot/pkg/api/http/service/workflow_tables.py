@@ -15,6 +15,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from ....entity.persistence.workflow import WorkflowTable, WorkflowTableRow
+from ....persistence.workspace_metadata import upsert_workspace_metadata
 from ....workflow.values import number, yes_no
 from ....workspace.errors import WorkspaceNotFoundError
 from .tenant import TenantContext, require_workspace_uuid
@@ -224,11 +225,13 @@ class WorkflowTableService:
         name = (name or '').strip()
         if not name:
             raise TableError('A table needs a name')
-        if len(await self.list_tables(context)) >= MAX_TABLES:
-            raise TableError(f'A workspace has at most {MAX_TABLES} tables')
         table_uuid = str(uuid.uuid4())
         now = _now()
         async with self.ap.persistence_mgr.tenant_write_uow(workspace, operation='workflow.table') as uow:
+            if self.ap.persistence_mgr.get_db_engine().dialect.name == 'postgresql':
+                await upsert_workspace_metadata(
+                    uow, workspace, 'workflow_table_quota', '', target=self.ap.persistence_mgr
+                )
             await uow.execute(
                 sa.insert(WorkflowTable).values(
                     uuid=table_uuid,
@@ -240,6 +243,11 @@ class WorkflowTableService:
                     updated_at=now,
                 )
             )
+            count = await uow.execute(
+                sa.select(sa.func.count()).select_from(WorkflowTable).where(WorkflowTable.workspace_uuid == workspace)
+            )
+            if count.scalar_one() > MAX_TABLES:
+                raise TableError(f'A workspace has at most {MAX_TABLES} tables')
         return await self.get_table(context, table_uuid)
 
     async def update_table(
@@ -282,6 +290,18 @@ class WorkflowTableService:
 
     # Rows
 
+    async def _lock_table(self, uow, workspace, table_uuid):
+        result = await uow.execute(
+            sa.update(WorkflowTable)
+            .where(WorkflowTable.workspace_uuid == workspace, WorkflowTable.uuid == table_uuid)
+            .values(updated_at=WorkflowTable.updated_at)
+            .returning(WorkflowTable)
+        )
+        table = result.scalar_one_or_none()
+        if table is None:
+            raise WorkspaceNotFoundError('Table not found')
+        return table
+
     async def _rows(self, workspace: str, table) -> list[dict]:
         result = await self._read(
             workspace,
@@ -305,7 +325,9 @@ class WorkflowTableService:
 
     def _select(self, table, rows: list[dict], filters, order_by, descending: bool) -> list[dict]:
         types = {column['key']: column['type'] for column in table.columns}
-        filters = [rule for rule in filters or [] if isinstance(rule, dict)]
+        filters = [] if filters is None else filters
+        if not isinstance(filters, list) or not all(isinstance(rule, dict) for rule in filters):
+            raise TableError('Filters must be a list of conditions')
         found = [row for row in rows if _matches(row, filters, types)]
         if order_by:
             if order_by not in types and order_by != 'created_at':
@@ -342,13 +364,13 @@ class WorkflowTableService:
 
     async def add_row(self, context: TenantContext, table_uuid: str, values: dict) -> dict:
         workspace = require_workspace_uuid(context)
-        table = await self._table(workspace, table_uuid)
-        row = _values(table.columns, values, partial=False)
-        if await self._count(workspace, table_uuid) >= MAX_ROWS:
-            raise TableError(f'A table holds at most {MAX_ROWS} rows')
         row_uuid = str(uuid.uuid4())
         now = _now()
         async with self.ap.persistence_mgr.tenant_write_uow(workspace, operation='workflow.table') as uow:
+            table = await self._lock_table(uow, workspace, table_uuid)
+            row = _values(table.columns, values, partial=False)
+            if await self._count(workspace, table_uuid) >= MAX_ROWS:
+                raise TableError(f'A table holds at most {MAX_ROWS} rows')
             await uow.execute(
                 sa.insert(WorkflowTableRow).values(
                     uuid=row_uuid,
@@ -366,12 +388,12 @@ class WorkflowTableService:
     ) -> list[dict]:
         """Change the given columns of the matching rows (one row by id, or rows matching filters)."""
         workspace = require_workspace_uuid(context)
-        table = await self._table(workspace, table_uuid)
-        change = _values(table.columns, values, partial=True)
-        targets = self._targets(table, await self._rows(workspace, table), filters, row_id, limit)
         async with self.ap.persistence_mgr.tenant_write_uow(workspace, operation='workflow.table') as uow:
+            table = await self._lock_table(uow, workspace, table_uuid)
+            change = _values(table.columns, values, partial=True)
+            targets = self._targets(table, await self._rows(workspace, table), filters, row_id, limit)
             for row in targets:
-                row['values'] = {**row['values'], **change}
+                row['values'] = _values(table.columns, {**row['values'], **change}, partial=False)
                 await uow.execute(
                     sa.update(WorkflowTableRow)
                     .where(WorkflowTableRow.workspace_uuid == workspace, WorkflowTableRow.uuid == row['id'])
@@ -383,10 +405,10 @@ class WorkflowTableService:
         self, context: TenantContext, table_uuid: str, *, filters=None, row_id=None, limit=None
     ) -> int:
         workspace = require_workspace_uuid(context)
-        table = await self._table(workspace, table_uuid)
-        targets = self._targets(table, await self._rows(workspace, table), filters, row_id, limit)
-        if targets:
-            async with self.ap.persistence_mgr.tenant_write_uow(workspace, operation='workflow.table') as uow:
+        async with self.ap.persistence_mgr.tenant_write_uow(workspace, operation='workflow.table') as uow:
+            table = await self._lock_table(uow, workspace, table_uuid)
+            targets = self._targets(table, await self._rows(workspace, table), filters, row_id, limit)
+            if targets:
                 await uow.execute(
                     sa.delete(WorkflowTableRow).where(
                         WorkflowTableRow.workspace_uuid == workspace,

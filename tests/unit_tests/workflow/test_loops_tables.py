@@ -1,5 +1,6 @@
 """Loop, delay and data-table steps, data tables and workflow version history."""
 
+import asyncio
 import contextlib
 from types import SimpleNamespace
 
@@ -309,22 +310,8 @@ async def test_workflow_versions(tmp_path):
             lambda sync: Base.metadata.create_all(sync, tables=[Workflow.__table__, WorkflowVersion.__table__])
         )
 
-    class _Buffered:
-        def __init__(self, result):
-            self.rows = list(result) if result.returns_rows else []
-
-        def all(self):
-            return self.rows
-
-        def first(self):
-            return self.rows[0] if self.rows else None
-
-    async def execute(*args, **kwargs):
-        async with engine.begin() as conn:
-            return _Buffered(await conn.execute(*args, **kwargs))
-
-    persistence = SimpleNamespace(execute_async=execute)
-    persistence.serialize_model = PersistenceManager.serialize_model.__get__(persistence)
+    persistence = PersistenceManager(SimpleNamespace())
+    persistence.db = SimpleNamespace(get_engine=lambda: engine)
     application = SimpleNamespace(persistence_mgr=persistence)
     service = WorkflowService(application)
     service._reconcile_schedules = _noop
@@ -342,6 +329,10 @@ async def test_workflow_versions(tmp_path):
     assert (await service.get_workflow('ws', 'wf'))['name'] == 'Old'
     versions = await service.list_versions('ws', 'wf')
     assert versions[0]['version'] == 3 and versions[0]['note'] == 'restore:1'
+    await asyncio.gather(*(service.update_workflow('ws', 'wf', {'name': name}) for name in ('first', 'second')))
+    concurrent = (await service.list_versions('ws', 'wf'))[:2]
+    assert {item['name'] for item in concurrent} == {'first', 'second'}
+    assert [item['version'] for item in concurrent] == [5, 4]
     assert await service.list_versions('other', 'wf') == []
     with pytest.raises(ValueError):
         await service.restore_version('ws', 'wf', 99)
@@ -354,6 +345,46 @@ async def test_workflow_versions(tmp_path):
 
 async def _noop(*args, **kwargs):
     return None
+
+
+async def test_table_row_limits(tables, monkeypatch):
+    from langbot.pkg.api.http.service import workflow_tables
+
+    monkeypatch.setattr(workflow_tables, 'MAX_ROWS', 1)
+    table = (await tables.create_table('ws', 'Test', COLUMNS))['uuid']
+    results = await asyncio.gather(*(tables.add_row('ws', table, {}) for _ in range(2)), return_exceptions=True)
+    assert sum(isinstance(result, TableError) for result in results) == 1
+    assert (await tables.get_table('ws', table))['row_count'] == 1
+    with pytest.raises(TableError):
+        await tables.delete_rows('ws', table, filters=['invalid'])
+    row_id = next(result['id'] for result in results if isinstance(result, dict))
+    await asyncio.gather(
+        tables.update_rows('ws', table, {'score': 3}, row_id=row_id),
+        tables.update_rows('ws', table, {'name': 'Jane'}, row_id=row_id),
+    )
+    values = (await tables.list_rows('ws', table))['rows'][0]['values']
+    assert (values['name'], values['score']) == ('Jane', 3)
+    monkeypatch.setattr(workflow_tables, 'MAX_ROW_CHARS', 48)
+    with pytest.raises(TableError, match='characters'):
+        await tables.update_rows('ws', table, {'name': 'x' * 32}, row_id=row_id)
+    monkeypatch.setattr(workflow_tables, 'MAX_TABLES', 2)
+    results = await asyncio.gather(
+        *(tables.create_table('ws', 'Another', COLUMNS) for _ in range(2)), return_exceptions=True
+    )
+    assert sum(isinstance(result, TableError) for result in results) == 1
+
+
+def test_observed_step_keeps_its_kind():
+    import logging
+    from langbot.pkg.api.http.service.workflow import WorkflowService
+    from langbot.pkg.telemetry import usage
+
+    ap = SimpleNamespace(instance_config=SimpleNamespace(data={}), logger=logging.getLogger(__name__))
+    service = WorkflowService(ap)
+    service._observe_run('observed', 'wf', 'run', 'schedule', [{'node_type': 'loop', 'status': 'completed'}], None, 1)
+    batch = usage.take_batch('observed')
+    assert ['workflow.step', {'step': 'loop', 'outcome': 'ok'}, 1] in batch['c']
+    usage.ack('observed', batch)
 
 
 def test_workflow_usage_counters():
@@ -394,7 +425,12 @@ async def test_stale_runs_are_failed(tmp_path):
         await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[WorkflowExecution.__table__]))
     now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
     async with engine.begin() as conn:
-        for uuid, hours, status in (('old', 30, 'running'), ('new', 2, 'running'), ('done', 30, 'completed')):
+        for uuid, hours, status in (
+            ('old', 30, 'running'),
+            ('new', 2, 'running'),
+            ('waiting', 48, 'running'),
+            ('done', 30, 'completed'),
+        ):
             await conn.execute(
                 sa.insert(WorkflowExecution).values(
                     uuid=uuid,
@@ -405,19 +441,18 @@ async def test_stale_runs_are_failed(tmp_path):
                     session_id='s',
                     input_text='',
                     started_at=now - datetime.timedelta(hours=hours),
+                    last_wait_at=now - datetime.timedelta(hours=20) if uuid == 'waiting' else None,
                 )
             )
 
-    async def execute(*args, **kwargs):
-        async with engine.begin() as conn:
-            return await conn.execute(*args, **kwargs)
-
-    service = WorkflowService(SimpleNamespace(persistence_mgr=SimpleNamespace(execute_async=execute)))
+    persistence = PersistenceManager(SimpleNamespace())
+    persistence.db = SimpleNamespace(get_engine=lambda: engine)
+    service = WorkflowService(SimpleNamespace(persistence_mgr=persistence))
     assert await service.fail_stale_runs('ws') == 1
     assert await service.fail_stale_runs('other') == 0
     async with engine.begin() as conn:
         rows = dict((await conn.execute(sa.select(WorkflowExecution.uuid, WorkflowExecution.status))).all())
-    assert rows == {'old': 'failed', 'new': 'running', 'done': 'completed'}
+    assert rows == {'old': 'failed', 'new': 'running', 'waiting': 'running', 'done': 'completed'}
     await engine.dispose()
 
 

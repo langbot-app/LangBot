@@ -253,13 +253,14 @@ class WorkflowService:
         self.check_grants(context, None, values.get('graph'))
         values.setdefault('name', 'New Workflow')
         values.setdefault('emoji', '🔄')
-        await self.ap.persistence_mgr.execute_async(
-            sqlalchemy.insert(persistence_workflow.Workflow).values(
-                **values, uuid=workflow_uuid, workspace_uuid=workspace_uuid
+        async with self.ap.persistence_mgr.tenant_write_uow(workspace_uuid, operation='workflow.version'):
+            await self.ap.persistence_mgr.execute_async(
+                sqlalchemy.insert(persistence_workflow.Workflow).values(
+                    **values, uuid=workflow_uuid, workspace_uuid=workspace_uuid
+                )
             )
-        )
+            await self._save_version(context, workflow_uuid)
         await self._reconcile_schedules(workspace_uuid, workflow_uuid, await self.get_workflow(context, workflow_uuid))
-        await self.save_version(context, workflow_uuid)
         return workflow_uuid
 
     @staticmethod
@@ -289,6 +290,18 @@ class WorkflowService:
         return values
 
     async def update_workflow(self, context, workflow_uuid, workflow_data, *, note=None):
+        workspace = require_workspace_uuid(context)
+        model = persistence_workflow.Workflow
+        async with self.ap.persistence_mgr.tenant_write_uow(workspace, operation='workflow.version') as uow:
+            await uow.execute(
+                sqlalchemy.update(model)
+                .where(model.workspace_uuid == workspace, model.uuid == workflow_uuid)
+                .values(updated_at=model.updated_at)
+            )
+            await self._update_definition(context, workflow_uuid, workflow_data, note)
+        await self._reconcile_schedules(workspace, workflow_uuid, await self.get_workflow(context, workflow_uuid))
+
+    async def _update_definition(self, context, workflow_uuid, workflow_data, note):
         stored = await self.get_workflow(context, workflow_uuid)
         if stored is None:
             raise ValueError('Workflow not found')
@@ -302,23 +315,19 @@ class WorkflowService:
         if values:
             if {'graph', 'name', 'timezone'} & set(values):
                 # Workflows saved before version history get their current definition kept first.
-                await self.save_version(context, workflow_uuid)
+                await self._save_version(context, workflow_uuid)
             model = persistence_workflow.Workflow
             await self.ap.persistence_mgr.execute_async(
                 scope_statement(sqlalchemy.update(model).where(model.uuid == workflow_uuid), model, context).values(
                     **values
                 )
             )
-            workspace_uuid = require_workspace_uuid(context)
-            await self._reconcile_schedules(
-                workspace_uuid, workflow_uuid, await self.get_workflow(context, workflow_uuid)
-            )
             if {'graph', 'name', 'timezone'} & set(values):
-                await self.save_version(context, workflow_uuid, note=note)
+                await self._save_version(context, workflow_uuid, note=note)
 
     # Version history
 
-    async def save_version(self, context, workflow_uuid, *, note=None) -> int | None:
+    async def _save_version(self, context, workflow_uuid, *, note=None) -> int | None:
         """Keep the saved definition as a new version unless it equals the latest one."""
         stored = await self.get_workflow(context, workflow_uuid)
         if stored is None:
@@ -867,6 +876,13 @@ class WorkflowService:
                     )
                     return result['values']
 
+                async def mark_wait():
+                    await db(
+                        sqlalchemy.update(model)
+                        .where(model.workspace_uuid == workspace, model.uuid == execution_uuid)
+                        .values(last_wait_at=_utcnow())
+                    )
+
                 steps, error = await execute_flow(
                     graph,
                     message,
@@ -884,6 +900,7 @@ class WorkflowService:
                     targets=None,
                     issues=issues,
                     start=start,
+                    on_wait=mark_wait,
                     now=datetime.now(ZoneInfo(workflow['timezone'])),
                     words=YES_NO[await get_workspace_language(self.ap, workspace)],
                 )
@@ -955,13 +972,17 @@ class WorkflowService:
         """Mark runs as failed that outlived any wait a run can have (24 h) plus its own time."""
         model = persistence_workflow.WorkflowExecution
         cutoff = _utcnow() - timedelta(hours=25)
-        result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.update(model).where(model.status == 'running', model.started_at < cutoff),
-                model,
-                context,
-            ).values(status='failed', error='The run stopped with its LangBot process', finished_at=_utcnow())
-        )
+        workspace = require_workspace_uuid(context)
+        async with self.ap.persistence_mgr.tenant_write_uow(workspace, operation='workflow.cleanup') as uow:
+            result = await uow.execute(
+                sqlalchemy.update(model)
+                .where(
+                    model.workspace_uuid == workspace,
+                    model.status == 'running',
+                    sqlalchemy.func.coalesce(model.last_wait_at, model.started_at) < cutoff,
+                )
+                .values(status='failed', error='The run stopped with its LangBot process', finished_at=_utcnow())
+            )
         return int(getattr(result, 'rowcount', 0) or 0)
 
     def _observe_run(self, context, workflow_uuid, execution_uuid, trigger_type, steps, error, seconds):
@@ -992,7 +1013,7 @@ class WorkflowService:
                     self.ap,
                     workspace,
                     'workflow.step',
-                    type=step.get('node_type', ''),
+                    step=step.get('node_type', ''),
                     outcome='failed' if step.get('status') == 'failed' else 'ok',
                 )
             record_execution(

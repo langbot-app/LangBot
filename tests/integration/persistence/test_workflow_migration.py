@@ -3,6 +3,7 @@ import uuid
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.persistence.alembic_runner import run_alembic_upgrade, run_alembic_downgrade, run_alembic_stamp
@@ -41,6 +42,47 @@ async def test_workflow_upgrade_without_workspace_table(workflow_engine):
         tables = await connection.run_sync(lambda conn: set(sa.inspect(conn).get_table_names()))
         assert tables == {'alembic_version'}
     await run_alembic_downgrade(workflow_engine, '0060_bot_plugin_selection')
+
+
+async def test_version_table_upgrade(workflow_engine):
+    engine = workflow_engine
+    async with engine.begin() as conn:
+        await conn.execute(sa.text('CREATE TABLE workspaces (uuid VARCHAR(36) PRIMARY KEY)'))
+        await conn.execute(sa.text('CREATE TABLE workflows (uuid VARCHAR(255) PRIMARY KEY)'))
+        await conn.execute(sa.text('CREATE TABLE workflow_executions (uuid VARCHAR(255) PRIMARY KEY)'))
+        await conn.execute(sa.text("INSERT INTO workspaces VALUES ('a'), ('b')"))
+    await run_alembic_stamp(engine, '0064_assistant_turns')
+    await run_alembic_upgrade(engine, '0066_workflow_last_wait')
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.text("INSERT INTO workflow_tables (uuid,workspace_uuid,name,columns) VALUES ('t','a','Table','[]')")
+        )
+        await conn.execute(sa.text('DROP TABLE workflow_table_rows'))
+    await run_alembic_stamp(engine, '0064_assistant_turns')
+    await run_alembic_upgrade(engine, '0066_workflow_last_wait')
+    async with engine.begin() as conn:
+        assert (await conn.execute(sa.text('SELECT name FROM workflow_tables'))).scalar_one() == 'Table'
+        await conn.execute(sa.text('SELECT last_wait_at FROM workflow_executions'))
+        if engine.dialect.name == 'postgresql':
+            role = 'reader_' + uuid.uuid4().hex
+            schema = (await conn.execute(sa.text('SELECT current_schema()'))).scalar_one()
+            await conn.execute(sa.text(f'CREATE ROLE {role}'))
+            await conn.execute(sa.text(f'GRANT USAGE ON SCHEMA {schema} TO {role}'))
+            await conn.execute(sa.text(f'GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA {schema} TO {role}'))
+            await conn.execute(sa.text(f'SET LOCAL ROLE {role}'))
+            await conn.execute(sa.text("SET LOCAL langbot.workspace_uuid = 'b'"))
+            assert not (await conn.execute(sa.text('SELECT uuid FROM workflow_tables'))).all()
+            with pytest.raises(DBAPIError, match='row-level security'):
+                async with conn.begin_nested():
+                    await conn.execute(
+                        sa.text(
+                            "INSERT INTO workflow_table_rows (uuid,workspace_uuid,table_uuid,data) VALUES ('r','a','t','{}')"
+                        )
+                    )
+            await conn.execute(sa.text('RESET ROLE'))
+            await conn.execute(sa.text(f'DROP OWNED BY {role}'))
+            await conn.execute(sa.text(f'DROP ROLE {role}'))
+    await run_alembic_downgrade(engine, '0064_assistant_turns')
 
 
 @pytest.mark.asyncio

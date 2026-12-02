@@ -38,6 +38,7 @@ class WorkflowExecution(Base):
     handoff = sa.Column(sa.JSON)
     error = sa.Column(sa.Text)
     started_at = sa.Column(sa.DateTime, nullable=False)
+    last_wait_at = sa.Column(sa.DateTime)
     finished_at = sa.Column(sa.DateTime)
 
 
