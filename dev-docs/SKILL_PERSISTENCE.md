@@ -51,6 +51,13 @@ validation rules. A tenant transaction performs the registry CAS and writes the
 version and content. A failed update or batch publishes no partial catalog.
 Deleting a registration retains its versions for authorized pinned runs.
 
+The `skill.revision.list` operation reads the active registration and a page of
+retained digests from the same database snapshot. The query uses the index on
+Workspace, instance, Skill name and revision. Pages follow digest order. Pass
+`next_after_revision` back as `after_revision` (default page size 25, maximum 100).
+Republishing identical content reuses its row and first-recorded timestamp.
+The filesystem backend reports `skill_revision_listing_unavailable` (501).
+
 ## Reads and consumers
 
 Lists, ordinary metadata and package downloads do not build filesystem caches.
