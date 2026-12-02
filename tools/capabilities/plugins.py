@@ -43,6 +43,9 @@ def fetch(url, limit):
             if response.status != 200:
                 raise RuntimeError(f'Marketplace request failed: HTTP {response.status}: {url}')
             content = response.read(limit + 1)
+    except urllib.error.HTTPError as exc:
+        with exc:
+            raise RuntimeError(f'Marketplace request failed: {url}: {exc}') from exc
     except (urllib.error.URLError, OSError) as exc:
         raise RuntimeError(f'Marketplace request failed: {url}: {exc}') from exc
     if len(content) > limit:

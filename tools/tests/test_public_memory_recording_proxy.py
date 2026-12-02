@@ -135,6 +135,7 @@ class RecordingProxyTests(unittest.TestCase):
         self.proxy.max_response_bytes = 8
         with self.assertRaises(HTTPError) as error:
             self.post({'model': 'flash', 'messages': []})
+        self.addCleanup(error.exception.close)
         self.assertEqual(error.exception.code, 502)
         self.proxy.shutdown()
         records = self.records()
@@ -145,6 +146,7 @@ class RecordingProxyTests(unittest.TestCase):
         self.proxy.max_request_bytes = 8
         with self.assertRaises(HTTPError) as error:
             self.post({'messages': ['too large']})
+        self.addCleanup(error.exception.close)
         self.assertEqual(error.exception.code, 413)
         self.assertEqual(self.upstream.received, [])
 
