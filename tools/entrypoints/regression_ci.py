@@ -54,7 +54,7 @@ SUITE_BUDGETS = {
     'endurance': 900,
     'api': 600,
     'state': 300,
-    'fuzz': 300,
+    'fuzz': 600,
     'isolation': 300,
     'plugin-lifecycle': 600,
     'cli': 180,

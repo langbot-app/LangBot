@@ -405,7 +405,7 @@ jobs:
           collect-coverage: 'true'
 
   state-isolation-contracts:
-    name: Daily state, isolation, CLI, plugin-lifecycle, and fuzz contracts
+    name: Daily state, isolation, CLI, and plugin-lifecycle contracts
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -427,23 +427,21 @@ jobs:
         id: lbctl
       - name: Prepare sandbox image
         run: docker pull python:3.12-alpine
-      - name: Run daily state, isolation, CLI, plugin-lifecycle, and fuzz suites
+      - name: Run daily state, isolation, CLI, and plugin-lifecycle suites
         id: execute
         env:
           LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
         run: |
-          suites=(state isolation cli plugin-lifecycle fuzz)
+          suites=(state isolation cli plugin-lifecycle)
           mkdir -p .qa/daily-state-isolation
           printf '%s\n' "${suites[@]}" > .qa/daily-state-isolation/suites.txt
           rc=0
           for suite in "${suites[@]}"; do
             mkdir -p ".qa/daily-state-isolation/$suite"
             printf '%s\n' "$suite" > ".qa/daily-state-isolation/$suite/daily-workload.txt"
-            seed_args=()
-            if [[ "$suite" == fuzz ]]; then seed_args=(--fuzz-seed "$GITHUB_RUN_ID"); fi
             set +e
             uv run --no-sync python -m tools.entrypoints.regression_ci \
-              --suite "$suite" "${seed_args[@]}" --collect-coverage --lbctl "$LBCTL_BIN" --plugins plugins \
+              --suite "$suite" --collect-coverage --lbctl "$LBCTL_BIN" --plugins plugins \
               --output ".qa/daily-state-isolation/$suite/run"
             suite_rc=$?
             set -e
@@ -460,7 +458,7 @@ jobs:
         env:
           RUN_OUTCOME: ${{ steps.execute.outcome }}
         run: |
-          suites=(state isolation cli plugin-lifecycle fuzz)
+          suites=(state isolation cli plugin-lifecycle)
           status=0
           for suite in "${suites[@]}"; do
             outcome="$RUN_OUTCOME"
@@ -480,7 +478,7 @@ jobs:
         if: always()
         run: |
           shopt -s nullglob
-          suites=(state isolation cli plugin-lifecycle fuzz)
+          suites=(state isolation cli plugin-lifecycle)
           status=0
           for suite in "${suites[@]}"; do
             run_dir=".qa/daily-state-isolation/$suite/run"
@@ -522,7 +520,7 @@ jobs:
             fi
           done
           exit "$status"
-      - name: Preserve state, isolation, CLI, plugin-lifecycle, and fuzz evidence
+      - name: Preserve state, isolation, CLI, and plugin-lifecycle evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -556,6 +554,123 @@ jobs:
             .qa/daily-state-isolation/*/run/*.log.wf*
             .qa/daily-state-isolation/*/run/log-anomalies.*
             .qa/daily-state-isolation/*/run/*-requests.jsonl
+          if-no-files-found: warn
+          retention-days: 30
+
+  fuzz-contracts:
+    name: Daily stateful and negative API fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Prepare sandbox image
+        run: docker pull python:3.12-alpine
+      - name: Run daily stateful and negative API fuzzing
+        id: execute
+        env:
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+        run: |
+          mkdir -p .qa/daily-fuzz
+          printf 'fuzz\n' > .qa/daily-fuzz/daily-workload.txt
+          rc=0
+          uv run --no-sync python -m tools.entrypoints.regression_ci \
+            --suite fuzz --fuzz-seed "$GITHUB_RUN_ID" --collect-coverage --lbctl "$LBCTL_BIN" \
+            --plugins plugins --output .qa/daily-fuzz/run || rc=$?
+          outcome=success
+          if (( rc != 0 )); then outcome=failure; fi
+          echo "$outcome" > .qa/daily-fuzz/step-outcome.txt
+          exit "$rc"
+      - name: Publish observations
+        if: always()
+        env:
+          RUN_OUTCOME: ${{ steps.execute.outcome }}
+        run: |
+          outcome="$RUN_OUTCOME"
+          if [[ -f .qa/daily-fuzz/step-outcome.txt ]]; then outcome=$(<.qa/daily-fuzz/step-outcome.txt); fi
+          printf '\n### Daily fuzz workload\n\n' >> "$GITHUB_STEP_SUMMARY"
+          python -m tools.entrypoints.regression_report daily .qa/daily-fuzz/run \
+            --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish blackbox contract coverage dashboard
+        if: always()
+        run: |
+          rc=0
+          python -m tools.entrypoints.regression_coverage --run .qa/daily-fuzz/run/gate/suite \
+            --http-log .qa/daily-fuzz/run/core.log --output .qa/daily-fuzz/coverage || rc=$?
+          cat .qa/daily-fuzz/coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Publish E2E Core coverage report
+        if: always()
+        run: |
+          gate=.qa/daily-fuzz/run/gate
+          if [[ -f "$gate/e2e-coverage-errors.json" || ! -s "$gate/e2e-coverage.json" ]]; then
+            echo "Missing or incomplete fuzz Core coverage in $gate" >&2
+            exit 1
+          fi
+          python -m tools.entrypoints.e2e_coverage_report --coverage-json "$gate/e2e-coverage.json" \
+            --output .qa/daily-fuzz/coverage
+          cat .qa/daily-fuzz/coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Scan service logs
+        if: always()
+        run: |
+          shopt -s nullglob
+          run_dir=.qa/daily-fuzz/run
+          for file in "$run_dir/.private/data/logs/"*.log.wf*; do cp "$file" "$run_dir/"; done
+          logs=()
+          rc=0
+          for log in core runtime box; do
+            if [[ -s "$run_dir/$log.log" ]]; then
+              logs+=("$run_dir/$log.log")
+            else
+              echo "Expected non-empty service log missing: $run_dir/$log.log" >&2
+              rc=1
+            fi
+          done
+          if (( ${#logs[@]} == 0 )); then exit 1; fi
+          uv run --no-sync python -m tools.entrypoints.log_scan --input "${logs[@]}" \
+            --allowlist tools/log_scan_allowlist.yaml --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+            --output "$run_dir" || rc=$?
+          cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Preserve fuzz verdicts, observations, and coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-fuzz-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: |
+            .qa/daily-fuzz/daily-workload.txt
+            .qa/daily-fuzz/step-outcome.txt
+            .qa/daily-fuzz/coverage/*
+            .qa/daily-fuzz/run/gate/e2e-coverage.json
+            .qa/daily-fuzz/run/gate/e2e-coverage-errors.json
+            .qa/daily-fuzz/run/gate/gate.json
+            .qa/daily-fuzz/run/gate/suite/*
+            !.qa/daily-fuzz/run/gate/suite/**/.private/**
+            .qa/daily-fuzz/run/gate/suite.log
+            .qa/daily-fuzz/run/gate/*.jsonl
+            .qa/daily-fuzz/run/gate/run-manifest.json
+            .qa/daily-fuzz/run/gate/trace-index.json
+            .qa/daily-fuzz/run/plugins/manifest.json
+            .qa/daily-fuzz/run/plugins/*-build.log
+            .qa/daily-fuzz/run/*.log
+            .qa/daily-fuzz/run/*.log.wf*
+            .qa/daily-fuzz/run/log-anomalies.*
+            .qa/daily-fuzz/run/*-requests.jsonl
           if-no-files-found: warn
           retention-days: 30
 
@@ -777,6 +892,7 @@ jobs:
       - endurance
       - api-contracts
       - state-isolation-contracts
+      - fuzz-contracts
       - postgres-endurance
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -808,6 +924,12 @@ jobs:
         with:
           name: daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}
           path: .qa/artifacts/state-isolation
+      - name: Download daily fuzz artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-fuzz-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/fuzz
       - name: Download daily PostgreSQL artifacts
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -881,7 +1003,11 @@ jobs:
             ".qa/artifacts/api" \
             ".qa/artifacts/api/api" \
             ".qa/artifacts/api/.qa/api"
-          for suite in state isolation cli plugin-lifecycle fuzz; do
+          add_suite fuzz true \
+            ".qa/artifacts/fuzz/run" \
+            ".qa/artifacts/fuzz/daily-fuzz/run" \
+            ".qa/artifacts/fuzz/.qa/daily-fuzz/run"
+          for suite in state isolation cli plugin-lifecycle; do
             add_suite "$suite" true \
               ".qa/artifacts/state-isolation/$suite/run" \
               ".qa/artifacts/state-isolation/daily-state-isolation/$suite/run" \
@@ -1122,6 +1248,7 @@ jobs:
       - endurance
       - api-contracts
       - state-isolation-contracts
+      - fuzz-contracts
       - postgres-endurance
       - coverage
       - dify-cloud
@@ -1147,6 +1274,7 @@ jobs:
               'endurance',
               'api-contracts',
               'state-isolation-contracts',
+              'fuzz-contracts',
               'postgres-endurance',
               'coverage',
               'persistence-runtime',
