@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import typing
+from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
@@ -17,6 +18,11 @@ import langbot_plugin.api.entities.builtin.platform.message as platform_message
 
 _MATTERMOST_MAX_POST_LENGTH = 16_383
 _MENTION_BOUNDARY = r'(?<![\w.-])@{username}(?![\w.-])'
+
+
+@lru_cache(maxsize=128)
+def _mention_pattern(bot_username: str) -> re.Pattern[str]:
+    return re.compile(_MENTION_BOUNDARY.format(username=re.escape(bot_username)), re.IGNORECASE)
 
 
 def _normalize_server_url(server_url: str) -> str:
@@ -61,7 +67,7 @@ class MattermostMessageConverter(abstract_platform_adapter.AbstractMessageConver
             )
         ]
         if bot_username:
-            mention_pattern = re.compile(_MENTION_BOUNDARY.format(username=re.escape(bot_username)), re.IGNORECASE)
+            mention_pattern = _mention_pattern(bot_username)
             if mention_pattern.search(text):
                 components.append(platform_message.At(target=bot_username))
                 text = mention_pattern.sub('', text).strip()

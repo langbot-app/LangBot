@@ -14,9 +14,11 @@ def parse_iso_datetime(datetime_str: str | None) -> datetime.datetime | None:
     if not datetime_str:
         return None
     # Replace 'Z' with '+00:00' for Python 3.10 compatibility
-    if datetime_str.endswith('Z'):
-        datetime_str = datetime_str[:-1] + '+00:00'
-    dt = datetime.datetime.fromisoformat(datetime_str)
+    normalized = datetime_str[:-1] + '+00:00' if datetime_str.endswith('Z') else datetime_str
+    try:
+        dt = datetime.datetime.fromisoformat(normalized)
+    except ValueError:
+        quart.abort(400, description=f'Invalid ISO 8601 datetime: {datetime_str}')
     # Convert to UTC and remove timezone info to match database storage (which stores UTC as naive datetime)
     if dt.tzinfo is not None:
         # Convert to UTC and remove timezone info

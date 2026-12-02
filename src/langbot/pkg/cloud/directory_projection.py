@@ -176,9 +176,22 @@ class DirectoryProjectionService:
     async def reconcile_workspaces(self, workspace_uuids: Iterable[str]) -> None:
         """Synchronously project an exact Workspace set without moving the event cursor."""
 
-        requested = tuple(sorted({str(value).strip() for value in workspace_uuids if str(value).strip()}))
+        if isinstance(workspace_uuids, str):
+            values = (workspace_uuids,)
+        else:
+            try:
+                values = tuple(workspace_uuids)
+            except TypeError as exc:
+                raise DirectoryProjectionUnavailableError(
+                    'Targeted directory reconciliation requires Workspace IDs'
+                ) from exc
+        if any(not isinstance(value, str) for value in values):
+            raise DirectoryProjectionUnavailableError('Targeted directory reconciliation requires string Workspaces')
+        requested = tuple(sorted({value.strip() for value in values if value.strip()}))
         if not requested:
             raise DirectoryProjectionUnavailableError('Targeted directory reconciliation requires a Workspace')
+        if any(len(value) > 36 for value in requested):
+            raise DirectoryProjectionUnavailableError('Targeted directory reconciliation contains an invalid Workspace')
         if len(requested) > self.event_limit:
             raise DirectoryProjectionUnavailableError('Targeted directory reconciliation exceeds the batch limit')
         async with self._sync_lock:

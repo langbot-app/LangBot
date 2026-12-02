@@ -15,7 +15,38 @@ import urllib.error
 import urllib.request
 
 import tools.regression.regression_lifecycle_cases as lifecycle
-from tools.entrypoints.log_scan import scan
+from tools.entrypoints.log_scan import blocking_anomalies, scan
+
+
+RUNTIME_NOT_CONNECTED_LOGS = (
+    (
+        'ERROR [CORE.AGENT] invoke (invoker.py:93) [78075][MainThread/query-1][ws=test][Y-abc] '
+        'Runner plugin:langbot-team/LocalAgent/default unexpected error: Traceback (most recent call last):   '
+        'File "/build/src/langbot/pkg/agent/runner/invoker.py", line 57, in invoke     '
+        'result_dict = await next_result                   ^^^^^^^^^^^^^^^^^   '
+        'File "/build/src/langbot/pkg/agent/runner/invoker.py", line 118, in _next_with_deadline     '
+        'return await asyncio.wait_for(asyncio.shield(next_result), timeout=remaining)   '
+        'File "/build/src/langbot/pkg/agent/runner/invoker.py", line 94, in _runtime_handler     '
+        'raise PluginRuntimeNotConnectedError("Plugin runtime is not connected") '
+        'langbot.pkg.plugin.errors.PluginRuntimeNotConnectedError: Plugin runtime is not connected'
+    ),
+    (
+        'ERROR [CORE.PIPELINE] _check_output (pipelinemgr.py:341) [78075][MainThread/query-1][ws=test][Y-abc] '
+        'Agent runner plugin:langbot-team/LocalAgent/default execution failed: Plugin runtime is not connected'
+    ),
+    (
+        'ERROR [CORE.PIPELINE] handle (chat.py:267) [78075][MainThread/query-1][ws=test][Y-abc] '
+        'Conversation(1) Request Failed: Traceback (most recent call last):   '
+        'File "/build/src/langbot/pkg/agent/runner/invoker.py", line 94, in _runtime_handler     '
+        'raise PluginRuntimeNotConnectedError("Plugin runtime is not connected") '
+        'langbot.pkg.plugin.errors.PluginRuntimeNotConnectedError: Plugin runtime is not connected  '
+        'During handling of the above exception, another exception occurred:  '
+        'Traceback (most recent call last):   '
+        'File "/build/src/langbot/pkg/pipeline/chat.py", line 260, in handle     async for result in results:   '
+        'langbot.pkg.agent.runner.errors.RunnerExecutionError: '
+        'Agent runner plugin:langbot-team/LocalAgent/default execution failed: Plugin runtime is not connected'
+    ),
+)
 
 
 class LifecycleTest(unittest.TestCase):
@@ -423,15 +454,22 @@ class LifecycleTest(unittest.TestCase):
                     self.assertEqual(sum(len(row['scenario_runs']) for row in result['cases']), 4)
                     rules = json.loads((root / 'preflight/expected-log-anomalies.json').read_text())
                     self.assertEqual(rules, result['cases'][1]['expected_log_anomalies'])
-                    (rule,) = rules
-                    self.assertEqual(rule['case'], 'runtime_restart_recovery')
-                    start = datetime.fromisoformat(rule['not_before'])
-                    end = datetime.fromisoformat(rule['not_after'])
+                    self.assertEqual(len(rules), 4)
+                    self.assertEqual({rule['case'] for rule in rules}, {'runtime_restart_recovery'})
+                    self.assertEqual({rule['max_count'] for rule in rules}, {1})
+                    borders = {(rule['not_before'], rule['not_after']) for rule in rules}
+                    self.assertEqual(len(borders), 1)
+                    ((not_before, not_after),) = borders
+                    start = datetime.fromisoformat(not_before)
+                    end = datetime.fromisoformat(not_after)
                     self.assertLess(restart_times['core'], start)
                     self.assertLessEqual(start, restart_times['runtime'])
                     self.assertLessEqual(restart_times['runtime'], end)
                     self.assertLess(end, restart_times['recovery'])
                     self.check_restart_log_window(root / 'runtime.log', rules, start, restart_times['runtime'], end)
+                    self.check_runtime_not_connected_window(
+                        root / 'core.log', rules, start, restart_times['runtime'], end
+                    )
 
     def check_restart_log_window(self, log, rules, start, inside, end):
         tick = timedelta(microseconds=1)
@@ -454,6 +492,49 @@ class LifecycleTest(unittest.TestCase):
                 self.assertEqual(sum(rule['matched_count'] for rule in report['expected_anomalies']), matched)
                 errors = [(a['kind'], a['count']) for a in report['anomalies']]
                 self.assertEqual(errors, [('error', 1)] if len(timestamps) > matched else [])
+
+    def test_plugin_runtime_not_connected_anomalies_are_scoped_to_the_restart_window(self):
+        start = datetime(2026, 12, 1, 19, 43, 40, tzinfo=timezone.utc)
+        end = start + timedelta(seconds=10)
+        inside = start + timedelta(seconds=2)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            suite = SimpleNamespace(
+                output=output,
+                write=lambda name, value: (output / name).write_text(json.dumps(value), encoding='utf-8'),
+            )
+            row = {'case': 'runtime_restart_recovery'}
+            lifecycle.declare_restart_window_anomalies(suite, row, started=start, finished=end)
+            rules = json.loads((output / 'expected-log-anomalies.json').read_text())
+            self.assertEqual(rules, row['expected_log_anomalies'])
+            self.assertEqual(len(rules), 4)
+            self.assertEqual({rule['case'] for rule in rules}, {'runtime_restart_recovery'})
+            self.assertEqual({rule['max_count'] for rule in rules}, {1})
+            self.assertEqual({rule['not_before'] for rule in rules}, {start.isoformat()})
+            self.assertEqual({rule['not_after'] for rule in rules}, {end.isoformat()})
+            self.check_runtime_not_connected_window(output / 'core.log', rules, start, inside, end)
+
+    def check_runtime_not_connected_window(self, log, rules, start, inside, end):
+        tick = timedelta(microseconds=1)
+
+        def scan_entries(entries):
+            log.write_text(
+                ''.join(f'[{timestamp.isoformat()}] {entry}\n' for timestamp, entry in entries), encoding='utf-8'
+            )
+            return scan([(log, 'core')], [], [], rules)
+
+        report = scan_entries([(inside, entry) for entry in RUNTIME_NOT_CONNECTED_LOGS])
+        self.assertEqual(sum(rule['matched_count'] for rule in report['expected_anomalies']), 3)
+        self.assertEqual(blocking_anomalies(report), [])
+
+        for index, entry in enumerate(RUNTIME_NOT_CONNECTED_LOGS):
+            with self.subTest(entry=index, position='before'):
+                self.assertEqual(len(blocking_anomalies(scan_entries([(start - tick, entry)]))), 1)
+            with self.subTest(entry=index, position='after'):
+                self.assertEqual(len(blocking_anomalies(scan_entries([(end + tick, entry)]))), 1)
+            with self.subTest(entry=index, position='duplicate'):
+                duplicate = blocking_anomalies(scan_entries([(inside, entry), (inside + tick, entry)]))
+                self.assertEqual([(group['kind'], group['count']) for group in duplicate], [('error', 1)])
 
     def test_restart_missing_user_token_is_incomplete_before_preparation(self):
         from tools.entrypoints.regression_suite import Suite

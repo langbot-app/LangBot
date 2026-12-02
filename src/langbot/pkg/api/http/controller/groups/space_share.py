@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import quart
 import functools
+from urllib.parse import quote
 
 from ...authz import Permission
 from ...context import RequestContext
@@ -93,6 +94,23 @@ class SpaceShareRouterGroup(group.RouterGroup):
             params = {k: args.get(k) for k in ('kind', 'q', 'language', 'sort', 'page', 'page_size', 'tags')}
             try:
                 data = await self.ap.space_service.space_api('GET', '/api/v1/marketplace/prompts', params=params)
+            except Exception as exc:
+                return self._fail(exc)
+            return self.success(data=data)
+
+        @self.route(
+            '/prompts/library/<author>/<name>',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(author: str, name: str, request_context: RequestContext) -> str:
+            # One prompt for the "use this prompt" deep link from Space (LANG-787).
+            try:
+                data = await self.ap.space_service.space_api(
+                    'GET',
+                    f'/api/v1/marketplace/prompts/{quote(author, safe="")}/{quote(name, safe="")}',
+                )
             except Exception as exc:
                 return self._fail(exc)
             return self.success(data=data)

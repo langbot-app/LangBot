@@ -47,6 +47,10 @@ import {
   PluginInstallProgressDialog,
 } from '@/app/home/plugins/components/plugin-install-task';
 import { setDocumentTitle } from '@/hooks/useDocumentTitle';
+import {
+  consumeDeepLink,
+  rememberDeepLink,
+} from '@/app/infra/pending-deep-link';
 import { ContentLoading, PageLoading } from '@/components/RouteLoading';
 
 // Routes that belong to the "Extensions" section
@@ -67,6 +71,7 @@ const HOME_TITLE_KEYS: { match: (path: string) => boolean; key: string }[] = [
   { match: (p) => p.startsWith('/home/bots'), key: 'bots.title' },
   { match: (p) => p.startsWith('/home/agents'), key: 'agents.title' },
   { match: (p) => p.startsWith('/home/pipelines'), key: 'pipelines.title' },
+  { match: (p) => p.startsWith('/home/use-prompt'), key: 'usePrompt.title' },
   {
     match: (p) => p.startsWith('/home/add-extension'),
     key: 'sidebar.addExtension',
@@ -104,6 +109,9 @@ export default function HomeLayout({
   // selector and therefore returns the selected Workspace's wizard metadata.
   useEffect(() => {
     let cancelled = false;
+    // A "use this prompt" link from LangBot Space must survive the login
+    // redirect, so remember it until a Workspace is ready (LANG-787).
+    rememberDeepLink(location.pathname, location.search);
     // Links in Workspace emails carry ?workspace=<uuid> to open that Workspace.
     const linkParams = new URLSearchParams(location.search);
     const linkedWorkspaceUuid = linkParams.get('workspace')?.trim() || '';
@@ -174,6 +182,12 @@ export default function HomeLayout({
     location.search,
     navigate,
   ]);
+
+  useEffect(() => {
+    if (!identityReady || systemInfo?.wizard_status === 'none') return;
+    const pending = consumeDeepLink(location.pathname);
+    if (pending) navigate(pending, { replace: true });
+  }, [identityReady, location.pathname, navigate]);
 
   // Auto-redirect only after the Workspace bootstrap above has loaded the
   // selected Workspace's wizard state.
