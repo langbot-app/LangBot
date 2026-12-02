@@ -24,6 +24,7 @@ from ...i18n import t
 from ...i18n.workspace import get_workspace_language
 from ...api.http.context import ExecutionContext
 from ...api.context import PrincipalContext, PrincipalType
+from ...persistence.dialect import PersistenceWriteTimeoutError, persistence_write_deadline
 from ...pipeline.pool import get_query_execution_context
 from .binding_resolver import AgentBindingResolver
 from .context_builder import RunnerContextBuilder, RunnerContextPayload
@@ -47,7 +48,8 @@ from .resource_builder import AgentResourceBuilder
 from .platform_tools import PLATFORM_TOOLS_BY_NAME, freeze_platform_context
 from .result_normalizer import AgentResultNormalizer
 from .run_journal import AgentRunJournal
-from .run_ledger_store import TerminalRunTransitionError
+from .run_ledger_store import TerminalRunTransitionError, TerminalWriteDeferred
+from ...utils.execution_lease import defer_run_outcome, terminal_run_outcome
 from .session_registry import AgentRunSessionRegistry, get_session_registry
 from .state_scope import build_state_context
 from ...provider.tools.loaders import skill as skill_loader
@@ -58,6 +60,7 @@ from ...telemetry.execution import close_trace as close_execution_trace
 from ...telemetry.execution import record as record_execution
 
 
+_TERMINAL_WRITE_SECONDS = 10.0
 _THINK_BLOCK_PATTERN = re.compile(r'<think>.*?(?:</think>|$)', re.IGNORECASE | re.DOTALL)
 
 
@@ -407,26 +410,37 @@ class AgentRunOrchestrator:
             trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=run_id),
         )
 
+        def runtime_deadline():
+            remaining = self._remaining_deadline_seconds(context)
+            return None if remaining is None else time.monotonic() + remaining
+
+        def journal_deadline(terminal=False):
+            if terminal:
+                return persistence_write_deadline(time.monotonic() + _TERMINAL_WRITE_SECONDS, override=True)
+            return persistence_write_deadline(runtime_deadline)
+
         try:
             trace_binding = bind_execution_trace(self.ap, run_id)
             run_token = trace_mod.set_run(run_id)
-            await self.journal.create_run(
-                event=event,
-                binding=binding,
-                descriptor=descriptor,
-                context=context,
-                authorization=run_authorization,
-            )
-            if recovery:
-                await self.journal._get_run_ledger_store().authorize_recovery_run(
-                    run_id,
-                    authorization={
-                        **run_authorization,
-                        'recovery_event': self.journal._sanitize_event_data(event.model_dump(mode='json')),
-                        'recovery_checkpoint': recovery['request']['events'],
-                    },
-                    deadline_at=context.get('runtime', {}).get('deadline_at'),
+            with journal_deadline():
+                await self.journal.create_run(
+                    event=event,
+                    binding=binding,
+                    descriptor=descriptor,
+                    context=context,
+                    authorization=run_authorization,
                 )
+            if recovery:
+                with journal_deadline():
+                    await self.journal._get_run_ledger_store().authorize_recovery_run(
+                        run_id,
+                        authorization={
+                            **run_authorization,
+                            'recovery_event': self.journal._sanitize_event_data(event.model_dump(mode='json')),
+                            'recovery_checkpoint': recovery['request']['events'],
+                        },
+                        deadline_at=context.get('runtime', {}).get('deadline_at'),
+                    )
             monitoring_id = (execution_query.variables or {}).get('_monitoring_message_id')
             if monitoring_id and monitoring_id != run_id:
                 await self.ap.monitoring_service.link_execution_message(
@@ -469,28 +483,31 @@ class AgentRunOrchestrator:
                     artifact_run_context,
                     list(artifact_input_ids),
                 )
-            recovered_steering = await self._load_recoverable_steering(
-                event=event,
-                descriptor=descriptor,
-                run_id=run_id,
-                binding=binding,
-            )
+            with journal_deadline():
+                recovered_steering = await self._load_recoverable_steering(
+                    event=event,
+                    descriptor=descriptor,
+                    run_id=run_id,
+                    binding=binding,
+                )
             if recovered_steering:
                 restored = await self._session_registry.restore_steering(run_id, recovered_steering)
                 if restored:
                     self.ap.logger.info(f'Restored {restored} unacknowledged steering input(s) for run {run_id}')
 
-            event_log_id = await self.journal.write_event_log(
-                event=event,
-                binding=binding,
-                run_id=run_id,
-                runner_id=descriptor.id,
-            )
-            if event.event_type == 'message.received' and event.conversation_id:
-                await self.journal.write_user_transcript(
+            with journal_deadline():
+                event_log_id = await self.journal.write_event_log(
                     event=event,
-                    event_log_id=event_log_id,
+                    binding=binding,
+                    run_id=run_id,
+                    runner_id=descriptor.id,
                 )
+            if event.event_type == 'message.received' and event.conversation_id:
+                with journal_deadline():
+                    await self.journal.write_user_transcript(
+                        event=event,
+                        event_log_id=event_log_id,
+                    )
 
             async def timed_runner_results():
                 started = time.monotonic()
@@ -602,12 +619,16 @@ class AgentRunOrchestrator:
                             )
 
                         self.result_normalizer.annotate_result_size(result_dict, descriptor)
+                        terminal_status, terminal_reason = terminal_run_outcome(result_type, result_dict.get('data'))
+
+                        terminal_event = terminal_status is not None
                         journal_started = time.monotonic()
-                        await self.journal.append_run_result(
-                            result_dict=result_dict,
-                            run_id=run_id,
-                            sequence=sequence_int,
-                        )
+                        with journal_deadline(terminal_event):
+                            await self.journal.append_run_result(
+                                result_dict=result_dict,
+                                run_id=run_id,
+                                sequence=sequence_int,
+                            )
                         journal_ms = (time.monotonic() - journal_started) * 1000
 
                         # Trusted Host observers receive validated events before message-only normalization.
@@ -623,42 +644,27 @@ class AgentRunOrchestrator:
                             )
 
                         if result_type == 'state.updated':
-                            await self.journal.handle_state_updated_event(
-                                result_dict,
-                                event,
-                                binding,
-                                descriptor,
-                                run_id=run_id,
-                            )
-
-                        if result_type == 'run.completed':
-                            terminal_status = 'completed'
-                            terminal_reason = (
-                                result_dict.get('data', {}).get('finish_reason')
-                                if isinstance(result_dict.get('data'), dict)
-                                else None
-                            )
-                        elif result_type == 'run.failed':
-                            data = result_dict.get('data') if isinstance(result_dict.get('data'), dict) else {}
-                            terminal_status = 'cancelled' if data.get('code') == 'cancelled' else 'failed'
-                            terminal_reason = data.get('error') or data.get('code')
-                        elif result_type == 'run.cancelled':
-                            data = result_dict.get('data') if isinstance(result_dict.get('data'), dict) else {}
-                            terminal_status = 'cancelled'
-                            terminal_reason = data.get('reason') or 'runner_cancelled'
-
+                            with journal_deadline():
+                                await self.journal.handle_state_updated_event(
+                                    result_dict,
+                                    event,
+                                    binding,
+                                    descriptor,
+                                    run_id=run_id,
+                                )
                         has_completed_message = result_type == 'message.completed' or (
                             result_type == 'run.completed'
                             and isinstance(result_dict.get('data'), dict)
                             and bool(result_dict['data'].get('message'))
                         )
                         if has_completed_message and event.conversation_id and not assistant_transcript_written:
-                            await self.journal.write_assistant_transcript(
-                                result_dict=result_dict,
-                                event=event,
-                                run_id=run_id,
-                                runner_id=descriptor.id,
-                            )
+                            with journal_deadline(terminal_event):
+                                await self.journal.write_assistant_transcript(
+                                    result_dict=result_dict,
+                                    event=event,
+                                    run_id=run_id,
+                                    runner_id=descriptor.id,
+                                )
                             assistant_transcript_written = True
 
                         normalize_started = time.monotonic()
@@ -668,6 +674,7 @@ class AgentRunOrchestrator:
                             if result_type == 'run.failed':
                                 # Persist the failure before closing the Runner's transport.
                                 finalized = await self._finalize_run(
+                                    workspace_id=event.workspace_id,
                                     run_id=run_id,
                                     status=terminal_status,
                                     status_reason=terminal_reason if terminal_status == 'cancelled' else str(exc),
@@ -755,6 +762,7 @@ class AgentRunOrchestrator:
                         if terminal_status is not None:
                             # A terminal event ends execution; transport cleanup may still wait.
                             finalized = await self._finalize_run(
+                                workspace_id=event.workspace_id,
                                 run_id=run_id,
                                 status=terminal_status,
                                 status_reason=terminal_reason,
@@ -785,16 +793,18 @@ class AgentRunOrchestrator:
                                     'retryable': False,
                                 },
                             }
-                            cancelled_event = await self.journal.append_run_result(
-                                result_dict=cancelled_result,
-                                run_id=run_id,
-                                sequence=None,
-                                source='host',
-                            )
+                            with persistence_write_deadline(time.monotonic() + _TERMINAL_WRITE_SECONDS, override=True):
+                                cancelled_event = await self.journal.append_run_result(
+                                    result_dict=cancelled_result,
+                                    run_id=run_id,
+                                    sequence=None,
+                                    source='host',
+                                )
                             cancelled_result['sequence'] = cancelled_event['sequence']
                             if result_observer is not None:
                                 await result_observer(cancelled_result)
                             finalized = await self._finalize_run(
+                                workspace_id=event.workspace_id,
                                 run_id=run_id,
                                 status=terminal_status,
                                 status_reason=terminal_reason,
@@ -802,9 +812,11 @@ class AgentRunOrchestrator:
                             )
                             await self.result_normalizer.normalize(cancelled_result, descriptor)
             if finalized is None:
+                terminal_status = terminal_status or 'completed'
                 finalized = await self._finalize_run(
+                    workspace_id=event.workspace_id,
                     run_id=run_id,
-                    status=terminal_status or 'completed',
+                    status=terminal_status,
                     status_reason=terminal_reason,
                     usage=terminal_usage,
                 )
@@ -828,6 +840,7 @@ class AgentRunOrchestrator:
 
                 async def record_cancellation():
                     await self._finalize_run(
+                        workspace_id=event.workspace_id,
                         run_id=run_id,
                         status='cancelled',
                         status_reason='consumer_cancelled',
@@ -859,13 +872,31 @@ class AgentRunOrchestrator:
 
             execution_error = describe_exception(exc)
             failed_usage = terminal_usage
+            # Exhausting a terminal write budget is a persistence failure, not a new Runner outcome.
+            if finalized is None and terminal_status and isinstance(exc, PersistenceWriteTimeoutError):
+                if isinstance(exc, TerminalWriteDeferred):
+                    raise
+                defer_run_outcome(
+                    self.ap.persistence_mgr.get_db_engine(),
+                    event.workspace_id,
+                    run_id,
+                    terminal_status,
+                    terminal_reason,
+                    terminal_usage,
+                )
+                raise TerminalWriteDeferred(str(exc)) from exc
             if finalized is None:
                 await self._finalize_run(
+                    workspace_id=event.workspace_id,
                     run_id=run_id,
                     status=execution_outcome,
                     status_reason=terminal_reason if execution_outcome == 'cancelled' else str(exc),
                     usage=failed_usage,
                 )
+            if execution_outcome == 'timeout' and isinstance(exc, PersistenceWriteTimeoutError):
+                raise RunnerExecutionError(
+                    descriptor.id, 'Runner timed out', retryable=True, error_code='runner.timeout'
+                ) from exc
             raise
         finally:
             record_execution(
@@ -1335,7 +1366,7 @@ class AgentRunOrchestrator:
     def _is_deadline_exhausted(self, context: RunnerContextPayload) -> bool:
         return self.invoker._is_deadline_exhausted(context)
 
-    async def _finalize_run(self, **kwargs: typing.Any) -> dict[str, typing.Any] | None:
+    async def _finalize_run(self, *, workspace_id=None, **kwargs: typing.Any) -> dict[str, typing.Any] | None:
         """Write this execution's terminal status unless the run already has one.
 
         Another writer can finish the run first: the Runner finalizing its own
@@ -1345,7 +1376,18 @@ class AgentRunOrchestrator:
         cancellation) with a second, unrelated failure.
         """
         try:
-            return await self.journal.finalize_run(**kwargs)
+            with persistence_write_deadline(time.monotonic() + _TERMINAL_WRITE_SECONDS, override=True):
+                return await self.journal.finalize_run(**kwargs)
+        except PersistenceWriteTimeoutError as exc:
+            defer_run_outcome(
+                self.ap.persistence_mgr.get_db_engine(),
+                workspace_id,
+                kwargs['run_id'],
+                kwargs['status'],
+                kwargs.get('status_reason'),
+                kwargs.get('usage'),
+            )
+            raise TerminalWriteDeferred(str(exc)) from exc
         except TerminalRunTransitionError as exc:
             self.ap.logger.info(f'Run already finalized, keeping its terminal status: {exc}')
             return await self.journal.get_run(kwargs['run_id'])

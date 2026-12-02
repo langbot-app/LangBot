@@ -14,6 +14,9 @@ from langbot.pkg.agent.runner.reply_stream import ReplyStreamSession
 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore, TerminalRunTransitionError
 from langbot.pkg.entity.persistence.agent_run import AgentRun, AgentRunEvent
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.persistence import write_admission
+from langbot.pkg.utils import execution_lease
+from langbot.pkg.persistence.write_admission import PersistenceWriteTimeoutError, persistence_write_deadline
 from tests.unit_tests.agent.test_orchestrator_integration import (
     FakeApplication,
     FakePluginConnector,
@@ -326,3 +329,113 @@ async def test_second_cancellation_finishes_the_ledger_write(store, monkeypatch)
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_terminal_write_can_finish_after_runtime_budget(store):
+    await queued(store)
+    orchestrator = orchestrate(store, FakePluginConnector())
+    with persistence_write_deadline(0):
+        finished = await behind_write(
+            store,
+            update_run(status='running'),
+            orchestrator._finalize_run(run_id='r', status='completed'),
+        )
+    assert finished['status'] == 'completed'
+    assert (await store.get_run('r'))['finished_at'] is not None
+
+
+@pytest.mark.parametrize('concurrent_status', [None, 'cancelled'])
+async def test_exhausted_terminal_write_does_not_submit_a_contradictory_status(store, monkeypatch, concurrent_status):
+    monkeypatch.setattr(execution_lease, '_scope_written_at', {})
+    connector = FakePluginConnector(results=[{'type': 'run.completed', 'data': {}}])
+    orchestrator = orchestrate(store, connector)
+    statuses = []
+
+    async def exhausted(**fields):
+        statuses.append(fields['status'])
+        raise PersistenceWriteTimeoutError('finalize_run')
+
+    monkeypatch.setattr(orchestrator.journal, 'finalize_run', exhausted)
+    with pytest.raises(PersistenceWriteTimeoutError):
+        _ = [message async for message in orchestrator.run_from_query(make_query())]
+    assert statuses == ['completed']
+    run_id = connector.contexts[0]['run_id']
+    row = await store.get_run(run_id)
+    assert row['status'] == 'running'
+    history, *_ = await store.page_run_events(run_id=run_id)
+    assert [item['type'] for item in history] == ['run.completed']
+    if concurrent_status:
+        await store.finalize_run(run_id=run_id, status=concurrent_status)
+    await execution_lease.run_execution_lease_tick(store.engine)
+    settled = await store.get_run(run_id)
+    assert settled['status'] == (concurrent_status or 'completed')
+    assert settled['finished_at'] is not None
+
+
+async def test_interaction_extension_reaches_next_nonterminal_journal_write(store, monkeypatch):
+    connector = FakePluginConnector(
+        results=[
+            {'type': 'message.delta', 'data': {'chunk': {'role': 'assistant', 'content': value}}}
+            for value in ('a', 'b')
+        ]
+    )
+    orchestrator = orchestrate(store, connector)
+    deadlines = []
+    append = orchestrator.journal.append_run_result
+
+    async def append_and_extend(**kwargs):
+        deadlines.append(write_admission._current_deadline())
+        result = await append(**kwargs)
+        if len(deadlines) == 1:
+            connector.contexts[0]['runtime']['deadline_at'] += 120
+        return result
+
+    monkeypatch.setattr(orchestrator.journal, 'append_run_result', append_and_extend)
+    assert [msg.content async for msg in orchestrator.run_from_query(make_query())] == ['a', 'b']
+    assert deadlines[1] - deadlines[0] == pytest.approx(120, abs=0.1)
+
+
+@pytest.mark.parametrize(
+    ('event_type', 'data', 'status', 'reason'),
+    [
+        ('run.completed', {}, 'completed', None),
+        ('run.cancelled', {'reason': 'stop'}, 'cancelled', 'stop'),
+        ('run.failed', {'error': 'error'}, 'failed', 'error'),
+        ('run.failed', {'code': 'cancelled'}, 'cancelled', 'cancelled'),
+    ],
+)
+async def test_expired_host_recovers_durable_terminal_event(store, event_type, data, status, reason):
+    await store.create_run(run_id='r', event_id=None, binding_id=None, runner_id='runner', workspace_id='w')
+    await store.append_event(run_id='r', sequence=1, event_type=event_type, data=data, usage={'tokens': 9})
+    async with store.engine.begin() as conn:
+        await conn.execute(
+            update_run(execution_owner_id='previous-host', execution_lease_expires_at=NOW.replace(tzinfo=None))
+        )
+    assert await execution_lease.reconcile_execution_leases(store.engine, 'w', now=NOW.replace(tzinfo=None)) == 0
+    run = await store.get_run('r')
+    assert (run['status'], run['status_reason'], run['usage']) == (status, reason, {'tokens': 9})
+
+
+@pytest.mark.parametrize('data', [{}, {'finish_reason': 'stop'}])
+async def test_completion_appended_after_lease_reaper_replaces_interruption(store, data):
+    await store.create_run(run_id='r', event_id=None, binding_id=None, runner_id='runner', workspace_id='w')
+    now = NOW.replace(tzinfo=None)
+    async with store.engine.begin() as conn:
+        await conn.execute(update_run(execution_owner_id='previous-host', execution_lease_expires_at=now))
+    assert await execution_lease.reconcile_execution_leases(store.engine, 'w', now=now) == 1
+    interrupted = await store.get_run('r')
+    assert (interrupted['status'], interrupted['status_reason']) == ('failed', execution_lease.INTERRUPTED_REASON)
+
+    await store.append_event(run_id='r', sequence=1, event_type='run.completed', data=data)
+    run = await store.get_run('r')
+    assert (run['status'], run['status_reason']) == ('completed', data.get('finish_reason'))
+
+
+async def test_deferred_completion_clears_interruption_reason(store):
+    await store.create_run(run_id='r', event_id=None, binding_id=None, runner_id='runner', workspace_id='w')
+    async with store.engine.begin() as conn:
+        await conn.execute(update_run(status='failed', status_reason=execution_lease.INTERRUPTED_REASON))
+    execution_lease.defer_run_outcome(store.engine, 'w', 'r', 'completed', None, None)
+    await execution_lease.reconcile_execution_leases(store.engine, 'w')
+    run = await store.get_run('r')
+    assert (run['status'], run['status_reason']) == ('completed', None)
