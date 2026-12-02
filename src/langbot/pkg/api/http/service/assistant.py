@@ -147,6 +147,8 @@ def _extract_document(name: str, mime: str, content: bytes) -> str:
     if len(text) > MAX_DOCUMENT_TEXT:
         raise ValueError('Extracted document text exceeds limit')
     return text
+
+
 class AssistantError(Exception):
     def __init__(self, code: str, status: int = 409):
         self.code = code
