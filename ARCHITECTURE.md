@@ -31,14 +31,6 @@ If a change modifies SDK entities, component APIs, action protocols, `lbp rt`, o
 
 ## Startup Path
 
-Workflows are a fourth processor kind alongside Pipeline, Agent and plugin event
-processors. `Bot.event_bindings` selects a Workspace-owned workflow for message
-events. `WorkflowService` creates a fresh executor for each run and persists its
-node records; `WorkflowRuntime` carries the Workspace execution context and the
-receiving adapter's senders. Manual HTTP/MCP runs require runtime-operation
-permission and collect replies without sending through a bot. See
-`docs/development/workflow-system.md` for the runtime and persistence boundaries.
-
 The process entrypoint is small and layered:
 
 1. `main.py` delegates to `langbot.__main__.main()`.
@@ -64,6 +56,8 @@ LangBot/
 │   │   ├── pipeline/               # Message routing and pipeline stages
 │   │   ├── provider/               # Model providers and Host-owned tools
 │   │   ├── agent/                  # Agent/Runner orchestration and run state
+│   │   ├── workflow/               # Workflow processor engine (graph, flow walker, steps)
+│   │   ├── schedule/               # Scheduled tasks and chat reminders
 │   │   ├── plugin/                 # LangBot-side Plugin Runtime connector/handler
 │   │   ├── box/                    # LangBot-side Box service/connector
 │   │   ├── skill/                  # Skill metadata/activation integration
@@ -114,7 +108,7 @@ MCP client
 Inbound platform messages enter through adapter-specific SDK callbacks. The common path is:
 
 1. A platform adapter under `pkg/platform/sources/` converts platform-specific events into SDK message/event entities.
-2. `RuntimeBot` in `pkg/platform/botmgr.py` selects the route, creates the entry `Query`, binds the bot message policy and fires `*MessageReceived`. Plugin commands match next and run directly; other messages are discarded, pushed to webhooks, handed to an Agent, or sent to the message aggregator for a Chat (pipeline). See [Bot message policy and message lifecycle](dev-docs/architecture/message-policy.md).
+2. `RuntimeBot` in `pkg/platform/botmgr.py` selects the route, creates the entry `Query`, binds the bot message policy and fires `*MessageReceived`. Plugin commands match next and run directly; other messages are discarded, pushed to webhooks, handed to an Agent or a workflow, or sent to the message aggregator for a Chat (pipeline). See [Bot message policy and message lifecycle](dev-docs/architecture/message-policy.md).
 3. `MessageAggregator` batches/normalizes messages before adding a `Query` to `QueryPool`.
 4. `Controller` in `pkg/pipeline/controller.py` selects queries subject to global pipeline concurrency and per-session concurrency.
 5. `RuntimePipeline` in `pkg/pipeline/pipelinemgr.py` runs configured pipeline stages using a responsibility-chain style executor that supports generator stages.
@@ -123,12 +117,26 @@ Inbound platform messages enter through adapter-specific SDK callbacks. The comm
 
 Pipeline components are registered by decorators and package import side effects. When adding a new stage, loader, runner, or adapter, check the corresponding preregistration mechanism instead of inventing a second registry.
 
+## Workflows
+
+Workflows are a processor kind alongside Chats (Pipelines), Agents and plugin event
+processors. A graph holds one start step per trigger (message, command, platform
+event, schedule, webhook); `Bot.event_bindings` route message and platform events to
+a Workspace-owned workflow (`target_type: workflow`), and commands, schedules and
+webhooks start it directly. `WorkflowService` (`api/http/service/workflow.py`) runs
+`workflow/flow.py`, which walks one path (branches, loops, delays) and reaches
+LangBot only through the Execution API (`api/application/workflow_operations.py`).
+Runs, steps, versions and data tables are persisted; runs appear in monitoring as
+source `workflow`, in the in-flight bar, in logs and in telemetry. Manual HTTP/MCP
+test runs require runtime-operation permission and collect replies without sending
+through a bot. See `dev-docs/architecture/workflow-system.md`.
+
 ## Platform Layer
 
 Platform code lives under `pkg/platform/`.
 
 - `botmgr.py` owns runtime bots, routing rules, event logging, webhook pushing, and adapter lifecycle.
-- Bots store `message_policy` (trigger, safety, general output and plugin enablement; routes may override it) and exclusive Agent/Pipeline routes in `event_bindings` and independent plugin subscriptions in `plugin_processors` (`processor_uuid`, `enabled`). Subscriptions resolve event patterns from the installed Runner and fan out alongside the primary route. Configuration, state, debug and run logs belong to the reusable processor instance.
+- Bots store `message_policy` (trigger, safety, general output and plugin enablement; routes may override it) and exclusive Agent/Pipeline/Workflow routes in `event_bindings` and independent plugin subscriptions in `plugin_processors` (`processor_uuid`, `enabled`). Subscriptions resolve event patterns from the installed Runner and fan out alongside the primary route. Configuration, state, debug and run logs belong to the reusable processor instance.
 - `sources/` contains adapter implementations. Each adapter subclasses `langbot_plugin.api.definition.abstract.platform.adapter.AbstractMessagePlatformAdapter` from the SDK.
 - Platform entities such as `MessageChain`, `Image`, `At`, `Voice`, and events come from the SDK (`sdk/`, `langbot_plugin`), not from Core.
 - `pkg/platform/image_urls.py` renews image references in authorized monitoring/history responses and before Host model attempts without downloading. The shared resource URL catalog persists renewed URLs behind stable references. OneBot connection-local state in `adapters/aiocqhttp/image_urls.py` identifies the implementation lazily and reuses NapCat credentials until their returned TTL expires. Other implementations use standard `get_msg` when the URL's creation or last successful check is at least 30 minutes old. URLs can be shared across Workspaces; bot ownership checks, credentials and original message identities remain scoped to their connection.

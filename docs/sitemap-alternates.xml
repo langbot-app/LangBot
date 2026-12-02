@@ -1807,6 +1807,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/lbctl" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/deploy/mcp-server</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/mcp-server" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/deploy/mcp-server</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/mcp-server" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/deploy/mcp-server</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/mcp-server" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/deploy/settings</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/settings" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/settings" />
@@ -6152,6 +6173,27 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/mattermost" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/mattermost" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/mattermost" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/usage/platforms/proactive-messages</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/usage/platforms/proactive-messages</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/usage/platforms/proactive-messages</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/usage/platforms/qq/aiocqhttp/lagrange</loc>
