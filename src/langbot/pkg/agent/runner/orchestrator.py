@@ -370,7 +370,8 @@ class AgentRunOrchestrator:
             'state_context': state_context,
         }
 
-        seen_sequences: set[int] = set()
+        contiguous_sequence = 0
+        sequences_after_gap: set[int] = set()
         last_sequence = 0
         assistant_transcript_written = False
         terminal_status: str | None = None
@@ -511,14 +512,14 @@ class AgentRunOrchestrator:
                         if sequence is not None:
                             try:
                                 sequence_int = int(sequence)
-                            except (TypeError, ValueError):
+                            except (TypeError, ValueError, OverflowError):
                                 self.ap.logger.warning(
                                     f'Runner {descriptor.id} returned invalid result sequence: {sequence}'
                                 )
                                 sequence_int = last_sequence + 1
                                 result_dict['sequence'] = sequence_int
                             else:
-                                if sequence_int in seen_sequences:
+                                if 0 < sequence_int <= contiguous_sequence or sequence_int in sequences_after_gap:
                                     self.ap.logger.warning(
                                         f'Runner {descriptor.id} returned duplicate result sequence '
                                         f'{sequence_int} for run {run_id}; dropping duplicate'
@@ -536,13 +537,18 @@ class AgentRunOrchestrator:
                                         f'Runner {descriptor.id} result sequence gap or out-of-order '
                                         f'for run {run_id}: previous={last_sequence}, current={sequence_int}'
                                     )
-                                seen_sequences.add(sequence_int)
-                                last_sequence = max(last_sequence, sequence_int)
                         else:
                             sequence_int = last_sequence + 1
                             result_dict['sequence'] = sequence_int
-                            seen_sequences.add(sequence_int)
-                            last_sequence = sequence_int
+                        # Keep only out-of-order entries until the contiguous prefix catches up.
+                        if sequence_int == contiguous_sequence + 1:
+                            contiguous_sequence = sequence_int
+                            while contiguous_sequence + 1 in sequences_after_gap:
+                                contiguous_sequence += 1
+                                sequences_after_gap.remove(contiguous_sequence)
+                        else:
+                            sequences_after_gap.add(sequence_int)
+                        last_sequence = max(last_sequence, sequence_int)
 
                         result_type = result_dict.get('type')
                         if result_type and not self.result_normalizer.validate_payload(
@@ -624,8 +630,6 @@ class AgentRunOrchestrator:
                                 descriptor,
                                 run_id=run_id,
                             )
-                            await self.result_normalizer.normalize(result_dict, descriptor)
-                            continue
 
                         if result_type == 'run.completed':
                             terminal_status = 'completed'
@@ -821,11 +825,17 @@ class AgentRunOrchestrator:
             if finalized is None:
                 execution_outcome = 'cancelled'
                 execution_error = 'cancelled'
-                await self._finalize_run(
-                    run_id=run_id,
-                    status='cancelled',
-                    status_reason='consumer_cancelled',
-                    usage=terminal_usage,
+
+                async def record_cancellation():
+                    await self._finalize_run(
+                        run_id=run_id,
+                        status='cancelled',
+                        status_reason='consumer_cancelled',
+                        usage=terminal_usage,
+                    )
+
+                await _await_run_cleanup(
+                    record_cancellation, self.ap.logger, f'Failed to record cancellation for run {run_id}'
                 )
             else:
                 status = finalized.get('status', 'unknown')
@@ -925,21 +935,20 @@ class AgentRunOrchestrator:
                     f'Failed to release input asset references for run {run_id}',
                 )
                 cleanup_cancellation = cleanup_cancellation or input_cancellation
-            session = await self._session_registry.unregister(run_id)
-            await reply_streams.close()
-            pending_steering = session.get('steering_queue', []) if session else []
-            if pending_steering:
+
+            async def close_session():
+                session = await self._session_registry.unregister(run_id)
                 try:
-                    await self.journal.write_steering_dropped_audits(
-                        pending_steering,
-                        run_id,
-                        descriptor.id,
-                    )
-                except Exception as exc:
-                    self.ap.logger.warning(
-                        f'Failed to write dropped steering audit for run {run_id}: {exc}',
-                        exc_info=True,
-                    )
+                    await reply_streams.close()
+                finally:
+                    pending_steering = session.get('steering_queue', []) if session else []
+                    if pending_steering:
+                        await self.journal.write_steering_dropped_audits(pending_steering, run_id, descriptor.id)
+
+            session_cancellation = await _await_run_cleanup(
+                close_session, self.ap.logger, f'Failed to close Runner session for run {run_id}'
+            )
+            cleanup_cancellation = cleanup_cancellation or session_cancellation
 
             if cleanup_cancellation is not None and cleanup_original_error is None:
                 raise cleanup_cancellation
