@@ -241,11 +241,13 @@ def test_zip_upload_rejects_nonstandard_skill_metadata(
 # ── parse_frontmatter ───────────────────────────────────────────────────
 
 
-def test_parse_frontmatter_extracts_metadata_and_instructions():
-    content = "---\nname: foo\ndescription: bar\n---\n\nDo the thing.\n"
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_parse_frontmatter_extracts_metadata_and_instructions(newline):
+    body = f"  Do the thing.{newline}Continue.{newline}"
+    content = newline.join(["---", "name: foo", "description: bar", "---", "", body])
     metadata, instructions = parse_frontmatter(content)
     assert metadata == {"name": "foo", "description": "bar"}
-    assert instructions == "Do the thing.\n"
+    assert instructions == body
 
 
 def test_parse_frontmatter_without_leading_marker_returns_whole_body():
@@ -538,6 +540,19 @@ def test_create_skill_imports_external_package_by_copy(tmp_path):
     # Copied into an immutable content-addressed revision; extra file came along.
     assert os.path.isfile(os.path.join(created["package_root"], "extra.txt"))
     assert created["package_root"] != os.path.realpath(src)
+
+
+def test_published_skill_preserves_instruction_line_endings(tmp_path):
+    store = _make_store(tmp_path)
+    body = "  First line.\r\nSecond line.\n"
+    created = store.create_skill({"name": "demo", "instructions": body})
+    updated = store.update_skill(
+        "demo", {"description": "Updated"}, base_revision=created["revision"]
+    )
+    for skill in (created, updated):
+        assert skill["instructions"] == body
+        markdown = Path(skill["package_root"]) / "SKILL.md"
+        assert markdown.read_bytes().endswith(b"---\n\n" + body.encode())
 
 
 def test_create_skill_import_preserves_agent_skills_frontmatter(tmp_path):
