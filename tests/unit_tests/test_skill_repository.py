@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.skill.repository import SkillRepository, SkillRevisionConflictError
+from langbot.pkg.skill.repository import SkillRepository, SkillRevisionConflictError, SkillRevisionListingUnavailable
 from langbot_plugin.skill_store import SkillRevisionMismatchError
 
 
@@ -74,6 +74,16 @@ def test_repository_locks_are_workspace_scoped(tmp_path):
     first = repository._workspace_lock('workspace-a')
     assert repository._workspace_lock('workspace-a') is first
     assert repository._workspace_lock('workspace-b') is not first
+
+
+@pytest.mark.asyncio
+async def test_filesystem_retained_revision_listing_is_unavailable(tmp_path):
+    repository = _repository(tmp_path)
+    with pytest.raises(SkillRevisionListingUnavailable) as error:
+        await repository.list_retained_revisions(_CONTEXT, 'demo', 25, None)
+    assert error.value.error_code == 'skill_revision_listing_unavailable'
+    assert error.value.status_code == 501
+    assert not (tmp_path / 'skill-store').exists()
 
 
 @pytest.mark.asyncio

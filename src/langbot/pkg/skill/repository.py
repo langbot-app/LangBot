@@ -26,6 +26,11 @@ from ..utils.bounded_executor import blocking_work_scope, run_blocking_atomic
 _MAX_SKILL_RESOURCE_BYTES = 256 * 1024
 
 
+class SkillRevisionListingUnavailable(Exception):
+    error_code = 'skill_revision_listing_unavailable'
+    status_code = 501
+
+
 def _resolve_resource_under(package_root: str, path: str) -> tuple[str, str]:
     """Resolve a Skill-relative path, refusing escapes and symlinked files.
 
@@ -157,6 +162,14 @@ class SkillRepository:
 
     async def list_skills(self, context: TenantContext) -> list[dict]:
         return await self._call(context, 'list_skills')
+
+    async def list_retained_revisions(
+        self, context: TenantContext, name: str, limit: int, after_revision: str | None
+    ) -> dict:
+        execution_context = await self._validated_execution_context(context)
+        if self._database is None:
+            raise SkillRevisionListingUnavailable
+        return await self._database.list_retained_revisions(execution_context, name, limit, after_revision)
 
     async def get_skill(
         self,

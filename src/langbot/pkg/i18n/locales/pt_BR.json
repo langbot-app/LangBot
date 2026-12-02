@@ -47,6 +47,7 @@
   "The bot route changed. Read the current binding.": "A rota do bot mudou. Leia o vínculo atual.",
   "Skill not found": "Skill não encontrada",
   "Skill package name must match the requested Skill": "O nome do pacote da Skill deve corresponder à Skill solicitada",
+  "Listing retained Skill revisions requires database persistence.": "A listagem de revisões retidas de Skills requer persistência em banco de dados.",
   "file and base_revision are required": "file e base_revision são obrigatórios",
   "Skill package exceeds the 10MB upload limit": "O pacote da Skill excede o limite de envio de 10MB",
   "Agent runner not found: {runner}. Open Plugins to check installation, enablement and permissions. If startup failed, check the installation task and runtime logs, then retry.": "Runner do Agente não encontrado: {runner}. Abra Plugins para verificar a instalação, a ativação e as permissões. Se a inicialização falhou, verifique a tarefa de instalação e os logs do ambiente de execução e tente novamente.",

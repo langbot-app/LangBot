@@ -20,6 +20,7 @@ from ....workspace.errors import WorkspaceNotFoundError
 from ....core import app
 from ....i18n import t
 from ....telemetry import usage
+from ....skill.repository import SkillRevisionListingUnavailable
 from ....skill.utils import parse_frontmatter
 from ....utils import httpclient
 from ..context import ExecutionContext
@@ -104,6 +105,16 @@ class SkillService:
 
     async def get_skill_by_name(self, context: TenantContext, name: str) -> Optional[dict]:
         return await self.get_skill(context, name)
+
+    async def list_skill_revisions(
+        self, context: TenantContext, skill_name: str, limit: int, after_revision: str | None
+    ) -> dict:
+        try:
+            return await self._repository().list_retained_revisions(context, skill_name, limit, after_revision)
+        except SkillRevisionListingUnavailable as exc:
+            raise SkillRevisionListingUnavailable(
+                t('Listing retained Skill revisions requires database persistence.')
+            ) from exc
 
     async def get_skill_package(
         self,

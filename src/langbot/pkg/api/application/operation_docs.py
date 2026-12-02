@@ -2240,6 +2240,14 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='read',
         exposure='none',
     ),
+    'skill.revision.list': OperationDoc(
+        domain='skill',
+        label={'zh_Hans': '列出保留的技能版本', 'en_US': 'List Retained Skill Revisions'},
+        summary='List the retained revisions and current revision of a database-backed Skill.',
+        description='Requires resource.view. Results are sorted by revision digest. Pass next_after_revision as after_revision to continue. first_recorded_at records when this content was first stored.',
+        risk='read',
+        exposure='all',
+    ),
     'skill.package.preview': OperationDoc(
         domain='skill',
         label={'zh_Hans': '预览技能整包更新', 'en_US': 'Preview Skill Package Update'},

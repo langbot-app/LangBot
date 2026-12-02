@@ -30,6 +30,7 @@ from langbot.pkg.api.application import ApplicationAPI
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.http.controller.groups.files import FilesRouterGroup
+from langbot.pkg.api.http.controller.groups.operations import OperationsRouterGroup
 from langbot.pkg.api.http.controller.groups.skills import SkillsRouterGroup
 from langbot.pkg.api.http.controller.groups.user import UserRouterGroup
 from langbot.pkg.api.http.controller.groups.workspaces import WorkspacesRouterGroup
@@ -300,7 +301,13 @@ async def replicas(tmp_path, monkeypatch, persistence_case):
         application.skill_mgr = SkillManager(application)
         await application.skill_mgr.initialize()
         http = Quart('skill-replica-' + name)
-        for router in (UserRouterGroup, WorkspacesRouterGroup, SkillsRouterGroup, FilesRouterGroup):
+        for router in (
+            UserRouterGroup,
+            WorkspacesRouterGroup,
+            SkillsRouterGroup,
+            FilesRouterGroup,
+            OperationsRouterGroup,
+        ):
             await router(application, http).initialize()
         binding = await application.workspace_service.get_execution_binding()
         replica.client = http.test_client()
@@ -432,6 +439,58 @@ async def test_skill_publications_survive_cache_loss_and_replica_cas(replicas):
     await b.app.skill_mgr.ensure_loaded(b.context)
     assert b.app.skill_mgr.get_skill_by_name(b.context, _NAME) is None
     assert await (await fresh.client.get(package_url, headers=headers)).get_data() == original_package
+
+
+@pytest.mark.contract('skill_publication_recovery')
+async def test_list_retained_skill_revisions(replicas):
+    a, b = replicas.a, replicas.b
+    headers = _auth(replicas.token, a.context.workspace_uuid)
+    url = '/api/v1/operations/skill.revision.list'
+    query = {'skill_name': _NAME, 'limit': 1}
+    catalog = await (await a.client.get('/api/v1/operations?domain=skill', headers=headers)).get_json()
+    assert any(item['id'] == 'skill.revision.list' for item in catalog['operations'])
+    description = await (await a.client.get(url, headers=headers)).get_json()
+    assert description['permission'] == 'resource.view' and description['side_effect'] is False
+    for invalid in ({'limit': 0}, {'limit': 101}, {'after_revision': 'bad'}):
+        response = await b.client.post(url, headers=headers, json={**query, **invalid})
+        assert response.status_code == 400 and (await response.get_json())['code'] == 'invalid_input'
+
+    created = await _data(
+        await a.client.post('/api/v1/skills', headers=headers, json={'name': _NAME, 'description': 'one'})
+    )
+    original = created['skill']['revision']
+    skill_url = f'/api/v1/skills/{_NAME}'
+    package = await a.client.get(f'{skill_url}/package?revision={original}', headers=headers)
+    assert package.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(await package.get_data())) as archive:
+        with io.TextIOWrapper(archive.open('SKILL.md'), encoding='utf-8') as source:
+            markdown = source.read()
+    file_url = f'{skill_url}/files/SKILL.md'
+    changed = await _data(
+        await b.client.put(
+            file_url, headers=headers, json={'base_revision': original, 'content': markdown + 'New step.'}
+        )
+    )
+    other = changed['revision']
+    assert other != original
+    restored = await _data(
+        await a.client.put(file_url, headers=headers, json={'base_revision': other, 'content': markdown})
+    )
+    assert restored['revision'] == original
+    first = await _data(await b.client.post(url, headers=headers, json=query))
+    second = await _data(
+        await a.client.post(url, headers=headers, json={**query, 'after_revision': first['next_after_revision']})
+    )
+    assert first['current_revision'] == second['current_revision'] == original
+    assert [first['revisions'][0]['revision'], second['revisions'][0]['revision']] == sorted([original, other])
+    assert first['revisions'][0]['first_recorded_at'].endswith('+00:00')
+    assert second['next_after_revision'] is None
+    last = second['revisions'][0]['revision']
+    empty = await _data(await b.client.post(url, headers=headers, json={**query, 'after_revision': last}))
+    assert empty == {'skill_name': _NAME, 'current_revision': original, 'revisions': [], 'next_after_revision': None}
+    await _data(await a.client.delete(skill_url, headers=headers))
+    missing = await b.client.post(url, headers=headers, json=query)
+    assert missing.status_code == 404 and (await missing.get_json())['code'] == 'resource_not_found'
 
 
 @pytest.mark.contract('persistent_media_isolation')

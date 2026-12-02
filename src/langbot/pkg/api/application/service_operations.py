@@ -10,6 +10,7 @@ from functools import lru_cache
 from uuid import UUID
 
 from pydantic import Field, create_model
+from typing_extensions import TypedDict
 
 from ..authz import Permission, require_permission
 from ..context import PrincipalType
@@ -1692,6 +1693,24 @@ class ModelListInput(Input):
     include_secret: bool = False
 
 
+class SkillRevisionListInput(Input):
+    skill_name: str = Field(min_length=1, max_length=64)
+    limit: int = Field(default=25, ge=1, le=100)
+    after_revision: str | None = Field(default=None, pattern=r'^sha256:[0-9a-f]{64}$')
+
+
+class RetainedSkillRevision(TypedDict):
+    revision: str
+    first_recorded_at: str
+
+
+class SkillRevisionPage(TypedDict):
+    skill_name: str
+    current_revision: str
+    revisions: list[RetainedSkillRevision]
+    next_after_revision: str | None
+
+
 class BotUUIDInput(Input):
     bot_uuid: str = Field(min_length=1, description='UUID of the bot; get it from bot.list')
 
@@ -1933,6 +1952,14 @@ def _special_operations():
             PushHookInput,
             dict,
             True,
+            principals=members,
+        ),
+        Operation(
+            'skill.revision.list',
+            Permission.RESOURCE_VIEW,
+            lambda ap, context, payload: ap.skill_service.list_skill_revisions(context, **payload.model_dump()),
+            SkillRevisionListInput,
+            SkillRevisionPage,
             principals=members,
         ),
         Operation(

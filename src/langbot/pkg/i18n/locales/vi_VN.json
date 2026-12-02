@@ -47,6 +47,7 @@
   "The bot route changed. Read the current binding.": "Tuyến của bot đã thay đổi. Hãy kiểm tra liên kết hiện tại.",
   "Skill not found": "Không tìm thấy Skill",
   "Skill package name must match the requested Skill": "Tên Skill trong gói phải khớp với Skill được yêu cầu",
+  "Listing retained Skill revisions requires database persistence.": "Để liệt kê các phiên bản kỹ năng được giữ lại, cần lưu dữ liệu trong cơ sở dữ liệu.",
   "file and base_revision are required": "Cần cung cấp file và base_revision",
   "Skill package exceeds the 10MB upload limit": "Gói Skill vượt quá giới hạn tải lên 10MB",
   "Agent runner not found: {runner}. Open Plugins to check installation, enablement and permissions. If startup failed, check the installation task and runtime logs, then retry.": "Không tìm thấy trình chạy Agent: {runner}. Mở trang Plugin để kiểm tra cài đặt, kích hoạt và quyền. Nếu khởi động thất bại, hãy kiểm tra tác vụ cài đặt và nhật ký runtime rồi thử lại.",
