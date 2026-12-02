@@ -126,6 +126,8 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | 路由状态 | `bot.routes.status`<br/>`workspace.bot.routes.status()` | 读 | `resource.view` |
 | 机器人运行时状态 | `bot.runtime.get`<br/>`workspace.bot.runtime.get()` | 读 | `resource.view` |
 | 更新机器人 | `bot.update`<br/>`workspace.bot.update()` | 写 | `resource.manage` |
+| 同步平台命令 | `bot.platform_commands.sync`<br/>`workspace.bot.platform_commands.sync()` | 写 | `resource.manage` |
+| 查看机器人插件注册 | `bot.plugin.registrations.list`<br/>`workspace.bot.plugin.registrations.list()` | 读 | `resource.view` |
 
 ### 扩展 (`extension`)
 
@@ -193,6 +195,8 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | 按供应商列出重排模型 | `model.rerank.list_by_provider`<br/>`workspace.model.rerank.list_by_provider()` | 读 | `resource.view` |
 | 测试重排模型 | `model.rerank.test`<br/>`workspace.model.rerank.test()` | 写 | `provider_secret.manage` |
 | 更新重排模型 | `model.rerank.update`<br/>`workspace.model.rerank.update()` | 写 | `provider_secret.manage` |
+| 列出语音识别模型 | `model.asr.list`<br/>`workspace.model.asr.list()` | 读 | `resource.view` |
+| 列出语音合成模型 | `model.tts.list`<br/>`workspace.model.tts.list()` | 读 | `resource.view` |
 
 ### 监控审计 (`monitoring`)
 
@@ -252,6 +256,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | 搜索插件市场 | `plugin.marketplace.search`<br/>`workspace.plugin.marketplace.search()` | 读 | `resource.view` |
 | 插件说明文档 | `plugin.readme`<br/>`workspace.plugin.readme()` | 读 | `resource.view` |
 | 插件 Webhook 地址 | `plugin.webhooks`<br/>`workspace.plugin.webhooks()` | 读 | `resource.view` |
+| 列出插件命令 | `plugin.commands.list`<br/>`workspace.plugin.commands.list()` | 读 | `resource.view` |
 
 ### 模型供应商 (`provider`)
 
@@ -271,6 +276,23 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | --- | --- | --- | --- |
 | 请求器详情 | `requester.get`<br/>`workspace.requester.get()` | 读 | `resource.view` |
 | 请求器列表 | `requester.list`<br/>`workspace.requester.list()` | 读 | `resource.view` |
+
+### 定时任务 (`schedule`)
+
+| 操作 | ID 与方法 | 风险 | 授予者需要 |
+| --- | --- | --- | --- |
+| 归档定时任务 | `schedule.archive`<br/>`workspace.schedule.archive()` | 高危 | `resource.manage` |
+| 创建定时任务 | `schedule.create`<br/>`workspace.schedule.create()` | 高危 | `resource.manage` |
+| 删除定时任务 | `schedule.delete`<br/>`workspace.schedule.delete()` | 高危 | `resource.manage` |
+| 定时任务详情 | `schedule.get`<br/>`workspace.schedule.get()` | 读 | `resource.view` |
+| 定时任务列表 | `schedule.list`<br/>`workspace.schedule.list()` | 读 | `resource.view` |
+| 暂停定时任务 | `schedule.pause`<br/>`workspace.schedule.pause()` | 写 | `resource.manage` |
+| 预览定时任务 | `schedule.preview`<br/>`workspace.schedule.preview()` | 读 | `resource.view` |
+| 恢复定时任务 | `schedule.resume`<br/>`workspace.schedule.resume()` | 写 | `resource.manage` |
+| 取消定时任务运行 | `schedule.run_cancel`<br/>`workspace.schedule.run_cancel()` | 高危 | `resource.manage` |
+| 定时任务运行记录 | `schedule.runs`<br/>`workspace.schedule.runs()` | 读 | `resource.view` |
+| 立即触发定时任务 | `schedule.trigger`<br/>`workspace.schedule.trigger()` | 高危 | `resource.manage` |
+| 更新定时任务 | `schedule.update`<br/>`workspace.schedule.update()` | 高危 | `resource.manage` |
 
 ### 技能 (`skill`)
 
@@ -292,6 +314,12 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | 操作 | ID 与方法 | 风险 | 授予者需要 |
 | --- | --- | --- | --- |
 | 基础数据统计 | `stats.basic`<br/>`workspace.stats.basic()` | 读 | `resource.view` |
+
+### 系统 (`system`)
+
+| 操作 | ID 与方法 | 风险 | 授予者需要 |
+| --- | --- | --- | --- |
+| 系统信息 | `system.info`<br/>`workspace.system.info()` | 读 | `workspace.view` |
 
 ### 任务 (`task`)
 
@@ -316,10 +344,40 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | 查看代码仓库 | `web.repository.files`<br/>`workspace.web.repository.files()` | 读 | `runtime.operate` |
 | 联网搜索 | `web.search`<br/>`workspace.web.search()` | 读 | `runtime.operate` |
 
+### 工作流 (`workflow`)
+
+工作流、运行记录、历史版本，以及「数据表」步骤使用的工作区数据表。更新时传入的 graph 会替换整个图；参见[工作流](/zh/usage/workflows)。
+
+| 操作 | ID 与方法 | 风险 | 授予者需要 |
+| --- | --- | --- | --- |
+| 复制工作流 | `workflow.copy`<br/>`workspace.workflow.copy()` | 写 | `resource.manage` |
+| 创建工作流 | `workflow.create`<br/>`workspace.workflow.create()` | 写 | `resource.manage` |
+| 删除工作流 | `workflow.delete`<br/>`workspace.workflow.delete()` | 高危 | `resource.manage` |
+| 查看工作流运行 | `workflow.execution.get`<br/>`workspace.workflow.execution.get()` | 读 | `resource.view` |
+| 工作流运行记录 | `workflow.execution.list`<br/>`workspace.workflow.execution.list()` | 读 | `resource.view` |
+| 查看工作流 | `workflow.get`<br/>`workspace.workflow.get()` | 读 | `resource.view` |
+| 列出工作流 | `workflow.list`<br/>`workspace.workflow.list()` | 读 | `resource.view` |
+| 工作流可用步骤 | `workflow.options`<br/>`workspace.workflow.options()` | 读 | `resource.view` |
+| 创建数据表 | `workflow.table.create`<br/>`workspace.workflow.table.create()` | 写 | `resource.manage` |
+| 删除数据表 | `workflow.table.delete`<br/>`workspace.workflow.table.delete()` | 高危 | `resource.manage` |
+| 查看数据表 | `workflow.table.get`<br/>`workspace.workflow.table.get()` | 读 | `resource.view` |
+| 数据表列表 | `workflow.table.list`<br/>`workspace.workflow.table.list()` | 读 | `resource.view` |
+| 新增数据表行 | `workflow.table.row.add`<br/>`workspace.workflow.table.row.add()` | 写 | `resource.manage` |
+| 删除数据表行 | `workflow.table.row.delete`<br/>`workspace.workflow.table.row.delete()` | 高危 | `resource.manage` |
+| 查询数据表行 | `workflow.table.row.list`<br/>`workspace.workflow.table.row.list()` | 读 | `resource.view` |
+| 更新数据表行 | `workflow.table.row.update`<br/>`workspace.workflow.table.row.update()` | 写 | `resource.manage` |
+| 更新数据表 | `workflow.table.update`<br/>`workspace.workflow.table.update()` | 写 | `resource.manage` |
+| 试运行工作流 | `workflow.test`<br/>`workspace.workflow.test()` | 写 | `runtime.operate` |
+| 更新工作流 | `workflow.update`<br/>`workspace.workflow.update()` | 写 | `resource.manage` |
+| 查看工作流版本 | `workflow.version.get`<br/>`workspace.workflow.version.get()` | 读 | `resource.view` |
+| 工作流历史版本 | `workflow.version.list`<br/>`workspace.workflow.version.list()` | 读 | `resource.view` |
+| 恢复工作流版本 | `workflow.version.restore`<br/>`workspace.workflow.version.restore()` | 写 | `resource.manage` |
+
 ### 工作区 (`workspace`)
 
 | 操作 | ID 与方法 | 风险 | 授予者需要 |
 | --- | --- | --- | --- |
 | 工作区语言 | `workspace.language.get`<br/>`workspace.workspace.language.get()` | 读 | `workspace.view` |
+| 工作区时区 | `workspace.timezone.get`<br/>`workspace.workspace.timezone.get()` | 读 | `workspace.view` |
 
 `workspace.language.get` 返回 `{"language": "zh_Hans", "supported_languages": [...]}`。`language` 是工作区设置中的消息语言（默认 `en_US`），与成员个人的 WebUI 语言无关。插件和 Agent 可据此本地化回复与生成内容；修改语言仍只能由成员操作。

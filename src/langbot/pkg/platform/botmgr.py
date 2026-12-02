@@ -2422,7 +2422,7 @@ class RuntimeBot:
             self.ap, self.execution_context, session, 'event_reply', {'text': text or '[message]'}, message_chain=chain
         )
 
-    async def _record_workflow_conversation(self, event, workflow, message, kind, chat, runtime):
+    async def _record_workflow_conversation(self, event, workflow, message, kind, chat, runtime, failed=False):
         """Put what was said into the message records, like a Chat does."""
         from ..persistence.session_summary_contract import build_monitoring_session_id
 
@@ -2444,7 +2444,10 @@ class RuntimeBot:
             parent = None
             if not runtime.recorded:
                 parent = await service.record_message(
-                    self.execution_context, message_content=event.message_chain.model_dump(), **shared
+                    self.execution_context,
+                    message_content=event.message_chain.model_dump(),
+                    status='error' if failed else 'success',
+                    **shared,
                 )
             for chain in runtime.replies:
                 await service.record_message(
@@ -2750,7 +2753,7 @@ class RuntimeBot:
                 failure_code, reason = 'runner_failed', str(exc)
             if is_message and not listening and not runtime.depth:
                 await self._record_workflow_conversation(
-                    event, workflow, message_context, reply_type, reply_id, runtime
+                    event, workflow, message_context, reply_type, reply_id, runtime, failed=failure_code is not None
                 )
         return await self._record_event_route_trace(
             event_type=event.type,

@@ -354,3 +354,68 @@ async def test_workflow_versions(tmp_path):
 
 async def _noop(*args, **kwargs):
     return None
+
+
+def test_workflow_usage_counters():
+    from langbot.pkg.telemetry import usage
+
+    ap = SimpleNamespace(instance_config=SimpleNamespace(data={}))
+    usage._workspaces.pop('ws-usage', None)
+    usage.inc(ap, 'ws-usage', 'workflow.run', trigger='schedule', outcome='failed')
+    usage.inc(ap, 'ws-usage', 'workflow.run', trigger='bogus', outcome='ok')
+    usage.inc(ap, 'ws-usage', 'workflow.step', step='loop', outcome='ok')
+    usage.inc(ap, 'ws-usage', 'workflow.step', step='made_up', outcome='weird')
+    entries = {(m, tuple(d.values())): c for m, d, c in usage.take_batch('ws-usage')['c']}
+    assert entries == {
+        ('workflow.run', ('schedule', 'failed')): 1,
+        ('workflow.run', ('other', 'ok')): 1,
+        ('workflow.step', ('loop', 'ok')): 1,
+        ('workflow.step', ('other', 'other')): 1,
+    }
+    usage._workspaces.pop('ws-usage', None)
+
+
+def test_step_catalog_matches_telemetry():
+    from langbot.pkg.telemetry.usage import WORKFLOW_STEPS
+    from langbot.pkg.workflow.graph import CATALOG
+
+    assert set(WORKFLOW_STEPS) == set(CATALOG)
+
+
+@pytest.mark.asyncio
+async def test_stale_runs_are_failed(tmp_path):
+    import datetime
+
+    from langbot.pkg.api.http.service.workflow import WorkflowService
+    from langbot.pkg.entity.persistence.workflow import WorkflowExecution
+
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "stale.db"}')
+    async with engine.begin() as conn:
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[WorkflowExecution.__table__]))
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    async with engine.begin() as conn:
+        for uuid, hours, status in (('old', 30, 'running'), ('new', 2, 'running'), ('done', 30, 'completed')):
+            await conn.execute(
+                sa.insert(WorkflowExecution).values(
+                    uuid=uuid,
+                    workspace_uuid='ws',
+                    workflow_uuid='wf',
+                    status=status,
+                    trigger='message',
+                    session_id='s',
+                    input_text='',
+                    started_at=now - datetime.timedelta(hours=hours),
+                )
+            )
+
+    async def execute(*args, **kwargs):
+        async with engine.begin() as conn:
+            return await conn.execute(*args, **kwargs)
+
+    service = WorkflowService(SimpleNamespace(persistence_mgr=SimpleNamespace(execute_async=execute)))
+    assert await service.fail_stale_runs('ws') == 1
+    assert await service.fail_stale_runs('other') == 0
+    async with engine.begin() as conn:
+        rows = dict((await conn.execute(sa.select(WorkflowExecution.uuid, WorkflowExecution.status))).all())
+    assert rows == {'old': 'failed', 'new': 'running', 'done': 'completed'}
+    await engine.dispose()

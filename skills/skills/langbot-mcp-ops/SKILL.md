@@ -125,8 +125,14 @@ A supplied `graph` replaces the entire graph. `test_workflow(workflow_uuid, text
 `runtime.operate` and returns the execution ID, status, replies and steps. An
 unsaved `graph` also requires `resource.manage` and does not change the saved workflow.
 Manual runs do not send messages to a bot; nodes requiring an explicit bot fail.
-`session_type` is `person` or `group`. Execution details are available through
-`GET /api/v1/workflows/<uuid>/executions/<execution_uuid>`.
+`session_type` is `person` or `group`. `list_workflow_runs(workflow_uuid, status?)` and
+`get_workflow_run(workflow_uuid, execution_uuid)` read saved runs with every step's inputs, outputs and error;
+runs of every trigger (message, command, event, schedule, webhook, called by another processor) also appear in
+`get_monitoring_executions` with `source: workflow`. `copy_workflow` makes a disabled copy without secrets;
+`delete_workflow` is refused while a bot routes to the workflow.
+Every save that changes the graph, name or timezone keeps a version (last 50): `list_workflow_versions`,
+`get_workflow_version(workflow_uuid, version)` and `restore_workflow_version` (the restored state is saved as
+the newest version, so it can be undone).
 A graph has one `start` node per trigger, and the start's `config` is the trigger: `{type: message}` (needs a bot route),
 `{type: command, name, aliases, args: [{name, required}], admin_only, bots: "all" | [bot_uuid]}`,
 `{type: schedule, cron | every (minutes), bot_uuid, targets: [{type: person|group, id}]}` evaluated in
@@ -144,7 +150,19 @@ runs an Agent; `call` (`target_type: agent|chat|workflow|event_processor`, `targ
 `{{ settings.<key> }}`; secrets come back as `***` and are kept when sent back. `{type: ask, config: {text, mode: choice|form, options: [{id, label}], fields, timeout}}` asks
 the user and branches by option id, or `else` without an answer. `{type: operation, config: {operation, params}}` uses
 an operation listed by `get_workflow_options`; adding a workspace operation needs a member (API keys cannot grant it). Any step may set `on_error: continue`.
-Test runs simulate tools and non-GET requests unless `simulate: false`. `workflow.triggers` is derived from the
+`{type: loop, config: {items, limit}}` runs the steps after branch `each` once per item (a list, lines of text, a JSON
+list or a number of times; at most 500) and reads it as `{{ loop_id.item }}`/`index`; when that path ends the next item
+starts, after the last one the flow goes on at branch `else`, where `{{ loop_id.results }}` holds what the last step of
+every pass produced. A run takes at most 1000 steps. `{type: delay, config: {amount, unit: seconds|minutes|hours}}` waits
+up to 24 hours (the bot keeps handling other messages; a restart drops the waiting run).
+`{type: table, config: {table, action: insert|find|update|delete|count, values, filters: [{column, op, value}], row_id,
+order_by, descending, limit}}` reads and writes a Workspace data table; `update`/`delete` need `row_id` or a filter.
+Manage tables with `list_workflow_data_tables`, `get_workflow_data_table`, `create_workflow_data_table(name, columns:
+[{key, label, type: text|number|boolean|date}])`, `update_workflow_data_table`, `delete_workflow_data_table` and rows with
+`list_workflow_data_table_rows(table_uuid, filters?, order_by?)`, `add_workflow_data_table_row`,
+`update_workflow_data_table_rows` and `delete_workflow_data_table_rows`. Limits: 100 tables, 50 columns, 10,000 rows.
+Test runs simulate tools and non-GET requests unless `simulate: false`; they read data tables for real but never
+write them, and do not wait at `delay`. `workflow.triggers` is derived from the
 starts; do not set it. Test a command by sending `/name args`.
 
 Slack quick setup: create a disabled `slack-omni` bot draft first, then use
@@ -186,6 +204,12 @@ with `enable_all_plugins=false` denies its AI-callable tools, while allowing its
 | `list_knowledge_bases` / `get_knowledge_base` / `retrieve_knowledge_base` | RAG knowledge bases (incl. semantic search) |
 | `list_mcp_servers` | External MCP servers LangBot connects to (as a client) |
 | `list_skills` / `get_skill` | Installed skills |
+| `list_workflows` / `get_workflow` / `get_workflow_options` / `create_workflow` / `update_workflow` / `copy_workflow` / `delete_workflow` | Manage workflows; `get_workflow_options` lists step types, platform actions and operations a graph may use |
+| `test_workflow` | Test a saved or unsaved graph; requires `runtime.operate`; simulated by default |
+| `list_workflow_runs` / `get_workflow_run` | Saved runs of a workflow with per-step inputs, outputs and errors |
+| `list_workflow_versions` / `get_workflow_version` / `restore_workflow_version` | Version history (last 50 saves) and restore |
+| `list_workflow_data_tables` / `get_workflow_data_table` / `create_workflow_data_table` / `update_workflow_data_table` / `delete_workflow_data_table` | Workspace data tables used by the workflow `table` step |
+| `list_workflow_data_table_rows` / `add_workflow_data_table_row` / `update_workflow_data_table_rows` / `delete_workflow_data_table_rows` | Read and change rows; updates and deletes need `row_id` or filters |
 | `list_schedules` / `get_schedule` / `preview_schedule` | Inspect schedules and preview upcoming occurrences |
 | `create_schedule` / `update_schedule` / `pause_schedule` / `resume_schedule` | Create and operate scheduled tasks |
 | `archive_schedule` / `delete_schedule` / `trigger_schedule` | Archive, delete or run a scheduled task immediately |

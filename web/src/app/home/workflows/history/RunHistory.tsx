@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight, History, RefreshCw } from 'lucide-react';
 import { backendClient } from '@/app/infra/http';
@@ -25,6 +26,9 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  // A run opened from the dashboard or the in-flight list.
+  const [searchParams] = useSearchParams();
+  const wanted = searchParams.get('run');
 
   const select = useCallback(
     async (uuid: string) => {
@@ -51,14 +55,15 @@ export default function RunHistory({ workflowId }: { workflowId: string }) {
       setExecutions(result.executions);
       setTotal(result.total);
       setError('');
-      if (result.executions[0]) void select(result.executions[0].uuid);
+      if (wanted && offset === 0) void select(wanted);
+      else if (result.executions[0]) void select(result.executions[0].uuid);
       else setSelected(undefined);
     } catch (error) {
       setError(String(error));
     } finally {
       setLoading(false);
     }
-  }, [workflowId, offset, select]);
+  }, [workflowId, offset, select, wanted]);
 
   useEffect(() => {
     void load();

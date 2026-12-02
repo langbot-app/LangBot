@@ -14,11 +14,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ....entity.persistence.agent_run import AgentRun, AgentRunEvent
 from ....entity.persistence.event_log import EventLog
 from ....entity.persistence.transcript import Transcript
-from ....entity.persistence.workflow import WorkflowExecutionStep
-from ....workspace.errors import WorkspaceNotFoundError
+from ....entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
 from ....entity.persistence import monitoring as models
 from ....persistence.dialect import json_text
 from .tenant import require_workspace_uuid
+
+
+class ExecutionNotFound(ValueError):
+    error_code = 'not_found'
+    status_code = 404
 
 
 def epoch(value):
@@ -626,7 +630,7 @@ class ExecutionDetailsMixin:
             for column in model.__table__.columns
             if column.name not in {'message_content', 'variables', 'input_json', 'authorization_json', 'metadata_json'}
         ]
-        if model is models.MonitoringMessage:
+        if model is models.MonitoringMessage or not hasattr(model, 'metadata_json'):
             return sa.select(*columns)
         keys = (
             ('processor_id', 'processor_type', 'event_type', 'agent_name', 'target_name', 'bot_name')
@@ -927,9 +931,16 @@ class ExecutionDetailsMixin:
         workflow = None
         if run is None and message is None and event is None:
             if source in {'workflow', 'auto'}:
-                workflow = next(iter(await self._workflow_rows(workspace, [execution_id])), None)
+                rows = await self._execution_rows(
+                    workspace,
+                    sa.select(WorkflowExecution).where(
+                        *self._workflow_execution_conditions(workspace), WorkflowExecution.uuid == execution_id
+                    ),
+                )
+                if rows:
+                    workflow = self._serialize_workflow_execution(rows[0], await self._workflow_names(workspace, rows))
             if not workflow:
-                raise WorkspaceNotFoundError('Execution not found')
+                raise ExecutionNotFound('Execution not found')
 
         if message and message.run_id:
             linked = await self._execution_rows(

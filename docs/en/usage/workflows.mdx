@@ -149,7 +149,12 @@ Messages one person sends in one chat are handled one after another.
 - **Test run** uses the steps currently on the canvas, including unsaved changes. Replies only show there and are not sent to any bot. Steps that ran turn green with their duration, skipped branches turn gray, and clicking a step shows its input and output.
 - Messages of one test conversation belong together: remembered values and chat history carry over until you press **Clear**. Nothing outside changes by default: requests other than GET and tools are simulated unless you turn on **Really send requests and use tools**.
 - With several starts, choose where to start: type text for messages and commands, edit the sample data for events, or fill in the request body for webhooks. As in Agent debugging, platform actions are simulated and never reach a platform.
-- The **Runs** tab lists every run with each step's input, output and errors. Message runs also appear in the Dashboard's execution records.
+- The **Runs** tab lists every run with each step's input, output and errors.
+- Every real run — from a message, command, platform event, schedule, webhook or another processor — also appears in the Dashboard's execution records as a **Workflow** row (filter by processor to see one workflow); opening it takes you to the run here. Model calls of **Single model call** steps are counted in the Dashboard's model calls, and failed runs count as failures. Runs in progress, including ones waiting for an answer or at a **Wait** step, show in the **In flight** list at the bottom. Test runs are listed as debug runs.
+
+## Managing workflows from other tools
+
+Everything in the editor is also available to programs: the HTTP Service API (`/api/v1/workflows`), the LangBot [MCP server](/en/deploy/mcp-server) tools (`list_workflows`, `create_workflow`, `test_workflow`, `list_workflow_runs`, `list_workflow_versions`, `list_workflow_data_tables` and so on), `lbctl workflow …` commands and plugins through the Workspace API (`workflow.*` operations). They use the same permissions as the editor.
 
 ## Advanced: templates
 
