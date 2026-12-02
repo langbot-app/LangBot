@@ -194,7 +194,7 @@ def _check_builtin_permissions(client, token, bot, received):
         assert result['code'] == 0, result
         return result['data']
 
-    public = {'help', 'new', 'stop', 'retry', 'undo', 'whoami'}
+    public = {'help', 'new', 'stop', 'retry', 'undo', 'remind', 'whoami'}
     restricted = {'status', 'usage', 'model', 'tools', 'plugins', 'version'}
     catalog = api('GET', '/api/v1/platform/bots/_/builtin-commands')['commands']
     assert {entry['name'] for entry in catalog} == public | restricted
@@ -273,7 +273,8 @@ def _check_builtin_permissions(client, token, bot, received):
                         denied,
                     ), row
                     expected[event_id] = (name, 'denied' if denied else 'ok')
-    assert len(expected) == 96
+    # Eight cases for every built-in command.
+    assert len(expected) == 8 * len(public | restricted)
     _assert_command_telemetry(received, {eid: ('builtin', name, outcome) for eid, (name, outcome) in expected.items()})
 
 
