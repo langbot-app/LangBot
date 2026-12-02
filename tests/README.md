@@ -12,7 +12,7 @@ LangBot uses a layered quality gate system for developers and CI:
 | **Quick** | `make test-quick` or `bash scripts/test-quick.sh` | Ruff lint + Unit tests + Smoke tests | Before every commit |
 | **Fast Integration** | `make test-integration-fast` or `bash scripts/test-integration-fast.sh` | SQLite/API/Pipeline integration (no external services) | Before PR, weekly |
 | **Backend E2E** | `uv run --python 3.12 pytest tests/e2e -q --tb=short` | Starts a real LangBot process with minimal config | Before release, CI |
-| **Box Integration** | `uv run --python 3.12 pytest tests/integration_tests -q --tb=short` | Real Box sandbox/runtime integration | Before Box/runtime changes, CI |
+| **Box Integration** | `uv run --python 3.12 pytest tests/integration/box -q --tb=short` | Real Box sandbox/runtime integration | Before Box/runtime changes, CI |
 | **Frontend E2E** | `cd web && pnpm test:e2e` | Playwright smoke tests with mocked backend and Space APIs | Before web changes, CI |
 | **Coverage Gate** | `make test-coverage` or `bash scripts/test-coverage.sh` | All tests with coverage, threshold: 18% | Before merge, CI |
 | **Full Local** | `make test-all-local` | Quick + Integration + Coverage | Before major changes |
@@ -35,7 +35,7 @@ bash scripts/test-quick.sh           # ~2 min
 bash scripts/test-integration-fast.sh # ~3 min
 bash scripts/test-coverage.sh         # ~8 min
 uv run --python 3.12 pytest tests/e2e -q --tb=short
-uv run --python 3.12 pytest tests/integration_tests -q --tb=short
+uv run --python 3.12 pytest tests/integration/box -q --tb=short
 cd web && pnpm test:e2e
 ```
 
@@ -92,6 +92,7 @@ tests/
 │   ├── api/                     # HTTP API tests
 │   │   ├── __init__.py
 │   │   └── test_smoke.py        # API smoke tests
+│   ├── box/                     # Box runtime and MCP process tests
 │   ├── pipeline/                # Pipeline stage-chain tests
 │   │   ├── __init__.py
 │   │   └── test_full_flow.py    # Full flow integration
@@ -102,8 +103,6 @@ tests/
 │   ├── conftest.py
 │   ├── test_startup.py
 │   └── utils/
-├── integration_tests/            # Container-backed integration tests
-│   └── box/                      # Box runtime and MCP process tests
 ├── smoke/                        # Smoke tests (quick validation)
 │   └── test_fake_message_flow.py
 ├── unit_tests/                   # Unit tests
@@ -368,7 +367,7 @@ execution, session persistence, managed process WebSocket attachment, and
 cleanup behavior.
 
 ```bash
-uv run --python 3.12 pytest tests/integration_tests -q --tb=short
+uv run --python 3.12 pytest tests/integration/box -q --tb=short
 ```
 
 These tests require a working Docker or Podman runtime. In CI, the dedicated

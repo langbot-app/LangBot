@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import cloud_runtime_soak as soak
+from scripts.probes import cloud_runtime_soak as soak
 
 
 def _write(path: Path, value: str) -> None:

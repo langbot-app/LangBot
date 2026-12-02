@@ -13,7 +13,7 @@ from langbot.pkg.provider.modelmgr.errors import RequesterError
 from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester
 from langbot.pkg.provider.modelmgr.request_policy import CallState, RequestPolicy, current_call
 from tests.unit_tests.provider.test_reasoning_control import _runtime_model
-from scripts.llm_latency_probe import SSEMeter, cache_tokens
+from scripts.probes.llm_latency_probe import SSEMeter, cache_tokens
 
 
 def test_request_timing_uses_high_resolution_monotonic_clock(monkeypatch):

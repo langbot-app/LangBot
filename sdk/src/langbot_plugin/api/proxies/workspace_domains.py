@@ -1,6 +1,6 @@
 """Typed Workspace Application API domains.
 
-Regenerate with LangBot/scripts/generate_plugin_workspace_api.py; requires Core
+Regenerate with LangBot/scripts/build/generate_plugin_workspace_api.py; requires Core
 only at generation time. Calls preserve workspace.call()'s ok/result/error envelope
 and authorization. No run_id is required to construct or use these domains.
 Python keywords gain a trailing underscore (e.g. import_); non-identifier

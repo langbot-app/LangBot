@@ -1,0 +1,488 @@
+{
+  "captures": {
+    "mcp_echo": {
+      "pattern": "(?i)qa_mcp_echo[\\s\\S]*?exactly this text:\\s*([A-Za-z0-9_:-]+)",
+      "default": "mcp-ok-local-agent"
+    }
+  },
+  "rules": [
+    {
+      "match": {
+        "history": [
+          "(?i)context summarization assistant|conversation to summarize|<previous-summary>"
+        ]
+      },
+      "summary": {
+        "template": "## Goal\nPreserve deterministic LangBot E2E context across compaction.\n\n## Constraints & Preferences\n- Keep exact sentinel values verbatim.\n\n## Progress\n### Done\n- [x] Earlier conversation was compacted by the fake provider.\n\n### In Progress\n- [ ] Continue the current Debug Chat run.\n\n### Blocked\n- (none)\n\n## Key Decisions\n- **Deterministic QA**: Return only known sentinel values from compacted input.\n\n## Next Steps\n1. Answer the current user request using preserved context.\n\n## Critical Context\n{references}",
+        "references": {
+          "qa_compaction_sentinel_7391": "qa_compaction_sentinel_7391",
+          "qa_combo_compaction_sentinel_2406": "qa_combo_compaction_sentinel_2406",
+          "qa_multitool_compaction_sentinel_6718": "qa_multitool_compaction_sentinel_6718",
+          "qa_parallel_compaction_sentinel_8142": "qa_parallel_compaction_sentinel_8142",
+          "RAG_TOOL_COMBO_GOAL": "(?i)RAG_TOOL_COMBO_GOAL",
+          "MULTITOOL_RAG_GOAL": "(?i)MULTITOOL_RAG_GOAL",
+          "PARALLEL_RAG_GOAL": "(?i)PARALLEL_RAG_GOAL"
+        }
+      }
+    },
+    {
+      "match": {
+        "history": [
+          "PROMPT_PREPROCESS_OK"
+        ],
+        "current": [
+          "(?i)qa-effective-prompt"
+        ]
+      },
+      "content": "PROMPT_PREPROCESS_OK"
+    },
+    {
+      "match": {
+        "history": [
+          "qa_steering_sentinel_6194",
+          "qa-plugin-smoke:sleep:8:steering-e2e-anchor"
+        ],
+        "trigger": [
+          "(?i)STEERING_NO_FOLLOWUP|qa_plugin_sleep|steering-e2e-anchor|qa_steering_sentinel_6194"
+        ]
+      },
+      "content": "qa_steering_sentinel_6194"
+    },
+    {
+      "match": {
+        "history": [
+          "qa-plugin-smoke:sleep:8:steering-e2e-anchor"
+        ],
+        "trigger": [
+          "(?i)STEERING_NO_FOLLOWUP|qa_plugin_sleep|steering-e2e-anchor|qa_steering_sentinel_6194"
+        ],
+        "absent": [
+          "qa_steering_sentinel_6194"
+        ]
+      },
+      "content": "STEERING_NO_FOLLOWUP"
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)STEERING_NO_FOLLOWUP|qa_plugin_sleep|steering-e2e-anchor|qa_steering_sentinel_6194"
+        ],
+        "absent": [
+          "qa-plugin-smoke:sleep:8:steering-e2e-anchor"
+        ],
+        "tools": [
+          "qa_plugin_sleep"
+        ]
+      },
+      "tool_calls": [
+        {
+          "id": "call_qa_plugin_sleep_steering",
+          "name": "qa_plugin_sleep",
+          "arguments": {
+            "seconds": 8,
+            "text": "steering-e2e-anchor"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "history": [
+          "qa_compaction_sentinel_7391"
+        ],
+        "current": [
+          "(?i)测试暗号是什么|original sentinel|first.*sentinel"
+        ]
+      },
+      "content": "qa_compaction_sentinel_7391"
+    },
+    {
+      "match": {
+        "current": [
+          "(?i)测试暗号是什么|original sentinel|first.*sentinel"
+        ]
+      },
+      "content": "COMPACTION_SENTINEL_MISSING"
+    },
+    {
+      "match": {
+        "current": [
+          "qa_compaction_sentinel_7391|qa_combo_compaction_sentinel_2406|qa_multitool_compaction_sentinel_6718|qa_parallel_compaction_sentinel_8142",
+          "(?i)请只回复 MEMORY_SET|only reply MEMORY_SET"
+        ]
+      },
+      "content": "MEMORY_SET"
+    },
+    {
+      "match": {
+        "current": [
+          "PARALLEL_CONTEXT_PRESSURE_READY"
+        ]
+      },
+      "content": "PARALLEL_CONTEXT_PRESSURE_READY"
+    },
+    {
+      "match": {
+        "current": [
+          "MULTITOOL_CONTEXT_PRESSURE_READY"
+        ]
+      },
+      "content": "MULTITOOL_CONTEXT_PRESSURE_READY"
+    },
+    {
+      "match": {
+        "current": [
+          "COMBO_CONTEXT_PRESSURE_READY"
+        ]
+      },
+      "content": "COMBO_CONTEXT_PRESSURE_READY"
+    },
+    {
+      "match": {
+        "current": [
+          "CONTEXT_PRESSURE_READY"
+        ]
+      },
+      "content": "CONTEXT_PRESSURE_READY"
+    },
+    {
+      "match": {
+        "history": [
+          "qa_mcp_echo:{mcp_echo}"
+        ]
+      },
+      "content": "qa_mcp_echo:{mcp_echo}"
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)qa_mcp_echo|mcp-ok-local-agent"
+        ],
+        "absent": [
+          "qa_mcp_echo:{mcp_echo}"
+        ],
+        "tools": [
+          "qa_mcp_echo"
+        ]
+      },
+      "tool_calls": [
+        {
+          "id": "call_qa_mcp_echo",
+          "name": "qa_mcp_echo",
+          "arguments": {
+            "text": "{mcp_echo}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)LOOP_LIMIT|loop-limit-repeat-local-agent|iteration limit"
+        ],
+        "tools": [
+          "qa_plugin_echo"
+        ]
+      },
+      "tool_calls": [
+        {
+          "id": "call_qa_plugin_echo_loop_limit_{request_id}",
+          "name": "qa_plugin_echo",
+          "arguments": {
+            "text": "loop-limit-repeat-local-agent"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "history": [
+          "(?i)Error:|Tool execution failed:|ActionCallError:|RuntimeError:",
+          "(?i)qa-plugin-smoke forced failure|qa_plugin_fail|tool-error-recovery-local-agent"
+        ],
+        "trigger": [
+          "(?i)TOOL_ERROR_RECOVERY|tool-error-recovery-local-agent|qa_plugin_fail"
+        ]
+      },
+      "content": "TOOL_ERROR_RECOVERY_FINAL qa-plugin-smoke forced failure observed"
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)TOOL_ERROR_RECOVERY|tool-error-recovery-local-agent|qa_plugin_fail"
+        ],
+        "tools": [
+          "qa_plugin_fail"
+        ]
+      },
+      "tool_calls": [
+        {
+          "id": "call_qa_plugin_fail_recovery",
+          "name": "qa_plugin_fail",
+          "arguments": {
+            "text": "tool-error-recovery-local-agent"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)PARALLEL_COMBO|parallel-tool-a-local-agent|parallel-tool-b-local-agent|PARALLEL_RAG_GOAL"
+        ],
+        "absent": [
+          "qa-plugin-smoke:parallel-tool-a-local-agent",
+          "qa-plugin-smoke:parallel-tool-b-local-agent"
+        ],
+        "tools": [
+          "qa_plugin_echo"
+        ]
+      },
+      "tool_calls": [
+        {
+          "id": "call_qa_plugin_echo_parallel_a",
+          "name": "qa_plugin_echo",
+          "arguments": {
+            "text": "parallel-tool-a-local-agent"
+          }
+        },
+        {
+          "id": "call_qa_plugin_echo_parallel_b",
+          "name": "qa_plugin_echo",
+          "arguments": {
+            "text": "parallel-tool-b-local-agent"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "history": [
+          "qa-plugin-smoke:parallel-tool-a-local-agent|qa-plugin-smoke:parallel-tool-b-local-agent"
+        ],
+        "trigger": [
+          "(?i)PARALLEL_COMBO|parallel-tool-a-local-agent|parallel-tool-b-local-agent|PARALLEL_RAG_GOAL"
+        ]
+      },
+      "content": "PARALLEL_COMBO_FINAL qa_parallel_compaction_sentinel_8142 azalea-cobalt-7421 qa-plugin-smoke:parallel-tool-a-local-agent qa-plugin-smoke:parallel-tool-b-local-agent",
+      "required": {
+        "qa_parallel_compaction_sentinel_8142": "parallel-memory",
+        "azalea-cobalt-7421": "rag",
+        "qa-plugin-smoke:parallel-tool-a-local-agent": "tool-a",
+        "qa-plugin-smoke:parallel-tool-b-local-agent": "tool-b"
+      },
+      "missing_prefix": "PARALLEL_COMBO_MISSING"
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)MULTITOOL_COMBO|multi-tool-a-local-agent|multi-tool-b-local-agent|MULTITOOL_RAG_GOAL"
+        ],
+        "absent": [
+          "qa-plugin-smoke:multi-tool-a-local-agent"
+        ],
+        "tools": [
+          "qa_plugin_echo"
+        ]
+      },
+      "tool_calls": [
+        {
+          "id": "call_qa_plugin_echo_multi_a",
+          "name": "qa_plugin_echo",
+          "arguments": {
+            "text": "multi-tool-a-local-agent"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "history": [
+          "qa-plugin-smoke:multi-tool-a-local-agent"
+        ],
+        "trigger": [
+          "(?i)MULTITOOL_COMBO|multi-tool-a-local-agent|multi-tool-b-local-agent|MULTITOOL_RAG_GOAL"
+        ],
+        "absent": [
+          "qa-plugin-smoke:multi-tool-b-local-agent"
+        ],
+        "tools": [
+          "qa_plugin_echo"
+        ]
+      },
+      "tool_calls": [
+        {
+          "id": "call_qa_plugin_echo_multi_b",
+          "name": "qa_plugin_echo",
+          "arguments": {
+            "text": "multi-tool-b-local-agent"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "history": [
+          "qa-plugin-smoke:multi-tool-a-local-agent",
+          "qa-plugin-smoke:multi-tool-b-local-agent"
+        ],
+        "trigger": [
+          "(?i)MULTITOOL_COMBO|multi-tool-a-local-agent|multi-tool-b-local-agent|MULTITOOL_RAG_GOAL"
+        ]
+      },
+      "content": "MULTITOOL_COMBO_FINAL qa_multitool_compaction_sentinel_6718 azalea-cobalt-7421 qa-plugin-smoke:multi-tool-a-local-agent qa-plugin-smoke:multi-tool-b-local-agent",
+      "required": {
+        "qa_multitool_compaction_sentinel_6718": "multi-memory",
+        "azalea-cobalt-7421": "rag",
+        "qa-plugin-smoke:multi-tool-a-local-agent": "tool-a",
+        "qa-plugin-smoke:multi-tool-b-local-agent": "tool-b"
+      },
+      "missing_prefix": "MULTITOOL_COMBO_MISSING"
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)qa_combo|\\bCOMBO_FINAL\\b|combo-tool-ok-local-agent|RAG_TOOL_COMBO_GOAL"
+        ],
+        "absent": [
+          "qa-plugin-smoke:combo-tool-ok-local-agent"
+        ],
+        "tools": [
+          "qa_plugin_echo"
+        ]
+      },
+      "tool_calls": [
+        {
+          "id": "call_qa_plugin_echo_combo",
+          "name": "qa_plugin_echo",
+          "arguments": {
+            "text": "combo-tool-ok-local-agent"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "history": [
+          "qa-plugin-smoke:combo-tool-ok-local-agent"
+        ],
+        "trigger": [
+          "(?i)qa_combo|\\bCOMBO_FINAL\\b|combo-tool-ok-local-agent|RAG_TOOL_COMBO_GOAL"
+        ]
+      },
+      "content": "COMBO_FINAL qa_combo_compaction_sentinel_2406 azalea-cobalt-7421 qa-plugin-smoke:combo-tool-ok-local-agent",
+      "required": {
+        "qa_combo_compaction_sentinel_2406": "combo-memory",
+        "azalea-cobalt-7421": "rag",
+        "qa-plugin-smoke:combo-tool-ok-local-agent": "tool-result"
+      },
+      "missing_prefix": "COMBO_MISSING"
+    },
+    {
+      "match": {
+        "history": [
+          "qa-plugin-smoke:plugin-tool-ok-local-agent"
+        ]
+      },
+      "content": "qa-plugin-smoke:plugin-tool-ok-local-agent"
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)qa_plugin_echo|plugin-tool-ok-local-agent"
+        ],
+        "absent": [
+          "qa-plugin-smoke:plugin-tool-ok-local-agent"
+        ],
+        "tools": [
+          "qa_plugin_echo"
+        ]
+      },
+      "tool_calls": [
+        {
+          "id": "call_qa_plugin_echo",
+          "name": "qa_plugin_echo",
+          "arguments": {
+            "text": "plugin-tool-ok-local-agent"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)Use the e2e lookup tool|e2e lookup tool|tool loop"
+        ],
+        "absent": [
+          "tool-result:alpha"
+        ],
+        "tools": [
+          "e2e_lookup"
+        ]
+      },
+      "tool_calls": [
+        {
+          "id": "call_e2e_lookup",
+          "name": "e2e_lookup",
+          "arguments": {
+            "query": "alpha"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "history": [
+          "tool-result:alpha"
+        ]
+      },
+      "content": "Tool loop final answer after tool-result:alpha"
+    },
+    {
+      "match": {
+        "history": [
+          "RAG_SENTINEL"
+        ]
+      },
+      "content": "RAG final answer with RAG_SENTINEL"
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)NONSTREAM_OK"
+        ]
+      },
+      "content": "NONSTREAM_OK"
+    },
+    {
+      "match": {
+        "trigger": [
+          "(?i)IMAGE_OK",
+          "(?i)\\[Image\\]|langbot_input_attachments|data:image/|\"type\":\\s*\"image\""
+        ]
+      },
+      "content": "IMAGE_OK"
+    },
+    {
+      "match": {
+        "history": [
+          "azalea-cobalt-7421"
+        ]
+      },
+      "content": "azalea-cobalt-7421"
+    }
+  ],
+  "fallback_patterns": [
+    {
+      "pattern": "[\"\\'“”](.{1,80}?)[\"\\'“”]"
+    },
+    {
+      "pattern": "(?i)(?:reply|回复|输出|return)\\s+(?:exactly\\s+)?([A-Za-z0-9_.:@-]{1,80})",
+      "strip_suffix": "。.!?"
+    },
+    {
+      "pattern": "只回复\\s*([A-Za-z0-9_.:@-]{1,80})",
+      "strip_suffix": "。.!?"
+    }
+  ]
+}
