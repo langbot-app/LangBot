@@ -459,6 +459,19 @@ class ProfileTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_validate_rejects_non_string_cli_executable_and_plugin_file(self):
+        base = json.loads((Path(__file__).resolve().parents[1] / 'profiles' / 'smoke.json').read_text())
+        for label, mutate in (
+            ('bool_plugin_file', lambda p: p['plugins'].append({'source': 'local', 'file': True})),
+            ('non_string_cli_executable', lambda p: p['cli'].__setitem__('executable', 123)),
+        ):
+            with self.subTest(case=label):
+                bad = copy.deepcopy(base)
+                bad.setdefault('plugins', [])
+                mutate(bad)
+                with self.assertRaises(ValueError):
+                    validate(bad)
+
 
 if __name__ == '__main__':
     unittest.main()

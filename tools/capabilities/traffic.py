@@ -18,6 +18,7 @@ import urllib.error
 import uuid
 from urllib.parse import unquote, urlsplit
 
+from tools.base.common import percentile
 from tools.base.evidence import check_attachment, check_fields, check_response, checked
 from tools.base.http_bot import group_request, valid_group_settings
 from tools.base.observations import read_endpoint_snapshot, read_process_snapshot, read_system_snapshot
@@ -35,10 +36,6 @@ from tools.base.ledger import (
     high_water_mark,
     reconcile_runs,
 )
-
-
-def percentile(values, fraction):
-    return sorted(values)[max(0, math.ceil(len(values) * fraction) - 1)] if values else None
 
 
 def http_concurrency(rows):

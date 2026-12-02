@@ -16,7 +16,7 @@
       "type": "object",
       "required": ["config"],
       "additionalProperties": false,
-      "properties": {"config": {"$ref": "#/$defs/text"}, "executable": {}}
+      "properties": {"config": {"$ref": "#/$defs/text"}, "executable": {"$ref": "#/$defs/text"}}
     },
     "vars": {
       "type": "object",
@@ -38,7 +38,7 @@
         "additionalProperties": false,
         "properties": {
           "source": {"enum": ["local", "github", "marketplace"]},
-          "file": {"$ref": "#/$defs/truthy"}
+          "file": {"$ref": "#/$defs/text"}
         }
       }
     },

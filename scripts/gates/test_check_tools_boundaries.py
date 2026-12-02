@@ -46,6 +46,13 @@ class ToolsBoundaryTests(unittest.TestCase):
                         (1, 2, 5),
                     )
 
+    def test_base_layer_must_not_import_tests(self):
+        self.assert_check(
+            'tools/base/env.py',
+            'from tests.e2e.utils.config_factory import parse_postgresql_url\ndef helper():\n    import tests.utils\n',
+            (1, 3),
+        )
+
     def assert_check(self, path, source, lines=()):
         with TemporaryDirectory() as directory:
             root = Path(directory)
