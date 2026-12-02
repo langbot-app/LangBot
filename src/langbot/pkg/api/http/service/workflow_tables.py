@@ -228,10 +228,8 @@ class WorkflowTableService:
         table_uuid = str(uuid.uuid4())
         now = _now()
         async with self.ap.persistence_mgr.tenant_write_uow(workspace, operation='workflow.table') as uow:
-            if self.ap.persistence_mgr.get_db_engine().dialect.name == 'postgresql':
-                await upsert_workspace_metadata(
-                    uow, workspace, 'workflow_table_quota', '', target=self.ap.persistence_mgr
-                )
+            # Serializes table creation per Workspace so the quota count below holds.
+            await upsert_workspace_metadata(uow, workspace, 'workflow_table_quota', '', target=self.ap.persistence_mgr)
             await uow.execute(
                 sa.insert(WorkflowTable).values(
                     uuid=table_uuid,

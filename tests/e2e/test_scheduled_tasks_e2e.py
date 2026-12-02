@@ -33,7 +33,7 @@ from tests.e2e.test_runner_plugin_runtime import (
     runner_runtime_process,
 )
 
-from tools.regression.regression_lifecycle_cases import CallbackReceiver
+from tools.cases.lifecycle import CallbackReceiver
 
 # Pytest discovers the imported process fixtures and their dependencies by name.
 # ruff: noqa: F401, F811
@@ -107,8 +107,8 @@ def message_delivery(mcp_http_client, owner):
 
 def _assert_delivered(receiver, run):
     assert run['status'] == 'completed', (
-        f"status={run.get('status')} reason={run.get('status_reason')} "
-        f"code={run.get('error_code')} error={run.get('error_message')}"
+        f'status={run.get("status")} reason={run.get("status_reason")} '
+        f'code={run.get("error_code")} error={run.get("error_message")}'
     )
     payload = receiver.wait_final(reply_to='', timeout=15)[-1]['payload']
     assert payload['session_id'] == MESSAGE['target']['target_id']
@@ -287,8 +287,8 @@ def test_plugin_upserts_and_receives_scheduled_callback(runner_client, tmp_path)
     run_id = _data(runner_client.post(f'{SCHEDULES}/{task_id}/trigger', headers=headers))['uuid']
     run = _terminal_run(runner_client, headers, task_id, run_id)
     assert run['status'] == 'completed', (
-        f"status={run.get('status')} reason={run.get('status_reason')} "
-        f"code={run.get('error_code')} error={run.get('error_message')}"
+        f'status={run.get("status")} reason={run.get("status_reason")} '
+        f'code={run.get("error_code")} error={run.get("error_message")}'
     )
     assert run['result_summary'] == f'pong:{task_id}:{run_id}'
 
