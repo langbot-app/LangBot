@@ -1,11 +1,26 @@
 from __future__ import annotations
 
 import datetime
+import functools
 import re
 
 from langbot.libs.wecom_ai_bot_api.wecombotevent import WecomBotEvent
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
+
+
+@functools.lru_cache(maxsize=128)
+def _bot_mention_pattern(bot_name: str) -> re.Pattern[str]:
+    return re.compile(rf'(?<!\S)@{re.escape(bot_name)}(?=\s|$)')
+
+
+def _strip_bot_mention(content: str, bot_name: str) -> str:
+    try:
+        pattern = _bot_mention_pattern(bot_name)
+    except TypeError:
+        # Keep the original re.escape/re.sub exception behavior for invalid names.
+        return re.sub(rf'(?<!\S)@{re.escape(bot_name)}(?=\s|$)', '', content).strip()
+    return pattern.sub('', content).strip()
 
 
 class WecomBotMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
@@ -54,7 +69,7 @@ class WecomBotMessageConverter(abstract_platform_adapter.AbstractMessageConverte
         if event.content:
             content = event.content
             if event.type == 'group' and bot_name:
-                content = re.sub(rf'(?<!\S)@{re.escape(bot_name)}(?=\s|$)', '', content).strip()
+                content = _strip_bot_mention(content, bot_name)
             if content:
                 components.append(platform_message.Plain(text=content))
 
