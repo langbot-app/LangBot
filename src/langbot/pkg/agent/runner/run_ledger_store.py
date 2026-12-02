@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
+from ...persistence.dialect import reserve_write_lock
 from ...persistence.write_admission import commit_write, write_slot
 from ...storage.media import MediaCache
 from ...utils.inflight import inflight_hub
@@ -197,6 +198,8 @@ class RunLedgerStore:
     ) -> dict[str, typing.Any] | None:
         """Claim the next queued or expired-leased run for a runtime."""
         async with write_slot(self.engine), self._session_factory() as session:
+            # Reserve the SQLite writer before selecting a candidate; PostgreSQL locks the selected row.
+            await reserve_write_lock(session, self.engine, AgentRun, sqlalchemy.false())
             now = _utc_now()
             lease_expires_at = now + datetime.timedelta(seconds=max(int(lease_seconds), 1))
             query = sqlalchemy.select(AgentRun).where(
@@ -250,8 +253,8 @@ class RunLedgerStore:
     ) -> dict[str, typing.Any] | None:
         """Extend a current claim lease if the token still matches."""
         async with write_slot(self.engine), self._session_factory() as session:
+            run = await self._get_locked_run(session, run_id)
             now = _utc_now()
-            run = await self._get_run_row(session, run_id)
             if run is None or not _claim_is_active(run, runtime_id=runtime_id, claim_token=claim_token, now=now):
                 return None
 
@@ -273,8 +276,8 @@ class RunLedgerStore:
         """Release a current claim lease if the token still matches."""
         status = _validate_run_status(status)
         async with write_slot(self.engine), self._session_factory() as session:
+            run = await self._get_locked_run(session, run_id)
             now = _utc_now()
-            run = await self._get_run_row(session, run_id)
             if run is None or not _claim_is_active(run, runtime_id=runtime_id, claim_token=claim_token, now=now):
                 return None
 
@@ -304,6 +307,7 @@ class RunLedgerStore:
         limit = min(max(int(limit), 1), 500)
 
         async with write_slot(self.engine), self._session_factory() as session:
+            await reserve_write_lock(session, self.engine, AgentRun, sqlalchemy.false())
             result = await session.execute(
                 sqlalchemy.select(AgentRun)
                 .where(
@@ -313,6 +317,7 @@ class RunLedgerStore:
                 )
                 .order_by(AgentRun.claim_lease_expires_at.asc(), AgentRun.id.asc())
                 .limit(limit)
+                .with_for_update(skip_locked=True)
             )
             runs = result.scalars().all()
             for run in runs:
@@ -344,8 +349,10 @@ class RunLedgerStore:
         returned. This supports retrying append calls idempotently.
         """
         async with write_slot(self.engine), self._session_factory() as session:
+            # Explicit retries and Host sequence allocation must serialize on the same run.
+            parent_exists = await self._lock_run(session, run_id)
             if sequence is None:
-                if not await self._lock_run(session, run_id):
+                if not parent_exists:
                     raise ValueError(f'Run {run_id} not found')
                 sequence = await self._next_host_sequence(session, run_id)
             result = await session.execute(
@@ -387,6 +394,11 @@ class RunLedgerStore:
             sqlalchemy.update(AgentRun).where(AgentRun.run_id == run_id).values(updated_at=AgentRun.updated_at)
         )
         return bool(locked.rowcount)
+
+    async def _get_locked_run(self, session: AsyncSession, run_id: str) -> AgentRun | None:
+        if not await self._lock_run(session, run_id):
+            return None
+        return await self._get_run_row(session, run_id)
 
     async def _next_host_sequence(self, session: AsyncSession, run_id: str) -> int:
         maximum = await session.scalar(
@@ -454,10 +466,8 @@ class RunLedgerStore:
         """Update a run to a terminal or current status."""
         status = _validate_run_status(status)
         async with write_slot(self.engine), self._session_factory() as session:
-            if metadata is not None and not await self._lock_run(session, run_id):
-                return None
+            run = await self._get_locked_run(session, run_id)
             now = _utc_now()
-            run = await self._get_run_row(session, run_id)
             if run is None:
                 return None
 
@@ -513,12 +523,11 @@ class RunLedgerStore:
         claim_token: str,
     ) -> bool:
         """Return whether a runtime currently owns an unexpired claim lease."""
-        now = _utc_now()
         async with self._session_factory() as session:
             run = await self._get_run_row(session, run_id)
             if run is None:
                 return False
-            return _claim_is_active(run, runtime_id=runtime_id, claim_token=claim_token, now=now)
+            return _claim_is_active(run, runtime_id=runtime_id, claim_token=claim_token, now=_utc_now())
 
     async def request_cancel(
         self,
@@ -528,8 +537,8 @@ class RunLedgerStore:
     ) -> dict[str, typing.Any] | None:
         """Record a cancellation request."""
         async with write_slot(self.engine), self._session_factory() as session:
+            run = await self._get_locked_run(session, run_id)
             now = _utc_now()
-            run = await self._get_run_row(session, run_id)
             if run is None or run.status in TERMINAL_STATUSES:
                 return None
             run.cancel_requested_at = as_naive_utc(now)
