@@ -17,6 +17,7 @@ from tools.capabilities.api_checks import (
     check,
     expected_access,
     owned_resource,
+    raw_request,
     request,
     unique_name,
     user_headers,
@@ -458,7 +459,6 @@ def verify_trace_pages(suite, row, call, headers, name, descriptions):
 
 
 def audited_skill_publication(suite, row):
-    from tools.cases.resource import raw_request
     from tools.cases.storage import rejected_request
 
     headers = user_headers(suite)

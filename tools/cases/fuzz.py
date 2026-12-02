@@ -1,39 +1,47 @@
 """Seeded input contracts on disposable Workspace fixtures."""
 
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from datetime import datetime, timezone
 from io import BytesIO
 import json
-import re
-from threading import Barrier
 import time
-import warnings
 from urllib.parse import urlencode
 from uuid import uuid4
-from zipfile import ZipFile, ZipInfo
+from zipfile import ZipFile
 
-from tools.base.log_scan import VARIABLE
-from tools.capabilities.coverage import route_inventory
-from tools.capabilities.fuzz_mcp import RESOURCE_TEXT, RESOURCE_URI, loopback_mcp
+from tools.base.cleanup import cleanup
+from tools.base.common import require
 from tools.capabilities.api_checks import (
     check,
-    expected_access,
     owned_resource,
     request,
     unique_name,
     user_headers,
 )
-from tools.base.common import require
-from tools.cases.resource import raw_request
-from tools.base.cleanup import cleanup
+from tools.capabilities.fuzz_generators import (
+    SENTINEL,
+    bot_body,
+    examples,
+    invalid_archives,
+    multipart,
+    package,
+    provider_body,
+    query_examples,
+    skill_doc,
+)
+from tools.capabilities.fuzz_inventory import PATH_PARAM_RE, discover_matrix_routes, materialize_probe_path
+from tools.capabilities.fuzz_mcp import RESOURCE_TEXT, RESOURCE_URI, loopback_mcp
+from tools.capabilities.fuzz_oracle import (
+    COLLECTIONS,
+    PIPELINES,
+    PROVIDERS,
+    SKILLS,
+    FuzzClient,
+    burst,
+    count_endpoints,
+    send,
+)
 
 
-SKILLS = '/api/v1/skills'
-PROVIDERS = '/api/v1/provider/providers'
-PIPELINES = '/api/v1/pipelines'
-SENTINEL = 'FUZZ_SENTINEL_KEY_778899'
 CASE_NAMES = (
     'fuzz.migration',
     'fuzz.skill_revision',
@@ -46,35 +54,6 @@ CASE_NAMES = (
     'fuzz.workspace_embed_ops',
     'fuzz.route_matrix',
 )
-# Skip destructive lifecycle/auth mutations, websockets/SSE streams, and routes
-# that make outbound public-internet requests during an offline blackbox run.
-ROUTE_MATRIX_SKIP_SUBSTRINGS = (
-    '/ws',
-    '/stream',
-    '/shutdown',
-    '/restart',
-    '/reset',
-    '/setup',
-    '/user/init',
-    '/user/auth',
-    '/user/password',
-    '/user/change-password',
-    '/user/set-password',
-    '/user/logout',
-    '/logout',
-    '/user/passkey',
-    '/user/space',
-    '/user/bind-space',
-    '/space-share/',
-    '/lark/create-app',
-    '/github/',
-    '/marketplace',
-    '/plugins/install/github',
-    '/skills/install/github',
-    '/webhooks/',
-    '/plugin-webhooks/',
-)
-PATH_PARAM_RE = re.compile(r'<[^>]+>')
 
 
 def add_cases(profile):
@@ -83,109 +62,12 @@ def add_cases(profile):
     profile['cases'].extend({'name': name, 'scenario': name, 'stage': name, 'expect': 'OK'} for name in CASE_NAMES)
 
 
-def examples(seed_value):
-    from hypothesis import Phase, given, seed, settings, strategies as st
-
-    values = []
-
-    @seed(seed_value)
-    @settings(max_examples=6, database=None, deadline=None, phases=(Phase.generate,))
-    @given(st.integers(1, 65535), st.binary(min_size=1, max_size=64))
-    def collect(number, content):
-        values.append((number, content))
-
-    collect()
-    return values
-
-
-def provider_body(suite):
-    return {
-        'name': unique_name(),
-        'requester': 'openai-chat-completions',
-        'base_url': suite.variables['mock_base_url'],
-        'api_keys': [SENTINEL],
-    }
-
-
-def observe(suite, row, method, path, response, allowed, started, label, *, check_business_code=True):
-    status, _, content = response
-    row.setdefault('http_steps', []).append({'method': method, 'path': path, 'status': status, 'input': label})
-    if status >= 400:
-        row['sentinel_leaks'] += content.count(SENTINEL.encode())
-    if 400 <= status < 500 and status in allowed:
-        normalized = '/'.join(
-            '#' if VARIABLE.fullmatch(piece) else piece for piece in path.partition('?')[0].split('/')
-        )
-        expected_access(suite, row, method, normalized, status, started, label)
-    errors = row.setdefault('input_errors', [])
-    if status not in allowed:
-        errors.append(f'{method} {path} ({label}): unexpected HTTP {status}')
-    elif b'database is locked' in content.lower() or b'database table is locked' in content.lower():
-        errors.append(f'{method} {path} ({label}): SQLite lock error')
-    elif check_business_code and 200 <= status < 300 and status != 204:
-        try:
-            body = json.loads(content)
-        except ValueError:
-            body = None
-        if not isinstance(body, dict) or body.get('code') != 0:
-            errors.append(f'{method} {path} ({label}): unsuccessful business response')
-
-
-def send(
-    suite,
-    row,
-    method,
-    path,
-    content,
-    allowed,
-    label,
-    content_type='application/json',
-    *,
-    check_business_code=True,
-):
-    started = datetime.now(timezone.utc)
-    headers = {**user_headers(suite), 'X-Workspace-Id': suite.variables['workspace_uuid'], 'Content-Type': content_type}
-    response = raw_request(suite, method, path, data=content, headers=headers)
-    observe(suite, row, method, path, response, allowed, started, label, check_business_code=check_business_code)
-    return response
-
-
-def discover_matrix_routes(root=None):
-    """Discover RouterGroup HTTP routes eligible for automated negative-input probing."""
-    inventory = route_inventory({'contracts': []}, root=root)
-    groups = 'src/langbot/pkg/api/http/controller/groups/'
-    discovered = []
-    seen = set()
-    for entry in inventory['routes']:
-        if not entry['source'].startswith(groups):
-            continue
-        method, template = entry['route'].split(' ', 1)
-        if method not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'):
-            continue
-        if any(token in template for token in ROUTE_MATRIX_SKIP_SUBSTRINGS):
-            continue
-        if (method, template) in seen:
-            continue
-        seen.add((method, template))
-        discovered.append((method, template))
-    discovered.sort(key=lambda item: (item[1], item[0]))
-    return discovered
-
-
-def _materialize_probe_path(template):
-    def replace(match):
-        token = match.group(0)
-        return '99999999' if token.startswith('<int:') else 'nonexistent-fuzz-id-123'
-
-    return PATH_PARAM_RE.sub(replace, template)
-
-
 def route_matrix(suite, row):
     routes = discover_matrix_routes()
     allowed = tuple(range(200, 500))
     probed = 0
     for method, template in routes:
-        path = _materialize_probe_path(template)
+        path = materialize_probe_path(template)
         if method in ('POST', 'PUT', 'PATCH'):
             for label, payload in (
                 ('Malformed JSON', b'{not-json'),
@@ -252,33 +134,6 @@ def field_contracts(suite, row):
             send(suite, row, 'POST', execute, json.dumps(body).encode(), (*invalid, 429), 'Invalid migration selection')
 
 
-def package(members):
-    buf = BytesIO()
-    with ZipFile(buf, 'w') as archive:
-        for filename, content in members:
-            archive.writestr(ZipInfo(filename), content)
-    return buf.getvalue()
-
-
-def skill_doc(name, text):
-    return f'---\nname: {name}\ndescription: Fixture\n---\n{text}\n'.encode()
-
-
-def invalid_archives(name, sample):
-    valid = skill_doc(name, sample.hex())
-    yield 'Empty upload', b''
-    yield 'Non-ZIP input', sample.replace(b'PK', b'pk')
-    yield 'Truncated ZIP', package([('SKILL.md', valid)])[:-22]
-    yield 'Missing entry document', package([('notes.txt', sample)])
-    yield 'Invalid UTF-8', package([('SKILL.md', b'\xff' + sample)])
-    yield 'Broken frontmatter', package([('SKILL.md', b'---\nname: [\n---\n' + sample.hex().encode())])
-    yield 'Non-mapping frontmatter', package([('SKILL.md', b'---\n- item\n---\n' + sample.hex().encode())])
-    with warnings.catch_warnings():
-        warnings.filterwarnings('ignore', message="Duplicate name: 'SKILL.md'", category=UserWarning)
-        duplicate = package([('SKILL.md', valid), ('SKILL.md', valid)])
-    yield 'Duplicate entry document', duplicate
-
-
 @contextmanager
 def skill_fixture(suite, row):
     name = unique_name()
@@ -299,12 +154,6 @@ def skill_fixture(suite, row):
         cleanup(suite, row, 'skill_removed', remove)
 
 
-def multipart(name, content, revision):
-    from urllib3.filepost import encode_multipart_formdata
-
-    return encode_multipart_formdata({'file': (name + '.zip', content, 'application/zip'), 'base_revision': revision})
-
-
 def archive_contracts(suite, row):
     with skill_fixture(suite, row) as (name, path, revision):
         install = SKILLS + '/install/upload'
@@ -319,24 +168,6 @@ def archive_contracts(suite, row):
                     send(suite, row, 'POST', destination, body, (400, 422), label, mime)
         current = request(suite, row, 'GET', path, headers=user_headers(suite))['skill']
         check(row, 'publication_unchanged', current['revision'] == revision, 'Rejected package changed the revision')
-
-
-def burst(suite, row, path, operations):
-    barrier = Barrier(8, timeout=10)
-    require(len(operations) == barrier.parties, 'Expected eight client operations')
-    headers = {**user_headers(suite), 'X-Workspace-Id': suite.variables['workspace_uuid']}
-
-    def perform(op):
-        method, data, mime, _ = op
-        barrier.wait()
-        return raw_request(suite, method, path, headers={**headers, 'Content-Type': mime}, data=data)
-
-    started = datetime.now(timezone.utc)
-    with ThreadPoolExecutor(max_workers=barrier.parties) as workers:
-        responses = list(workers.map(perform, operations))
-    for (method, _, _, allowed), response in zip(operations, responses, strict=True):
-        observe(suite, row, method, path, response, allowed, started, 'Concurrent fixture operation')
-    return responses
 
 
 def skill_revisions(suite, row):
@@ -465,100 +296,6 @@ def concurrent_migration_execute(suite, row):
             migrated == 1 and not task_exceptions,
             f'Expected 1 migrated result and 0 task exceptions, got migrated={migrated}, exceptions={task_exceptions}',
         )
-
-
-# Collection, item key (also used in detail responses), list key and path identity.
-COLLECTIONS = {
-    'provider': (PROVIDERS, 'providers', 'uuid'),
-    'model': ('/api/v1/provider/models/llm', 'models', 'uuid'),
-    'pipeline': (PIPELINES, 'pipelines', 'uuid'),
-    'bot': ('/api/v1/platform/bots', 'bots', 'uuid'),
-    'agent': ('/api/v1/agents', 'agents', 'uuid'),
-    'base': ('/api/v1/knowledge/bases', 'bases', 'uuid'),
-    'key': ('/api/v1/apikeys', 'keys', 'id'),
-    'webhook': ('/api/v1/webhooks', 'webhooks', 'id'),
-    'skill': (SKILLS, 'skills', 'name'),
-    'server': ('/api/v1/mcp/servers', 'servers', 'name'),
-}
-
-
-class FuzzClient:
-    def __init__(self, suite, row):
-        self.suite = suite
-        self.row = row
-
-    def response(self, method, path, body=None, *, allowed=(200,), envelope=True):
-        payload = None if body is None else json.dumps(body).encode()
-        before = len(self.row.get('input_errors', []))
-        status, headers, content = send(
-            self.suite, self.row, method, path, payload, allowed, self.row['case'], check_business_code=envelope
-        )
-        if status < 400:
-            self.row['sentinel_leaks'] += content.count(SENTINEL.encode())
-        if len(self.row['input_errors']) > before:
-            raise ValueError(self.row['input_errors'][-1])
-        return headers, content
-
-    def api(self, method, path, body=None):
-        _, content = self.response(method, path, body)
-        return json.loads(content)['data']
-
-    def missing(self, path):
-        self.response('GET', path, allowed=(404,))
-
-    @contextmanager
-    def disposable(self, kind, name, body, *, create_at=None):
-        """Recover a committed create by its unique name if its response was lost."""
-        collection, list_key, identity = COLLECTIONS[kind]
-        path = None
-
-        def remove():
-            target = path
-            if target is None:
-                query = '?include_secret=false' if kind in ('model', 'provider') else ''
-                items = self.api('GET', collection + query)[list_key]
-                matches = [item[identity] for item in items if item['name'] == name]
-                if not matches:
-                    return
-                require(len(matches) == 1, f'Ambiguous {kind} cleanup')
-                target = f'{collection}/{matches[0]}'
-            self.api('DELETE', target)
-            if kind == 'key':
-                revoked = self.api('GET', target)['key']
-                require(revoked['status'] == 'revoked' and not revoked['secret_available'], 'API key still active')
-            else:
-                self.missing(target)
-
-        try:
-            result = self.api('POST', create_at or collection, body)
-            if kind in ('key', 'webhook', 'skill'):
-                result = result[kind]
-            uid = name if identity == 'name' else result[identity]
-            path = f'{collection}/{uid}'
-            if kind == 'key':
-                self.suite.secrets.append(result['key'])
-            yield path, uid
-        finally:
-            cleanup(self.suite, self.row, f'removed_{kind}_{name}', remove)
-
-
-def bot_body(adapter, pipeline_id, enabled):
-    config = {}
-    if adapter == 'http_bot':
-        config = {'signature_required': True, 'inbound_secret': 'offline-fixture'}
-    return {
-        'adapter': adapter,
-        'adapter_config': config,
-        'enable': enabled,
-        'event_bindings': [
-            {
-                'event_pattern': 'message.received',
-                'target_type': 'pipeline',
-                'target_uuid': pipeline_id,
-                'enabled': True,
-            }
-        ],
-    }
 
 
 def exercise_mcp(client, path, *, run_test=True):
@@ -766,33 +503,6 @@ def stateful_lifecycle(suite, row):
         {'initialize', 'tools/list', 'resources/read'} <= set(methods),
         'Core did not exchange MCP requests with the fixture',
     )
-
-
-def query_examples(seed_value):
-    from hypothesis import Phase, given, seed, settings, strategies as st
-
-    values = []
-
-    @seed(seed_value)
-    @settings(max_examples=5, database=None, deadline=None, phases=(Phase.generate,))
-    @given(st.sampled_from((-1, 0, 1, 17, 1000000)), st.integers(0, 32), st.text(alphabet="AZ中_%'[]().*", max_size=12))
-    def collect(limit, offset, search):
-        values.append((limit, offset, search))
-
-    collect()
-    return values
-
-
-def count_endpoints(row, metric):
-    endpoints = {
-        (
-            step['method'],
-            '/'.join('#' if VARIABLE.fullmatch(s) else s for s in step['path'].partition('?')[0].split('/')),
-        )
-        for step in row['http_steps']
-    }
-    row[metric] = len(endpoints)
-    check(row, metric, len(endpoints) >= 12, f'Only probed {len(endpoints)} distinct endpoints')
 
 
 def monitoring_queries(suite, row):
@@ -1011,50 +721,3 @@ def run_case(suite, case, row):
         f'{len(errors)} unexpected responses, {row["sentinel_leaks"]} key disclosures',
     )
     return {'result': case['expect']}
-
-
-def finish_evidence(root, seed_value, gate):
-    suite_dir = root / 'gate/suite'
-    summary_path = suite_dir / 'summary.json'
-    if not summary_path.exists():
-        return  # The supervisor already recorded the missing verdict.
-    summary = json.loads(summary_path.read_text())
-    findings = set()
-    counts = {}
-    log_path = root / 'core.log'
-    with log_path.open('rb') as core_log:
-        leaks = sum(line.count(SENTINEL.encode()) for line in core_log)
-    for row in summary.get('cases', []):
-        bucket = Counter()
-        leaks += row.get('sentinel_leaks', 0)
-        for step in row.get('http_steps', []):
-            if (status := step.get('status')) is not None:
-                bucket[str(status)] += 1
-                if status >= 500:
-                    findings.add((step['method'], step['path'], status))
-        counts[row['case']] = dict(bucket)
-    summary.update(
-        fuzz_seed=seed_value,
-        http_status_buckets=counts,
-        recorded_case_responses=sum(sum(bucket.values()) for bucket in counts.values()),
-        sentinel_leak_count=leaks,
-        http_5xx_findings=[
-            {'method': method, 'path': path, 'status': status} for method, path, status in sorted(findings)
-        ],
-    )
-    coverage_path = suite_dir / 'coverage.json'
-    if coverage_path.exists():
-        inventory = json.loads(coverage_path.read_text())['route_inventory']
-        groups = 'src/langbot/pkg/api/http/controller/groups/'
-        routes = {r['route'] for r in inventory['routes'] if r['source'].startswith(groups)}
-        summary['discovered_http_routes'] = len(routes)
-        summary['unresolved_route_declarations'] = [item for item in inventory['unresolved'] if item.startswith(groups)]
-    if leaks or findings:
-        summary['passed'] = gate['passed'] = False
-        summary['outcome'] = 'FAIL'
-        summary['errors'].append(f'{leaks} key disclosures and {len(findings)} distinct HTTP server errors')
-    summary_path.write_text(json.dumps(summary, indent=2) + '\n')
-    (root / 'gate/gate.json').write_text(json.dumps(gate, indent=2) + '\n')
-    rules = suite_dir / 'expected-log-anomalies.json'
-    if not rules.exists():
-        rules.write_text('[]\n')
