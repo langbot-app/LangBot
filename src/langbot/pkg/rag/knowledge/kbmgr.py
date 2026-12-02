@@ -209,6 +209,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 await self._require_plugin_runtime_context(execution_context)
                 dispatched = True
                 parsed_content = await self.ap.plugin_connector.call_parser(parser_plugin_id, parse_context, file_bytes)
+                del file_bytes  # Ingestion only needs the parser result and the storage handle.
                 dispatched = False
 
             # From dispatch until a valid response, failure is an unknown outcome.
@@ -570,8 +571,6 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
                 for file_info in supported_files:
                     try:
-                        file_content = await asyncio.to_thread(zip_ref.read, file_info)
-
                         base_name = file_info.filename.replace('/', '_').replace('\\', '_')
                         file_stem, file_ext = os.path.splitext(base_name)
                         extension = file_ext.lstrip('.')
@@ -582,7 +581,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                             owner_type='upload_document',
                             owner=f'knowledge-base:{self.knowledge_base_entity.uuid}',
                             key=extracted_file_id,
-                            value=file_content,
+                            value=await asyncio.to_thread(zip_ref.read, file_info),
                         )
 
                         try:
