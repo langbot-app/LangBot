@@ -69,22 +69,6 @@
       "notes": "S13 (L4 sqlalchemy): OSS SQLite integration journey covers happy path, but unit coverage is 9.6%L/0%B and cloud_runtime tenant_uow/error branches are untested."
     }
   },
-  "src/langbot/pkg/api/http/service/monitoring.py": {
-    "DIALECT_NAME_BRANCH": {
-      "id": "S14",
-      "count": 1,
-      "coverage_tier": "sufficient",
-      "mutation_status": "verified",
-      "refactor_admitted": true,
-      "tests": [
-        "tests/unit_tests/api/service/test_monitoring_sessions.py",
-        "tests/integration/api/test_monitoring.py",
-        "tests/integration/persistence/test_monitoring_postgres.py",
-        "tests/unit_tests/api/service/test_monitoring_summary_writer_boundary.py"
-      ],
-      "notes": "S14 (L188 MonitoringService._summary_writer): 1/1L (100%), verified on SQLite and PostgreSQL (including required session_summary suite). R2-5D-3: 1 mutant -> 1 killed. The new dialect-boundary test asserts that the writer binds sqlite.insert and postgresql.insert respectively and selects the C/BINARY collation, so the engine dialect cannot silently change projection behaviour. 2 new tests plus the existing session_summary suite pass in 3 independent runs."
-    }
-  },
   "src/langbot/pkg/persistence/database.py": {
     "LAYER_IMPORT_VIOLATION": {
       "id": "S17",

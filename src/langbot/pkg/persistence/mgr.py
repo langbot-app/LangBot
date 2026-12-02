@@ -13,7 +13,7 @@ import re
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 import sqlalchemy
 
-from . import database, sqlite_migration_backup
+from . import database, sqlite_migration_backup, sqlite_reclamation
 from .dialect import table_exists_query
 from .write_admission import write_slot
 from ..entity.persistence import base, metadata, model as persistence_model
@@ -1974,6 +1974,9 @@ class PersistenceManager:
                 'Scoped persistence boundaries cannot be inherited by child tasks; open an explicit task scope'
             )
         return active
+
+    async def reclaim_storage(self) -> None:
+        await sqlite_reclamation.reclaim_free_pages(self.get_db_engine())
 
     def get_db_engine(self) -> sqlalchemy_asyncio.AsyncEngine:
         return self.db.get_engine()
