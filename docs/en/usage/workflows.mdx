@@ -32,6 +32,7 @@ The assistant checks the steps and simulates a run, then lists every step for yo
 - In its [own sandbox](/en/usage/sandbox/readme#assistant-sandbox) it can run code and work with files, and write and build a plugin that you confirm to install.
 - Before suggesting a marketplace plugin it reads the README. Installing asks for your confirmation, and the plugin stays disabled until you confirm its permissions.
 - When done it opens the page it worked on. Only the tab showing this conversation changes page; if that page has unsaved changes, it stays and you get a button instead.
+- Rate any answer with 👍 or 👎; a 👎 can say what went wrong. Assistant conversations are kept with every step (model calls, tool calls, timing and feedback) in this instance's database, for as long as **Workspace settings → Assistant conversation records** says (until deleted by default). Admins can export a time range there as JSONL; the export holds every member's assistant conversations with secrets masked. Self-hosted LangBot never uploads these records; LangBot Cloud may use them to improve the assistant.
 
 ## Build on the canvas
 

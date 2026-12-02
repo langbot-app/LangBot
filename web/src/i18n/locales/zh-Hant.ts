@@ -200,6 +200,28 @@ const zhHant = {
     saved: '語言設定已儲存',
     saveFailed: '語言設定儲存失敗',
   },
+  assistantRecords: {
+    label: '助手會話記錄',
+    description:
+      '完整保存每次助手对話的過程：模型調用、工具調用、耗時和反饋，用於回看和改進助手。',
+    localOnly: '記錄只保存在本實例的数據庫中，不會自動上傳。',
+    cloudUse: 'LangBot Cloud 可能使用這些記錄改進助手。',
+    keep: '保留',
+    forever: '永久保留',
+    days: '{{count}} 天',
+    saved: '保留時間已保存',
+    saveFailed: '保留時間保存失敗',
+    confirmTitle: '刪除較早的會話？',
+    confirmBody:
+      '所有成員超過 {{days}} 天的助手會話和記錄會在一小時內刪除，且无法恢復。',
+    range: '導出范圍',
+    rangeDays: '最近 {{count}} 天',
+    rangeAll: '全部記錄',
+    export: '導出 JSONL',
+    exportHint: '導出內容包含本工作區所有成員的助手对話，密鑰已打碼。',
+    empty: '這個范圍內沒有記錄',
+    exportFailed: '導出失敗',
+  },
   workspaceTimezone: {
     label: '工作區時區',
     description: '定時任務的預設時區，也是告訴 Agent「現在幾點」時使用的時區。',
@@ -242,6 +264,15 @@ const zhHant = {
     close: '關閉',
   },
   assistant: {
+    feedback: {
+      up: '有幫助',
+      down: '沒幫助',
+      why: '哪里不好？（可选）',
+      skip: '跳過',
+      send: '提交',
+      thanks: '感謝反饋',
+      failed: '反饋保存失敗',
+    },
     sandbox: {
       title: '助手沙盒',
       about:

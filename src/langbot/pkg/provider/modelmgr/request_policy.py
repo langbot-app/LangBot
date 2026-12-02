@@ -15,6 +15,7 @@ import json
 import math
 import random
 import time
+from collections.abc import Callable
 
 from .errors import RequesterError
 from .codex_errors import CodexProviderError
@@ -132,6 +133,10 @@ class CallState:
 
 
 current_call: ContextVar[CallState | None] = ContextVar('llm_call', default=None)
+
+#: Callers without a pipeline query (the workspace assistant) set this to learn
+#: each call's outcome, timing and token usage. It must never raise.
+llm_call_observer: ContextVar[Callable[[dict], None] | None] = ContextVar('llm_call_observer', default=None)
 
 
 def opaque_conversation_id(query, context):

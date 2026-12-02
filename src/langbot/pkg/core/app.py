@@ -564,6 +564,9 @@ class Application:
                 maintenance_intervals['invitations'] = 3600.0
             if operation_log_enabled:
                 maintenance_intervals['operation_logs'] = operation_log_interval_seconds
+            if self.persistence_mgr is not None:
+                # Each Workspace sets how long assistant conversations are kept; 0 keeps them.
+                maintenance_intervals['assistant_records'] = 3600.0
             dedicated_members = None
             if getattr(self, 'user_service', None) is not None:
                 dedicated_members = self.user_service._space_dedicated_members()
@@ -619,6 +622,23 @@ class Application:
                                     except Exception as exc:
                                         self.logger.warning(
                                             f'Monitoring auto-cleanup failed for '
+                                            f'Workspace {context.workspace_uuid}: {exc}'
+                                        )
+                                if 'assistant_records' in due:
+                                    try:
+                                        from ..api.http.service.assistant_records import shared_records
+
+                                        removed = await shared_records(self).cleanup(context.workspace_uuid)
+                                        if any(removed.values()):
+                                            self.logger.info(
+                                                f'Assistant record retention for Workspace {context.workspace_uuid}: '
+                                                f'removed {removed}'
+                                            )
+                                    except asyncio.CancelledError:
+                                        raise
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Assistant record retention failed for '
                                             f'Workspace {context.workspace_uuid}: {exc}'
                                         )
                                 if 'scheduled_runs' in due:

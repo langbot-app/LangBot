@@ -1,4 +1,12 @@
-import { ArrowUpRight, ChevronRight, ListChecks, QrCode } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ArrowUpRight,
+  ChevronRight,
+  ListChecks,
+  QrCode,
+  ThumbsDown,
+  ThumbsUp,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
@@ -9,9 +17,16 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import { Textarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';
 import AssistantFiles, { exportedFiles } from './AssistantFiles';
 import AssistantToolResult, { PAGE_URL } from './AssistantToolResult';
-import type { Message } from './types';
+import type { Message, Rating, TurnFeedback } from './types';
 import styles from './workspace-assistant.module.css';
 
 type Props = {
@@ -19,7 +34,113 @@ type Props = {
   onOpen: (path: string) => void;
   onScan: (botId: string) => void;
   scanLoading: string | null;
+  /** The rating of this answer's turn, when it can be rated. */
+  feedback?: TurnFeedback | null;
+  onFeedback?: (turn: string, rating: Rating | null, note?: string) => void;
 };
+
+/** Whether this answer helped; a thumbs down may say why. */
+function Feedback({
+  turn,
+  feedback,
+  onFeedback,
+}: {
+  turn: string;
+  feedback: TurnFeedback | null;
+  onFeedback: NonNullable<Props['onFeedback']>;
+}) {
+  const { t } = useTranslation();
+  const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState('');
+  const rate = (rating: Rating) => {
+    if (feedback?.rating === rating) {
+      onFeedback(turn, null);
+      return;
+    }
+    onFeedback(turn, rating);
+    if (rating === 'down') {
+      setNote('');
+      setAsking(true);
+    }
+  };
+  const button = (rating: Rating) => {
+    const Icon = rating === 'up' ? ThumbsUp : ThumbsDown;
+    const label = t(`assistant.feedback.${rating}`);
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={cn(
+          'size-6 text-muted-foreground',
+          feedback?.rating === rating && 'text-foreground',
+        )}
+        aria-label={label}
+        title={label}
+        aria-pressed={feedback?.rating === rating}
+        data-testid={`assistant-feedback-${rating}`}
+        onClick={() => rate(rating)}
+      >
+        <Icon
+          className="size-3.5"
+          fill={feedback?.rating === rating ? 'currentColor' : 'none'}
+        />
+      </Button>
+    );
+  };
+  return (
+    <div className="-ml-1 flex items-center gap-0.5">
+      {button('up')}
+      <Popover open={asking} onOpenChange={setAsking}>
+        <PopoverTrigger asChild>{button('down')}</PopoverTrigger>
+        <PopoverContent
+          align="start"
+          collisionPadding={8}
+          className="w-[min(18rem,calc(100vw-1rem))] space-y-2"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <p className="text-xs text-muted-foreground">
+            {t('assistant.feedback.why')}
+          </p>
+          <Textarea
+            value={note}
+            maxLength={1000}
+            rows={3}
+            className="text-sm"
+            aria-label={t('assistant.feedback.why')}
+            onChange={(event) => setNote(event.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setAsking(false)}
+            >
+              {t('assistant.feedback.skip')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!note.trim()}
+              onClick={() => {
+                onFeedback(turn, 'down', note.trim());
+                setAsking(false);
+              }}
+            >
+              {t('assistant.feedback.send')}
+            </Button>
+          </div>
+        </PopoverContent>
+      </Popover>
+      {feedback && (
+        <span className="ml-1 text-xs text-muted-foreground" role="status">
+          {t('assistant.feedback.thanks')}
+        </span>
+      )}
+    </div>
+  );
+}
 
 function Markdown({
   content,
@@ -104,7 +225,12 @@ function unopened(messages: Message[]) {
 }
 
 /** What the assistant said in a turn; how it got there is folded away. */
-export default function AssistantTurn({ messages, ...actions }: Props) {
+export default function AssistantTurn({
+  messages,
+  feedback,
+  onFeedback,
+  ...actions
+}: Props) {
   const { t } = useTranslation();
   const answer =
     messages.at(-1)?.role === 'assistant' ? messages.at(-1)! : undefined;
@@ -173,6 +299,13 @@ export default function AssistantTurn({ messages, ...actions }: Props) {
             </span>
           )}
         </div>
+      )}
+      {answer?.turn && onFeedback && feedback !== undefined && (
+        <Feedback
+          turn={answer.turn}
+          feedback={feedback}
+          onFeedback={onFeedback}
+        />
       )}
     </>
   );

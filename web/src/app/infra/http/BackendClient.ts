@@ -117,6 +117,7 @@ import {
   ApiRespWorkflowExecutions,
   ApiRespWorkflowExecution,
   ApiRespWorkflowTest,
+  AssistantRecordSettings,
   AssistantSandboxState,
   CreateWorkflowRequest,
   UpdateWorkflowRequest,
@@ -3093,6 +3094,27 @@ export class BackendClient extends BaseHttpClient {
     input: WorkflowTestRequest,
   ): Promise<ApiRespWorkflowTest> {
     return this.post(`/api/v1/workflows/${uuid}/test`, input);
+  }
+  public getAssistantRecordSettings(): Promise<AssistantRecordSettings> {
+    return this.get('/api/v1/assistant/records/settings');
+  }
+  public setAssistantRecordSettings(
+    retentionDays: number,
+  ): Promise<AssistantRecordSettings> {
+    return this.put('/api/v1/assistant/records/settings', {
+      retention_days: retentionDays,
+    });
+  }
+  /** Every member's assistant turns started in the range, as JSON Lines. */
+  public async exportAssistantRecords(range: {
+    since?: string;
+    until?: string;
+  }): Promise<Blob> {
+    const response = await this.instance.get<Blob>(
+      '/api/v1/assistant/records/export',
+      { params: range, responseType: 'blob', timeout: 300_000 },
+    );
+    return response.data;
   }
   public getAssistantSandbox(): Promise<AssistantSandboxState> {
     return this.get('/api/v1/assistant/sandbox');

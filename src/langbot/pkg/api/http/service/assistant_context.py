@@ -16,7 +16,9 @@ def _size(messages):
 
 
 def _for_model(message):
-    """A stored message as the model reads it: with the page it was sent from."""
+    """A stored message as the model reads it: with the page it was sent from, without record marks."""
+    if 'turn' in message:
+        message = {key: value for key, value in message.items() if key != 'turn'}
     if not message.get('page') or not isinstance(message.get('content'), str):
         return message
     return {**message, 'content': f'{message["page"]}\n\n{message["content"]}'}

@@ -11,6 +11,7 @@ from .. import group
 from ...authz import Permission
 from ...context import RequestContext
 from ...service.assistant import AssistantError, shared_service
+from ...service.assistant_records import RecordsError, shared_records
 from ...service.assistant_pages import CurrentPage
 
 
@@ -49,6 +50,14 @@ class OpenedPage(BaseModel):
     reason: str | None = Field(default=None, pattern=r'^[a-z_]{1,32}$')
 
 
+class FeedbackInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    turn: str = Field(min_length=1, max_length=36)
+    #: Null takes a rating back.
+    rating: str | None = Field(default=None, pattern=r'^(up|down)$')
+    note: str | None = Field(default=None, max_length=1000)
+
+
 class ViewInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     viewer: str = Field(min_length=1, max_length=64)
@@ -62,6 +71,7 @@ class AssistantRouterGroup(group.RouterGroup):
     async def initialize(self):
         # One registry of runs, whichever way they were started.
         service = shared_service(self.ap)
+        records = shared_records(self.ap)
 
         @self.route('/conversations', methods=['GET'], permission=Permission.RESOURCE_VIEW)
         async def list_conversations(request_context: RequestContext):
@@ -144,9 +154,71 @@ class AssistantRouterGroup(group.RouterGroup):
         @self.route('/conversations/<conversation_id>', methods=['GET'], permission=Permission.RESOURCE_VIEW)
         async def get(conversation_id: str, request_context: RequestContext):
             try:
-                return self.success(data=await service.progress(request_context, conversation_id))
+                data = await service.progress(request_context, conversation_id)
+                return self.success(
+                    data={**data, 'feedback': await records.feedback_for(request_context, data['uuid'])}
+                )
             except AssistantError as exc:
                 return self.http_status(exc.status, exc.code, exc.code)
+
+        @self.route(
+            '/conversations/<conversation_id>/feedback', methods=['POST'], permission=Permission.RUNTIME_OPERATE
+        )
+        async def feedback(conversation_id: str, request_context: RequestContext):
+            try:
+                body = FeedbackInput.model_validate(await quart.request.get_json())
+                return self.success(
+                    data=await records.give_feedback(
+                        request_context, conversation_id, body.turn, body.rating, body.note
+                    )
+                )
+            except ValidationError:
+                return self.http_status(400, 'invalid_input', 'Invalid feedback')
+            except RecordsError as exc:
+                return self.http_status(exc.status, exc.code, exc.code)
+
+        @self.route('/records/settings', methods=['GET'], permission=Permission.RESOURCE_VIEW)
+        async def record_settings(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute('assistant.records.settings.get', request_context, {})
+            )
+
+        @self.route('/records/settings', methods=['PUT'], permission=Permission.WORKSPACE_UPDATE)
+        async def update_record_settings(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute(
+                    'assistant.records.settings.update', request_context, await quart.request.get_json() or {}
+                )
+            )
+
+        @self.route('/records/export', methods=['GET'], permission=Permission.WORKSPACE_UPDATE)
+        async def export_records(request_context: RequestContext):
+            """Every turn record in the range as JSON Lines, read a page at a time."""
+            query = {key: quart.request.args[key] for key in ('since', 'until') if quart.request.args.get(key)}
+            # The first page answers permission and input errors before the download starts.
+            first = await self.ap.application_api.execute(
+                'assistant.records.export', request_context, {**query, 'limit': 200}
+            )
+
+            async def lines():
+                page = first
+                while True:
+                    for record in page['records']:
+                        yield json.dumps(record, ensure_ascii=False) + '\n'
+                    if not page['next']:
+                        return
+                    async with records.tenant_scope(request_context.workspace_uuid):
+                        page = await self.ap.application_api.execute(
+                            'assistant.records.export',
+                            request_context,
+                            {**query, 'after': page['next'], 'limit': 200},
+                        )
+
+            response = quart.Response(lines(), content_type='application/x-ndjson; charset=utf-8')
+            response.timeout = None
+            response.headers['Cache-Control'] = 'no-store'
+            response.headers['Content-Disposition'] = 'attachment; filename="assistant-records.jsonl"'
+            return response
 
         @self.route('/conversations/<conversation_id>/turn', methods=['POST'], permission=Permission.RUNTIME_OPERATE)
         async def turn(conversation_id: str, request_context: RequestContext):
