@@ -19,8 +19,63 @@ from langbot.pkg.entity.persistence import agent_run as persistence_agent_run
 from langbot.pkg.entity.persistence import monitoring as persistence_monitoring
 from langbot.pkg.entity.persistence import workspace as persistence_workspace  # noqa: F401
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
+from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
 WORKSPACE = 'workspace-1'
+
+
+async def test_workflow_execution_paging_and_detail(engine, service):
+    await _seed(engine)
+    async with AsyncSession(engine) as session:
+        for identity, workspace, trigger in [
+            ('live', WORKSPACE, 'message'),
+            ('editor', WORKSPACE, 'test'),
+            ('foreign', 'other', 'message'),
+        ]:
+            session.add(
+                WorkflowExecution(
+                    uuid=identity,
+                    workflow_uuid='flow',
+                    workspace_uuid=workspace,
+                    trigger=trigger,
+                    status='completed',
+                    bot_uuid='bot-1',
+                    session_id='person_1',
+                    started_at=_dt(10, 4, 30),
+                    finished_at=_dt(10, 4, 31),
+                    input_text='x' * 250,
+                )
+            )
+        session.add(
+            WorkflowExecutionStep(
+                workspace_uuid=WORKSPACE,
+                execution_uuid='live',
+                seq=0,
+                node_id='reply',
+                node_type='reply',
+                node_name='Reply',
+                status='completed',
+                inputs='x' * 1001,
+                outputs='{}',
+                started_at=_dt(10, 4, 30),
+            )
+        )
+        await session.commit()
+    page = await service.get_executions(WORKSPACE, offset=1, limit=3)
+    assert [item['source'] for item in page['items']] == ['agent', 'workflow', 'pipeline']
+    assert page['total'] == page['summary']['executions']['total'] == 6
+    filtered = await service.get_executions(WORKSPACE, pipeline_ids=['flow'], bot_ids=['bot-1'], statuses=['completed'])
+    assert [item['id'] for item in filtered['items']] == ['live']
+    for filters in ({'agent_ids': ['agent-1']}, {'mode': 'debug'}, {'bot_ids': ['other']}, {'handling': 'policy'}):
+        assert not (await service.get_executions(WORKSPACE, source='workflow', **filters))['items']
+    detail = await service.get_execution_detail(WORKSPACE, 'workflow', 'live')
+    assert detail['row']['input_preview'] == 'x' * 200
+    assert detail['row']['duration_ms'] == 1000
+    assert detail['steps'][0]['inputs'] == 'x' * 1000
+    for identity in ('missing', 'foreign', 'editor'):
+        with pytest.raises(WorkspaceNotFoundError):
+            await service.get_execution_detail(WORKSPACE, 'workflow', identity)
 
 
 async def test_route_counts_only_include_current_bot_day_and_workspace(engine, service):
@@ -508,7 +563,7 @@ async def test_execution_summary_uses_explicit_denominator(engine, service):
     executions = summary['executions']
 
     # completed = run-done + run-debug + msg-user; failed = run-failed.
-    assert executions['by_source'] == {'agent': 3, 'pipeline': 2}
+    assert executions['by_source'] == {'agent': 3, 'pipeline': 2, 'workflow': 0}
     assert executions['completed'] == 3
     assert executions['failed'] == 1
     assert executions['ignored'] == 1
@@ -635,10 +690,10 @@ async def test_execution_detail_for_agent_and_pipeline(engine, service):
     assert [call['id'] for call in pipeline_detail['llm_calls']] == ['llm-1']
     assert pipeline_detail['tool_calls'] == []
 
-    with pytest.raises(ValueError):
+    with pytest.raises(WorkspaceNotFoundError):
         await service.get_execution_detail(WORKSPACE, 'agent', 'missing-run')
 
-    with pytest.raises(ValueError):
+    with pytest.raises(WorkspaceNotFoundError):
         await service.get_execution_detail(WORKSPACE, 'pipeline', 'missing-message')
 
 
@@ -752,7 +807,7 @@ async def test_explicit_deliveries_context_and_tenant_isolation(engine, service)
     assert [m['id'] for m in detail['pages']['deliveries']['items']] == ['msg-assistant']
     assert detail['pages']['inputs']['items'][0]['id'] == 'msg-user'
     assert detail['pages']['conversation']['items']
-    with pytest.raises(ValueError, match='not found'):
+    with pytest.raises(WorkspaceNotFoundError, match='not found'):
         await service.get_execution_detail('another-workspace', 'auto', 'msg-assistant')
 
 
