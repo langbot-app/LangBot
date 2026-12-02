@@ -208,6 +208,11 @@ const esES = {
       invalid_configuration: 'URL o credenciales E2B incompletas',
       not_checked: 'La configuración cambió; compruebe de nuevo',
     },
+    inUse: 'In use',
+    available: 'Available',
+    e2bTitle: 'E2B connection',
+    limitsSet: '{{count}} custom limits',
+    limitsDefault: 'Using the defaults of the environment',
   },
   workspaceLanguage: {
     label: 'Idioma del espacio de trabajo',
@@ -215,6 +220,28 @@ const esES = {
       'Idioma de los mensajes del servidor y respuestas predeterminadas del bot. No cambia tu interfaz.',
     saved: 'Idioma guardado',
     saveFailed: 'No se pudo guardar el idioma',
+  },
+  workspaceSettings: {
+    preferences: 'Preferences',
+    seats: '{{used}} / {{max}} seats',
+    memberCount: '{{count}} members',
+    general: {
+      title: 'General',
+      description: 'Workspace identity, plan, language and time zone',
+    },
+    members: {
+      title: 'Members',
+      description: 'Invite people and choose what each of them may do',
+    },
+    sandbox: {
+      title: 'Execution environment',
+      description:
+        'Where tools and code of this workspace run, and how much they may use',
+    },
+    assistant: {
+      title: 'Assistant',
+      description: 'What the workspace assistant keeps of its conversations',
+    },
   },
   assistantRecords: {
     label: 'Assistant conversation records',
@@ -239,6 +266,8 @@ const esES = {
       'The export holds the assistant conversations of every member of this workspace; secrets are masked.',
     empty: 'No records in this range',
     exportFailed: 'Export failed',
+    keepHelp: 'Older conversations and records are deleted every hour.',
+    exportLabel: 'Export records',
   },
   workspaceTimezone: {
     label: 'Workspace time zone',
@@ -4405,6 +4434,8 @@ const esES = {
       operator: 'Operator',
       viewer: 'Viewer',
     },
+    inviteRole: 'Role of the invited member',
+    memberRole: 'Role of {{name}}',
   },
   monitoring: {
     rangeDays: 'Últimos {{days}} días',
@@ -4904,6 +4935,14 @@ const esES = {
       api: 'API',
       storage: 'Almacenamiento',
       account: 'Cuenta',
+      general: 'General',
+      members: 'Members',
+      sandbox: 'Execution',
+      assistant: 'Assistant',
+    },
+    groups: {
+      workspace: 'Workspace',
+      personal: 'Personal',
     },
   },
   operationTrace: {

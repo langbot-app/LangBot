@@ -3,7 +3,12 @@ import { Download, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { AssistantRecordSettings } from '@/app/infra/entities/api';
-import { backendClient } from '@/app/infra/http';
+import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
+import {
+  PanelBody,
+  SettingRow,
+  SettingsGroup,
+} from '@/app/home/components/settings-dialog/panel-layout';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,14 +37,15 @@ function shortens(from: number, to: number) {
 }
 
 /** How long assistant conversations are kept, where they go, and exporting them. */
-export default function AssistantRecordsSection({
+export default function AssistantSettingsPanel({
   active,
-  canManage,
 }: {
   active: boolean;
-  canManage: boolean;
 }) {
   const { t } = useTranslation();
+  const canManage = (useCurrentWorkspace()?.permissions ?? []).includes(
+    'workspace.update',
+  );
   const [settings, setSettings] = useState<AssistantRecordSettings | null>(
     null,
   );
@@ -104,7 +110,13 @@ export default function AssistantRecordsSection({
     }
   }
 
-  if (!settings) return null;
+  if (!settings) {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <Loader2 className="size-6 animate-spin" />
+      </div>
+    );
+  }
   const choices = RETENTION_CHOICES.includes(settings.retention_days)
     ? RETENTION_CHOICES
     : [...RETENTION_CHOICES, settings.retention_days].sort((a, b) =>
@@ -116,56 +128,54 @@ export default function AssistantRecordsSection({
       : t('assistantRecords.days', { count: days });
 
   return (
-    <section className="space-y-3" data-testid="workspace-assistant-records">
-      <div>
-        <h3
-          id="workspace-assistant-records-label"
-          className="text-sm font-semibold"
+    <PanelBody className="space-y-6">
+      <SettingsGroup
+        data-testid="workspace-assistant-records"
+        title={t('assistantRecords.label')}
+        description={
+          <>
+            <span id="workspace-assistant-records-description">
+              {t('assistantRecords.description')}
+            </span>{' '}
+            {t(
+              settings.deployment === 'cloud'
+                ? 'assistantRecords.cloudUse'
+                : 'assistantRecords.localOnly',
+            )}
+          </>
+        }
+      >
+        <SettingRow
+          labelId="workspace-assistant-records-label"
+          label={t('assistantRecords.keep')}
+          description={t('assistantRecords.keepHelp')}
         >
-          {t('assistantRecords.label')}
-        </h3>
-        <p
-          id="workspace-assistant-records-description"
-          className="text-xs text-muted-foreground"
-        >
-          {t('assistantRecords.description')}
-        </p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {t(
-            settings.deployment === 'cloud'
-              ? 'assistantRecords.cloudUse'
-              : 'assistantRecords.localOnly',
-          )}
-        </p>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs text-muted-foreground">
-          {t('assistantRecords.keep')}
-        </span>
-        <Select
-          value={String(settings.retention_days)}
-          onValueChange={choose}
-          disabled={saving || !canManage}
-        >
-          <SelectTrigger
-            className="w-full sm:w-40"
-            aria-labelledby="workspace-assistant-records-label"
-            aria-describedby="workspace-assistant-records-description"
+          <Select
+            value={String(settings.retention_days)}
+            onValueChange={choose}
+            disabled={saving || !canManage}
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {choices.map((days) => (
-              <SelectItem key={days} value={String(days)}>
-                {daysLabel(days)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      {canManage && (
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
+            <SelectTrigger
+              className="w-full sm:w-40"
+              aria-label={t('assistantRecords.label')}
+              aria-describedby="workspace-assistant-records-description"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {choices.map((days) => (
+                <SelectItem key={days} value={String(days)}>
+                  {daysLabel(days)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SettingRow>
+        {canManage && (
+          <SettingRow
+            label={t('assistantRecords.exportLabel')}
+            description={t('assistantRecords.exportHint')}
+          >
             <Select
               value={range}
               onValueChange={(value) =>
@@ -174,7 +184,7 @@ export default function AssistantRecordsSection({
               disabled={exporting}
             >
               <SelectTrigger
-                className="w-full sm:w-40"
+                className="w-full sm:w-32"
                 aria-label={t('assistantRecords.range')}
               >
                 <SelectValue />
@@ -194,19 +204,15 @@ export default function AssistantRecordsSection({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               disabled={exporting}
               onClick={() => void download()}
             >
               {exporting ? <Loader2 className="animate-spin" /> : <Download />}
               {t('assistantRecords.export')}
             </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {t('assistantRecords.exportHint')}
-          </p>
-        </div>
-      )}
+          </SettingRow>
+        )}
+      </SettingsGroup>
       <AlertDialog
         open={confirming !== null}
         onOpenChange={(open) => !open && setConfirming(null)}
@@ -235,6 +241,6 @@ export default function AssistantRecordsSection({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </PanelBody>
   );
 }

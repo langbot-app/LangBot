@@ -194,6 +194,11 @@ const zhHans = {
       invalid_configuration: 'E2B 地址或凭据不完整，请检查输入',
       not_checked: '配置已修改，等待重新检测',
     },
+    inUse: '使用中',
+    available: '可用',
+    e2bTitle: 'E2B 连接',
+    limitsSet: '已自定义 {{count}} 项',
+    limitsDefault: '使用环境默认值',
   },
   workspaceLanguage: {
     label: '工作区语言',
@@ -201,13 +206,34 @@ const zhHans = {
     saved: '语言设置已保存',
     saveFailed: '语言设置保存失败',
   },
+  workspaceSettings: {
+    preferences: '偏好',
+    seats: '已用 {{used}} / {{max}} 席位',
+    memberCount: '{{count}} 位成员',
+    general: {
+      title: '通用',
+      description: '工作区信息、套餐、语言和时区',
+    },
+    members: {
+      title: '成员',
+      description: '邀请成员，设置每个人能做什么',
+    },
+    sandbox: {
+      title: '执行环境',
+      description: '工作区的工具和代码在哪里运行，能用多少资源',
+    },
+    assistant: {
+      title: '助手',
+      description: '工作区助手的会话记录如何保存',
+    },
+  },
   assistantRecords: {
     label: '助手会话记录',
     description:
       '完整保存每次助手对话的过程：模型调用、工具调用、耗时和反馈，用于回看和改进助手。',
     localOnly: '记录只保存在本实例的数据库中，不会自动上传。',
     cloudUse: 'LangBot Cloud 可能使用这些记录改进助手。',
-    keep: '保留',
+    keep: '保留时间',
     forever: '永久保留',
     days: '{{count}} 天',
     saved: '保留时间已保存',
@@ -222,6 +248,8 @@ const zhHans = {
     exportHint: '导出内容包含本工作区所有成员的助手对话，密钥已打码。',
     empty: '这个范围内没有记录',
     exportFailed: '导出失败',
+    keepHelp: '超期的会话和记录每小时清理一次。',
+    exportLabel: '导出记录',
   },
   workspaceTimezone: {
     label: '工作区时区',
@@ -4093,6 +4121,8 @@ const zhHans = {
       operator: '运维人员',
       viewer: '查看者',
     },
+    inviteRole: '被邀请成员的角色',
+    memberRole: '{{name}} 的角色',
   },
   monitoring: {
     rangeDays: '最近 {{days}} 天',
@@ -4582,6 +4612,14 @@ const zhHans = {
       api: 'API',
       storage: '存储',
       account: '账户',
+      general: '通用',
+      members: '成员',
+      sandbox: '执行环境',
+      assistant: '助手',
+    },
+    groups: {
+      workspace: '工作区',
+      personal: '个人',
     },
   },
   operationTrace: {

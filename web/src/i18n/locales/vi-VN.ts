@@ -203,6 +203,11 @@ const viVN = {
       invalid_configuration: 'URL hoặc thông tin xác thực E2B chưa đầy đủ',
       not_checked: 'Cấu hình đã đổi; hãy kiểm tra lại',
     },
+    inUse: 'In use',
+    available: 'Available',
+    e2bTitle: 'E2B connection',
+    limitsSet: '{{count}} custom limits',
+    limitsDefault: 'Using the defaults of the environment',
   },
   workspaceLanguage: {
     label: 'Ngôn ngữ không gian làm việc',
@@ -210,6 +215,28 @@ const viVN = {
       'Dùng cho thông báo máy chủ và phản hồi mặc định của bot. Không thay đổi ngôn ngữ giao diện cá nhân.',
     saved: 'Đã lưu ngôn ngữ',
     saveFailed: 'Không thể lưu ngôn ngữ',
+  },
+  workspaceSettings: {
+    preferences: 'Preferences',
+    seats: '{{used}} / {{max}} seats',
+    memberCount: '{{count}} members',
+    general: {
+      title: 'General',
+      description: 'Workspace identity, plan, language and time zone',
+    },
+    members: {
+      title: 'Members',
+      description: 'Invite people and choose what each of them may do',
+    },
+    sandbox: {
+      title: 'Execution environment',
+      description:
+        'Where tools and code of this workspace run, and how much they may use',
+    },
+    assistant: {
+      title: 'Assistant',
+      description: 'What the workspace assistant keeps of its conversations',
+    },
   },
   assistantRecords: {
     label: 'Assistant conversation records',
@@ -234,6 +261,8 @@ const viVN = {
       'The export holds the assistant conversations of every member of this workspace; secrets are masked.',
     empty: 'No records in this range',
     exportFailed: 'Export failed',
+    keepHelp: 'Older conversations and records are deleted every hour.',
+    exportLabel: 'Export records',
   },
   workspaceTimezone: {
     label: 'Workspace time zone',
@@ -4319,6 +4348,8 @@ const viVN = {
       operator: 'Operator',
       viewer: 'Viewer',
     },
+    inviteRole: 'Role of the invited member',
+    memberRole: 'Role of {{name}}',
   },
   monitoring: {
     rangeDays: '{{days}} ngày qua',
@@ -4815,6 +4846,14 @@ const viVN = {
       api: 'API',
       storage: 'Lưu trữ',
       account: 'Tài khoản',
+      general: 'General',
+      members: 'Members',
+      sandbox: 'Execution',
+      assistant: 'Assistant',
+    },
+    groups: {
+      workspace: 'Workspace',
+      personal: 'Personal',
     },
   },
   operationTrace: {

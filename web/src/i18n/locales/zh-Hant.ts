@@ -193,6 +193,11 @@ const zhHant = {
       invalid_configuration: 'E2B 位址或憑證不完整，請檢查輸入',
       not_checked: '設定已修改，等待重新偵測',
     },
+    inUse: '使用中',
+    available: '可用',
+    e2bTitle: 'E2B 連接',
+    limitsSet: '已自定義 {{count}} 項',
+    limitsDefault: '使用環境默認值',
   },
   workspaceLanguage: {
     label: '工作區語言',
@@ -200,13 +205,34 @@ const zhHant = {
     saved: '語言設定已儲存',
     saveFailed: '語言設定儲存失敗',
   },
+  workspaceSettings: {
+    preferences: '偏好',
+    seats: '已用 {{used}} / {{max}} 席位',
+    memberCount: '{{count}} 位成員',
+    general: {
+      title: '通用',
+      description: '工作區信息、套餐、語言和時區',
+    },
+    members: {
+      title: '成員',
+      description: '邀請成員，設置每個人能做什麼',
+    },
+    sandbox: {
+      title: '執行環境',
+      description: '工作區的工具和代碼在哪裡運行，能用多少資源',
+    },
+    assistant: {
+      title: '助手',
+      description: '工作區助手的會話記錄如何保存',
+    },
+  },
   assistantRecords: {
     label: '助手會話記錄',
     description:
       '完整保存每次助手对話的過程：模型調用、工具調用、耗時和反饋，用於回看和改進助手。',
     localOnly: '記錄只保存在本實例的数據庫中，不會自動上傳。',
     cloudUse: 'LangBot Cloud 可能使用這些記錄改進助手。',
-    keep: '保留',
+    keep: '保留時間',
     forever: '永久保留',
     days: '{{count}} 天',
     saved: '保留時間已保存',
@@ -221,6 +247,8 @@ const zhHant = {
     exportHint: '導出內容包含本工作區所有成員的助手对話，密鑰已打碼。',
     empty: '這個范圍內沒有記錄',
     exportFailed: '導出失敗',
+    keepHelp: '超期的會話和記錄每小時清理一次。',
+    exportLabel: '導出記錄',
   },
   workspaceTimezone: {
     label: '工作區時區',
@@ -4093,6 +4121,8 @@ const zhHant = {
       operator: 'Operator',
       viewer: 'Viewer',
     },
+    inviteRole: '被邀請成員的角色',
+    memberRole: '{{name}} 的角色',
   },
   monitoring: {
     rangeDays: '最近 {{days}} 天',
@@ -4582,6 +4612,14 @@ const zhHant = {
       api: 'API',
       storage: '儲存',
       account: '帳戶',
+      general: '通用',
+      members: '成員',
+      sandbox: '執行環境',
+      assistant: '助手',
+    },
+    groups: {
+      workspace: '工作區',
+      personal: '個人',
     },
   },
   operationTrace: {

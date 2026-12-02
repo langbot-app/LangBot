@@ -85,7 +85,7 @@ The Workspace assistant has a sandbox of its own to run code, work with files an
 - There is one per Workspace, shared by every member who can use the assistant: **members see each other's files**. Plugins, Agents and workflows do not see it.
 - Files in `/workspace` and installed packages are kept, also across restarts. After 10 idle minutes it goes to sleep and wakes up when used again.
 - Network access is on by default; an administrator can turn it off in the panel. A command may take 120 seconds, and one runs at a time.
-- The limit is 2 GB unless the Workspace sandbox settings set another. When it is full, ask the assistant to tidy up, or have an administrator **empty the sandbox**, which cannot be undone.
+- The limit is 2 GB unless the disk quota under **Settings → Workspace → Execution → Workspace limits** sets another. When it is full, ask the assistant to tidy up, or have an administrator **empty the sandbox**, which cannot be undone.
 - Files the assistant exports can be downloaded below its answer. A plugin it built is previewed first and installed when you confirm.
 - Do not put passwords or keys into it.
 
@@ -95,7 +95,7 @@ With Docker and nsjail the files are below `.langbot-durable-workspaces` in the 
 
 ## Workspace sandbox settings
 
-Select Docker, E2B or nsjail in Workspace settings and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.
+Select Docker, E2B or nsjail in **Settings → Workspace → Execution** and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.
 
 Connection checks and saving create no sandbox. Test run creates, executes in and deletes a temporary E2B sandbox, consuming capacity and potentially incurring charges. Disk usage is checked around commands rather than continuously enforced. Settings are available to members and API keys and are excluded from plugin and Runner Workspace tools. Administrative MCP clients can call them explicitly; HTTP and MCP share the Application API.
 

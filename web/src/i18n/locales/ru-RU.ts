@@ -206,6 +206,11 @@ const ruRU = {
       invalid_configuration: 'URL или учётные данные E2B не заполнены',
       not_checked: 'Настройки изменены; проверьте снова',
     },
+    inUse: 'In use',
+    available: 'Available',
+    e2bTitle: 'E2B connection',
+    limitsSet: '{{count}} custom limits',
+    limitsDefault: 'Using the defaults of the environment',
   },
   workspaceLanguage: {
     label: 'Язык рабочего пространства',
@@ -213,6 +218,28 @@ const ruRU = {
       'Язык сообщений сервера и стандартных ответов бота. Язык интерфейса не меняется.',
     saved: 'Язык сохранён',
     saveFailed: 'Не удалось сохранить язык',
+  },
+  workspaceSettings: {
+    preferences: 'Preferences',
+    seats: '{{used}} / {{max}} seats',
+    memberCount: '{{count}} members',
+    general: {
+      title: 'General',
+      description: 'Workspace identity, plan, language and time zone',
+    },
+    members: {
+      title: 'Members',
+      description: 'Invite people and choose what each of them may do',
+    },
+    sandbox: {
+      title: 'Execution environment',
+      description:
+        'Where tools and code of this workspace run, and how much they may use',
+    },
+    assistant: {
+      title: 'Assistant',
+      description: 'What the workspace assistant keeps of its conversations',
+    },
   },
   assistantRecords: {
     label: 'Assistant conversation records',
@@ -237,6 +264,8 @@ const ruRU = {
       'The export holds the assistant conversations of every member of this workspace; secrets are masked.',
     empty: 'No records in this range',
     exportFailed: 'Export failed',
+    keepHelp: 'Older conversations and records are deleted every hour.',
+    exportLabel: 'Export records',
   },
   workspaceTimezone: {
     label: 'Workspace time zone',
@@ -4372,6 +4401,8 @@ const ruRU = {
       operator: 'Operator',
       viewer: 'Viewer',
     },
+    inviteRole: 'Role of the invited member',
+    memberRole: 'Role of {{name}}',
   },
   monitoring: {
     rangeDays: 'Последние {{days}} дней',
@@ -4868,6 +4899,14 @@ const ruRU = {
       api: 'API',
       storage: 'Хранилище',
       account: 'Аккаунт',
+      general: 'General',
+      members: 'Members',
+      sandbox: 'Execution',
+      assistant: 'Assistant',
+    },
+    groups: {
+      workspace: 'Workspace',
+      personal: 'Personal',
     },
   },
   operationTrace: {

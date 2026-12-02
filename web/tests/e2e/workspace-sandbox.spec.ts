@@ -4,6 +4,9 @@ import {
   makeWorkspaceEntry,
 } from './fixtures/langbot-api';
 
+const radio = (page: Page, name: string) =>
+  page.getByRole('radio', { name, exact: true });
+
 async function setup(
   page: Page,
   mode: 'owner' | 'viewer' | 'unavailable' = 'owner',
@@ -115,7 +118,7 @@ async function setup(
       },
     });
   });
-  await page.goto('/home?action=showWorkspaceSettings');
+  await page.goto('/home?action=showWorkspaceSandbox');
   return { writes, checks, runs, backend: () => backend };
 }
 
@@ -123,13 +126,8 @@ test('selection and E2B drafts require explicit confirmation; failed checks do n
   page,
 }) => {
   const state = await setup(page);
-  const select = page.getByRole('combobox', {
-    name: 'Execution environment',
-    exact: true,
-  });
-  await expect(select).toHaveText('Docker');
-  await select.click();
-  await page.getByRole('option', { name: 'E2B', exact: true }).click();
+  await expect(radio(page, 'Docker')).toBeChecked();
+  await radio(page, 'E2B').click();
   await expect(page.getByLabel('API URL', { exact: true })).toHaveValue(
     'http://e2b-api.test:3000',
   );
@@ -162,8 +160,8 @@ test('selection and E2B drafts require explicit confirmation; failed checks do n
   expect(state.runs).toHaveLength(1);
   expect(state.writes).toHaveLength(1);
   await page.reload();
-  await page.goto('/home?action=showWorkspaceSettings');
-  await expect(select).toHaveText('E2B');
+  await page.goto('/home?action=showWorkspaceSandbox');
+  await expect(radio(page, 'E2B')).toBeChecked();
   await expect(page.getByLabel('Template', { exact: true })).toHaveValue(
     'python',
   );
@@ -171,7 +169,7 @@ test('selection and E2B drafts require explicit confirmation; failed checks do n
   await page.getByLabel('API Key', { exact: true }).fill('invalid');
   await page.getByRole('button', { name: 'Check again', exact: true }).click();
   await expect(
-    page.getByText('E2B: E2B authentication failed; check API key', {
+    page.getByText('E2B authentication failed; check API key', {
       exact: true,
     }),
   ).toBeVisible();
@@ -186,21 +184,13 @@ test('unavailable choices are disabled with reasons but E2B can be configured be
   page,
 }) => {
   const state = await setup(page, 'unavailable');
-  const select = page.getByRole('combobox', {
-    name: 'Execution environment',
-    exact: true,
-  });
-  await expect(select).toHaveText('nsjail');
-  await select.click();
+  await expect(radio(page, 'nsjail')).toBeChecked();
+  await expect(radio(page, 'Docker')).toBeDisabled();
   await expect(
-    page.getByRole('option', {
-      name: /Docker daemon is stopped or access is denied/,
-    }),
-  ).toHaveAttribute('aria-disabled', 'true');
-  await expect(
-    page.getByRole('option', { name: /E2B API key is missing/ }),
-  ).toHaveAttribute('aria-disabled', 'true');
-  await page.keyboard.press('Escape');
+    page.getByText(/Docker daemon is stopped or access is denied/),
+  ).toBeVisible();
+  await expect(radio(page, 'E2B')).toBeDisabled();
+  await expect(page.getByText(/E2B API key is missing/)).toBeVisible();
   await page
     .getByRole('button', { name: 'Configure E2B', exact: true })
     .click();
@@ -222,9 +212,8 @@ test('viewer can read configuration without receiving an API key or editing sett
   page,
 }) => {
   const state = await setup(page, 'viewer');
-  await expect(
-    page.getByRole('combobox', { name: 'Execution environment', exact: true }),
-  ).toBeDisabled();
+  await expect(radio(page, 'E2B')).toBeDisabled();
+  await expect(radio(page, 'Docker')).toBeDisabled();
   await expect(page.getByLabel('API URL', { exact: true })).toHaveValue(
     'http://e2b-api.test:3000',
   );
@@ -240,6 +229,7 @@ test('workspace limits persist, reject out-of-range values and disable unsupport
   page,
 }) => {
   const state = await setup(page);
+  await page.getByRole('button', { name: /Workspace limits/ }).click();
   const cpu = page.getByLabel('CPU cores', { exact: true });
   await expect(cpu).toBeEnabled();
   await cpu.fill('99');
@@ -279,14 +269,9 @@ test('workspace limits persist, reject out-of-range values and disable unsupport
     limits: { cpus: 0.5, timeout_sec: 2, idle_ttl_sec: 60, max_sessions: 2 },
   });
   await page.reload();
-  await page.goto('/home?action=showWorkspaceSettings');
+  await page.goto('/home?action=showWorkspaceSandbox');
   await expect(cpu).toHaveValue('0.5');
-  const select = page.getByRole('combobox', {
-    name: 'Execution environment',
-    exact: true,
-  });
-  await select.click();
-  await page.getByRole('option', { name: 'E2B', exact: true }).click();
+  await radio(page, 'E2B').click();
   await expect(cpu).toBeDisabled();
   await expect(
     page.getByLabel('Workspace disk quota (MiB)', { exact: true }),
