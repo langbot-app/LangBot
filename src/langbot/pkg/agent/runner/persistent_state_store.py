@@ -13,8 +13,6 @@ from datetime import datetime
 import sqlalchemy
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy import select, delete, update
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
 from .descriptor import RunnerDescriptor
@@ -26,6 +24,7 @@ from .state_scope import (
     normalize_state_key,
 )
 from ...entity.persistence.runner_state import RunnerState
+from ...persistence.dialect import is_supported_dialect, upsert_insert
 
 
 # Maximum value_json size (256KB)
@@ -102,20 +101,8 @@ class PersistentStateStore:
             'updated_at': values['updated_at'],
         }
         constraint_columns = ['scope_key', 'state_key']
-        dialect_name = self._db_engine.dialect.name
-
-        if dialect_name == 'sqlite':
-            stmt = sqlite_insert(RunnerState).values(**values)
-            await conn.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=constraint_columns,
-                    set_=update_values,
-                )
-            )
-            return
-
-        if dialect_name == 'postgresql':
-            stmt = postgresql_insert(RunnerState).values(**values)
+        if is_supported_dialect(self._db_engine):
+            stmt = upsert_insert(self._db_engine, RunnerState).values(**values)
             await conn.execute(
                 stmt.on_conflict_do_update(
                     index_elements=constraint_columns,

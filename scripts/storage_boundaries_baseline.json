@@ -1,13 +1,4 @@
 {
-  "src/langbot/pkg/agent/runner/event_log_store.py": {
-    "DIALECT_NAME_BRANCH": 2,
-    "DIALECT_SQL_FUNC": 1,
-    "STORAGE_DIALECT_IMPORT": 2
-  },
-  "src/langbot/pkg/agent/runner/persistent_state_store.py": {
-    "DIALECT_NAME_BRANCH": 1,
-    "STORAGE_DIALECT_IMPORT": 2
-  },
   "src/langbot/pkg/agent/runner/run_ledger_store.py": {
     "LAYER_IMPORT_VIOLATION": 1
   },
@@ -25,9 +16,6 @@
   },
   "src/langbot/pkg/api/http/service/monitoring.py": {
     "DIALECT_NAME_BRANCH": 1
-  },
-  "src/langbot/pkg/api/http/service/pipeline_migration.py": {
-    "DIALECT_NAME_BRANCH": 2
   },
   "src/langbot/pkg/persistence/database.py": {
     "LAYER_IMPORT_VIOLATION": 1
