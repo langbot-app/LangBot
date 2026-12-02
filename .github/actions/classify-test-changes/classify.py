@@ -183,7 +183,7 @@ def classify(paths):
                 'tests/unit_tests/plugin/',
                 'tests/unit_tests/pipeline/',
                 'tests/unit_tests/agent/',
-                'tests/integration_tests/',
+                'tests/integration/box/',
                 'tests/e2e/',
             ):
                 lanes |= {'box', 'sdk', 'permissions'}

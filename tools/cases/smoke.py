@@ -89,7 +89,8 @@ def rejected_group(case, group, env=None, *, timeout=10):
         with opener.open(request, timeout=timeout):
             raise ValueError('Invalid bot ingress was accepted')
     except urllib.error.HTTPError as exc:
-        payload = json.load(exc)
+        with exc:
+            payload = json.load(exc)
         return {'http_status': exc.code, 'code': payload.get('code')}
 
 
@@ -120,6 +121,7 @@ def reset_group(case, group, env, *, timeout=10):
             result = json.load(response)
     except urllib.error.HTTPError as exc:
         # A received error response violates reset's success contract; do not retry it.
+        exc.close()
         raise ValueError(f'Reset returned HTTP {exc.code}; expected 200') from exc
     check_fields(result, {'code': 0, 'data.session_id': group, 'data.removed': True})
     return result
@@ -302,6 +304,7 @@ def run_cycle(suite, rows, health, cycle):
                     except ScenarioUnavailable as exc:
                         row.update(status='skipped', error=redact(str(exc)))
                     except urllib.error.HTTPError as exc:
+                        exc.close()
                         row.update(
                             status='unknown' if exc.code >= 500 else 'failed', error=f'HTTP {exc.code}; not retried'
                         )

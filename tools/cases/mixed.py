@@ -1,6 +1,7 @@
 """Independent wire and persisted-run evidence for the mixed endurance workload."""
 
 from collections import defaultdict
+from contextlib import closing
 from datetime import datetime
 import json
 import math
@@ -92,7 +93,7 @@ def verify_mixed(output_suite_dir, ledger_db, provider_records):
         tokens, runs = {}, set()
         groups, bots, box_hosts = defaultdict(list), defaultdict(set), defaultdict(set)
         tool_intervals = []
-        with connect_readonly(ledger_db) as db:
+        with closing(connect_readonly(ledger_db)) as db:
             db.row_factory = sqlite3.Row
             db.execute('PRAGMA query_only=ON')
             for row in rows:

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import subprocess
 import tempfile
 import unittest
@@ -18,7 +19,7 @@ class ScenarioExecutionTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        with sqlite3.connect(self.root / 'ledger.db') as connection:
+        with closing(sqlite3.connect(self.root / 'ledger.db')) as connection, connection:
             connection.executescript("""
                 CREATE TABLE agent_run (id INTEGER, run_id TEXT, workspace_id TEXT,
                     conversation_id TEXT, status TEXT, status_reason TEXT, finished_at TEXT);
@@ -110,7 +111,7 @@ class ScenarioExecutionTests(unittest.TestCase):
 
         def call(args, body=None):
             self.now = 30
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute("INSERT INTO agent_run VALUES (1,'expected','test','session','completed','','now')")
                 connection.execute("INSERT INTO agent_run_event VALUES ('expected',1,'run.completed','{}')")
             return {'session_id': 'session', 'reply': 'OK'}
@@ -119,7 +120,7 @@ class ScenarioExecutionTests(unittest.TestCase):
         for late_status in (None, 'completed', 'running'):
             with self.subTest(late_status=late_status):
                 self.now = 0
-                with sqlite3.connect(path) as connection:
+                with closing(sqlite3.connect(path)) as connection, connection:
                     connection.execute('DELETE FROM agent_run')
                     connection.execute('DELETE FROM agent_run_event')
                 window = self.suite.execution = ExecutionWindow(self.suite)
@@ -130,7 +131,7 @@ class ScenarioExecutionTests(unittest.TestCase):
 
                 def cooldown(_seconds):
                     self.assertEqual(window.stage, 'cooldown')
-                    with sqlite3.connect(path) as connection:
+                    with closing(sqlite3.connect(path)) as connection, connection:
                         connection.execute(
                             "INSERT INTO agent_run VALUES (2,'other-ws','other','session','running','',NULL)"
                         )

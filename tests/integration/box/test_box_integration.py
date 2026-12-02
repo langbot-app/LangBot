@@ -6,7 +6,7 @@ runtime (Podman or Docker) and are skipped otherwise.
 
 CI runs these tests in the Box Integration Tests job. Run them locally with::
 
-    pytest tests/integration_tests/ -v
+    pytest tests/integration/box/ -v
 """
 
 from __future__ import annotations

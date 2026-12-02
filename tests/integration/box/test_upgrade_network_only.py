@@ -23,7 +23,7 @@ from langbot.pkg.box.service import BoxService
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
 from langbot_plugin.box.errors import BoxValidationError
 from langbot_plugin.box.runtime import BoxRuntime
-from tests.integration_tests.box.test_outbox_export import _Client, _TestDockerBackend
+from tests.integration.box.test_outbox_export import _Client, _TestDockerBackend
 from tests.unit_tests.box.test_box_service import _CONTEXT, make_app, make_query
 from tests.utils.artifact_store import _artifact_store, seed_run  # noqa: F401 -- fixture
 

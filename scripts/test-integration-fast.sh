@@ -10,7 +10,7 @@ echo "=== LangBot Fast Integration Tests ==="
 echo ""
 
 echo "Running integration tests (excluding slow)..."
-uv run pytest tests/integration/ -m "not slow" -q --tb=short
+uv run pytest tests/integration/ --ignore=tests/integration/box -m "not slow" -q --tb=short
 
 echo ""
 echo "=== Fast Integration Tests Complete ==="

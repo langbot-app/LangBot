@@ -7,7 +7,7 @@ runtime.
 CI only runs ``tests/unit_tests/``, so these tests never execute in the
 CI pipeline.  Run them locally with::
 
-    pytest tests/integration_tests/box/test_box_mcp_integration.py -v
+    pytest tests/integration/box/test_box_mcp_integration.py -v
 """
 
 from __future__ import annotations

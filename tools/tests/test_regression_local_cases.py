@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -39,7 +40,7 @@ class LocalScenarioTests(unittest.TestCase):
     def test_missing_prerequisite_is_skipped_and_incomplete(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with sqlite3.connect(root / 'ledger.db') as connection:
+            with closing(sqlite3.connect(root / 'ledger.db')) as connection, connection:
                 connection.execute('CREATE TABLE agent_run (id INTEGER)')
             profile = {
                 'version': 1,
@@ -63,7 +64,7 @@ class LocalScenarioTests(unittest.TestCase):
     def test_cleanup_failure_remains_fail_after_unknown_request(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with sqlite3.connect(root / 'ledger.db') as connection:
+            with closing(sqlite3.connect(root / 'ledger.db')) as connection, connection:
                 connection.execute('CREATE TABLE agent_run (id INTEGER)')
             profile = {
                 'version': 1,
@@ -88,7 +89,7 @@ class LocalScenarioTests(unittest.TestCase):
     def test_expected_failure_does_not_allow_extra_or_running_runs(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'ledger.db'
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute(
                     'CREATE TABLE agent_run (id INTEGER, run_id TEXT, workspace_id TEXT, conversation_id TEXT, status TEXT)'
                 )
@@ -97,10 +98,10 @@ class LocalScenarioTests(unittest.TestCase):
             self.assertFalse(reconcile_runs(*args)['matched'])
             expected = {'owned': 'failed'}
             self.assertTrue(reconcile_runs(*args, expected_statuses=expected)['matched'])
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute("UPDATE agent_run SET status='running'")
             self.assertFalse(reconcile_runs(*args, expected_statuses=expected)['matched'])
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute("UPDATE agent_run SET status='failed'")
                 connection.execute("INSERT INTO agent_run VALUES (2, 'extra', 'ws', 'session', 'completed')")
             result = reconcile_runs(*args, expected_statuses=expected)

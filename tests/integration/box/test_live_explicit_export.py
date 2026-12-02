@@ -14,7 +14,7 @@ import pytest
 from langbot.pkg.box.runner import RunnerBoxService, binding_for, exported_message
 from langbot.pkg.box.service import BoxService
 from langbot_plugin.box.runtime import BoxRuntime
-from tests.integration_tests.box.test_outbox_export import _TestDockerBackend, _Client
+from tests.integration.box.test_outbox_export import _TestDockerBackend, _Client
 from tests.unit_tests.box.test_box_service import make_app, make_query, _CONTEXT
 from tests.utils.artifact_store import seed_run, _artifact_store  # noqa: F401 -- fixture
 
