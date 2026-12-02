@@ -208,7 +208,7 @@ const jaJP = {
     unavailable:
       '選択した環境は利用できません。新しいタスクはサンドボックスで実行できません。',
     templateVerified:
-      'Template verified: temporary sandbox created, executed and deleted',
+      'テンプレートを検証しました。一時サンドボックスの作成、実行、削除が完了しました',
     limitLabels: {
       timeout_sec: 'コマンド制限時間（秒）',
       idle_ttl_sec: 'アイドル回収（秒）',
@@ -234,20 +234,25 @@ const jaJP = {
         'サンドボックス1つあたりの /workspace ディレクトリのディスク上限。コマンド実行前後に確認されます。',
     },
     reasons: {
-      resource_not_found: 'Requested service resource not found',
-      rate_limited: 'Too many requests; retry later',
-      template_not_found: 'Template not found or not visible to this account',
-      template_query_failed: 'Template query failed; check service status',
-      template_not_ready: 'Template build is not ready',
-      network_error: 'Cannot reach service; check URLs and network',
+      resource_not_found: 'リクエストされたサービスリソースが見つかりません',
+      rate_limited:
+        'リクエストが多すぎます。しばらくしてからもう一度お試しください',
+      template_not_found:
+        'テンプレートが見つからないか、このアカウントでは表示できません',
+      template_query_failed:
+        'テンプレートの照会に失敗しました。サービスの状態を確認してください',
+      template_not_ready: 'テンプレートのビルドがまだ完了していません',
+      network_error:
+        'サービスに接続できません。URL とネットワークを確認してください',
       capacity_limited:
-        'Service capacity exhausted or rate limited; retry later',
-      permission_denied: 'Permission denied for the supplied credentials',
+        'サービスの容量が不足しているか、レート制限されています。しばらくしてからもう一度お試しください',
+      permission_denied: '指定された認証情報には権限がありません',
       template_creation_failed:
-        'Sandbox creation failed; check template status and service capacity',
-      template_execution_failed: 'Sandbox created but execution check failed',
+        'サンドボックスの作成に失敗しました。テンプレートの状態とサービスの容量を確認してください',
+      template_execution_failed:
+        'サンドボックスは作成されましたが、実行の確認に失敗しました',
       template_cleanup_failed:
-        'Temporary sandbox cleanup failed; check E2B service',
+        '一時サンドボックスの削除に失敗しました。E2B サービスを確認してください',
 
       environment_unavailable: '利用不可',
       policy_restricted: 'プラットフォームにより制限',
@@ -643,14 +648,14 @@ const jaJP = {
       '対応するイベントを選び、テストデータを入力して出力とツールの結果を確認します。プラットフォーム操作は模擬実行され、モデルや他のツールは設定に従って実行されます。',
     pipeline: {
       trigger: {
-        title: 'Choose which messages to answer',
+        title: '応答するメッセージを選択',
         description:
           'チャットはメッセージイベントを処理し、AI で自動的に返信します。',
       },
       speech: {
-        title: 'Configure speech capabilities',
+        title: '音声機能を設定',
         description:
-          'Configure speech recognition (ASR) and text-to-speech (TTS) models to handle voice messages and synthesized voice replies.',
+          '音声認識（ASR）と音声合成（TTS）のモデルを設定して、音声メッセージの受信や音声での返信に対応します。',
       },
       ai: {
         title: 'AI 機能を設定する',
@@ -1157,7 +1162,7 @@ const jaJP = {
     invalidRunAt: '未来の日時を選んでください。',
   },
   sidebar: {
-    schedules: 'Schedules',
+    schedules: 'スケジュール',
     home: 'ホーム',
     extensions: '拡張機能',
     installedPlugins: 'インストール済み',
@@ -2562,24 +2567,24 @@ const jaJP = {
       endDate: '終了日',
     },
     admins: {
-      title: 'Admins',
+      title: '管理者',
       description:
         "Launchers (person/group IDs) that have admin privilege for this bot's commands",
-      addAdmin: 'Add Admin',
-      launcherType: 'Type',
+      addAdmin: '管理者を追加',
+      launcherType: '種類',
       launcherId: 'ID',
-      typePerson: 'Person',
-      typeGroup: 'Group',
+      typePerson: 'ユーザー',
+      typeGroup: 'グループ',
       placeholderId: 'User or group ID',
-      addSuccess: 'Admin added',
-      addError: 'Failed to add admin: ',
-      deleteSuccess: 'Admin removed',
-      deleteError: 'Failed to remove admin: ',
-      noAdmins: 'No admins configured',
-      setAdminTitle: 'Set as admin',
-      adminBadge: 'Admin',
-      configureAdmins: 'Manage Admins',
-      removeAdminTitle: 'Remove admin',
+      addSuccess: '管理者を追加しました',
+      addError: '管理者の追加に失敗しました: ',
+      deleteSuccess: '管理者を削除しました',
+      deleteError: '管理者の削除に失敗しました: ',
+      noAdmins: '管理者が設定されていません',
+      setAdminTitle: '管理者に設定',
+      adminBadge: '管理者',
+      configureAdmins: '管理者を管理',
+      removeAdminTitle: '管理者を解除',
     },
   },
   agents: {
@@ -2849,7 +2854,7 @@ const jaJP = {
     diagramOutput: '出力',
     basicInfo: '基本情報',
     basicInfoDescription: '名前、アイコン、説明を設定します',
-    runnerSettings: 'Runner',
+    runnerSettings: 'ランナー',
     advanced: '詳細',
     eventsAndTools: 'イベントとツール',
     eventsAndToolsDescription: '起動イベントと利用できるツールを設定します。',
@@ -3189,7 +3194,7 @@ const jaJP = {
       iconInvalidType: '画像ファイルを選択してください',
       iconTooLarge: 'アイコンは 10 MB 未満にしてください',
       labelRequired: '少なくとも 1 つの言語で名前を入力してください',
-      langEn: 'English',
+      langEn: '英語',
       langZhHans: '簡体字中国語',
       langZhHant: '繁体字中国語',
       langJa: '日本語',
@@ -3828,7 +3833,7 @@ const jaJP = {
     createError: '作成に失敗しました：',
     saveSuccess: '保存に成功しました',
     saveError: '保存に失敗しました：',
-    copySuffix: ' Copy',
+    copySuffix: ' のコピー',
     deleteConfirmation:
       '本当にこのチャットを削除しますか？このチャットに紐付けられたボットは動作しなくなります。',
     defaultPipelineCannotDelete: 'デフォルトチャットは削除できません',
@@ -4378,10 +4383,10 @@ const jaJP = {
     selectionLoadFailed:
       'ワークスペースを読み込めませんでした。もう一度お試しください。',
     switchWorkspace: 'ワークスペースを切り替え',
-    settings: 'Workspace Settings',
-    currentPlan: 'Current plan',
-    planUnavailable: 'Unavailable',
-    upgradePlan: 'Change or upgrade plan',
+    settings: 'ワークスペース設定',
+    currentPlan: '現在のプラン',
+    planUnavailable: '利用できません',
+    upgradePlan: 'プランの変更・アップグレード',
     ossSingletonDescription:
       'このセルフホストインスタンスには1つのワークスペースがあり、複数のユーザーを追加できます。',
     cloudManagedDescription:
