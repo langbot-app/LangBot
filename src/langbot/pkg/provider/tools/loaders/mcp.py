@@ -1018,10 +1018,12 @@ class RuntimeMCPSession:
     async def _trigger_reconnect(self) -> bool:
         """Ask the owning lifecycle loop to rebuild the session and wait for it.
 
-        Concurrent callers that hit the timeout at the same time all signal
-        the same _reconnect_event and await the same _reconnected_event, so
-        the lifecycle loop reconnects once and every caller resumes together
-        — instead of each caller racing to rebuild the session itself.
+        The first caller initiates the rebuild by creating a fresh
+        _reconnected_event and setting _reconnect_event. Concurrent or
+        staggered callers arriving while that rebuild is still in flight join
+        the existing _reconnected_event without setting _reconnect_event again,
+        so the replacement lifecycle task is not immediately torn down once it
+        connects.
 
         Returns True if reconnection succeeded within the timeout.
         """
@@ -1031,8 +1033,8 @@ class RuntimeMCPSession:
 
         if self._reconnected_event is None or self._reconnected_event.is_set():
             self._reconnected_event = asyncio.Event()
+            self._reconnect_event.set()
         reconnected_event = self._reconnected_event
-        self._reconnect_event.set()
 
         try:
             await asyncio.wait_for(reconnected_event.wait(), timeout=self._RECONNECT_WAIT_TIMEOUT)
