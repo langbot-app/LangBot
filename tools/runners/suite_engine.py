@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import subprocess
 import sys
@@ -14,18 +13,16 @@ import urllib.request
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from tools.cases.local import GROUPS, modules
-from tools.capabilities.analysis import validate_resource_limits, resource_verdict, workload_contract
+from tools.cases.local import modules
+from tools.capabilities.analysis import resource_verdict, workload_contract
+from tools.capabilities.profile_schema import validate_observe_shape, validate_profile_shape
 from tools.capabilities.coverage import write_report
 from tools.runners.scenarios import ExecutionWindow
 from tools.capabilities.api_checks import user_headers, expected_access
 from tools.cases.smoke import run_smoke
-from tools.base.common import api, contains_fields, merge, number, resolve
-from tools.base.http_bot import group_request, valid_group_settings
+from tools.base.common import api, contains_fields, merge, resolve
+from tools.base.http_bot import group_request, is_png_data_uri
 from tools.base.cleanup import verify_cleanup
-
-
-KINDS = {'provider', 'model', 'pipeline', 'knowledge-base', 'bot'}
 
 
 LOAD_ARGUMENTS = (
@@ -47,491 +44,172 @@ def phase_overrides(args):
 
 
 def validate(profile, *, load_overrides=None):
-    """Apply explicit load overrides to every phase and validate the resulting suite."""
-    if not isinstance(profile, dict) or profile.get('version') != 1:
-        raise ValueError('profile version must be 1')
-    allowed = {
-        'version',
-        'cli',
-        'vars',
-        'plugins',
-        'resources',
-        'cases',
-        'phases',
-        'observe',
-        'cleanup',
-        'thresholds',
-        'smoke',
-        'verification',
-        'resource_limits',
-        'coverage_suite',
-        'database_backend',
-        'execution',
-        'performance_mode',
-        'scenario_groups',
-    }
-    if extra := profile.keys() - allowed:
-        raise ValueError(f'unknown profile fields: {sorted(extra)}')
-    for field in ('cli', 'vars', 'observe', 'thresholds'):
-        if field in profile and not isinstance(profile[field], dict):
-            raise ValueError(f'{field} must be an object')
-    for field in ('plugins', 'resources', 'cases', 'phases'):
-        if field in profile and (
-            not isinstance(profile[field], list) or any(not isinstance(item, dict) for item in profile[field])
-        ):
-            raise ValueError(f'{field} must be an array of objects')
-    if load_overrides:
+    """Apply load overrides, then validate profile structure and suite semantics."""
+    if load_overrides and isinstance(profile, dict):
         if 'smoke' in profile:
             raise ValueError('Load overrides are not applicable to smoke mode')
-        for phase in profile.get('phases', []):
-            phase.update(load_overrides)
-    if 'coverage_suite' in profile and not re.fullmatch(r'[a-z][a-z0-9_-]*', str(profile['coverage_suite'])):
-        raise ValueError('coverage_suite must be a stable suite identifier')
-    if 'database_backend' in profile and profile['database_backend'] not in {'sqlite', 'postgresql'}:
-        raise ValueError('database_backend must be sqlite or postgresql')
-    if profile.get('performance_mode', 'gate') not in {'gate', 'observe'}:
-        raise ValueError('performance_mode must be gate or observe')
-    if 'scenario_groups' in profile:
-        groups = profile['scenario_groups']
-        if (
-            not isinstance(groups, list)
-            or any(not isinstance(name, str) or name not in GROUPS for name in groups)
-            or len(groups) != len(set(groups))
-        ):
-            raise ValueError('scenario_groups must contain unique supported local groups')
+        phases = profile.get('phases', [])
+        if isinstance(phases, list) and all(isinstance(phase, dict) for phase in phases):
+            for phase in phases:
+                phase.update(load_overrides)
+    validate_profile_shape(profile)
+
+    smoke = profile.get('smoke')
+    verification = profile.get('verification')
     execution = profile.get('execution')
     if execution is not None:
-        if (
-            'smoke' not in profile
-            or not isinstance(execution, dict)
-            or set(execution) != {'total_seconds', 'drain_seconds', 'cooldown_seconds'}
-        ):
-            raise ValueError('execution requires finite smoke cases and total_seconds/drain_seconds/cooldown_seconds')
-        for key, value in execution.items():
-            number(value, f'execution.{key}', minimum=0.001)
+        if smoke is None:
+            raise ValueError('execution requires finite smoke cases')
         if execution['drain_seconds'] + execution['cooldown_seconds'] >= execution['total_seconds']:
             raise ValueError('execution reserves must leave time for required cases')
-    cli = profile.get('cli', {})
-    if not isinstance(cli, dict) or cli.keys() - {'config', 'executable'}:
-        raise ValueError('cli accepts config and executable')
-    if not isinstance(cli.get('config'), str) or not cli['config']:
-        raise ValueError('cli.config must name a Workspace-bound lbctl config')
-    variables = {'profile_dir': '.', 'run_dir': '.', 'workspace_uuid': 'workspace', 'group_secret': 'private'}
-    supplied = profile.get('vars', {})
-    if not isinstance(supplied, dict) or variables.keys() & supplied.keys():
-        raise ValueError('vars must be an object without reserved names')
-    if any(not isinstance(value, (str, int, float)) or '${' in str(value) for value in supplied.values()):
-        raise ValueError('vars values must be scalar literals, without nested references')
-    variables.update(supplied)
+    if verification is not None and smoke is not None:
+        raise ValueError('verification is a load-only ledger configuration')
+
+    variables = {
+        'profile_dir': '.',
+        'run_dir': '.',
+        'workspace_uuid': 'workspace',
+        'group_secret': 'private',
+        **profile.get('vars', {}),
+    }
+    cases = profile['cases']
     for plugin in profile.get('plugins', []):
-        if plugin.keys() - {'source', 'file'}:
-            raise ValueError('plugins accept source and file')
-        if plugin.get('source') not in {'local', 'github', 'marketplace'} or not plugin.get('file'):
-            raise ValueError('plugins need source local/github/marketplace and file')
         resolve(plugin, variables)
     for item in profile.get('resources', []):
-        if item.keys() - {'id', 'kind', 'type', 'body', 'documents'}:
-            raise ValueError('unknown resource field')
-        name = item.get('id', '')
-        if not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_-]*', name) or name in variables:
+        name, body = item['id'], item['body']
+        if name in variables:
             raise ValueError(f'invalid or duplicate resource id: {name}')
-        if item.get('kind') not in KINDS or not isinstance(item.get('body'), dict):
-            raise ValueError(f'{name}: resource needs kind and body')
-        if 'uuid' in item['body']:
+        if 'uuid' in body:
             raise ValueError(f'{name}: resources must create new objects; body.uuid is forbidden')
-        if item['kind'] == 'bot' and (
-            item['body'].get('adapter') != 'http_bot'
-            or not isinstance(item['body'].get('adapter_config'), dict)
-            or item['body'].get('adapter_config', {}).get('inbound_secret') != '${group_secret}'
-            or not any(
-                isinstance(case.get('http_group'), dict) and '${' + name + '}' in case['http_group'].get('url', '')
-                for case in profile.get('cases', [])
-            )
+        if item['kind'] == 'bot' and not any(
+            'http_group' in case and '${' + name + '}' in case['http_group']['url'] for case in cases
         ):
-            raise ValueError('Bot resources require http_bot, ${group_secret}, and a matching http_group case')
-        if item['kind'] == 'model' and item.get('type') not in {'llm', 'embedding', 'rerank'}:
-            raise ValueError(f'{name}: model type must be llm/embedding/rerank')
-        resolve(item['body'], variables)  # References must point backwards; never guess missing UUIDs.
+            raise ValueError('Bot resources require a matching http_group case')
+        resolve(body, variables)  # References must point backwards; never guess missing UUIDs.
         variables[name] = name
-        documents = item.get('documents', [])
-        if not isinstance(documents, list) or any(not isinstance(doc, dict) for doc in documents):
-            raise ValueError(f'{name}: documents must be an array of objects')
-        for document in documents:
-            if item['kind'] != 'knowledge-base' or not document.get('file') or not document.get('parser_plugin_id'):
-                raise ValueError(f'{name}: documents need file and parser_plugin_id on a knowledge-base')
+        for document in item.get('documents', []):
             resolve(document, variables)
-    verification = profile.get('verification')
     if verification is not None:
-        if (
-            'smoke' in profile
-            or not isinstance(verification, dict)
-            or verification.keys() - {'ledger_db', 'timeout_seconds'}
-        ):
-            raise ValueError('verification is a load-only ledger configuration')
-        if not isinstance(verification.get('ledger_db'), str) or not verification['ledger_db']:
-            raise ValueError('verification.ledger_db is required')
         resolve(verification, variables)
-        number(verification.get('timeout_seconds', 5), 'verification timeout', minimum=0.001)
-    cases = profile.get('cases')
-    if not isinstance(cases, list) or not cases:
-        raise ValueError('cases must be a non-empty array')
-    names = set()
+
+    catalogue = {case['name']: case for case in cases}
+    if len(catalogue) != len(cases):
+        raise ValueError('case names must be unique')
+    if sum(case.get('weight', 1) for case in cases) > 1000:
+        raise ValueError('total case weight must be <= 1000')
     for case in cases:
-        if case.keys() - {
-            'name',
-            'weight',
-            'args',
-            'expect',
-            'body',
-            'http_group',
-            'box_exec',
-            'attachment',
-            'stage',
-            'mock_requests',
-            'fields',
-            'forbid',
-            'reject_group',
-            'http_probe',
-            'reset_group',
-            'scenario',
-        }:
-            raise ValueError('unknown case field')
-        if not isinstance(case.get('name'), str) or not case['name'] or case['name'] in names:
-            raise ValueError('case names must be non-empty and unique')
-        names.add(case['name'])
-        if 'stage' in case and (not isinstance(case['stage'], str) or not case['stage']):
-            raise ValueError('case stage must be a non-empty string')
-        if (
-            any(key in case for key in ('mock_requests', 'reject_group', 'http_probe', 'reset_group'))
-            and 'smoke' not in profile
-        ):
+        group = case.get('http_group')
+        pipeline = case.get('args', [])[:2] == ['pipeline', 'run']
+        mode_inputs = {'args', 'body', 'http_probe', 'http_group', 'box_exec', 'attachment'}
+        if smoke is None and case.keys() & {'mock_requests', 'reject_group', 'http_probe', 'reset_group'}:
             raise ValueError('extended case checks require smoke mode')
-        if 'fields' in case and (not isinstance(case['fields'], dict) or not case['fields']):
-            raise ValueError('fields must be a non-empty mapping of dotted paths to exact values')
-        if 'fields' in case and any(not isinstance(key, str) or not key for key in case['fields']):
-            raise ValueError('field paths must be non-empty strings')
-        if 'forbid' in case and (
-            not isinstance(case['forbid'], list)
-            or not case['forbid']
-            or any(not isinstance(item, str) or not item for item in case['forbid'])
-        ):
-            raise ValueError('forbid must contain non-empty response substrings')
-        if 'mock_requests' in case:
-            requests = case['mock_requests']
-            if not isinstance(requests, list) or not requests or not profile.get('smoke', {}).get('mock_records'):
-                raise ValueError('mock_requests requires expected requests and smoke.mock_records')
-            for request in requests:
-                if not isinstance(request, dict) or set(request) != {'model', 'status', 'stream'}:
-                    raise ValueError('mock_requests entries require model, status and stream')
-                if (
-                    not isinstance(request['model'], str)
-                    or not request['model']
-                    or not isinstance(request['stream'], bool)
-                ):
-                    raise ValueError('invalid mock request model/stream')
-                number(request['status'], 'mock request status', minimum=100, integer=True)
-        if 'reject_group' in case and (
-            'http_group' not in case
-            or case['reject_group']
-            not in (
-                'missing_signature',
-                'bad_signature',
-                'expired_signature',
-                'future_signature',
-                'bad_timestamp',
-                'tampered_body',
-                'invalid_json',
-                'invalid_object',
-                'missing_session',
-                'invalid_message',
-            )
-            or any(key in case for key in ('box_exec', 'attachment', 'mock_requests'))
-        ):
+        if 'mock_requests' in case and not smoke.get('mock_records'):
+            raise ValueError('mock_requests requires smoke.mock_records')
+        if 'reject_group' in case and (group is None or case.keys() & {'box_exec', 'attachment', 'mock_requests'}):
             raise ValueError('reject_group must name a signature rejection on an HTTP group case')
-        if 'reset_group' in case and (
-            case['reset_group'] is not True or 'http_group' not in case or 'reject_group' in case
-        ):
+        if 'reset_group' in case and (group is None or 'reject_group' in case):
             raise ValueError('reset_group requires an accepted group case')
         if 'scenario' in case:
-            handlers = modules()
             if (
-                'smoke' not in profile
-                or not isinstance(case['scenario'], str)
+                smoke is None
+                or case.keys() & mode_inputs
                 or not any(
                     case['scenario'] in module.CASE_NAMES and name in profile.get('scenario_groups', [])
-                    for name, module in handlers.items()
+                    for name, module in modules().items()
                 )
-                or any(key in case for key in ('args', 'body', 'http_probe', 'http_group', 'box_exec', 'attachment'))
             ):
                 raise ValueError('scenario must name a supported finite local case without another request mode')
         elif 'http_probe' in case:
-            probe = case['http_probe']
+            url = resolve(case['http_probe']['url'], variables)
+            if not url.startswith(('http://', 'https://')) or case.keys() & (mode_inputs - {'http_probe'}):
+                raise ValueError('http_probe requires an HTTP(S) URL without CLI or group inputs')
+        elif group is not None:
             if (
-                not isinstance(probe, dict)
-                or set(probe) != {'url', 'auth'}
-                or probe['auth'] not in ('missing', 'invalid')
-                or not resolve(probe['url'], variables).startswith(('http://', 'https://'))
-                or any(key in case for key in ('args', 'body', 'http_group', 'box_exec', 'attachment'))
+                case.keys() & {'args', 'body'}
+                or not resolve(group['url'], variables).startswith(('http://', 'https://'))
+                or any(not is_png_data_uri(component['base64']) for component in group.get('components', []))
             ):
-                raise ValueError('http_probe requires url/auth without CLI or group inputs')
-        elif 'http_group' in case:
-            settings = case['http_group']
-            if (
-                'args' in case
-                or 'body' in case
-                or not isinstance(settings, dict)
-                or not valid_group_settings(settings)
-                or not resolve(settings['url'], variables).startswith(('http://', 'https://'))
-                or settings['secret_env'] != 'LANGBOT_QA_GROUP_SECRET'
-            ):
-                raise ValueError(
-                    'http_group needs url, message and secret_env=LANGBOT_QA_GROUP_SECRET; no CLI args/body'
-                )
-        elif (
-            not isinstance(case.get('args'), list)
-            or not case['args']
-            or not all(isinstance(x, str) for x in case['args'])
-        ):
-            raise ValueError('case args must be a non-empty string array')
-        if not isinstance(case.get('expect'), str) or not case['expect']:
-            raise ValueError('case expect must be a non-empty string')
-        number(case.get('weight', 1), 'case weight', minimum=1, integer=True)
+                raise ValueError('http_group requires an HTTP(S) URL and valid PNG data; no CLI args/body')
         resolve(case, variables)
-        if 'body' in case and (not isinstance(case['body'], dict) or '--file' in case['args']):
-            raise ValueError('case body must be an object and cannot coexist with --file')
+        if 'body' in case and '--file' in case['args']:
+            raise ValueError('case body cannot coexist with --file')
         if 'box_exec' in case:
-            check = case['box_exec']
-            if (
-                not isinstance(check, dict)
-                or not {'count', 'backend', 'stdout'} <= set(check)
-                or check.keys() - {'count', 'backend', 'stdout', 'exit_code', 'stderr'}
-            ):
-                raise ValueError('box_exec requires count, backend and stdout')
-            if 'exit_code' in check:
-                number(check['exit_code'], 'box_exec.exit_code', minimum=0, integer=True)
-            if 'stderr' in check and not isinstance(check['stderr'], str):
-                raise ValueError('box_exec.stderr must be a string')
-            number(check['count'], 'box_exec.count', minimum=1, integer=True)
-            if any(not isinstance(check[k], str) or not check[k] for k in ('backend', 'stdout')):
-                raise ValueError('box_exec backend/stdout must be non-empty strings')
-            if 'smoke' not in profile and verification is None:
+            if smoke is None and verification is None:
                 raise ValueError('box_exec requires smoke or load verification')
-            if 'http_group' not in case and case.get('args', [])[:2] != ['pipeline', 'run']:
+            if group is None and not pipeline:
                 raise ValueError('box_exec requires a Pipeline or group case')
-        if 'attachment' in case:
-            check = case['attachment']
-            if (
-                ('smoke' not in profile and verification is None)
-                or case.get('args', [])[:2] != ['pipeline', 'run']
-                or not isinstance(check, dict)
-                or set(check) != {'name', 'text'}
-                or any(not isinstance(value, str) or not value for value in check.values())
-            ):
-                raise ValueError('attachment requires name/text on a smoke Pipeline case')
-    if sum(case.get('weight', 1) for case in cases) > 1000:
-        raise ValueError('total case weight must be <= 1000')
-    smoke = profile.get('smoke')
-    if 'smoke' in profile:
-        if not isinstance(smoke, dict) or smoke.keys() - {
-            'ledger_db',
-            'mock_records',
-            'timeout_seconds',
-            'group_turns',
-            'groups_per_case',
-            'required_plugins',
-        }:
-            raise ValueError('invalid smoke settings')
-        if not isinstance(smoke.get('ledger_db'), str) or not smoke['ledger_db']:
-            raise ValueError('smoke.ledger_db must name the target Core SQLite database')
-        if 'mock_records' in smoke and (not isinstance(smoke['mock_records'], str) or not smoke['mock_records']):
-            raise ValueError('smoke.mock_records must name the dedicated mock recording file')
-        resolve(smoke, variables)
-        number(smoke.get('timeout_seconds', 30), 'smoke timeout_seconds', minimum=0.001)
-        number(smoke.get('group_turns', 2), 'smoke group_turns', minimum=2, integer=True)
-        number(smoke.get('groups_per_case', 2), 'smoke groups_per_case', minimum=2, integer=True)
-        if smoke.get('group_turns', 2) > 10 or smoke.get('groups_per_case', 2) > 10:
-            raise ValueError('smoke group_turns/groups_per_case must be <= 10')
-        required = smoke.get('required_plugins', [])
-        if not isinstance(required, list) or any(not isinstance(p, str) or not p for p in required):
-            raise ValueError('smoke.required_plugins must be an array of plugin IDs')
-        if profile.get('phases') or profile.get('thresholds'):
-            raise ValueError('smoke uses fixed case counts; load phases/thresholds are not applicable')
+        if 'attachment' in case and (not pipeline or (smoke is None and verification is None)):
+            raise ValueError('attachment requires a verified Pipeline case')
+
     phases = profile.get('phases', [])
-    if not isinstance(phases, list) or (smoke is None and not phases):
-        raise ValueError('phases must be a non-empty array')
-    names = set()
+    thresholds = profile.get('thresholds', {})
+    if smoke is not None:
+        resolve(smoke, variables)
+        if phases or thresholds:
+            raise ValueError('smoke uses fixed case counts; load phases/thresholds are not applicable')
+    if len({phase['name'] for phase in phases}) != len(phases):
+        raise ValueError('phase names must be unique')
     for phase in phases:
-        name = phase.get('name', '')
-        if not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_-]*', name) or name in names:
-            raise ValueError('phase names must be unique simple names')
-        names.add(name)
-        if phase.keys() - {
-            'name',
-            'duration_seconds',
-            'rps',
-            'workers',
-            'sender_workers',
-            'cooldown_seconds',
-            'groups',
-            'members_per_group',
-            'max_requests',
-            'arrival_mode',
-            'queue_capacity',
-            'drain_all',
-            'drain_timeout_seconds',
-            'scenario_weights',
-            'min_delivery_ratio',
-        }:
-            raise ValueError(f'{name}: unknown phase field')
-        number(phase.get('duration_seconds'), 'duration_seconds', minimum=0.001)
-        number(phase.get('rps'), 'rps', minimum=0.001)
-        number(phase.get('workers'), 'workers', minimum=1, integer=True)
-        if 'sender_workers' in phase:
-            number(phase['sender_workers'], 'sender_workers', minimum=1, integer=True)
-            if phase['sender_workers'] > 256:
-                raise ValueError('sender_workers must be <= 256')
-        number(phase.get('cooldown_seconds', 0), 'cooldown_seconds')
-        if 'max_requests' in phase:
-            number(phase['max_requests'], 'max_requests', minimum=1, integer=True)
-        arrival_mode = phase.get('arrival_mode', 'paced')
-        if not isinstance(arrival_mode, str) or arrival_mode not in {'paced', 'open-loop'}:
-            raise ValueError('arrival_mode must be paced or open-loop')
+        name = phase['name']
+        open_loop = phase.get('arrival_mode') == 'open-loop'
         if 'queue_capacity' in phase:
-            number(phase['queue_capacity'], 'queue_capacity', minimum=0, integer=True)
-            if phase.get('arrival_mode') != 'open-loop':
+            if not open_loop:
                 raise ValueError('queue_capacity requires open-loop arrival_mode')
             if phase['queue_capacity'] == 0 and not phase.get('drain_all'):
                 raise ValueError('queue_capacity zero requires drain_all')
-        if 'drain_all' in phase and not isinstance(phase['drain_all'], bool):
-            raise ValueError('drain_all must be boolean')
-        if 'drain_timeout_seconds' in phase:
-            number(phase['drain_timeout_seconds'], 'drain_timeout_seconds', minimum=0.001)
-        if phase.get('drain_all') and arrival_mode != 'open-loop':
+        if phase.get('drain_all') and not open_loop:
             raise ValueError('drain_all requires open-loop arrival_mode')
-        if phase.get('arrival_mode') == 'open-loop' and 'max_requests' in phase:
+        if open_loop and 'max_requests' in phase:
             raise ValueError('open-loop arrival_mode cannot use max_requests')
-        if phase['workers'] > 32:
-            raise ValueError('workers must be <= 32')
-        number(phase.get('groups', 0), 'groups', integer=True)
-        number(phase.get('members_per_group', 3), 'members_per_group', minimum=1, integer=True)
-        if phase.get('groups', 0) > 4096 or phase.get('members_per_group', 3) > 1000:
-            raise ValueError('groups must be <= 4096 and members_per_group <= 1000')
         phase_cases = cases
+        groups = phase.get('groups', 0)
         if 'scenario_weights' in phase:
-            if arrival_mode == 'open-loop':
+            if open_loop:
                 raise ValueError('scenario_weights uses fixed group slots and cannot use open-loop arrival_mode')
             weights = phase['scenario_weights']
-            catalogue = {case['name']: case for case in cases}
-            if (
-                not isinstance(weights, list)
-                or not weights
-                or any(
-                    not isinstance(item, list)
-                    or len(item) != 2
-                    or not isinstance(item[0], str)
-                    or item[0] not in catalogue
-                    or type(item[1]) is not int
-                    or not 1 <= item[1] <= 1000
-                    for item in weights
-                )
-                or len({name for name, _ in weights}) != len(weights)
-                or sum(weight for _, weight in weights) > 1000
-            ):
+            names = {case_name for case_name, _ in weights}
+            total_weight = sum(weight for _, weight in weights)
+            if names - catalogue.keys() or len(names) != len(weights) or total_weight > 1000:
                 raise ValueError(f'{name}: invalid scenario weights')
-            if not phase.get('groups') or phase['groups'] % sum(weight for _, weight in weights):
+            if not groups or groups % total_weight:
                 raise ValueError(f'{name}: groups must be a positive multiple of total scenario weight')
             if verification is None:
                 raise ValueError('Configurable mixload requires ledger verification')
             phase_cases = [dict(catalogue[case_name], weight=weight) for case_name, weight in weights]
-        if 'min_delivery_ratio' in phase:
-            number(phase['min_delivery_ratio'], 'min_delivery_ratio')
-            if 'scenario_weights' not in phase or phase['min_delivery_ratio'] > 1:
-                raise ValueError('min_delivery_ratio requires configurable mixload and must be <= 1')
+        elif 'min_delivery_ratio' in phase:
+            raise ValueError('min_delivery_ratio requires configurable mixload')
         group_cases = ['http_group' in case for case in phase_cases]
-        if any(group_cases) and (
-            not all(group_cases) or phase.get('groups', 0) < sum(case.get('weight', 1) for case in phase_cases)
-        ):
+        if any(group_cases) and (not all(group_cases) or groups < sum(case.get('weight', 1) for case in phase_cases)):
             raise ValueError('group phases need only http_group cases and enough groups for all weighted cases')
-        if not any(group_cases) and phase.get('groups', 0):
+        if not any(group_cases) and groups:
             raise ValueError('groups require http_group cases')
-    if profile.get('cleanup', 'on-success') not in {'always', 'on-success', 'never'}:
-        raise ValueError('cleanup must be always/on-success/never')
-    thresholds = profile.get('thresholds', {})
-    if extra := thresholds.keys() - {'min_rps_ratio', 'max_p95_seconds', 'max_arrival_p95_seconds'}:
-        raise ValueError(f'unknown thresholds: {sorted(extra)}')
-    number(thresholds.get('min_rps_ratio', 0), 'min_rps_ratio')
-    if thresholds.get('min_rps_ratio', 0) > 1:
-        raise ValueError('min_rps_ratio must be <= 1')
     for metric in ('max_p95_seconds', 'max_arrival_p95_seconds'):
-        if not isinstance(thresholds.get(metric, {}), dict):
-            raise ValueError(f'{metric} must map case names to seconds')
-        for name, value in thresholds.get(metric, {}).items():
-            if name not in {case['name'] for case in cases}:
-                raise ValueError(f'unknown case in {metric}: {name}')
-            number(value, metric, minimum=0.001)
+        if unknown := thresholds.get(metric, {}).keys() - catalogue.keys():
+            raise ValueError(f'unknown case in {metric}: {sorted(unknown)}')
     if thresholds.get('max_arrival_p95_seconds') and any(phase.get('arrival_mode') != 'open-loop' for phase in phases):
         raise ValueError('max_arrival_p95_seconds requires open-loop phases')
-    if 'resource_limits' in profile:
-        if 'smoke' in profile and execution is None:
+
+    observed = resolve(profile['observe'], variables)
+    validate_observe_shape(observed)
+    if any(not url.startswith(('http://', 'https://')) for url in observed['health'].values()):
+        raise ValueError('health endpoints must map names to HTTP(S) URLs')
+    if limits := profile.get('resource_limits'):
+        if smoke is not None and execution is None:
             raise ValueError('resource_limits requires measured load and cooldown phases')
-        validate_resource_limits(profile['resource_limits'])
-    observed = resolve(profile.get('observe', {}), variables)
-    if not isinstance(observed, dict) or observed.keys() - {
-        'health',
-        'pids',
-        'pid_files',
-        'containers',
-        'box_data_root',
-        'service_logs',
-    }:
-        raise ValueError('observe accepts health, pids, pid_files, containers, box_data_root, service_logs')
-    if 'box_data_root' in observed and (
-        not isinstance(observed['box_data_root'], str) or not observed['box_data_root']
-    ):
-        raise ValueError('observe.box_data_root must name the deployment Box data directory')
-    if 'service_logs' in observed:
-        if not isinstance(observed['service_logs'], dict) or any(
-            not isinstance(name, str) or not name or not isinstance(path, str) or not path
-            for name, path in observed['service_logs'].items()
-        ):
-            raise ValueError('observe.service_logs must map non-empty service names to paths')
-    if not isinstance(observed.get('health'), dict) or not observed['health']:
-        raise ValueError('observe.health must contain at least one health endpoint')
-    for name, url in observed['health'].items():
-        if not isinstance(name, str) or not isinstance(url, str) or not url.startswith(('http://', 'https://')):
-            raise ValueError('health endpoints must map names to HTTP(S) URLs')
-    for field in ('pids', 'pid_files'):
-        if not isinstance(observed.get(field, {}), dict):
-            raise ValueError(f'observe.{field} must be an object')
-    for pid in observed.get('pids', {}).values():
-        number(pid, 'PID', minimum=1, integer=True)
-    if profile.get('resource_limits'):
-        if profile['resource_limits'].get('containers') and not (
-            observed.get('containers') or observed.get('box_data_root')
-        ):
+        if limits.get('containers') and not (observed.get('containers') or observed.get('box_data_root')):
             raise ValueError('Container budgets require container names or a Box data root')
-        configured = set(observed.get('pids', {})) | set(observed.get('pid_files', {}))
-        if set(profile['resource_limits']['targets']) - configured:
+        configured = observed.get('pids', {}).keys() | observed.get('pid_files', {}).keys()
+        if limits['targets'].keys() - configured:
             raise ValueError('Resource limit targets must have configured PIDs or PID files')
-        if execution:
-            limits = profile['resource_limits']
-            if (
-                execution['cooldown_seconds'] < limits['window_seconds']
-                or execution['total_seconds'] - execution['drain_seconds'] - execution['cooldown_seconds']
-                < limits['warmup_seconds'] + limits['window_seconds']
-            ):
-                raise ValueError('execution must cover resource warmup, stable window and cooldown')
+        stable_end = limits['warmup_seconds'] + limits['window_seconds']
+        if execution and (
+            execution['cooldown_seconds'] < limits['window_seconds']
+            or execution['total_seconds'] - execution['drain_seconds'] - execution['cooldown_seconds'] < stable_end
+        ):
+            raise ValueError('execution must cover resource warmup, stable window and cooldown')
         for phase in phases:
-            limits = profile['resource_limits']
-            if (
-                phase['duration_seconds'] < limits['warmup_seconds'] + limits['window_seconds']
-                or phase.get('cooldown_seconds', 0) < limits['window_seconds']
-            ):
+            if phase['duration_seconds'] < stable_end or phase.get('cooldown_seconds', 0) < limits['window_seconds']:
                 raise ValueError('Phase must cover the configured warmup, resource window and cooldown')
-    if not isinstance(observed.get('containers', []), list) or any(
-        not isinstance(item, str) or not item for item in observed.get('containers', [])
-    ):
-        raise ValueError('observe.containers must be an array of container names/IDs')
 
 
 class Suite:

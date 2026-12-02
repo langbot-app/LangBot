@@ -34,15 +34,21 @@ def valid_group_settings(settings):
         if not isinstance(component, dict) or set(component) != {'type', 'base64'} or component['type'] != 'Image':
             return False
         data = component['base64']
-        prefix = 'data:image/png;base64,'
-        if not isinstance(data, str) or len(data) > 16384 or not data.startswith(prefix):
+        if not isinstance(data, str) or len(data) > 16384 or not data.startswith('data:image/png;base64,'):
             return False
-        try:
-            if not base64.b64decode(data[len(prefix) :], validate=True).startswith(b'\x89PNG\r\n\x1a\n'):
-                return False
-        except ValueError:
+        if not is_png_data_uri(data):
             return False
     return True
+
+
+def is_png_data_uri(data):
+    """Check the decoded PNG signature after validating the data URI's shape."""
+    try:
+        return base64.b64decode(data.removeprefix('data:image/png;base64,'), validate=True).startswith(
+            b'\x89PNG\r\n\x1a\n'
+        )
+    except ValueError:
+        return False
 
 
 def group_request(case, group_id, member_id, turn, token, previous, env=None, *, timeout=90):
