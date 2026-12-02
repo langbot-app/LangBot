@@ -60,6 +60,7 @@ _ALEMBIC_TENANT_TABLES = {
     'support_admin_temporary_sessions',
     'workspace_metadata',
     'assistant_conversations',
+    'assistant_turns',
     'api_keys',
     'agents',
     'bots',

@@ -53,6 +53,7 @@ import {
   PanelToolbar,
 } from '@/app/home/components/settings-dialog/panel-layout';
 import WorkspacePlanBadge from './WorkspacePlanBadge';
+import AssistantRecordsSection from './AssistantRecordsSection';
 import { WorkspaceDailyMessageQuota } from '@/app/home/components/workspace-quota/DailyMessageQuotaMeter';
 
 const CloudPlansDialog = lazy(() => import('./CloudPlansDialog'));
@@ -569,6 +570,10 @@ export default function WorkspaceSettingsPanel({
             </p>
           )}
         </section>
+        <AssistantRecordsSection
+          active={active}
+          canManage={permissions.has('workspace.update')}
+        />
         <section className="space-y-3">
           <div>
             <h3 id="workspace-sandbox-label" className="text-sm font-semibold">

@@ -216,6 +216,30 @@ const esES = {
     saved: 'Idioma guardado',
     saveFailed: 'No se pudo guardar el idioma',
   },
+  assistantRecords: {
+    label: 'Assistant conversation records',
+    description:
+      'Each assistant conversation is kept with every step: model calls, tool calls, timing and feedback, so it can be reviewed and the assistant improved.',
+    localOnly:
+      "Records stay in this instance's database and are never uploaded.",
+    cloudUse: 'LangBot Cloud may use these records to improve the assistant.',
+    keep: 'Keep for',
+    forever: 'Until deleted',
+    days: '{{count}} days',
+    saved: 'Retention saved',
+    saveFailed: 'Could not save the retention',
+    confirmTitle: 'Delete older conversations?',
+    confirmBody:
+      'Assistant conversations and records older than {{days}} days, of every member, will be deleted within the hour. This cannot be undone.',
+    range: 'Export range',
+    rangeDays: 'Last {{count}} days',
+    rangeAll: 'All records',
+    export: 'Export JSONL',
+    exportHint:
+      'The export holds the assistant conversations of every member of this workspace; secrets are masked.',
+    empty: 'No records in this range',
+    exportFailed: 'Export failed',
+  },
   workspaceTimezone: {
     label: 'Workspace time zone',
     description:
@@ -258,6 +282,15 @@ const esES = {
     close: 'Cerrar',
   },
   assistant: {
+    feedback: {
+      up: 'Helpful',
+      down: 'Not helpful',
+      why: 'What went wrong? (optional)',
+      skip: 'Skip',
+      send: 'Send',
+      thanks: 'Thanks for the feedback',
+      failed: 'Could not save the feedback',
+    },
     sandbox: {
       title: 'Entorno del asistente',
       about:

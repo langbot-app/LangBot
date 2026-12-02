@@ -67,7 +67,7 @@ import AssistantSandbox from './AssistantSandbox';
 import AssistantTurn from './AssistantTurn';
 import { onAskAssistant, onStopAssistant } from './assistant-bridge';
 import PageChip, { useMessagePage } from './PageChip';
-import type { Conversation } from './types';
+import type { Conversation, Rating, TurnFeedback } from './types';
 import { useAssistantChanges } from './useAssistantChanges';
 import { VIEWER_ID, useAssistantView } from './useAssistantView';
 import {
@@ -381,6 +381,12 @@ function AssistantPanel({
     setPanelWidth(Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, width))));
   const closeTimer = useRef<number | null>(null);
   const [conversation, setConversation] = useState<Conversation | null>(null);
+  /** Ratings given here, ahead of the next read; null is a rating taken back. */
+  const [localFeedback, setLocalFeedback] = useState<
+    Record<string, TurnFeedback | null>
+  >({});
+  const conversationId = conversation?.uuid;
+  useEffect(() => setLocalFeedback({}), [conversationId]);
   const [text, setText] = useState('');
   const [sending, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -837,6 +843,29 @@ function AssistantPanel({
 
   const waiting =
     conversation?.status === 'approval' || conversation?.status === 'choice';
+  const ratingOf = (turn: string) =>
+    turn in localFeedback
+      ? localFeedback[turn]
+      : (conversation?.feedback?.[turn] ?? null);
+
+  async function rateTurn(turn: string, rating: Rating | null, note?: string) {
+    if (!conversation) return;
+    const before = ratingOf(turn);
+    setLocalFeedback((current) => ({
+      ...current,
+      [turn]: rating ? { rating, note: note ?? null } : null,
+    }));
+    try {
+      await backendClient.request({
+        method: 'POST',
+        url: `/api/v1/assistant/conversations/${encodeURIComponent(conversation.uuid)}/feedback`,
+        data: { turn, rating, note: note || null },
+      });
+    } catch {
+      setLocalFeedback((current) => ({ ...current, [turn]: before }));
+      toast.error(t('assistant.feedback.failed'));
+    }
+  }
 
   return (
     <>
@@ -1100,6 +1129,19 @@ function AssistantPanel({
                     ) : (
                       <AssistantTurn
                         messages={group.messages}
+                        feedback={
+                          group.messages.at(-1)?.role === 'assistant' &&
+                          group.messages.at(-1)?.turn &&
+                          !(
+                            group === messageGroups.at(-1) &&
+                            (working || waiting)
+                          )
+                            ? ratingOf(group.messages.at(-1)!.turn!)
+                            : undefined
+                        }
+                        onFeedback={(turn, rating, note) =>
+                          void rateTurn(turn, rating, note)
+                        }
                         onOpen={navigate}
                         onScan={(botId) => void handleStartQrLogin(botId)}
                         scanLoading={qrLoadingBotId}

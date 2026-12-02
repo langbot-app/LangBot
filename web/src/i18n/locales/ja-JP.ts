@@ -220,6 +220,31 @@ const jaJP = {
     saved: '言語設定を保存しました',
     saveFailed: '言語設定の保存に失敗しました',
   },
+  assistantRecords: {
+    label: 'アシスタントの会話記録',
+    description:
+      'アシスタントとの会話をすべての手順（モデル呼び出し、ツール呼び出し、所要時間、フィードバック）とともに保存し、振り返りと改善に使います。',
+    localOnly:
+      '記録はこのインスタンスのデータベースにのみ保存され、アップロードされることはありません。',
+    cloudUse:
+      'LangBot Cloud はアシスタントの改善にこれらの記録を使用する場合があります。',
+    keep: '保存期間',
+    forever: '削除するまで',
+    days: '{{count}} 日',
+    saved: '保存期間を保存しました',
+    saveFailed: '保存期間を保存できませんでした',
+    confirmTitle: '古い会話を削除しますか？',
+    confirmBody:
+      '全メンバーの {{days}} 日より古いアシスタントの会話と記録が 1 時間以内に削除されます。元に戻せません。',
+    range: 'エクスポート範囲',
+    rangeDays: '過去 {{count}} 日',
+    rangeAll: 'すべての記録',
+    export: 'JSONL をエクスポート',
+    exportHint:
+      'エクスポートにはこのワークスペースの全メンバーのアシスタントの会話が含まれます。シークレットはマスクされます。',
+    empty: 'この範囲に記録はありません',
+    exportFailed: 'エクスポートに失敗しました',
+  },
   workspaceTimezone: {
     label: 'ワークスペースのタイムゾーン',
     description:
@@ -263,6 +288,15 @@ const jaJP = {
     close: '閉じる',
   },
   assistant: {
+    feedback: {
+      up: '役に立った',
+      down: '役に立たなかった',
+      why: 'どこが良くなかったですか？（任意）',
+      skip: 'スキップ',
+      send: '送信',
+      thanks: 'フィードバックありがとうございます',
+      failed: 'フィードバックを保存できませんでした',
+    },
     sandbox: {
       title: 'アシスタントのサンドボックス',
       about:

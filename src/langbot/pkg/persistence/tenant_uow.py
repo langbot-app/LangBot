@@ -50,6 +50,7 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'support_admin_temporary_sessions': 'workspace_uuid',
     'workspace_metadata': 'workspace_uuid',
     'assistant_conversations': 'workspace_uuid',
+    'assistant_turns': 'workspace_uuid',
     'api_keys': 'workspace_uuid',
     'agents': 'workspace_uuid',
     'bots': 'workspace_uuid',

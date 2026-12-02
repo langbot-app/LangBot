@@ -1486,6 +1486,15 @@ export type {
   ExecutionDetail,
 } from './monitoring-executions';
 
+/** How long the Workspace keeps assistant conversations and their turn records. */
+export interface AssistantRecordSettings {
+  /** 0 keeps them until they are deleted. */
+  retention_days: number;
+  max_retention_days: number;
+  /** Cloud may use records to improve the assistant; self-hosted never uploads them. */
+  deployment: 'oss' | 'cloud';
+}
+
 /** The sandbox of the workspace assistant; `state` says why it cannot be used. */
 export interface AssistantSandboxState {
   state: string;

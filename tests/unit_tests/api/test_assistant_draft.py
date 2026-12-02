@@ -292,7 +292,10 @@ async def test_the_model_reads_the_page_and_people_do_not(assistant):
     asked = seen[0][-1]
     assert asked.content == '[Open page: bot "QQ bot" (id "bot-1")]\n\nWhy?'
     saved = await service.get(ctx, cid)
-    assert service.public_view(saved)['messages'][0] == {'role': 'user', 'content': 'Why?'}
+    shown = service.public_view(saved)['messages'][0]
+    # People see what they wrote (and which turn it belongs to), not the page note.
+    assert {key: shown[key] for key in ('role', 'content')} == {'role': 'user', 'content': 'Why?'}
+    assert set(shown) == {'role', 'content', 'turn'}
     assert saved['messages'][0]['content'] == 'Why?'
     service.start_run(ctx, cid, TurnInput(revision=1, text='And now?'))
     await ended(service, cid)

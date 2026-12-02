@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from ....entity.persistence.assistant import AssistantConversation as Conversation
 from ....provider.modelmgr.errors import RequesterError
+from ....provider.modelmgr.request_policy import llm_call_observer
 from ...application.operation_docs import get_operation_doc
 from ..authz import Permission, has_permission, require_permission
 from ..context import ExecutionContext, PrincipalType
@@ -19,6 +20,7 @@ from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_writ
 from .assistant_context import model_context
 from .assistant_draft import DRAFT_TOOLS, advance
 from .assistant_pages import Viewers, describe, resolve
+from .assistant_records import TURN_KEY, TurnRecorder, keep_full_result, shared_records
 from .assistant_web import may_list, may_read
 from .assistant_tools import (
     UNCONFIRMED_WRITES,
@@ -107,6 +109,8 @@ class AssistantService:
         self._runs = {}
         # Turns in this process, also those without a run of their own.
         self._turns = set()
+        # What each turn in progress records about itself.
+        self._recorders: dict[str, TurnRecorder] = {}
         self._viewers = Viewers()
 
     async def list_conversations(self, context):
@@ -562,6 +566,8 @@ class AssistantService:
                 content = '\n'.join(item.get('text') or '' for item in content if item.get('type') == 'text')
             if content:
                 visible = {'role': message['role'], 'content': content}
+                if message.get(TURN_KEY):
+                    visible['turn'] = message[TURN_KEY]
                 if message['role'] == 'tool':
                     function = calls.get(message.get('tool_call_id'), {})
                     try:
@@ -618,6 +624,9 @@ class AssistantService:
         }
 
     async def _save(self, context, conversation, status, error=None):
+        recorder = self._recorders.get(conversation['uuid'])
+        if recorder is not None:
+            recorder.tag(conversation['messages'])
         result = await self.ap.persistence_mgr.execute_async(
             sa.update(Conversation)
             .where(
@@ -707,6 +716,17 @@ class AssistantService:
             conversation['revision'] += 1
             uncertain_write = False
             self._turns.add(conversation_id)
+            recorder = self._recorders[conversation_id] = TurnRecorder(
+                conversation,
+                'approval'
+                if approved is not None
+                else 'choice'
+                if choices is not None
+                else 'message'
+                if text is not None
+                else 'continue',
+            )
+            observing = llm_call_observer.set(recorder.observe_model_call)
             try:
                 async with asyncio.timeout(600):
                     if model_uuid is not None and model_uuid != conversation['model_uuid']:
@@ -774,12 +794,10 @@ class AssistantService:
                         await self._snapshot(conversation, on_event)
                         if on_event is not None:
                             await on_event({'kind': 'phase', 'data': {'phase': 'thinking', 'round': round_index}})
-                        invocation_messages = [
-                            Message(
-                                role='system',
-                                content=f'{build_system_prompt(self.ap, context)}\n\n{sandbox_note(sandbox)}',
-                            )
-                        ]
+                        system_prompt = f'{build_system_prompt(self.ap, context)}\n\n{sandbox_note(sandbox)}'
+                        funcs = tool_definitions(context, sandbox['state'] == 'ready')
+                        recorder.saw(system_prompt, funcs)
+                        invocation_messages = [Message(role='system', content=system_prompt)]
                         if investigation_paused:
                             invocation_messages.append(
                                 Message(
@@ -797,7 +815,7 @@ class AssistantService:
                                 query=None,
                                 model=model,
                                 messages=invocation_messages + model_context(conversation['messages']),
-                                funcs=tool_definitions(context, sandbox['state'] == 'ready'),
+                                funcs=funcs,
                                 extra_args=model.model_entity.extra_args or {},
                                 remove_think=True,
                                 execution_context=execution,
@@ -972,12 +990,28 @@ class AssistantService:
                 await self._save(context, conversation, 'failed', 'turn_failed')
             finally:
                 self._turns.discard(conversation_id)
+                llm_call_observer.reset(observing)
+                if self._recorders.get(conversation_id) is recorder:
+                    del self._recorders[conversation_id]
+                await self._record(context, conversation, recorder)
             if conversation_id in self._runs:
                 self._runs[conversation_id]['closed'] = True
             if self._take_steer(conversation):
                 # The turn failed first; what was said is kept for the next one.
                 await self._save(context, conversation, conversation['status'], conversation['error'])
             return conversation
+
+    async def _record(self, context, conversation, recorder):
+        """Keep the turn as it happened; a record that cannot be written never fails the turn."""
+        try:
+            row = recorder.row(context, conversation)
+            await asyncio.shield(
+                asyncio.create_task(self._in_own_scope(context, lambda: shared_records(self.ap).write(context, row)))
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.ap.logger.warning('Assistant turn record not written (%s)', type(exc).__name__)
 
     @classmethod
     def _decline(cls, conversation):
@@ -1043,6 +1077,7 @@ class AssistantService:
     def _append_result(conversation, call, result):
         content = json.dumps(redact_secrets(result), ensure_ascii=False, default=str)
         if len(content) > 16000:
+            keep_full_result(conversation, call['id'], content)
             content = json.dumps({'truncated': True, 'preview': content[:16000]}, ensure_ascii=False)
         conversation['messages'].append(
             Message(
@@ -1072,6 +1107,8 @@ class AssistantService:
                     shown = json.loads(func['arguments'] or '{}')
                     tool = {'name': func['name'], 'arguments': redact_secrets(shown), **_operation(func['name'], shown)}
                     await on_event({'kind': 'phase', 'data': {'phase': 'tool', 'tool': tool}})
+                recorder = self._recorders.get(conversation['uuid'])
+                started = recorder.tool_started() if recorder else None
                 try:
                     arguments = json.loads(func['arguments'] or '{}')
                     if func['name'] == 'open_page':
@@ -1091,6 +1128,8 @@ class AssistantService:
                         if func['name'] == 'check_workflow':
                             result = {'draft': f'd{self._checks(conversation) + 1}', **result}
                 except Exception as exc:
+                    if recorder:
+                        recorder.tool_finished(call['id'], started)
                     self.ap.logger.warning('Management assistant tool %s failed (%s)', func['name'], type(exc).__name__)
                     if read_only_batch:
                         self._append_result(conversation, call, {'error': 'read_failed'})
@@ -1110,6 +1149,8 @@ class AssistantService:
                         )
                     await self._save(context, conversation, 'failed', 'tool_failed')
                     raise AssistantError('tool_failed')
+                if recorder:
+                    recorder.tool_finished(call['id'], started)
             self._append_result(conversation, call, result)
             if (
                 approved

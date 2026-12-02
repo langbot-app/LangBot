@@ -24,7 +24,17 @@ export type SetupPlan = {
   }[];
 };
 
-export type Message = { role: string; content: string; tool?: AssistantTool };
+export type Message = {
+  role: string;
+  content: string;
+  tool?: AssistantTool;
+  /** The turn that added it; what feedback is given on. */
+  turn?: string;
+};
+
+export type Rating = 'up' | 'down';
+
+export type TurnFeedback = { rating: Rating; note?: string | null };
 
 export type Conversation = {
   uuid: string;
@@ -36,6 +46,8 @@ export type Conversation = {
   error: string | null;
   model_name: string | null;
   model_uuid: string | null;
+  /** The member's ratings by turn; only in a conversation read by itself. */
+  feedback?: Record<string, TurnFeedback>;
   /** Messages sent while it works, not read yet. */
   queued?: string[];
   /** The workflow draft it is writing. */
