@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install PyYAML==6.0.3
+      - run: python -m pip install PyYAML==6.0.3 jsonschema==4.26.0
       - name: Check regression tools
         run: timeout 180s python -m unittest discover -s tools/tests -p 'test_*.py' -v
 
