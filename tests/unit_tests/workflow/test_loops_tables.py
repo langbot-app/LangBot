@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.service.workflow_tables import TableError, WorkflowTableService
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.entity.persistence.workflow import WorkflowTable, WorkflowTableRow
 from langbot.pkg.persistence.mgr import PersistenceManager
 from langbot.pkg.workflow.flow import execute_flow
@@ -215,7 +216,9 @@ async def tables(tmp_path):
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "tables.db"}')
     async with engine.begin() as conn:
         await conn.run_sync(
-            lambda sync: Base.metadata.create_all(sync, tables=[WorkflowTable.__table__, WorkflowTableRow.__table__])
+            lambda sync: Base.metadata.create_all(
+                sync, tables=[WorkflowTable.__table__, WorkflowTableRow.__table__, WorkspaceMetadata.__table__]
+            )
         )
     mgr = PersistenceManager(SimpleNamespace())
     mgr.db = SimpleNamespace(engine=engine, get_engine=lambda: engine)
