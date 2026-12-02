@@ -14,8 +14,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import tools.entrypoints.mock_llm as mock_llm
-from tools.entrypoints.mock_llm import MockServer, validate_scenarios
+import tools.regression.mock_llm_server as mock_llm
+from tools.regression.mock_llm_server import MockServer, validate_scenarios
 
 
 class MockLLMTest(unittest.TestCase):

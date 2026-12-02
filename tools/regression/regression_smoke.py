@@ -13,12 +13,13 @@ import urllib.request
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from tools.entrypoints.regression_traffic import percentile
+from tools.regression.common import resolve, ScenarioUnavailable
+from tools.regression.regression_local_cases import run_case
+from tools.regression.traffic import percentile
 from tools.regression.regression_api_checks import expected_access
 from tools.regression.observations import read_endpoint_snapshot
 from tools.regression.evidence import check_attachment, check_fields, check_response, checked
 from tools.regression.http_bot import group_request, signed_headers
-from tools.regression.common import ScenarioUnavailable
 from tools.regression.run_ledger import (
     UnresolvedRun,
     check_run,
@@ -126,8 +127,6 @@ def reset_group(case, group, env, *, timeout=10):
 
 def run_cycle(suite, rows, health, cycle):
     # Imported here because Suite dispatches to this module after profile validation.
-    from tools.regression.common import resolve
-
     settings = suite.profile['smoke']
     ledger_reference = suite_ledger_reference(suite)
     if not is_postgresql_reference(ledger_reference) and not Path(ledger_reference).resolve().is_file():
@@ -210,8 +209,6 @@ def run_cycle(suite, rows, health, cycle):
                     offset = mock_path.stat().st_size if case.get('mock_requests') and mock_path.exists() else 0
                     try:
                         if 'scenario' in case:
-                            from tools.regression.regression_local_cases import run_case
-
                             data = run_case(suite, case, row)
                         elif rejected:
                             probe_start = datetime.now(timezone.utc)

@@ -16,7 +16,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools.entrypoints import gc_baseline
+from tools.entrypoints.gc_baseline import main as gc_baseline_main
+from tools.regression import gc_baseline_lib as gc_baseline
 
 
 class ScanCostTests(unittest.TestCase):
@@ -356,11 +357,11 @@ class ProfileTests(unittest.TestCase):
 class MainTests(unittest.TestCase):
     def test_samples_must_be_positive(self):
         with self.assertRaises(SystemExit):
-            gc_baseline.main(['measure', '--samples', '0'])
+            gc_baseline_main(['measure', '--samples', '0'])
 
     def test_unknown_profile_exits(self):
         with self.assertRaises(SystemExit):
-            gc_baseline.main(['measure', '--profile', 'nonexistent', '--samples', '1'])
+            gc_baseline_main(['measure', '--profile', 'nonexistent', '--samples', '1'])
 
     def test_malformed_profiles_file_exits_without_traceback(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -369,14 +370,14 @@ class MainTests(unittest.TestCase):
 
             with contextlib.redirect_stderr(io.StringIO()) as error:
                 with self.assertRaises(SystemExit):
-                    gc_baseline.main(['measure', '--profile', 'bad', '--profiles-file', str(path), '--samples', '1'])
+                    gc_baseline_main(['measure', '--profile', 'bad', '--profiles-file', str(path), '--samples', '1'])
 
             self.assertIn('modules must be a list of module names', error.getvalue())
 
     def test_json_flag_emits_json(self):
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
-            gc_baseline.main(['measure', '--profile', 'bare', '--samples', '1', '--json'])
+            gc_baseline_main(['measure', '--profile', 'bare', '--samples', '1', '--json'])
 
         report = json.loads(buffer.getvalue())
         self.assertEqual(report['preload']['profile'], 'bare')
@@ -388,12 +389,12 @@ class MainTests(unittest.TestCase):
             for target in (before_path, after_path):
                 buffer = io.StringIO()
                 with contextlib.redirect_stdout(buffer):
-                    gc_baseline.main(['measure', '--profile', 'bare', '--samples', '1', '--json'])
+                    gc_baseline_main(['measure', '--profile', 'bare', '--samples', '1', '--json'])
                 target.write_text(buffer.getvalue(), encoding='utf-8')
 
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                exit_code = gc_baseline.main(['compare', str(before_path), str(after_path), '--json'])
+                exit_code = gc_baseline_main(['compare', str(before_path), str(after_path), '--json'])
 
             self.assertEqual(exit_code, 0)
             payload = json.loads(out.getvalue())
@@ -409,7 +410,7 @@ class MainTests(unittest.TestCase):
 
             with contextlib.redirect_stderr(io.StringIO()) as error:
                 with self.assertRaises(SystemExit):
-                    gc_baseline.main(['compare', str(before_path), str(after_path)])
+                    gc_baseline_main(['compare', str(before_path), str(after_path)])
 
             self.assertIn('before report must be a JSON object', error.getvalue())
 

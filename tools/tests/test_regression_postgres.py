@@ -13,8 +13,8 @@ from unittest.mock import patch
 import yaml
 
 from tests.e2e.utils.config_factory import create_minimal_config, parse_postgresql_url
-from tools.entrypoints.regression_ci import ledger_reference, validate_database_options
-from tools.entrypoints.regression_suite import Suite
+from tools.regression.ci_runner import ledger_reference, validate_database_options
+from tools.regression.suite import Suite
 from tools.regression.regression_mixed import interval
 from tools.regression.run_ledger import DatabaseRow, connect_readonly, suite_ledger_reference
 
@@ -224,8 +224,8 @@ class PostgreSQLConfigTests(unittest.TestCase):
                 connect_readonly(Path('missing.db'))
 
     def test_profile_validation_accepts_sqlite_or_postgresql_database_backend_only(self):
-        from tools.entrypoints.regression_ci import suite_profile
-        from tools.entrypoints.regression_suite import validate
+        from tools.regression.ci_runner import suite_profile
+        from tools.regression.suite import validate
 
         for backend in ('sqlite', 'postgresql'):
             with self.subTest(backend=backend):

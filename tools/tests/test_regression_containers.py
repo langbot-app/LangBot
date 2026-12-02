@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from tools.entrypoints.regression_traffic import owned_box_containers, sample_containers
+from tools.regression.traffic import owned_box_containers, sample_containers
 
 
 def description(container, mount):

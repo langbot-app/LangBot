@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from tools.entrypoints.skill_artifact_soak import main, report_counts, run_scenario
+from tools.entrypoints.skill_artifact_soak import main
+from tools.regression.skill_artifact_soak import report_counts, run_scenario
 
 
 class ReportCountsTests(unittest.TestCase):
@@ -144,7 +145,7 @@ class ProcessCleanupTests(unittest.TestCase):
         result_file = tmp_path / 'result.json'
         command = _tree_command(pid_file)
         script = (
-            'import json; from tools.entrypoints.skill_artifact_soak import run_scenario; '
+            'import json; from tools.regression.skill_artifact_soak import run_scenario; '
             f'output=open({str(tmp_path / "scenario.log")!r},"w"); '
             f'result=run_scenario({command!r},output,30); '
             f'open({str(result_file)!r},"w").write(json.dumps(result))'
@@ -173,7 +174,7 @@ class ProcessCleanupTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform == 'linux', 'Linux pidfd contract')
 class CleanupRaceTests(unittest.TestCase):
     def test_missing_pidfd_fails_before_spawning_scenario(self):
-        from tools.entrypoints import skill_artifact_soak as harness
+        from tools.regression import skill_artifact_soak as harness
 
         with (
             patch.object(harness.os, 'pidfd_open', side_effect=OSError('unavailable')),
@@ -184,7 +185,7 @@ class CleanupRaceTests(unittest.TestCase):
         spawn.assert_not_called()
 
     def test_empty_proc_snapshot_does_not_override_live_waitpid_child(self):
-        from tools.entrypoints import skill_artifact_soak as harness
+        from tools.regression import skill_artifact_soak as harness
 
         with (
             patch.object(harness, '_reap_children', side_effect=[False, False, True]) as reap,
@@ -196,7 +197,7 @@ class CleanupRaceTests(unittest.TestCase):
         self.assertEqual(reap.call_count, 3)
 
     def test_pidfd_identity_mismatch_is_not_signaled(self):
-        from tools.entrypoints import skill_artifact_soak as harness
+        from tools.regression import skill_artifact_soak as harness
 
         fields = ['S', '1'] + ['0'] * 17 + ['new-start']
         with (
@@ -216,7 +217,7 @@ class ManifestTests(unittest.TestCase):
             output = Path(directory) / 'evidence'
             with (
                 patch('subprocess.check_output', side_effect=['candidate\n', '']),
-                patch('tools.entrypoints.skill_artifact_soak.run_scenario', return_value=(124, 'scenario timeout')),
+                patch('tools.regression.skill_artifact_soak.run_scenario', return_value=(124, 'scenario timeout')),
             ):
                 self.assertEqual(main(['--output', str(output), '--duration', '1', 'test_case.py']), 1)
             row = json.loads((output / 'rounds.ndjson').read_text())
@@ -230,7 +231,7 @@ class ManifestTests(unittest.TestCase):
             output = Path(directory) / 'evidence'
             with (
                 patch('subprocess.check_output', side_effect=['candidate\n', '']),
-                patch('tools.entrypoints.skill_artifact_soak.run_scenario', side_effect=RuntimeError('cleanup failed')),
+                patch('tools.regression.skill_artifact_soak.run_scenario', side_effect=RuntimeError('cleanup failed')),
             ):
                 self.assertEqual(main(['--output', str(output), '--duration', '1', 'test_case.py']), 1)
             row = json.loads((output / 'rounds.ndjson').read_text())

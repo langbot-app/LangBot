@@ -10,7 +10,7 @@ import unittest
 
 from tools.regression.evidence import checked
 
-from tools.entrypoints.regression_coverage import (
+from tools.regression.coverage import (
     check_required_priorities,
     collect,
     http_observations,
@@ -304,7 +304,7 @@ class CoverageTest(unittest.TestCase):
             self.assertNotIn('secret', json.dumps(result))
 
     def test_suite_finalization_rejects_missing_evidence_for_direct_callers(self):
-        from tools.entrypoints.regression_suite import Suite
+        from tools.regression.suite import Suite
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -353,7 +353,7 @@ class Routes:
                 if name not in profiles:
                     path = Path(__file__).resolve().parents[1] / 'profiles' / f'{name}.json'
                     if name in ('api', 'state', 'isolation', 'plugin-lifecycle', 'cli', 'fuzz'):
-                        from tools.entrypoints.regression_ci import suite_profile
+                        from tools.regression.ci_runner import suite_profile
 
                         profile, _ = suite_profile(name, 'catalog-test')
                     elif name == 'scenarios':

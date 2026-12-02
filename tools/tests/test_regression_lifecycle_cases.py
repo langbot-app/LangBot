@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 
 import tools.regression.regression_lifecycle_cases as lifecycle
-from tools.entrypoints.log_scan import blocking_anomalies, scan
+from tools.regression.log_scanner import blocking_anomalies, scan
 
 
 RUNTIME_NOT_CONNECTED_LOGS = (
@@ -353,7 +353,7 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(len(profile['resources']), 7)
 
     def test_restart_preflight_records_real_ledger_rows_and_preserves_failed_history(self):
-        from tools.entrypoints.regression_suite import Suite
+        from tools.regression.suite import Suite
 
         for fail_history in (False, True):
             with self.subTest(fail_history=fail_history), tempfile.TemporaryDirectory() as directory:
@@ -537,7 +537,7 @@ class LifecycleTest(unittest.TestCase):
                 self.assertEqual([(group['kind'], group['count']) for group in duplicate], [('error', 1)])
 
     def test_restart_missing_user_token_is_incomplete_before_preparation(self):
-        from tools.entrypoints.regression_suite import Suite
+        from tools.regression.suite import Suite
 
         path = Path(__file__).resolve().parents[1] / 'profiles' / 'smoke.json'
         profile = json.loads(path.read_text())

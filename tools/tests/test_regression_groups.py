@@ -14,7 +14,7 @@ import threading
 import time
 import unittest
 
-from tools.entrypoints.regression_suite import Suite, validate
+from tools.regression.suite import Suite, validate
 
 
 class GroupTests(unittest.TestCase):

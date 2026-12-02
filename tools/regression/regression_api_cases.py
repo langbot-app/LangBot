@@ -3,7 +3,7 @@
 import json
 import random
 
-from tools.entrypoints.regression_coverage import api_checks_by_case, load_catalog
+from tools.regression.coverage import api_checks_by_case, load_catalog
 from tools.regression.regression_api_checks import (
     check,
     owned_resource,

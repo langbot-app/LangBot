@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.entrypoints.baseline_compare import BaselineError, compare_baselines, render_markdown
+from tools.regression.baseline_compare import BaselineError, compare_baselines, render_markdown
 
 
 class BaselineCompareTests(unittest.TestCase):
