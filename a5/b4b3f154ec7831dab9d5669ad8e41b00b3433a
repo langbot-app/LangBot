@@ -1,0 +1,32 @@
+src/langbot/pkg/api/http/service/monitoring.py
+  s_3bed39c667e89c::t_0bfba68dd14c56 205,434
+src/langbot/pkg/persistence/mgr.py
+  s_3bed39c667e89c::t_0bfba68dd14c56 16,1978-1979
+  s_3bed39c667e89c::t_8ee143f912a236 1980
+src/langbot/pkg/persistence/session_summary_writer.py
+  s_3bed39c667e89c::t_0bfba68dd14c56 11,87-90
+tests/unit_tests/api/service/test_monitoring_sessions.py
+  s_3bed39c667e89c::t_0bfba68dd14c56 252
+tests/unit_tests/api/service/test_monitoring_tenancy.py
+  s_3bed39c667e89c::t_0bfba68dd14c56 37-38,421
+tests/unit_tests/persistence/test_dialect_and_boundaries.py
+  s_3bed39c667e89c::t_3c215437a52f9e 38,86-94
+  s_3bed39c667e89c::t_ac4688367c444e 97-103
+  s_3bed39c667e89c::t_9c84ec118c2bc1 95-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a5b4b3f154ec7831dab9d5669ad8e41b00b3433a",
+  "prompts": {},
+  "sessions": {
+    "s_3bed39c667e89c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23502-e041-79b0-b1d8-36b9ffeca875",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
