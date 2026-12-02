@@ -4,7 +4,6 @@ import io
 import inspect
 import mimetypes
 import os.path
-import traceback
 import uuid
 import zipfile
 from typing import Any
@@ -260,7 +259,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             # failure. Preserve any returned ID and never downgrade a committed
             # completion after an ambiguous commit acknowledgement.
             try:
-                if status_visible or cancelled:
+                if status_visible:
                     changed = await self._set_file_status(
                         execution_context,
                         file.uuid,
@@ -606,7 +605,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     except taskmgr.TaskCapacityError:
                         raise
                     except Exception as e:
-                        self.ap.logger.warning(f'Failed to extract file {file_info.filename} from ZIP: {e}')
+                        self.ap.logger.warning(
+                            'Failed to extract file %s from ZIP (%s)', file_info.filename, type(e).__name__
+                        )
                         continue
 
             if not stored_file_tasks:
@@ -629,7 +630,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             except (WorkspaceRequiredError, WorkspaceNotFoundError):
                 self.ap.logger.warning(f'Skipping stale RAG ZIP cleanup for upload {zip_file_id}')
             except Exception as e:
-                self.ap.logger.warning(f'Failed to cleanup ZIP file {zip_file_id}: {e}')
+                self.ap.logger.warning('Failed to cleanup ZIP file %s (%s)', zip_file_id, type(e).__name__)
 
     @usage.observe_runtime('kb.retrieve')
     async def retrieve(
@@ -740,7 +741,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             await self._require_plugin_runtime_context(execution_context)
             await self.ap.plugin_connector.rag_on_kb_create(plugin_id, self.knowledge_base_entity.uuid, config)
         except Exception as e:
-            self.ap.logger.error(f'Failed to notify plugin {plugin_id} on KB create: {e}')
+            self.ap.logger.error('Failed to notify plugin %s on KB create (%s)', plugin_id, type(e).__name__)
             raise
 
     async def _on_kb_delete(self, execution_context: ExecutionContext) -> None:
@@ -768,7 +769,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             if vector_db_mgr is not None:
                 await vector_db_mgr.delete_collection(execution_context, self.knowledge_base_entity.uuid)
         except Exception as e:
-            self.ap.logger.error(f'Failed to notify plugin {plugin_id} on KB delete: {e}')
+            self.ap.logger.error('Failed to notify plugin %s on KB delete (%s)', plugin_id, type(e).__name__)
             raise
 
     async def _ingest_document(
@@ -807,7 +808,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             result = await self.ap.plugin_connector.call_rag_ingest(plugin_id, context_data)
             return result
         except Exception as e:
-            self.ap.logger.error(f'Plugin ingestion failed: {e}')
+            self.ap.logger.error('Plugin ingestion failed (%s)', type(e).__name__)
             raise
 
     async def _retrieve(
@@ -865,7 +866,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         try:
             return await self.ap.plugin_connector.call_rag_delete_document(plugin_id, document_id, kb.uuid)
         except Exception as e:
-            self.ap.logger.error(f'Plugin document deletion failed: {e}')
+            self.ap.logger.error('Plugin document deletion failed (%s)', type(e).__name__)
             return False
 
 
@@ -965,7 +966,7 @@ class RAGManager:
                 engines = await connector.list_knowledge_engines()
                 engine_map = {engine['plugin_id']: engine for engine in engines}
             except Exception as e:
-                self.ap.logger.warning(f'Failed to list Knowledge Engines: {e}')
+                self.ap.logger.warning('Failed to list Knowledge Engines (%s)', type(e).__name__)
         return engine_map
 
     async def get_all_knowledge_base_details(self, context: TenantContext) -> list[dict]:
@@ -1072,7 +1073,7 @@ class RAGManager:
             except ValueError:
                 raise
             except Exception as e:
-                self.ap.logger.warning(f'Failed to validate Knowledge Engine plugin existence: {e}')
+                self.ap.logger.warning('Failed to validate Knowledge Engine plugin existence (%s)', type(e).__name__)
 
         kb_uuid = str(uuid.uuid4())
         # Use UUID as collection ID by default for isolation
@@ -1151,7 +1152,7 @@ class RAGManager:
                             )
                         except Exception as e:
                             self.ap.logger.error(
-                                f'Error loading knowledge base {knowledge_base.uuid}: {e}\n{traceback.format_exc()}'
+                                'Error loading knowledge base %s (%s)', knowledge_base.uuid, type(e).__name__
                             )
             return
 
@@ -1171,9 +1172,7 @@ class RAGManager:
                 )
                 await self.load_knowledge_base(execution_context, knowledge_base)
             except Exception as e:
-                self.ap.logger.error(
-                    f'Error loading knowledge base {knowledge_base.uuid}: {e}\n{traceback.format_exc()}'
-                )
+                self.ap.logger.error('Error loading knowledge base %s (%s)', knowledge_base.uuid, type(e).__name__)
 
     async def load_knowledge_base(
         self,

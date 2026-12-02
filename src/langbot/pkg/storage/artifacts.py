@@ -1244,6 +1244,10 @@ class ArtifactService:
         if self.ap.persistence_mgr.current_session() is not None:
             raise RuntimeError('Artifact collection must not run inside a transaction')
         await self._release_uninstalled_plugin_pins(context, limit)
+        collected = await self._collect_orphaned_external_content(context, limit=limit)
+        remaining = limit - collected
+        if remaining <= 0:
+            return collected
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             ids = (
                 (
@@ -1261,13 +1265,12 @@ class ArtifactService:
                             sa.not_(self._references(context, Artifact.id).exists()),
                         )
                         .order_by(Artifact.id)
-                        .limit(limit)
+                        .limit(remaining)
                     )
                 )
                 .scalars()
                 .all()
             )
-        collected = 0
         for artifact_id in ids:
             try:
                 if await self._collect_one(context, artifact_id):
@@ -1276,7 +1279,67 @@ class ArtifactService:
                 self.ap.logger.exception('Artifact collection failed; its tombstone is retained for retry')
         return collected
 
+    async def _delete_orphaned_external_content(self, context, content_ref: str, backend: str, locator: dict) -> bool:
+        try:
+            external_provider, _ = await self.content._s3(backend, locator)
+            await external_provider.delete(locator['key'])
+        except Exception:
+            self.ap.logger.exception('Artifact external object deletion failed; ContentObject retained for retry')
+            return False
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            referenced = await uow.session.scalar(
+                sa.select(
+                    sa.exists().where(
+                        Artifact.workspace_uuid == context.workspace_uuid,
+                        Artifact.content_ref == content_ref,
+                    )
+                )
+            )
+            if referenced:
+                return False
+            await uow.execute(
+                sa.delete(ContentObject).where(
+                    ContentObject.workspace_uuid == context.workspace_uuid,
+                    ContentObject.ref == content_ref,
+                )
+            )
+        return True
+
+    async def _collect_orphaned_external_content(self, context, *, limit: int) -> int:
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            orphans = (
+                (
+                    await uow.execute(
+                        sa.select(ContentObject.ref, ContentObject.backend, ContentObject.locator)
+                        .where(
+                            ContentObject.workspace_uuid == context.workspace_uuid,
+                            ContentObject.owner_type == 'artifact',
+                            ContentObject.backend != 'database',
+                            sa.not_(
+                                sa.exists().where(
+                                    Artifact.workspace_uuid == ContentObject.workspace_uuid,
+                                    Artifact.content_ref == ContentObject.ref,
+                                )
+                            ),
+                        )
+                        .order_by(ContentObject.ref)
+                        .limit(limit)
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        swept = 0
+        for item in orphans:
+            try:
+                if await self._delete_orphaned_external_content(context, item['ref'], item['backend'], item['locator']):
+                    swept += 1
+            except Exception:
+                self.ap.logger.exception('Orphaned external content sweep failed; ContentObject retained for retry')
+        return swept
+
     async def _collect_one(self, context, artifact_id):
+        pending_external: tuple[str, str, dict] | None = None
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             try:
                 row = await self._row(uow, context, artifact_id, lock=True, live=False)
@@ -1288,14 +1351,6 @@ class ArtifactService:
             if row['deleted_at'] is None:
                 if row['expires_at'] is None or row['expires_at'] > _now():
                     return False
-                await uow.execute(
-                    sa.update(Artifact).where(*self._scope(context, artifact_id)).values(deleted_at=_now())
-                )
-        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            try:
-                row = await self._row(uow, context, artifact_id, lock=True, live=False)
-            except FileNotFoundError:
-                return False
             content = await self.content._row(uow, context.workspace_uuid, row['content_ref'])
             if row['source_version_id'] is not None:
                 # The package belongs to SkillVersion. Dropping our FK pin must never delete it.
@@ -1303,16 +1358,20 @@ class ArtifactService:
                 return True
             if content['owner_type'] != 'artifact' or content['owner'] != artifact_id:
                 raise RuntimeError('Artifact cannot collect content owned by another business')
-            # Check FK protection before external deletion; rollback restores only the committed tombstone.
+            # Delete Artifact first so any RESTRICT foreign key (e.g. knowledge_base_files)
+            # rejects collection before any external object bytes are removed.
             await uow.execute(sa.delete(Artifact).where(*self._scope(context, artifact_id)))
-            await uow.execute(
-                sa.delete(ContentObject).where(
-                    ContentObject.workspace_uuid == context.workspace_uuid,
-                    ContentObject.ref == row['content_ref'],
+            if content['backend'] == 'database':
+                await uow.execute(
+                    sa.delete(ContentObject).where(
+                        ContentObject.workspace_uuid == context.workspace_uuid,
+                        ContentObject.ref == row['content_ref'],
+                    )
                 )
-            )
-            if content['backend'] != 'database':
-                provider, _ = await self.content._s3(content['backend'], content['locator'])
-                # Tombstones retain the locator until deletion succeeds; retry is idempotent after a crash.
-                await provider.delete(content['locator']['key'])
-        return True
+                return True
+            # Keep ContentObject persisted as a durable deletion queue entry until
+            # external storage deletion succeeds outside the DB transaction.
+            pending_external = (row['content_ref'], content['backend'], dict(content['locator']))
+        if pending_external is None:
+            return False
+        return await self._delete_orphaned_external_content(context, *pending_external)
