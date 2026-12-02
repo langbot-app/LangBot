@@ -4618,6 +4618,7 @@ const jaJP = {
         agent: 'エージェント',
         pipeline: 'チャット',
         processor: '処理対象',
+        workflow: 'ワークフロー',
       },
       columns: {
         time: '時刻',

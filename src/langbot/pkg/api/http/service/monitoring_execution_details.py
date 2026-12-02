@@ -624,7 +624,7 @@ class ExecutionDetailsMixin:
             for column in model.__table__.columns
             if column.name not in {'message_content', 'variables', 'input_json', 'authorization_json', 'metadata_json'}
         ]
-        if model is models.MonitoringMessage:
+        if model is models.MonitoringMessage or not hasattr(model, 'metadata_json'):
             return sa.select(*columns)
         keys = (
             ('processor_id', 'processor_type', 'event_type', 'agent_name', 'target_name', 'bot_name')

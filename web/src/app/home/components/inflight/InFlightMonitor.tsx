@@ -144,9 +144,14 @@ function WorkspaceMonitor() {
   );
   const latest = ordered.find(active);
   const eventName = (row: Row) =>
-    t(`bots.eventNames.${(row.event_type || row.title).replaceAll('.', '_')}`, {
-      defaultValue: row.event_type || row.title,
-    });
+    row.source === 'workflow'
+      ? row.target_name || t('workflows.title')
+      : t(
+          `bots.eventNames.${(row.event_type || row.title).replaceAll('.', '_')}`,
+          {
+            defaultValue: row.event_type || row.title,
+          },
+        );
   const stageName = (row: Row) =>
     t(`inflight.${stage(row)}`, { defaultValue: executionStatusLabel(row, t) });
   return (
@@ -220,13 +225,18 @@ function WorkspaceMonitor() {
                     1000,
                 ),
               );
-              const processorUrl =
-                row.target_id &&
-                ['pipeline', 'agent', 'processor', 'event_processor'].includes(
-                  row.target_kind,
-                )
-                  ? `/home/${row.target_kind === 'pipeline' ? 'pipelines' : 'agents'}?id=${encodeURIComponent(row.target_id)}&tab=logs`
-                  : null;
+              const processorUrl = !row.target_id
+                ? null
+                : row.target_kind === 'workflow'
+                  ? `/home/workflows?id=${encodeURIComponent(row.target_id)}&tab=logs&run=${encodeURIComponent(row.id)}`
+                  : [
+                        'pipeline',
+                        'agent',
+                        'processor',
+                        'event_processor',
+                      ].includes(row.target_kind)
+                    ? `/home/${row.target_kind === 'pipeline' ? 'pipelines' : 'agents'}?id=${encodeURIComponent(row.target_id)}&tab=logs`
+                    : null;
               const leaving = !!row.settledAt && now - row.settledAt >= 7000;
               return (
                 <div

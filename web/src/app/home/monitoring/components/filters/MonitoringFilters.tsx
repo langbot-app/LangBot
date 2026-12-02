@@ -152,9 +152,18 @@ export default function MonitoringFilters({
     const fetchProcessors = async () => {
       setLoadingProcessors(true);
       try {
-        const response = await backendClient.getAgents();
+        const [response, workflows] = await Promise.all([
+          backendClient.getAgents(),
+          backendClient
+            .getWorkflows()
+            .then((result) => result.workflows || [])
+            .catch(() => []),
+        ]);
         // Preserve the custom icon displayed to the left of the sidebar name.
-        const validProcessors = (response.agents || [])
+        const validProcessors = [
+          ...(response.agents || []),
+          ...workflows.map((workflow) => ({ ...workflow, kind: 'workflow' })),
+        ]
           .filter(
             (pipeline): pipeline is typeof pipeline & { uuid: string } =>
               !!pipeline.uuid,
@@ -162,7 +171,7 @@ export default function MonitoringFilters({
           .map((pipeline) => ({
             uuid: pipeline.uuid,
             name: pipeline.name,
-            emoji: pipeline.emoji,
+            emoji: pipeline.emoji ?? undefined,
             kind: pipeline.kind,
           }));
         if (active) setProcessors(validProcessors);
@@ -493,55 +502,59 @@ export default function MonitoringFilters({
                 >
                   {t('monitoring.filters.allProcessors')}
                 </Button>
-                {['pipeline', 'agent', 'event_processor'].map((kind) => {
-                  const group = processors.filter((item) => item.kind === kind);
-                  if (!group.length) return null;
-                  const selected = group.filter((item) =>
-                    selectedPipelines.includes(item.uuid),
-                  ).length;
-                  return (
-                    <div key={kind} className="border-t py-2">
-                      <label className="mb-1 flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted">
-                        <Checkbox
-                          checked={
-                            selected === group.length
-                              ? true
-                              : selected
-                                ? 'indeterminate'
-                                : false
-                          }
-                          onCheckedChange={(checked) =>
-                            toggleProcessors(
-                              group.map((item) => item.uuid),
-                              checked === true,
-                            )
-                          }
-                        />
-                        <span className="flex-1">
-                          {t(
-                            `monitoring.execution.kind.${kind === 'event_processor' ? 'processor' : kind}`,
-                          )}
-                        </span>
-                        <span>{t('agents.apiToolsSelectAll')}</span>
-                      </label>
-                      {group.map((item) => (
-                        <label
-                          key={item.uuid}
-                          className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm hover:bg-muted"
-                        >
+                {['pipeline', 'agent', 'workflow', 'event_processor'].map(
+                  (kind) => {
+                    const group = processors.filter(
+                      (item) => item.kind === kind,
+                    );
+                    if (!group.length) return null;
+                    const selected = group.filter((item) =>
+                      selectedPipelines.includes(item.uuid),
+                    ).length;
+                    return (
+                      <div key={kind} className="border-t py-2">
+                        <label className="mb-1 flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted">
                           <Checkbox
-                            checked={selectedPipelines.includes(item.uuid)}
+                            checked={
+                              selected === group.length
+                                ? true
+                                : selected
+                                  ? 'indeterminate'
+                                  : false
+                            }
                             onCheckedChange={(checked) =>
-                              toggleProcessors([item.uuid], checked === true)
+                              toggleProcessors(
+                                group.map((item) => item.uuid),
+                                checked === true,
+                              )
                             }
                           />
-                          <span aria-hidden="true">{item.emoji}</span>
-                          <span className="truncate">{item.name}</span>
+                          <span className="flex-1">
+                            {t(
+                              `monitoring.execution.kind.${kind === 'event_processor' ? 'processor' : kind}`,
+                            )}
+                          </span>
+                          <span>{t('agents.apiToolsSelectAll')}</span>
                         </label>
-                      ))}
-                    </div>
-                  );
-                })}
+                        {group.map((item) => (
+                          <label
+                            key={item.uuid}
+                            className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm hover:bg-muted"
+                          >
+                            <Checkbox
+                              checked={selectedPipelines.includes(item.uuid)}
+                              onCheckedChange={(checked) =>
+                                toggleProcessors([item.uuid], checked === true)
+                              }
+                            />
+                            <span aria-hidden="true">{item.emoji}</span>
+                            <span className="truncate">{item.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    );
+                  },
+                )}
               </PopoverContent>
             </Popover>
           </div>

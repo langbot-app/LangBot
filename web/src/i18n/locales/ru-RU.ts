@@ -4632,6 +4632,7 @@ const ruRU = {
         agent: 'Агент',
         pipeline: 'Чат',
         processor: 'Обработчик',
+        workflow: 'Сценарий',
       },
       columns: {
         time: 'Время',

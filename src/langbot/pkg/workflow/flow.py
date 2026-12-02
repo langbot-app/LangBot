@@ -1,7 +1,7 @@
 """Walk one path of a validated workflow and collect its step records."""
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .graph import CATALOG, reachable, render, settings_value, validate
 from .steps import run_step
@@ -102,7 +102,7 @@ async def execute_flow(
                     inputs={},
                     outputs={},
                     branch=None,
-                    started_at=datetime.now(),
+                    started_at=datetime.now(timezone.utc).replace(tzinfo=None),
                     status='failed',
                     error=None,
                 )
@@ -174,7 +174,7 @@ async def execute_flow(
                 finally:
                     if kind in WAITING and not budget.expired():
                         budget.reschedule(asyncio.get_running_loop().time() + RUN_SECONDS)
-                    step['finished_at'] = datetime.now()
+                    step['finished_at'] = datetime.now(timezone.utc).replace(tzinfo=None)
                 step.update(outputs=outputs, branch=branch)
                 if kind in ('condition', 'http'):
                     step['error'] = outputs.get('error')

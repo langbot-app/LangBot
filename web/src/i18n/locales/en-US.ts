@@ -4599,6 +4599,7 @@ const enUS = {
         agent: 'Agent',
         pipeline: 'Chat',
         processor: 'Processor',
+        workflow: 'Workflow',
       },
       columns: {
         time: 'Time',

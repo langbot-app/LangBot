@@ -4677,6 +4677,7 @@ const esES = {
         agent: 'Agente',
         pipeline: 'Chat',
         processor: 'Procesador',
+        workflow: 'Flujo de trabajo',
       },
       columns: {
         time: 'Hora',
