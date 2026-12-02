@@ -14,8 +14,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.regression_traffic import main
-from tools.regression.arrival_schedule import run_open_loop
+from tools.runners.regression_traffic import main
+from tools.capabilities.arrival_schedule import run_open_loop
 
 
 class ArrivalScheduleTests(unittest.TestCase):

@@ -8,8 +8,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.control_plane_probe import main as control_plane_probe
-from tools.regression.observations import read_process_snapshot, read_system_snapshot
+from tools.runners.control_plane_probe import main as control_plane_probe
+from tools.base.observations import read_process_snapshot, read_system_snapshot
 
 
 class ObservationTests(unittest.TestCase):
@@ -77,7 +77,7 @@ class ObservationTests(unittest.TestCase):
 
                 output = StringIO()
                 with (
-                    patch('tools.regression.observations._DIRECT_HTTP_OPENER.open', side_effect=open_response),
+                    patch('tools.base.observations._DIRECT_HTTP_OPENER.open', side_effect=open_response),
                     redirect_stdout(output),
                 ):
                     code = control_plane_probe(

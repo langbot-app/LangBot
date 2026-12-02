@@ -9,7 +9,7 @@ model inputs, and reports paired answer and evidence metrics.
 Daily, API and persistence jobs attach `log-anomalies.md` and `log-anomalies.json` alongside the service logs. Findings are informational, not gate failures. To replay an artifact:
 
 ```bash
-uv run python -m tools.entrypoints.log_scan --input daily/{core,runtime,box,services}.log \
+uv run python -m tools.runners.log_scan --input daily/{core,runtime,box,services}.log \
   --allowlist tools/log_scan_allowlist.yaml --output report
 ```
 
@@ -21,7 +21,7 @@ scan the input. Use the allowlist-based command with `--strict` for gate
 exit codes.
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.log_scan --input data/logs/langbot-EXAMPLE.log \
+uv run --no-sync python -m tools.runners.log_scan --input data/logs/langbot-EXAMPLE.log \
   --findings-json --since 2026-12-02T09:00:00+08:00
 ```
 
@@ -29,7 +29,7 @@ Check an existing Core instance's public `/healthz` and `/api/v1/system/info`
 response contracts and per-endpoint p95 latency:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.control_plane_probe --backend-url "$LANGBOT_BACKEND_URL"
+uv run --no-sync python -m tools.runners.control_plane_probe --backend-url "$LANGBOT_BACKEND_URL"
 ```
 
 The JSON report includes sample errors and each endpoint's p95 budget. The
@@ -38,15 +38,15 @@ command exits nonzero on a response contract violation or a breached budget.
 Run module entrypoints from the repository root:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_ci --suite smoke --lbctl /path/to/lbctl --plugins plugins --output .qa/smoke
-uv run --no-sync python -m tools.entrypoints.regression_job validate --profile tools/profiles/job.json
-uv run --no-sync python -m tools.entrypoints.regression_suite validate --profile tools/profiles/groups.json
+uv run --no-sync python -m tools.runners.regression_ci --suite smoke --lbctl /path/to/lbctl --plugins plugins --output .qa/smoke
+uv run --no-sync python -m tools.runners.regression_job validate --profile tools/profiles/job.json
+uv run --no-sync python -m tools.runners.regression_suite validate --profile tools/profiles/groups.json
 ```
 
 Compare two captured 186 golden-baseline directories without rerunning the workload:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.baseline_compare BEFORE AFTER \
+uv run --no-sync python -m tools.runners.baseline_compare BEFORE AFTER \
   --output baseline-comparison.md
 ```
 
@@ -77,17 +77,19 @@ verdict returns a nonzero exit code.
 
 The directory boundaries are intentional:
 
-- `entrypoints/` contains executable orchestration and reporting commands.
-- `regression/` contains shared harness code and scenario-domain modules.
+- `base/` contains reusable HTTP, environment, log, and evidence primitives.
+- `capabilities/` builds workloads, inventories, oracles, reports, and gates.
+- `cases/` contains domain-specific regression cases.
+- `runners/` contains CLI commands and the engines that coordinate cases and capabilities.
 - `profiles/` contains suite inputs; `fixtures/` contains mock and plugin data; `contracts/` contains the behavior catalog.
 - `tests/` contains the tool and harness tests. Run them with `python -m unittest discover -s tools/tests -p 'test_*.py' -v`.
 
-Imports use the `tools.entrypoints` and `tools.regression` package paths. Keep commands rooted at the repository so profile and fixture paths resolve consistently.
+Run commands from the repository root so profile and fixture paths resolve consistently.
 
-Common workload primitives live in `regression/http_bot.py` (group requests
-and signing), `regression/run_ledger.py` (read-only RunLedger evidence),
-`regression/resource_cleanup.py` (owned-resource journals and cleanup checks),
-and `regression/evidence.py` (assertion receipts). Import these from runners and
+Common workload primitives live in `base/http_bot.py` (group requests
+and signing), `base/ledger.py` (read-only RunLedger evidence),
+`base/cleanup.py` (owned-resource journals and cleanup checks),
+and `base/evidence.py` (assertion receipts). Import these from runners and
 cases rather than routing through an executable entrypoint. Keep
 scenario-specific expected outcomes and workflows with their scenarios.
 
@@ -95,7 +97,7 @@ Run the deterministic OpenAI Chat Completions endpoint with Python 3.11+, withou
 API credentials or third-party dependencies:
 
 ```sh
-python3 -m tools.entrypoints.mock_llm --port 18080 --record /tmp/langbot-mock-requests.jsonl
+python3 -m tools.runners.mock_llm --port 18080 --record /tmp/langbot-mock-requests.jsonl
 ```
 
 In LangBot, create an `openai-chat-completions` Provider whose base URL is
@@ -138,7 +140,7 @@ For Agent and Browser QA, load the LocalAgent fixture to expose the fixture
 model and runtime controls:
 
 ```sh
-python3 -m tools.entrypoints.mock_llm --e2e-fixture tools/fixtures/mock_llm/e2e_local_agent.json
+python3 -m tools.runners.mock_llm --e2e-fixture tools/fixtures/mock_llm/e2e_local_agent.json
 ```
 
 This starts on a free port by default and prints the provider URL as JSON.
@@ -161,15 +163,15 @@ token hashes do not establish semantic retrieval quality.
 
 ## GC baseline
 
-`entrypoints/gc_baseline.py` measures GC pressure so a performance claim can be
+`runners/gc_baseline.py` measures GC pressure so a performance claim can be
 re-run instead of trusted. It reports the GC-tracked object count, full-generation
 scan cost, top tracked types and function modules, and the share of scan cost
 attributable to the pre-existing heap via `gc.freeze()`. Only scalars are kept
 between phases; holding references would shift the counters being measured.
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.gc_baseline measure --profile load-complete --samples 5 --json > before.json
-uv run --no-sync python -m tools.entrypoints.gc_baseline compare before.json after.json
+uv run --no-sync python -m tools.runners.gc_baseline measure --profile load-complete --samples 5 --json > before.json
+uv run --no-sync python -m tools.runners.gc_baseline compare before.json after.json
 ```
 
 `--profile` loads a named module set from `profiles/gc-baseline.json`, and
@@ -191,7 +193,7 @@ time came from GC.
 
 ## Normal traffic and resource collection
 
-`entrypoints/regression_traffic.py` executes a JSON list of normal `lbctl` cases at a selected
+`runners/regression_traffic.py` executes a JSON list of normal `lbctl` cases at a selected
 rate. Each case has a name, CLI arguments, and an expected response substring:
 
 ```json
@@ -202,7 +204,7 @@ Prepare a Workspace-bound CLI context and its API key environment variable, then
 run on the Linux test host:
 
 ```sh
-python3 -m tools.entrypoints.regression_traffic \
+python3 -m tools.runners.regression_traffic \
   --lbctl /path/to/lbctl --config /path/to/lbctl.yaml \
   --cases /path/to/cases.json --output /path/to/new-results-directory \
   --duration 600 --rps 2 --workers 4 --cooldown 30 \
@@ -214,7 +216,7 @@ python3 -m tools.entrypoints.regression_traffic \
 Add `--container CONTAINER_ID` for Docker CPU/memory/PID statistics. The executing
 account must be able to inspect the selected process trees and Docker daemon.
 Traffic and cloud soak share the process and endpoint probes in
-`regression/observations.py`. Traffic collection works without cgroup v2. PID resource totals
+`base/observations.py`. Traffic collection works without cgroup v2. PID resource totals
 include descendants, so select disjoint trees.
 
 The result directory contains `requests.jsonl`, `resources.jsonl`, `progress.json`,
@@ -273,12 +275,12 @@ A later low-rate phase verifies whether service queues and resources recover.
 Use the source-stack entrypoint with the checked-in load overrides:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_ci \
+uv run --no-sync python -m tools.runners.regression_ci \
   --suite endurance --plugins plugins --lbctl /path/to/lbctl \
   --load-profile tools/profiles/arrival-ramp.json --budget-seconds 900 \
   --output .qa/arrival-ramp-001
 
-uv run --no-sync python -m tools.entrypoints.regression_ci \
+uv run --no-sync python -m tools.runners.regression_ci \
   --suite endurance --plugins plugins --lbctl /path/to/lbctl \
   --load-profile tools/profiles/arrival-soak.json --budget-seconds 1200 \
   --output .qa/arrival-soak-001
@@ -301,7 +303,7 @@ prerequisites of the source-stack runner.
 
 ## Configured regression suites
 
-[`entrypoints/regression_suite.py`](entrypoints/regression_suite.py) turns a JSON profile into a repeatable
+[`runners/regression_suite.py`](runners/regression_suite.py) turns a JSON profile into a repeatable
 resource preparation, traffic, observation, verdict, and cleanup sequence. Start
 with [`profiles/groups.json`](profiles/groups.json) for
 continuous group conversations. The earlier
@@ -318,8 +320,8 @@ paths resolve against the profile directory, so adjust them if you move it.
 Run on the Linux test host:
 
 ```sh
-python3 -m tools.entrypoints.regression_suite validate --profile tools/profiles/groups.json
-python3 -m tools.entrypoints.regression_suite run \
+python3 -m tools.runners.regression_suite validate --profile tools/profiles/groups.json
+python3 -m tools.runners.regression_suite run \
   --profile tools/profiles/groups.json --output .qa/regression/run-001
 ```
 
@@ -366,7 +368,7 @@ Failed runs retain resources by default. After inspection, clean them with the
 same profile and credentials:
 
 ```sh
-python3 -m tools.entrypoints.regression_suite cleanup \
+python3 -m tools.runners.regression_suite cleanup \
   --profile tools/profiles/groups.json --output .qa/regression/run-001
 ```
 
@@ -376,7 +378,7 @@ contains `profile.json`, resolved `resources.json`, and one directory per phase
 with the original request/resource records. The root `summary.json` includes
 target/achieved RPS, phase results, threshold failures, and the final verdict.
 
-The `entrypoints/regression_suite.py` entry reuses an existing instance and backend processes.
+The `runners/regression_suite.py` entry reuses an existing instance and backend processes.
 Use the complete lifecycle Job below to own deployment, credentials and backends.
 The independent `normal.json` cases use a new-session CLI entry. Group traffic
 uses the signed HTTP Bot adapter instead, as described below. Real IM adapter
@@ -436,7 +438,7 @@ before load. The creation is not retried.
 
 ## Complete lifecycle Job
 
-[`entrypoints/regression_job.py`](entrypoints/regression_job.py) owns the deployment as well as the suite.
+[`runners/regression_job.py`](runners/regression_job.py) owns the deployment as well as the suite.
 Use [`profiles/job.json`](profiles/job.json) to pin the Core
 Release and select the suite and plugin input directory. The job runs this chain:
 
@@ -465,8 +467,8 @@ also reserves host port 5401 and 2280–2285, independently of its HTTP port.
 Set the plugin directory and the `lbctl` executable in `job.json`, then run:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_job validate --profile tools/profiles/job.json
-uv run --no-sync python -m tools.entrypoints.regression_job run \
+uv run --no-sync python -m tools.runners.regression_job validate --profile tools/profiles/job.json
+uv run --no-sync python -m tools.runners.regression_job run \
   --profile tools/profiles/job.json --output .qa/regression/job-001
 ```
 
@@ -478,7 +480,7 @@ deployment data after removing containers. Failed Jobs retain their environment
 by default; after inspection use:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_job cleanup \
+uv run --no-sync python -m tools.runners.regression_job cleanup \
   --output .qa/regression/job-001
 ```
 
@@ -503,7 +505,7 @@ uv run --no-sync python -m unittest discover -s tools/tests -p 'test_*.py' -v
 Run the separate plugin lifecycle Job on a disposable Linux stack:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_ci --suite plugin-lifecycle \
+uv run --no-sync python -m tools.runners.regression_ci --suite plugin-lifecycle \
   --lbctl /path/to/lbctl --output .qa/plugin-lifecycle-001
 ```
 
@@ -548,7 +550,7 @@ Cleanup is checked separately: delete journaled API resources and confirm their
 UUIDs are absent from CLI list readback. Evidence goes to `cleanup-checks.json`;
 cleanup failures affect the overall verdict.
 
-Start a dedicated `entrypoints/mock_llm.py` with the bundled scenarios and `--record` as
+Start a dedicated `runners/mock_llm.py` with the bundled scenarios and `--record` as
 shown above. Copy the smoke profile and configure the CLI executable/config,
 service URLs, plugin archives, `vars.mock_records` to that mock recording file,
 and `vars.core_db` to the target Core's existing SQLite `langbot.db`. The suite
@@ -563,8 +565,8 @@ deterministic mock traffic; Core, plugins, Box, document parsing and retrieval
 execute normally.
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_suite validate --profile /path/to/smoke.json
-uv run --no-sync python -m tools.entrypoints.regression_suite run \
+uv run --no-sync python -m tools.runners.regression_suite validate --profile /path/to/smoke.json
+uv run --no-sync python -m tools.runners.regression_suite run \
   --profile /path/to/smoke.json --output .qa/smoke-001
 ```
 
@@ -584,7 +586,7 @@ created resources. Successful runs delete those API resources. Failures retain
 them by default; after inspection use:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_suite cleanup \
+uv run --no-sync python -m tools.runners.regression_suite cleanup \
   --profile /path/to/smoke.json --output .qa/smoke-001
 ```
 
@@ -631,7 +633,7 @@ including the separate concurrency contract, has a 15-minute timeout.
 On an existing prepared stack, use:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_gate \
+uv run --no-sync python -m tools.runners.regression_gate \
   --profile /path/to/smoke.json --output .qa/gate-001
 ```
 
@@ -731,10 +733,10 @@ not establish cross-Workspace isolation or real model/provider capacity.
 Run either mode on a disposable Linux host with an idle Docker daemon:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_ci --suite endurance \
+uv run --no-sync python -m tools.runners.regression_ci --suite endurance \
   --lbctl /path/to/lbctl --plugins plugins --output .qa/mixed-001
 
-uv run --no-sync python -m tools.entrypoints.regression_ci --suite scenarios \
+uv run --no-sync python -m tools.runners.regression_ci --suite scenarios \
   --scenario-groups faults resources lifecycle plugins --restart-services \
   --lbctl /path/to/lbctl --plugins plugins \
   --extra-plugins misc/EssentialCommands misc/FAQManager --output .qa/contracts-001
@@ -754,7 +756,7 @@ including failures; `.private/` credentials are not uploaded.
 Run the finite state job on the same disposable Linux stack:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_ci --suite state \
+uv run --no-sync python -m tools.runners.regression_ci --suite state \
   --lbctl /path/to/lbctl --plugins plugins --output .qa/state-001
 ```
 
@@ -785,9 +787,9 @@ ordering; resource names and credentials are unique to each run.
 To run the PR profile or replay Daily on a disposable Linux/Docker host:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_ci --suite api --api-fixed-only \
+uv run --no-sync python -m tools.runners.regression_ci --suite api --api-fixed-only \
   --lbctl /path/to/lbctl --plugins plugins --output .qa/api-pr-001
-uv run --no-sync python -m tools.entrypoints.regression_ci --suite api --api-seed 20261028 \
+uv run --no-sync python -m tools.runners.regression_ci --suite api --api-seed 20261028 \
   --lbctl /path/to/lbctl --plugins plugins --output .qa/api-daily-001
 ```
 
@@ -817,10 +819,10 @@ Pass the directory that contains `gate/`. The command reads the existing evidenc
 writes Markdown to stdout. A failed or incomplete run exits with status 1.
 
 ```sh
-python -m tools.entrypoints.regression_report api-fixed .qa/api
-python -m tools.entrypoints.regression_report api-daily /path/to/unpacked-daily-api-artifact
-python -m tools.entrypoints.regression_report daily /path/to/unpacked-daily-artifact/daily
-python -m tools.entrypoints.regression_report core-smoke .qa/core-smoke
+python -m tools.runners.regression_report api-fixed .qa/api
+python -m tools.runners.regression_report api-daily /path/to/unpacked-daily-api-artifact
+python -m tools.runners.regression_report daily /path/to/unpacked-daily-artifact/daily
+python -m tools.runners.regression_report core-smoke .qa/core-smoke
 ```
 
 For Daily, keep `daily-workload.txt` beside the run directory when unpacking the artifact.
@@ -831,7 +833,7 @@ CI also supplies the tested SHA and runner step outcome. Use `--help` for those 
 Run this finite job on a disposable Linux/Docker host:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_ci --suite isolation \
+uv run --no-sync python -m tools.runners.regression_ci --suite isolation \
   --lbctl /path/to/lbctl --plugins plugins --output .qa/isolation-001
 ```
 
@@ -859,7 +861,7 @@ high concurrency.
 Run on the same disposable Linux host:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_ci --suite cli \
+uv run --no-sync python -m tools.runners.regression_ci --suite cli \
   --lbctl /path/to/lbctl --plugins plugins --output .qa/cli-001
 ```
 
@@ -888,9 +890,9 @@ The independent wire/Provider/Box concurrency and cooldown verdict is supplied b
 `regression_ci --suite endurance`.
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_suite validate \
+uv run --no-sync python -m tools.runners.regression_suite validate \
   --profile /path/to/endurance.json
-uv run --no-sync python -m tools.entrypoints.regression_suite run \
+uv run --no-sync python -m tools.runners.regression_suite run \
   --profile /path/to/endurance.json --output .qa/endurance-baseline
 # --duration overrides each phase; edit phase durations separately to preserve the ramp.
 ```
@@ -928,7 +930,7 @@ resources after inspection.
 To compare two successful runs from the same reserved test host:
 
 ```sh
-uv run --no-sync python -m tools.entrypoints.regression_analysis \
+uv run --no-sync python -m tools.runners.regression_analysis \
   --baseline .qa/endurance-baseline --candidate .qa/endurance-candidate \
   --output .qa/comparison.json
 ```
@@ -980,7 +982,7 @@ inventory. Full source locations and any unresolved declarations are retained
 in `coverage.json`; new declarations appear without editing the case list.
 
 ```sh
-python -m tools.entrypoints.regression_coverage --run .qa/smoke/suite \
+python -m tools.runners.regression_coverage --run .qa/smoke/suite \
   --run .qa/endurance/suite --output .qa/behavior-coverage
 ```
 
@@ -995,12 +997,12 @@ counted by method/status; webhook sub-paths are not separate declared routes.
 Missing logs or logs without recognizable access records are evidence errors.
 HTTP hits remain separate from assertion coverage.
 
-`regression_scenarios.expanded_profile()` builds 46 finite cases from the smoke
+`scenarios.expanded_profile()` builds 46 finite cases from the smoke
 fixtures (86 requests with two groups and three turns). It adds signed ingress
 rejection, API authentication, group reset/history isolation, tool recovery and
 empty retrieval cases. Save its returned profile alongside the existing fixture
 paths, bind `cli.config` to the target Workspace, and run it through
-`entrypoints/regression_suite.py`. Its three `mock-daily-*` models require the matching
+`runners/regression_suite.py`. Its three `mock-daily-*` models require the matching
 expanded mock scenario fixtures. The profile exercises one authenticated
 Workspace; OSS does not support creating a second Workspace. Multiple resources
 or group IDs do not establish cross-Workspace isolation.
@@ -1017,7 +1019,7 @@ Add this to a finite smoke/scenario profile to run its ordered cases repeatedly:
 }
 ```
 
-Run it with `python -m tools.entrypoints.regression_suite run --profile ... --output ...`
+Run it with `python -m tools.runners.regression_suite run --profile ... --output ...`
 entry point. Installation and plugin readiness precede the shared clock; the clock
 starts immediately before creating scenario resources. It covers preparation,
 case execution, owned-resource cleanup and final quiet sampling. The existing

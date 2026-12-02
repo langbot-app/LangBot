@@ -76,7 +76,7 @@ and hashed before the workload. Set `--asset-cache` to reuse a verified input
 cache; never commit the source shard, processed inputs or generated evidence.
 
 ```bash
-uv run --no-sync python -m tools.entrypoints.vdb_benchmark_local --suite rss \
+uv run --no-sync python -m tools.runners.vdb_benchmark_local --suite rss \
   --profile tools/profiles/vdb-upload-memory-public.json \
   --plugin-wheelhouse "$QA_ROOT/wheels" --output "$QA_ROOT/vdb-upload-rss" \
   --memory-mapping-every 5 --trial-timeout 1800
@@ -144,12 +144,12 @@ with `--memray-site`). Use a fresh output directory:
 
 ```bash
 uv pip install 'memray==1.19.1'
-uv run --no-sync python -m tools.entrypoints.vdb_benchmark_local --suite rss \
+uv run --no-sync python -m tools.runners.vdb_benchmark_local --suite rss \
   --profile tools/profiles/vdb-upload-memory-public-probe.json \
   --plugin-wheelhouse "$QA_ROOT/wheels" --output "$QA_ROOT/native-rss" \
   --core-memray --memory-mapping-every 5 --trial-timeout 1800
 
-uv run --no-sync python -m tools.entrypoints.vdb_benchmark_memray_report \
+uv run --no-sync python -m tools.runners.vdb_benchmark_memray_report \
   --input "$QA_ROOT/native-rss/01-chroma/core-allocations.bin" \
   --output "$QA_ROOT/native-rss-peak.json"
 ```

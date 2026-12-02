@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from tools.regression.regression_mixed import verify_mixed
+from tools.cases.mixed import verify_mixed
 
 
 class MixedEvidenceTest(unittest.TestCase):

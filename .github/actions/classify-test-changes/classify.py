@@ -52,15 +52,18 @@ CI_TOOL_PATHS = {
 }
 # Tools modules imported directly by tests/e2e/*.py (keep full E2E and LocalAgent active).
 E2E_TOOL_PATHS = {
-    'tools/entrypoints/mock_llm.py',
-    'tools/regression/mock_llm_server.py',
-    'tools/regression/http_bot.py',
-    'tools/regression/regression_lifecycle_cases.py',
-    'tools/regression/service_logs.py',
+    'tools/runners/mock_llm.py',
+    'tools/base/fake_llm.py',
+    'tools/base/http_bot.py',
+    'tools/cases/lifecycle.py',
+    'tools/runners/restart_checks.py',
+    'tools/base/service_logs.py',
 }
 REGRESSION_TOOL_PREFIXES = (
-    'tools/entrypoints/',
-    'tools/regression/',
+    'tools/runners/',
+    'tools/base/',
+    'tools/capabilities/',
+    'tools/cases/',
     'tools/profiles/',
     'tools/contracts/',
     'tools/fixtures/',

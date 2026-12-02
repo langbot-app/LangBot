@@ -497,7 +497,7 @@ function scanBackendLog(
   const inputPath = join(exchange, "input.log");
   const stdoutPath = join(exchange, "findings.json");
   const stderrPath = join(exchange, "scanner.err");
-  const args = ["-m", "tools.entrypoints.log_scan", "--input", inputPath, "--findings-json"];
+  const args = ["-m", "tools.runners.log_scan", "--input", inputPath, "--findings-json"];
   const isoBound = (value: string, epoch: number) =>
     /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/.test(value) ? value : new Date(epoch).toISOString();
   if (scan.since) args.push("--since", isoBound(scan.since, scan.since_epoch_ms!));

@@ -13,28 +13,38 @@ class ToolsBoundaryTests(unittest.TestCase):
     def test_repository_passes(self):
         self.assertEqual(main(), 0)
 
-    def test_library_imports_pass(self):
-        self.assert_check(
-            'tools/entrypoints/cli.py',
-            'from ..regression import suite\nfrom tools.evaluation import traces\n',
-        )
+    def test_same_layer_and_downward_imports_pass(self):
+        allowed = {
+            'base': ('base',),
+            'capabilities': ('base', 'capabilities'),
+            'cases': ('base', 'capabilities', 'cases'),
+            'evaluation': ('base', 'capabilities', 'cases', 'evaluation'),
+            'runners': ('base', 'capabilities', 'cases', 'evaluation', 'runners'),
+        }
+        for layer, targets in allowed.items():
+            with self.subTest(layer=layer):
+                source = 'import pathlib\nfrom . import sibling\n'
+                source += ''.join(f'from ..{target} import helper\n' for target in targets)
+                self.assert_check(f'tools/{layer}/task.py', source)
 
-    def test_regression_module_and_function_imports_fail(self):
-        self.assert_check(
-            'tools/regression/client.py',
-            'import tools.entrypoints.mock_llm\n\ndef build():\n    from tools import entrypoints\n',
-            (1, 4),
-        )
-
-    def test_evaluation_relative_reverse_import_fails(self):
-        self.assert_check('tools/evaluation/sub/task.py', 'from ...entrypoints import regression_ci\n', (1,))
-
-    def test_entrypoint_absolute_and_relative_sibling_imports_fail(self):
-        self.assert_check(
-            'tools/entrypoints/cli.py',
-            'from tools.entrypoints.mock_llm import main\nfrom . import log_scan\nfrom .regression_ci import main\n',
-            (1, 2, 3),
-        )
+    def test_forbidden_imports_fail_at_module_and_function_scope(self):
+        forbidden = {
+            'base': ('capabilities', 'cases', 'evaluation', 'runners', 'entrypoints', 'regression'),
+            'capabilities': ('cases', 'evaluation', 'runners', 'entrypoints', 'regression'),
+            'cases': ('evaluation', 'runners', 'entrypoints', 'regression'),
+            'evaluation': ('runners', 'entrypoints', 'regression'),
+            'runners': ('entrypoints', 'regression'),
+        }
+        for layer, targets in forbidden.items():
+            for target in targets:
+                with self.subTest(layer=layer, target=target):
+                    self.assert_check(
+                        f'tools/{layer}/sub/task.py',
+                        f'import tools.{target}.helper\n'
+                        f'from tools import {target} as other\n'
+                        f'\ndef build():\n    from ...{target} import helper\n',
+                        (1, 2, 5),
+                    )
 
     def assert_check(self, path, source, lines=()):
         with TemporaryDirectory() as directory:

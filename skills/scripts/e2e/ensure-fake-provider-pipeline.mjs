@@ -231,7 +231,7 @@ async function ensureFakeProvider() {
   const host = env.LANGBOT_FAKE_PROVIDER_HOST || "127.0.0.1";
   const port = env.LANGBOT_FAKE_PROVIDER_PORT || "0";
   const child = spawn(toolsPython(repoRoot, env), [
-    "-m", "tools.entrypoints.mock_llm",
+    "-m", "tools.runners.mock_llm",
     "--e2e-fixture=tools/fixtures/mock_llm/e2e_local_agent.json",
     `--model=${modelName}`,
     `--host=${host}`,

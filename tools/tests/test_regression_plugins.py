@@ -14,7 +14,7 @@ import zipfile
 
 import yaml
 
-import tools.regression.regression_plugins as plugins
+import tools.capabilities.plugins as plugins
 
 
 def archive(plugin_id, version='1.2.3'):

@@ -3,7 +3,7 @@
 import unittest
 from urllib.parse import urlsplit
 
-from tools.regression.regression_release_migration import _aliased_operator_dsn
+from tools.capabilities.release_migration import _aliased_operator_dsn
 
 
 class AliasedOperatorDsnTests(unittest.TestCase):

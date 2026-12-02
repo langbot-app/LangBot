@@ -146,7 +146,7 @@ jobs:
             mkdir -p .qa/daily/mixed
             printf 'mixed\n' > .qa/daily/mixed/daily-workload.txt
             set +e
-            uv run --no-sync python -m tools.entrypoints.regression_ci \
+            uv run --no-sync python -m tools.runners.regression_ci \
               --suite endurance --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/mixed/run
             mixed_rc=$?
             set -e
@@ -171,7 +171,7 @@ jobs:
             mkdir -p .qa/daily/contracts
             printf 'contracts\n' > .qa/daily/contracts/daily-workload.txt
             set +e
-            uv run --no-sync python -m tools.entrypoints.regression_ci \
+            uv run --no-sync python -m tools.runners.regression_ci \
               "${args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/contracts/run \
               --collect-coverage
             contracts_rc=$?
@@ -189,7 +189,7 @@ jobs:
             mkdir -p .qa/daily/faults
             printf 'faults\n' > .qa/daily/faults/daily-workload.txt
             set +e
-            uv run --no-sync python -m tools.entrypoints.regression_ci \
+            uv run --no-sync python -m tools.runners.regression_ci \
               "${fault_args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/faults/run
             faults_rc=$?
             set -e
@@ -220,7 +220,7 @@ jobs:
             fi
             printf '\n### Daily %s workload\n\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
             set +e
-            python -m tools.entrypoints.regression_report daily ".qa/daily/$lane/run" \
+            python -m tools.runners.regression_report daily ".qa/daily/$lane/run" \
               --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
             lane_rc=$?
             set -e
@@ -258,7 +258,7 @@ jobs:
             exit 1
           fi
           set +e
-          python -m tools.entrypoints.regression_coverage \
+          python -m tools.runners.regression_coverage \
             "${run_args[@]}" "${http_log_args[@]}" --output .qa/daily/coverage
           status=$?
           set -e
@@ -279,7 +279,7 @@ jobs:
             echo "E2E coverage JSON is missing: $coverage_json" >&2
             exit 1
           fi
-          uv run --no-sync python -m tools.entrypoints.e2e_coverage_report \
+          uv run --no-sync python -m tools.runners.e2e_coverage_report \
             --coverage-json "$coverage_json" \
             --module-graph scripts/module_graph.json \
             --storage-boundaries scripts/storage_boundaries_readiness.json \
@@ -320,7 +320,7 @@ jobs:
               allowlist="tools/log_scan_fault_allowlist.yaml"
             fi
             set +e
-            uv run --no-sync python -m tools.entrypoints.log_scan \
+            uv run --no-sync python -m tools.runners.log_scan \
               --input "${present_logs[@]}" \
               --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
               --output "$run_dir"
@@ -440,7 +440,7 @@ jobs:
             mkdir -p ".qa/daily-state-isolation/$suite"
             printf '%s\n' "$suite" > ".qa/daily-state-isolation/$suite/daily-workload.txt"
             set +e
-            uv run --no-sync python -m tools.entrypoints.regression_ci \
+            uv run --no-sync python -m tools.runners.regression_ci \
               --suite "$suite" --collect-coverage --lbctl "$LBCTL_BIN" --plugins plugins \
               --output ".qa/daily-state-isolation/$suite/run"
             suite_rc=$?
@@ -467,7 +467,7 @@ jobs:
             fi
             printf '\n### Daily %s workload\n\n' "$suite" >> "$GITHUB_STEP_SUMMARY"
             set +e
-            python -m tools.entrypoints.regression_report daily ".qa/daily-state-isolation/$suite/run" \
+            python -m tools.runners.regression_report daily ".qa/daily-state-isolation/$suite/run" \
               --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
             suite_rc=$?
             set -e
@@ -503,7 +503,7 @@ jobs:
               allowlist="tools/log_scan_fault_allowlist.yaml"
             fi
             set +e
-            uv run --no-sync python -m tools.entrypoints.log_scan \
+            uv run --no-sync python -m tools.runners.log_scan \
               --input "${present_logs[@]}" \
               --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
               --output "$run_dir"
@@ -588,7 +588,7 @@ jobs:
           mkdir -p .qa/daily-fuzz
           printf 'fuzz\n' > .qa/daily-fuzz/daily-workload.txt
           rc=0
-          uv run --no-sync python -m tools.entrypoints.regression_ci \
+          uv run --no-sync python -m tools.runners.regression_ci \
             --suite fuzz --fuzz-seed "$GITHUB_RUN_ID" --collect-coverage --lbctl "$LBCTL_BIN" \
             --plugins plugins --output .qa/daily-fuzz/run || rc=$?
           outcome=success
@@ -603,13 +603,13 @@ jobs:
           outcome="$RUN_OUTCOME"
           if [[ -f .qa/daily-fuzz/step-outcome.txt ]]; then outcome=$(<.qa/daily-fuzz/step-outcome.txt); fi
           printf '\n### Daily fuzz workload\n\n' >> "$GITHUB_STEP_SUMMARY"
-          python -m tools.entrypoints.regression_report daily .qa/daily-fuzz/run \
+          python -m tools.runners.regression_report daily .qa/daily-fuzz/run \
             --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish blackbox contract coverage dashboard
         if: always()
         run: |
           rc=0
-          python -m tools.entrypoints.regression_coverage --run .qa/daily-fuzz/run/gate/suite \
+          python -m tools.runners.regression_coverage --run .qa/daily-fuzz/run/gate/suite \
             --http-log .qa/daily-fuzz/run/core.log --output .qa/daily-fuzz/coverage || rc=$?
           cat .qa/daily-fuzz/coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
@@ -621,7 +621,7 @@ jobs:
             echo "Missing or incomplete fuzz Core coverage in $gate" >&2
             exit 1
           fi
-          python -m tools.entrypoints.e2e_coverage_report --coverage-json "$gate/e2e-coverage.json" \
+          python -m tools.runners.e2e_coverage_report --coverage-json "$gate/e2e-coverage.json" \
             --output .qa/daily-fuzz/coverage
           cat .qa/daily-fuzz/coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Scan service logs
@@ -641,7 +641,7 @@ jobs:
             fi
           done
           if (( ${#logs[@]} == 0 )); then exit 1; fi
-          uv run --no-sync python -m tools.entrypoints.log_scan --input "${logs[@]}" \
+          uv run --no-sync python -m tools.runners.log_scan --input "${logs[@]}" \
             --allowlist tools/log_scan_allowlist.yaml --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
             --output "$run_dir" || rc=$?
           cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
@@ -744,7 +744,7 @@ jobs:
           mkdir -p .qa/daily-pg/mixed
           printf 'mixed\n' > .qa/daily-pg/mixed/daily-workload.txt
           set +e
-          uv run --no-sync python -m tools.entrypoints.regression_ci \
+          uv run --no-sync python -m tools.runners.regression_ci \
             --suite endurance \
             --database-url "postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_MIXED_DB}" \
             --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily-pg/mixed/run
@@ -760,7 +760,7 @@ jobs:
           mkdir -p .qa/daily-pg/state
           printf 'state\n' > .qa/daily-pg/state/daily-workload.txt
           set +e
-          uv run --no-sync python -m tools.entrypoints.regression_ci \
+          uv run --no-sync python -m tools.runners.regression_ci \
             --suite state --collect-coverage \
             --database-url "postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_STATE_DB}" \
             --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily-pg/state/run
@@ -788,7 +788,7 @@ jobs:
             fi
             printf '\n### Daily PostgreSQL %s workload\n\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
             set +e
-            python -m tools.entrypoints.regression_report daily ".qa/daily-pg/$lane/run" \
+            python -m tools.runners.regression_report daily ".qa/daily-pg/$lane/run" \
               --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
             lane_rc=$?
             set -e
@@ -824,7 +824,7 @@ jobs:
               allowlist="tools/log_scan_fault_allowlist.yaml"
             fi
             set +e
-            uv run --no-sync python -m tools.entrypoints.log_scan \
+            uv run --no-sync python -m tools.runners.log_scan \
               --input "${present_logs[@]}" \
               --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
               --output "$run_dir"
@@ -1032,7 +1032,7 @@ jobs:
             echo "No suite coverage evidence produced for workload=$WORKLOAD" >&2
             status=1
           else
-            python -m tools.entrypoints.regression_coverage \
+            python -m tools.runners.regression_coverage \
               "${run_args[@]}" "${http_log_args[@]}" "${priority_args[@]}" \
               --output .qa/daily-coverage || status=$?
           fi
@@ -1045,7 +1045,7 @@ jobs:
           if (( ${#coverage_errors[@]} )); then
             printf 'E2E Core coverage unavailable for %s\n' "${coverage_errors[@]}" >&2
             status=1
-          elif python -m tools.entrypoints.e2e_coverage_report \
+          elif python -m tools.runners.e2e_coverage_report \
             --coverage-json "${cov_files[@]}" --output .qa/daily-coverage; then
             printf '\n' >> "$GITHUB_STEP_SUMMARY"
             cat .qa/daily-coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"

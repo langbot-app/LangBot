@@ -11,8 +11,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import tools.regression.regression_plugin_cases as plugins
-from tools.regression.regression_scenarios import expanded_profile
+import tools.cases.plugin as plugins
+from tools.runners.scenarios import expanded_profile
 
 
 def success(value=None):

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.regression.common import ScenarioUnavailable
-from tools.regression.regression_resource_cases import run_case
+from tools.base.common import ScenarioUnavailable
+from tools.cases.resource import run_case
 
 
 def success(data=None):
@@ -39,7 +39,7 @@ class ResourceCasesTests(unittest.TestCase):
 
     def test_missing_management_session_skips_without_creating_credentials(self):
         self.suite.env.clear()
-        with patch('tools.regression.regression_resource_cases.api') as request, self.assertRaises(ScenarioUnavailable):
+        with patch('tools.cases.resource.api') as request, self.assertRaises(ScenarioUnavailable):
             run_case(self.suite, {'scenario': 'auth_revocation'}, {})
         request.assert_not_called()
 
@@ -66,7 +66,7 @@ class ResourceCasesTests(unittest.TestCase):
                         )
                     return success({'key': key})
 
-                with patch('tools.regression.regression_resource_cases.api', side_effect=request):
+                with patch('tools.cases.resource.api', side_effect=request):
                     case = {'scenario': 'auth_revocation', 'expect': 'REVOKED'}
                     if stale_authorization:
                         with self.assertRaisesRegex(ValueError, 'still authorizes'):
@@ -113,7 +113,7 @@ class ResourceCasesTests(unittest.TestCase):
                         return success()
                     return (404, {'code': -1}) if state.get('deleted') else success({'agent': state})
 
-                with patch('tools.regression.regression_resource_cases.api', side_effect=request):
+                with patch('tools.cases.resource.api', side_effect=request):
                     case = {'scenario': 'agent_direct_execution', 'expect': 'DIRECT_OK'}
                     if missing_event:
                         with self.assertRaisesRegex(ValueError, 'completion event'):
@@ -151,7 +151,7 @@ class ResourceCasesTests(unittest.TestCase):
             return (404, {'code': -1}) if state.get('deleted') else success({'agent': state})
 
         with (
-            patch('tools.regression.regression_resource_cases.api', side_effect=request),
+            patch('tools.cases.resource.api', side_effect=request),
             self.assertRaises(ConnectionResetError),
         ):
             run_case(self.suite, {'scenario': 'agent_direct_execution', 'expect': 'OK'}, row)
@@ -198,7 +198,7 @@ class ResourceCasesTests(unittest.TestCase):
                     )
 
                 self.suite.call = ingest
-                with patch('tools.regression.regression_resource_cases.api', side_effect=request):
+                with patch('tools.cases.resource.api', side_effect=request):
                     case = {'scenario': 'retrieval_delete_visibility', 'expect': 'DELETED'}
                     if stale_vectors:
                         with self.assertRaisesRegex(ValueError, 'remains visible'):
@@ -251,7 +251,7 @@ class ResourceCasesTests(unittest.TestCase):
                     )
 
                 self.suite.call = ingest
-                with patch('tools.regression.regression_resource_cases.api', side_effect=request):
+                with patch('tools.cases.resource.api', side_effect=request):
                     case = {'scenario': 'retrieval_replaced', 'expect': 'REPLACED'}
                     if stale_vectors:
                         with self.assertRaisesRegex(ValueError, 'remains visible'):
@@ -268,7 +268,7 @@ class ResourceCasesTests(unittest.TestCase):
     def test_workspace_isolation_enforces_selector_config_key_pinning_and_artifact_boundaries(self):
         self.suite.env.clear()
         with (
-            patch('tools.regression.regression_resource_cases.api') as mock_api,
+            patch('tools.cases.resource.api') as mock_api,
             self.assertRaises(ScenarioUnavailable),
         ):
             run_case(self.suite, {'scenario': 'workspace_isolation', 'expect': 'OK'}, {})
@@ -375,9 +375,9 @@ class ResourceCasesTests(unittest.TestCase):
                     return 200, {}, state['artifact']['content']
 
                 with (
-                    patch('tools.regression.regression_resource_cases.api', side_effect=fake_api),
-                    patch('tools.regression.regression_resource_cases.upload_artifact', side_effect=fake_upload),
-                    patch('tools.regression.regression_resource_cases.raw_request', side_effect=fake_raw),
+                    patch('tools.cases.resource.api', side_effect=fake_api),
+                    patch('tools.cases.resource.upload_artifact', side_effect=fake_upload),
+                    patch('tools.cases.resource.raw_request', side_effect=fake_raw),
                 ):
                     case = {'scenario': 'workspace_isolation', 'expect': 'LANGBOT_WORKSPACE_ISOLATION_OK'}
                     if fault == 'foreign_pipeline_read':
@@ -474,12 +474,12 @@ class ResourceCasesTests(unittest.TestCase):
 
                 with (
                     patch(
-                        'tools.regression.regression_resource_cases.auth_headers',
+                        'tools.cases.resource.auth_headers',
                         return_value={'Authorization': 'Bearer k'},
                     ),
-                    patch('tools.regression.regression_resource_cases.upload_artifact', side_effect=fake_upload),
-                    patch('tools.regression.regression_resource_cases.api', side_effect=fake_api),
-                    patch('tools.regression.regression_resource_cases.raw_request', side_effect=fake_raw),
+                    patch('tools.cases.resource.upload_artifact', side_effect=fake_upload),
+                    patch('tools.cases.resource.api', side_effect=fake_api),
+                    patch('tools.cases.resource.raw_request', side_effect=fake_raw),
                 ):
                     case = {'scenario': 'artifact_storage_lifecycle', 'expect': 'LANGBOT_ARTIFACT_STORAGE_OK'}
                     if allow_retained_delete:
@@ -515,11 +515,11 @@ class ResourceCasesTests(unittest.TestCase):
                 row = {'after_id': 0}
                 with (
                     patch(
-                        'tools.regression.regression_resource_cases.auth_headers',
+                        'tools.cases.resource.auth_headers',
                         return_value={'Authorization': 'Bearer k'},
                     ),
                     patch(
-                        'tools.regression.regression_resource_cases.raw_request',
+                        'tools.cases.resource.raw_request',
                         return_value=(status, {'content-type': 'text/plain'}, body),
                     ),
                     self.assertRaisesRegex(ValueError, f'Artifact upload failed \\(HTTP {status}\\)'),
@@ -577,7 +577,7 @@ class ResourceCasesTests(unittest.TestCase):
                         return success({'plugins': plugins})
                     raise AssertionError(f'Unexpected api call: {method} {path}')
 
-                with patch('tools.regression.regression_resource_cases.api', side_effect=fake_api):
+                with patch('tools.cases.resource.api', side_effect=fake_api):
                     case = {'scenario': 'runtime_connectivity_readiness', 'expect': 'LANGBOT_RUNTIME_READY_OK'}
                     if fault == 'disconnected_runtime':
                         with self.assertRaisesRegex(ValueError, 'Plugin Runtime health ping'):

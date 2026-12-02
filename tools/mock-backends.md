@@ -3,7 +3,7 @@
 Run the test backend with Python 3.11 or newer:
 
 ```sh
-python -m tools.entrypoints.mock_llm --port 18080 --record /tmp/mock-requests.jsonl
+python -m tools.runners.mock_llm --port 18080 --record /tmp/mock-requests.jsonl
 ```
 
 Point the LangBot OpenAI-compatible provider at `http://127.0.0.1:18080/v1`

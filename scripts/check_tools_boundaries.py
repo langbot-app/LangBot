@@ -1,4 +1,4 @@
-"""Enforce import direction between the tools libraries and CLI entrypoints."""
+"""Enforce the tools layer dependency order."""
 
 import ast
 from importlib.util import resolve_name
@@ -7,8 +7,8 @@ import sys
 import tokenize
 
 ROOT = Path(__file__).resolve().parents[1]
-LAYERS = ('regression', 'evaluation', 'entrypoints')
-ENTRYPOINTS = 'tools.entrypoints'
+LAYERS = ('base', 'capabilities', 'cases', 'evaluation', 'runners')
+REMOVED_LAYERS = ('entrypoints', 'regression')
 
 
 def imported_modules(node, package):
@@ -27,7 +27,8 @@ def imported_modules(node, package):
 
 
 def check(root):
-    for layer in LAYERS:
+    for index, layer in enumerate(LAYERS):
+        forbidden = LAYERS[index + 1 :] + REMOVED_LAYERS
         for path in sorted((root / 'tools' / layer).rglob('*.py')):
             relative = path.relative_to(root)
             package = '.'.join(relative.parent.parts)
@@ -35,13 +36,10 @@ def check(root):
                 tree = ast.parse(source.read(), filename=str(relative))
             for node in ast.walk(tree):
                 for module in imported_modules(node, package):
-                    if module == ENTRYPOINTS or module.startswith(ENTRYPOINTS + '.'):
-                        action = (
-                            'must not import other CLI entrypoints'
-                            if layer == 'entrypoints'
-                            else 'must not import CLI entrypoints'
-                        )
-                        yield f'{relative.as_posix()}:{node.lineno}: tools/{layer} {action} ({module})'
+                    package_root, _, remainder = module.partition('.')
+                    target = remainder.partition('.')[0]
+                    if package_root == 'tools' and target in forbidden:
+                        yield f'{relative.as_posix()}:{node.lineno}: tools/{layer} must not import {module}'
                         break
 
 

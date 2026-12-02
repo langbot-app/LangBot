@@ -53,7 +53,7 @@ from typing import Any, TextIO
 if __name__ == '__main__' and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.regression.observations import read_endpoint_snapshot, read_optional_text, read_process_snapshot  # noqa: E402
+from tools.base.observations import read_endpoint_snapshot, read_optional_text, read_process_snapshot  # noqa: E402
 
 BYTES_PER_MIB = 1024 * 1024
 MAX_TARGETS = 32
