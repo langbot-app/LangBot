@@ -158,21 +158,25 @@ async def test_scan_failure_logs_provider_identity_without_requester_credentials
 
     ap, _ = tenant_services
     ap.logger = logging.getLogger(__name__)
+    ipv6_url = 'https://[::1]:8443/v1?api_key=ipv6-secret-token'
     ap.model_mgr.load_provider.return_value = SimpleNamespace(
         token_mgr=SimpleNamespace(tokens=[]),
         requester=SimpleNamespace(
-            scan_models=AsyncMock(side_effect=RuntimeError(f'request failed for {RAW_URL} with secret-a'))
+            scan_models=AsyncMock(
+                side_effect=RuntimeError(f'request failed for {RAW_URL} and {ipv6_url} with secret-a')
+            )
         ),
     )
     with caplog.at_level(logging.WARNING), pytest.raises(ValueError) as exc_info:
         await ap.provider_service.scan_provider_models(WORKSPACE_A, 'provider-a')
     assert 'provider-a' in caplog.text
-    for leaked in ('password', 'token=first', 'secret-a'):
+    assert 'RuntimeError' in caplog.text
+    assert str(exc_info.value) == 'Failed to scan models from provider'
+    for leaked in ('password', 'token=first', 'ipv6-secret-token', 'secret-a', 'models.invalid', '[::1]'):
         assert leaked not in caplog.text
         assert leaked not in str(exc_info.value)
-    assert MASKED_URL in str(exc_info.value)
 
-    # Verify the HTTP route returns a redacted 400 JSON body.
+    # Verify the HTTP route returns a fixed safe 400 JSON body without raw exception details.
     app = quart.Quart(__name__)
     account = SimpleNamespace(uuid='account-a', user='user@example.com')
     access = SimpleNamespace(
@@ -192,9 +196,9 @@ async def test_scan_failure_logs_provider_identity_without_requester_credentials
     )
     assert response.status_code == 400
     body = await response.get_json()
-    for leaked in ('password', 'token=first', 'secret-a'):
+    assert body['msg'] == 'Failed to scan models from provider'
+    for leaked in ('password', 'token=first', 'ipv6-secret-token', 'secret-a', 'models.invalid', '[::1]'):
         assert leaked not in body['msg']
-    assert MASKED_URL in body['msg']
 
 
 def _context(*permissions):
