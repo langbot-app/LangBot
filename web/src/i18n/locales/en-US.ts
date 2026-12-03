@@ -310,7 +310,7 @@ const enUS = {
     description:
       'Each assistant conversation is kept with every step: model calls, tool calls, timing and feedback, so it can be reviewed and the assistant improved.',
     localOnly:
-      "Records stay in this instance's database and are never uploaded.",
+      "Records stay in this instance's database and are never uploaded. Product telemetry only counts usage, without any content.",
     cloudUse: 'LangBot Cloud may use these records to improve the assistant.',
     keep: 'Keep for',
     forever: 'Until deleted',

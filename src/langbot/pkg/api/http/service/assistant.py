@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from ....entity.persistence.assistant import AssistantConversation as Conversation
 from ....provider.modelmgr.errors import RequesterError
 from ....provider.modelmgr.request_policy import llm_call_observer
+from ....telemetry import usage
 from ...application.operation_docs import get_operation_doc
 from ..authz import Permission, has_permission, require_permission
 from ..context import ExecutionContext, PrincipalType
@@ -33,6 +34,7 @@ from .assistant_tools import (
     validate_proposal,
 )
 from .secrets import redact_secrets
+from .assistant_usage import assistant_turn
 
 
 SYSTEM_PROMPT = build_system_prompt()
@@ -585,6 +587,7 @@ class AssistantService:
                 updated_at=_now(),
             )
         )
+        usage.inc(self.ap, context.workspace_uuid, 'assistant.conversation', action='create')
         return await self.get(context, conversation_id)
 
     async def get(self, context, conversation_id):
@@ -774,6 +777,11 @@ class AssistantService:
                 if text is not None
                 else 'continue',
             )
+            if expected_status == 'approval':
+                decision = 'superseded' if approved is None else 'approved' if approved else 'declined'
+                usage.inc(self.ap, context.workspace_uuid, 'assistant.approval', decision=decision)
+            model = None
+            acting = usage.actor.set('assistant')
             observing = llm_call_observer.set(recorder.observe_model_call)
             try:
                 async with asyncio.timeout(600):
@@ -1039,9 +1047,10 @@ class AssistantService:
             finally:
                 self._turns.discard(conversation_id)
                 llm_call_observer.reset(observing)
+                usage.actor.reset(acting)
                 if self._recorders.get(conversation_id) is recorder:
                     del self._recorders[conversation_id]
-                await self._record(context, conversation, recorder)
+                await self._record(context, conversation, recorder, model)
             if conversation_id in self._runs:
                 self._runs[conversation_id]['closed'] = True
             if self._take_steer(conversation):
@@ -1049,10 +1058,19 @@ class AssistantService:
                 await self._save(context, conversation, conversation['status'], conversation['error'])
             return conversation
 
-    async def _record(self, context, conversation, recorder):
+    async def _record(self, context, conversation, recorder, model=None):
         """Keep the turn as it happened; a record that cannot be written never fails the turn."""
         try:
             row = recorder.row(context, conversation)
+            provider = getattr(getattr(model, 'provider', None), 'provider_entity', None)
+            assistant_turn(
+                self.ap,
+                context,
+                row,
+                conversation,
+                stopped=bool(self._runs.get(conversation['uuid'], {}).get('stopping')),
+                official=getattr(provider, 'requester', None) == 'space-chat-completions',
+            )
             await asyncio.shield(
                 asyncio.create_task(self._in_own_scope(context, lambda: shared_records(self.ap).write(context, row)))
             )

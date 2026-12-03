@@ -38,7 +38,6 @@ from ...application.workflow_catalog import step_operations
 from ...application.workflow_operations import bind
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.values import YES_NO
-from ....telemetry import usage as telemetry_usage
 from ....telemetry.execution import describe_exception, is_cancellation
 from ....telemetry.execution import ingress as execution_ingress
 from ....telemetry.execution import record as record_execution
@@ -47,6 +46,7 @@ from ....i18n.workspace import get_workspace_language
 from ....entity.persistence.model import ASRModel, LLMModel, TTSModel
 from ....storage.media import MediaCache
 from ...context import ExecutionContext, PrincipalContext, PrincipalType
+from . import workflow_usage
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 
 BASIC_STEPS = tuple(CATALOG)
@@ -240,6 +240,9 @@ class WorkflowService:
         return workflow
 
     async def create_workflow(self, context: TenantContext, workflow_data: dict) -> str:
+        return await self._create(context, workflow_data, 'create')
+
+    async def _create(self, context, workflow_data, action):
         workspace_uuid = require_workspace_uuid(context)
         from .workspace_limits import workspace_limits
 
@@ -263,6 +266,7 @@ class WorkflowService:
                 )
             )
             await self._save_version(context, workflow_uuid)
+        workflow_usage.workflow_saved(self.ap, context, workspace_uuid, action, None, values['graph'])
         await self._reconcile_schedules(workspace_uuid, workflow_uuid, await self.get_workflow(context, workflow_uuid))
         return workflow_uuid
 
@@ -301,7 +305,20 @@ class WorkflowService:
                 .where(model.workspace_uuid == workspace, model.uuid == workflow_uuid)
                 .values(updated_at=model.updated_at)
             )
-            await self._update_definition(context, workflow_uuid, workflow_data, note)
+            stored, values = await self._update_definition(context, workflow_uuid, workflow_data, note)
+        changed = {key for key, value in values.items() if stored.get(key) != value}
+        if 'is_enabled' in changed:
+            action = 'enable' if values['is_enabled'] else 'disable'
+            workflow_usage.workflow_saved(self.ap, context, workspace, action, None, None)
+        if changed - {'is_enabled', 'triggers'}:
+            workflow_usage.workflow_saved(
+                self.ap,
+                context,
+                workspace,
+                'restore' if (note or '').startswith('restore:') else 'update',
+                stored['graph'],
+                values.get('graph', stored['graph']),
+            )
         await self._reconcile_schedules(workspace, workflow_uuid, await self.get_workflow(context, workflow_uuid))
 
     async def _update_definition(self, context, workflow_uuid, workflow_data, note):
@@ -327,6 +344,7 @@ class WorkflowService:
             )
             if {'graph', 'name', 'timezone'} & set(values):
                 await self._save_version(context, workflow_uuid, note=note)
+        return stored, values
 
     # Version history
 
@@ -590,13 +608,14 @@ class WorkflowService:
         await self.ap.persistence_mgr.execute_async(
             scope_statement(sqlalchemy.delete(model).where(model.uuid == workflow_uuid), model, context)
         )
+        workflow_usage.workflow_saved(self.ap, context, require_workspace_uuid(context), 'delete', None, None)
         await self._reconcile_schedules(require_workspace_uuid(context), workflow_uuid, None)
 
     async def copy_workflow(self, context: TenantContext, workflow_uuid: str) -> str:
         original = await self.get_workflow(context, workflow_uuid)
         if original is None:
             raise ValueError(f'Workflow {workflow_uuid} not found')
-        return await self.create_workflow(
+        return await self._create(
             context,
             {
                 'name': f'{original["name"]} (Copy)',
@@ -606,6 +625,7 @@ class WorkflowService:
                 'graph': without_secrets(original['graph']),
                 'timezone': original['timezone'],
             },
+            'copy',
         )
 
     async def validate_graph(self, context, graph):
@@ -838,6 +858,7 @@ class WorkflowService:
         runtime.workflow_uuid = workflow_uuid
         runtime.workflow_name = workflow.get('name') or ''
         runtime.run_id = execution_uuid
+        runtime.failures = {}
         runtime.operations = access.workspace_operations(graph)
         bind(self.ap, runtime)
         if runtime.platform_session is not None:
@@ -1026,6 +1047,8 @@ class WorkflowService:
             steps,
             hide(error, secrets) if error else None,
             time.monotonic() - started,
+            graph=graph,
+            runtime=runtime,
         )
         if error:
             raise WorkflowExecutionFailedError(execution_uuid, hide(error, secrets))
@@ -1048,7 +1071,9 @@ class WorkflowService:
             )
         return int(getattr(result, 'rowcount', 0) or 0)
 
-    def _observe_run(self, context, workflow_uuid, execution_uuid, trigger_type, steps, error, seconds):
+    def _observe_run(
+        self, context, workflow_uuid, execution_uuid, trigger_type, steps, error, seconds, *, graph=None, runtime=None
+    ):
         """Log a finished run and count it for telemetry; never raises."""
         try:
             outcome = 'failed' if error else 'ok'
@@ -1058,9 +1083,20 @@ class WorkflowService:
                 f'outcome={outcome} steps={len(steps)} duration_ms={round(seconds * 1000)}'
                 + (f' error={error[:300]}' if error else '')
             )
+            workspace = require_workspace_uuid(context)
+            workflow_usage.workflow_run(
+                self.ap,
+                workspace,
+                graph,
+                trigger_type,
+                steps,
+                getattr(runtime, 'failures', {}),
+                error=error,
+                seconds=seconds,
+                test=trigger_type == 'test' or getattr(runtime, 'test', False),
+            )
             if trigger_type == 'test':
                 return
-            workspace = require_workspace_uuid(context)
             alert_service = getattr(self.ap, 'alert_service', None)
             if error and alert_service is not None:
                 alert_service.observe_failure(
@@ -1069,15 +1105,6 @@ class WorkflowService:
                     workflow_uuid,
                     error_type='workflow_run_failed',
                     error_message=error,
-                )
-            telemetry_usage.inc(self.ap, workspace, 'workflow.run', trigger=trigger_type, outcome=outcome)
-            for step in steps:
-                telemetry_usage.inc(
-                    self.ap,
-                    workspace,
-                    'workflow.step',
-                    step=step.get('node_type', ''),
-                    outcome='failed' if step.get('status') == 'failed' else 'ok',
                 )
         except Exception:
             pass

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from .message_policy import DIMENSIONS
 
 
-MAX_KEYS = 256
+MAX_KEYS = 512
 MAX_WORKSPACES = 10000
 MAX_COUNT = 1000000
 VERSION = re.compile(r'[0-9A-Za-z.+_-]{1,32}')
@@ -42,9 +42,27 @@ SCHEMA = {
     'ugc.install': ('type', 'source', 'outcome', 'unfilled'),
     'workflow.run': ('trigger', 'outcome'),
     'workflow.step': ('step', 'outcome'),
+    'workflow.step.detail': ('step', 'detail', 'outcome'),
+    'workflow.step.error': ('step', 'err'),
+    'workflow.size': ('steps', 'dur'),
+    'workflow.test': ('outcome',),
+    'workflow.save': ('action', 'by'),
+    'workflow.design': ('step', 'change', 'by'),
+    'assistant.conversation': ('action',),
+    'assistant.turn': ('kind', 'end', 'outcome', 'err'),
+    'assistant.size': ('rounds', 'tools', 'dur'),
+    'assistant.ktokens': ('dir',),
+    'assistant.model': ('source', 'outcome', 'err'),
+    'assistant.tool': ('tool', 'outcome'),
+    'assistant.operation': ('operation', 'outcome'),
+    'assistant.skill': ('skill',),
+    'assistant.output': ('type', 'action'),
+    'assistant.approval': ('decision',),
+    'assistant.feedback': ('rating',),
 }
 # How a workflow run started: a message, command, platform event, schedule, webhook, or another processor.
 WORKFLOW_TRIGGERS = ('message', 'command', 'event', 'schedule', 'webhook', 'workflow')
+WORKFLOW_TRIGGERS_OR_TEST = {name: name for name in (*WORKFLOW_TRIGGERS, 'test')}
 # Step types of the workflow catalog (workflow/graph.py CATALOG).
 WORKFLOW_STEPS = (
     'start agent tool operation call llm classify extract knowledge random code history tts asr platform '
@@ -78,6 +96,37 @@ ENUMS = {
     'source': ('market', 'community', 'local', 'github', 'other'),
     'unfilled': ('yes', 'no'),
 }
+SPAN = ('<1s', '<10s', '<60s', '<5m', '>=5m')
+# Values of the workflow and assistant metrics; anything else becomes 'other'.
+METRIC_ENUMS = {
+    'workflow.size': {'steps': ('<=3', '<=10', '<=30', '<=100', '>100'), 'dur': SPAN},
+    'workflow.save': {
+        'action': ('create', 'copy', 'update', 'restore', 'enable', 'disable', 'delete'),
+        'by': ('webui', 'assistant', 'api'),
+    },
+    'workflow.design': {'change': ('added', 'removed'), 'by': ('webui', 'assistant', 'api')},
+    'assistant.conversation': {'action': ('create',)},
+    'assistant.turn': {
+        'kind': ('message', 'approval', 'choice', 'continue'),
+        'end': ('ready', 'approval', 'choice', 'paused', 'failed', 'stopped'),
+        'outcome': ('ok', 'failed', 'cancelled'),
+    },
+    'assistant.size': {
+        'rounds': ('0', '1', '<=5', '<=15', '>15'),
+        'tools': ('0', '1', '<=5', '<=20', '>20'),
+        'dur': SPAN,
+    },
+    'assistant.ktokens': {'dir': ('input', 'output')},
+    'assistant.model': {'source': ('official', 'own'), 'outcome': ('ok', 'failed', 'cancelled')},
+    'assistant.tool': {'outcome': ('ok', 'failed', 'denied')},
+    'assistant.operation': {'outcome': ('ok', 'failed', 'denied')},
+    'assistant.output': {'action': ('create', 'update', 'delete')},
+    'assistant.approval': {'decision': ('approved', 'declined', 'superseded')},
+    'assistant.feedback': {'rating': ('up', 'down')},
+}
+# Ids LangBot defines itself; callers check them against their catalog.
+CODES = {'detail', 'tool', 'operation', 'skill'}
+CODE = re.compile(r'[a-z][a-z0-9_.-]{0,63}')
 MCP_DOMAINS = (
     'plugin',
     'workspace',
@@ -109,6 +158,8 @@ class Counters:
 
 _workspaces: dict[str, Counters] = {}
 origin = contextvars.ContextVar('usage_retrieval_origin', default=None)
+# Who works on behalf of the user right now: 'assistant' or nobody.
+actor = contextvars.ContextVar('usage_actor', default=None)
 install_source = contextvars.ContextVar('usage_install_source', default=None)
 
 
@@ -133,6 +184,10 @@ def normalize(metric: str, dims: dict) -> tuple:
                 if 'other' not in allowed:
                     raise ValueError('Invalid alert dimension')
                 value = 'other'
+        elif name in METRIC_ENUMS.get(metric, ()):
+            value = value if value in METRIC_ENUMS[metric][name] else 'other'
+        elif name in CODES or (metric == 'assistant.output' and name == 'type'):
+            value = value if CODE.fullmatch(value) else 'other'
         elif name == 'engine':
             value = value[:64]
         elif name == 'group':

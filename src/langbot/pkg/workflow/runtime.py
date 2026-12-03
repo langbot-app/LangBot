@@ -70,6 +70,8 @@ class WorkflowRuntime:
     """Run a chat, workflow or plugin processor and return what it answered."""
     message: typing.Any = None
     """The message context the workflow started with."""
+    failures: dict[int, str] = dataclasses.field(default_factory=dict)
+    """Exception class of each failed step, by its position in the run."""
     recorded: bool = False
     """A called processor already put this conversation into the message records."""
     dispatch: typing.Callable[[dict], typing.Awaitable[None]] | None = None
