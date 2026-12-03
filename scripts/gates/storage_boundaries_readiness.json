@@ -101,23 +101,6 @@
       "notes": "S18 (L17 api.application.context): file is now 146/146 statements and 46/46 branches (100%L/100%B) with unit + integration suites. R2-5D-2: 109 mutants -> 107 killed, 1 NO_NEW_TEST_JUSTIFIED (L160 pending lease_until default is inserted and CAS-updated inside one tenant_uow, so it is never observable), 1 UNRESOLVED (L164 PostgreSQL insert selection; SQLite accepts both ON CONFLICT forms, real PostgreSQL unavailable). New exact-expiry lease tests pin takeover at lease_until == now, transaction loss at lease_until == now, and non-owner __aexit__. Admission withheld until the PostgreSQL dialect branch is executed."
     }
   },
-  "src/langbot/pkg/persistence/media.py": {
-    "LAYER_IMPORT_VIOLATION": {
-      "id": "S19",
-      "count": 1,
-      "coverage_tier": "sufficient",
-      "mutation_status": "verified",
-      "refactor_admitted": true,
-      "tests": [
-        "tests/unit_tests/persistence/test_media_reference_text.py",
-        "tests/unit_tests/persistence/test_resource_urls.py",
-        "tests/integration/persistence/test_media_reference_postgres.py",
-        "tests/unit_tests/agent/test_run_ledger_store.py",
-        "tests/unit_tests/persistence/test_resource_url_boundary_gaps.py"
-      ],
-      "notes": "S19 (L47 MediaReferenceText.process_bind_param): 11/11L (100%), 4/4B (100%), file 98.0%L/100%B with SQLite and PG behavioral assertions. R2-5D-1: 12 mutants -> 8 killed, 2 cache_ok flag mutants NO_NEW_TEST_JUSTIFIED, 2 MediaReferenceJSON guard mutants closed by test_resource_url_boundary_gaps.py; 136 passed/46 skipped in 3 independent original runs."
-    }
-  },
   "src/langbot/pkg/persistence/mgr.py": {
     "LAYER_IMPORT_VIOLATION": {
       "id": "S20",

@@ -20,9 +20,6 @@
   "src/langbot/pkg/persistence/legacy_migration.py": {
     "LAYER_IMPORT_VIOLATION": 1
   },
-  "src/langbot/pkg/persistence/media.py": {
-    "LAYER_IMPORT_VIOLATION": 1
-  },
   "src/langbot/pkg/persistence/mgr.py": {
     "LAYER_IMPORT_VIOLATION": 1
   },

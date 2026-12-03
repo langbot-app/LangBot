@@ -164,7 +164,6 @@
       "layer": "infrastructure",
       "depends_on": [
         "entity",
-        "storage",
         "utils"
       ],
       "legacy_upward_depends_on": [
