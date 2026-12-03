@@ -6968,6 +6968,13 @@ const jaJP = {
       'この Workspace では閲覧のみ可能です。管理者に依頼するか、管理できる Workspace に切り替えてください。',
   },
   spaceShare: {
+    icon: 'アイコン（任意）',
+    chooseIcon: '画像を選択',
+    clearIcon: 'クリア',
+    iconHint: 'PNG、JPEG、WebP、GIF（2 MB まで）。正方形の画像を推奨します。',
+    iconUpdateHint:
+      '選択しない場合は現在のアイコンを維持します。PNG、JPEG、WebP、GIF（2 MB まで）。',
+    iconInvalid: '2 MB 以下の PNG、JPEG、WebP、GIF 画像を選択してください',
     modeNew: '新規として公開',
     modeUpdate: '既存を更新（{{count}}）',
     pickExisting: '更新する投稿を選択',

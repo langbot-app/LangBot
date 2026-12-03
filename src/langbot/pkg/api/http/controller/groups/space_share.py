@@ -240,6 +240,7 @@ class SpaceShareRouterGroup(group.RouterGroup):
             try:
                 data = await self._body()
                 meta = space_share.validate_share_metadata(data)
+                icon = space_share.decode_share_icon(data.get('icon'))
                 package = await self.ap.skill_service.get_skill_package(request_context, skill_name)
                 info = space_share.inspect_skill_zip(package['content'])
                 blocking = [f for f in info['findings'] if f['severity'] == 'block']
@@ -254,6 +255,7 @@ class SpaceShareRouterGroup(group.RouterGroup):
                     {**meta, 'source_client': f'LangBot {self.ap.ver_mgr.get_current_version()}'},
                     file_bytes=package['content'],
                     filename=f'{skill_name}.zip',
+                    icon=icon,
                 )
             except space_share.ShareError as exc:
                 return self._fail(exc)
@@ -300,6 +302,7 @@ class SpaceShareRouterGroup(group.RouterGroup):
             try:
                 data = await self._body()
                 meta = space_share.validate_share_metadata(data)
+                icon = space_share.decode_share_icon(data.get('icon'))
                 sanitized = await _mcp_payload(server_name, request_context, data.get('overrides'))
                 token, _slug = await space_share.require_creator_token(self.ap, request_context)
                 result = await self.ap.space_service.submit_content(
@@ -310,6 +313,7 @@ class SpaceShareRouterGroup(group.RouterGroup):
                         'payload': sanitized['payload'],
                         'source_client': f'LangBot {self.ap.ver_mgr.get_current_version()}',
                     },
+                    icon=icon,
                 )
             except Exception as exc:
                 return self._fail(exc)

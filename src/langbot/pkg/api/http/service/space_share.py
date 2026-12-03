@@ -9,6 +9,7 @@ one.
 
 from __future__ import annotations
 
+import base64
 import io
 import math
 import re
@@ -28,6 +29,7 @@ SENSITIVE_KEY = re.compile(r'(auth|token|key|secret|password|passwd|cookie|sessi
 MAX_PROMPT_BYTES = 32 * 1024
 MAX_PROMPT_MESSAGES = 20
 MAX_SKILL_BYTES = 10 * 1024 * 1024
+MAX_ICON_BYTES = 2 * 1024 * 1024
 
 # High-confidence credential formats. A match blocks sharing until removed.
 _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -355,6 +357,28 @@ def inspect_skill_zip(package: bytes) -> dict:
                     continue
                 findings.extend(scan_text(text, where=info.filename))
     return {'files': files, 'findings': findings[:50]}
+
+
+def decode_share_icon(value: typing.Any) -> bytes | None:
+    """Decode the optional listing icon, sent as a base64 data URL."""
+    if value is None or value == '':
+        return None
+    invalid = 'The icon must be a PNG, JPEG, WebP or GIF image up to 2 MB'
+    if not isinstance(value, str) or not value.startswith('data:') or ';base64,' not in value[:64]:
+        raise ShareError(invalid)
+    encoded = value.split(';base64,', 1)[1]
+    if len(encoded) > (MAX_ICON_BYTES + 2) // 3 * 4:
+        raise ShareError(invalid)
+    try:
+        icon = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise ShareError(invalid) from None
+    is_image = icon.startswith((b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff', b'GIF87a', b'GIF89a')) or (
+        icon[:4] == b'RIFF' and icon[8:12] == b'WEBP'
+    )
+    if not is_image or len(icon) > MAX_ICON_BYTES:
+        raise ShareError(invalid)
+    return icon
 
 
 def validate_share_metadata(data: dict, *, require_name: bool = True) -> dict:

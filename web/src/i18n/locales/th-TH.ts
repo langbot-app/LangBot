@@ -6822,6 +6822,14 @@ const thTH = {
       'คุณดูได้อย่างเดียวใน Workspace นี้ โปรดติดต่อผู้ดูแล หรือสลับไปยัง Workspace ที่คุณจัดการได้',
   },
   spaceShare: {
+    icon: 'ไอคอน (ไม่บังคับ)',
+    chooseIcon: 'เลือกรูปภาพ',
+    clearIcon: 'ล้าง',
+    iconHint:
+      'PNG, JPEG, WebP หรือ GIF ไม่เกิน 2 MB แนะนำให้ใช้ภาพสี่เหลี่ยมจัตุรัส',
+    iconUpdateHint:
+      'เว้นว่างไว้เพื่อใช้ไอคอนเดิม PNG, JPEG, WebP หรือ GIF ไม่เกิน 2 MB',
+    iconInvalid: 'โปรดเลือกภาพ PNG, JPEG, WebP หรือ GIF ขนาดไม่เกิน 2 MB',
     modeNew: 'เผยแพร่เป็นรายการใหม่',
     modeUpdate: 'อัปเดตที่มีอยู่ ({{count}})',
     pickExisting: 'เลือกรายการที่จะอัปเดต',

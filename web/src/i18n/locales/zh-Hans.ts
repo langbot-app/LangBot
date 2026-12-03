@@ -6612,6 +6612,13 @@ const zhHans = {
       '你在当前 Workspace 中只有查看权限，请联系管理员，或切换到你能管理的 Workspace。',
   },
   spaceShare: {
+    icon: '图标（可选）',
+    chooseIcon: '选择图片',
+    clearIcon: '清除',
+    iconHint: '支持 PNG、JPEG、WebP、GIF，不超过 2 MB，建议使用正方形图片。',
+    iconUpdateHint:
+      '不选择则保留现有图标。支持 PNG、JPEG、WebP、GIF，不超过 2 MB。',
+    iconInvalid: '请选择不超过 2 MB 的 PNG、JPEG、WebP 或 GIF 图片',
     modeNew: '发布为新内容',
     modeUpdate: '更新已有（{{count}}）',
     pickExisting: '选择要更新的投稿',

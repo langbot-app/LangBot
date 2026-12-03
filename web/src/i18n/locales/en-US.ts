@@ -6968,6 +6968,13 @@ const enUS = {
       'You can only view resources in this Workspace. Ask an admin, or switch to a Workspace you manage.',
   },
   spaceShare: {
+    icon: 'Icon (optional)',
+    chooseIcon: 'Choose image',
+    clearIcon: 'Clear',
+    iconHint: 'PNG, JPEG, WebP or GIF, up to 2 MB; square images work best.',
+    iconUpdateHint:
+      'Leave empty to keep the current icon. PNG, JPEG, WebP or GIF, up to 2 MB.',
+    iconInvalid: 'Choose a PNG, JPEG, WebP or GIF image up to 2 MB',
     modeNew: 'Publish as new',
     modeUpdate: 'Update existing ({{count}})',
     pickExisting: 'Choose the item to update',

@@ -7063,6 +7063,13 @@ const esES = {
       'Solo puedes ver recursos en este Workspace. Pide ayuda a un administrador o cambia a un Workspace que gestiones.',
   },
   spaceShare: {
+    icon: 'Icono (opcional)',
+    chooseIcon: 'Elegir imagen',
+    clearIcon: 'Quitar',
+    iconHint: 'PNG, JPEG, WebP o GIF, hasta 2 MB; mejor una imagen cuadrada.',
+    iconUpdateHint:
+      'Déjalo vacío para conservar el icono actual. PNG, JPEG, WebP o GIF, hasta 2 MB.',
+    iconInvalid: 'Elige una imagen PNG, JPEG, WebP o GIF de hasta 2 MB',
     modeNew: 'Publicar como nuevo',
     modeUpdate: 'Actualizar existente ({{count}})',
     pickExisting: 'Elige el elemento a actualizar',

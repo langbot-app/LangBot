@@ -6607,6 +6607,13 @@ const zhHant = {
       '你在目前 Workspace 中只有檢視權限，請聯絡管理員，或切換到你能管理的 Workspace。',
   },
   spaceShare: {
+    icon: '圖示（選填）',
+    chooseIcon: '選擇圖片',
+    clearIcon: '清除',
+    iconHint: '支援 PNG、JPEG、WebP、GIF，不超過 2 MB，建議使用正方形圖片。',
+    iconUpdateHint:
+      '不選擇則保留現有圖示。支援 PNG、JPEG、WebP、GIF，不超過 2 MB。',
+    iconInvalid: '請選擇不超過 2 MB 的 PNG、JPEG、WebP 或 GIF 圖片',
     modeNew: '發布為新內容',
     modeUpdate: '更新現有（{{count}}）',
     pickExisting: '選擇要更新的投稿',
