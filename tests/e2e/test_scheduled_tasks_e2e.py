@@ -5,9 +5,11 @@ import datetime as dt
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import time
 import zipfile
+from pathlib import Path
 from textwrap import dedent
 
 import pytest
@@ -15,7 +17,7 @@ import pytest
 from tests.e2e.test_mcp_server_e2e import (
     mcp_credentials,
     mcp_e2e_port,
-    mcp_e2e_tmpdir,
+    mcp_e2e_tmpdir as _mcp_e2e_tmpdir,
     mcp_http_client,
     mcp_langbot_process,
     mcp_session,
@@ -27,7 +29,7 @@ from tests.e2e.test_runner_plugin_runtime import (
     runner_client,
     runner_e2e_config_path,
     runner_e2e_port,
-    runner_e2e_tmpdir,
+    runner_e2e_tmpdir as _runner_e2e_tmpdir,
     runner_langbot_process,
     runner_runtime_ports,
     runner_runtime_process,
@@ -48,6 +50,28 @@ MESSAGE = {
     'target': {'target_type': 'person', 'target_id': 'e2e'},
     'message_chain': [{'type': 'Plain', 'text': 'scheduled message'}],
 }
+
+
+def _export_service_logs(work_dir, prefix):
+    configured = os.environ.get('LANGBOT_SCHEDULE_E2E_LOG_DIR')
+    if configured:
+        destination = Path(configured)
+        destination.mkdir(parents=True, exist_ok=True)
+        for log in work_dir.glob('*.log'):
+            shutil.copyfile(log, destination / f'{prefix}-{log.name}')
+
+
+@pytest.fixture(scope='module')
+def mcp_e2e_tmpdir(_mcp_e2e_tmpdir):
+    yield _mcp_e2e_tmpdir
+    _export_service_logs(_mcp_e2e_tmpdir, 'mcp')
+
+
+@pytest.fixture(scope='session')
+def runner_e2e_tmpdir(_runner_e2e_tmpdir):
+    # The process fixtures stop before this teardown and the source directory is still available.
+    yield _runner_e2e_tmpdir
+    _export_service_logs(_runner_e2e_tmpdir, 'runner')
 
 
 def _data(response):
@@ -300,17 +324,20 @@ def test_lbctl_schedule_lifecycle(mcp_http_client, mcp_credentials, owner, tmp_p
     env = {key: value for key, value in os.environ.items() if not key.startswith('LANGBOT_')}
     env['SCHEDULE_TEST_KEY'] = mcp_credentials['owner_key']
 
-    def cli(*args):
+    def cli(*args, payload=None):
         result = subprocess.run(
             [os.environ['LANGBOT_CLI_BIN'], '--config', str(config), '-o', 'json', *args],
             env=env,
+            input=json.dumps(payload) if payload is not None else None,
             capture_output=True,
             text=True,
             timeout=60,
             check=False,
         )
         assert result.returncode == 0, (result.stdout, result.stderr)
-        return json.loads(result.stdout)['data']
+        envelope = json.loads(result.stdout)
+        assert envelope['ok'] is True, envelope
+        return envelope['data']
 
     cli(
         'context',
@@ -325,25 +352,27 @@ def test_lbctl_schedule_lifecycle(mcp_http_client, mcp_credentials, owner, tmp_p
     )
     cli('context', 'use', 'e2e')
 
-    def schedule(*args):
-        return cli('schedule', *args)
+    def schedule(*args, payload=None):
+        if payload is not None:
+            args = (*args, '--file', '-')
+        return cli('schedule', *args, payload=payload)
 
-    _assert_preview(schedule('preview', '--interval', '86400', '--count', '2'))
-    task_id = schedule('create', '--interval', '86400', '--name', 'cli', '--action-spec', json.dumps(message))[
-        'schedule'
-    ]['uuid']
+    _assert_preview(schedule('preview', payload={'schedule_data': INTERVAL, 'count': 2}))
+    task_id = schedule(
+        'create', '--yes', payload={'schedule_data': {**INTERVAL, 'name': 'cli', 'action_spec': message}}
+    )['uuid']
     assert _tasks(mcp_http_client, owner)[task_id]['name'] == 'cli'
-    assert task_id in {row['uuid'] for row in schedule('list')['schedules']}
-    assert schedule('get', task_id)['schedule']['uuid'] == task_id
+    assert task_id in {row['uuid'] for row in schedule('list')}
+    assert schedule('get', task_id)['uuid'] == task_id
     for action, status in [('pause', 'paused'), ('resume', 'active')]:
-        assert schedule(action, task_id)['status'] == status
+        assert schedule(action, task_id, '--yes')['status'] == status
         assert _tasks(mcp_http_client, owner)[task_id]['status'] == status
-    run_id = schedule('trigger', task_id)['uuid']
+    run_id = schedule('trigger', task_id, '--yes')['uuid']
     run = _terminal_run(mcp_http_client, owner, task_id, run_id)
     _assert_delivered(receiver, run)
-    [reported] = schedule('runs', task_id)['runs']
+    [reported] = schedule('runs', task_id)
     assert (reported['uuid'], reported['status']) == (run_id, run['status'])
-    assert schedule('archive', task_id)['status'] == 'archived'
+    assert schedule('archive', task_id, '--yes')['status'] == 'archived'
     assert _tasks(mcp_http_client, owner, include_archived='true')[task_id]['status'] == 'archived'
-    assert schedule('delete', task_id, '--yes')['deleted'] is True
+    assert schedule('delete', task_id, '--yes') is True
     assert task_id not in _tasks(mcp_http_client, owner, include_archived='true')

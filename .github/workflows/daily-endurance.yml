@@ -73,6 +73,11 @@ jobs:
     if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
     uses: ./.github/workflows/test-migrations.yml
 
+  scheduled-tasks:
+    name: Scheduled tasks E2E and soak
+    if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
+    uses: ./.github/workflows/scheduled-tasks-e2e-soak.yml
+
   frontend:
     name: Full WebUI and browser regression
     if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
@@ -1239,6 +1244,7 @@ jobs:
       - lint
       - dependency-contracts
       - migrations
+      - scheduled-tasks
       - frontend
       - packaging
       - plugin-runner
@@ -1268,7 +1274,7 @@ jobs:
           full_matrix = os.environ['FULL_MATRIX'] == 'true'
           live_dify = os.environ['LIVE_DIFY'] == 'true'
           matrix = {'core-matrix', 'sdk-matrix', 'sdk-box', 'lint', 'dependency-contracts',
-                    'migrations', 'frontend', 'packaging', 'plugin-runner',
+                    'migrations', 'scheduled-tasks', 'frontend', 'packaging', 'plugin-runner',
                     'plugin-knowledgeengine', 'plugin-misc', 'plugin-catalog'}
           required = {
               'endurance',
