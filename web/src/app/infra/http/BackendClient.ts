@@ -8,6 +8,7 @@ import type {
 import type {
   ContentSubmissionResult,
   LibraryPrompt,
+  LibraryWorkflow,
   MCPSharePreview,
   MyContentSubmission,
   SpaceOwnedItem,
@@ -16,6 +17,7 @@ import type {
   ShareFinding,
   ShareMetadata,
   SpaceShareContext,
+  WorkflowSharePreview,
 } from '@/app/infra/entities/space-share';
 import type {
   WorkspaceSandboxSettings,
@@ -2056,6 +2058,61 @@ export class BackendClient extends BaseHttpClient {
   ): Promise<ContentSubmissionResult> {
     return this.post(
       `/api/v1/space-share/mcp/${encodeURIComponent(serverName)}`,
+      payload,
+    );
+  }
+
+  // ---------------- workflow templates (LANG-816) ----------------
+  public listLibraryWorkflows(params: {
+    q?: string;
+    tags?: string;
+    trigger?: string;
+    sort?: string;
+    page?: number;
+    page_size?: number;
+  }): Promise<{ workflows: LibraryWorkflow[]; total: number }> {
+    return this.get('/api/v1/space-share/workflows/library', params);
+  }
+
+  public getLibraryWorkflow(
+    author: string,
+    name: string,
+  ): Promise<{ workflow: LibraryWorkflow }> {
+    return this.get(
+      `/api/v1/space-share/workflows/library/${encodeURIComponent(author)}/${encodeURIComponent(name)}`,
+    );
+  }
+
+  public trackLibraryWorkflowUse(
+    author: string,
+    name: string,
+    unfilled: boolean,
+  ): Promise<object> {
+    return this.post(
+      `/api/v1/space-share/workflows/library/${encodeURIComponent(author)}/${encodeURIComponent(name)}/use`,
+      { unfilled },
+    );
+  }
+
+  public previewWorkflowShare(
+    workflowUuid: string,
+    language: string,
+  ): Promise<WorkflowSharePreview> {
+    return this.post(
+      `/api/v1/space-share/workflows/${encodeURIComponent(workflowUuid)}/preview`,
+      { language },
+    );
+  }
+
+  public shareWorkflow(
+    workflowUuid: string,
+    payload: ShareMetadata & {
+      language: string;
+      acknowledge_warnings?: boolean;
+    },
+  ): Promise<ContentSubmissionResult> {
+    return this.post(
+      `/api/v1/space-share/workflows/${encodeURIComponent(workflowUuid)}`,
       payload,
     );
   }

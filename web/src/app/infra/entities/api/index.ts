@@ -1504,6 +1504,8 @@ export interface CreateWorkflowRequest {
   name: string;
   description?: string;
   emoji?: string;
+  is_enabled?: boolean;
+  timezone?: string;
   graph?: WorkflowGraph;
 }
 

@@ -14,8 +14,8 @@ from .....telemetry import usage
 
 @group.group_class('space_share', '/api/v1/space-share')
 class SpaceShareRouterGroup(group.RouterGroup):
-    """Share Skills, remote MCP servers and prompts to LangBot Space, and use
-    the Space prompt library from Pipeline / Agent configuration (LANG-439).
+    """Share Skills, remote MCP servers, prompts and workflows to LangBot Space,
+    and use the Space prompt and workflow libraries (LANG-439, LANG-816).
 
     Prompt library reads are public on Space; favorites belong to the LangBot
     Account bound to this instance (requesting member first, then the
@@ -36,9 +36,20 @@ class SpaceShareRouterGroup(group.RouterGroup):
         register = super().route(rule, **options)
 
         def decorate(fn):
-            if rule.endswith('/preview') or rule in ('/prompts', '/skills/<skill_name>', '/mcp/<path:server_name>'):
+            if rule.endswith('/preview') or rule in (
+                '/prompts',
+                '/skills/<skill_name>',
+                '/mcp/<path:server_name>',
+                '/workflows/<workflow_uuid>',
+            ):
                 content_type = (
-                    'skill' if rule.startswith('/skills/') else 'mcp' if rule.startswith('/mcp/') else 'prompt'
+                    'skill'
+                    if rule.startswith('/skills/')
+                    else 'mcp'
+                    if rule.startswith('/mcp/')
+                    else 'workflow'
+                    if rule.startswith('/workflows/')
+                    else 'prompt'
                 )
                 return register(usage.observe_share(self.ap, content_type, preview=rule.endswith('/preview'))(fn))
 
@@ -49,8 +60,20 @@ class SpaceShareRouterGroup(group.RouterGroup):
                     context = kwargs.get('request_context')
                     status = response[1] if isinstance(response, tuple) else response.status_code
                     body = await quart.request.get_json(silent=True) or {}
-                    if rule.endswith('/use') and status < 400:
+                    if rule == '/prompts/library/<author>/<name>/use' and status < 400:
                         usage.inc(self.ap, context.workspace_uuid, 'ugc.prompt.apply', kind=body.get('kind', 'other'))
+                    elif rule == '/workflows/library/<author>/<name>/use' and status < 400:
+                        usage.inc(
+                            self.ap,
+                            context.workspace_uuid,
+                            'ugc.install',
+                            type='workflow',
+                            source='community',
+                            unfilled='yes' if body.get('unfilled') else 'no',
+                            outcome='ok',
+                        )
+                    elif rule == '/workflows/library':
+                        usage.inc(self.ap, context.workspace_uuid, 'ugc.library.browse', kind='workflow')
                     elif rule == '/prompts/library':
                         usage.inc(
                             self.ap,
@@ -316,6 +339,119 @@ class SpaceShareRouterGroup(group.RouterGroup):
             quart.g.operation_log_resource_id = f'mcp:{server_name}'
             return self.success(data=result)
 
+        # ---------------- workflow templates (LANG-816) ----------------
+        @self.route(
+            '/workflows/library',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(request_context: RequestContext) -> str:
+            args = quart.request.args
+            params = {
+                k: args.get(k)
+                for k in ('q', 'tags', 'trigger', 'requirement', 'author', 'sort', 'page', 'page_size')
+                if args.get(k)
+            }
+            try:
+                data = await self.ap.space_service.space_api('GET', '/api/v1/marketplace/workflows', params=params)
+            except Exception as exc:
+                return self._fail(exc)
+            return self.success(data=data)
+
+        @self.route(
+            '/workflows/library/<author>/<name>',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(author: str, name: str, request_context: RequestContext) -> str:
+            try:
+                data = await self.ap.space_service.space_api(
+                    'GET',
+                    f'/api/v1/marketplace/workflows/{quote(author, safe="")}/{quote(name, safe="")}',
+                )
+            except Exception as exc:
+                return self._fail(exc)
+            return self.success(data=data)
+
+        @self.route(
+            '/workflows/library/<author>/<name>/use',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(author: str, name: str, request_context: RequestContext) -> str:
+            try:
+                await self.ap.space_service.space_api(
+                    'POST',
+                    f'/api/v1/marketplace/workflows/{quote(author, safe="")}/{quote(name, safe="")}/use',
+                )
+            except Exception as exc:
+                return self._fail(exc)
+            return self.success(data={'ok': True})
+
+        async def _workflow_payload(workflow_uuid: str, request_context: RequestContext, language: str):
+            workflow = await self.ap.workflow_service.get_workflow(request_context, workflow_uuid)
+            if workflow is None:
+                raise space_share.ShareError('Workflow not found', status=404)
+            return space_share.build_workflow_payload(workflow, language=language)
+
+        @self.route(
+            '/workflows/<workflow_uuid>/preview',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def _(workflow_uuid: str, request_context: RequestContext) -> str:
+            try:
+                data = await quart.request.get_json(silent=True) or {}
+                result, findings = await _workflow_payload(
+                    workflow_uuid, request_context, str(data.get('language') or '')
+                )
+            except Exception as exc:
+                return self._fail(exc)
+            return self.success(data={**result, 'findings': findings})
+
+        @self.route(
+            '/workflows/<workflow_uuid>',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def _(workflow_uuid: str, request_context: RequestContext) -> str:
+            try:
+                data = await self._body()
+                result, findings = await _workflow_payload(
+                    workflow_uuid, request_context, str(data.get('language') or '')
+                )
+                blocking = [f for f in findings if f['severity'] == 'block']
+                if blocking:
+                    raise space_share.ShareError(
+                        'Move credentials into secret settings before sharing', findings=blocking
+                    )
+                if any(f['severity'] == 'warn' for f in findings) and data.get('acknowledge_warnings') is not True:
+                    raise space_share.ShareError(
+                        'The workflow contains personal or internal data; confirm before sharing',
+                        status=409,
+                        findings=findings,
+                    )
+                meta = space_share.validate_share_metadata(data)
+                token, _slug = await space_share.require_creator_token(self.ap, request_context)
+                submitted = await self.ap.space_service.submit_content(
+                    token,
+                    'workflow',
+                    {
+                        **meta,
+                        'payload': result['payload'],
+                        'source_client': f'LangBot {self.ap.ver_mgr.get_current_version()}',
+                    },
+                )
+            except Exception as exc:
+                return self._fail(exc)
+            quart.g.operation_log_resource_id = f'workflow:{workflow_uuid}'
+            return self.success(data=submitted)
+
         @self.route(
             '/items',
             methods=['GET'],
@@ -329,8 +465,8 @@ class SpaceShareRouterGroup(group.RouterGroup):
             if not token:
                 return self.success(data={'available': False, 'items': []})
             item_type = quart.request.args.get('type')
-            if item_type not in (None, '', 'prompt', 'skill', 'mcp'):
-                return self.http_status(400, -1, 'type must be prompt, skill or mcp')
+            if item_type not in (None, '', 'prompt', 'skill', 'mcp', 'workflow'):
+                return self.http_status(400, -1, 'type must be prompt, skill, mcp or workflow')
             try:
                 data = await self.ap.space_service.space_api(
                     'GET',

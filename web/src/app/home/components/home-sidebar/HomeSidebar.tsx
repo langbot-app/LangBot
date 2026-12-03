@@ -1852,7 +1852,8 @@ function findSidebarChildForPath(pathname: string): SidebarChildVO | undefined {
     pathname === '/home/workflows' ||
     pathname === '/home/pipelines' ||
     pathname.startsWith('/home/pipelines/') ||
-    pathname === '/home/use-prompt'
+    pathname === '/home/use-prompt' ||
+    pathname === '/home/use-workflow'
   ) {
     return sidebarConfigList.find(
       (childConfig) => childConfig.id === 'pipelines',

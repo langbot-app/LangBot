@@ -227,3 +227,18 @@ export function withPositions(graph: WorkflowGraph): WorkflowGraph {
     }),
   };
 }
+
+/** Bring a stored or imported graph into the shape the canvas edits. */
+export function normalize(graph: WorkflowGraph): WorkflowGraph {
+  return withPositions({
+    ...graph,
+    nodes: graph.nodes.map((node) =>
+      (node.type === 'classify' || node.type === 'extract') &&
+      node.config.input === undefined
+        ? { ...node, config: { ...node.config, input: '{{ trigger.text }}' } }
+        : node.type === 'start' && !node.config.type
+          ? { ...node, config: { ...node.config, type: 'message' } }
+          : node,
+    ),
+  });
+}

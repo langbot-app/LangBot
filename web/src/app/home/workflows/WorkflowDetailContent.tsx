@@ -20,6 +20,7 @@ import {
   Settings2,
   SlidersHorizontal,
   Sparkles,
+  Share2,
   Table2,
   Trash2,
   Upload,
@@ -77,7 +78,7 @@ import type {
   WorkflowIssue,
   WorkflowStepRun,
 } from '@/app/infra/entities/api';
-import { EditorContext, type EditorResources } from './editor/EditorContext';
+import { EditorContext, EMPTY_RESOURCES } from './editor/EditorContext';
 import FlowCanvas from './editor/FlowCanvas';
 import SidePane from './editor/SidePane';
 import WorkflowSettings from './editor/WorkflowSettings';
@@ -87,47 +88,17 @@ import TemplateChooser from './editor/TemplateChooser';
 import RunHistory from './history/RunHistory';
 import VersionsDialog from './history/VersionsDialog';
 import DataTablesDialog from './tables/DataTablesDialog';
+import ShareWorkflowDialog from './market/ShareWorkflowDialog';
 import { parseIssue } from './lib/issues';
 import { previewDraft } from './lib/draft';
-import { withPositions } from './lib/layout';
+import { normalize } from './lib/layout';
 import DraftBoundary from './editor/DraftBoundary';
 import AssistantOverlay from './editor/AssistantOverlay';
 import DraftBanner from './editor/DraftBanner';
 import { adapterApis } from './lib/platform';
 
-const EMPTY_RESOURCES: EditorResources = {
-  tools: [],
-  operations: [],
-  runners: null,
-  models: [],
-  ttsModels: [],
-  asrModels: [],
-  knowledgeBases: [],
-  processors: [],
-  workflows: [],
-  bots: [],
-  adapters: {},
-  platformTools: [],
-  availableTypes: null,
-};
-
 function snapshot(value: { graph: WorkflowGraph; timezone?: string }) {
   return JSON.stringify([value.graph, value.timezone || 'UTC']);
-}
-
-/** Bring a stored or imported graph into the shape the canvas edits. */
-function normalize(graph: WorkflowGraph): WorkflowGraph {
-  return withPositions({
-    ...graph,
-    nodes: graph.nodes.map((node) =>
-      (node.type === 'classify' || node.type === 'extract') &&
-      node.config.input === undefined
-        ? { ...node, config: { ...node.config, input: '{{ trigger.text }}' } }
-        : node.type === 'start' && !node.config.type
-          ? { ...node, config: { ...node.config, type: 'message' } }
-          : node,
-    ),
-  });
 }
 
 /** Webhook addresses belong to one workflow; exports leave the secret out. */
@@ -319,6 +290,7 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [tablesOpen, setTablesOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
 
@@ -553,6 +525,9 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
 
   // After the saved graph has been rendered, so the old one never shows in between.
   const [replaced, setReplaced] = useState(0);
+  // Fits the canvas without touching drafts, e.g. after a template is applied.
+  const [refits, setRefits] = useState(0);
+  const refit = useCallback(() => setRefits((count) => count + 1), []);
   useEffect(() => {
     releaseDraft();
     return releaseDraft;
@@ -708,7 +683,8 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         short: box.short,
         undo,
         redo,
-        fitKey: replaced,
+        fitKey: replaced + refits,
+        refit,
         canUndo: historySize.past > 0,
         canRedo: historySize.future > 0,
         timezone,
@@ -732,6 +708,8 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       redo,
       historySize,
       replaced,
+      refits,
+      refit,
       timezone,
     ],
   );
@@ -844,6 +822,15 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
                     <Download className="size-4" />
                     {t('workflows.export')}
                   </DropdownMenuItem>
+                  {canManage && (
+                    <DropdownMenuItem
+                      data-testid="workflow-share-space"
+                      onClick={() => setShareOpen(true)}
+                    >
+                      <Share2 className="size-4" />
+                      {t('workflows.market.share')}
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onClick={() => void copyWorkflow()}>
                     <Copy className="size-4" />
                     {t('workflows.copy')}
@@ -1072,6 +1059,12 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
         onRestored={() => void load()}
       />
       <DataTablesDialog open={tablesOpen} onOpenChange={setTablesOpen} />
+      <ShareWorkflowDialog
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        workflow={workflow}
+        dirty={dirty}
+      />
       <EntityBasicInfoDialog
         open={basicInfoOpen}
         onOpenChange={setBasicInfoOpen}
