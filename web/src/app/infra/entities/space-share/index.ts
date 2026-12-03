@@ -64,6 +64,8 @@ export interface ShareMetadata {
   description: Record<string, string>;
   tags: string[];
   changelog?: string;
+  /** Data URL of the listing icon; Skills and MCP servers only (LANG-801). */
+  icon?: string;
 }
 
 export interface MCPRequiredInput {

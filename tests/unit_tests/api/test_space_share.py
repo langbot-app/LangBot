@@ -1,5 +1,6 @@
 """LANG-439: credential redaction and validation before sharing to Space."""
 
+import base64
 import io
 import zipfile
 
@@ -131,6 +132,36 @@ def test_unfilled_mcp_placeholders_lists_names_only():
     assert unfilled_mcp_placeholders(extra) == ['API_KEY', 'TOKEN']
     assert unfilled_mcp_placeholders({'url': 'https://mcp.example.com/mcp', 'headers': {'A': 'real'}}) == []
     assert unfilled_mcp_placeholders(None) == []
+
+
+@pytest.mark.parametrize(
+    'content',
+    [b'\x89PNG\r\n\x1a\n00', b'\xff\xd8\xff\xe0', b'GIF89a0', b'RIFF\x00\x00\x00\x00WEBPVP8 '],
+)
+def test_share_icon_accepts_raster_images(content):
+    value = 'data:image/png;base64,' + base64.b64encode(content).decode()
+    assert share.decode_share_icon(value) == content
+
+
+def test_share_icon_is_optional():
+    assert share.decode_share_icon(None) is None
+    assert share.decode_share_icon('') is None
+
+
+@pytest.mark.parametrize(
+    'value',
+    [
+        123,
+        'https://example.com/icon.png',
+        'data:image/png;base64,***',
+        'data:image/svg+xml;base64,' + base64.b64encode(b'<svg/>').decode(),
+        'data:image/png;base64,' + base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'0' * share.MAX_ICON_BYTES).decode(),
+    ],
+    ids=['not-a-string', 'remote-url', 'bad-base64', 'svg', 'too-large'],
+)
+def test_share_icon_rejects_everything_else(value):
+    with pytest.raises(share.ShareError):
+        share.decode_share_icon(value)
 
 
 # ---------------- workflows (LANG-816) ----------------

@@ -6963,6 +6963,13 @@ const viVN = {
       'Bạn chỉ có quyền xem trong Workspace này. Hãy liên hệ quản trị viên hoặc chuyển sang Workspace bạn quản lý.',
   },
   spaceShare: {
+    icon: 'Biểu tượng (tùy chọn)',
+    chooseIcon: 'Chọn ảnh',
+    clearIcon: 'Xóa',
+    iconHint: 'PNG, JPEG, WebP hoặc GIF, tối đa 2 MB; nên dùng ảnh vuông.',
+    iconUpdateHint:
+      'Để trống để giữ biểu tượng hiện tại. PNG, JPEG, WebP hoặc GIF, tối đa 2 MB.',
+    iconInvalid: 'Hãy chọn ảnh PNG, JPEG, WebP hoặc GIF tối đa 2 MB',
     workflowTitle: 'Chia sẻ quy trình lên chợ mẫu',
     workflowDescription:
       'Đăng lên chợ mẫu của LangBot Space để người khác dùng chỉ với một cú nhấp. Giá trị cài đặt bí mật, bí mật webhook và mô hình, bot, kho tri thức của không gian này sẽ không được tải lên.',

@@ -1,9 +1,10 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
   CheckCircle2,
   ExternalLink,
+  ImageIcon,
   Loader2,
   ShieldAlert,
   Upload,
@@ -16,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -39,6 +41,9 @@ import type {
   SpaceShareContext,
   SpaceOwnedItem,
 } from '@/app/infra/entities/space-share';
+
+const ICON_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const MAX_ICON_BYTES = 2 * 1024 * 1024;
 
 export function slugifyShareName(value: string): string {
   const slug = value
@@ -127,6 +132,8 @@ export default function ShareToSpaceDialog({
   const [label, setLabel] = useState('');
   const [desc, setDesc] = useState('');
   const [changelog, setChangelog] = useState('');
+  const [icon, setIcon] = useState('');
+  const iconInput = useRef<HTMLInputElement>(null);
   const [ack, setAck] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -143,6 +150,7 @@ export default function ShareToSpaceDialog({
     setLabel(defaultLabel);
     setDesc(defaultDescription);
     setChangelog('');
+    setIcon('');
     setAck(false);
     setError('');
     setResult(null);
@@ -223,6 +231,18 @@ export default function ShareToSpaceDialog({
     label.trim() !== '' &&
     desc.trim() !== '';
 
+  const chooseIcon = (file?: File) => {
+    if (!file) return;
+    if (!ICON_TYPES.includes(file.type) || file.size > MAX_ICON_BYTES) {
+      toast.error(t('spaceShare.iconInvalid'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setIcon(String(reader.result || ''));
+    reader.onerror = () => toast.error(t('spaceShare.iconInvalid'));
+    reader.readAsDataURL(file);
+  };
+
   const submit = async () => {
     setSubmitting(true);
     setError('');
@@ -236,6 +256,7 @@ export default function ShareToSpaceDialog({
         // Contributors don't tag; Space assigns tags during review.
         tags: [],
         changelog: changelog.trim(),
+        ...(icon ? { icon } : {}),
       };
       setResult(await onSubmit(meta, ack));
     } catch (e) {
@@ -427,6 +448,64 @@ export default function ShareToSpaceDialog({
                 onChange={(e) => setDesc(e.target.value)}
               />
             </div>
+            {itemType !== 'prompt' && (
+              <div className="space-y-1.5">
+                <Label>{t('spaceShare.icon')}</Label>
+                <div className="flex items-center gap-3">
+                  {icon ? (
+                    <img
+                      src={icon}
+                      alt=""
+                      className="size-12 shrink-0 rounded-md border object-cover"
+                    />
+                  ) : (
+                    <div className="flex size-12 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground">
+                      <ImageIcon className="size-5" />
+                    </div>
+                  )}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex gap-2">
+                      <Input
+                        ref={iconInput}
+                        type="file"
+                        accept={ICON_TYPES.join(',')}
+                        className="hidden"
+                        aria-label={t('spaceShare.chooseIcon')}
+                        onChange={(e) => {
+                          chooseIcon(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => iconInput.current?.click()}
+                      >
+                        {t('spaceShare.chooseIcon')}
+                      </Button>
+                      {icon && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setIcon('')}
+                        >
+                          {t('spaceShare.clearIcon')}
+                        </Button>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {t(
+                        mode === 'update'
+                          ? 'spaceShare.iconUpdateHint'
+                          : 'spaceShare.iconHint',
+                      )}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
             {(showChangelog || mode === 'update') && (
               <div className="space-y-1.5">
                 <Label>{t('spaceShare.changelog')}</Label>

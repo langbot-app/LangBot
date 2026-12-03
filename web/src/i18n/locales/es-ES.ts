@@ -7101,6 +7101,13 @@ const esES = {
       'Solo puedes ver recursos en este Workspace. Pide ayuda a un administrador o cambia a un Workspace que gestiones.',
   },
   spaceShare: {
+    icon: 'Icono (opcional)',
+    chooseIcon: 'Elegir imagen',
+    clearIcon: 'Quitar',
+    iconHint: 'PNG, JPEG, WebP o GIF, hasta 2 MB; mejor una imagen cuadrada.',
+    iconUpdateHint:
+      'Déjalo vacío para conservar el icono actual. PNG, JPEG, WebP o GIF, hasta 2 MB.',
+    iconInvalid: 'Elige una imagen PNG, JPEG, WebP o GIF de hasta 2 MB',
     workflowTitle: 'Compartir flujo en el mercado de plantillas',
     workflowDescription:
       'Publícalo en el mercado de plantillas de LangBot Space para que otros lo usen con un clic. No se suben los valores de ajustes secretos, los secretos de webhook ni los modelos, bots y bases de conocimiento de este espacio.',

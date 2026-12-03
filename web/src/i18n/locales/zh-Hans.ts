@@ -6649,6 +6649,13 @@ const zhHans = {
       '你在当前 Workspace 中只有查看权限，请联系管理员，或切换到你能管理的 Workspace。',
   },
   spaceShare: {
+    icon: '图标（可选）',
+    chooseIcon: '选择图片',
+    clearIcon: '清除',
+    iconHint: '支持 PNG、JPEG、WebP、GIF，不超过 2 MB，建议使用正方形图片。',
+    iconUpdateHint:
+      '不选择则保留现有图标。支持 PNG、JPEG、WebP、GIF，不超过 2 MB。',
+    iconInvalid: '请选择不超过 2 MB 的 PNG、JPEG、WebP 或 GIF 图片',
     workflowTitle: '分享工作流到模板市场',
     workflowDescription:
       '发布到 LangBot Space 模板市场，其他人可以一键使用。密钥设置的值、Webhook 密钥，以及本工作区的模型、机器人、知识库等绑定都不会上传。',

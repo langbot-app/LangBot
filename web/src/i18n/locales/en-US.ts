@@ -7006,6 +7006,13 @@ const enUS = {
       'You can only view resources in this Workspace. Ask an admin, or switch to a Workspace you manage.',
   },
   spaceShare: {
+    icon: 'Icon (optional)',
+    chooseIcon: 'Choose image',
+    clearIcon: 'Clear',
+    iconHint: 'PNG, JPEG, WebP or GIF, up to 2 MB; square images work best.',
+    iconUpdateHint:
+      'Leave empty to keep the current icon. PNG, JPEG, WebP or GIF, up to 2 MB.',
+    iconInvalid: 'Choose a PNG, JPEG, WebP or GIF image up to 2 MB',
     workflowTitle: 'Share workflow to the template market',
     workflowDescription:
       'Publish to the LangBot Space template market so others can use it in one click. Secret setting values, webhook secrets and this Workspace’s models, bots and knowledge bases are not uploaded.',

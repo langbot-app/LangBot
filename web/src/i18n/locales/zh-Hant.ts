@@ -6644,6 +6644,13 @@ const zhHant = {
       '你在目前 Workspace 中只有檢視權限，請聯絡管理員，或切換到你能管理的 Workspace。',
   },
   spaceShare: {
+    icon: '圖示（選填）',
+    chooseIcon: '選擇圖片',
+    clearIcon: '清除',
+    iconHint: '支援 PNG、JPEG、WebP、GIF，不超過 2 MB，建議使用正方形圖片。',
+    iconUpdateHint:
+      '不選擇則保留現有圖示。支援 PNG、JPEG、WebP、GIF，不超過 2 MB。',
+    iconInvalid: '請選擇不超過 2 MB 的 PNG、JPEG、WebP 或 GIF 圖片',
     workflowTitle: '分享工作流程到範本市集',
     workflowDescription:
       '發佈到 LangBot Space 範本市集，其他人可以一鍵使用。密鑰設定的值、Webhook 密鑰，以及本工作區的模型、機器人、知識庫等綁定都不會上傳。',
