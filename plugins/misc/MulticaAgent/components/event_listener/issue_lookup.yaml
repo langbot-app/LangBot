@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: EventListener
+metadata:
+  name: issue_lookup
+  label:
+    en_US: Multica issue lookup
+    zh_Hans: Multica 任务速览
+    zh_Hant: Multica 任務速覽
+    ja_JP: Multica イシュー参照
+    es_ES: Consulta de tareas de Multica
+    ru_RU: Просмотр задач Multica
+    th_TH: ดูงานของ Multica
+    vi_VN: Tra cứu công việc Multica
+  description:
+    en_US: Reply with the title and an overview when a group message mentions a Multica issue identifier.
+    zh_Hans: 群消息中出现 Multica 任务代号时，发送该任务的标题和详情概览。
+    zh_Hant: 群組訊息中出現 Multica 任務代號時，傳送該任務的標題與詳情概覽。
+    ja_JP: グループメッセージに Multica のイシュー番号が含まれると、タイトルと概要を返信します。
+    es_ES: Responde con el título y un resumen cuando un mensaje de grupo menciona una tarea de Multica.
+    ru_RU: Отправляет заголовок и краткое описание, когда в групповом сообщении упомянут номер задачи Multica.
+    th_TH: ส่งชื่อและภาพรวมของงานเมื่อข้อความในกลุ่มมีรหัสงานของ Multica
+    vi_VN: Gửi tiêu đề và tóm tắt khi tin nhắn nhóm nhắc đến mã công việc Multica.
+spec: {}
+execution:
+  python:
+    path: issue_lookup.py
+    attr: IssueLookupListener
