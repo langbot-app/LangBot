@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import re
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 import sqlalchemy
 
-from ..cloud.bootstrap import SUPPORTED_PGVECTOR_DIMENSIONS
-from ..core import app as core_app
-from ..core.stages.load_config import LoadConfigStage
-from ..core.stages.setup_logger import SetupLoggerStage
 from .mgr import PersistenceManager, PersistenceMode
+from .pgvector import SUPPORTED_PGVECTOR_DIMENSIONS
 from .postgresql_url import normalize_asyncpg_url
+
+if TYPE_CHECKING:
+    from ..core import app as core_app
 
 
 DEFAULT_OPERATOR_DSN_ENV = 'LANGBOT_CLOUD_MIGRATION_DSN'
@@ -178,13 +178,3 @@ async def run_cloud_release_migration(
         ap.logger.info('Cloud PostgreSQL release migration reached and validated the exact release head.')
     finally:
         await manager.shutdown()
-
-
-async def run_cloud_release_migration_from_config(loop: asyncio.AbstractEventLoop) -> None:
-    """Load only process configuration/logging, then run the one-shot job."""
-
-    ap = core_app.Application()
-    ap.event_loop = loop
-    await LoadConfigStage().run(ap)
-    await SetupLoggerStage().run(ap)
-    await run_cloud_release_migration(ap)

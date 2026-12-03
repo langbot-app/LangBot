@@ -17,9 +17,6 @@
   "src/langbot/pkg/persistence/mgr.py": {
     "LAYER_IMPORT_VIOLATION": 1
   },
-  "src/langbot/pkg/persistence/release_migration.py": {
-    "LAYER_IMPORT_VIOLATION": 4
-  },
   "src/langbot/pkg/persistence/resource_urls.py": {
     "LAYER_IMPORT_VIOLATION": 1
   }
