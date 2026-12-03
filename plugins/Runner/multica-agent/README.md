@@ -48,6 +48,7 @@ Set once per installation on the plugin's settings page.
 | agent-id | string | no | '' | **Deprecated** since 0.2.0. Agent UUID used as-is, only when `agent` is empty; existing 0.1.x pipelines keep working |
 | allow-agent-switch | boolean | no | true | Allow `<prefix> use` to pick an agent per conversation |
 | command-prefix | string | no | /multica | Prefix of the runner's chat commands |
+| expand-issues | boolean | no | false | Show the title and overview of issues mentioned in a message (see below) |
 | timeout | integer | no | 600 | Seconds to wait for a reply |
 | poll-interval | number | no | 2 | Seconds between reply checks |
 | progress-mode | select | no | messages | `messages`: each progress update is its own message, the answer comes last; `stream`: one message updated in place; `off`: only the answer (0.1.x behavior) |
@@ -108,11 +109,10 @@ langbot-app/LangBot#2954; earlier Core versions deliver just the answer.
 at its end. Platforms without streamed replies receive that message once, when the
 run ends; use `messages` there.
 
-## Issue lookup in groups
+## Mentioned issues
 
-When a group message contains a Multica issue identifier such as `LANG-123`, the bot
-replies with the issue's title, status, priority, due date, a short excerpt of the
-description and a link:
+With `expand-issues` on, a message containing an issue identifier such as `LANG-123`
+gets a card before the agent's answer:
 
 ```
 📌 LANG-123 Fix login timeout
@@ -121,26 +121,17 @@ Users are logged out after five minutes...
 https://multica.ai/langbot-app/issues/LANG-123
 ```
 
-It is off until you configure it in the plugin settings, and the plugin must be enabled
-on the bot (**Event routing → Plugins**). The bot does not need to be mentioned, and the
-message still reaches the bot's Chat or Agent as usual.
-
-| Field | Default | Description |
-| --- | --- | --- |
-| issue-groups | [] | Groups where the lookup is on: `<group ID>`, or `<group ID>=<workspace UUID>` for a group on another workspace. `*` covers every group without its own entry. Empty = off |
-| issue-api-token | '' | Multica personal access token used to read issues |
-| issue-workspace-id | '' | Workspace UUID for groups without their own |
-| issue-server-url | https://api.multica.ai | Multica API URL |
-| issue-app-url | https://multica.ai | Web URL for the link; empty omits it |
-
-- The identifier prefix is never configured: it is read from the group's workspace (and
-  refreshed every 10 minutes), so `GPT-5` or another workspace's `ABC-12` is ignored.
-- **Everyone in a listed group can read any issue the token can see.** List only groups
-  whose members may, and be careful with `*`.
-- Case is ignored. Identifiers inside branch names (`LANG-123-retry`) are not matched.
-- At most 3 issues per message; the same issue is shown at most once per 5 minutes in a
-  group. Unknown issues and Multica errors are never reported in the group (errors are logged).
-- The message waits for the lookup (10 seconds at most) before the bot processes it.
+- It uses the runner's own server URL, token and workspace. The identifier prefix is read
+  from that workspace, so `GPT-5` or another workspace's `OPS-7` is ignored.
+- A message with nothing but identifiers gets only the card; no agent task is started.
+- It follows the normal message path: in groups, only messages that match a bot route and
+  pass the group response rules reach the runner. To react without a mention, remove the
+  "bot is @mentioned" filter from the group route and add the regular expression
+  `.*LANG-\d+` to the group response rules. Messages with other text then also run the agent.
+- At most 3 issues per message. Unknown issues are skipped, and a failed lookup (10 seconds
+  at most) is only logged. In `messages` mode the card takes one `progress-max-messages` slot.
+- The link is included for Multica Cloud only.
+- Everyone who can talk to the bot can read any issue the token can see.
 
 ## Behavior notes
 
