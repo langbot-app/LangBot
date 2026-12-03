@@ -129,8 +129,7 @@
         "utils"
       ],
       "legacy_upward_depends_on": [
-        "api",
-        "core"
+        "api"
       ],
       "legacy_upward_readiness": {
         "api": {
@@ -144,19 +143,6 @@
             "tests/unit_tests/api/test_application_audit.py"
           ],
           "notes": "E16 (operation_trace->api): service.py well covered (80.9%L/64.2%B), but operation_trace/routes.py (5 HTTP routes) has 0 tests and 0%B."
-        },
-        "core": {
-          "coverage_tier": "sufficient",
-          "mutation_status": "verified",
-          "refactor_admitted": true,
-          "tests": [
-            "tests/unit_tests/test_operation_trace_incremental.py",
-            "tests/unit_tests/test_operation_trace_integrity.py",
-            "tests/unit_tests/test_operation_trace_tenant_scope.py",
-            "tests/unit_tests/api/test_application_audit.py",
-            "tests/unit_tests/api/test_plugin_audit_chain.py"
-          ],
-          "notes": "E17 (operation_trace->core): service.py:43 is the sole direct Core import and supplies postponed annotations. Constructor, gate and queue mutants: 8 selected, 8 killed twice, 0 surviving or equivalent. Fresh imports in both orders, construction, API catalog and HTTP route registration passed on current code and an isolated TYPE_CHECKING variant (direct get_type_hints requires app binding). Native Linux verification: 151 passed in 2 independent runs across E17/E19 suites."
         }
       }
     },
