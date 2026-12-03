@@ -105,6 +105,13 @@
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/langflow-agent"
   },
   {
+    "id": "langbot-team/MulticaAgent",
+    "version": "0.3.1",
+    "category": "Runner",
+    "path": "Runner/multica-agent",
+    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/multica-agent"
+  },
+  {
     "id": "langbot-team/N8nAgent",
     "version": "0.2.4",
     "category": "Runner",
@@ -236,13 +243,6 @@
     "category": "misc",
     "path": "misc/MCBotPlugin",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/MCBotPlugin"
-  },
-  {
-    "id": "langbot-team/MulticaAgent",
-    "version": "0.3.0",
-    "category": "misc",
-    "path": "misc/MulticaAgent",
-    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/MulticaAgent"
   },
   {
     "id": "langbot-team/PowerContext",
