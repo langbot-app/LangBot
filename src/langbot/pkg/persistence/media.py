@@ -43,10 +43,10 @@ class MediaReferenceText(TypeDecorator[str]):
         except json.JSONDecodeError:
             return value
 
-        # Model imports must not initialize the media cache's runtime dependencies.
-        from ..storage.media import MediaCache
+        # Defer image utility imports until validation of structured payloads.
+        from ..utils.image import has_inline_images
 
-        if MediaCache.has_inline_images(payload):
+        if has_inline_images(payload):
             raise ValueError(
                 'Inline images cannot be persisted; use MediaCache.externalize_chain_dump() '
                 'for retained content or MediaCache.redact_inline_images() for metadata'
