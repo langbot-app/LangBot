@@ -1,0 +1,49 @@
+# Browser activity delivery
+
+`adapters/websocket/` and `adapters/web_page_bot/` retain the saved `websocket`
+and `web_page_bot` IDs and reuse the frozen browser transport. Discovery selects
+these manifests, while the existing Core legacy-to-EBA bridge remains responsible
+for inbound event conversion. This is an outbound progress change, not a claim
+of complete EBA migration.
+
+The Host-only optional `reply_progress` hook emits:
+
+```json
+{"type":"activity","session_type":"person","data":{"content":"Searching docs","timestamp":"...","is_final":false}}
+```
+
+Frames are scoped by trusted placement, pipeline, chat type and exact browser
+session. Full connection queues skip progress instead of evicting replies.
+No message ID, history entry, stream index or completion signal is allocated.
+The Page Bot delegates to its workspace-bound WebSocket adapter.
+Debug Chat and the embedded widget render text in a separate live status area;
+answers, reset, disconnect and session changes clear it, with a 30-second expiry.
+Older clients ignore the new event. No Workspace/Execution API operation is added.
+
+Validation (2026-12-03): Linux unit/transport isolation and discovery tests,
+existing browser attachment/session regressions, client unit tests and Chromium
+UI tests with simulated WebSocket frames. These are not real platform or
+standalone Plugin Runtime acceptance. Local user services remain stopped.
+
+Candidate base: `010c5b732` (`feat/workflow`); Core and SDK source from that
+checkout, Linux Python 3.12 and Chromium in isolated Docker containers.
+The broad platform/API run covered 1,622 cases: 1,615 passed initially, six
+failed and one existing case was skipped. Discovery metadata assertions and
+a Slack HTTP test's external-DNS dependency were corrected; all 94 cases in
+the affected suites then passed. Frontend: 273 unit tests, production build,
+and three Chromium tests passed. `tests.manual.workflow_smoke` passed against
+a temporary Core database (signed HTTP and OneBot/workflow protocol paths).
+The browser tests use simulated frames, not a live LLM or external platform.
+
+Commands:
+
+```sh
+uv run --no-sync pytest tests/unit_tests/platform tests/unit_tests/test_pipeline_activity.py tests/unit_tests/workflow/test_activity.py tests/unit_tests/api/service/test_cli_diagnostics.py tests/unit_tests/api/test_websocket_chat_uow.py tests/integration/api/test_application_resources.py -q
+uv run --no-sync pytest tests/unit_tests/platform/test_omni_mainline_parity.py tests/unit_tests/platform/test_slack_media.py -q
+uv run --no-sync python -m tests.manual.workflow_smoke
+uv run --no-sync python scripts/check_module_graph.py
+# web/:
+pnpm test:unit
+pnpm build
+pnpm exec playwright test tests/e2e/activity-progress.spec.ts tests/e2e/debug-socket-ownership.spec.ts
+```

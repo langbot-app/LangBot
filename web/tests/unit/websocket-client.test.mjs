@@ -173,3 +173,37 @@ test('authentication rejection does not reconnect', async () => {
   assert.equal(WS.instances.length, 1);
   client.disconnect();
 });
+
+test('activity is session-scoped and never becomes a completed reply', async () => {
+  const { client, WS } = setup();
+  const notices = [],
+    replies = [];
+  client
+    .onActivity((data) => notices.push(data))
+    .onMessage((data) => replies.push(data));
+  const pending = client.connect(),
+    ws = WS.instances[0];
+  ws.open();
+  ws.receive({ type: 'connected', connection_id: 'id' });
+  await pending;
+  const data = { content: 'Searching docs', timestamp: 'now', is_final: false };
+  ws.receive({ type: 'activity', session_type: 'group', data });
+  ws.receive({ type: 'activity', data });
+  ws.receive({
+    type: 'activity',
+    session_type: 'person',
+    data: { ...data, is_final: true },
+  });
+  assert.deepEqual(notices, []);
+  ws.receive({ type: 'activity', session_type: 'person', data });
+  assert.deepEqual(notices, [data]);
+  assert.deepEqual(replies, []);
+  ws.receive({
+    type: 'response',
+    session_type: 'person',
+    data: { id: 1, role: 'assistant', content: 'Final answer', is_final: true },
+  });
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].content, 'Final answer');
+  client.disconnect();
+});
