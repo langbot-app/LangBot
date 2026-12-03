@@ -280,6 +280,7 @@ def _share(*nodes, settings=()):
         {'url': 'https://me:hunter2@example.com/'},
         {'body': '{"city": "{{ trigger.text }}", "api_key": "hunter2"}'},
         {'body': 'city=x&password=hunter2'},
+        {'body': 'token_type=hunter2'},
         {'body': {'nested': [{'access_token': 'hunter2'}]}},
     ],
 )
@@ -300,7 +301,7 @@ def test_workflow_payload_allows_setting_references_and_plain_fields():
                     {'key': 'Authorization', 'value': 'Bearer {{ settings.token }}'},
                     {'key': 'User-Agent', 'value': 'Mozilla/5.0 (compatible; LangBot digest)'},
                 ],
-                'body': '{"api_key": "{{ settings.token }}", "city": "Paris", "max_tokens": 5}',
+                'body': '{"api_key": "{{ settings.token }}", "city": "Paris", "max_tokens": 5, "token_type": "Bearer"}',
             },
         },
         {'type': 'llm', 'config': {'prompt': 'Never reveal your token: refuse politely. key: value'}},
@@ -354,6 +355,11 @@ def test_workflow_payload_unbinds_accounts_tables_and_params():
         settings=[
             {'key': 'admin_id', 'type': 'text', 'value': 'wxid_boss'},
             {'key': 'notify', 'label': '告警发到的群号', 'type': 'text', 'value': '987654'},
+            {'key': 'group_id', 'type': 'choice', 'value': '987654', 'options': '987654, 123456'},
+            {'key': 'where', 'label': '群号', 'type': 'choice', 'value': '', 'options': ['987654']},
+            {'key': 'kind', 'label': '账号类型', 'type': 'choice', 'value': '企业', 'options': '企业,个人'},
+            {'key': 'city_id', 'label': '城市代码', 'type': 'text', 'value': '101010100'},
+            {'key': 'group', 'type': 'text', 'value': '987654'},
             {'key': 'limit', 'label': 'Daily limit', 'type': 'number', 'value': '100000'},
         ],
     )
@@ -364,7 +370,9 @@ def test_workflow_payload_unbinds_accounts_tables_and_params():
     assert configs[4]['params'] == {'bot_uuid': '', 'name': 'x', 'ids': []}
     assert configs[5]['params'] == {'city_id': '101010100', 'userId': '', 'to': ''}
     assert configs[6]['agent']['runner_config'] == {'r': {'api-key': '', 'base-url': 'https://x.com'}}
-    assert [item['value'] for item in result['payload']['graph']['settings']] == ['', '', '100000']
+    settings = result['payload']['graph']['settings']
+    assert [item['value'] for item in settings] == ['', '', '', '', '企业', '101010100', '', '100000']
+    assert [item['options'] for item in settings if 'options' in item] == ['', [], '企业,个人']
     assert {'n0', 'n2', 'n3', 'n4', 'n5', 'n6', ''} == {entry['node_id'] for entry in result['cleared']}
     assert findings == []
 
@@ -373,3 +381,15 @@ def test_workflow_payload_warns_about_accounts_in_conditions():
     rule = {'left': '{{ trigger.sender_id }}', 'op': 'eq', 'right': '123456789'}
     _, findings = _share({'type': 'condition', 'config': {'cases': [{'id': 'a', 'rules': [rule]}]}})
     assert [(f['kind'], f['severity']) for f in findings] == [('account', 'warn')]
+
+
+@pytest.mark.parametrize(
+    'graph',
+    [
+        {'settings': [{'key': f's{index}', 'type': 'text', 'value': 'x'} for index in range(65)]},
+        {'edges': [{'from': 'start', 'to': 'llm_1'}] * 601},
+    ],
+)
+def test_workflow_payload_has_the_limits_of_space(graph):
+    with pytest.raises(share.ShareError, match='at most'):
+        share.build_workflow_payload(_workflow(**graph))

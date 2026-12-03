@@ -368,6 +368,8 @@ def inspect_skill_zip(package: bytes) -> dict:
 WORKFLOW_SCHEMA = 'langbot-workflow-v1'
 MAX_WORKFLOW_BYTES = 256 * 1024
 MAX_WORKFLOW_NODES = 300
+MAX_WORKFLOW_EDGES = 600
+MAX_WORKFLOW_SETTINGS = 64
 _UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
 # Config fields that point at something only this Workspace has.
 _BINDING_FIELDS = ('model_uuid', 'kb_uuid', 'bot_uuid', 'target_uuid', 'source_id')
@@ -388,11 +390,12 @@ _ID_KEY = re.compile(r'(^|_)(id|ids|uuid|uuids|qq)$')
 # Names of a person, chat or bot rather than of something public (a city, a feed).
 _ACCOUNT_KEY = re.compile(
     r'(^|_)(user|group|member|chat|channel|guild|room|sender|target|operator|admin|owner|open|union|bot|account|person'
-    r'|friend|conversation|session|message|request|reminder)_?(id|ids|uuid|uuids|number)$|(^|_)qq$'
+    r'|friend|conversation|session|message|request|reminder|sales|staff|manager|customer|contact|receiver|recipient|boss)_?(id|ids|uuid|uuids|number)$|(^|_)qq$'
 )
 _ACCOUNT_LABEL = re.compile(
     r'群号|群聊? ?ID|账号|帐号|賬號|帳號|QQ ?号|用户 ?ID|(group|user|chat|channel|account|admin) (id|number)', re.I
 )
+_ACCOUNT_WORD = re.compile(r'(^|_)(user|group|member|chat|channel|admin|owner|account|receiver|recipient)s?$')
 _ACCOUNT_REF = re.compile(r'\b(sender_id|group_id|chat_id|user_id|bot_uuid)\b')
 
 
@@ -447,13 +450,24 @@ def _clear_credentials(value: typing.Any, cleared: list[str], path: str) -> typi
 
 
 def _account_setting(item: dict) -> bool:
-    """Whether a setting holds an account or chat of this Workspace."""
-    if item.get('type', 'text') not in ('text', 'number', 'list') or not _fixed(item.get('value')):
+    """Whether a setting holds accounts or chats of this Workspace, chosen or offered as a choice."""
+    kind = item.get('type', 'text')
+    if kind not in ('text', 'number', 'list', 'choice'):
+        return False
+    values = []
+    for value in (item.get('value'), item.get('options') if kind == 'choice' else None):
+        if _fixed(value):
+            values.extend(str(part).strip() for part in (value if isinstance(value, list) else [value]))
+    if not values:
         return False
     key = _key(item.get('key'))
-    if _ACCOUNT_KEY.search(key) or _ACCOUNT_LABEL.search(str(item.get('label') or '')):
+    if _ACCOUNT_KEY.search(key):
         return True
-    return _ID_KEY.search(key) is not None and re.search(r'\d{5,}', str(item['value'])) is not None
+    # A plain "group" or "Account" may also be a type or a name; only clear what looks like an id.
+    parts = [part.strip() for value in values for part in re.split(r'[,，\s]+', value)]
+    if _ACCOUNT_LABEL.search(str(item.get('label') or '')):
+        return any(re.fullmatch(r'[\w@.+:-]{4,}', part, re.A) for part in parts)
+    return _ACCOUNT_WORD.search(key) is not None and any(re.search(r'\d{5,}', part) for part in parts)
 
 
 def _strings(value: typing.Any, path: str):
@@ -482,6 +496,10 @@ def build_workflow_payload(workflow: dict, *, language: str = '') -> tuple[dict,
         raise ShareError('The workflow has no steps to share')
     if len(nodes) > MAX_WORKFLOW_NODES:
         raise ShareError(f'A shared workflow can have at most {MAX_WORKFLOW_NODES} steps')
+    if len(graph['edges']) > MAX_WORKFLOW_EDGES:
+        raise ShareError(f'A shared workflow can have at most {MAX_WORKFLOW_EDGES} connections')
+    if len(graph.get('settings') or []) > MAX_WORKFLOW_SETTINGS:
+        raise ShareError(f'A shared workflow can have at most {MAX_WORKFLOW_SETTINGS} settings')
     if not any(isinstance(node, dict) and node.get('type') == 'start' for node in nodes):
         raise ShareError('The workflow has no trigger')
     cleared: list[dict] = []
@@ -531,7 +549,8 @@ def build_workflow_payload(workflow: dict, *, language: str = '') -> tuple[dict,
         if item.get('type') == 'secret':
             item = {**item, 'value': ''}
         elif _account_setting(item):
-            item = {**item, 'value': [] if isinstance(item['value'], list) else ''}
+            fields = ('value', 'options') if item.get('type') == 'choice' else ('value',)
+            item = {**item, **{field: [] if isinstance(item.get(field), list) else '' for field in fields}}
             cleared.append({'node_id': '', 'field': f'settings.{item.get("key")}'})
         settings.append(item)
     if 'settings' in graph:
