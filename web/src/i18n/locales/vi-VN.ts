@@ -306,7 +306,7 @@ const viVN = {
     description:
       'Mỗi cuộc hội thoại với trợ lý được lưu cùng mọi bước: lời gọi mô hình, lời gọi công cụ, thời gian và phản hồi, để có thể xem lại và cải thiện trợ lý.',
     localOnly:
-      'Bản ghi được lưu trong cơ sở dữ liệu của phiên bản này và không bao giờ được tải lên.',
+      'Bản ghi được lưu trong cơ sở dữ liệu của phiên bản này và không bao giờ được tải lên. Đo lường sản phẩm chỉ đếm số lần sử dụng, không kèm nội dung.',
     cloudUse: 'LangBot Cloud có thể dùng các bản ghi này để cải thiện trợ lý.',
     keep: 'Lưu trong',
     forever: 'Đến khi bị xóa',

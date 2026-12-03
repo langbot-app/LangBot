@@ -314,7 +314,7 @@ const esES = {
     description:
       'Cada conversación del asistente se conserva con todos sus pasos: llamadas al modelo, llamadas a herramientas, tiempos y comentarios, para poder revisarla y mejorar el asistente.',
     localOnly:
-      'Los registros permanecen en la base de datos de esta instancia y nunca se suben.',
+      'Los registros permanecen en la base de datos de esta instancia y nunca se suben. La telemetría del producto solo cuenta el uso, sin ningún contenido.',
     cloudUse:
       'LangBot Cloud puede usar estos registros para mejorar el asistente.',
     keep: 'Conservar durante',

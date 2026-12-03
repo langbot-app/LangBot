@@ -76,9 +76,9 @@ def test_nack_retries_same_id_then_merges(ap):
 
 
 def test_limits(ap, monkeypatch):
-    for index in range(257):
+    for index in range(usage.MAX_KEYS + 1):
         usage.inc(ap, 'ws', 'kb.create', engine=f'author/engine{index}')
-    assert len(usage.take_batch('ws')['c']) == 256
+    assert len(usage.take_batch('ws')['c']) == usage.MAX_KEYS == 512
     usage.inc(ap, 'ws', 'kb.create', engine='author/engine0')
     assert usage.take_batch('ws')['c'][0][2] == 2
     monkeypatch.setattr(usage, 'MAX_WORKSPACES', 2)

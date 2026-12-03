@@ -28,7 +28,7 @@ from langbot.pkg.provider.modelmgr import request_policy
 from langbot.pkg.provider.modelmgr import requester as requester_module
 
 from tests.unit_tests.api.test_assistant_runs import begin, call, ended, script
-from tests.unit_tests.api.test_management_assistant import context
+from tests.unit_tests.api.test_management_assistant import context, proposal
 
 
 def admin(account='alice'):
@@ -327,3 +327,40 @@ async def test_requester_reports_calls_without_a_query_to_the_observer():
             'usage': {'prompt_tokens': 5, 'completion_tokens': 2},
         }
     ]
+
+
+async def test_turns_approvals_and_feedback_reach_telemetry_without_content(stack):
+    from langbot.pkg.telemetry import usage
+
+    service, records, ap, provider, execute = stack
+    ap.instance_config = SimpleNamespace(data={})
+    binding = SimpleNamespace(instance_uuid='instance')
+    ap.workspace_service = SimpleNamespace(get_execution_binding=AsyncMock(return_value=binding))
+    ap.pipeline_service = SimpleNamespace(create_pipeline=AsyncMock(return_value='SECRET-uuid'))
+    usage._workspaces.clear()
+    ctx = context()
+    script(provider, proposal(), Message(role='assistant', content='SECRET'))
+    conversation_id = await begin(service, ctx)
+    await ended(service, conversation_id)
+    saved = await service.get(ctx, conversation_id)
+    assert saved['status'] == 'approval'
+    from langbot.pkg.api.http.controller.groups.assistant import TurnInput
+
+    service.start_run(ctx, conversation_id, TurnInput(revision=saved['revision'], approved=True))
+    await ended(service, conversation_id)
+
+    proposed, confirmed = await turns(execute)
+    # The write was proposed by the turn before the one that ran it.
+    [written] = [step for step in confirmed['steps'] if step['type'] == 'tool']
+    assert written['name'] == 'workspace_call' and written['operation_id'] == 'pipeline.create'
+    await records.give_feedback(ctx, conversation_id, confirmed['uuid'], 'down', 'SECRET note')
+    counts = {(metric, *dims.values()): count for metric, dims, count in usage.take_batch(ctx.workspace_uuid)['c']}
+    usage._workspaces.clear()
+    assert counts[('assistant.conversation', 'create')] == 1
+    assert counts[('assistant.turn', 'message', 'approval', 'ok', '')] == 1
+    assert counts[('assistant.turn', 'approval', 'ready', 'ok', '')] == 1
+    assert counts[('assistant.approval', 'approved')] == 1
+    assert counts[('assistant.operation', 'pipeline.create', 'ok')] == 1
+    assert counts[('assistant.output', 'pipeline', 'create')] == 1
+    assert counts[('assistant.feedback', 'down')] == 1
+    assert 'SECRET' not in str(counts) and 'Demo' not in str(counts)

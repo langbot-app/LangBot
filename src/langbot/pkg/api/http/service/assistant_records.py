@@ -4,7 +4,8 @@ Each turn of a conversation leaves one row with what the model was asked under
 (prompt and tool-list versions), every model call (timing, tokens, outcome),
 every tool call (timing, outcome), the messages the turn added with
 untruncated tool results, and the user's feedback. Records stay in this
-instance's database; nothing here uploads them anywhere.
+instance's database; nothing here uploads them anywhere. Product telemetry only
+counts turns (see ``assistant_usage``), it never carries their content.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import sqlalchemy as sa
 
 from ....entity.persistence.assistant import AssistantConversation, AssistantTurn
 from ....persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
+from ....telemetry import usage
 from ..authz import Permission, require_permission
 from ..context import PrincipalType
 
@@ -112,13 +114,16 @@ class TurnRecorder:
     def row(self, context, conversation: dict) -> dict:
         full = conversation.get(FULL_RESULTS_KEY) or {}
         messages = []
-        calls = {}
+        # A confirmed call was proposed by an earlier turn than the one that runs it.
+        calls = {
+            call.get('id'): call.get('function') or {}
+            for message in conversation['messages']
+            for call in message.get('tool_calls') or []
+        }
         for message in conversation['messages']:
             if message.get(TURN_KEY) != self.uuid:
                 continue
             item = {key: value for key, value in message.items() if key != TURN_KEY}
-            for call in message.get('tool_calls') or []:
-                calls[call.get('id')] = call.get('function') or {}
             if message.get('role') == 'tool' and message.get('tool_call_id') in full:
                 item['content'] = full[message['tool_call_id']]
             messages.append(item)
@@ -299,6 +304,8 @@ class AssistantRecords:
         )
         if result.rowcount != 1:
             raise RecordsError('turn_not_found', 404)
+        if rating:
+            usage.inc(self.ap, context.workspace_uuid, 'assistant.feedback', rating=rating)
         return {'turn': turn_uuid, 'rating': rating, 'note': note if rating else None}
 
     async def export(
