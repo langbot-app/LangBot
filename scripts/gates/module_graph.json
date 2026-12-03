@@ -147,8 +147,8 @@
         },
         "core": {
           "coverage_tier": "sufficient",
-          "mutation_status": "not_run",
-          "refactor_admitted": false,
+          "mutation_status": "verified",
+          "refactor_admitted": true,
           "tests": [
             "tests/unit_tests/test_operation_trace_incremental.py",
             "tests/unit_tests/test_operation_trace_integrity.py",
@@ -156,7 +156,7 @@
             "tests/unit_tests/api/test_application_audit.py",
             "tests/unit_tests/api/test_plugin_audit_chain.py"
           ],
-          "notes": "E17 (operation_trace->core): TYPE_ONLY import in operation_trace/service.py (80.9%L/64.2%B) with thorough integrity, scope, and failure tests."
+          "notes": "E17 (operation_trace->core): service.py:43 is the sole direct Core import and supplies postponed annotations. Constructor, gate and queue mutants: 8 selected, 8 killed twice, 0 surviving or equivalent. Fresh imports in both orders, construction, API catalog and HTTP route registration passed on current code and an isolated TYPE_CHECKING variant (direct get_type_hints requires app binding). Native Linux verification: 151 passed in 2 independent runs across E17/E19 suites."
         }
       }
     },
@@ -185,14 +185,16 @@
           "notes": "E18 (persistence->api): persistence/legacy_migration.py covered by integration tests but 0% in unit coverage and lacks ExecutionContext rejection unit test."
         },
         "cloud": {
-          "coverage_tier": "partial",
-          "mutation_status": "not_run",
-          "refactor_admitted": false,
+          "coverage_tier": "sufficient",
+          "mutation_status": "verified",
+          "refactor_admitted": true,
           "tests": [
             "tests/unit_tests/persistence/test_release_migration.py",
-            "tests/integration/persistence/test_release_migration_postgres.py"
+            "tests/unit_tests/persistence/test_release_migration_boundaries.py",
+            "tests/integration/persistence/test_release_migration_postgres.py",
+            "tests/unit_tests/cloud/test_bootstrap.py"
           ],
-          "notes": "E19 (persistence->cloud): persistence/release_migration.py:12 happy dimensions tested, but invalid SUPPORTED_PGVECTOR_DIMENSIONS rejection at L152 is uncovered."
+          "notes": "E19 (persistence->cloud): S21 rechecked at the shared pgvector allowlist and dimension guards. Release migration killed 3/3 mutants and Cloud bootstrap killed 17/17 twice each, with 0 surviving or equivalent after closing 7 Cloud survivors in test_bootstrap.py. Fresh imports in both orders shared the same allowlist; native Linux verification passed 151 tests in 2 independent runs."
         },
         "core": {
           "coverage_tier": "partial",
