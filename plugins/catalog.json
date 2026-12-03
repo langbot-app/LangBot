@@ -50,7 +50,7 @@
   },
   {
     "id": "langbot-team/ACPAgentRunner",
-    "version": "0.1.22",
+    "version": "0.1.23",
     "category": "Runner",
     "path": "Runner/acp-agent-runner",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner"
@@ -64,7 +64,7 @@
   },
   {
     "id": "langbot-team/CodexAgent",
-    "version": "0.1.23",
+    "version": "0.1.24",
     "category": "Runner",
     "path": "Runner/codex-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent"

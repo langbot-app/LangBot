@@ -120,6 +120,55 @@ spec:
       type: string
       required: false
       default: ''
+    - name: model
+      label:
+        en_US: Model
+        zh_Hans: 模型
+      description:
+        en_US: Model the agent runs tasks with, as listed by the runtime (for example sonnet for Claude Code, gpt-5.5 for Codex, provider/model for OpenCode). Leave empty to use the runtime default.
+        zh_Hans: Agent 执行任务使用的模型，取值以运行时提供的列表为准（例如 Claude Code 用 sonnet，Codex 用 gpt-5.5，OpenCode 用 provider/model）。留空使用运行时默认模型。
+      type: string
+      required: false
+      default: ''
+    - name: thought-level
+      label:
+        en_US: Thinking Budget
+        zh_Hans: 思考预算
+      description:
+        en_US: Reasoning effort for the selected model. Runtimes offer different levels; the run fails with the available levels if the chosen one is not offered.
+        zh_Hans: 所选模型的思考强度。不同运行时提供的档位不同；所选档位不可用时，运行会失败并列出可用档位。
+      type: select
+      required: false
+      default: inherit
+      options:
+        - name: inherit
+          label:
+            en_US: Runtime Default
+            zh_Hans: 运行时默认
+        - name: minimal
+          label:
+            en_US: Minimal
+            zh_Hans: 最少
+        - name: low
+          label:
+            en_US: Low
+            zh_Hans: 低
+        - name: medium
+          label:
+            en_US: Medium
+            zh_Hans: 中
+        - name: high
+          label:
+            en_US: High
+            zh_Hans: 高
+        - name: xhigh
+          label:
+            en_US: Extra High
+            zh_Hans: 超高
+        - name: max
+          label:
+            en_US: Max
+            zh_Hans: 最大
     - name: advanced-settings
       label:
         en_US: Advanced Settings

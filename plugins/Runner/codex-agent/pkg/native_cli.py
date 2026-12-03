@@ -43,6 +43,7 @@ from pkg.steering import resume_checkpoint, run_with_steering
 SESSION_STATE_KEY = "external.codex_session_id"
 SUPPORTED_LOCATIONS = {"local", "remote-ssh", "daemon"}
 DEFAULT_TIMEOUT_SECONDS = 1800.0
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 CODEX_STDIO_LIMIT_BYTES = 16 * 1024 * 1024
 logger = logging.getLogger(__name__)
 
@@ -718,9 +719,17 @@ class NativeCodexRunner(Runner):
                 "sandbox-mode must be inherit, read-only, workspace-write, or danger-full-access",
                 code="codex.config_invalid",
             )
+        reasoning_effort = str(data.get("reasoning-effort", "inherit") or "inherit").strip()
+        if reasoning_effort not in {"inherit", *REASONING_EFFORTS}:
+            raise NativeCliError(
+                f"reasoning-effort must be inherit or one of: {', '.join(REASONING_EFFORTS)}",
+                code="codex.config_invalid",
+            )
         return {
             "location": location,
             "workspace": workspace,
+            "model": str(data.get("model") or "").strip(),
+            "reasoning_effort": "" if reasoning_effort == "inherit" else reasoning_effort,
             "command": str(data.get("command") or "codex"),
             "args": _parse_config_args(data.get("args-json") or data.get("args")),
             "env": {str(k): str(v) for k, v in _parse_json_object(data.get("env-json"), label="env-json").items()},
@@ -881,6 +890,8 @@ class NativeCodexRunner(Runner):
                     approval_grant=approval_grant,
                     initial_stdin=initial_stdin,
                     session_prompt=config["session_prompt"],
+                    model=config["model"],
+                    reasoning_effort=config["reasoning_effort"],
                 )
             ) as event_stream:
                 async for result in event_stream:
@@ -926,6 +937,8 @@ class NativeCodexRunner(Runner):
                 "approval_policy": config["approval_policy"],
                 "sandbox_mode": config["sandbox_mode"],
                 "session_prompt": config["session_prompt"],
+                "model": config["model"],
+                "reasoning_effort": config["reasoning_effort"],
                 "mcp_servers": config["mcp_servers"],
                 "langbot_assets_enabled": config["langbot_assets_enabled"],
                 "require_resume": ctx.runtime.metadata.get("recovery", {}).get("mode") == "resume",
@@ -997,6 +1010,8 @@ class NativeCodexDaemon(AgentRuntimeDaemonClient):
                         ),
                         initial_stdin=b"",
                         session_prompt=str(config.get("session_prompt") or ""),
+                        model=str(config.get("model") or ""),
+                        reasoning_effort=str(config.get("reasoning_effort") or ""),
                     )
                 ) as event_stream:
                     async for event in event_stream:
@@ -1031,6 +1046,8 @@ async def _run_cli_process(
     approval_grant: dict[str, str] | None = None,
     initial_stdin: bytes = b"",
     session_prompt: str = "",
+    model: str = "",
+    reasoning_effort: str = "",
 ) -> typing.AsyncGenerator[RunnerResult, None]:
     try:
         async with contextlib.aclosing(
@@ -1050,6 +1067,8 @@ async def _run_cli_process(
                 approval_grant=approval_grant,
                 initial_stdin=initial_stdin,
                 session_prompt=session_prompt,
+                model=model,
+                reasoning_effort=reasoning_effort,
             )
         ) as event_stream:
             async for event in event_stream:
@@ -1176,6 +1195,7 @@ class _CodexAppServerClient:
         sandbox_mode: str | None,
         require_resume: bool = False,
         session_prompt: str = "",
+        model: str = "",
     ) -> str:
         if resume_session_id:
             try:
@@ -1184,7 +1204,7 @@ class _CodexAppServerClient:
                     {
                         "threadId": resume_session_id,
                         "cwd": cwd,
-                        "model": None,
+                        "model": model or None,
                         "approvalPolicy": approval_policy,
                         "approvalsReviewer": "user" if approval_policy is not None else None,
                         "sandbox": sandbox_mode,
@@ -1212,7 +1232,7 @@ class _CodexAppServerClient:
         result = await self.request(
             "thread/start",
             {
-                "model": None,
+                "model": model or None,
                 "modelProvider": None,
                 "profile": None,
                 "cwd": cwd,
@@ -1236,8 +1256,15 @@ class _CodexAppServerClient:
         self.thread_id = thread_id
         return thread_id
 
-    async def start_turn(self, thread_id: str, prompt: str) -> None:
-        await self.request("turn/start", {"threadId": thread_id, "input": [{"type": "text", "text": prompt}]})
+    async def start_turn(self, thread_id: str, prompt: str, *, model: str = "", reasoning_effort: str = "") -> None:
+        params: dict[str, typing.Any] = {"threadId": thread_id, "input": [{"type": "text", "text": prompt}]}
+        # Turn-level overrides also stick to later turns of the thread, so a
+        # resumed thread follows the current runner config.
+        if model:
+            params["model"] = model
+        if reasoning_effort:
+            params["effort"] = reasoning_effort
+        await self.request("turn/start", params)
 
     async def read_stdout(self) -> None:
         assert self.process.stdout is not None
@@ -1513,6 +1540,8 @@ async def _run_cli_process_events(
     approval_grant: dict[str, str] | None = None,
     initial_stdin: bytes = b"",
     session_prompt: str = "",
+    model: str = "",
+    reasoning_effort: str = "",
 ) -> typing.AsyncGenerator[dict[str, typing.Any], None]:
     try:
         process = await asyncio.create_subprocess_exec(
@@ -1561,6 +1590,7 @@ async def _run_cli_process_events(
                 require_resume=require_resume
                 or bool(ctx and ctx.runtime.metadata.get("recovery", {}).get("mode") == "resume"),
                 session_prompt=session_prompt,
+                model=model,
             )
             if thread_id:
                 result_sequence += 1
@@ -1569,7 +1599,7 @@ async def _run_cli_process_events(
                     "sequence": result_sequence,
                     "data": {"key": SESSION_STATE_KEY, "value": thread_id, "scope": "conversation"},
                 }
-            await client.start_turn(thread_id, prompt)
+            await client.start_turn(thread_id, prompt, model=model, reasoning_effort=reasoning_effort)
             async for event in client.drain_events_until_done():
                 result_sequence += 1
                 event["sequence"] = result_sequence
