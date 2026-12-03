@@ -16,8 +16,16 @@ const runners = {
     {
       name: RUNNER,
       config: [
-        { name: 'model', type: 'model-fallback-selector', default: { primary: '', fallbacks: [] } },
-        { name: 'prompt', type: 'prompt-editor', default: [{ role: 'system', content: '' }] },
+        {
+          name: 'model',
+          type: 'model-fallback-selector',
+          default: { primary: '', fallbacks: [] },
+        },
+        {
+          name: 'prompt',
+          type: 'prompt-editor',
+          default: [{ role: 'system', content: '' }],
+        },
         { name: 'max-round', type: 'integer', default: 10 },
       ],
     },
@@ -26,9 +34,24 @@ const runners = {
 
 const graph = {
   nodes: [
-    { id: 'start', type: 'start', name: '', config: { type: 'command', command: 'weather' } },
-    { id: 'llm_1', type: 'llm', name: '', config: { model_uuid: '', prompt: 'x' } },
-    { id: 'tts_1', type: 'tts', name: '', config: { model_uuid: '', text: 'x' } },
+    {
+      id: 'start',
+      type: 'start',
+      name: '',
+      config: { type: 'command', command: 'weather' },
+    },
+    {
+      id: 'llm_1',
+      type: 'llm',
+      name: '',
+      config: { model_uuid: '', prompt: 'x' },
+    },
+    {
+      id: 'tts_1',
+      type: 'tts',
+      name: '',
+      config: { model_uuid: '', text: 'x' },
+    },
     {
       id: 'agent_1',
       type: 'agent',
@@ -36,17 +59,35 @@ const graph = {
       config: {
         agent: {
           runner: { id: RUNNER },
-          runner_config: { [RUNNER]: { model: { primary: '', fallbacks: [] }, prompt: [{ role: 'system', content: 'Be brief' }] } },
+          runner_config: {
+            [RUNNER]: {
+              model: { primary: '', fallbacks: [] },
+              prompt: [{ role: 'system', content: 'Be brief' }],
+            },
+          },
         },
       },
     },
-    { id: 'send_1', type: 'send', name: '', config: { bot_uuid: '', target_type: 'group', target_id: '{{ settings.group }}' } },
+    {
+      id: 'send_1',
+      type: 'send',
+      name: '',
+      config: {
+        bot_uuid: '',
+        target_type: 'group',
+        target_id: '{{ settings.group }}',
+      },
+    },
   ],
   edges: [{ from: 'start', to: 'llm_1' }],
 };
 
 test('bindTemplate fills models and keeps Agent instructions', () => {
-  const { graph: bound, unfilled } = market.bindTemplate(graph, { llm: 'm1' }, runners);
+  const { graph: bound, unfilled } = market.bindTemplate(
+    graph,
+    { llm: 'm1' },
+    runners,
+  );
   const nodes = Object.fromEntries(bound.nodes.map((node) => [node.id, node]));
   assert.equal(nodes.llm_1.config.model_uuid, 'm1');
   const agent = nodes.agent_1.config.agent.runner_config[RUNNER];
@@ -70,7 +111,11 @@ test('an Agent whose runner is missing falls back to the usual runner', () => {
         config: {
           agent: {
             runner: { id: 'plugin:someone/Other/default' },
-            runner_config: { 'plugin:someone/Other/default': { sys: [{ role: 'system', content: 'Keep it short' }] } },
+            runner_config: {
+              'plugin:someone/Other/default': {
+                sys: [{ role: 'system', content: 'Keep it short' }],
+              },
+            },
           },
         },
       },
@@ -81,7 +126,10 @@ test('an Agent whose runner is missing falls back to the usual runner', () => {
   const agent = bound.nodes[0].config.agent;
   assert.equal(agent.runner.id, RUNNER);
   assert.equal(agent.runner_config[RUNNER].prompt[0].content, 'Keep it short');
-  assert.deepEqual(agent.runner_config[RUNNER].model, { primary: 'm1', fallbacks: [] });
+  assert.deepEqual(agent.runner_config[RUNNER].model, {
+    primary: 'm1',
+    fallbacks: [],
+  });
 });
 
 test('pickLocale prefers the language, then its family, then English', () => {
