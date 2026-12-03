@@ -5,19 +5,25 @@ import asyncio
 import datetime as dt
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.api.http.service.bot import BotService
 from langbot.pkg.entity.persistence import agent_run, monitoring, user  # noqa: F401
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.bot import Bot
 from langbot.pkg.entity.persistence.schedule import (
     ScheduledTaskRun,
     ScheduledWorkspaceCounter,
 )
 from langbot.pkg.entity.persistence.workspace import Workspace
+from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
 from langbot.pkg.persistence.repositories.schedule import SchedulerRepository
+from langbot.pkg.persistence.tenant_uow import TenantScopeRequiredError
+from langbot.pkg.platform.schedule_executor import BotMessageScheduledExecutor
 from langbot.pkg.schedule.clock import FakeClock
 from langbot.pkg.schedule.engine import SchedulerEngine
 from langbot.pkg.schedule.spi import ErrorBucket, ExecutorRegistry, ScheduledExecutionResult
@@ -77,6 +83,87 @@ async def test_engine_uses_parser_for_cron_cursor_and_skips_misfires():
         late_run = await repository.list_tasks(WORKSPACE)
         assert len(calls) == 1
         assert any(item.last_run_status == 'misfired' for item in late_run)
+    finally:
+        await engine.dispose()
+
+
+async def test_cloud_runtime_bot_message_is_scoped_to_the_scheduled_workspace():
+    engine, _ = await _repository()
+    other_workspace = '00000000-0000-0000-0000-00000000000b'
+    bots = {WORKSPACE: 'bot-a', other_workspace: 'bot-b'}
+    message = [{'type': 'Plain', 'text': 'scheduled message'}]
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.insert(Workspace).values(
+                    uuid=other_workspace,
+                    instance_uuid='instance',
+                    name='Other workspace',
+                    slug='other',
+                    source='cloud_projection',
+                )
+            )
+            await connection.execute(
+                sa.insert(Bot),
+                [
+                    {
+                        'uuid': bot_uuid,
+                        'workspace_uuid': workspace_uuid,
+                        'name': bot_uuid,
+                        'description': '',
+                        'adapter': 'http_bot',
+                        'adapter_config': {},
+                        'enable': True,
+                    }
+                    for workspace_uuid, bot_uuid in bots.items()
+                ],
+            )
+
+        persistence = PersistenceManager(SimpleNamespace(), mode=PersistenceMode.CLOUD_RUNTIME)
+        persistence.db = SimpleNamespace(get_engine=lambda: engine)
+        send_message = AsyncMock()
+        runtime_bot = SimpleNamespace(adapter=SimpleNamespace(send_message=send_message))
+        ap = SimpleNamespace(
+            persistence_mgr=persistence,
+            platform_mgr=SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=runtime_bot)),
+        )
+        ap.bot_service = BotService(ap)
+        repository = SchedulerRepository(persistence)
+        clock = FakeClock(dt.datetime(2026, 1, 1, 9))
+        scheduler = SchedulerEngine(repository, clock=clock)
+        scheduler.registry.register('bot_message', BotMessageScheduledExecutor(ap))
+
+        for workspace_uuid, bot_uuid, expected in (
+            (WORKSPACE, bots[WORKSPACE], ('completed', None)),
+            (other_workspace, bots[other_workspace], ('completed', None)),
+            (other_workspace, bots[WORKSPACE], ('failed', 'bot_not_found')),
+        ):
+            task = await repository.create_task(
+                workspace_uuid,
+                name='Scheduled bot message',
+                schedule_type='interval',
+                interval_seconds=86400,
+                next_run_at=clock.utc_now(),
+                action_type='bot_message',
+                action_spec_json={
+                    'type': 'bot_message',
+                    'bot_uuid': bot_uuid,
+                    'target': {'target_type': 'person', 'target_id': workspace_uuid},
+                    'message_chain': message,
+                },
+            )
+            await scheduler.on_task_changed(task)
+            clock.advance(1)
+            await asyncio.gather(*await scheduler.tick_once())
+            [run] = await repository.list_runs(workspace_uuid, task.uuid)
+            assert (run.status, run.status_reason) == expected, run.error_message
+
+        assert [
+            (target_type, target_id, delivered.model_dump())
+            for target_type, target_id, delivered in (call.args for call in send_message.await_args_list)
+        ] == [('person', WORKSPACE, message), ('person', other_workspace, message)]
+        with pytest.raises(TenantScopeRequiredError):
+            await persistence.execute_async(sa.select(Bot.uuid))
     finally:
         await engine.dispose()
 

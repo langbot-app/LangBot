@@ -1,6 +1,7 @@
 name: Scheduled Tasks E2E and Soak
 
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       soak_seconds:
@@ -11,8 +12,21 @@ on:
   pull_request:
     paths:
       - 'src/langbot/pkg/schedule/**'
-      - 'src/langbot/pkg/workflow/schedule_executor.py'
       - 'src/langbot/pkg/persistence/repositories/schedule.py'
+      - 'src/langbot/pkg/entity/persistence/schedule.py'
+      - 'src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py'
+      - 'src/langbot/pkg/api/http/service/schedule*.py'
+      - 'src/langbot/pkg/api/http/service/workflow.py'
+      - 'src/langbot/pkg/api/http/controller/groups/schedules.py'
+      - 'src/langbot/pkg/agent/schedule_*.py'
+      - 'src/langbot/pkg/platform/schedule_*.py'
+      - 'src/langbot/pkg/box/schedule_executor.py'
+      - 'src/langbot/pkg/plugin/schedule_executor.py'
+      - 'src/langbot/pkg/workflow/schedule_executor.py'
+      - 'tests/unit_tests/schedule/**'
+      - 'tests/unit_tests/persistence/test_schedule_repository.py'
+      - 'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py'
+      - 'sdk/tests/api/test_scheduled_tasks.py'
       - 'tests/e2e/test_scheduled_tasks_*.py'
       - 'web/src/app/home/schedules/**'
       - 'web/tests/e2e/schedules.spec.ts'
@@ -25,6 +39,10 @@ jobs:
   scheduled-tasks-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      LANGBOT_SCHEDULE_E2E_LOG_DIR: .qa/scheduled-tasks-e2e/logs
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,31 +52,31 @@ jobs:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v4
       - run: uv sync --dev --frozen
-      - name: Select the CLI revision
-        id: cli-ref
-        run: |
-          if git ls-remote --exit-code --heads https://github.com/langbot-app/langbot-cli.git refs/heads/feat/scheduled-tasks; then
-            echo 'ref=feat/scheduled-tasks' >> "$GITHUB_OUTPUT"
-          else
-            status=$?
-            if [ "$status" -ne 2 ]; then exit "$status"; fi
-            echo 'ref=main' >> "$GITHUB_OUTPUT"
-          fi
       - id: lbctl
         uses: ./.github/actions/build-lbctl
         with:
-          ref: ${{ steps.cli-ref.outputs.ref }}
+          ref: main
       - name: Run scheduled tasks end to end
+        id: schedule-e2e
         env:
           LANGBOT_CLI_BIN: ${{ steps.lbctl.outputs.binary }}
         run: |
           uv run --no-sync pytest tests/e2e/test_scheduled_tasks_e2e.py -q -rs --junitxml=scheduled-tasks-e2e.xml
           python tools/verify_junit.py scheduled-tasks-e2e.xml
+      - name: Scan Core and Plugin Runtime logs
+        if: always() && steps.schedule-e2e.outcome != 'skipped'
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input "$LANGBOT_SCHEDULE_E2E_LOG_DIR/*.log" \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/scheduled-tasks-e2e
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: scheduled-tasks-e2e
-          path: scheduled-tasks-e2e.xml
+          path: |
+            scheduled-tasks-e2e.xml
+            .qa/scheduled-tasks-e2e/
+          include-hidden-files: true
 
   scheduled-tasks-webui-e2e:
     runs-on: ubuntu-latest
@@ -100,6 +118,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
       LANGBOT_SCHEDULE_SOAK: '1'
       LANGBOT_SCHEDULE_SOAK_REQUIRE_PG: '1'
       LANGBOT_SCHEDULE_SOAK_SECONDS: ${{ inputs.soak_seconds || '120' }}
