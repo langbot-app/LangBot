@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import datetime as dt
 import inspect
@@ -365,6 +366,12 @@ class SchedulerEngine:
         except (AttributeError, TypeError, ValueError, OverflowError):
             return None
 
+    async def _run_action(self, action_type: str, context: ScheduledExecutionContext) -> ScheduledExecutionResult:
+        # Entered inside the action's own task: a persistence scope belongs to the task that opened it.
+        scope = getattr(self.repository, 'execution_scope', None)
+        async with scope(context.workspace_uuid) if callable(scope) else contextlib.nullcontext():
+            return await self.registry.execute(action_type, context)
+
     async def _execute_run(self, run: Any, task: Any) -> ScheduledExecutionResult:
         workspace_uuid = self._value(run, 'workspace_uuid', self._value(task, 'workspace_uuid', ''))
         task_uuid = self._value(run, 'task_uuid', self._value(task, 'uuid', ''))
@@ -388,7 +395,7 @@ class SchedulerEngine:
         )
         run_uuid = context.run_uuid
         action = asyncio.ensure_future(
-            asyncio.wait_for(self.registry.execute(action_type, context), timeout=context.timeout_seconds)
+            asyncio.wait_for(self._run_action(action_type, context), timeout=context.timeout_seconds)
         )
         if run_uuid:
             self._running_actions[run_uuid] = action

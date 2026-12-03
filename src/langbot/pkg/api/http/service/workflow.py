@@ -469,9 +469,11 @@ class WorkflowService:
         for binding in await service.list_active_execution_bindings():
             workspace_uuid = binding.workspace_uuid
             context = await self.execution_context_for_workspace(workspace_uuid)
-            rows = await self.ap.persistence_mgr.execute_async(
-                scope_statement(sqlalchemy.select(model), model, context)
-            )
+            # Startup has no request scope, which Cloud persistence requires.
+            async with scheduler_mgr.repository.execution_scope(workspace_uuid):
+                rows = await self.ap.persistence_mgr.execute_async(
+                    scope_statement(sqlalchemy.select(model), model, context)
+                )
             for row in rows.all():
                 try:
                     await self._reconcile_schedules(workspace_uuid, row.uuid, self._serialize(row))

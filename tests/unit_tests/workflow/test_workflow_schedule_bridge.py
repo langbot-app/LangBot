@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -18,6 +19,9 @@ class _MemoryRepo:
         self.tasks: dict[str, dict] = {}
         self.targets: dict[tuple[str, int], dict] = {}
         self._seq = 0
+
+    def execution_scope(self, _workspace_uuid: str):
+        return contextlib.nullcontext()
 
     async def list_tasks(self, workspace_uuid: str, *, include_archived: bool = False):
         return [
@@ -295,3 +299,56 @@ async def test_once_schedule_start_runs_at_the_wall_time_of_the_workflow_zone():
     assert task['name'] == 'Launch'
     assert schedule_due(trigger, dt.datetime(2030, 4, 1, 9, 30))
     assert not schedule_due(trigger, dt.datetime(2030, 4, 1, 9, 31))
+
+
+@pytest.mark.asyncio
+async def test_schedules_run_inside_a_tenant_scope_on_cloud(tmp_path):
+    """Cloud persistence rejects unscoped queries, and neither startup nor the engine has a request scope."""
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.entity.persistence.workflow import Workflow
+    from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
+    from langbot.pkg.persistence.repositories.schedule import SchedulerRepository
+    from langbot.pkg.schedule.engine import SchedulerEngine
+
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "cloud.db"}')
+    async with engine.begin() as conn:
+        await conn.run_sync(lambda sync: Workflow.__table__.create(sync))
+        await conn.execute(
+            sa.insert(Workflow).values(uuid='wf-1', workspace_uuid='ws-1', name='A', graph={'nodes': [], 'edges': []})
+        )
+    persistence = PersistenceManager(SimpleNamespace(), mode=PersistenceMode.CLOUD_RUNTIME)
+    persistence.db = SimpleNamespace(get_engine=lambda: engine)
+    warnings = []
+    ap = SimpleNamespace(
+        persistence_mgr=persistence,
+        workspace_service=SimpleNamespace(
+            list_active_execution_bindings=AsyncMock(return_value=[SimpleNamespace(workspace_uuid='ws-1')]),
+            get_execution_binding=AsyncMock(return_value=SimpleNamespace(instance_uuid='i', placement_generation=1)),
+        ),
+        logger=SimpleNamespace(warning=warnings.append, exception=warnings.append),
+    )
+    repository = SchedulerRepository(persistence)
+    ap.scheduler_mgr = SchedulerEngine(repository, logger=ap.logger)
+    service = ap.workflow_service = WorkflowService(ap)
+    service._reconcile_schedules = AsyncMock()
+    try:
+        assert await service.reconcile_all_schedules() == 1
+
+        async def load(context):
+            workflow = await service.get_workflow(
+                await service.execution_context_for_workspace(context.workspace_uuid), 'wf-1'
+            )
+            return {'status': 'completed', 'result_summary': workflow['name']}
+
+        ap.scheduler_mgr.registry.register('workflow', load)
+        ap.scheduler_mgr._complete = AsyncMock(return_value=False)
+        result = await ap.scheduler_mgr.execute_run(
+            {'uuid': 'run-1', 'workspace_uuid': 'ws-1', 'task_uuid': 'task-1'},
+            {'uuid': 'task-1', 'action_type': 'workflow'},
+        )
+        assert (result.status, result.result_summary) == ('completed', 'A'), result.error_message
+        assert not warnings
+    finally:
+        await engine.dispose()

@@ -6,6 +6,7 @@ Callers receive domain records and never need to inspect the active dialect.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import inspect
 import typing
@@ -87,6 +88,12 @@ class SchedulerRepository:
         if callable(getattr(self.persistence, 'tenant_write_uow', None)):
             return self.persistence.tenant_write_uow(workspace_uuid, operation='schedule')
         return TenantUnitOfWork(self.engine, workspace_uuid)
+
+    def execution_scope(self, workspace_uuid: str):
+        """Database scope of one scheduled action; Cloud persistence rejects unscoped access."""
+        if getattr(getattr(self.persistence, 'mode', None), 'value', None) == 'cloud_runtime':
+            return self.persistence.tenant_scope(workspace_uuid)
+        return contextlib.nullcontext()
 
     def _read_uow(self, workspace_uuid: str):
         if callable(getattr(self.persistence, 'tenant_uow', None)):
