@@ -358,6 +358,14 @@ def test_workflow_payload_unbinds_accounts_tables_and_params():
             {'key': 'group_id', 'type': 'choice', 'value': '987654', 'options': '987654, 123456'},
             {'key': 'where', 'label': '群号', 'type': 'choice', 'value': '', 'options': ['987654']},
             {'key': 'kind', 'label': '账号类型', 'type': 'choice', 'value': '企业', 'options': '企业,个人'},
+            {
+                'key': 'plan',
+                'label': '账号类型',
+                'type': 'choice',
+                'value': 'enterprise',
+                'options': 'enterprise,personal',
+            },
+            {'key': 'notify', 'label': 'Admin ID', 'type': 'text', 'value': 'boss@corp.example'},
             {'key': 'city_id', 'label': '城市代码', 'type': 'text', 'value': '101010100'},
             {'key': 'group', 'type': 'text', 'value': '987654'},
             {'key': 'limit', 'label': 'Daily limit', 'type': 'number', 'value': '100000'},
@@ -371,8 +379,8 @@ def test_workflow_payload_unbinds_accounts_tables_and_params():
     assert configs[5]['params'] == {'city_id': '101010100', 'userId': '', 'to': ''}
     assert configs[6]['agent']['runner_config'] == {'r': {'api-key': '', 'base-url': 'https://x.com'}}
     settings = result['payload']['graph']['settings']
-    assert [item['value'] for item in settings] == ['', '', '', '', '企业', '101010100', '', '100000']
-    assert [item['options'] for item in settings if 'options' in item] == ['', [], '企业,个人']
+    assert [item['value'] for item in settings] == ['', '', '', '', '企业', 'enterprise', '', '101010100', '', '100000']
+    assert [item['options'] for item in settings if 'options' in item] == ['', [], '企业,个人', 'enterprise,personal']
     assert {'n0', 'n2', 'n3', 'n4', 'n5', 'n6', ''} == {entry['node_id'] for entry in result['cleared']}
     assert findings == []
 

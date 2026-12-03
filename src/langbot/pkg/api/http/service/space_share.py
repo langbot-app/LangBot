@@ -466,7 +466,8 @@ def _account_setting(item: dict) -> bool:
     # A plain "group" or "Account" may also be a type or a name; only clear what looks like an id.
     parts = [part.strip() for value in values for part in re.split(r'[,，\s]+', value)]
     if _ACCOUNT_LABEL.search(str(item.get('label') or '')):
-        return any(re.fullmatch(r'[\w@.+:-]{4,}', part, re.A) for part in parts)
+        # "Account type: enterprise" names a kind; an account itself carries digits or an @.
+        return any(re.fullmatch(r'[\w@.+:-]{4,}', part, re.A) and re.search(r'\d|@', part) for part in parts)
     return _ACCOUNT_WORD.search(key) is not None and any(re.search(r'\d{5,}', part) for part in parts)
 
 
