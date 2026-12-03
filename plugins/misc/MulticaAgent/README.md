@@ -108,6 +108,40 @@ langbot-app/LangBot#2954; earlier Core versions deliver just the answer.
 at its end. Platforms without streamed replies receive that message once, when the
 run ends; use `messages` there.
 
+## Issue lookup in groups
+
+When a group message contains a Multica issue identifier such as `LANG-123`, the bot
+replies with the issue's title, status, priority, due date, a short excerpt of the
+description and a link:
+
+```
+📌 LANG-123 Fix login timeout
+Status: In progress · Priority: High
+Users are logged out after five minutes...
+https://multica.ai/langbot-app/issues/LANG-123
+```
+
+It is off until you configure it in the plugin settings, and the plugin must be enabled
+on the bot (**Event routing → Plugins**). The bot does not need to be mentioned, and the
+message still reaches the bot's Chat or Agent as usual.
+
+| Field | Default | Description |
+| --- | --- | --- |
+| issue-groups | [] | Groups where the lookup is on: `<group ID>`, or `<group ID>=<workspace UUID>` for a group on another workspace. `*` covers every group without its own entry. Empty = off |
+| issue-api-token | '' | Multica personal access token used to read issues |
+| issue-workspace-id | '' | Workspace UUID for groups without their own |
+| issue-server-url | https://api.multica.ai | Multica API URL |
+| issue-app-url | https://multica.ai | Web URL for the link; empty omits it |
+
+- The identifier prefix is never configured: it is read from the group's workspace (and
+  refreshed every 10 minutes), so `GPT-5` or another workspace's `ABC-12` is ignored.
+- **Everyone in a listed group can read any issue the token can see.** List only groups
+  whose members may, and be careful with `*`.
+- Case is ignored. Identifiers inside branch names (`LANG-123-retry`) are not matched.
+- At most 3 issues per message; the same issue is shown at most once per 5 minutes in a
+  group. Unknown issues and Multica errors are never reported in the group (errors are logged).
+- The message waits for the lookup (10 seconds at most) before the bot processes it.
+
 ## Behavior notes
 
 - Agent runs can take minutes; when `timeout` expires the run fails but the task
