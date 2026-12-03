@@ -46,7 +46,7 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 # Personal data: a warning the user must acknowledge, not a block.
 _PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ('email', re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')),
+    ('email', re.compile(r'\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}\b')),
     ('phone', re.compile(r'(?<!\d)(?:\+?86[- ]?)?1[3-9]\d{9}(?!\d)')),
     ('private_url', re.compile(r'https?://(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)[^\s"\']*')),
 ]
@@ -555,6 +555,15 @@ def build_workflow_payload(workflow: dict, *, language: str = '') -> tuple[dict,
         settings.append(item)
     if 'settings' in graph:
         graph['settings'] = settings
+    payload = {
+        'schema': WORKFLOW_SCHEMA,
+        'emoji': str(workflow.get('emoji') or '')[:16],
+        'language': str(language or '')[:16],
+        'timezone': str(workflow.get('timezone') or '')[:64],
+        'graph': graph,
+    }
+    if len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_WORKFLOW_BYTES:
+        raise ShareError('The workflow is larger than 256 KB')
     findings: list[dict] = []
     for path, text in _strings(graph, 'graph'):
         findings.extend(scan_text(text, where=path))
@@ -567,15 +576,6 @@ def build_workflow_payload(workflow: dict, *, language: str = '') -> tuple[dict,
                     where = f'graph.nodes[{index}].config.cases'
                     excerpt = _mask(str(rule['right']))
                     findings.append({'kind': 'account', 'severity': 'warn', 'where': where, 'excerpt': excerpt})
-    payload = {
-        'schema': WORKFLOW_SCHEMA,
-        'emoji': str(workflow.get('emoji') or '')[:16],
-        'language': str(language or '')[:16],
-        'timezone': str(workflow.get('timezone') or '')[:64],
-        'graph': graph,
-    }
-    if len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_WORKFLOW_BYTES:
-        raise ShareError('The workflow is larger than 256 KB')
     return {'payload': payload, 'cleared': cleared}, _shown(findings)
 
 

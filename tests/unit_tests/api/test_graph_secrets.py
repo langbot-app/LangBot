@@ -1,5 +1,7 @@
 """A graph read with masked secrets still works when it is sent back."""
 
+import time
+
 import pytest
 
 from langbot.pkg.api.graph_secrets import is_graph, redact_graph
@@ -86,3 +88,15 @@ def test_only_graphs_are_treated_as_graphs():
     assert is_graph(graph())
     assert not is_graph({'nodes': [{'api_key': 'x'}], 'edges': []})
     assert redact_secrets({'nodes': [{'api_key': 'x'}], 'edges': []})['nodes'][0]['api_key'] == '***'
+
+
+@pytest.mark.parametrize('unit', ['a', 'a-', 'a.', '{{', '{%', '?', '?a={{', 'a:{{', 'a://', 'a '])
+def test_long_values_are_scanned_in_linear_time(unit):
+    from langbot.pkg.api.graph_secrets import credential_literals
+
+    text = (unit * 200_000)[:200_000]
+    nodes = [{'type': 'http', 'config': {'url': text, 'body': text}}, {'type': 'code', 'config': {'code': text}}]
+    started = time.monotonic()
+    list(credential_literals({'nodes': nodes, 'edges': []}))
+    redact_graph({'nodes': nodes, 'edges': []})
+    assert time.monotonic() - started < 10

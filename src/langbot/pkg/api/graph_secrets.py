@@ -12,7 +12,8 @@ import re
 from .secrets import SECRET_MASK, _is_sensitive_url_query_key, _normalize_key, is_sensitive_key, is_url_key
 
 _USERINFO = re.compile(r'^([a-z][a-z0-9+.-]*://)([^/@\s]+)@', re.I)
-_QUERY = re.compile(r'([?&])([^=&#\s]+)=((?:\{\{.*?\}\}|[^&#\s])*)')
+# These run over whole steps, so each is bounded: a long value must not stall the event loop.
+_QUERY = re.compile(r'([?&])([^=&#\s?]{1,128})=((?:\{\{(?:(?!\{\{).)*?\}\}|[^&#\s])*)')
 
 
 def is_graph(value) -> bool:
@@ -24,7 +25,7 @@ def is_graph(value) -> bool:
     )
 
 
-_TEMPLATE = re.compile(r'\{\{.*?\}\}|\{%.*?%\}', re.S)
+_TEMPLATE = re.compile(r'\{\{(?:(?!\{\{).)*?\}\}|\{%(?:(?!\{%).)*?%\}', re.S)
 
 
 def _literal(value) -> bool:
@@ -147,11 +148,11 @@ def masked_leftovers(graph: dict) -> list[str]:
     ]
 
 
-_USERINFO_ANYWHERE = re.compile(r'\b[a-z][a-z0-9+.-]*://[^/@\s"\']*\w[^/@\s"\']*@', re.I)
+_USERINFO_ANYWHERE = re.compile(r'://([^/@\s"\']{1,512})@')
 # name=value, "name": "value", name: value … inside a request body, code or prose.
 _ASSIGNMENT = re.compile(
-    r"""(?P<name>[A-Za-z][\w-]*)["']?\s*\]?\s*[:=]\s*"""
-    r"""(?:"(?P<double>[^"\n]*)"|'(?P<single>[^'\n]*)'|(?P<bare>(?:\{\{.*?\}\}|[^\s"'&,;{}()\[\]])+))"""
+    r"""(?<![\w-])(?P<name>[A-Za-z_][\w-]{0,127})["']?\s{0,8}\]?\s{0,8}[:=]\s{0,8}"""
+    r"""(?:"(?P<double>[^"\n]*)"|'(?P<single>[^'\n]*)'|(?P<bare>(?:\{\{(?:(?!\{\{).)*?\}\}|[^\s"'&,;{}()\[\]])+))"""
 )
 # Names that are as often plain data ("sort by key", a stock code) as credentials.
 _AMBIGUOUS = frozenset({'key', 'keys', 'code'})
@@ -168,7 +169,7 @@ def _token_kind(name: str, value: str) -> bool:
 
 def _text_credentials(text: str, *, strict: bool, quoted: bool):
     """(name, severity) of credentials written next to their name inside a text."""
-    if _USERINFO_ANYWHERE.search(_TEMPLATE.sub('', text)):
+    if any(re.search(r'\w', match[1]) for match in _USERINFO_ANYWHERE.finditer(_TEMPLATE.sub('', text))):
         yield 'url user', 'block'
     for match in _QUERY.finditer(text):
         if _is_sensitive_url_query_key(match[2]) and _literal(match[3]) and not _token_kind(match[2], match[3]):
