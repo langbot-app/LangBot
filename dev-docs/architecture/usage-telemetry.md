@@ -96,4 +96,4 @@ Core 新增一个未在文档中公开的环境变量 `LANGBOT_TELEMETRY_HEARTBE
 ### 6. 工作流（2026-12，LANG-746）
 
 - `api.call` 的 MCP group 增加 `mcp:workflow`、`mcp:schedule`。
-- 执行链：一次在事件链内的工作流运行，在链上记一个 `family=runner, operation=execute, mode=workflow, runner=workflow` 节点（outcome success/failed，error 已脱敏）；机器人路由投递时还有 `event_route` 节点 `mode=workflow`。Space 的节点 mode 白名单必须包含 `workflow`。
+- 执行链：每次工作流运行都属于一条执行链。机器人事件触发的运行沿用该事件的链；定时、Webhook 和试运行没有平台事件，由 `WorkflowService._execute_traced` 自建一条链，根节点是模拟的 `platform_event`（`schedule.triggered` / `webhook.received` / `message.received`，`synthetic=true`），试运行标记 `debug=true`、`origin=webui|api`。运行在链上记一个 `family=runner, operation=execute, mode=workflow, runner=workflow` 节点（outcome success/failed/cancelled，步骤里的 Agent、工具和平台 API 节点都挂在它下面，error 已脱敏）；机器人路由投递时还有 `event_route` 节点 `mode=workflow`。Space 的节点 mode 白名单必须包含 `workflow`。
