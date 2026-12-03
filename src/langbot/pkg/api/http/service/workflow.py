@@ -39,7 +39,10 @@ from ...application.workflow_operations import bind
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.values import YES_NO
 from ....telemetry import usage as telemetry_usage
+from ....telemetry.execution import describe_exception, is_cancellation
+from ....telemetry.execution import ingress as execution_ingress
 from ....telemetry.execution import record as record_execution
+from ....telemetry.trace import stage_scope
 from ....i18n.workspace import get_workspace_language
 from ....entity.persistence.model import ASRModel, LLMModel, TTSModel
 from ....storage.media import MediaCache
@@ -719,7 +722,7 @@ class WorkflowService:
         runtime = kwargs.get('runtime')
         user, session = kwargs.get('user_id'), kwargs.get('session_id')
         if not user or not session or getattr(runtime, 'test', False) or getattr(runtime, 'depth', 0):
-            return await self._execute(execution_context, workflow_uuid, **kwargs)
+            return await self._execute_traced(execution_context, workflow_uuid, **kwargs)
         key = (workflow_uuid, execution_context.bot_uuid, session, user)
         # Nobody holds an idle lock, so it goes away by itself.
         lock = self._queues.get(key)
@@ -743,16 +746,75 @@ class WorkflowService:
         try:
             if runtime is not None:
                 runtime.pause = pause
-            return await self._execute(execution_context, workflow_uuid, **kwargs)
+            return await self._execute_traced(execution_context, workflow_uuid, **kwargs)
         finally:
             if held:
                 lock.release()
+
+    async def _execute_traced(self, execution_context, workflow_uuid, **kwargs):
+        """Run a workflow as one Runner step of its execution chain.
+
+        A bot event already owns a chain. Schedules, webhooks and test runs have
+        none, so the run opens one at the virtual event it stands for.
+        """
+        trigger = kwargs.get('trigger_type')
+        test = trigger == 'test' or getattr(kwargs.get('runtime'), 'test', False)
+        principal = getattr(execution_context, 'trigger_principal', None)
+        if test:
+            by_api_key = getattr(principal, 'principal_type', None) == PrincipalType.API_KEY
+            origin = 'api' if by_api_key else 'webui'
+        else:
+            origin = 'api' if trigger == 'webhook' else 'platform'
+        execution_uuid = str(uuid.uuid4())
+        failure = None
+        with execution_ingress(
+            self.ap,
+            'completed',
+            execution_context,
+            execution_uuid,
+            debug=test,
+            origin=origin,
+            synthetic_event={'schedule': 'schedule.triggered', 'webhook': 'webhook.received'}.get(
+                trigger, 'message.received'
+            ),
+        ) as binding:
+            if binding.created and not test and getattr(execution_context, 'bot_uuid', None):
+                binding.state.adapter = getattr(kwargs.get('message_context'), 'platform', '') or ''
+            with stage_scope() as node:
+                outcome, error = 'success', ''
+                try:
+                    return await self._execute(
+                        execution_context, workflow_uuid, execution_uuid=execution_uuid, **kwargs
+                    )
+                except WorkflowExecutionFailedError as exc:
+                    # Raised again outside the chain: the message is the whole
+                    # reason and its secrets are already hidden.
+                    outcome, error, failure = 'failed', exc.message, exc
+                except BaseException as exc:
+                    outcome = 'cancelled' if is_cancellation(exc) else 'failed'
+                    error = describe_exception(exc)
+                    raise
+                finally:
+                    record_execution(
+                        self.ap,
+                        execution_context,
+                        family='runner',
+                        operation='execute',
+                        mode='workflow',
+                        runner='workflow',
+                        outcome=outcome,
+                        synthetic=test,
+                        error=error,
+                        node=node,
+                    )
+        raise failure
 
     async def _execute(
         self,
         execution_context,
         workflow_uuid,
         *,
+        execution_uuid,
         trigger_type,
         message_context,
         session_id,
@@ -768,7 +830,6 @@ class WorkflowService:
             raise ValueError('Workflow not found')
         graph = workflow['graph'] if graph is None else upgrade_graph(graph)
         triggers = derive_triggers(graph)
-        execution_uuid = str(uuid.uuid4())
         # Long enough not to blank out ordinary words.
         secrets = [value for value in secret_settings(graph).values() if len(value) >= 4]
         runtime = runtime or WorkflowRuntime(execution_context)
@@ -1018,16 +1079,6 @@ class WorkflowService:
                     step=step.get('node_type', ''),
                     outcome='failed' if step.get('status') == 'failed' else 'ok',
                 )
-            record_execution(
-                self.ap,
-                context,
-                family='runner',
-                operation='execute',
-                mode='workflow',
-                runner='workflow',
-                outcome='failed' if error else 'success',
-                error=error or '',
-            )
         except Exception:
             pass
 
