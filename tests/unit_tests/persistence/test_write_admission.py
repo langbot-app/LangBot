@@ -312,3 +312,97 @@ async def test_cancelling_active_driver_call_retains_memory_checkout():
             assert (await conn.exec_driver_sql('SELECT count(*) FROM retained')).scalar_one() == 0
     finally:
         await memory.dispose()
+
+
+async def test_independent_write_retry_does_not_poison_outer_tenant_uow(tmp_path):
+    import sqlalchemy as sa
+    from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
+
+    metadata = sa.MetaData()
+    outer_rows = sa.Table('outer_rows', metadata, sa.Column('id', sa.Integer, primary_key=True))
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path}/uow_retry.db')
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(metadata.create_all)
+            await connection.exec_driver_sql('CREATE TABLE scope_rows (id INTEGER PRIMARY KEY)')
+
+        attempts = 0
+
+        @event.listens_for(engine.sync_engine, 'before_cursor_execute')
+        def busy_once(conn, cursor, statement, parameters, context, many):
+            nonlocal attempts
+            if 'INSERT INTO scope_rows' in statement:
+                attempts += 1
+                if attempts == 1:
+                    err = sqlite3.OperationalError('database is locked')
+                    err.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                    raise err
+
+        async with TenantUnitOfWork(engine, 'workspace-a') as uow:
+            await run_write_transaction(
+                engine,
+                lambda session: session.execute(text('INSERT INTO scope_rows VALUES (1)')),
+                operation_name='lease.register_scope',
+                base_delay_seconds=0,
+                reuse_owned_slot=True,
+            )
+            await uow.execute(sa.insert(outer_rows).values(id=1))
+
+        assert attempts == 2
+        async with engine.connect() as connection:
+            assert (await connection.exec_driver_sql('SELECT id FROM scope_rows')).scalars().all() == [1]
+            assert (await connection.exec_driver_sql('SELECT id FROM outer_rows')).scalars().all() == [1]
+    finally:
+        await engine.dispose()
+
+
+async def test_nullpool_skips_redundant_busy_timeout_restore_on_close(tmp_path):
+    from sqlalchemy.pool import NullPool
+
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path}/nullpool.db', poolclass=NullPool)
+    try:
+
+        @event.listens_for(engine.sync_engine, 'connect')
+        def configure(dbapi_connection, _record):
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute('PRAGMA busy_timeout=7000')
+            finally:
+                cursor.close()
+
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql('CREATE TABLE writes (id INTEGER PRIMARY KEY)')
+
+        pragmas = []
+
+        @event.listens_for(engine.sync_engine, 'before_cursor_execute')
+        def record_pragmas(conn, cursor, statement, parameters, context, many):
+            if statement.startswith('PRAGMA busy_timeout='):
+                pragmas.append(statement)
+
+        await run_write_transaction(engine, lambda session: session.execute(text('INSERT INTO writes VALUES (1)')))
+        assert any(stmt != 'PRAGMA busy_timeout=7000' for stmt in pragmas)
+        assert 'PRAGMA busy_timeout=7000' not in pragmas
+    finally:
+        await engine.dispose()
+
+
+async def test_slow_cleanup_above_attempt_slice_completes_without_invalidation(engine, monkeypatch):
+    execute = AsyncConnection.exec_driver_sql
+    invalidated = []
+
+    async def slow_restore(connection, statement, *args, **kwargs):
+        if statement == 'PRAGMA busy_timeout=7000':
+            await asyncio.sleep(0.35)
+        return await execute(connection, statement, *args, **kwargs)
+
+    @event.listens_for(engine.sync_engine, 'invalidate')
+    def record_invalidation(connection, record, exception):
+        invalidated.append(True)
+
+    monkeypatch.setattr(AsyncConnection, 'exec_driver_sql', slow_restore)
+    await run_write_transaction(engine, lambda session: session.execute(text('INSERT INTO writes VALUES (9)')))
+    assert invalidated == []
+    async with engine.connect() as connection:
+        assert (await connection.exec_driver_sql('PRAGMA busy_timeout')).scalar_one() == 7000
+        assert (await connection.exec_driver_sql('SELECT id FROM writes')).scalars().all() == [9]
