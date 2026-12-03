@@ -1017,9 +1017,20 @@ class AssistantService:
                                 data = str(item.get('data', ''))
                                 if mime.startswith('image/'):
                                     content.append({'type': 'text', 'text': f'\n[Attached image: {name}]'})
-                                    content.append({'type': 'image_base64', 'image_base64': f'data:{mime};base64,{data}', 'file_name': name})
+                                    content.append(
+                                        {
+                                            'type': 'image_base64',
+                                            'image_base64': f'data:{mime};base64,{data}',
+                                            'file_name': name,
+                                        }
+                                    )
                                 else:
-                                    content.append({'type': 'text', 'text': f'\n\nExtracted text from attachment {json.dumps(name)}:\n{item["_extracted_text"]}'})
+                                    content.append(
+                                        {
+                                            'type': 'text',
+                                            'text': f'\n\nExtracted text from attachment {json.dumps(name)}:\n{item["_extracted_text"]}',
+                                        }
+                                    )
                             serialized = Message(role='user', content=content).model_dump(mode='json')
                             if note:
                                 serialized['page'] = note
