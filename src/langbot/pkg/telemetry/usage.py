@@ -90,9 +90,9 @@ ENUMS = {
     'trigger': WORKFLOW_TRIGGERS,
     'step': WORKFLOW_STEPS,
     'hit': ('empty', 'nonempty'),
-    'type': ('prompt', 'skill', 'mcp', 'plugin'),
+    'type': ('prompt', 'skill', 'mcp', 'plugin', 'workflow'),
     'mode': ('new', 'update'),
-    'kind': ('messaging', 'agent', 'other'),
+    'kind': ('messaging', 'agent', 'workflow', 'other'),
     'source': ('market', 'community', 'local', 'github', 'other'),
     'unfilled': ('yes', 'no'),
 }
@@ -208,7 +208,7 @@ def normalize(metric: str, dims: dict) -> tuple:
             if name == 'outcome' and metric != 'kb.file.ingest':
                 allowed = ('ok', 'failed')
             if name == 'type' and metric == 'ugc.install':
-                allowed = ('plugin', 'mcp', 'skill')
+                allowed = ('plugin', 'mcp', 'skill', 'workflow')
             value = value if value in allowed else 'other'
         values.append(value)
     return tuple(values)

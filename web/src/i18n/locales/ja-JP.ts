@@ -5587,6 +5587,45 @@ const jaJP = {
     dismiss: '閉じる',
   },
   workflows: {
+    market: {
+      title: 'テンプレートマーケット',
+      hint: 'LangBot Space で共有されたワークフロー。選んですぐ使えます',
+      browse: 'すべて見る',
+      search: 'ワークフローテンプレートを検索',
+      allTriggers: 'すべて',
+      empty: 'テンプレートが見つかりません',
+      loadError: 'テンプレートマーケットに接続できません',
+      use: 'このテンプレートを使う',
+      uses: '{{count}} 回使用',
+      steps: '{{count}} ステップ',
+      requirementsTitle: '必要なもの：',
+      settingsTitle: '調整できる設定：',
+      openInSpace: 'LangBot Space で見る',
+      applied:
+        'テンプレート「{{name}}」を適用しました。確認して保存すると有効になります',
+      unfilled:
+        '{{count}} 個のステップは手動で選択が必要です（ボット、ナレッジベースなど）',
+      share: 'テンプレートマーケットに共有',
+      useTitle: 'ワークフローテンプレートを使う',
+      useHint:
+        'このワークスペースに無効状態のワークフローを作成し、モデルは自動で選択します。確認してから有効にしてください。',
+      createFromTemplate: 'ワークフローを作成',
+      created: 'ワークフロー「{{name}}」を作成しました',
+      notFound: 'テンプレートが存在しないか、公開停止されています',
+      noPermission:
+        'このワークスペースでワークフローを作成するには管理権限が必要です。',
+      requirements: {
+        model: 'モデル',
+        agent: 'Agent',
+        bot: 'ボット',
+        knowledge_base: 'ナレッジベース',
+        processor: '他のプロセッサ',
+        tool: 'ツール',
+        data_table: 'データテーブル',
+        sandbox: 'サンドボックス',
+        network: 'インターネット',
+      },
+    },
     badge: 'ワークフロー',
     title: 'ワークフロー',
     description:
@@ -6968,6 +7007,14 @@ const jaJP = {
       'この Workspace では閲覧のみ可能です。管理者に依頼するか、管理できる Workspace に切り替えてください。',
   },
   spaceShare: {
+    workflowTitle: 'ワークフローをテンプレートマーケットに共有',
+    workflowDescription:
+      'LangBot Space のテンプレートマーケットに公開し、他の人がワンクリックで使えるようにします。シークレット設定の値、Webhook シークレット、このワークスペースのモデル・ボット・ナレッジベースはアップロードされません。',
+    workflowSaveFirst:
+      '未保存の変更があります。共有されるのは保存済みの版なので、先に保存してください。',
+    workflowCleared:
+      'このワークスペースへの紐付けを {{count}} 件削除しました。利用者が自分で選びます',
+    workflowSteps: '{{count}} ステップ',
     modeNew: '新規として公開',
     modeUpdate: '既存を更新（{{count}}）',
     pickExisting: '更新する投稿を選択',

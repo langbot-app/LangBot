@@ -131,3 +131,134 @@ def test_unfilled_mcp_placeholders_lists_names_only():
     assert unfilled_mcp_placeholders(extra) == ['API_KEY', 'TOKEN']
     assert unfilled_mcp_placeholders({'url': 'https://mcp.example.com/mcp', 'headers': {'A': 'real'}}) == []
     assert unfilled_mcp_placeholders(None) == []
+
+
+# ---------------- workflows (LANG-816) ----------------
+
+MODEL = '0b7c2d8e-1f2a-4c3b-9d4e-5f6a7b8c9d0e'
+
+
+def _workflow(**graph_extra) -> dict:
+    graph = {
+        'nodes': [
+            {'id': 'start', 'type': 'start', 'name': '', 'config': {'type': 'webhook', 'secret': 'hook-secret-1'}},
+            {
+                'id': 'start_2',
+                'type': 'start',
+                'name': '',
+                'config': {
+                    'type': 'schedule',
+                    'cron': '0 8 * * *',
+                    'bot_uuid': MODEL,
+                    'targets': [{'type': 'group', 'id': '987654'}],
+                },
+            },
+            {
+                'id': 'llm_1',
+                'type': 'llm',
+                'name': '',
+                'config': {'model_uuid': MODEL, 'prompt': 'hi {{ trigger.text }}'},
+            },
+            {
+                'id': 'agent_1',
+                'type': 'agent',
+                'name': '',
+                'config': {
+                    'agent': {
+                        'runner': {'id': 'plugin:langbot/LocalAgent/default'},
+                        'runner_config': {
+                            'plugin:langbot/LocalAgent/default': {
+                                'model': {'primary': MODEL, 'fallbacks': [MODEL]},
+                                'knowledge-bases': [MODEL],
+                                'prompt': [{'role': 'system', 'content': 'be nice'}],
+                            }
+                        },
+                    }
+                },
+            },
+            {
+                'id': 'send_1',
+                'type': 'send',
+                'name': '',
+                'config': {'bot_uuid': MODEL, 'target_type': 'group', 'target_id': '123456', 'content': 'x'},
+            },
+            {
+                'id': 'send_2',
+                'type': 'send',
+                'name': '',
+                'config': {'target_type': 'group', 'target_id': '{{ settings.group }}'},
+            },
+        ],
+        'edges': [{'from': 'start', 'to': 'llm_1'}],
+        'settings': [
+            {'key': 'token', 'type': 'secret', 'value': 'shh'},
+            {'key': 'group', 'type': 'text', 'value': '42'},
+        ],
+        **graph_extra,
+    }
+    return {'name': 'demo', 'emoji': '🌤️', 'timezone': 'Asia/Shanghai', 'graph': graph}
+
+
+def test_workflow_payload_drops_bindings_and_secrets():
+    result, findings = share.build_workflow_payload(_workflow(), language='zh_Hans')
+    payload = result['payload']
+    assert payload['schema'] == 'langbot-workflow-v1'
+    assert payload['emoji'] == '🌤️' and payload['language'] == 'zh_Hans' and payload['timezone'] == 'Asia/Shanghai'
+    nodes = {n['id']: n for n in payload['graph']['nodes']}
+    assert 'secret' not in nodes['start']['config']
+    assert nodes['start_2']['config'] == {'type': 'schedule', 'cron': '0 8 * * *', 'bot_uuid': '', 'targets': []}
+    assert nodes['llm_1']['config']['model_uuid'] == ''
+    runner = nodes['agent_1']['config']['agent']['runner_config']['plugin:langbot/LocalAgent/default']
+    assert runner['model'] == {'primary': '', 'fallbacks': []}
+    assert runner['knowledge-bases'] == []
+    assert runner['prompt'][0]['content'] == 'be nice'
+    assert nodes['send_1']['config']['bot_uuid'] == '' and nodes['send_1']['config']['target_id'] == ''
+    assert nodes['send_2']['config']['target_id'] == '{{ settings.group }}'
+    settings = {s['key']: s for s in payload['graph']['settings']}
+    assert settings['token']['value'] == '' and settings['group']['value'] == '42'
+    assert {(c['node_id'], c['field']) for c in result['cleared']} >= {('llm_1', 'model_uuid'), ('send_1', 'target_id')}
+    assert findings == []
+
+
+def test_workflow_payload_does_not_touch_the_stored_graph():
+    workflow = _workflow()
+    share.build_workflow_payload(workflow)
+    llm = next(n for n in workflow['graph']['nodes'] if n['id'] == 'llm_1')
+    assert llm['config']['model_uuid'] == MODEL
+    assert workflow['graph']['settings'][0]['value'] == 'shh'
+
+
+def test_workflow_payload_reports_credentials_written_in_steps():
+    workflow = _workflow()
+    workflow['graph']['nodes'].append(
+        {
+            'id': 'http_1',
+            'type': 'http',
+            'name': '',
+            'config': {
+                'url': 'https://api.example.com',
+                'headers': [{'key': 'Authorization', 'value': 'Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789'}],
+            },
+        }
+    )
+    workflow['graph']['nodes'].append(
+        {'id': 'reply_1', 'type': 'reply', 'name': '', 'config': {'text': 'mail me at someone@example.com'}}
+    )
+    _, findings = share.build_workflow_payload(workflow)
+    kinds = {(f['kind'], f['severity']) for f in findings}
+    assert ('github_token', 'block') in kinds and ('email', 'warn') in kinds
+    assert all('ghp_abcdefghijklmnop' not in f['excerpt'] for f in findings)
+
+
+@pytest.mark.parametrize(
+    'graph',
+    [
+        None,
+        {'nodes': [], 'edges': []},
+        {'nodes': [{'id': 'a', 'type': 'reply', 'config': {}}], 'edges': []},
+        {'nodes': [{'id': 'start', 'type': 'start', 'config': 'x'}], 'edges': []},
+    ],
+)
+def test_workflow_payload_rejects_unusable_graphs(graph):
+    with pytest.raises(share.ShareError):
+        share.build_workflow_payload({'graph': graph})

@@ -1,6 +1,6 @@
 """Share Workspace content to LangBot Space for review (LANG-439).
 
-Skills, remote MCP servers and prompts are packaged here, credentials are
+Skills, remote MCP servers, prompts and workflows are packaged here, credentials are
 removed before anything leaves the instance, and the submission is sent with
 the LangBot Account bound to the requesting member or the Workspace owner.
 Space re-validates everything; this module is the first line, not the only
@@ -355,6 +355,101 @@ def inspect_skill_zip(package: bytes) -> dict:
                     continue
                 findings.extend(scan_text(text, where=info.filename))
     return {'files': files, 'findings': findings[:50]}
+
+
+WORKFLOW_SCHEMA = 'langbot-workflow-v1'
+MAX_WORKFLOW_BYTES = 256 * 1024
+MAX_WORKFLOW_NODES = 300
+_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
+# Config fields that point at something only this Workspace has.
+_BINDING_FIELDS = ('model_uuid', 'kb_uuid', 'bot_uuid', 'target_uuid', 'source_id')
+
+
+def _unbind(value: typing.Any) -> typing.Any:
+    """Drop Workspace ids (models, knowledge bases …) from an Agent definition."""
+    if isinstance(value, str):
+        return '' if _UUID.match(value.strip()) else value
+    if isinstance(value, list):
+        return [_unbind(item) for item in value if not (isinstance(item, str) and _UUID.match(item.strip()))]
+    if isinstance(value, dict):
+        return {key: _unbind(item) for key, item in value.items()}
+    return value
+
+
+def _strings(value: typing.Any, path: str):
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _strings(item, f'{path}.{key}')
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _strings(item, f'{path}[{index}]')
+
+
+def build_workflow_payload(workflow: dict, *, language: str = '') -> tuple[dict, list[dict]]:
+    """A shareable copy of a workflow: no secrets, no Workspace bindings.
+
+    Returns (payload, findings); ``findings`` holds credentials (block) and
+    personal data (warn) still written inside the steps.
+    """
+    import copy
+    import json
+
+    graph = copy.deepcopy(workflow.get('graph') or {})
+    nodes = graph.get('nodes') if isinstance(graph, dict) else None
+    if not isinstance(nodes, list) or not nodes or not isinstance(graph.get('edges'), list):
+        raise ShareError('The workflow has no steps to share')
+    if len(nodes) > MAX_WORKFLOW_NODES:
+        raise ShareError(f'A shared workflow can have at most {MAX_WORKFLOW_NODES} steps')
+    if not any(isinstance(node, dict) and node.get('type') == 'start' for node in nodes):
+        raise ShareError('The workflow has no trigger')
+    cleared: list[dict] = []
+    for node in nodes:
+        if not isinstance(node, dict) or not isinstance(node.get('config'), dict):
+            raise ShareError('The workflow graph is invalid')
+        config = node['config']
+        if node.get('type') == 'start':
+            config.pop('secret', None)
+            # Who a schedule writes to is this Workspace's business.
+            if config.get('targets'):
+                config['targets'] = []
+                cleared.append({'node_id': node.get('id'), 'field': 'targets'})
+        for field in _BINDING_FIELDS:
+            if config.get(field) and '{{' not in str(config[field]):
+                config[field] = ''
+                cleared.append({'node_id': node.get('id'), 'field': field})
+        if node.get('type') == 'agent' and isinstance(config.get('agent'), dict):
+            agent = config['agent']
+            if isinstance(agent.get('runner_config'), dict):
+                agent['runner_config'] = _unbind(agent['runner_config'])
+        if node.get('type') == 'send' and config.get('target_id') and '{{' not in str(config['target_id']):
+            config['target_id'] = ''
+            cleared.append({'node_id': node.get('id'), 'field': 'target_id'})
+    settings = []
+    for item in graph.get('settings') or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get('type') == 'secret':
+            item = {**item, 'value': ''}
+        settings.append(item)
+    if 'settings' in graph:
+        graph['settings'] = settings
+    findings: list[dict] = []
+    for path, text in _strings(graph, 'graph'):
+        findings.extend(scan_text(text, where=path))
+        if len(findings) >= 50:
+            break
+    payload = {
+        'schema': WORKFLOW_SCHEMA,
+        'emoji': str(workflow.get('emoji') or '')[:16],
+        'language': str(language or '')[:16],
+        'timezone': str(workflow.get('timezone') or '')[:64],
+        'graph': graph,
+    }
+    if len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_WORKFLOW_BYTES:
+        raise ShareError('The workflow is larger than 256 KB')
+    return {'payload': payload, 'cleared': cleared}, findings[:50]
 
 
 def validate_share_metadata(data: dict, *, require_name: bool = True) -> dict:

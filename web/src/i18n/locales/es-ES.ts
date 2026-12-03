@@ -5669,6 +5669,44 @@ const esES = {
     dismiss: 'Cerrar',
   },
   workflows: {
+    market: {
+      title: 'Mercado de plantillas',
+      hint: 'Flujos de trabajo listos compartidos en LangBot Space: elige uno y úsalo',
+      browse: 'Ver todos',
+      search: 'Buscar plantillas de flujo',
+      allTriggers: 'Todos',
+      empty: 'No se encontraron plantillas',
+      loadError: 'El mercado de plantillas no está disponible ahora',
+      use: 'Usar esta plantilla',
+      uses: '{{count}} usos',
+      steps: '{{count}} pasos',
+      requirementsTitle: 'Necesita:',
+      settingsTitle: 'Ajustes a revisar:',
+      openInSpace: 'Ver en LangBot Space',
+      applied: 'Plantilla «{{name}}» aplicada: revísala y guarda para usarla',
+      unfilled:
+        '{{count}} pasos necesitan que elijas algo a mano (por ejemplo un bot o una base de conocimiento)',
+      share: 'Compartir en el mercado de plantillas',
+      useTitle: 'Usar una plantilla de flujo',
+      useHint:
+        'Crea un flujo desactivado en este espacio de trabajo con los modelos ya elegidos. Revísalo y actívalo.',
+      createFromTemplate: 'Crear flujo',
+      created: 'Flujo «{{name}}» creado',
+      notFound: 'La plantilla no existe o fue retirada',
+      noPermission:
+        'Necesitas permiso de gestión para crear flujos en este espacio de trabajo.',
+      requirements: {
+        model: 'Modelo',
+        agent: 'Agent',
+        bot: 'Bot',
+        knowledge_base: 'Base de conocimiento',
+        processor: 'Otro procesador',
+        tool: 'Herramientas',
+        data_table: 'Tabla de datos',
+        sandbox: 'Sandbox',
+        network: 'Acceso a internet',
+      },
+    },
     badge: 'Flujo',
     title: 'Flujo de trabajo',
     description:
@@ -7063,6 +7101,14 @@ const esES = {
       'Solo puedes ver recursos en este Workspace. Pide ayuda a un administrador o cambia a un Workspace que gestiones.',
   },
   spaceShare: {
+    workflowTitle: 'Compartir flujo en el mercado de plantillas',
+    workflowDescription:
+      'Publícalo en el mercado de plantillas de LangBot Space para que otros lo usen con un clic. No se suben los valores de ajustes secretos, los secretos de webhook ni los modelos, bots y bases de conocimiento de este espacio.',
+    workflowSaveFirst:
+      'Tienes cambios sin guardar. Guarda primero: se comparte la versión guardada.',
+    workflowCleared:
+      'Se quitaron {{count}} vínculos a este espacio; quien lo use elegirá los suyos',
+    workflowSteps: '{{count}} pasos',
     modeNew: 'Publicar como nuevo',
     modeUpdate: 'Actualizar existente ({{count}})',
     pickExisting: 'Elige el elemento a actualizar',

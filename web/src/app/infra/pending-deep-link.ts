@@ -1,9 +1,10 @@
 // Deep links that must survive the login / Workspace selection redirects
-// (LANG-787: "use this prompt" links from LangBot Space). Stored per tab.
+// (LANG-787: "use this prompt" links from LangBot Space; LANG-816: "use this
+// workflow" links). Stored per tab.
 
 const KEY = 'langbot_pending_deep_link';
 const TTL_MS = 30 * 60 * 1000;
-const DEEP_LINK_PATHS = ['/home/use-prompt'];
+const DEEP_LINK_PATHS = ['/home/use-prompt', '/home/use-workflow'];
 
 export function rememberDeepLink(pathname: string, search: string): void {
   if (!DEEP_LINK_PATHS.includes(pathname)) return;
