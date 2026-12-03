@@ -40,7 +40,6 @@ import sqlalchemy
 from ..api.http.authz import WorkspaceRole
 from ..api.http.context import PrincipalType, RequestContext
 from ..api.secrets import is_sensitive_key, is_url_key, redact_url_secrets
-from ..core import app
 from ..entity.persistence import metadata as persistence_metadata
 from ..entity.persistence import operation_log as persistence_operation_log
 from ..entity.persistence.operation_log import (
@@ -49,6 +48,9 @@ from ..entity.persistence.operation_log import (
     OPERATION_LEVEL_READ,
 )
 from ..utils import constants
+
+if typing.TYPE_CHECKING:
+    from ..core import app
 
 logger = logging.getLogger(__name__)
 

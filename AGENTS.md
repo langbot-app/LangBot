@@ -46,6 +46,17 @@ uv run pytest tests/unit_tests -q
 uv run pytest tests/integration -q
 uv run pytest tests/integration/persistence -q
 uv run pytest tests/manual/mcp_smoke.py
+uv run pytest tools/tests -q                              # quality/CI tool tests
+```
+
+Reusable standalone dev/QA tools (prefer these over throwaway mock servers or ad-hoc log scripts; full catalog in `tools/README.md`):
+
+```bash
+uv run python -m tools.runners.mock_llm --port 18080 --record /tmp/mock.jsonl   # zero-token OpenAI mock LLM
+python3 -m tools.runners.log_scan --input /path/to/core.log --findings-json     # pure-stdlib log anomaly scan
+uv run python -m tools.runners.control_plane_probe --backend-url "$LANGBOT_BACKEND_URL"
+uv run python -m tools.runners.mutation_audit --target <file.py> --test-cmd "pytest -q <test.py> -x" --output .qa/mutation
+python scripts/gates/check_tools_boundaries.py                                  # enforce tools/ 4-layer DAG
 ```
 
 ## Before-Merge Acceptance
@@ -56,7 +67,7 @@ Agents must choose and run the existing acceptance paths that exercise the chang
 - File transfer, installation grants or Box routing: full HTTP → installed Plugin Runtime Runner → Box → HTTP file delivery, plus the affected real Box backend.
 - Skill/content persistence: PostgreSQL/MinIO publication and media contracts, restricted-role RLS, two Core processes with restart and cache removal.
 
-Select by changed behavior; do not mechanically run every backend. Missing environments, unrun cases and skip/xfail are unverified acceptance, not passes. Record the candidate SHA, SDK source/version, actual backend/service configuration (without secrets), commands, results and untested scope in the PR. Use the approved developer Linux environment; developer self-testing does not mean running on the agent's Mac. These are acceptance instructions, not changes to branch protection, required checks or branch freshness rules.
+Feature PRs own their tests and CI job wiring: when adding a new subsystem, route family, or runtime path, add its E2E/regression tests, update `tools/ci_core_tests.py` and `.github/actions/classify-test-changes/classify.py`, and follow the CI workflow invariants (telemetry disabled, JUnit verification, `log_scan`) documented in [tools/docs/adding-tests-and-jobs.md](tools/docs/adding-tests-and-jobs.md). Select by changed behavior; do not mechanically run every backend. Missing environments, unrun cases and skip/xfail are unverified acceptance, not passes. Record the candidate SHA, SDK source/version, actual backend/service configuration (without secrets), commands, results and untested scope in the PR. Use the approved developer Linux environment; developer self-testing does not mean running on the agent's Mac. These are acceptance instructions, not changes to branch protection, required checks or branch freshness rules.
 
 ## SDK Work (`sdk/`)
 
@@ -101,6 +112,7 @@ When adding or changing a Workspace capability:
    - **MCP** tool in `pkg/api/mcp/server.py` plus the `langbot-mcp-ops` skill;
    - **Workspace assistant** and LocalAgent tools, including default tool sets for new Agents/Pipelines;
    - **Plugins**: exposure, principals, risk, wildcard eligibility, and the manifest permission a plugin must declare;
+   - **Workflows**: Workspace operations with exposure `all` appear in the "Use LangBot" step; execution operations are added in `workflow_operations.py` on top of `capabilities.py`. Steps never call services or managers directly.
    - **`lbctl`** compatibility in `langbot-cli`.
    Existing HTTP/MCP entrypoints are still being migrated onto this boundary; do not add a second implementation beside it.
 3. If the plugin-visible catalog changed, regenerate the SDK typed proxy with `uv run python scripts/build/generate_plugin_workspace_api.py` (writes `sdk/src/langbot_plugin/api/proxies/workspace_domains.py`; `--check` detects drift) and ship it in an SDK release.

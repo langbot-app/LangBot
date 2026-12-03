@@ -58,6 +58,7 @@ class PluginContainer(pydantic.BaseModel):
 
     components: list[ComponentContainer]
     registered_events: list[str] | None = None
+    handler_keys: list[str] = []
     """组件容器列表"""
 
     _runtime_plugin_handler: typing.Any = pydantic.PrivateAttr(default=None)
@@ -66,6 +67,11 @@ class PluginContainer(pydantic.BaseModel):
         arbitrary_types_allowed = True
 
     def model_dump(self):
+        handler_keys = sorted(
+            set(self.handler_keys) | set(self.plugin_instance.schedule_handler_keys())
+            if hasattr(self.plugin_instance, "schedule_handler_keys")
+            else set(self.handler_keys)
+        )
         return {
             "debug": self.debug,
             "install_source": self.install_source,
@@ -77,6 +83,7 @@ class PluginContainer(pydantic.BaseModel):
             "plugin_config": self.plugin_config,
             "status": self.status.value,
             "components": [component.model_dump() for component in self.components],
+            "handler_keys": handler_keys,
         }
 
     @classmethod
@@ -88,6 +95,7 @@ class PluginContainer(pydantic.BaseModel):
             install_info=data.get("install_info", {}),
             manifest=ComponentManifest.model_validate(data["manifest"]),
             plugin_instance=NonePlugin(),
+            handler_keys=list(data.get("handler_keys") or []),
             enabled=data["enabled"],
             priority=data["priority"],
             plugin_config=data["plugin_config"],

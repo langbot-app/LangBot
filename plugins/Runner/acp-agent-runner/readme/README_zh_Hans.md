@@ -51,6 +51,8 @@ ACP Runner 用于把兼容 Agent Client Protocol（ACP）的编码 Agent 接入 
 | `provider` | `select` | 预设值 | ACP provider 预设 |
 | `location` | `select` | `local` | `local`、`remote-ssh` 或 `daemon` |
 | `workspace` | `string` | 空 | Agent 工作目录 |
+| `model` | `string` | 空 | 执行任务的模型，取运行时提供的值（如 Claude Code 的 `sonnet`、Codex 的 `gpt-5.5`、OpenCode 的 `provider/model`）；留空用运行时默认 |
+| `thought-level` | `select` | 运行时默认 | 思考预算（`minimal`～`max`）；通过 ACP session config option 设置，档位随模型而定，不可用时运行失败并列出可选值 |
 | `advanced-settings` | `boolean` | `false` | 展开桥接、超时、会话和进程调优选项；仅影响表单显示 |
 | `ssh-target` | `string` | 空 | SSH 目标，如 `user@host` |
 | `daemon-id` | `string` | 空 | daemon 模式下的客户端 ID |

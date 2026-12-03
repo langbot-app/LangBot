@@ -1420,7 +1420,8 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(
                 'retrieval-top-k': 1,
                 'max-tool-iterations': 4,
                 'tool-execution-mode': 'serial',
-                'context-window-tokens': 950,
+                # Room for the local-time and reminder guidance in the system prompt.
+                'context-window-tokens': 1050,
                 'context-reserve-tokens': 300,
                 'context-keep-recent-tokens': 140,
                 'context-summary-tokens': 260,

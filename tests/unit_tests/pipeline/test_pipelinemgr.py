@@ -534,3 +534,67 @@ def test_runtime_pipeline_falls_back_to_extension_mcp_resources(mock_app):
 
     assert runtime_pipeline.mcp_resource_attachments == [{'server_uuid': 'srv-old', 'uri': 'file:///old.md'}]
     assert runtime_pipeline.mcp_resource_agent_read_enabled is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('ending', ['downstream_error', 'interrupt'])
+async def test_stage_generator_is_closed_in_the_query_task(mock_app, sample_query, ending):
+    """A stage generator left suspended must be closed by the pipeline, not by GC (LANG-814).
+
+    A send failure in a later stage used to leave the processor generator (and the
+    nested Agent run generators) to the asyncgen finalizer, which closed each one in
+    a detached task: "aclose(): asynchronous generator is already running".
+    """
+    import asyncio
+    import contextvars
+    import gc
+
+    pipelinemgr = get_pipelinemgr_module()
+    entities = get_entities_module()
+    marker = contextvars.ContextVar('lang814_marker', default=None)
+    marker.set('query-task')
+    loop_errors = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, ctx: loop_errors.append(ctx))
+    closed = []
+
+    async def processor(query, _name):
+        try:
+            yield entities.StageProcessResult(
+                result_type=(entities.ResultType.INTERRUPT if ending == 'interrupt' else entities.ResultType.CONTINUE),
+                new_query=query,
+            )
+            yield entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
+        finally:
+            await asyncio.sleep(0)
+            closed.append(('stage', marker.get(), asyncio.current_task()))
+
+    async def send_back(query, _name):
+        raise OSError('[Errno -3] Temporary failure in name resolution')
+
+    pipeline_entity = SimpleNamespace(
+        uuid='test-pipeline-uuid',
+        workspace_uuid='test-workspace',
+        config=sample_query.pipeline_config,
+        extensions_preferences={'plugins': []},
+    )
+    runtime = pipelinemgr.RuntimePipeline(
+        mock_app,
+        pipeline_entity,
+        [
+            pipelinemgr.StageInstContainer(inst_name='MessageProcessor', inst=SimpleNamespace(process=processor)),
+            pipelinemgr.StageInstContainer(inst_name='SendResponseBackStage', inst=SimpleNamespace(process=send_back)),
+        ],
+        _context('test-pipeline-uuid'),
+    )
+
+    if ending == 'downstream_error':
+        with pytest.raises(OSError):
+            await runtime._execute_from_stage(0, sample_query)
+    else:
+        await runtime._execute_from_stage(0, sample_query)
+
+    assert closed == [('stage', 'query-task', asyncio.current_task())]
+    gc.collect()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert loop_errors == []

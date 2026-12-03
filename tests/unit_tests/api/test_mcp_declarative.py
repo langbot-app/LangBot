@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import base64
+import copy
+import json
 from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -119,3 +122,28 @@ async def test_create_artifact_is_the_only_base64_adapter(monkeypatch):
             },
         )
     ]
+
+
+@pytest.mark.asyncio
+async def test_saved_workflows_come_back_without_secrets():
+    workflow = {
+        'uuid': 'w',
+        'graph': {
+            'nodes': [{'id': 's', 'type': 'start', 'config': {'type': 'webhook', 'secret': 's3cret'}}],
+            'edges': [],
+        },
+    }
+    service = SimpleNamespace(
+        get_workflow=AsyncMock(return_value=workflow),
+        create_workflow=AsyncMock(return_value='w'),
+        update_workflow=AsyncMock(),
+        workflow_response=AsyncMock(side_effect=lambda *_: {'workflow': copy.deepcopy(workflow), 'issues': []}),
+    )
+    api = ApplicationAPI(SimpleNamespace(**vars(_app()), workflow_service=service))
+    for operation, payload in (
+        ('workflow.create', {'workflow_data': {}}),
+        ('workflow.update', {'workflow_uuid': 'w', 'workflow_data': {}}),
+    ):
+        spec = api.operation(operation)
+        saved = await spec.handler(api.ap, SimpleNamespace(), spec.input_type.model_validate(payload))
+        assert saved['workflow']['uuid'] == 'w' and 's3cret' not in json.dumps(saved)

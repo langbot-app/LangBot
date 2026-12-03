@@ -85,11 +85,15 @@ class ChatMessageHandler(handler.MessageHandler):
 
         # Get bound plugins for filtering
         bound_plugins = getattr(query, '_listener_plugins', None)
-        event_ctx = await self.ap.plugin_connector.emit_event(event, bound_plugins)
+        event_ctx = (
+            None
+            if getattr(query, '_workflow_admitted', False)
+            else await self.ap.plugin_connector.emit_event(event, bound_plugins)
+        )
 
         is_create_card = False  # Track if streaming card was created
 
-        if event_ctx.is_prevented_default():
+        if event_ctx is not None and event_ctx.is_prevented_default():
             monitoring_helper.mark_plugin_handled(query, event_ctx)
             if event_ctx.event.reply_message_chain is not None:
                 mc = event_ctx.event.reply_message_chain
@@ -109,7 +113,7 @@ class ChatMessageHandler(handler.MessageHandler):
                 )
                 yield entities.StageProcessResult(result_type=entities.ResultType.INTERRUPT, new_query=query)
         else:
-            if event_ctx.event.user_message_alter is not None:
+            if event_ctx is not None and event_ctx.event.user_message_alter is not None:
                 if isinstance(event_ctx.event.user_message_alter, list):
                     query.user_message.content = event_ctx.event.user_message_alter
                 elif isinstance(event_ctx.event.user_message_alter, str):
@@ -122,6 +126,8 @@ class ChatMessageHandler(handler.MessageHandler):
             text_length = 0
             runner = None
             runner_id = RunnerConfigResolver.resolve_runner_id(query.pipeline_config) if query.pipeline_config else None
+            run_results = None
+            results = None
             if runner_id:
                 monitoring_helper.mark_handled_by(query, monitoring_helper.runner_handler(runner_id))
             try:
@@ -162,9 +168,8 @@ class ChatMessageHandler(handler.MessageHandler):
 
                 # Use AgentRunOrchestrator to run the agent
                 # This replaces direct runner lookup and PluginRunnerWrapper
-                results = self.ap.agent_run_orchestrator.run_from_query(query)
-                if is_stream:
-                    results = coalesce_stream_results(results)
+                run_results = self.ap.agent_run_orchestrator.run_from_query(query)
+                results = coalesce_stream_results(run_results) if is_stream else run_results
                 async for result in results:
                     self._check_response_size(result)
 
@@ -312,6 +317,19 @@ class ChatMessageHandler(handler.MessageHandler):
                     debug_notice=traceback.format_exc(),
                 )
             finally:
+                # Close the Agent run in this task and context when the pipeline
+                # stops consuming early (a later stage failed, or it interrupted).
+                # Left to garbage collection, every nested run generator is closed in
+                # its own detached finalizer task and those closes race each other.
+                for stream in (results, run_results):
+                    aclose = getattr(stream, 'aclose', None)
+                    if aclose is not None:
+                        try:
+                            await aclose()
+                        except Exception:
+                            self.ap.logger.warning(
+                                f'Conversation({query.query_id}) failed to close the Agent run stream', exc_info=True
+                            )
                 # Telemetry: the per-execution record is built when the owning
                 # trace closes, so only attach the execution-scoped fields this
                 # lane knows here.

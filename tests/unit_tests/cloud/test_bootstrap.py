@@ -144,9 +144,11 @@ async def test_no_closed_entry_point_selects_oss_singleton_even_if_edition_says_
 
 
 async def test_verified_closed_entry_point_activates_cloud_policy():
+    config = _cloud_config()
+    config['vdb']['pgvector']['allowed_dimensions'] = [384, 512, 768, 1024, 1536, 2048, 3072]
     deployment = await resolve_deployment(
         instance_uuid='instance-a',
-        instance_config=_cloud_config(),
+        instance_config=config,
         entry_points=lambda: _EntryPoints([_EntryPoint(_Provider)]),
         now=1_000,
     )
@@ -212,6 +214,8 @@ async def test_cloud_directory_capacity_contract_is_fail_closed(directory_config
         ({'use_business_database': False, 'allowed_dimensions': [1536]}, 'use_business_database=true'),
         ({'use_business_database': True, 'allowed_dimensions': []}, 'allowed_dimensions'),
         ({'use_business_database': True, 'allowed_dimensions': [True]}, 'allowed_dimensions'),
+        ({'use_business_database': True, 'allowed_dimensions': [1536.0]}, 'allowed_dimensions'),
+        ({'use_business_database': True, 'allowed_dimensions': [1536, 4096]}, 'allowed_dimensions'),
     ],
 )
 async def test_cloud_pgvector_contract_is_fail_closed(pgvector_config, message):

@@ -513,6 +513,7 @@ class PipelineService:
             'available_workspace_operations': catalog['workspace_operations'],
             'available_platform_tools': platform_tool_catalog(),
             'allowed_platform_tools': prefs.get('allowed_platform_tools', []),
+            'allow_reminders': prefs.get('allow_reminders', True) is not False,
             'domains': catalog['domains'],
         }
 
@@ -530,6 +531,7 @@ class PipelineService:
         mcp_resource_agent_read_enabled: bool | None = None,
         workspace_operations: list[str] | None = None,
         allowed_platform_tools: list[str] | None = None,
+        allow_reminders: bool | None = None,
     ) -> None:
         """Update the bound plugins and MCP servers for a pipeline"""
         workspace_uuid = require_workspace_uuid(context)
@@ -597,6 +599,8 @@ class PipelineService:
         old_ops = extensions_preferences.get('workspace_operations', [])
         if allowed_platform_tools is not None:
             extensions_preferences['allowed_platform_tools'] = sorted(set(allowed_platform_tools))
+        if allow_reminders is not None:
+            extensions_preferences['allow_reminders'] = allow_reminders is True
         if workspace_operations is not None:
             extensions_preferences['workspace_operations'] = validate_operation_preferences(
                 self.ap, context, old_ops, workspace_operations

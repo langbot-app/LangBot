@@ -1,0 +1,220 @@
+"""Walk one path of a validated workflow and collect its step records."""
+
+import asyncio
+from datetime import datetime, timezone
+
+from .graph import CATALOG, reachable, render, settings_value, validate
+from .steps import run_step
+
+
+# Config whose lone references keep their type instead of becoming text.
+NATIVE = {
+    'condition': ('cases',),
+    'transform': ('input', 'by', 'rows', 'fallback'),
+    'set': ('items',),
+    'remember': ('items',),
+    'code': ('inputs',),
+    'tool': ('params',),
+    'operation': ('params',),
+    'loop': ('items',),
+    'table': ('values', 'filters'),
+}
+# These read or compute, so trying again cannot do anything twice.
+RETRYABLE = {'llm', 'agent', 'classify', 'extract', 'knowledge', 'tts', 'asr', 'code', 'history', 'http', 'tool'}
+NO_FALLBACK = {'start', 'condition', 'handoff'}
+RUN_SECONDS = 600
+# Every step a run takes, counting each pass through a loop.
+MAX_STEPS = 1000
+# Waiting for a person or a delay does not use up the time of the run.
+WAITING = ('ask', 'delay')
+
+
+def failed_outputs(kind, config):
+    """Outputs of a step that failed but lets the flow go on."""
+    if kind == 'http':
+        return {'status': 0, 'body': '', 'json': None}
+    if kind in ('llm', 'agent', 'call'):
+        return {'text': ''}
+    return {key: None for key in CATALOG[kind]['outputs'] if key != 'error'}
+
+
+# Read by programs, so yes and no stay true and false.
+MACHINE = ('http', 'code', 'platform', 'condition', 'tool', 'operation')
+
+
+def blocking_issue(graph, issues, start=None):
+    """The first error on the path of ``start``; problems in other flows do not block it."""
+    errors = [issue for issue in issues if issue['severity'] == 'error']
+    if start is not None and not any('node_id' not in issue for issue in errors):
+        path = reachable(graph, [start])
+        errors = [issue for issue in errors if issue['node_id'] in path]
+    if not errors:
+        return None
+    return ': '.join(str(errors[0][key]) for key in ('node_id', 'field', 'code') if errors[0].get(key))
+
+
+async def execute_flow(
+    graph,
+    message,
+    *,
+    ap,
+    runtime,
+    memory,
+    save_memory,
+    history,
+    models,
+    targets,
+    issues=None,
+    now=None,
+    start=None,
+    words=None,
+    sample=None,
+    on_wait=None,
+):
+    if issues is None:
+        issues = validate(graph, models=models, targets=targets)
+    steps = []
+    rejected = blocking_issue(graph, issues, start)
+    if rejected:
+        return steps, rejected
+
+    nodes = {node['id']: node for node in graph['nodes']}
+    edges = {(edge['from'], edge.get('branch')): edge['to'] for edge in graph['edges']}
+    current = start or next(node['id'] for node in nodes.values() if node['type'] == 'start')
+    # Steps shared by several flows read the start that fired as `trigger`.
+    results = {
+        'trigger': message,
+        'settings': {item['key']: settings_value(item) for item in graph.get('settings') or []},
+    }
+    # Loops being walked, innermost last: their step id, items, position and collected results.
+    loops = []
+    try:
+        async with asyncio.timeout(RUN_SECONDS) as budget:
+            while current is not None:
+                if len(steps) >= MAX_STEPS:
+                    return steps, f'Workflow ran more than {MAX_STEPS} steps'
+                node = nodes[current]
+                kind = node['type']
+                step = dict(
+                    seq=len(steps) + 1,
+                    node_id=current,
+                    node_type=kind,
+                    node_name=node.get('name') or current,
+                    inputs={},
+                    outputs={},
+                    branch=None,
+                    started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    status='failed',
+                    error=None,
+                )
+                steps.append(step)
+                inputs = {}
+                remaining = None
+                try:
+                    config = node['config']
+                    if kind == 'start':
+                        # Trigger settings are not run input and may hold a webhook secret.
+                        inputs = {}
+                    elif kind == 'code':
+                        inputs = {
+                            **render(
+                                {key: value for key, value in config.items() if key != 'code'},
+                                results,
+                                memory,
+                                now,
+                                native=NATIVE['code'],
+                            ),
+                            'code': config['code'],
+                        }
+                    else:
+                        inputs = render(
+                            config,
+                            results,
+                            memory,
+                            now,
+                            native=NATIVE.get(kind, ()),
+                            words=None if kind in MACHINE else words,
+                            as_json=kind == 'http',
+                        )
+                    step['inputs'] = inputs
+                    if kind in WAITING:
+                        if on_wait is not None:
+                            await on_wait()
+                        remaining = budget.when() - asyncio.get_running_loop().time()
+                        budget.reschedule(None)
+                    attempts = 1 + (min(3, int(config.get('retry') or 0)) if kind in RETRYABLE else 0)
+                    for attempt in range(attempts):
+                        try:
+                            answer = sample(node, inputs) if sample else None
+                            if answer is not None:
+                                outputs, branch = answer
+                                break
+                            outputs, branch = await run_step(
+                                kind,
+                                inputs,
+                                message,
+                                ap=ap,
+                                runtime=runtime,
+                                memory=memory,
+                                save_memory=save_memory,
+                                history=history,
+                                now=now,
+                                words=words,
+                                step_id=current,
+                            )
+                        except Exception:
+                            if attempt + 1 == attempts:
+                                raise
+                            await asyncio.sleep(attempt + 1)
+                            continue
+                        if not (kind == 'http' and outputs.get('error')) or attempt + 1 == attempts:
+                            break
+                        await asyncio.sleep(attempt + 1)
+                except Exception as exc:
+                    step['error'] = str(exc) or type(exc).__name__
+                    failures = getattr(runtime, 'failures', None)
+                    if failures is not None:
+                        failures[step['seq']] = type(exc).__name__
+                    if kind in NO_FALLBACK or node['config'].get('on_error') != 'continue':
+                        return steps, f'{step["node_name"]}: {step["error"]}'
+                    outputs = {**failed_outputs(kind, inputs), 'error': step['error']}
+                    branch = 'else' if CATALOG[kind]['branches'] != 'none' else None
+                finally:
+                    if remaining is not None and not budget.expired():
+                        budget.reschedule(asyncio.get_running_loop().time() + remaining)
+                    step['finished_at'] = datetime.now(timezone.utc).replace(tzinfo=None)
+                step.update(outputs=outputs, branch=branch)
+                if kind in ('condition', 'http'):
+                    step['error'] = outputs.get('error')
+                if kind == 'http' and step['error'] and inputs.get('on_error') != 'continue':
+                    return steps, f'{step["node_name"]}: {step["error"]}'
+                step['status'] = 'failed' if kind != 'condition' and step['error'] else 'completed'
+                results[current] = outputs
+                if kind == 'handoff':
+                    break
+                if kind == 'loop' and branch == 'each':
+                    loops.append({'id': current, 'items': outputs['items'], 'index': 0, 'results': []})
+                current = edges.get((current, branch))
+                while current is None and loops:
+                    # The path of one item ended: start the next item, or leave the loop.
+                    frame = loops[-1]
+                    frame['results'].append(outputs)
+                    frame['index'] += 1
+                    loop_outputs = {
+                        **results[frame['id']],
+                        'results': list(frame['results']),
+                    }
+                    if frame['index'] < len(frame['items']):
+                        loop_outputs.update(item=frame['items'][frame['index']], index=frame['index'])
+                        current = edges.get((frame['id'], 'each'))
+                    else:
+                        loops.pop()
+                        loop_outputs.update(item=None, index=None)
+                        current = edges.get((frame['id'], 'else'))
+                        outputs = loop_outputs
+                    results[frame['id']] = loop_outputs
+    except TimeoutError:
+        if steps:
+            steps[-1]['error'] = f'Workflow timed out after {RUN_SECONDS} seconds'
+        return steps, f'Workflow timed out after {RUN_SECONDS} seconds'
+    return steps, None

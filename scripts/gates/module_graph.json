@@ -129,8 +129,7 @@
         "utils"
       ],
       "legacy_upward_depends_on": [
-        "api",
-        "core"
+        "api"
       ],
       "legacy_upward_readiness": {
         "api": {
@@ -144,19 +143,6 @@
             "tests/unit_tests/api/test_application_audit.py"
           ],
           "notes": "E16 (operation_trace->api): service.py well covered (80.9%L/64.2%B), but operation_trace/routes.py (5 HTTP routes) has 0 tests and 0%B."
-        },
-        "core": {
-          "coverage_tier": "sufficient",
-          "mutation_status": "not_run",
-          "refactor_admitted": false,
-          "tests": [
-            "tests/unit_tests/test_operation_trace_incremental.py",
-            "tests/unit_tests/test_operation_trace_integrity.py",
-            "tests/unit_tests/test_operation_trace_tenant_scope.py",
-            "tests/unit_tests/api/test_application_audit.py",
-            "tests/unit_tests/api/test_plugin_audit_chain.py"
-          ],
-          "notes": "E17 (operation_trace->core): TYPE_ONLY import in operation_trace/service.py (80.9%L/64.2%B) with thorough integrity, scope, and failure tests."
         }
       }
     },
@@ -164,12 +150,10 @@
       "layer": "infrastructure",
       "depends_on": [
         "entity",
-        "storage",
         "utils"
       ],
       "legacy_upward_depends_on": [
         "api",
-        "cloud",
         "core",
         "platform"
       ],
@@ -183,16 +167,6 @@
             "tests/integration/storage/test_legacy_storage_migration.py"
           ],
           "notes": "E18 (persistence->api): persistence/legacy_migration.py covered by integration tests but 0% in unit coverage and lacks ExecutionContext rejection unit test."
-        },
-        "cloud": {
-          "coverage_tier": "partial",
-          "mutation_status": "not_run",
-          "refactor_admitted": false,
-          "tests": [
-            "tests/unit_tests/persistence/test_release_migration.py",
-            "tests/integration/persistence/test_release_migration_postgres.py"
-          ],
-          "notes": "E19 (persistence->cloud): persistence/release_migration.py:12 happy dimensions tested, but invalid SUPPORTED_PGVECTOR_DIMENSIONS rejection at L152 is uncovered."
         },
         "core": {
           "coverage_tier": "partial",
@@ -687,6 +661,7 @@
         "persistence",
         "pipeline",
         "provider",
+        "schedule",
         "storage",
         "telemetry",
         "utils"
@@ -900,6 +875,17 @@
         }
       }
     },
+    "workflow": {
+      "layer": "orchestration",
+      "depends_on": [
+        "agent",
+        "entity",
+        "persistence",
+        "schedule",
+        "storage",
+        "utils"
+      ]
+    },
     "api": {
       "layer": "interface",
       "depends_on": [
@@ -915,6 +901,7 @@
         "persistence",
         "pipeline",
         "platform",
+        "schedule",
         "plugin",
         "provider",
         "rag",
@@ -922,6 +909,7 @@
         "storage",
         "telemetry",
         "utils",
+        "workflow",
         "workspace"
       ],
       "legacy_upward_depends_on": [
@@ -958,9 +946,11 @@
         "message_policy",
         "persistence",
         "pipeline",
+        "schedule",
         "plugin",
         "telemetry",
         "utils",
+        "workflow",
         "workspace"
       ],
       "legacy_upward_depends_on": [
@@ -979,6 +969,10 @@
           "notes": "E25 (platform->core): aiocqhttp and websocket_adapter well covered, but botmgr.shutdown (0/13L), credential_setup (35.3%B), and legacy gewechat/qqbotpy lack tests."
         }
       }
+    },
+    "schedule": {
+      "layer": "domain",
+      "depends_on": []
     },
     "core": {
       "layer": "bootstrap",
@@ -1001,12 +995,14 @@
         "plugin",
         "provider",
         "rag",
+        "schedule",
         "skill",
         "storage",
         "survey",
         "telemetry",
         "utils",
         "vector",
+        "workflow",
         "workspace"
       ]
     }

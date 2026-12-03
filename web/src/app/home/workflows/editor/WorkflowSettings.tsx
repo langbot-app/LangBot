@@ -1,0 +1,213 @@
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/button';
+import {
+  ClearableInput,
+  ClearableTextarea,
+} from '@/components/ui/clearable-input';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import { Switch } from '@/components/ui/switch';
+import type {
+  WorkflowSetting,
+  WorkflowSettingType,
+} from '@/app/infra/entities/api';
+import { cleanName } from '../lib/template';
+import { fieldOptions } from '../lib/types';
+import { useEditor } from './EditorContext';
+import { OptionSelect } from './fields';
+import { ChoiceSelect, RowList } from './forms';
+
+const TYPES: WorkflowSettingType[] = [
+  'text',
+  'number',
+  'boolean',
+  'choice',
+  'list',
+  'secret',
+];
+/** Stands for a stored secret; sending it back keeps what is stored. */
+const MASK = '***';
+
+function Value({
+  setting,
+  onChange,
+}: {
+  setting: WorkflowSetting;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  const label = setting.label || setting.key;
+  switch (setting.type) {
+    case 'boolean':
+      return (
+        <Switch
+          aria-label={label}
+          checked={setting.value === 'true'}
+          onCheckedChange={(checked) => onChange(String(checked))}
+        />
+      );
+    case 'choice':
+      return (
+        <ChoiceSelect
+          choices={fieldOptions(setting.options).map((value) => ({ value }))}
+          value={setting.value}
+          onChange={onChange}
+        />
+      );
+    case 'number':
+      return (
+        <ClearableInput
+          type="number"
+          aria-label={label}
+          value={setting.value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      );
+    case 'secret':
+      return (
+        <ClearableInput
+          type="password"
+          autoComplete="new-password"
+          aria-label={label}
+          value={setting.value}
+          placeholder={t('workflows.settings.secretPlaceholder')}
+          onFocus={(event) => setting.value === MASK && event.target.select()}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      );
+    default:
+      return (
+        <ClearableTextarea
+          rows={setting.type === 'list' ? 3 : 1}
+          className="field-sizing-content min-h-9 resize-none py-1.5"
+          aria-label={label}
+          value={setting.value}
+          placeholder={
+            setting.type === 'list'
+              ? t('workflows.settings.listPlaceholder')
+              : t('workflows.settings.valuePlaceholder')
+          }
+          onChange={(event) => onChange(event.target.value)}
+        />
+      );
+  }
+}
+
+/** Values of the whole workflow, changed in one place. */
+export default function WorkflowSettings({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const { graph, setGraph, readOnly } = useEditor();
+  const settings = graph?.settings ?? [];
+  const change = (next: WorkflowSetting[], typing?: string) =>
+    setGraph((current) => ({ ...current, settings: next }), typing);
+  const update = (index: number, patch: Partial<WorkflowSetting>) =>
+    change(
+      settings.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+      `settings:${index}:${Object.keys(patch).join()}`,
+    );
+  const fresh = (base: string) => {
+    let key = base;
+    for (let i = 2; settings.some((item) => item.key === key); i += 1)
+      key = `${base}${i}`;
+    return key;
+  };
+  return (
+    <>
+      <Sheet open={open} onOpenChange={onOpenChange}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+          <SheetHeader>
+            <SheetTitle>{t('workflows.settings.title')}</SheetTitle>
+            <SheetDescription>
+              {t('workflows.settings.description')}
+            </SheetDescription>
+          </SheetHeader>
+          <fieldset
+            disabled={readOnly}
+            className="min-w-0 px-4 pb-6"
+            data-testid="workflow-settings"
+          >
+            <RowList
+              rows={settings as unknown as Record<string, unknown>[]}
+              minRows={0}
+              addLabel={t('workflows.settings.add')}
+              onAdd={() =>
+                change([
+                  ...settings,
+                  {
+                    key: fresh(t('workflows.settings.defaultKey')),
+                    label: '',
+                    type: 'text',
+                    value: '',
+                  },
+                ])
+              }
+              onRemove={(index) =>
+                change(settings.filter((_, i) => i !== index))
+              }
+              render={(_, index) => {
+                const setting = settings[index];
+                return (
+                  <>
+                    <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
+                      <ClearableInput
+                        value={setting.key}
+                        placeholder={t('workflows.set.namePlaceholder')}
+                        aria-label={t('workflows.set.namePlaceholder')}
+                        onChange={(event) =>
+                          update(index, { key: cleanName(event.target.value) })
+                        }
+                      />
+                      <OptionSelect
+                        value={setting.type}
+                        ariaLabel={t('workflows.types.label')}
+                        onChange={(type) =>
+                          update(index, {
+                            type: type as WorkflowSettingType,
+                            value: type === 'boolean' ? 'false' : '',
+                          })
+                        }
+                        options={TYPES.map((value) => ({
+                          value,
+                          label: t(
+                            `workflows.types.${value === 'choice' ? 'choiceOf' : value}`,
+                          ),
+                        }))}
+                      />
+                    </div>
+                    {setting.type === 'choice' && (
+                      <ClearableTextarea
+                        rows={1}
+                        className="field-sizing-content min-h-9 resize-none py-1.5"
+                        value={setting.options ?? ''}
+                        placeholder={t('workflows.extract.optionsPlaceholder')}
+                        onChange={(event) =>
+                          update(index, { options: event.target.value })
+                        }
+                      />
+                    )}
+                    <Value
+                      setting={setting}
+                      onChange={(value) => update(index, { value })}
+                    />
+                  </>
+                );
+              }}
+            />
+          </fieldset>
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}

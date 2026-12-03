@@ -1,4 +1,4 @@
-"""Workspace-owned message language, stored in the existing tenant metadata."""
+"""Workspace-owned message language and time zone, stored in the existing tenant metadata."""
 
 from __future__ import annotations
 
@@ -51,3 +51,79 @@ async def set_workspace_language(ap, workspace_uuid: str, locale: str) -> str:
     while len(_cache(ap)) > _CACHE_SIZE:
         _cache(ap).popitem(last=False)
     return locale
+
+
+TIMEZONE_KEY = 'timezone'
+DEFAULT_TIMEZONE = 'UTC'
+
+
+def normalize_timezone(value) -> str | None:
+    """An IANA time zone name this runtime knows, else None."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    if not isinstance(value, str) or not value.strip() or len(value) > 64:
+        return None
+    try:
+        ZoneInfo(value.strip())
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+    return value.strip()
+
+
+def _timezone_cache(ap) -> OrderedDict:
+    cache = getattr(ap, '_workspace_timezone_cache', None)
+    if cache is None:
+        cache = OrderedDict()
+        ap._workspace_timezone_cache = cache
+    return cache
+
+
+def _remember_timezone(ap, workspace_uuid: str, value: str | None) -> None:
+    cache = _timezone_cache(ap)
+    cache[workspace_uuid] = (value, time.monotonic() + _CACHE_TTL)
+    cache.move_to_end(workspace_uuid)
+    while len(cache) > _CACHE_SIZE:
+        cache.popitem(last=False)
+
+
+async def get_workspace_timezone_setting(ap, workspace_uuid: str, *, refresh: bool = False) -> str | None:
+    """The configured Workspace time zone, or None when it was never set."""
+    if not workspace_uuid:
+        return None
+    cached = _timezone_cache(ap).get(workspace_uuid)
+    if not refresh and cached and cached[1] > time.monotonic():
+        return cached[0]
+    manager = getattr(ap, 'persistence_mgr', None)
+    if manager is None or not callable(getattr(manager, 'tenant_uow', None)):
+        return None
+    async with manager.tenant_uow(workspace_uuid) as uow:
+        value = normalize_timezone(await get_workspace_metadata(uow, workspace_uuid, TIMEZONE_KEY))
+    _remember_timezone(ap, workspace_uuid, value)
+    return value
+
+
+async def get_workspace_timezone(ap, workspace_uuid: str, *, refresh: bool = False) -> str:
+    """The Workspace time zone used for schedules and time shown to Agents (UTC when unset)."""
+    return await get_workspace_timezone_setting(ap, workspace_uuid, refresh=refresh) or DEFAULT_TIMEZONE
+
+
+async def set_workspace_timezone(ap, workspace_uuid: str, value: str) -> str:
+    timezone_name = normalize_timezone(value)
+    if timezone_name is None:
+        raise ValueError('Unknown time zone')
+    async with ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+        await upsert_workspace_metadata(uow, workspace_uuid, TIMEZONE_KEY, timezone_name, target=ap.persistence_mgr)
+    _remember_timezone(ap, workspace_uuid, timezone_name)
+    return timezone_name
+
+
+QUIET_HOURS_KEY = 'reminder_quiet_hours'
+
+
+async def get_workspace_quiet_hours(ap, workspace_uuid: str) -> str | None:
+    """The stored ``HH:MM-HH:MM`` (or ``off``) setting; None when never set."""
+    manager = getattr(ap, 'persistence_mgr', None)
+    if manager is None or not callable(getattr(manager, 'tenant_uow', None)):
+        return None
+    async with manager.tenant_uow(workspace_uuid) as uow:
+        return await get_workspace_metadata(uow, workspace_uuid, QUIET_HOURS_KEY)

@@ -11,6 +11,21 @@ from langbot_plugin.api.entities.execution import WorkspaceExecutionScope
 import langbot_plugin.api.entities.events as events_module
 
 
+class ScheduledTaskContext(pydantic.BaseModel):
+    """Trusted context delivered to a plugin scheduled-task handler."""
+
+    task_uuid: str
+    run_uuid: str
+    occurrence_key: str
+    handler_key: str
+    payload: dict[str, Any] = pydantic.Field(default_factory=dict)
+    trigger_source: str = "schedule"
+    scheduled_for: Any = None
+    attempt: int = 1
+
+    model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
+
+
 global_eid_index = 0
 
 cached_event_contexts: weakref.WeakValueDictionary[int, EventContext] = (

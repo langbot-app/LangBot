@@ -16,6 +16,8 @@ Core lets members share Workspace content to LangBot Space and use the Space pro
 | `POST /mcp/<name>/preview`, `POST /mcp/<name>` | Redacted remote MCP config / submit it |
 | `GET /submissions` | The account's content submissions on Space |
 
+The skill and MCP submit routes accept an optional `icon`: a base64 data URL of a PNG, JPEG, WebP or GIF up to 2 MB. Space applies it when the submission is approved; without one, an existing icon is kept. Prompts have no icon.
+
 Locally installed or GitHub-installed plugins reuse `/plugins/<a>/<n>/space-upload`; the shared archive is the exact persisted installation artifact (`PluginRuntimeConnector.get_installed_plugin_package`), so overrides and GitHub sync do not apply.
 
 ## Rules
@@ -27,4 +29,4 @@ Locally installed or GitHub-installed plugins reuse `/plugins/<a>/<n>/space-uplo
 
 ## Space contract
 
-`POST /api/v1/marketplace/content-submissions` (multipart `item_type`, `metadata` JSON incl. `payload`, optional skill `file`). Space validates again, stores the artifact, and dispatches `content-review-request-v1` on the plugin review webhook. Verdicts are `content-review-verdict-v1` signed with the plugin reviewer keys. A passed prompt publishes immediately; skills/MCPs publish for whitelisted submitters or after admin approval; a failed review rejects with the report summary. See the langbot-space repository for details.
+`POST /api/v1/marketplace/content-submissions` (multipart `item_type`, `metadata` JSON incl. `payload`, optional skill `file`, optional `icon` image). Space validates again, stores the artifact, and dispatches `content-review-request-v1` on the plugin review webhook. Verdicts are `content-review-verdict-v1` signed with the plugin reviewer keys. A passed prompt publishes immediately; skills/MCPs publish for whitelisted submitters or after admin approval; a failed review rejects with the report summary. See the langbot-space repository for details.

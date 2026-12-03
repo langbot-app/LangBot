@@ -131,12 +131,18 @@ for (const scenario of [
     await expect(
       page
         .getByRole('dialog')
-        .getByRole('heading', { name: 'Workspace', exact: true }),
+        .getByRole('heading', { name: 'General', exact: true }),
     ).toBeVisible();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Members', exact: true })
+      .first()
+      .click();
     await expect(
       page
         .getByRole('dialog')
-        .getByRole('heading', { name: 'Members', exact: true }),
+        .getByRole('heading', { name: 'Members', exact: true })
+        .first(),
     ).toBeVisible();
     await expect(
       page.getByRole('button', {

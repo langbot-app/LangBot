@@ -239,6 +239,7 @@ class PipelinesRouterGroup(group.RouterGroup):
                     mcp_resource_agent_read_enabled=json_data.get('mcp_resource_agent_read_enabled'),
                     workspace_operations=json_data.get('workspace_operations'),
                     allowed_platform_tools=json_data.get('allowed_platform_tools'),
+                    allow_reminders=json_data.get('allow_reminders'),
                 )
             except ApplicationAPIException as exc:
                 return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)

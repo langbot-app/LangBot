@@ -37,7 +37,62 @@ async def _help(bot, event, settings, is_admin):
         if can_run(settings.get('plugin_permissions', {}).get(f'{owner}/{name}', 'everyone'), is_admin):
             localized = descriptions(manifest)
             lines.append(f'{prefix}{name} — {localized.get(language.get()) or localized.get("en_US", name)}')
+    service = getattr(getattr(bot, 'ap', None), 'workflow_service', None)
+    if service is not None:
+        for workflow in await service.command_workflows(bot.execution_context):
+            for trigger in workflow.get('triggers') or []:
+                bots = trigger.get('bots', 'all')
+                if trigger.get('type') != 'command' or trigger['name'] in seen:
+                    continue
+                if bots != 'all' and bot.bot_entity.uuid not in bots:
+                    continue
+                if trigger.get('admin_only') and not is_admin:
+                    continue
+                seen.add(trigger['name'])
+                usage = ''.join(f' <{arg["name"]}>' for arg in trigger.get('args') or [])
+                lines.append(f'{prefix}{trigger["name"]}{usage} — {trigger.get("description") or workflow["name"]}')
     return '\n'.join(lines)
+
+
+async def _remind(bot, query, text, is_admin, prefix):
+    from ..api.http.service.schedule_reminder import ReminderDenied, ReminderScope, ReminderService
+
+    service = ReminderService(bot.ap)
+    target_type = query.launcher_type.value
+    scope = ReminderScope(
+        bot.execution_context.workspace_uuid,
+        bot.bot_entity.uuid,
+        target_type,
+        str(query.launcher_id),
+        str(query.sender_id),
+        target_type == 'group' and is_admin,
+    )
+    args = text.split()[1:]
+    action = args[0].lower() if args else 'list'
+    try:
+        if action == 'list':
+            items = await service.list(scope)
+            if not items:
+                return t('No reminders in this chat')
+            lines = [
+                f'{item["id"]} · {item["next_run"] or t("Paused")} · {item["when"]}\n  {item["instruction"][:80]}'
+                for item in items
+            ]
+            return '\n'.join([*lines, t('Cancel with {command} <id>', command=f'{prefix}remind cancel')])
+        if action == 'cancel' and len(args) == 2:
+            return t('Cancelled {count} reminder(s)', count=await service.cancel(scope, args[1]))
+        if action in ('off', 'on'):
+            count = await service.set_paused(scope, action == 'off')
+            return (
+                t('Paused {count} reminder(s)', count=count)
+                if action == 'off'
+                else t('Resumed {count} reminder(s)', count=count)
+            )
+    except ReminderDenied:
+        return t('You can only manage reminders you set yourself')
+    except ValueError:
+        return t('No such reminder in this chat')
+    return t('Usage: {command} [list | cancel <id|all> | off | on]', command=f'{prefix}remind')
 
 
 async def execute_builtin(bot, event, adapter, name, text, query, session, is_admin):
@@ -59,6 +114,8 @@ async def execute_builtin(bot, event, adapter, name, text, query, session, is_ad
             sender=f'person_{event.sender.id}',
             session=launcher,
         )
+    if name == 'remind':
+        return await _remind(bot, query, text, is_admin, settings.get('prefixes', ['/'])[0])
     if name == 'plugins':
         selected = query._listener_plugins
         plugins = await ap.plugin_connector.list_plugins()
@@ -165,6 +222,9 @@ async def execute_builtin(bot, event, adapter, name, text, query, session, is_ad
         model_name = model.model_entity.name if model else '—'
         if name == 'status':
             processor = pipeline.pipeline_entity.name if pipeline else (agent or {}).get('name', '—')
+            if kind == 'workflow':
+                workflow = await ap.workflow_service.get_workflow(context, target)
+                processor = (workflow or {}).get('name', '—')
             return t(
                 'Bot: {bot}\nRoute: {route}\nProcessor: {processor}\nModel: {model}\nSession: {session}\nMessages: {count}',
                 bot=bot.bot_entity.name,

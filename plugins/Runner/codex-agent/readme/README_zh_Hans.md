@@ -34,6 +34,8 @@ Codex Agent 通过 Codex app-server JSON-RPC 协议把 Codex CLI 接入 LangBot 
 | --- | --- |
 | `location` | `local`、`remote-ssh` 或 `daemon` |
 | `workspace` | Codex 工作目录 |
+| `model` | 执行任务使用的模型，如 `gpt-5.5`；留空使用 Codex 配置 |
+| `reasoning-effort` | 思考预算：`inherit`（继承 Codex 配置）、`none`、`minimal`、`low`、`medium`、`high`、`xhigh`；每轮生效，恢复的会话也跟随当前配置 |
 | `session-prompt` | 每个新会话开始时注入的固定指令（以 Codex developer instructions 形式，排在用户消息之前）；恢复的会话沿用开始时的提示词 |
 | `advanced-settings` | 展开命令、超时、会话和 LangBot 桥接调优选项 |
 | `command` | Codex CLI 命令 |

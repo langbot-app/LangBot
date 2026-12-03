@@ -1,0 +1,163 @@
+name: Scheduled Tasks E2E and Soak
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      soak_seconds:
+        description: Sustained scheduler soak duration in seconds (at least 30)
+        type: string
+        default: '300'
+        required: true
+  pull_request:
+    paths:
+      - 'src/langbot/pkg/schedule/**'
+      - 'src/langbot/pkg/persistence/repositories/schedule.py'
+      - 'src/langbot/pkg/entity/persistence/schedule.py'
+      - 'src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py'
+      - 'src/langbot/pkg/api/http/service/schedule*.py'
+      - 'src/langbot/pkg/api/http/service/workflow.py'
+      - 'src/langbot/pkg/api/http/controller/groups/schedules.py'
+      - 'src/langbot/pkg/agent/schedule_*.py'
+      - 'src/langbot/pkg/platform/schedule_*.py'
+      - 'src/langbot/pkg/box/schedule_executor.py'
+      - 'src/langbot/pkg/plugin/schedule_executor.py'
+      - 'src/langbot/pkg/workflow/schedule_executor.py'
+      - 'tests/unit_tests/schedule/**'
+      - 'tests/unit_tests/persistence/test_schedule_repository.py'
+      - 'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py'
+      - 'sdk/tests/api/test_scheduled_tasks.py'
+      - 'tests/e2e/test_scheduled_tasks_*.py'
+      - 'web/src/app/home/schedules/**'
+      - 'web/tests/e2e/schedules.spec.ts'
+      - '.github/workflows/scheduled-tasks-e2e-soak.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  scheduled-tasks-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      LANGBOT_SCHEDULE_E2E_LOG_DIR: .qa/scheduled-tasks-e2e/logs
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --dev --frozen
+      - id: lbctl
+        uses: ./.github/actions/build-lbctl
+        with:
+          ref: main
+      - name: Run scheduled tasks end to end
+        id: schedule-e2e
+        env:
+          LANGBOT_CLI_BIN: ${{ steps.lbctl.outputs.binary }}
+        run: |
+          uv run --no-sync pytest tests/e2e/test_scheduled_tasks_e2e.py -q -rs --junitxml=scheduled-tasks-e2e.xml
+          python tools/verify_junit.py scheduled-tasks-e2e.xml
+      - name: Scan Core and Plugin Runtime logs
+        if: always() && steps.schedule-e2e.outcome != 'skipped'
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input "$LANGBOT_SCHEDULE_E2E_LOG_DIR/*.log" \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/scheduled-tasks-e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scheduled-tasks-e2e
+          path: |
+            scheduled-tasks-e2e.xml
+            .qa/scheduled-tasks-e2e/
+          include-hidden-files: true
+
+  scheduled-tasks-webui-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 8.9.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Run schedules in Chromium against the Vite dev server
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: schedules-junit.xml
+          PLAYWRIGHT_HTML_OPEN: never
+        run: |
+          pnpm test:e2e tests/e2e/schedules.spec.ts --reporter=list,html,junit
+          python ../tools/verify_junit.py schedules-junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scheduled-tasks-webui-e2e
+          path: |
+            web/playwright-report
+            web/test-results
+            web/schedules-junit.xml
+
+  scheduled-tasks-load-soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      LANGBOT_SCHEDULE_SOAK: '1'
+      LANGBOT_SCHEDULE_SOAK_REQUIRE_PG: '1'
+      LANGBOT_SCHEDULE_SOAK_SECONDS: ${{ inputs.soak_seconds || '120' }}
+      LANGBOT_SCHEDULE_SOAK_EVIDENCE: .qa/scheduled-tasks-soak/summary.json
+      TEST_POSTGRES_URL: postgresql+asyncpg://postgres@localhost:5432/langbot_test
+    services:
+      postgres:
+        # Release migrations install the vector extension.
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: langbot_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd="pg_isready -U postgres -d langbot_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --dev --frozen
+      - name: Exercise scale, contention and sustained cleanup
+        run: |
+          uv run --no-sync pytest tests/e2e/test_scheduled_tasks_soak.py -q -rs \
+            --junitxml=.qa/scheduled-tasks-soak/junit.xml
+          python tools/verify_junit.py .qa/scheduled-tasks-soak/junit.xml
+          jq -e '.status == "PASS" and (.cases | length == 3)' "$LANGBOT_SCHEDULE_SOAK_EVIDENCE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scheduled-tasks-load-soak
+          path: .qa/scheduled-tasks-soak/
+          include-hidden-files: true

@@ -21,7 +21,7 @@ import typing
 from pkg.acp_client import AcpError, AcpStdioClient
 from pkg.daemon_relay import AgentRuntimeDaemonClient, LocalMCPProxy
 from pkg.prompt import acp_prompt_blocks, has_acp_prompt_input, prompt_capabilities
-from pkg.session import CLAUDE_ENV_VARS_TO_UNSET, build_session_params
+from pkg.session import CLAUDE_ENV_VARS_TO_UNSET, apply_session_selection, build_session_params
 
 logger = logging.getLogger("langbot-acp-daemon")
 
@@ -296,7 +296,9 @@ class RunnerDaemon(AgentRuntimeDaemonClient):
                     ),
                     timeout=timeout,
                 )
-                return _extract_session_id(result) or stored_session_id, False
+                session_id = _extract_session_id(result) or stored_session_id
+                await self._apply_session_selection(client, result, session_id, config, timeout)
+                return session_id, False
             if _runtime_has_method(capabilities, "session/load"):
                 result = await client.request(
                     "session/load",
@@ -309,7 +311,9 @@ class RunnerDaemon(AgentRuntimeDaemonClient):
                     timeout=timeout,
                 )
                 await client.drain_updates()
-                return _extract_session_id(result) or stored_session_id, False
+                session_id = _extract_session_id(result) or stored_session_id
+                await self._apply_session_selection(client, result, session_id, config, timeout)
+                return session_id, False
 
         if not config.get("create_session_if_missing", True):
             raise AcpError(
@@ -328,7 +332,26 @@ class RunnerDaemon(AgentRuntimeDaemonClient):
         session_id = _extract_session_id(result)
         if not session_id:
             raise AcpError(f"ACP session/new did not return a session id: {result!r}", code="acp.response_invalid")
+        await self._apply_session_selection(client, result, session_id, config, timeout)
         return session_id, True
+
+    async def _apply_session_selection(
+        self,
+        client: AcpStdioClient,
+        session_result: typing.Any,
+        session_id: str,
+        config: dict[str, typing.Any],
+        timeout: float,
+    ) -> None:
+        # Older LangBot hosts do not send these keys; the agent defaults then apply.
+        await apply_session_selection(
+            client,
+            session_result,
+            session_id,
+            model=str(config.get("model") or "").strip(),
+            thought_level=str(config.get("thought_level") or "").strip(),
+            timeout=timeout,
+        )
 
     async def _stream_prompt_results(
         self,

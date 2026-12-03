@@ -46,6 +46,7 @@ def normalize_extension_preferences(value: typing.Any) -> dict[str, typing.Any]:
             'mcp_resources': [],
             'workspace_operations': [],
             'allowed_platform_tools': [],
+            'allow_reminders': True,
         }
 
     normalized = dict(value)
@@ -83,6 +84,7 @@ def normalize_extension_preferences(value: typing.Any) -> dict[str, typing.Any]:
     workspace_operations = value.get('workspace_operations', [])
     ops_are_valid = isinstance(workspace_operations, list) and all(_valid_name(op) for op in workspace_operations)
     normalized['workspace_operations'] = list(workspace_operations) if ops_are_valid else []
+    normalized['allow_reminders'] = value.get('allow_reminders', True) is not False
     platform_tools = value.get('allowed_platform_tools', [])
     normalized['allowed_platform_tools'] = (
         list(platform_tools)

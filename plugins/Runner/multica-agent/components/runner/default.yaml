@@ -81,6 +81,16 @@ spec:
       type: string
       required: false
       default: '/multica'
+    - name: expand-issues
+      label:
+        en_US: Show Mentioned Issues
+        zh_Hans: 识别任务代号并发送详情
+      description:
+        en_US: When a message contains an issue identifier of this workspace, such as LANG-123, send the issue's title and overview before the agent's answer. A message with nothing but identifiers gets only the overview. The prefix is read from the workspace above. Everyone who can talk to this bot can read any issue the token can see.
+        zh_Hans: 消息中包含上述工作区的任务代号（如 LANG-123）时，先发送任务标题和详情概览，再发送智能体的回答；消息里只有代号时只发送概览，不运行智能体。代号前缀自动从工作区读取。能与机器人对话的人都能查看令牌可见的任务。
+      type: boolean
+      required: false
+      default: false
     - name: timeout
       label:
         en_US: Reply Timeout (seconds)

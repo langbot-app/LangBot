@@ -18,7 +18,7 @@ from sqlalchemy.dialects.postgresql.dml import OnConflictDoUpdate as PostgreSQLO
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoNothing as SQLiteOnConflictDoNothing
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoUpdate as SQLiteOnConflictDoUpdate
 
-from .write_admission import commit_write
+from .write_admission import commit_write, is_independent_write_connection
 from .media import MediaReferenceText, MediaReferenceJSON
 
 
@@ -50,6 +50,7 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'support_admin_temporary_sessions': 'workspace_uuid',
     'workspace_metadata': 'workspace_uuid',
     'assistant_conversations': 'workspace_uuid',
+    'assistant_turns': 'workspace_uuid',
     'api_keys': 'workspace_uuid',
     'agents': 'workspace_uuid',
     'bots': 'workspace_uuid',
@@ -72,6 +73,13 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'tts_models': 'workspace_uuid',
     'legacy_pipelines': 'workspace_uuid',
     'pipeline_run_records': 'workspace_uuid',
+    'workflows': 'workspace_uuid',
+    'workflow_memory': 'workspace_uuid',
+    'workflow_versions': 'workspace_uuid',
+    'workflow_tables': 'workspace_uuid',
+    'workflow_table_rows': 'workspace_uuid',
+    'workflow_executions': 'workspace_uuid',
+    'workflow_execution_steps': 'workspace_uuid',
     'pipeline_migration_snapshots': 'workspace_uuid',
     'plugin_settings': 'workspace_uuid',
     'knowledge_bases': 'workspace_uuid',
@@ -97,6 +105,10 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     # Created by 0013 rather than ORM metadata; it is still part of the same
     # business-database RLS contract and permits no discovery policies.
     'langbot_vectors': 'workspace_uuid',
+    'scheduled_tasks': 'workspace_uuid',
+    'scheduled_task_runs': 'workspace_uuid',
+    'scheduled_task_run_targets': 'workspace_uuid',
+    'scheduled_workspace_counters': 'workspace_uuid',
 }
 
 DIRECTORY_PROJECTION_TABLE_COLUMNS: dict[str, str] = {
@@ -1221,6 +1233,8 @@ def _mark_current_transaction_rollback_only(exception_context: typing.Any) -> No
     except RuntimeError:  # pragma: no cover - async engines always run in an event loop
         return
     if state.owner_task is not current_task or exception_context.engine is not state.engine.sync_engine:
+        return
+    if is_independent_write_connection(getattr(exception_context, 'connection', None)):
         return
     cause = exception_context.sqlalchemy_exception or exception_context.original_exception
     state.mark_rollback_only(cause)

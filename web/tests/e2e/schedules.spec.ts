@@ -1,0 +1,542 @@
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+  type Route,
+} from '@playwright/test';
+import type { ScheduledTask } from '@/app/infra/entities/schedule';
+import {
+  installLangBotApiMocks,
+  makeWorkspaceEntry,
+} from './fixtures/langbot-api';
+
+const api = '/api/v1/schedules';
+const path = '/home/schedules';
+const warning = 'DST transition skips a local occurrence.';
+const pluginAction = {
+  type: 'plugin_handler',
+  installation_uuid: 'cleaner-installation',
+  handler_key: 'cleanup',
+  payload: { keep_days: 7 },
+};
+const schedules: ScheduledTask[] = [
+  {
+    uuid: 'summary',
+    name: 'Morning summary',
+    enabled: true,
+    owner_type: 'user',
+    status: 'active',
+    schedule_type: 'cron',
+    cron_expression: '0 9 * * 1-5',
+    timezone: 'UTC',
+    action_type: 'agent',
+    action_spec: {
+      type: 'agent',
+      agent_uuid: 'writer',
+      prompt_template: 'Summarize',
+      conversation_mode: 'isolated',
+    },
+    recent_runs_json: [
+      'completed',
+      'failed',
+      'running',
+      'interrupted',
+      'completed',
+    ].map((status) => ({ status })),
+  },
+  {
+    uuid: 'cleanup',
+    name: 'Hourly cleanup',
+    enabled: false,
+    owner_type: 'plugin',
+    owner_ref: 'cleaner-installation',
+    status: 'paused',
+    schedule_type: 'interval',
+    interval_seconds: 3600,
+    timezone: 'UTC',
+    action_type: 'plugin_handler',
+    action_spec: pluginAction,
+    recent_runs_json: [{ status: 'completed' }],
+  },
+  {
+    uuid: 'export',
+    name: 'Annual export',
+    enabled: true,
+    owner_type: 'workflow',
+    owner_ref: 'report',
+    status: 'active',
+    circuit_state: 'open',
+    schedule_type: 'once',
+    run_at: '2030-04-01T12:00:00Z',
+    timezone: 'UTC',
+    action_type: 'workflow',
+    action_spec: {
+      type: 'workflow',
+      workflow_uuid: 'report',
+      start_step_id: 'start',
+    },
+    recent_runs_json: [],
+  },
+];
+const previewDates = {
+  daily: [
+    '2030-03-09T07:30:00Z',
+    '2030-03-11T06:30:00Z',
+    '2030-03-12T06:30:00Z',
+  ],
+  interval: [
+    '2030-03-09T07:00:00Z',
+    '2030-03-09T07:15:00Z',
+    '2030-03-09T07:30:00Z',
+  ],
+  once: ['2030-04-01T12:00:00Z'],
+};
+
+function reply(route: Route, data: unknown) {
+  return route.fulfill({
+    json: { code: 0, message: 'ok', data, timestamp: Date.now() },
+  });
+}
+
+async function openSchedules(page: Page, readOnly = false) {
+  const workspace = makeWorkspaceEntry(
+    'workspace-playwright',
+    'Playwright Workspace',
+    'local',
+  );
+  if (readOnly) {
+    workspace.membership.role = 'viewer';
+    workspace.permissions = ['workspace.view', 'resource.view'];
+  }
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    workspaces: [workspace],
+  });
+  await page.route('**/api/v1/agents', (route) =>
+    reply(route, {
+      agents: [{ uuid: 'writer', name: 'Summary writer', kind: 'agent' }],
+    }),
+  );
+
+  let tasks = structuredClone(schedules);
+  const requests: Request[] = [];
+  await page.route(
+    (url) => url.pathname === api || url.pathname.startsWith(api + '/'),
+    (route) => {
+      const request = route.request();
+      requests.push(request);
+      const { pathname, searchParams } = new URL(request.url());
+      const [id, operation] = pathname.slice(api.length + 1).split('/');
+      const method = request.method();
+      if (!id && method === 'GET') {
+        return reply(route, {
+          schedules: tasks.filter(
+            (task) =>
+              task.status !== 'archived' ||
+              searchParams.get('include_archived') === 'true',
+          ),
+        });
+      }
+      if (id === 'preview' && method === 'POST') {
+        const draft = request.postDataJSON();
+        const configured = {
+          daily:
+            draft.schedule_type === 'cron' &&
+            draft.cron_expression === '30 2 * * *' &&
+            draft.timezone === 'America/New_York',
+          interval:
+            draft.schedule_type === 'interval' &&
+            draft.interval_seconds === 900,
+          once:
+            draft.schedule_type === 'once' &&
+            draft.run_at === '2030-04-01T12:00:00.000Z',
+        };
+        const kind = (
+          Object.keys(configured) as Array<keyof typeof configured>
+        ).find((key) => configured[key]);
+        return reply(route, {
+          next_runs: kind ? previewDates[kind] : [],
+          warning: kind === 'daily' ? warning : null,
+        });
+      }
+      if (!id && method === 'POST') {
+        const created = {
+          ...request.postDataJSON(),
+          uuid: 'created',
+          owner_type: 'user',
+          enabled: true,
+          status: 'active',
+        };
+        tasks.push(created);
+        return reply(route, created);
+      }
+      const task = tasks.find((item) => item.uuid === id);
+      if (task) {
+        if (!operation && method === 'GET') return reply(route, task);
+        if (!operation && method === 'PUT') {
+          Object.assign(task, request.postDataJSON());
+          return reply(route, task);
+        }
+        if (!operation && method === 'DELETE') {
+          tasks = tasks.filter((item) => item !== task);
+          return reply(route, { deleted: true });
+        }
+        if (
+          method === 'POST' &&
+          ['pause', 'resume', 'archive'].includes(operation)
+        ) {
+          task.status =
+            operation === 'pause'
+              ? 'paused'
+              : operation === 'resume'
+                ? 'active'
+                : 'archived';
+          return reply(route, task);
+        }
+        if (method === 'POST' && operation === 'trigger') {
+          return reply(route, {
+            uuid: 'triggered',
+            task_uuid: id,
+            status: 'running',
+          });
+        }
+        if (method === 'GET' && operation === 'runs') {
+          return reply(route, {
+            runs: [
+              {
+                uuid: 'run-summary',
+                task_uuid: id,
+                status: 'completed',
+                trigger_source: 'schedule',
+                targets: [
+                  {
+                    target_index: 0,
+                    target_type: 'group',
+                    target_id: 'engineering',
+                    status: 'sent',
+                  },
+                  {
+                    target_index: 1,
+                    target_type: 'user',
+                    target_id: 'oncall',
+                    status: 'failed',
+                  },
+                ],
+              },
+            ],
+          });
+        }
+      }
+      throw new Error(
+        'Unexpected schedule request: ' + method + ' ' + pathname,
+      );
+    },
+  );
+  await page.goto(path);
+  await expect(row(page, 'Morning summary')).toBeVisible();
+  return requests;
+}
+
+function row(page: Page, name: string) {
+  return page.getByTestId('schedule-row').filter({ hasText: name });
+}
+
+async function menu(page: Page, item: Locator, action: string) {
+  await item.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: action }).click();
+}
+
+async function choose(
+  scope: Locator,
+  page: Page,
+  label: string,
+  option: string,
+) {
+  await scope.getByRole('combobox', { name: label }).click();
+  await page.getByRole('option', { name: option }).click();
+}
+
+function callsTo(requests: Request[], method: string, suffix: string) {
+  return requests.filter(
+    (request) =>
+      request.method() === method &&
+      new URL(request.url()).pathname === api + suffix,
+  );
+}
+
+function runReads(requests: Request[]) {
+  return requests.filter(
+    (request) =>
+      request.method() === 'GET' &&
+      new URL(request.url()).pathname.endsWith('/runs'),
+  );
+}
+
+// Preview times are shown in the schedule's own time zone.
+const shown = (date: string, timeZone = 'UTC') =>
+  new Date(date).toLocaleString('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+test.use({ timezoneId: 'UTC', locale: 'en-US' });
+
+test('list reads cadences and five-dot histories without fetching runs per row', async ({
+  page,
+}) => {
+  const requests = await openSchedules(page);
+  for (const [name, cadence, dots] of [
+    [
+      'Morning summary',
+      'Weekdays at 09:00',
+      ['completed', 'failed', 'running', 'interrupted', 'completed'],
+    ],
+    [
+      'Hourly cleanup',
+      'Every hour',
+      ['empty', 'empty', 'empty', 'empty', 'completed'],
+    ],
+    ['Annual export', 'Once at', ['empty', 'empty', 'empty', 'empty', 'empty']],
+  ] as const) {
+    const item = row(page, name);
+    await expect(item.getByText(cadence, { exact: false })).toBeVisible();
+    const strip = item.getByLabel('Recent runs').getByRole('listitem');
+    await expect(strip).toHaveCount(5);
+    expect(
+      await strip.evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute('aria-label')),
+      ),
+    ).toEqual(dots);
+  }
+  await expect(
+    row(page, 'Annual export').getByText('Cooling down'),
+  ).toBeVisible();
+  await expect(
+    row(page, 'Annual export').getByText('Workflow', { exact: true }),
+  ).toBeVisible();
+  expect(runReads(requests)).toHaveLength(0);
+});
+
+test('views, source filter and search narrow the list', async ({ page }) => {
+  await openSchedules(page);
+  await page.getByRole('tab', { name: /Paused/ }).click();
+  await expect(row(page, 'Hourly cleanup')).toBeVisible();
+  await expect(row(page, 'Morning summary')).toHaveCount(0);
+  await page.getByRole('tab', { name: /Needs attention/ }).click();
+  await expect(row(page, 'Annual export')).toBeVisible();
+  await expect(row(page, 'Hourly cleanup')).toHaveCount(0);
+  await page.getByRole('tab', { name: /All/ }).click();
+  await choose(page.locator('body'), page, 'Source', 'Plugin');
+  await expect(row(page, 'Hourly cleanup')).toBeVisible();
+  await expect(row(page, 'Morning summary')).toHaveCount(0);
+  await choose(page.locator('body'), page, 'Source', 'Workflow');
+  await page.getByPlaceholder('Search schedules').fill('  CleAn  ');
+  await expect(
+    page.getByText('No schedules match these filters.'),
+  ).toBeVisible();
+  await choose(page.locator('body'), page, 'Source', 'All sources');
+  await expect(row(page, 'Hourly cleanup')).toBeVisible();
+  await expect(row(page, 'Annual export')).toHaveCount(0);
+  await expect(row(page, 'Morning summary')).toHaveCount(0);
+});
+
+for (const kind of ['daily', 'interval', 'once'] as const) {
+  test(`previews and creates a ${kind} Agent schedule`, async ({ page }) => {
+    const requests = await openSchedules(page);
+    await page.getByRole('button', { name: 'New schedule' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New schedule' });
+    const name = 'Created ' + kind;
+    await dialog.getByLabel('Name').fill(name);
+    await dialog.getByRole('radio', { name: /Run in the background/ }).click();
+    await choose(dialog, page, 'Agent', 'Summary writer');
+    await dialog.getByLabel('Task', { exact: true }).fill('Publish report');
+    const timezone = kind === 'daily' ? 'America/New_York' : 'UTC';
+    await dialog.getByRole('combobox', { name: 'Time zone' }).click();
+    await page.getByPlaceholder('Search time zones').fill(timezone);
+    await page.getByRole('option', { name: timezone, exact: true }).click();
+    const cadence =
+      kind === 'daily'
+        ? { schedule_type: 'cron', cron_expression: '30 2 * * *' }
+        : kind === 'interval'
+          ? { schedule_type: 'interval', interval_seconds: 900 }
+          : { schedule_type: 'once', run_at: '2030-04-01T12:00:00.000Z' };
+    if (kind === 'daily') {
+      await dialog.getByLabel('At', { exact: true }).fill('02:30');
+    } else if (kind === 'interval') {
+      await dialog.getByRole('radio', { name: 'Repeat' }).click();
+      await dialog.getByLabel('Every', { exact: true }).fill('15');
+      await choose(dialog, page, 'Unit', 'minutes');
+    } else {
+      await dialog.getByRole('radio', { name: 'Once' }).click();
+      await dialog.getByLabel('Run at').fill('2030-04-01T12:00');
+    }
+
+    await expect
+      .poll(() => callsTo(requests, 'POST', '/preview').at(-1)?.postDataJSON())
+      .toMatchObject({ timezone, count: 3, ...cadence });
+    await expect(
+      dialog.getByTestId('schedule-preview').getByRole('listitem'),
+    ).toHaveText(previewDates[kind].map((date) => shown(date, timezone)));
+    if (kind === 'daily') await expect(dialog.getByText(warning)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(row(page, name)).toBeVisible();
+    const creates = callsTo(requests, 'POST', '');
+    expect(creates).toHaveLength(1);
+    const body = creates[0].postDataJSON();
+    expect(body.owner_type).toBeUndefined();
+    expect(body).toMatchObject({
+      name,
+      timezone,
+      ...cadence,
+      action_spec: {
+        type: 'agent',
+        agent_uuid: 'writer',
+        prompt_template: 'Publish report',
+        conversation_mode: 'isolated',
+        response_delivery: { mode: 'none' },
+      },
+    });
+  });
+}
+
+test('saving explains what is missing instead of sending an incomplete task', async ({
+  page,
+}) => {
+  const requests = await openSchedules(page);
+  await page.getByRole('button', { name: 'New schedule' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New schedule' });
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('status')).toHaveText(
+    'Give the schedule a name.',
+  );
+  await dialog.getByLabel('Name').fill('Reminder');
+  await dialog.getByRole('radio', { name: /Send a fixed message/ }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('status')).toHaveText(
+    'Choose the bot that sends it.',
+  );
+  expect(callsTo(requests, 'POST', '')).toHaveLength(0);
+});
+
+test('editing a plugin schedule keeps its owner and complete handler spec', async ({
+  page,
+}) => {
+  const requests = await openSchedules(page);
+  await menu(page, row(page, 'Hourly cleanup'), 'Edit');
+  const dialog = page.getByRole('dialog', { name: 'Edit schedule' });
+  await expect(dialog.getByText('cleanup', { exact: true })).toBeVisible();
+  await dialog.getByLabel('Name').fill('Weekly cleanup');
+  await dialog.getByLabel('Every', { exact: true }).fill('168');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(row(page, 'Weekly cleanup')).toBeVisible();
+  const puts = callsTo(requests, 'PUT', '/cleanup');
+  expect(puts).toHaveLength(1);
+  expect(puts[0].postDataJSON()).toEqual({
+    name: 'Weekly cleanup',
+    description: '',
+    schedule_type: 'interval',
+    interval_seconds: 604800,
+    timezone: 'UTC',
+    timeout_seconds: 300,
+    retry_policy: { max_attempts: 0 },
+    misfire_policy: 'skip',
+    action_type: 'plugin_handler',
+    action_spec: pluginAction,
+  });
+  await row(page, 'Weekly cleanup').click();
+  await expect(
+    page.getByRole('dialog').getByText('Plugin · cleaner-installation'),
+  ).toBeVisible();
+});
+
+test('pause, resume, run now, archive and delete operate on the chosen schedule', async ({
+  page,
+}) => {
+  const requests = await openSchedules(page);
+  const item = row(page, 'Morning summary');
+  await item.getByRole('button', { name: 'Pause' }).click();
+  await expect(item.getByText('Paused', { exact: true })).toBeVisible();
+  await item.getByRole('button', { name: 'Resume' }).click();
+  await expect(item.getByText('Active', { exact: true })).toBeVisible();
+  await item.getByRole('button', { name: 'Run now' }).click();
+  await expect(page.getByText('Started. Follow it under Runs.')).toBeVisible();
+  await menu(page, item, 'Archive');
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Archive' })
+    .click();
+  await expect(item).toHaveCount(0);
+  await page.getByRole('tab', { name: /Archived/ }).click();
+  await expect(item.getByText('Archived', { exact: true })).toBeVisible();
+  await menu(page, item, 'Delete');
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete' })
+    .click();
+  await expect(item).toHaveCount(0);
+  expect(
+    requests
+      .filter((request) => request.method() !== 'GET')
+      .map((request) => [
+        request.method(),
+        new URL(request.url()).pathname,
+        request.postDataJSON(),
+      ]),
+  ).toEqual([
+    ['POST', api + '/summary/pause', {}],
+    ['POST', api + '/summary/resume', {}],
+    ['POST', api + '/summary/trigger', {}],
+    ['POST', api + '/summary/archive', {}],
+    ['DELETE', api + '/summary', null],
+  ]);
+});
+
+test('the runs tab fetches only the chosen history and pairs targets with their status', async ({
+  page,
+}) => {
+  const requests = await openSchedules(page);
+  expect(runReads(requests)).toHaveLength(0);
+  await menu(page, row(page, 'Morning summary'), 'Runs');
+  const sheet = page.getByRole('dialog', { name: /Morning summary/ });
+  await expect(sheet.getByRole('tab', { name: 'Runs' })).toHaveAttribute(
+    'data-state',
+    'active',
+  );
+  for (const [target, status] of [
+    ['group:engineering', 'Sent'],
+    ['user:oncall', 'Failed'],
+  ]) {
+    await expect(
+      sheet.getByText(target).locator('..').getByText(status, { exact: true }),
+    ).toBeVisible();
+  }
+  expect(
+    runReads(requests).map((request) => new URL(request.url()).pathname),
+  ).toEqual([api + '/summary/runs']);
+});
+
+test('viewer can inspect schedules and has no management controls', async ({
+  page,
+}) => {
+  await openSchedules(page, true);
+  await expect(page.getByRole('button', { name: 'New schedule' })).toHaveCount(
+    0,
+  );
+  for (const name of ['Pause', 'Resume', 'Run now', 'More']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(
+      0,
+    );
+  }
+  await row(page, 'Hourly cleanup')
+    .getByRole('button', { name: 'Runs' })
+    .click();
+  await expect(
+    page.getByRole('dialog', { name: /Hourly cleanup/ }),
+  ).toBeVisible();
+});

@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { presetGraph } from '@/app/home/workflows/lib/presets';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useTranslation } from 'react-i18next';
@@ -8,6 +10,7 @@ import {
   Blocks,
   Bot,
   Workflow,
+  Waypoints,
   Puzzle,
   SquareTerminal,
   Loader2,
@@ -38,6 +41,8 @@ import RunnerSelect from './RunnerSelect';
 import type { GetAgentMetadataResponseData } from '@/app/infra/entities/api';
 import { getDefaultValues } from '@/app/home/components/dynamic-form/DynamicFormItemConfig';
 import { extractI18nObject } from '@/i18n/I18nProvider';
+import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
+import BetaBadge from '@/app/home/components/beta/BetaBadge';
 
 export default function AgentCreateContent({
   onCreated,
@@ -49,6 +54,8 @@ export default function AgentCreateContent({
   embedded?: boolean;
 }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const quotas = useWorkspaceQuotaStatus();
   const [kind, setKind] = useState<AgentKind>(
     allowedKinds?.includes('pipeline') || !allowedKinds
       ? 'pipeline'
@@ -130,7 +137,9 @@ export default function AgentCreateContent({
           ? '⌨️'
           : kind === 'event_processor'
             ? '🧩'
-            : '🤖';
+            : kind === 'workflow'
+              ? '🧭'
+              : '🤖';
     const nextDefaultEmoji =
       nextKind === 'pipeline'
         ? '⚙️'
@@ -138,7 +147,9 @@ export default function AgentCreateContent({
           ? '⌨️'
           : nextKind === 'event_processor'
             ? '🧩'
-            : '🤖';
+            : nextKind === 'workflow'
+              ? '🧭'
+              : '🤖';
     if (kind !== nextKind) {
       setRunner('');
     }
@@ -150,6 +161,21 @@ export default function AgentCreateContent({
   }
 
   async function handleSubmit(values: FormValues) {
+    if (kind === 'workflow') {
+      try {
+        const result = await httpClient.createWorkflow({
+          name: values.name,
+          emoji: values.emoji,
+          // Starts empty; the editor offers templates on first open.
+          graph: presetGraph('blank', t),
+        });
+        onCreated(result.workflow.uuid);
+        navigate(`/home/workflows?id=${result.workflow.uuid}`);
+      } catch (error) {
+        toast.error(String(error));
+      }
+      return;
+    }
     if (!runner) {
       toast.error(selectorLabel);
       return;
@@ -223,6 +249,13 @@ export default function AgentCreateContent({
       description: t('agents.agentTypeDescription'),
       bestFor: t('agents.diagram.agent.bestFor'),
     },
+    {
+      kind: 'workflow' as const,
+      icon: Waypoints,
+      title: t('workflows.title'),
+      description: t('workflows.description'),
+      bestFor: t('workflows.bestFor'),
+    },
   ].filter((option) => !allowedKinds || allowedKinds.includes(option.kind));
   const pluginOptions = [
     {
@@ -263,8 +296,9 @@ export default function AgentCreateContent({
           <Icon className="size-4" />
         </span>
         <span className="min-w-0 space-y-1">
-          <span className="block text-sm font-medium text-foreground">
+          <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
             {option.title}
+            {option.kind === 'workflow' && <BetaBadge />}
           </span>
           <span className="block text-sm font-normal leading-relaxed text-muted-foreground">
             {option.description}
@@ -294,7 +328,7 @@ export default function AgentCreateContent({
         <Button
           type="button"
           variant="ghost"
-          className="h-auto w-full items-start justify-start gap-3 whitespace-normal p-0 text-left font-normal hover:bg-transparent"
+          className="h-auto w-full items-start justify-start gap-3 whitespace-normal p-0 text-left font-normal hover:bg-transparent hover:text-foreground dark:hover:bg-transparent"
           data-processor-kind={
             pluginOptions.length === 1 ? pluginOptions[0].kind : undefined
           }
@@ -371,7 +405,13 @@ export default function AgentCreateContent({
         <Button
           type="submit"
           form="agent-create-form"
-          disabled={form.formState.isSubmitting || loading || !runner}
+          disabled={
+            form.formState.isSubmitting ||
+            loading ||
+            (kind === 'workflow' ? quotas.workflows : quotas.pipelines)
+              .disabled ||
+            (kind !== 'workflow' && !runner)
+          }
         >
           {form.formState.isSubmitting && (
             <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
@@ -423,7 +463,9 @@ export default function AgentCreateContent({
                 <CardHeader>
                   <CardTitle>{t('agents.basicInfo')}</CardTitle>
                   <CardDescription>
-                    {t('agents.createBasicInfoDescription')}
+                    {kind === 'workflow'
+                      ? t('workflows.createBasicInfo')
+                      : t('agents.createBasicInfoDescription')}
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -433,7 +475,9 @@ export default function AgentCreateContent({
                       onSubmit={form.handleSubmit(handleSubmit)}
                       className="space-y-4"
                     >
-                      <div className="space-y-2">
+                      <div
+                        className={kind === 'workflow' ? 'hidden' : 'space-y-2'}
+                      >
                         <p className="text-sm font-medium">{selectorLabel}</p>
                         {kind === 'command_processor' ? (
                           <RunnerSelect

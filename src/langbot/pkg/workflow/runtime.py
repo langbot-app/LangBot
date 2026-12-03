@@ -1,0 +1,93 @@
+"""Host runtime bound to a single workflow execution.
+
+Workflow protocol models are plain data. Live objects such as the Workspace
+execution context and the platform adapter that received the event are
+passed to the tree executor so nodes can reach them without
+serializing them into the execution record.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import typing
+
+import langbot_plugin.api.entities.builtin.platform.message as platform_message
+
+if typing.TYPE_CHECKING:
+    from ..api.http.context import ExecutionContext as WorkspaceExecutionContext
+
+ReplySender = typing.Callable[[platform_message.MessageChain, bool], typing.Awaitable[str | None]]
+TargetSender = typing.Callable[[str, str, platform_message.MessageChain], typing.Awaitable[None]]
+
+
+@dataclasses.dataclass
+class WorkflowRuntime:
+    """Live dependencies of one workflow execution."""
+
+    execution_context: WorkspaceExecutionContext
+    """Workspace scope used for every resource lookup made by nodes."""
+
+    reply_sender: ReplySender | None = None
+    """Reply to the event that triggered the workflow, when there is one."""
+
+    target_sender: TargetSender | None = None
+    """Send a message to an explicit person/group target through the same bot."""
+
+    replies: list[platform_message.MessageChain] = dataclasses.field(default_factory=list)
+    """Every message chain replied during the execution, for manual runs and tests."""
+
+    depth: int = 0
+    session_id: str = ''
+    user_id: str = ''
+    workflow_uuid: str = ''
+    workflow_name: str = ''
+    run_id: str = ''
+    api: typing.Callable[[str, dict, dict], typing.Awaitable[dict]] | None = None
+    """Invoke one operation of the Execution API as this run."""
+    step_operations: typing.Callable[[], list[dict]] | None = None
+    """Operations the "use LangBot" step may choose from."""
+    operations: frozenset[str] = frozenset()
+    """Workspace operations the saved definition may use."""
+    state: typing.Any = None
+    """The memory of this run, behind the state operations."""
+    pause: typing.Callable[[], typing.Any] | None = None
+    """While waiting for a person, let their other messages run."""
+    idle: typing.Callable[[], typing.Any] | None = None
+    """While waiting for a person, the bot is free for other events."""
+    handoff: dict | None = None
+    test: bool = False
+    simulate: bool = False
+    """Test runs do not change anything outside: requests and tools are simulated."""
+    test_history: list | None = None
+    """What was said earlier in a test conversation."""
+    memory: dict | None = None
+    """Remembered values a test run starts from; the run leaves its own here."""
+    envelope: typing.Callable[[], typing.Any] | None = None
+    """The Agent envelope of the platform event that started the workflow."""
+    delivery: dict | None = None
+    """What an Agent needs to answer the user itself, with streaming and files."""
+    call: typing.Callable[[str, str, str, bool], typing.Awaitable[dict]] | None = None
+    """Run a chat, workflow or plugin processor and return what it answered."""
+    message: typing.Any = None
+    """The message context the workflow started with."""
+    failures: dict[int, str] = dataclasses.field(default_factory=dict)
+    """Exception class of each failed step, by its position in the run."""
+    recorded: bool = False
+    """A called processor already put this conversation into the message records."""
+    dispatch: typing.Callable[[dict], typing.Awaitable[None]] | None = None
+    """Nesting depth of call_workflow invocations."""
+    platform_session: dict | None = None
+    """Host-frozen event context for platform and event actions, shaped like an Agent run session."""
+
+    async def reply(self, chain: platform_message.MessageChain, quote_origin: bool = False) -> str | None:
+        if self.reply_sender is not None:
+            reason = await self.reply_sender(chain, quote_origin)
+            if reason:
+                return reason
+        self.replies.append(chain)
+        return None
+
+    async def send(self, target_type: str, target_id: str, chain: platform_message.MessageChain) -> None:
+        if self.target_sender is None:
+            raise RuntimeError('This workflow execution has no bot to send messages through')
+        await self.target_sender(target_type, target_id, chain)

@@ -11,7 +11,7 @@ import xxhash
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..utils.image import DEFAULT_BASE64_MEDIA_LIMIT
+from ..utils.image import DEFAULT_BASE64_MEDIA_LIMIT, has_inline_images, inline_image_payload
 
 if TYPE_CHECKING:
     from ...core import app
@@ -68,35 +68,9 @@ class MediaCache:
             raise ValueError('Inline image exceeds the media size limit')
         return decoded
 
-    @staticmethod
-    def _inline_image_payload(node: dict) -> str | None:
-        """Recognize platform and provider image payloads without fetching URLs."""
-        node_type = node.get('type')
-        if node_type == 'Image':
-            payload = node.get('base64')
-            url = node.get('url')
-        elif node_type in ('image', 'image_url', 'image_base64'):
-            payload = node.get('image_base64')
-            url = node.get('image_url')
-            if isinstance(url, dict):
-                url = url.get('url')
-        else:
-            return None
-        if isinstance(payload, str) and payload:
-            return payload
-        if isinstance(url, str) and url.startswith('data:image/'):
-            return url
-        return None
-
     @classmethod
     def has_inline_images(cls, value: Any) -> bool:
-        if isinstance(value, list):
-            return any(cls.has_inline_images(item) for item in value)
-        if isinstance(value, dict):
-            return cls._inline_image_payload(value) is not None or any(
-                cls.has_inline_images(item) for item in value.values() if isinstance(item, (list, dict))
-            )
-        return False
+        return has_inline_images(value)
 
     @staticmethod
     def _clear_inline_image(node: dict) -> None:
@@ -117,7 +91,7 @@ class MediaCache:
             return [cls.redact_inline_images(item) for item in value]
         if isinstance(value, dict):
             node = dict(value)
-            if cls._inline_image_payload(node) is not None:
+            if inline_image_payload(node) is not None:
                 cls._clear_inline_image(node)
             return {
                 key: cls.redact_inline_images(item) if isinstance(item, (list, dict)) else item
@@ -284,7 +258,7 @@ class MediaCache:
             return [await self.externalize_chain_dump(item) for item in chain_dump]
         if isinstance(chain_dump, dict):
             node = copy.copy(chain_dump)
-            payload = self._inline_image_payload(node)
+            payload = inline_image_payload(node)
             if payload is not None:
                 try:
                     parsed = await asyncio.to_thread(self.parse_data_url, payload)

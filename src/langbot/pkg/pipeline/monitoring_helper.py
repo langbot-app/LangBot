@@ -425,6 +425,9 @@ class MonitoringHelper:
         runner_name: str | None = None,
     ):
         """Record bot response message to monitoring"""
+        if getattr(query, '_answer_collected', False):
+            # A workflow asked for this answer and records what it sends instead.
+            return
         try:
             handled_by = get_handled_by(query)
             session_id = monitoring_session_id(query)

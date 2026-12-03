@@ -553,11 +553,11 @@ class TestSetBinaryStorage:
     @pytest.mark.asyncio
     async def test_negative_limit_falls_back_to_bounded_default(self, app, monkeypatch):
         """Negative max_value_bytes cannot disable the process memory boundary."""
-        import langbot.pkg.plugin.handler as handler_module
+        from langbot.pkg.api.application import capabilities
 
         runtime_handler = make_handler(app)
         app.instance_config.data['plugin']['binary_storage']['max_value_bytes'] = -1
-        monkeypatch.setattr(handler_module, '_DEFAULT_BINARY_STORAGE_VALUE_BYTES', 1024)
+        monkeypatch.setattr(capabilities, 'DEFAULT_STORAGE_VALUE_BYTES', 1024)
 
         response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
             self.payload(b'x' * 2048)
