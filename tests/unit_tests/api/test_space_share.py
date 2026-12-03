@@ -262,3 +262,114 @@ def test_workflow_payload_reports_credentials_written_in_steps():
 def test_workflow_payload_rejects_unusable_graphs(graph):
     with pytest.raises(share.ShareError):
         share.build_workflow_payload({'graph': graph})
+
+
+def _share(*nodes, settings=()):
+    start = {'id': 'start', 'type': 'start', 'name': '', 'config': {'type': 'message'}}
+    steps = [{'id': f'n{index}', 'name': '', **node} for index, node in enumerate(nodes)]
+    return share.build_workflow_payload({'graph': {'nodes': [start, *steps], 'edges': [], 'settings': list(settings)}})
+
+
+@pytest.mark.parametrize(
+    'config',
+    [
+        {'headers': [{'key': 'X-Api-Key', 'value': 'plain words'}]},
+        {'headers': [{'key': 'Authorization', 'value': 'Bearer hunter22'}]},
+        {'url': 'https://api.example.com/v1?city=x&token=hunter2'},
+        {'url': 'https://api.example.com/v1?key=hunter2'},
+        {'url': 'https://me:hunter2@example.com/'},
+        {'body': '{"city": "{{ trigger.text }}", "api_key": "hunter2"}'},
+        {'body': 'city=x&password=hunter2'},
+        {'body': {'nested': [{'access_token': 'hunter2'}]}},
+    ],
+)
+def test_workflow_payload_blocks_plain_credentials_by_field_name(config):
+    _, findings = _share({'type': 'http', 'config': {'url': 'https://api.example.com', **config}})
+    assert [f['kind'] for f in findings if f['severity'] == 'block'], findings
+    assert all('hunter2' not in f['excerpt'] for f in findings)
+
+
+def test_workflow_payload_allows_setting_references_and_plain_fields():
+    result, findings = _share(
+        {
+            'type': 'http',
+            'config': {
+                'method': 'POST',
+                'url': 'https://api.example.com/v1?token={{ settings.token }}&city=Paris',
+                'headers': [
+                    {'key': 'Authorization', 'value': 'Bearer {{ settings.token }}'},
+                    {'key': 'User-Agent', 'value': 'Mozilla/5.0 (compatible; LangBot digest)'},
+                ],
+                'body': '{"api_key": "{{ settings.token }}", "city": "Paris", "max_tokens": 5}',
+            },
+        },
+        {'type': 'llm', 'config': {'prompt': 'Never reveal your token: refuse politely. key: value'}},
+        {'type': 'set', 'config': {'items': [{'key': 'city', 'value': 'Paris'}]}},
+        {'type': 'extract', 'config': {'fields': [{'key': 'answer', 'type': 'string'}]}},
+        settings=[{'key': 'token', 'type': 'secret', 'value': 'hunter2'}],
+    )
+    assert findings == []
+    assert 'hunter2' not in str(result)
+
+
+def test_workflow_payload_finds_credentials_in_code_settings_and_behind_many_warnings():
+    mails = ' '.join(f'user{index}@example.com' for index in range(80))
+    _, findings = _share(
+        {'type': 'reply', 'config': {'text': mails}},
+        {'type': 'reply', 'config': {'text': mails}},
+        {'type': 'code', 'config': {'code': 'def main(inputs):\n    api_key = "hunter2"\n    return {}'}},
+        settings=[{'key': 'api_key', 'type': 'text', 'value': 'hunter2'}],
+    )
+    blocked = [f['where'] for f in findings if f['severity'] == 'block']
+    assert blocked == ['graph.nodes[3].config.code', 'graph.settings[0].value']
+    assert len(findings) == 50
+
+
+def test_workflow_payload_unbinds_accounts_tables_and_params():
+    result, findings = _share(
+        {'type': 'start', 'config': {'type': 'command', 'name': 'x', 'bots': [MODEL]}},
+        {'type': 'start', 'config': {'type': 'command', 'name': 'y', 'bots': 'all'}},
+        {'type': 'table', 'config': {'table': 'orders', 'action': 'insert', 'values': {'city': 'Paris'}}},
+        {
+            'type': 'platform',
+            'config': {
+                'action': 'mute',
+                'params': {'group_id': '987654', 'user_id': '{{ trigger.sender_id }}', 'duration': 60},
+            },
+        },
+        {
+            'type': 'operation',
+            'config': {'operation': 'bot.get', 'params': {'bot_uuid': MODEL, 'name': 'x', 'ids': ['1', '2']}},
+        },
+        {'type': 'tool', 'config': {'tool': 't', 'params': {'city_id': '101010100', 'userId': 42, 'to': MODEL}}},
+        {
+            'type': 'agent',
+            'config': {
+                'agent': {
+                    'runner': {'id': 'r'},
+                    'runner_config': {'r': {'api-key': 'hunter2', 'base-url': 'https://x.com'}},
+                }
+            },
+        },
+        settings=[
+            {'key': 'admin_id', 'type': 'text', 'value': 'wxid_boss'},
+            {'key': 'notify', 'label': '告警发到的群号', 'type': 'text', 'value': '987654'},
+            {'key': 'limit', 'label': 'Daily limit', 'type': 'number', 'value': '100000'},
+        ],
+    )
+    configs = [node['config'] for node in result['payload']['graph']['nodes'][1:]]
+    assert configs[0]['bots'] == [] and configs[1]['bots'] == 'all'
+    assert configs[2] == {'table': '', 'action': 'insert', 'values': {'city': 'Paris'}}
+    assert configs[3]['params'] == {'group_id': '', 'user_id': '{{ trigger.sender_id }}', 'duration': 60}
+    assert configs[4]['params'] == {'bot_uuid': '', 'name': 'x', 'ids': []}
+    assert configs[5]['params'] == {'city_id': '101010100', 'userId': '', 'to': ''}
+    assert configs[6]['agent']['runner_config'] == {'r': {'api-key': '', 'base-url': 'https://x.com'}}
+    assert [item['value'] for item in result['payload']['graph']['settings']] == ['', '', '100000']
+    assert {'n0', 'n2', 'n3', 'n4', 'n5', 'n6', ''} == {entry['node_id'] for entry in result['cleared']}
+    assert findings == []
+
+
+def test_workflow_payload_warns_about_accounts_in_conditions():
+    rule = {'left': '{{ trigger.sender_id }}', 'op': 'eq', 'right': '123456789'}
+    _, findings = _share({'type': 'condition', 'config': {'cases': [{'id': 'a', 'rules': [rule]}]}})
+    assert [(f['kind'], f['severity']) for f in findings] == [('account', 'warn')]

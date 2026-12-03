@@ -101,6 +101,26 @@ test('bindTemplate fills models and keeps Agent instructions', () => {
   assert.equal(graph.nodes[1].config.model_uuid, '');
 });
 
+test('cleared bots, tables and ids are reported as unfilled', () => {
+  const step = (id, type, config) => ({ id, type, name: '', config });
+  const { unfilled } = market.bindTemplate(
+    {
+      nodes: [
+        step('cmd', 'start', { type: 'command', name: 'x', bots: [] }),
+        step('cmd_all', 'start', { type: 'command', name: 'y', bots: 'all' }),
+        step('table_1', 'table', { table: '', action: 'find' }),
+        step('op_1', 'operation', { params: { bot_uuid: '', name: '' } }),
+        step('op_2', 'operation', { params: { name: '' } }),
+        step('tool_1', 'tool', { tool: 't', params: { to: { userIds: [] } } }),
+      ],
+      edges: [],
+    },
+    {},
+    runners,
+  );
+  assert.deepEqual(unfilled, ['cmd', 'table_1', 'op_1', 'tool_1']);
+});
+
 test('an Agent whose runner is missing falls back to the usual runner', () => {
   const foreign = {
     nodes: [

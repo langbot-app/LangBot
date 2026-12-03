@@ -7182,6 +7182,8 @@ const esES = {
       email: 'Correo electrónico',
       phone: 'Número de teléfono',
       private_url: 'URL interna',
+      credential: 'Credencial',
+      account: 'Cuenta o chat',
     },
   },
 };

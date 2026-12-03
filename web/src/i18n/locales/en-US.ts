@@ -7088,6 +7088,8 @@ const enUS = {
       email: 'Email address',
       phone: 'Phone number',
       private_url: 'Internal URL',
+      credential: 'Credential',
+      account: 'Account or chat',
     },
   },
 };

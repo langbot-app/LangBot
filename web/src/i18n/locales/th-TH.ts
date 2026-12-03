@@ -6936,6 +6936,8 @@ const thTH = {
       email: 'อีเมล',
       phone: 'เบอร์โทร',
       private_url: 'URL ภายใน',
+      credential: 'ข้อมูลรับรอง',
+      account: 'บัญชีหรือแชต',
     },
   },
 };

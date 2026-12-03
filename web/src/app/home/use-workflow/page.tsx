@@ -87,7 +87,16 @@ export default function UseWorkflowPage() {
         .trackLibraryWorkflowUse(item.author, item.name, unfilled.length > 0)
         .catch(() => {});
       refreshPipelines();
-      toast.success(t('workflows.market.created', { name: label }));
+      toast.success(
+        t('workflows.market.created', { name: label }),
+        unfilled.length > 0
+          ? {
+              description: t('workflows.market.unfilled', {
+                count: unfilled.length,
+              }),
+            }
+          : undefined,
+      );
       navigate(
         `/home/workflows?id=${encodeURIComponent(created.workflow.uuid)}`,
         { replace: true },

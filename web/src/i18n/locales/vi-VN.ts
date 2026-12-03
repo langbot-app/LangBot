@@ -7044,6 +7044,8 @@ const viVN = {
       email: 'Địa chỉ email',
       phone: 'Số điện thoại',
       private_url: 'URL nội bộ',
+      credential: 'Thông tin xác thực',
+      account: 'Tài khoản hoặc cuộc trò chuyện',
     },
   },
 };

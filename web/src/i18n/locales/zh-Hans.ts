@@ -6720,6 +6720,8 @@ const zhHans = {
       email: '邮箱地址',
       phone: '手机号',
       private_url: '内网地址',
+      credential: '凭据',
+      account: '账号或群号',
     },
   },
 };

@@ -7088,6 +7088,8 @@ const jaJP = {
       email: 'メールアドレス',
       phone: '電話番号',
       private_url: '内部 URL',
+      credential: '認証情報',
+      account: 'アカウントまたはチャット',
     },
   },
 };

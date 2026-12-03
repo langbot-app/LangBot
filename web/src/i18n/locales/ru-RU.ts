@@ -7114,6 +7114,8 @@ const ruRU = {
       email: 'Адрес эл. почты',
       phone: 'Номер телефона',
       private_url: 'Внутренний URL',
+      credential: 'Учётные данные',
+      account: 'Аккаунт или чат',
     },
   },
 };

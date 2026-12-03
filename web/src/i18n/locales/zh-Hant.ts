@@ -6715,6 +6715,8 @@ const zhHant = {
       email: '電子郵件地址',
       phone: '手機號碼',
       private_url: '內網位址',
+      credential: '憑證',
+      account: '帳號或群組 ID',
     },
   },
 };

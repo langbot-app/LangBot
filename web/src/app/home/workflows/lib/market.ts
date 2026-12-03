@@ -21,7 +21,20 @@ const BINDINGS: Record<string, string[]> = {
   call: ['target_uuid'],
   handoff: ['target_uuid'],
   tool: ['tool'],
+  table: ['table'],
 };
+
+/** Accounts, chats and resources an action had before it was shared. */
+function hasEmptyId(params: unknown): boolean {
+  if (Array.isArray(params)) return params.some(hasEmptyId);
+  if (!params || typeof params !== 'object') return false;
+  return Object.entries(params).some(
+    ([key, value]) =>
+      (/(^|_)(ids?|uuids?)$|Ids?$/.test(key) &&
+        (value === '' || (Array.isArray(value) && value.length === 0))) ||
+      hasEmptyId(value),
+  );
+}
 
 export interface TemplateModels {
   llm?: string;
@@ -116,6 +129,21 @@ export function bindTemplate(
       config.agent = bindAgent(config.agent as Values, runners, models.llm);
     }
     if ((BINDINGS[node.type] ?? []).some((field) => !config[field])) {
+      unfilled.push(node.id);
+    }
+    if (
+      ['platform', 'operation', 'tool'].includes(node.type) &&
+      hasEmptyId(config.params)
+    ) {
+      unfilled.push(node.id);
+    }
+    // A command its author limited to some bots: choose which ones here.
+    if (
+      node.type === 'start' &&
+      config.type === 'command' &&
+      Array.isArray(config.bots) &&
+      config.bots.length === 0
+    ) {
       unfilled.push(node.id);
     }
     // Schedules and webhooks speak through a bot of this Workspace.
