@@ -32,6 +32,9 @@ const AddExtensionPage = React.lazy(
   () => import('@/app/home/add-extension/page'),
 );
 const UsePromptPage = React.lazy(() => import('@/app/home/use-prompt/page'));
+const UseWorkflowPage = React.lazy(
+  () => import('@/app/home/use-workflow/page'),
+);
 const MCPPage = React.lazy(() => import('@/app/home/mcp/page'));
 const KnowledgePage = React.lazy(() => import('@/app/home/knowledge/page'));
 const SkillsPage = React.lazy(() => import('@/app/home/skills/page'));
@@ -142,6 +145,16 @@ export const router = createBrowserRouter([
           <Suspense fallback={<PageLoading />}>
             <HomeLayout>
               <AgentsPage />
+            </HomeLayout>
+          </Suspense>
+        ),
+      },
+      {
+        path: '/home/use-workflow',
+        element: (
+          <Suspense fallback={<PageLoading />}>
+            <HomeLayout>
+              <UseWorkflowPage />
             </HomeLayout>
           </Suspense>
         ),

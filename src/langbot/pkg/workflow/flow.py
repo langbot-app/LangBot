@@ -172,6 +172,9 @@ async def execute_flow(
                         await asyncio.sleep(attempt + 1)
                 except Exception as exc:
                     step['error'] = str(exc) or type(exc).__name__
+                    failures = getattr(runtime, 'failures', None)
+                    if failures is not None:
+                        failures[step['seq']] = type(exc).__name__
                     if kind in NO_FALLBACK or node['config'].get('on_error') != 'continue':
                         return steps, f'{step["node_name"]}: {step["error"]}'
                     outputs = {**failed_outputs(kind, inputs), 'error': step['error']}

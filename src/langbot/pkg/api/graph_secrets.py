@@ -9,10 +9,11 @@ from __future__ import annotations
 import copy
 import re
 
-from .secrets import SECRET_MASK, _is_sensitive_url_query_key, is_sensitive_key, is_url_key
+from .secrets import SECRET_MASK, _is_sensitive_url_query_key, _normalize_key, is_sensitive_key, is_url_key
 
 _USERINFO = re.compile(r'^([a-z][a-z0-9+.-]*://)([^/@\s]+)@', re.I)
-_QUERY = re.compile(r'([?&])([^=&#\s]+)=([^&#\s]*)')
+# These run over whole steps, so each is bounded: a long value must not stall the event loop.
+_QUERY = re.compile(r'([?&])([^=&#\s?]{1,128})=((?:\{\{(?:(?!\{\{).)*?\}\}|[^&#\s])*)')
 
 
 def is_graph(value) -> bool:
@@ -24,7 +25,7 @@ def is_graph(value) -> bool:
     )
 
 
-_TEMPLATE = re.compile(r'\{\{.*?\}\}|\{%.*?%\}', re.S)
+_TEMPLATE = re.compile(r'\{\{(?:(?!\{\{).)*?\}\}|\{%(?:(?!\{%).)*?%\}', re.S)
 
 
 def _literal(value) -> bool:
@@ -145,3 +146,81 @@ def masked_leftovers(graph: dict) -> list[str]:
         for node in (graph or {}).get('nodes') or []
         if isinstance(node, dict) and found(node.get('config'))
     ]
+
+
+_USERINFO_ANYWHERE = re.compile(r'://([^/@\s"\']{1,512})@')
+# name=value, "name": "value", name: value … inside a request body, code or prose.
+_ASSIGNMENT = re.compile(
+    r"""(?<![\w-])(?P<name>[A-Za-z_][\w-]{0,127})["']?\s{0,8}\]?\s{0,8}[:=]\s{0,8}"""
+    r"""(?:"(?P<double>[^"\n]*)"|'(?P<single>[^'\n]*)'|(?P<bare>(?:\{\{(?:(?!\{\{).)*?\}\}|[^\s"'&,;{}()\[\]])+))"""
+)
+# Names that are as often plain data ("sort by key", a stock code) as credentials.
+_AMBIGUOUS = frozenset({'key', 'keys', 'code'})
+# OAuth fields that say what a token is, not what it reads.
+_TOKEN_KINDS = {
+    'token_type': {'bearer', 'basic', 'mac', 'dpop', 'jwt'},
+    'token_type_hint': {'access_token', 'refresh_token'},
+}
+
+
+def _token_kind(name: str, value: str) -> bool:
+    return value.strip().lower() in _TOKEN_KINDS.get(_normalize_key(name), ())
+
+
+def _text_credentials(text: str, *, strict: bool, quoted: bool):
+    """(name, severity) of credentials written next to their name inside a text."""
+    if any(re.search(r'\w', match[1]) for match in _USERINFO_ANYWHERE.finditer(_TEMPLATE.sub('', text))):
+        yield 'url user', 'block'
+    for match in _QUERY.finditer(text):
+        if _is_sensitive_url_query_key(match[2]) and _literal(match[3]) and not _token_kind(match[2], match[3]):
+            yield match[2], 'block' if strict and match[2].lower() != 'code' else 'warn'
+    for match in _ASSIGNMENT.finditer(text):
+        name = match['name']
+        value = match['double'] or match['single'] or ('' if quoted else match['bare'])
+        if not _literal(value) or not is_sensitive_key(name) or _token_kind(name, value):
+            continue
+        yield name, 'block' if strict and name.lower() not in _AMBIGUOUS else 'warn'
+
+
+def credential_literals(graph: dict):
+    """(path, name, severity) of every credential a graph spells out, found by field names.
+
+    ``block`` is a credential for sure; ``warn`` may be ordinary data.
+    """
+
+    def walk(value, path, kind, sensitive=''):
+        if isinstance(value, dict):
+            named = value.get('key') if isinstance(value.get('key'), str) else ''
+            for key, item in value.items():
+                # Usually the name of a header, field or setting; alone in a request body it may be a key.
+                if key == 'key' and isinstance(item, str):
+                    if kind == 'http' and 'value' not in value and _literal(item):
+                        yield f'{path}.key', 'key', 'warn'
+                    continue
+                name = sensitive or (named if key == 'value' and is_sensitive_key(named) else '')
+                name = name or (key if is_sensitive_key(key) else '')
+                yield from walk(item, f'{path}.{key}', kind, name)
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                yield from walk(item, f'{path}[{index}]', kind, sensitive)
+        elif isinstance(value, str) and value:
+            if sensitive:
+                if _literal(value) and not _token_kind(sensitive, value):
+                    yield path, sensitive, 'block'
+                return
+            field = path.rsplit('.', 1)[-1]
+            http = kind == 'http' and not path.endswith('.method')
+            # Prose and code name things without giving them away; only quoted values count there.
+            yield from (
+                (path, name, severity)
+                for name, severity in _text_credentials(
+                    value,
+                    strict=http or is_url_key(field) or (kind == 'code' and field == 'code'),
+                    quoted=not (http and '.body' in path),
+                )
+            )
+
+    for index, node in enumerate(graph.get('nodes') or []):
+        yield from walk(node.get('config'), f'graph.nodes[{index}].config', node.get('type'))
+    for index, item in enumerate(graph.get('settings') or []):
+        yield from walk(item, f'graph.settings[{index}]', 'setting')

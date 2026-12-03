@@ -5,7 +5,6 @@ import asyncio
 import typing
 import enum
 import quart
-import sqlalchemy.exc
 import time
 import traceback
 import inspect
@@ -36,6 +35,7 @@ from ..authz import (
     require_permission,
 )
 from ..context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from ..service.auth_errors import is_transient_database_error
 from ....cloud.support_admin import SupportAdminSessionError
 
 if typing.TYPE_CHECKING:
@@ -752,13 +752,10 @@ class RouterGroup(abc.ABC):
                 TaskCapacityError,
                 OSError,  # includes socket.gaierror, ConnectionError, TimeoutError
                 asyncio.TimeoutError,
-                sqlalchemy.exc.OperationalError,
-                sqlalchemy.exc.InterfaceError,
-                sqlalchemy.exc.TimeoutError,
             ),
         ):
             return True
-        return False
+        return is_transient_database_error(error)
 
     def _auth_error_response(self, error: Exception) -> typing.Any:
         if self._is_transient_auth_failure(error):

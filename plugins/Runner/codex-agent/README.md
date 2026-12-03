@@ -25,6 +25,8 @@ Run Codex CLI as a LangBot Runner.
 | `daemon-token` | `secret` | No | Empty |
 | `location` | `select` | Yes | `local` |
 | `workspace` | `string` | No | Empty |
+| `model` | `string` | No | Empty (Codex config) |
+| `reasoning-effort` | `select` | No | `inherit` |
 | `session-prompt` | `text` | No | Empty |
 | `advanced-settings` | `boolean` | No | false |
 | `command` | `string` | No | `codex` |

@@ -18,7 +18,7 @@ from sqlalchemy.dialects.postgresql.dml import OnConflictDoUpdate as PostgreSQLO
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoNothing as SQLiteOnConflictDoNothing
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoUpdate as SQLiteOnConflictDoUpdate
 
-from .write_admission import commit_write
+from .write_admission import commit_write, is_independent_write_connection
 from .media import MediaReferenceText, MediaReferenceJSON
 
 
@@ -1233,6 +1233,8 @@ def _mark_current_transaction_rollback_only(exception_context: typing.Any) -> No
     except RuntimeError:  # pragma: no cover - async engines always run in an event loop
         return
     if state.owner_task is not current_task or exception_context.engine is not state.engine.sync_engine:
+        return
+    if is_independent_write_connection(getattr(exception_context, 'connection', None)):
         return
     cause = exception_context.sqlalchemy_exception or exception_context.original_exception
     state.mark_rollback_only(cause)

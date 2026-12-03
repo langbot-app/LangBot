@@ -310,7 +310,7 @@ const enUS = {
     description:
       'Each assistant conversation is kept with every step: model calls, tool calls, timing and feedback, so it can be reviewed and the assistant improved.',
     localOnly:
-      "Records stay in this instance's database and are never uploaded.",
+      "Records stay in this instance's database and are never uploaded. Product telemetry only counts usage, without any content.",
     cloudUse: 'LangBot Cloud may use these records to improve the assistant.',
     keep: 'Keep for',
     forever: 'Until deleted',
@@ -5570,6 +5570,44 @@ const enUS = {
     dismiss: 'Dismiss',
   },
   workflows: {
+    market: {
+      title: 'Template market',
+      hint: 'Ready-made workflows shared on LangBot Space — pick one and use it',
+      browse: 'Browse all',
+      search: 'Search workflow templates',
+      allTriggers: 'All',
+      empty: 'No templates found',
+      loadError: 'The template market is unavailable right now',
+      use: 'Use this template',
+      uses: '{{count}} uses',
+      steps: '{{count}} steps',
+      requirementsTitle: 'Needs:',
+      settingsTitle: 'Settings to adjust:',
+      openInSpace: 'View on LangBot Space',
+      applied: 'Template “{{name}}” applied — review it and save to use it',
+      unfilled:
+        '{{count}} steps still need something picked by hand (such as a bot or knowledge base)',
+      share: 'Share to template market',
+      useTitle: 'Use a workflow template',
+      useHint:
+        'Creates a disabled workflow in this Workspace with models picked for you. Review it, then enable it.',
+      createFromTemplate: 'Create workflow',
+      created: 'Workflow “{{name}}” created',
+      notFound: 'This template does not exist or was removed',
+      noPermission:
+        'You need manage permission to create workflows in this Workspace.',
+      requirements: {
+        model: 'Model',
+        agent: 'Agent',
+        bot: 'Bot',
+        knowledge_base: 'Knowledge base',
+        processor: 'Another processor',
+        tool: 'Tools',
+        data_table: 'Data table',
+        sandbox: 'Sandbox',
+        network: 'Internet access',
+      },
+    },
     badge: 'Workflow',
     title: 'Workflow',
     description:
@@ -6975,6 +7013,14 @@ const enUS = {
     iconUpdateHint:
       'Leave empty to keep the current icon. PNG, JPEG, WebP or GIF, up to 2 MB.',
     iconInvalid: 'Choose a PNG, JPEG, WebP or GIF image up to 2 MB',
+    workflowTitle: 'Share workflow to the template market',
+    workflowDescription:
+      'Publish to the LangBot Space template market so others can use it in one click. Secret setting values, webhook secrets and this Workspace’s models, bots and knowledge bases are not uploaded.',
+    workflowSaveFirst:
+      'You have unsaved changes. Save first: the saved version is what gets shared.',
+    workflowCleared:
+      '{{count}} links to this Workspace were removed; whoever uses it picks their own',
+    workflowSteps: '{{count}} steps',
     modeNew: 'Publish as new',
     modeUpdate: 'Update existing ({{count}})',
     pickExisting: 'Choose the item to update',
@@ -7049,6 +7095,8 @@ const enUS = {
       email: 'Email address',
       phone: 'Phone number',
       private_url: 'Internal URL',
+      credential: 'Credential',
+      account: 'Account or chat',
     },
   },
 };

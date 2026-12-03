@@ -134,6 +134,24 @@ async def _rows(engine) -> list:
     return list(result.all())
 
 
+async def test_trace_queue_reports_its_first_overflow(caplog):
+    application = SimpleNamespace(logger=logging.getLogger('operation-trace-queue-test'))
+    service = service_module.WorkspaceSettingsService(application)
+    try:
+        # The writer cannot drain while this producer is running synchronously.
+        for trace_id in range(2048):
+            assert service._enqueue({'id': trace_id})
+        assert not caplog.messages
+
+        assert service._enqueue({'id': 2048})
+        assert caplog.messages == ['Operation trace queue full; dropped 1 traces so far']
+        assert service._queue.get_nowait() == {'id': 1}
+    finally:
+        service._writer_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await service._writer_task
+
+
 async def test_writer_binds_workspace_scope_when_recording(trace_env):
     """A queued trace is written by the background writer holding its own scope."""
 

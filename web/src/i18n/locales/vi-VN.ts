@@ -306,7 +306,7 @@ const viVN = {
     description:
       'Mỗi cuộc hội thoại với trợ lý được lưu cùng mọi bước: lời gọi mô hình, lời gọi công cụ, thời gian và phản hồi, để có thể xem lại và cải thiện trợ lý.',
     localOnly:
-      'Bản ghi được lưu trong cơ sở dữ liệu của phiên bản này và không bao giờ được tải lên.',
+      'Bản ghi được lưu trong cơ sở dữ liệu của phiên bản này và không bao giờ được tải lên. Đo lường sản phẩm chỉ đếm số lần sử dụng, không kèm nội dung.',
     cloudUse: 'LangBot Cloud có thể dùng các bản ghi này để cải thiện trợ lý.',
     keep: 'Lưu trong',
     forever: 'Đến khi bị xóa',
@@ -5547,6 +5547,44 @@ const viVN = {
     dismiss: 'Đóng',
   },
   workflows: {
+    market: {
+      title: 'Chợ mẫu',
+      hint: 'Quy trình làm sẵn được chia sẻ trên LangBot Space — chọn và dùng ngay',
+      browse: 'Xem tất cả',
+      search: 'Tìm mẫu quy trình',
+      allTriggers: 'Tất cả',
+      empty: 'Không tìm thấy mẫu',
+      loadError: 'Hiện không truy cập được chợ mẫu',
+      use: 'Dùng mẫu này',
+      uses: '{{count}} lượt dùng',
+      steps: '{{count}} bước',
+      requirementsTitle: 'Cần:',
+      settingsTitle: 'Cài đặt có thể chỉnh:',
+      openInSpace: 'Xem trên LangBot Space',
+      applied: 'Đã áp dụng mẫu “{{name}}” — kiểm tra rồi lưu để dùng',
+      unfilled:
+        'Còn {{count}} bước cần bạn tự chọn (ví dụ bot hoặc kho tri thức)',
+      share: 'Chia sẻ lên chợ mẫu',
+      useTitle: 'Dùng mẫu quy trình',
+      useHint:
+        'Tạo một quy trình đang tắt trong không gian làm việc này, mô hình đã được chọn sẵn. Kiểm tra rồi bật lên.',
+      createFromTemplate: 'Tạo quy trình',
+      created: 'Đã tạo quy trình “{{name}}”',
+      notFound: 'Mẫu không tồn tại hoặc đã bị gỡ',
+      noPermission:
+        'Bạn cần quyền quản lý để tạo quy trình trong không gian làm việc này.',
+      requirements: {
+        model: 'Mô hình',
+        agent: 'Agent',
+        bot: 'Bot',
+        knowledge_base: 'Kho tri thức',
+        processor: 'Bộ xử lý khác',
+        tool: 'Công cụ',
+        data_table: 'Bảng dữ liệu',
+        sandbox: 'Sandbox',
+        network: 'Truy cập internet',
+      },
+    },
     badge: 'Quy trình làm việc',
     title: 'Quy trình làm việc',
     description:
@@ -6932,6 +6970,14 @@ const viVN = {
     iconUpdateHint:
       'Để trống để giữ biểu tượng hiện tại. PNG, JPEG, WebP hoặc GIF, tối đa 2 MB.',
     iconInvalid: 'Hãy chọn ảnh PNG, JPEG, WebP hoặc GIF tối đa 2 MB',
+    workflowTitle: 'Chia sẻ quy trình lên chợ mẫu',
+    workflowDescription:
+      'Đăng lên chợ mẫu của LangBot Space để người khác dùng chỉ với một cú nhấp. Giá trị cài đặt bí mật, bí mật webhook và mô hình, bot, kho tri thức của không gian này sẽ không được tải lên.',
+    workflowSaveFirst:
+      'Có thay đổi chưa lưu. Hãy lưu trước: phiên bản đã lưu sẽ được chia sẻ.',
+    workflowCleared:
+      'Đã gỡ {{count}} liên kết tới không gian này; người dùng sẽ tự chọn',
+    workflowSteps: '{{count}} bước',
     modeNew: 'Đăng mới',
     modeUpdate: 'Cập nhật mục có sẵn ({{count}})',
     pickExisting: 'Chọn mục cần cập nhật',
@@ -7005,6 +7051,8 @@ const viVN = {
       email: 'Địa chỉ email',
       phone: 'Số điện thoại',
       private_url: 'URL nội bộ',
+      credential: 'Thông tin xác thực',
+      account: 'Tài khoản hoặc cuộc trò chuyện',
     },
   },
 };

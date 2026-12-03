@@ -74,6 +74,10 @@ const HOME_TITLE_KEYS: { match: (path: string) => boolean; key: string }[] = [
   { match: (p) => p.startsWith('/home/pipelines'), key: 'pipelines.title' },
   { match: (p) => p.startsWith('/home/use-prompt'), key: 'usePrompt.title' },
   {
+    match: (p) => p.startsWith('/home/use-workflow'),
+    key: 'workflows.market.useTitle',
+  },
+  {
     match: (p) => p.startsWith('/home/add-extension'),
     key: 'sidebar.addExtension',
   },

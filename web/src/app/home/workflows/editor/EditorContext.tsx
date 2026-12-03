@@ -38,6 +38,22 @@ export interface EditorResources {
   availableTypes: Set<string> | null;
 }
 
+export const EMPTY_RESOURCES: EditorResources = {
+  tools: [],
+  operations: [],
+  runners: null,
+  models: [],
+  ttsModels: [],
+  asrModels: [],
+  knowledgeBases: [],
+  processors: [],
+  workflows: [],
+  bots: [],
+  adapters: {},
+  platformTools: [],
+  availableTypes: null,
+};
+
 export interface EditorState {
   workflowId: string;
   /** Starts hold the triggers; the server derives the trigger list on save. */
@@ -64,6 +80,8 @@ export interface EditorState {
   /** Set while a draft of the assistant is shown instead of the workflow. */
   /** Changes when the whole workflow should be shown. */
   fitKey: number;
+  /** Show the whole workflow, e.g. after a template replaced it. */
+  refit?: () => void;
   preview?: {
     /** The assistant is still writing; nothing can be done here. */
     locked: boolean;
