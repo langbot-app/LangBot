@@ -168,7 +168,6 @@
       ],
       "legacy_upward_depends_on": [
         "api",
-        "cloud",
         "core",
         "platform"
       ],
@@ -182,18 +181,6 @@
             "tests/integration/storage/test_legacy_storage_migration.py"
           ],
           "notes": "E18 (persistence->api): persistence/legacy_migration.py covered by integration tests but 0% in unit coverage and lacks ExecutionContext rejection unit test."
-        },
-        "cloud": {
-          "coverage_tier": "sufficient",
-          "mutation_status": "verified",
-          "refactor_admitted": true,
-          "tests": [
-            "tests/unit_tests/persistence/test_release_migration.py",
-            "tests/unit_tests/persistence/test_release_migration_boundaries.py",
-            "tests/integration/persistence/test_release_migration_postgres.py",
-            "tests/unit_tests/cloud/test_bootstrap.py"
-          ],
-          "notes": "E19 (persistence->cloud): S21 rechecked at the shared pgvector allowlist and dimension guards. Release migration killed 3/3 mutants and Cloud bootstrap killed 17/17 twice each, with 0 surviving or equivalent after closing 7 Cloud survivors in test_bootstrap.py. Fresh imports in both orders shared the same allowlist; native Linux verification passed 151 tests in 2 independent runs."
         },
         "core": {
           "coverage_tier": "partial",
