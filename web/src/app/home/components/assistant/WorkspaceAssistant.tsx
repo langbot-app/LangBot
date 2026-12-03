@@ -1594,13 +1594,17 @@ function AssistantPanel({
                   </div>
                 )}
                 {!!attachments.length && (
-                  <div className="max-h-28 overflow-y-auto overscroll-contain flex flex-wrap gap-2 px-1 pt-1">
+                  <div
+                    data-testid="assistant-attachment-list"
+                    className="max-h-28 overflow-y-auto overscroll-contain flex flex-wrap gap-2 px-1 pt-1"
+                  >
                     {attachments.map((file, index) => {
                       const Icon = attachmentIcon(file.name);
                       return (
                         <div
                           key={`${file.name}-${index}`}
-                          className="flex h-12 w-36 min-w-0 shrink-0 items-center gap-2 overflow-hidden rounded-md border bg-background px-2 py-1 text-xs"
+                          data-testid="assistant-attachment-card"
+                          className="flex h-12 w-[4.5rem] flex-none min-w-0 items-center gap-1 overflow-hidden rounded-md border bg-background px-1 py-1 text-xs"
                         >
                           {file.preview ? (
                             <img
@@ -1620,6 +1624,7 @@ function AssistantPanel({
                           <button
                             type="button"
                             aria-label={t('assistant.removeAttachment')}
+                            className="shrink-0"
                             onClick={() =>
                               setAttachments((current) =>
                                 current.filter((_, i) => i !== index),

@@ -389,9 +389,10 @@ test('sending survives model labels appearing and disappearing in stream snapsho
       });
     },
   );
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/home/bots');
-  await page.getByRole('button', { name: 'Ask assistant' }).click();
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(assistant).toBeVisible();
   const model = assistant.getByRole('combobox', { name: 'Select Model' });
   await expect(model).toContainText('Valid Mock Model');
   for (let i = 1; i <= 3; i++) {
@@ -513,7 +514,9 @@ test('multiple attachments keep the visible prompt accessible and send it unchan
 
   await page.setViewportSize({ width: 480, height: 520 });
   await page.goto('/home/bots');
-  await page.getByRole('button', { name: 'Ask assistant' }).click();
+  const askAssistant = page.getByRole('button', { name: 'Ask assistant' });
+  await expect(askAssistant).toHaveAttribute('aria-expanded', 'false');
+  await askAssistant.click();
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
   await expect(
     assistant.getByRole('combobox', { name: 'Select Model' }),
@@ -549,16 +552,22 @@ test('multiple attachments keep the visible prompt accessible and send it unchan
   await expect(textbox).toHaveValue('Please inspect the attached file(s).');
   await textbox.fill('Compare these attachments carefully.');
   await expect(textbox).toHaveValue('Compare these attachments carefully.');
-  const cards = assistant.locator('div.w-36');
+  const cards = assistant.getByTestId('assistant-attachment-card');
   await expect(cards).toHaveCount(5);
   const widths = await cards.evaluateAll((elements) =>
     elements.map((element) => element.getBoundingClientRect().width),
   );
-  expect(new Set(widths).size).toBe(1);
+  expect(widths.every((width) => Math.abs(width - 72) < 0.5)).toBe(true);
+  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.5);
+  const listOverflow = await cards
+    .first()
+    .evaluate((element) => getComputedStyle(element.parentElement!).overflowY);
+  expect(listOverflow).toBe('auto');
   const textBounds = await textbox.boundingBox();
   const dialogBounds = await assistant.boundingBox();
   expect(textBounds).not.toBeNull();
   expect(dialogBounds).not.toBeNull();
+  expect(textBounds!.width).toBeGreaterThan(dialogBounds!.width * 0.75);
   expect(textBounds!.y + textBounds!.height).toBeLessThan(
     dialogBounds!.y + dialogBounds!.height,
   );
