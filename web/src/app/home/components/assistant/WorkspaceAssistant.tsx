@@ -1604,13 +1604,13 @@ function AssistantPanel({
                         <div
                           key={`${file.name}-${index}`}
                           data-testid="assistant-attachment-card"
-                          className="flex h-12 w-[4.5rem] flex-none min-w-0 items-center gap-1 overflow-hidden rounded-md border bg-background px-1 py-1 text-xs"
+                          className="flex h-24 w-[4.5rem] flex-none min-w-0 items-center gap-1 overflow-hidden rounded-md border bg-background px-1 py-1 text-xs"
                         >
                           {file.preview ? (
                             <img
                               src={file.preview}
                               alt=""
-                              className="size-8 shrink-0 rounded object-cover"
+                              className="size-4 shrink-0 rounded object-cover"
                             />
                           ) : (
                             <Icon className="size-4 shrink-0 text-muted-foreground" />

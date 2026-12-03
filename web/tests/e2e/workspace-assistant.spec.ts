@@ -557,8 +557,14 @@ test('multiple attachments keep the visible prompt accessible and send it unchan
   const widths = await cards.evaluateAll((elements) =>
     elements.map((element) => element.getBoundingClientRect().width),
   );
+  const heights = await cards.evaluateAll((elements) =>
+    elements.map((element) => element.getBoundingClientRect().height),
+  );
   expect(widths.every((width) => Math.abs(width - 72) < 0.5)).toBe(true);
   expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.5);
+  expect(heights.every((height) => Math.abs(height - 96) < 0.5)).toBe(true);
+  await expect(cards.locator('img')).toHaveCSS('width', '16px');
+  await expect(cards.locator('img')).toHaveCSS('height', '16px');
   const listOverflow = await cards
     .first()
     .evaluate((element) => getComputedStyle(element.parentElement!).overflowY);
