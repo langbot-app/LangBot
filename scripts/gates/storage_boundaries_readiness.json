@@ -16,19 +16,6 @@
       "notes": "S09 (L15 write_admission): state machine, write locks, cancel rollback, and SQLite/PG compatibility verified (85.7%L/71.0%B). R2-5D-3: the 17 write-admission methods were mutated against a focused boundary suite plus test_run_ledger_store.py. Of 319 targeted mutants, 298 were killed, 1 is NO_NEW_TEST_JUSTIFIED (the heartbeat metadata default of {} versus None is observationally equivalent: both an empty and a missing legacy value produce the same replace-not-merge result), and 20 remain UNRESOLVED because the mutated lock/write-gate path makes the SQLite concurrency tests hang until the runner timeout; a hang is not counted as a kill. A separate whole-file exploratory run (2,154 mutants) produced 1,031 killed, 340 survived, 383 no-test and 237 timeout outcomes, but its read/stats mutants lie outside the S09 import boundary. PostgreSQL parity is still unavailable in this isolated Linux environment, so admission is withheld."
     }
   },
-  "src/langbot/pkg/api/http/controller/group.py": {
-    "LAYER_IMPORT_VIOLATION": {
-      "id": "S10",
-      "count": 1,
-      "coverage_tier": "sufficient",
-      "mutation_status": "verified",
-      "refactor_admitted": true,
-      "tests": [
-        "tests/unit_tests/api/http/test_internal_error_responses.py"
-      ],
-      "notes": "S10 (L8 sqlalchemy.exc): _is_transient_auth_failure 5/5L (100%), 4/4B (100%) verifying transient DB 503 vs real auth 401. R2-5D-3: 111 mutants across _is_transient_auth_failure, _auth_error_response and _localized_auth_error_response -> 102 killed, 9 NO_NEW_TEST_JUSTIFIED. The three classification mutants are all killed; new tests pin AuthorizationError 403, AuthenticationDeniedError 401, WorkspaceNotFoundError 404, MembershipPermissionError 403 and EntitlementUnavailableError 403, plus the concrete error type in both the 503 and 401 logs and workspace-language resolution. The 9 survivors only alter diagnostic message wording or case, the Retry-After header casing (HTTP headers are case-insensitive), or a logger fallback that is unreachable when ap.logger exists. 28 tests passed in 3 independent processes."
-    }
-  },
   "src/langbot/pkg/api/http/controller/groups/knowledge/migration.py": {
     "LAYER_IMPORT_VIOLATION": {
       "id": "S11",
@@ -67,22 +54,6 @@
         "tests/integration/api/test_fresh_oss_workspace_journey.py"
       ],
       "notes": "S13 (L4 sqlalchemy): OSS SQLite integration journey covers happy path, but unit coverage is 9.6%L/0%B and cloud_runtime tenant_uow/error branches are untested."
-    }
-  },
-  "src/langbot/pkg/persistence/database.py": {
-    "LAYER_IMPORT_VIOLATION": {
-      "id": "S17",
-      "count": 1,
-      "coverage_tier": "sufficient",
-      "mutation_status": "verified",
-      "refactor_admitted": true,
-      "tests": [
-        "tests/integration/persistence/test_migrations.py",
-        "tests/integration/persistence/test_migrations_postgres.py",
-        "tests/integration/persistence/test_release_migration_postgres.py",
-        "tests/unit_tests/persistence/test_database_decorator.py"
-      ],
-      "notes": "S17 (L8 core.app TYPE_ONLY): pure type annotation import; file 24/25L (96.0%) exercised across full SQLite and PG migration suites. R2-5D-1 mutation certification: declaration-only module yields 0 AST candidates; 4 statement-level decorator mutants all killed by test_database_decorator.py; 27 passed/21 skipped in 3 independent original runs."
     }
   },
   "src/langbot/pkg/persistence/legacy_migration.py": {

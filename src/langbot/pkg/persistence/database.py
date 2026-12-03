@@ -6,9 +6,8 @@ from typing import TYPE_CHECKING
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 
-from ..core import app
-
 if TYPE_CHECKING:
+    from ..core import app
     from .mgr import PersistenceManager
 
 
