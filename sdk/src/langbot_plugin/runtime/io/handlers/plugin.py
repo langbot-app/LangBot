@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 
 # Timeout for long-running operations like command execution and tool calls (3 minutes)
 LONG_RUNNING_OPERATION_TIMEOUT = 180.0
+# Ceiling for forwarding a Runner tool call to the Host. The Runner side enforces
+# the run deadline and cancels the peer call, so this only guards a lost reply.
+RUNNER_TOOL_CALL_FORWARD_TIMEOUT = 86400.0
 KNOWLEDGE_RETRIEVAL_TIMEOUT = 120.0
 WEBHOOK_REQUEST_TIMEOUT = 30.0
 
@@ -852,7 +855,11 @@ class PluginConnectionHandler(handler.Handler):
             return await forward_agent_action(
                 PluginToRuntimeAction.CALL_TOOL,
                 data,
-                LONG_RUNNING_OPERATION_TIMEOUT,
+                # Runner calls are bounded by the caller's run deadline (and the
+                # Host's per-source tool limits); don't cut them at 180s here.
+                RUNNER_TOOL_CALL_FORWARD_TIMEOUT
+                if data.get("run_id") is not None
+                else LONG_RUNNING_OPERATION_TIMEOUT,
             )
 
         @self.action(PluginToRuntimeAction.REQUEST_INTERACTION)
