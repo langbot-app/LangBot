@@ -143,4 +143,5 @@ Documented limits in this E2E run:
 - `get_message`, `get_friend_list`, and `get_group_list` are not supported by this Discord adapter.
 - Destructive moderation and guild-leave APIs were not repeated against the shared LangBot server.
 - Native Discord voice is not represented as common `Voice`; audio-like payloads are treated as file attachments.
+- Outbound text over Discord's 2000-character limit is split (`message_split.py`) for `send_message`, `reply_message`, recovered replies, interaction follow-ups, `edit_message`, `forward_message` and streaming: line breaks first, then whitespace, code fences closed/reopened; the reply reference goes on the first message and files on the last. `MessageResult.message_id` is the first message; `raw.message_ids` lists all of them.
 - `create_invite`, pin/unpin, and reaction mutation were covered by prior direct live probes but were not repeated by the final plugin run to avoid extra shared-server side effects.
