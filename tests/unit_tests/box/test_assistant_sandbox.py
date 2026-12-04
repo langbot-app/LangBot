@@ -135,6 +135,16 @@ async def test_commands_run_in_the_one_kept_sandbox_with_a_plain_environment(box
     assert query._execution_context.workspace_uuid == 'workspace-a'
 
 
+@pytest.mark.parametrize(('caps', 'quota'), [({}, 2048), ({'workspace_quota_mb': 512}, 512)])
+async def test_the_quota_cap_is_optional(box, caps, quota):
+    # The shipped config leaves `workspace_limit_caps: {}`; no cap must not be a KeyError (500).
+    box.workspace_limit_caps = lambda: dict(caps)
+    sandbox = AssistantSandbox(box)
+    await sandbox.call(context(), 'exec', {'command': 'ls'})
+    assert box.create_session.await_args.args[1]['workspace_quota_mb'] == quota
+    assert (await sandbox.describe(context()))['quota_bytes'] == quota * 1024 * 1024
+
+
 async def test_runners_neither_see_nor_bind_it(box):
     service = RunnerBoxService(box)
     box.client.get_sessions.return_value.append({**SESSION, 'session_id': 'runner-1', 'durable_workspace': None})
