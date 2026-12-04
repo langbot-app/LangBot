@@ -142,6 +142,4 @@ Inserted variables look like `{{ step_id.result }}`. Remembered values are `{{ m
 
 ## Activity notices
 
-Select an **Agent** node and configure **Activity notices** in its settings panel. Each Agent independently controls knowledge-search notices, tool-call notices and source labels for its internal operations. Notices are off by default; standalone knowledge and tool nodes do not use these settings. Settings are saved, copied and exported with the node and support undo.
-
-Notices precede operations and use the bot’s quoting and mention settings, even when the Agent’s final answer is only collected for a later node. Delivery failures do not stop execution; cancellation still propagates. Manual tests collect notices in replies without contacting a real platform. Scheduled runs use the configured conversation; runs without a reply target stay silent. A handoff uses the destination processor’s settings. The former canvas-level `graph.activity` setting is ignored.
+Activity notices are configured only on Chats. Workflow Agent nodes do not automatically send tool-call or knowledge-search notices; inspect execution records for internal details. Add explicit reply steps to report progress to users. When a workflow calls a Chat, that Chat uses its own activity settings. Legacy `graph.activity` and `config.agent.activity` fields are ignored.

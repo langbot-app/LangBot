@@ -2429,46 +2429,36 @@ async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregister
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [True, False])
-async def test_workflow_activity_reaches_host_tool_query_without_entering_runner_protocol(
-    clean_agent_state, monkeypatch, enabled
+@pytest.mark.parametrize('processor_type', ['pipeline', 'agent'])
+async def test_activity_is_chat_only_even_with_legacy_agent_context(
+    clean_agent_state, monkeypatch, enabled, processor_type
 ):
     from langbot.pkg.pipeline import activity
+    from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
     from langbot.pkg.provider.tools.toolmgr import ToolManager
 
     monkeypatch.setattr(activity, 'get_workspace_language', AsyncMock(return_value='zh_Hans'))
     monkeypatch.setattr(activity, 'ensure_execution_binding_active', AsyncMock())
-    sender = AsyncMock()
-    settings = {'activity-enabled': enabled, 'activity-show-source': True}
-    queries = []
+    obsolete_sender = AsyncMock()
+    progress = AsyncMock()
+    expected = enabled and processor_type == 'pipeline'
 
     class CallingRunner(FakePluginConnector):
         async def run_runner(self, plugin_author, plugin_name, runner_name, context):
-            # The private sender must remain in the Host; the SDK context is JSON-compatible.
-            import json
-
-            assert '_activity_' not in json.dumps(context)
             session = await get_session_registry().get(context['run_id'])
             query = session['execution_query']
-            queries.append(query)
-            assert query._activity_config == settings
-            assert query._activity_config is not settings
-            assert query._activity_notice_sender is sender
+            assert not hasattr(query, '_activity_config')
+            assert not hasattr(query, '_activity_notice_sender')
             manager = types.SimpleNamespace(ap=ap, _record_tool_call=AsyncMock(), _trace_tool_call=Mock())
 
             async def invoke():
-                assert sender.await_count == int(enabled)
+                assert progress.await_count == int(expected)
                 await activity.notify_activity(ap, query, 'knowledge', 'Docs')
                 return 'found'
 
             assert (
                 await ToolManager._invoke_tool_with_monitoring(
-                    manager,
-                    source='mcp',
-                    source_id='catalog',
-                    name='search',
-                    parameters={},
-                    query=query,
-                    invoke=invoke,
+                    manager, source='mcp', source_id='catalog', name='search', parameters={}, query=query, invoke=invoke
                 )
                 == 'found'
             )
@@ -2476,8 +2466,15 @@ async def test_workflow_activity_reaches_host_tool_query_without_entering_runner
 
     ap = FakeApplication(CallingRunner(), clean_agent_state)
     ap.logger = Mock()
+    ap.message_policy_mgr = types.SimpleNamespace(for_query=AsyncMock(return_value=MessagePolicyRuntime(ap, {})))
+    query = make_query()
+    query.pipeline_config['output'] = {'misc': {'activity-enabled': enabled}}
+    query.adapter = types.SimpleNamespace(
+        reply_progress=progress, reply_message=AsyncMock(), is_stream_output_supported=AsyncMock(return_value=False)
+    )
     orchestrator = AgentRunOrchestrator(ap, FakeRegistry(make_descriptor()))
-    plan = orchestrator.query_bridge.build_plan(make_query())
+    plan = orchestrator.query_bridge.build_plan(query)
+    plan.binding.processor_type = processor_type
     outputs = [
         output
         async for output in orchestrator.run(
@@ -2486,15 +2483,14 @@ async def test_workflow_activity_reaches_host_tool_query_without_entering_runner
             bound_plugins=plan.bound_plugins,
             adapter_context={
                 '_execution_context': TEST_CONTEXT,
-                '_activity_config': settings,
-                '_activity_notice_sender': sender,
+                '_query': query,
+                '_activity_config': {'activity-enabled': True},
+                '_activity_notice_sender': obsolete_sender,
             },
         )
     ]
     assert outputs[0].content == 'answer'
-    assert sender.await_count == (2 if enabled else 0)
-    if enabled:
-        assert 'search' in str(sender.await_args_list[0].args[0])
-        assert 'Docs' in str(sender.await_args_list[1].args[0])
-    settings['activity-enabled'] = not enabled
-    assert queries[0]._activity_config['activity-enabled'] is enabled
+    assert progress.await_count == (2 if expected else 0)
+    obsolete_sender.assert_not_awaited()
+    if processor_type == 'agent':
+        query.adapter.reply_message.assert_awaited_once()

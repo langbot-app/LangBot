@@ -1,4 +1,4 @@
-"""Sequential activity notices for a Chat query or one workflow Agent run."""
+"""Sequential activity notices for a Chat query."""
 
 import asyncio
 
@@ -12,10 +12,9 @@ from .binding_guard import ensure_execution_binding_active, invalidate_execution
 
 
 def activity_config(query) -> dict:
-    """A Host-bound Agent override takes precedence over Chat defaults."""
-    if hasattr(query, '_activity_config'):
-        config = query._activity_config
-        return config if isinstance(config, dict) else {}
+    """Read Chat settings; other Runner modes cannot inherit Chat notices."""
+    if getattr(query, '_activity_notices_allowed', True) is False:
+        return {}
     config = getattr(query, 'pipeline_config', None)
     if not isinstance(config, dict):
         return {}
@@ -27,7 +26,7 @@ def activity_config(query) -> dict:
 
 
 def activity_enabled(query, activity: str) -> bool:
-    """Only an explicit per-Chat or per-Agent opt-in emits notices."""
+    """Only an explicit Chat opt-in emits notices."""
     misc = activity_config(query)
     return (
         isinstance(misc, dict)
@@ -41,10 +40,6 @@ async def notify_activity(ap, query, activity: str, name: str, *, source: str = 
     if not activity_enabled(query, activity):
         return
     config = activity_config(query)
-    agent_run = hasattr(query, '_activity_config')
-    sender = getattr(query, '_activity_notice_sender', None)
-    if agent_run and sender is None:
-        return
     templates = {
         'tool': 'Agent is calling tool: {tools}',
         'knowledge': 'Agent is searching knowledge base: {name}',
@@ -69,13 +64,9 @@ async def notify_activity(ap, query, activity: str, name: str, *, source: str = 
                     invalidate_execution_binding_lease()
 
                 try:
-                    if agent_run:
-                        await before_send()
-                        await sender(chain)
-                    else:
-                        policy = await ap.message_policy_mgr.for_query(query)
-                        message = policy.build_notice(query.message_event, chain)
-                        await policy.send_notice(query, message, before_send=before_send, progress=True)
+                    policy = await ap.message_policy_mgr.for_query(query)
+                    message = policy.build_notice(query.message_event, chain)
+                    await policy.send_notice(query, message, before_send=before_send, progress=True)
                 finally:
                     invalidate_execution_binding_lease()
     except Exception:

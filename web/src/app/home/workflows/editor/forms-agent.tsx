@@ -29,7 +29,6 @@ import { Advanced, rowsOf, str, type FormProps } from './forms';
 import ParamFields, { type ParamSchema } from './ParamFields';
 import TemplateField from './TemplateField';
 import ToolSelect from './ToolSelect';
-import ActivitySettings from './ActivitySettings';
 
 type Values = Record<string, unknown>;
 
@@ -292,10 +291,6 @@ export function AgentForm({ step, config, set }: FormProps) {
           onChange={(next) => set({ fields: next })}
         />
       </Field>
-      <ActivitySettings
-        values={record(agent.activity)}
-        onChange={(activity) => save({ activity })}
-      />
       {stage && more.length > 0 && (
         <Advanced label={t('workflows.agent.more')}>
           {form(more, 'more')}

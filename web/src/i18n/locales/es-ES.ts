@@ -5445,15 +5445,6 @@ const esES = {
     dismiss: 'Cerrar',
   },
   workflows: {
-    activity: {
-      title: 'Avisos de actividad',
-      description:
-        'Envía avisos de búsquedas de conocimiento y llamadas a herramientas dentro de este Agent. Cada Agent tiene sus propios ajustes.',
-      'activity-enabled': 'Activar avisos',
-      'activity-knowledge': 'Búsquedas de conocimiento',
-      'activity-tool': 'Herramientas',
-      'activity-show-source': 'Mostrar origen',
-    },
     badge: 'Flujo',
     title: 'Flujo de trabajo',
     description:

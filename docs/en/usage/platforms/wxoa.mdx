@@ -128,7 +128,7 @@ Plugins and Agents can also manage the menu through `call_platform_api` with `me
 
 ## Activity notices
 
-Chat and workflow Agent activity notices follow the configured Official Account mode:
+Chat activity notices follow the configured Official Account mode:
 
 - `auto`: send progress directly through customer service messaging, without falling back to the answer queue. At most two notices are attempted per inbound message, at least five seconds apart. An unavailable or failed send stops further notices for that message; final replies retain their normal delivery and queue fallback.
 - `passive`: retain the existing loading message. Tool/search notices never enter the next-message answer queue.

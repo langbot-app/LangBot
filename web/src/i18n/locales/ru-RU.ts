@@ -5398,15 +5398,6 @@ const ruRU = {
     dismiss: 'Закрыть',
   },
   workflows: {
-    activity: {
-      title: 'Уведомления о действиях',
-      description:
-        'Уведомления о поиске знаний и вызовах инструментов внутри этого Agent. Настройки задаются отдельно для каждого Agent.',
-      'activity-enabled': 'Включить уведомления',
-      'activity-knowledge': 'Поиск знаний',
-      'activity-tool': 'Инструменты',
-      'activity-show-source': 'Показывать источник',
-    },
     badge: 'Сценарий',
     title: 'Сценарий',
     description:

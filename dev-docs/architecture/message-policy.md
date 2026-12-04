@@ -85,6 +85,6 @@ New bots use the defaults a new pipeline had before (`default_policy()`), with a
 
 ### Workflow activity notices
 
-Workflow graphs opt into progress messages through `graph.activity`, using the same `activity-enabled`, `activity-knowledge`, `activity-tool`, and `activity-show-source` flags as Chat output settings. Only knowledge retrieval and platform operations emit notices. The service binds the saved/draft settings to each `WorkflowRuntime`; child handoffs load their own settings. `notice_sender` carries progress separately from final replies, using `build_notice` and `send_notice(progress=True)` for message events and the known target for other triggers. Delivery revalidates the Workspace binding, has a three-second timeout, and does not swallow cancellation. Manual tests collect notices without platform side effects.
+Activity notices are configured only on Chat output settings. Workflow Agent nodes do not emit them; legacy `graph.activity` and `config.agent.activity` are ignored. Use explicit reply steps for workflow progress. A workflow calling a Chat uses that Chat’s own settings.
 
 The existing HTTP workflow create/update/test and MCP tools carry the graph unchanged. Workspace `workflow.test` uses the same service. No new operation, permission, SDK proxy or CLI command is introduced; plugin/assistant/CLI clients retain their existing workflow exposure and can pass the graph settings through their adopted transports.

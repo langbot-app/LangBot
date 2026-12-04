@@ -5340,15 +5340,6 @@ const viVN = {
     dismiss: 'Đóng',
   },
   workflows: {
-    activity: {
-      title: 'Thông báo hoạt động',
-      description:
-        'Thông báo tiến độ tìm kiếm kiến thức và gọi công cụ bên trong Agent này. Mỗi Agent có cài đặt riêng.',
-      'activity-enabled': 'Bật thông báo hoạt động',
-      'activity-knowledge': 'Tìm kiếm tri thức',
-      'activity-tool': 'Gọi công cụ',
-      'activity-show-source': 'Hiển thị nguồn',
-    },
     badge: 'Workflow',
     title: 'Workflow',
     description:

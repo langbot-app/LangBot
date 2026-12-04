@@ -1221,7 +1221,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='workflow',
         label={'zh_Hans': '更新工作流', 'en_US': 'Update Workflow'},
         summary='Change a workflow.',
-        description='Call workflow.get first; a supplied graph replaces the whole graph. Masked secrets sent back unchanged are kept. Adding workspace operations requires their permission. Preserve each Agent node config.agent.activity when updating: activity-enabled, activity-knowledge, activity-tool and activity-show-source are booleans. Notices default to off and apply only to that Agent internal operations; graph.activity is ignored.',
+        description='Call workflow.get first; a supplied graph replaces the whole graph. Masked secrets sent back unchanged are kept. Adding workspace operations requires their permission. Activity notices are configured only on Chats. Workflow Agent nodes do not emit activity notices; legacy graph.activity and config.agent.activity values are ignored. Use reply steps for explicit workflow progress.',
         risk='write',
         exposure='all',
     ),

@@ -5376,15 +5376,6 @@ const enUS = {
     dismiss: 'Dismiss',
   },
   workflows: {
-    activity: {
-      title: 'Activity notices',
-      description:
-        'Send progress messages for knowledge searches and tool calls inside this Agent only. Each Agent has its own settings.',
-      'activity-enabled': 'Enable activity notices',
-      'activity-knowledge': 'Knowledge searches',
-      'activity-tool': 'Tool calls',
-      'activity-show-source': 'Show source',
-    },
     badge: 'Workflow',
     title: 'Workflow',
     description:

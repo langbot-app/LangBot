@@ -5269,15 +5269,6 @@ const thTH = {
     dismiss: 'ปิด',
   },
   workflows: {
-    activity: {
-      title: 'การแจ้งเตือนกิจกรรม',
-      description:
-        'แจ้งความคืบหน้าการค้นหาความรู้และการเรียกใช้เครื่องมือภายใน Agent นี้ โดยตั้งค่าแยกสำหรับแต่ละ Agent',
-      'activity-enabled': 'เปิดการแจ้งเตือนกิจกรรม',
-      'activity-knowledge': 'การค้นหาความรู้',
-      'activity-tool': 'การเรียกเครื่องมือ',
-      'activity-show-source': 'แสดงแหล่งที่มา',
-    },
     badge: 'เวิร์กโฟลว์',
     title: 'เวิร์กโฟลว์',
     description:
