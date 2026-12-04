@@ -1097,9 +1097,10 @@ class AssistantService:
                             )
                         model_messages = model_context(conversation['messages'])
                         media_cache = getattr(getattr(self.ap, 'storage_mgr', None), 'media_cache', None)
-                        if media_cache is not None:
+                        internalize = getattr(media_cache, 'internalize_chain_dump', None)
+                        if internalize is not None:
                             # Persisted messages hold media references; models need the bytes.
-                            restored = await media_cache.internalize_chain_dump(
+                            restored = await internalize(
                                 [message.model_dump(mode='json') for message in model_messages]
                             )
                             model_messages = [Message.model_validate(message) for message in restored]

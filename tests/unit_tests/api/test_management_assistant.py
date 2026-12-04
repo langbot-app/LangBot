@@ -238,6 +238,17 @@ async def test_assistant_accepts_yaml_and_image_attachments(assistant):
     )
 
 
+@pytest.mark.asyncio
+async def test_turn_survives_cache_without_image_restore(assistant):
+    service, ap, provider = assistant
+    ap.storage_mgr.media_cache = SimpleNamespace()
+    provider.invoke_llm.side_effect = None
+    provider.invoke_llm.return_value = Message(role='assistant', content='Still here')
+    conversation = await service.create(context())
+    result = await service.turn(context(), conversation['uuid'], 0, text='hello')
+    assert result['status'] == 'ready'
+
+
 def test_assistant_rejects_mime_spoofed_image_attachment():
     with pytest.raises(AssistantError, match='invalid_attachment'):
         _validate_attachments([{'name': 'fake.png', 'mime_type': 'image/png', 'data': 'Zm9v'}])
