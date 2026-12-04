@@ -54,9 +54,7 @@ def pdf_with_text(text: str) -> bytes:
     xref_offset = len(output)
     output.extend(f'xref\n0 {len(objects) + 1}\n'.encode() + b'0000000000 65535 f \n')
     output.extend(b''.join(f'{offset:010} 00000 n \n'.encode() for offset in offsets))
-    output.extend(
-        f'trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n'.encode()
-    )
+    output.extend(f'trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n'.encode())
     return bytes(output)
 
 
@@ -155,14 +153,19 @@ async def assistant(tmp_path):
         provider=provider, model_entity=SimpleNamespace(name='test-model', abilities=['func_call'], extra_args={})
     )
 
+    cached_media = {}
+
     async def externalize(value):
         if isinstance(value, list):
             return [await externalize(item) for item in value]
         if isinstance(value, dict):
             if value.get('type') == 'image_base64':
+                url = '/api/v1/files/media/test.png'
+                if isinstance(value.get('image_base64'), str):
+                    cached_media[url] = value['image_base64']
                 return {
                     **{key: item for key, item in value.items() if key != 'image_base64'},
-                    'image_url': {'url': '/api/v1/files/media/test.png'},
+                    'image_url': {'url': url},
                     'image_base64': None,
                 }
             return {
@@ -170,9 +173,23 @@ async def assistant(tmp_path):
             }
         return value
 
+    async def internalize(value):
+        if isinstance(value, list):
+            return [await internalize(item) for item in value]
+        if isinstance(value, dict):
+            image_url = value.get('image_url')
+            if isinstance(image_url, dict) and image_url.get('url') in cached_media:
+                value = {**value, 'image_url': {**image_url, 'url': cached_media[image_url['url']]}}
+            return {
+                key: await internalize(item) if isinstance(item, (dict, list)) else item for key, item in value.items()
+            }
+        return value
+
     ap = SimpleNamespace(
         persistence_mgr=SimpleNamespace(execute_async=execute, tenant_scope=lambda _: nullcontext()),
-        storage_mgr=SimpleNamespace(media_cache=SimpleNamespace(externalize_chain_dump=externalize)),
+        storage_mgr=SimpleNamespace(
+            media_cache=SimpleNamespace(externalize_chain_dump=externalize, internalize_chain_dump=internalize)
+        ),
         workspace_service=SimpleNamespace(
             get_execution_binding=AsyncMock(return_value=SimpleNamespace(instance_uuid='instance'))
         ),
@@ -208,8 +225,16 @@ async def test_assistant_accepts_yaml_and_image_attachments(assistant):
     user_message = provider.invoke_llm.await_args.kwargs['messages'][-1]
     payload = user_message.model_dump(mode='json')
     assert any('foo: bar' in (item.get('text') or '') for item in payload['content'])
+    # The model must receive the image bytes, never the storage-only reference.
     assert any(
-        (item.get('image_url') or {}).get('url') == '/api/v1/files/media/test.png' for item in payload['content']
+        (item.get('image_url') or {}).get('url', '').startswith('data:image/png;base64,') for item in payload['content']
+    )
+    stored = await service.get(context(), result['uuid'])
+    assert any(
+        (item.get('image_url') or {}).get('url') == '/api/v1/files/media/test.png'
+        for message in stored['messages']
+        if isinstance(message.get('content'), list)
+        for item in message['content']
     )
 
 
