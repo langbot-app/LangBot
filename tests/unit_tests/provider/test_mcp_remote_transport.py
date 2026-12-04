@@ -431,3 +431,97 @@ async def test_remote_transport_closed_stream_reconnects_on_next_tool_call():
             assert probe.streamable_messages.count('initialize') >= 2
         finally:
             await session.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_remote_transport_survives_multiple_caller_reconnects():
+    async with _transport_server(200) as (probe, url):
+        session = _session(url)
+        try:
+            await session.start()
+            assert session.status == MCPSessionStatus.CONNECTED
+
+            # 1st drop + caller reconnect
+            await session.session._write_stream.aclose()
+            result1 = await session.invoke_mcp_tool('health_check', {})
+            assert result1[0].text == 'healthy'
+            assert session.status == MCPSessionStatus.CONNECTED
+
+            # 2nd drop + caller reconnect
+            await session.session._write_stream.aclose()
+            result2 = await session.invoke_mcp_tool('health_check', {})
+            assert result2[0].text == 'healthy'
+            assert session.status == MCPSessionStatus.CONNECTED
+            assert len(session.get_tools()) > 0
+            assert probe.streamable_messages.count('initialize') == 3
+        finally:
+            await session.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_remote_transport_staggered_concurrent_caller_reconnect_rebuilds_once():
+    async with _transport_server(200) as (probe, url):
+        session = _session(url, tool_call_timeout_sec=2)
+        both_observed_failure = asyncio.Event()
+        replacement_init_started = asyncio.Event()
+        release_replacement_init = asyncio.Event()
+        try:
+            await session.start()
+            assert session.status == MCPSessionStatus.CONNECTED
+            dead_session = session.session
+            assert dead_session is not None
+
+            orig_trigger_reconnect = session._trigger_reconnect
+            orig_init_remote_server = session._init_remote_server
+            trigger_entries = 0
+
+            async def gated_trigger_reconnect() -> bool:
+                nonlocal trigger_entries
+                trigger_entries += 1
+                caller_index = trigger_entries
+                if trigger_entries == 2:
+                    session._trigger_reconnect = orig_trigger_reconnect  # type: ignore[method-assign]
+                    both_observed_failure.set()
+                await asyncio.wait_for(both_observed_failure.wait(), timeout=2)
+
+                if caller_index == 2:
+                    await asyncio.wait_for(replacement_init_started.wait(), timeout=2)
+                    reconnected_event = session._reconnected_event
+                    assert reconnected_event is not None and not reconnected_event.is_set()
+                    orig_wait = reconnected_event.wait
+
+                    async def tracked_wait() -> bool:
+                        reconnected_event.wait = orig_wait  # type: ignore[method-assign]
+                        release_replacement_init.set()
+                        return await orig_wait()
+
+                    reconnected_event.wait = tracked_wait  # type: ignore[method-assign]
+
+                return await orig_trigger_reconnect()
+
+            async def gated_init_remote_server() -> None:
+                session._init_remote_server = orig_init_remote_server  # type: ignore[method-assign]
+                replacement_init_started.set()
+                await asyncio.wait_for(release_replacement_init.wait(), timeout=2)
+                await orig_init_remote_server()
+
+            session._trigger_reconnect = gated_trigger_reconnect  # type: ignore[method-assign]
+            session._init_remote_server = gated_init_remote_server  # type: ignore[method-assign]
+
+            await dead_session._write_stream.aclose()
+
+            result1, result2 = await asyncio.gather(
+                session.invoke_mcp_tool('health_check', {}),
+                session.invoke_mcp_tool('health_check', {}),
+            )
+
+            assert result1[0].text == 'healthy'
+            assert result2[0].text == 'healthy'
+            assert session.session is not dead_session
+            assert session.status == MCPSessionStatus.CONNECTED
+            assert probe.streamable_messages.count('initialize') == 2
+        finally:
+            both_observed_failure.set()
+            replacement_init_started.set()
+            release_replacement_init.set()
+            await session.shutdown()
