@@ -1095,12 +1095,16 @@ class AssistantService:
                                     ),
                                 )
                             )
+                        model_messages = model_context(conversation['messages'])
+                        media_cache = getattr(getattr(self.ap, 'storage_mgr', None), 'media_cache', None)
+                        if media_cache is not None:
+                            model_messages = await media_cache.internalize_chain_dump(model_messages)
                         response = await self._invoke(
                             model,
                             dict(
                                 query=None,
                                 model=model,
-                                messages=invocation_messages + model_context(conversation['messages']),
+                                messages=invocation_messages + model_messages,
                                 funcs=funcs,
                                 extra_args=model.model_entity.extra_args or {},
                                 remove_think=True,
