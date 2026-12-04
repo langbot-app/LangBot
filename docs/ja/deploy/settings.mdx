@@ -234,6 +234,8 @@ storage:
 # プラグイン Worker のインスタンス全体のハード上限と受け入れ予算です。
 plugin:
     enable: true
+    # プラグインツール呼び出し 1 回あたりの最大時間（Core -> Runtime -> プラグイン）。
+    tool_call_timeout_seconds: 180.0
     runtime_ws_url: 'ws://langbot_plugin_runtime:5400/control/ws'
     enable_marketplace: true
     display_plugin_debug_url: 'ws://localhost:5401/plugin/debug/ws'
@@ -370,6 +372,7 @@ space:
 ### ストレージ、プラグイン、MCP、監視
 
 - `storage.max_object_read_bytes` は Core のメモリへ読み込む 1 オブジェクトの上限です。クリーンアップ項目は 1 回のファイル走査量を、`s3.max_concurrency` はワーカースレッドへ委譲する boto3 操作数を制限します。
+- `plugin.tool_call_timeout_seconds`（既定 `180`、環境変数 `PLUGIN__TOOL_CALL_TIMEOUT_SECONDS`）はプラグインツール呼び出し 1 回あたりの最大時間です。長時間かかるツールでは引き上げてください。対応する Plugin Runtime はこの値をプラグイン呼び出しに適用します（旧 Runtime は 180 秒のまま）。Agent の実行は Runner 自身の実行タイムアウトにも制限されます。
 - `plugin.worker` は各インストールとインスタンス全体のハード上限です。プラグイン manifest から緩和できません。再起動関連項目は Runtime の再起動ストームを抑制します。
 - `mcp.lifecycle_concurrency` は MCP の起動・停止バーストを制限します。`mcp.stdio.enabled` は HTTP/SSE MCP を維持したままローカル stdio MCP だけを無効化できます。
 - `monitoring.query_limits` と `auto_cleanup` は大きなページ、CSV、offset、古いレコードがメモリや PostgreSQL を独占しないようにします。
