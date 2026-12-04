@@ -4,7 +4,7 @@ import time
 import typing
 
 import lark_oapi
-from lark_oapi.api.im.v1 import EventMessage, GetMessageRequest, Message
+from lark_oapi.api.im.v1 import EventMessage, GetMessageRequest, Mention, Message
 
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 from langbot.pkg.platform import lark_resource
@@ -278,12 +278,21 @@ class LarkEventConverter(abstract_platform_adapter.AbstractEventConverter):
         content = getattr(body, 'content', None) if body else None
         if not content:
             return None
+        mentions = []
+        for mention in getattr(message_item, 'mentions', []) or []:
+            if isinstance(mention, Mention):
+                identity = {mention.id_type or 'open_id': mention.id} if mention.id else None
+                mentions.append(
+                    {'key': mention.key, 'id': identity, 'name': mention.name, 'tenant_key': mention.tenant_key}
+                )
+            else:
+                mentions.append(mention)
         event_data = {
             'message_id': message_item.message_id,
             'message_type': message_item.msg_type,
             'content': content,
             'create_time': message_item.create_time,
-            'mentions': getattr(message_item, 'mentions', []) or [],
+            'mentions': mentions,
         }
         for key in ('parent_id', 'root_id', 'thread_id', 'chat_id'):
             value = getattr(message_item, key, None)

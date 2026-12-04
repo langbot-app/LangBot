@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 import yaml
+from lark_oapi.api.im.v1 import Message
 
 from langbot.pkg.platform.adapters.lark.adapter import LarkAdapter
 from langbot.pkg.platform.adapters.lark.event_converter import LarkEventConverter
@@ -396,6 +397,32 @@ async def test_lark_get_message_fetches_uncached_message():
     assert event.chat_type == platform_entities.ChatType.GROUP
     assert isinstance(event.message_chain[1], platform_message.Plain)
     assert event.message_chain[1].text == 'remote'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('id_type', ['open_id', 'user_id', None])
+async def test_lark_fetched_message_preserves_sdk_mentions(id_type):
+    adapter = make_adapter()
+    item = Message(
+        {
+            'message_id': 'msg-remote',
+            'msg_type': 'text',
+            'create_time': 1_714_000_000_000,
+            'chat_id': 'chat-1',
+            'body': {'content': '{"text":"hello @_user_1"}'},
+            'mentions': [{'key': '@_user_1', 'id': 'ou_alice', 'id_type': id_type, 'name': 'Alice'}],
+        }
+    )
+    adapter.api_client.im.v1.message.aget = AsyncMock(return_value=DummyResponse(SimpleNamespace(items=[item])))
+
+    quote = await LarkEventConverter._fetch_quoted_message('msg-remote', adapter.api_client)
+    event = await adapter.get_message('group', 'chat-1', 'msg-remote')
+
+    for chain in (quote, event.message_chain):
+        mentions = [part for part in chain if isinstance(part, platform_message.At)]
+        assert len(mentions) == 1
+        assert mentions[0].target == 'ou_alice'
+        assert mentions[0].display == 'Alice'
 
 
 @pytest.mark.asyncio
