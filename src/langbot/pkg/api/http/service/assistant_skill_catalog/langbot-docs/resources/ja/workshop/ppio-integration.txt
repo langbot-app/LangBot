@@ -1,3 +1,0 @@
-# PPIO Cloud APIとのモデル統合
-
-WebUIページを開き、モデルを追加する際にPPIO Cloud (https://ppio.cn/user/register?from=ppinfra&invited_by=QJKFYD&utm_source=github_langbot)を選択します。
