@@ -91,6 +91,7 @@ class FakePluginManager:
     def __init__(self):
         self.plugins = [FakePlugin()]
         self.calls = []
+        self.tool_timeouts = []
         self.worker_policy = None
         self.runtime_profile = None
 
@@ -223,7 +224,10 @@ class FakePluginManager:
         query_id,
         include_plugins=None,
         query_uuid=None,
+        timeout=None,
     ):
+        if timeout is not None:
+            self.tool_timeouts.append(timeout)
         call = (
             "call_tool",
             tool_name,
@@ -1308,6 +1312,32 @@ async def test_control_handler_call_tool_delegates_session_and_query_context():
             "query-opaque-7",
         )
     ]
+
+
+@pytest.mark.parametrize(
+    ("timeout_seconds", "expected"),
+    [(300, [300.0]), (0.5, [0.5]), (0, []), (-1, []), ("300", []), (True, [])],
+)
+async def test_control_handler_call_tool_forwards_optional_timeout(
+    timeout_seconds, expected
+):
+    handler, manager = _handler()
+    manager.tool_timeouts = []
+
+    async with ProtocolSession(handler) as session:
+        response = await session.request(
+            LangBotToRuntimeAction.CALL_TOOL.value,
+            {
+                "tool_name": "weather",
+                "tool_parameters": {},
+                "session": {},
+                "query_id": 7,
+                "timeout_seconds": timeout_seconds,
+            },
+        )
+
+    assert response["code"] == 0
+    assert manager.tool_timeouts == expected
 
 
 async def test_control_handler_rag_and_parser_discovery_actions():

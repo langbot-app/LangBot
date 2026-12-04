@@ -1420,6 +1420,7 @@ class PluginConnectionHandler(handler.Handler):
         session: dict[str, Any],
         query_id: int,
         query_uuid: str | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         query_ref: dict[str, Any] = {"query_id": query_id}
         if query_uuid is not None:
@@ -1432,7 +1433,7 @@ class PluginConnectionHandler(handler.Handler):
                 "session": session,
                 **query_ref,
             },
-            timeout=LONG_RUNNING_OPERATION_TIMEOUT,
+            timeout=LONG_RUNNING_OPERATION_TIMEOUT if timeout is None else timeout,
         )
 
         return resp
