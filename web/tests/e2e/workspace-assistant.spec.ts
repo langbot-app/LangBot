@@ -601,12 +601,13 @@ test('multiple attachments keep the visible prompt accessible and send it unchan
   });
   await assistant
     .getByRole('button', { name: 'Send', exact: true })
-    .click({ force: true });
+    .evaluate((button: HTMLButtonElement) => button.click());
   await expect(
     assistant.getByText('Compare these attachments carefully.', {
       exact: true,
     }),
   ).toBeVisible();
+  await expect.poll(() => submitted, { timeout: 5000 }).not.toBeNull();
   expect(submitted).toMatchObject({
     text: 'Compare these attachments carefully.',
     attachments: [
