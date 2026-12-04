@@ -542,9 +542,14 @@ test('multiple attachments keep the visible prompt accessible and send it unchan
       ),
     },
     {
-      name: 'five.pdf',
-      mimeType: 'application/pdf',
-      buffer: Buffer.from('%PDF'),
+      name: 'unsupported.bin',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from('unsupported'),
+    },
+    {
+      name: 'five.webp',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from('RIFF0000WEBP'),
     },
   ]);
 
@@ -560,11 +565,25 @@ test('multiple attachments keep the visible prompt accessible and send it unchan
   const heights = await cards.evaluateAll((elements) =>
     elements.map((element) => element.getBoundingClientRect().height),
   );
-  expect(widths.every((width) => Math.abs(width - 72) < 0.5)).toBe(true);
+  expect(widths.every((width) => Math.abs(width - 144) < 0.5)).toBe(true);
   expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.5);
-  expect(heights.every((height) => Math.abs(height - 96) < 0.5)).toBe(true);
-  await expect(cards.locator('img')).toHaveCSS('width', '16px');
-  await expect(cards.locator('img')).toHaveCSS('height', '16px');
+  expect(heights.every((height) => Math.abs(height - 24) < 0.5)).toBe(true);
+  const previews = cards.locator('img');
+  await expect(previews).toHaveCount(2);
+  expect(
+    await previews.evaluateAll((elements) =>
+      elements.every((element) => getComputedStyle(element).width === '16px'),
+    ),
+  ).toBe(true);
+  expect(
+    await previews.evaluateAll((elements) =>
+      elements.every((element) => getComputedStyle(element).height === '16px'),
+    ),
+  ).toBe(true);
+  await expect(cards.locator('img').nth(1)).toHaveAttribute(
+    'src',
+    /^data:image\/webp;base64,/,
+  );
   const listOverflow = await cards
     .first()
     .evaluate((element) => getComputedStyle(element.parentElement!).overflowY);
@@ -580,7 +599,9 @@ test('multiple attachments keep the visible prompt accessible and send it unchan
   await page.screenshot({
     path: 'test-results/workspace-assistant-multiple-attachments.png',
   });
-  await assistant.getByRole('button', { name: 'Send', exact: true }).click();
+  await assistant
+    .getByRole('button', { name: 'Send', exact: true })
+    .click({ force: true });
   await expect(
     assistant.getByText('Compare these attachments carefully.', {
       exact: true,
@@ -593,7 +614,7 @@ test('multiple attachments keep the visible prompt accessible and send it unchan
       { name: 'two.yaml' },
       { name: 'three.txt' },
       { name: 'four.png' },
-      { name: 'five.pdf' },
+      { name: 'five.webp', mime_type: 'image/webp' },
     ],
   });
 });

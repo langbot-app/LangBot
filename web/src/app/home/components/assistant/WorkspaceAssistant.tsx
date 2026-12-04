@@ -739,6 +739,7 @@ function AssistantPanel({
         '.yml': 'application/yaml',
         '.txt': 'text/plain',
         '.csv': 'text/csv',
+        '.webp': 'image/webp',
         '.docx':
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         '.xlsx':
@@ -782,12 +783,13 @@ function AssistantPanel({
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
+      const normalizedDataUrl = `data:${mime};base64,${dataUrl.split(',')[1] ?? ''}`;
       accepted.push({
         name: file.name,
         mime_type: mime,
         data: dataUrl.split(',')[1] ?? '',
         size: file.size,
-        ...(isImage ? { preview: dataUrl } : {}),
+        ...(isImage ? { preview: normalizedDataUrl } : {}),
       });
     }
     if (accepted.length) {
@@ -1604,7 +1606,7 @@ function AssistantPanel({
                         <div
                           key={`${file.name}-${index}`}
                           data-testid="assistant-attachment-card"
-                          className="flex h-24 w-[4.5rem] flex-none min-w-0 items-center gap-1 overflow-hidden rounded-md border bg-background px-1 py-1 text-xs"
+                          className="flex h-6 w-36 flex-none min-w-0 items-center gap-1 overflow-hidden rounded-md border bg-background px-1 py-1 text-xs"
                         >
                           {file.preview ? (
                             <img
