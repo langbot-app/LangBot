@@ -876,6 +876,42 @@ class TestLLMModelsServiceUpdateLLMModel:
         assert statement.compile().params.get('context_length') == 64000
         assert statement.compile().params.get('extra_args') == {'temperature': 0.4}
 
+    async def test_update_llm_model_rejects_context_length_beyond_int32(self):
+        """Out-of-range integers are a 400-style ValueError, not a database 500."""
+        ap = SimpleNamespace()
+        ap.persistence_mgr = SimpleNamespace(execute_async=AsyncMock())
+        ap.model_mgr = _create_runtime_model_mgr()
+        ap.model_mgr.provider_dict = {'provider-uuid': Mock()}
+        ap.model_mgr.llm_models = []
+        ap.model_mgr.remove_llm_model = AsyncMock()
+        ap.model_mgr.load_llm_model_with_provider = AsyncMock(return_value=Mock())
+
+        service = LLMModelsService(ap)
+        service.get_llm_model = AsyncMock(return_value=_existing_llm_data())
+
+        with pytest.raises(ValueError, match='context_length must be between'):
+            await service.update_llm_model(
+                WORKSPACE_UUID,
+                'existing-uuid',
+                {'name': 'Updated Name', 'provider_uuid': 'provider-uuid', 'context_length': 99999999999},
+            )
+
+        ap.persistence_mgr.execute_async.assert_not_awaited()
+        ap.model_mgr.remove_llm_model.assert_not_awaited()
+
+
+class TestValidateIntegerColumns:
+    async def test_accepts_int32_bounds_and_non_integers(self):
+        model_service_module._validate_integer_columns(
+            LLMModel, {'context_length': 2**31 - 1, 'prefered_ranking': -(2**31), 'name': 'x'}
+        )
+        model_service_module._validate_integer_columns(LLMModel, {'context_length': None})
+
+    @pytest.mark.parametrize('model_cls', [LLMModel, EmbeddingModel, RerankModel])
+    async def test_rejects_prefered_ranking_beyond_int32(self, model_cls):
+        with pytest.raises(ValueError, match='prefered_ranking must be between'):
+            model_service_module._validate_integer_columns(model_cls, {'prefered_ranking': 2**31})
+
 
 class TestLLMModelsServiceDeleteLLMModel:
     """Tests for LLMModelsService.delete_llm_model method."""
