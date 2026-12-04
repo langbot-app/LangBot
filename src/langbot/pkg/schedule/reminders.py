@@ -11,7 +11,7 @@ from .parser import parse_schedule
 
 MAX_PER_CONVERSATION = 20
 MAX_PER_WORKSPACE = 1000
-MIN_REPEAT_SECONDS = 15 * 60
+MIN_REPEAT_SECONDS = 5 * 60
 MAX_AHEAD = dt.timedelta(days=366)
 MAX_CHAIN_DEPTH = 3
 DEFAULT_QUIET_HOURS = ('23:00', '07:00')
@@ -79,7 +79,7 @@ def reminder_schedule(
     moment: dt.datetime = now
     horizon = now.astimezone(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(days=8)
     # Every weekly pattern shows up within eight days; three runs cover sparser ones.
-    for count in range(8 * 24 * 4 + 8):
+    for count in range(8 * 24 * 3600 // MIN_REPEAT_SECONDS + 8):
         try:
             following = spec.next_run(moment)
         except ValueError:

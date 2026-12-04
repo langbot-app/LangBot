@@ -295,6 +295,9 @@ def test_saying_when():
     assert _when(every_minutes=120)['interval_seconds'] == 7200
     assert _when(cron='0 7 * * *')['timezone'] == 'Asia/Shanghai'
     assert _when(cron='0 9 1 * *')['schedule_type'] == 'cron'
+    # Five minutes is the shortest repeat.
+    assert _when(every_minutes=5)['interval_seconds'] == 300
+    assert _when(cron='*/5 * * * *')['schedule_type'] == 'cron'
 
 
 @pytest.mark.parametrize(
@@ -308,10 +311,10 @@ def test_saying_when():
         {'at': '2026-12-01T19:00'},  # 11:00 UTC, already past
         {'at': 'tomorrow'},
         {'at': '2030-01-01T00:00'},
-        {'every_minutes': 5},
-        {'cron': '*/5 * * * *'},
-        {'cron': '0,5 9 * * 1'},
-        {'cron': '0,5 9 1 * *'},
+        {'every_minutes': 4},
+        {'cron': '*/4 * * * *'},
+        {'cron': '0,4 9 * * 1'},
+        {'cron': '0,4 9 1 * *'},
         {'cron': 'nonsense'},
         {'after': 'PT5M', 'timezone_name': 'Mars/Olympus'},
     ],
