@@ -243,7 +243,15 @@ function AssistantSessions(props: AssistantPanelProps) {
     else localStorage.removeItem(storageKey);
     setVersion((value) => value + 1);
   }
-  return <AssistantPanel key={version} {...props} onSelect={select} />;
+  // Switching sessions remounts the panel from inside it, so it stays open.
+  return (
+    <AssistantPanel
+      key={version}
+      {...props}
+      reopen={version > 0}
+      onSelect={select}
+    />
+  );
 }
 
 function readStorage(key: string) {
@@ -298,8 +306,10 @@ function AssistantPanel({
   models,
   initialModel,
   setup,
+  reopen,
   onSelect,
 }: AssistantPanelProps & {
+  reopen: boolean;
   onSelect: (id: string | null) => void;
 }) {
   const { t } = useTranslation();
@@ -311,8 +321,9 @@ function AssistantPanel({
   const bar = useContext(ShellBarContext);
   const [open, setOpen] = useState(
     () =>
-      window.matchMedia(BESIDE).matches &&
-      readStorage(ASSISTANT_OPEN_STORAGE_KEY) === 'true',
+      reopen ||
+      (window.matchMedia(BESIDE).matches &&
+        readStorage(ASSISTANT_OPEN_STORAGE_KEY) === 'true'),
   );
   useEffect(() => {
     // Over the page it is opened for a moment; that is no preference.
