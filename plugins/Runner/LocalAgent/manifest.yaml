@@ -6,8 +6,8 @@ metadata:
   version: 0.2.17
   compatibility:
     langbot:
-      # schedule.*, workflow.* and web.* operations first ship after 4.11.9.
-      min: "4.11.10"
+      # schedule.*, workflow.* and web.* operations first ship in 4.12.0.
+      min: "4.12.0"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent
   label:
     en_US: Local Agent
