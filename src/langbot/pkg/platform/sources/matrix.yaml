@@ -20,6 +20,7 @@ metadata:
     es_ES: Adaptador del protocolo Matrix, compatible con servidores Synapse autoalojados y cualquier Homeserver compatible con Matrix
   icon: matrix.png
 spec:
+  community_maintained: true
   categories:
     - global
     - protocol

@@ -2153,6 +2153,9 @@ const esES = {
     noMatchingAdapters: 'No se encontraron adaptadores coincidentes',
     legacyAdapters: 'Adaptadores heredados',
     legacyAdapterBadge: 'Heredado',
+    communityMaintainedBadge: 'Comunidad',
+    communityMaintainedHint:
+      'Mantenido por la comunidad, no por el equipo de LangBot. No está cubierto por las pruebas oficiales.',
     legacyAdaptersHint:
       'Los adaptadores antiguos se centran en mensajes y conservan la compatibilidad con bots existentes.\nLos nuevos conectan la misma plataforma mediante eventos, incluidos mensajes y solicitudes de amistad o cambios de grupo compatibles.\nUsa los nuevos para bots nuevos. Los existentes pueden seguir con los antiguos. Al cambiar, revisa la conexión y las rutas; no se actualiza la cuenta de la plataforma.',
     adapterConfig: 'Configuración del adaptador',

@@ -2120,6 +2120,9 @@ const enUS = {
     noMatchingAdapters: 'No matching adapters found',
     legacyAdapters: 'Legacy adapters',
     legacyAdapterBadge: 'Legacy',
+    communityMaintainedBadge: 'Community maintained',
+    communityMaintainedHint:
+      'Maintained by the community, not by the LangBot team. Not covered by official testing.',
     legacyAdaptersHint:
       'Legacy adapters mainly send and receive messages and remain available for existing bot configurations.\nNew adapters connect to the same platform using events, including messages and supported friend requests or group changes, routed to processors.\nPrefer the new adapter for new bots. Existing bots can keep using legacy adapters. When switching, review connection settings and event routes; this does not upgrade your platform account.',
     adapterConfig: 'Adapter Configuration',

@@ -448,6 +448,7 @@ export interface Adapter {
   spec: {
     categories?: string[];
     legacy?: boolean;
+    community_maintained?: boolean;
     help_links?: Record<string, string>;
     supported_events?: string[];
     supported_apis?: { required?: string[]; optional?: string[] };

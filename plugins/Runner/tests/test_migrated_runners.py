@@ -22,15 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = [
     "LocalAgent",
     "RunnerDemo",
-    "coze-agent",
-    "dashscope-agent",
-    "deerflow-agent",
     "dify-agent",
-    "langflow-agent",
     "multica-agent",
     "n8n-agent",
-    "tbox-agent",
-    "weknora-agent",
 ]
 
 

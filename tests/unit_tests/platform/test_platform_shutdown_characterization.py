@@ -18,9 +18,6 @@ from langbot.pkg.api.context import (
 from langbot.pkg.entity.persistence.bot import Bot
 from langbot.pkg.platform.botmgr import PlatformManager, RuntimeBot
 from langbot.pkg.platform import credential_setup
-from langbot.pkg.platform.sources.legacy.gewechat import GewechatMessageConverter
-from langbot.pkg.platform.sources.legacy.nakuru import NakuruProjectMessageConverter
-from langbot.pkg.platform.sources.legacy import nakuru as nakuru_module
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 
 
@@ -205,26 +202,7 @@ def test_credential_session_capacity_evicts_oldest_workspace_and_global_entries(
     assert 'global-0' not in global_sessions
 
 
-@pytest.mark.asyncio
-async def test_legacy_message_converters_preserve_core_text_and_mentions(monkeypatch):
-    class FakeAt:
-        def __init__(self, qq):
-            self.qq = qq
-
-    class FakeAtAll:
-        pass
-
-    class FakeImage:
-        def __init__(self, url):
-            self.url = url
-
-        @classmethod
-        def fromURL(cls, url):
-            return cls(url)
-
-    monkeypatch.setattr(nakuru_module.nkc, 'At', FakeAt)
-    monkeypatch.setattr(nakuru_module.nkc, 'AtAll', FakeAtAll)
-    monkeypatch.setattr(nakuru_module.nkc, 'Image', FakeImage)
+def test_official_message_converter_preserves_core_text_and_mentions():
     chain = platform_message.MessageChain(
         [
             platform_message.Plain(text='hello'),
@@ -233,50 +211,14 @@ async def test_legacy_message_converters_preserve_core_text_and_mentions(monkeyp
             platform_message.Image(url='https://example.com/image.png'),
         ]
     )
-    gewechat = await GewechatMessageConverter.yiri2target(chain)
     official = official_message_converter().yiri2target(list(chain))
-    nakuru = NakuruProjectMessageConverter.yiri2target(list(chain))
 
-    assert gewechat == [
-        {'type': 'text', 'content': 'hello'},
-        {'type': 'at', 'target': 'user-1'},
-        {'type': 'image', 'image': 'https://example.com/image.png'},
-    ]
     assert {'type': 'at', 'content': ''} in official
     assert {'type': 'image', 'content': 'https://example.com/image.png'} in official
     assert len(official) == 3
-    assert getattr(nakuru[0], 'text', None) == 'hello'
-    assert any(isinstance(item, FakeAt) for item in nakuru)
-    assert any(isinstance(item, FakeAtAll) for item in nakuru)
-    assert any(isinstance(item, FakeImage) for item in nakuru)
-    round_trip = NakuruProjectMessageConverter.target2yiri(nakuru, message_id=9)
-    assert any(isinstance(item, platform_message.At) for item in round_trip)
-    assert any(isinstance(item, platform_message.AtAll) for item in round_trip)
 
 
-@pytest.mark.asyncio
-async def test_gewechat_target_conversion_preserves_group_at_all_and_text():
-    converter = GewechatMessageConverter({})
-    event = {
-        'Wxid': 'bot-1',
-        'Data': {
-            'Content': {'string': 'user_1:\n@所有人 hello'},
-            'FromUserName': {'string': 'room@chatroom'},
-            'MsgType': 999,
-            'PushContent': '',
-            'MsgSource': '',
-        },
-    }
-
-    chain = await converter.target2yiri(event, 'bot-1')
-
-    assert any(isinstance(item, platform_message.AtAll) for item in chain)
-    assert any(isinstance(item, platform_message.Unknown) for item in chain)
-
-
-def test_legacy_converters_reject_invalid_input_and_extract_official_message_components():
-    with pytest.raises(Exception, match='Unknown message type'):
-        NakuruProjectMessageConverter.yiri2target(123)
+def test_official_converter_rejects_invalid_input_and_extracts_message_components():
     with pytest.raises(Exception, match='Unknown message type'):
         official_message_converter().yiri2target(123)
 

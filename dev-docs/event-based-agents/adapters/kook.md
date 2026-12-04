@@ -93,12 +93,7 @@ Observed and verified:
 - Probe plugin called common API methods through the SDK path: `get_message`, `get_user_info`, `get_friend_list`, `get_group_info`, `get_group_list`, and `get_group_member_info`.
 - Probe plugin called safe KOOK platform-specific APIs through SDK `call_platform_api`: `get_current_user`, `get_user`, `get_channel`, `get_gateway`, and `get_guild`.
 
-Run:
-
-```bash
-uv run pytest tests/unit_tests/platform/test_kook_eba_adapter.py
-git diff --check
-```
+KOOK is community-maintained since 2026-12 (LANG-779): the official test suite no longer covers it, and its unit tests were removed. See `src/langbot/pkg/platform/adapters/kook/README.md`.
 
 Blocked or partial items:
 

@@ -2128,6 +2128,9 @@ const jaJP = {
     noMatchingAdapters: '一致するアダプターが見つかりません',
     legacyAdapters: '旧式アダプター',
     legacyAdapterBadge: '旧式',
+    communityMaintainedBadge: 'コミュニティ',
+    communityMaintainedHint:
+      'コミュニティが保守しています。LangBot チームは保守せず、公式テストの対象外です。',
     legacyAdaptersHint:
       '旧版は主にメッセージ送受信用で、既存の設定との互換性のために残されています。\n新版は同じプラットフォームにイベント方式で接続し、対応する友達申請やグループの変化も処理器へ振り分けます。\n新規ボットには新版を推奨します。既存ボットは旧版を継続利用できます。切り替え時は接続設定とイベントルートを確認してください。アカウントの更新ではありません。',
     adapterConfig: 'アダプター設定',
