@@ -18,6 +18,7 @@ metadata:
     es_ES: Adaptador del protocolo Satori, soporta acceso a múltiples plataformas, consulte la documentación para obtener instrucciones de uso
   icon: satori.png
 spec:
+  community_maintained: true
   categories:
     - protocol
   help_links:

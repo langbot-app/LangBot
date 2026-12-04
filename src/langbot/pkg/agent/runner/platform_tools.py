@@ -145,7 +145,7 @@ PLATFORM_TOOL_DEFINITIONS: tuple[PlatformToolDefinition, ...] = (
                 'after': {'type': 'string', 'description': 'ISO 8601 duration from now, such as PT5M or PT2H'},
                 'every_minutes': {
                     'type': 'integer',
-                    'minimum': 15,
+                    'minimum': 5,
                     'description': 'Repeat at this interval; stays silent at night',
                 },
                 'cron': {

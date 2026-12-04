@@ -1019,8 +1019,9 @@ function NavItems({
                           key={kind}
                           className="flex flex-col gap-0.5 mt-0.5"
                         >
-                          <div className="px-2 pt-1 pb-0.5 text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
+                          <div className="flex items-center gap-1.5 px-2 pt-1 pb-0.5 text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
                             {t(agentGroupLabelKey[kind])}
+                            {kind === 'workflow' && <BetaBadge />}
                           </div>
                           {groupItems.map((item) => renderItem(item))}
                         </div>

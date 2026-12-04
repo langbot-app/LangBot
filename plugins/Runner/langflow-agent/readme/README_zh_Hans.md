@@ -1,5 +1,9 @@
 # Langflow Agent
 
+> **Community maintained.** This plugin is not maintained by the LangBot team. It stays in the repository for existing users and is maintained by the community. The official team does not fix bugs in, test, or guarantee compatibility for it, and automated tests and certification do not cover it. Community pull requests are welcome.
+>
+> **社区维护。** 本插件不由 LangBot 官方维护，保留在仓库中供现有用户继续使用，由社区维护。官方不负责修复问题、不做测试，也不保证兼容性，自动化测试和认证不覆盖本插件。欢迎社区提交 PR。
+
 Tweaks 必须是 JSON 对象（JSON 字符串或对象）。缺失、null、空字符串或仅空白表示无覆盖；非法 JSON 和其他值会返回 `langflow.config_invalid`，不会记录参数内容。仅空白可用是插件的便利行为，旧原生运行器不接受。`external.session_id` 保持跨轮会话历史，迁移不会恢复旧的每次新建会话行为。
 
 Langflow Agent 将 Langflow flow 接入 LangBot 运行器。插件调用 Langflow Run API，把 LangBot 输入映射到 flow，并从 Langflow 响应中提取最终消息。启用 Asset Gateway 后，还可以向 flow 注入当前运行的短期 LangBot 资产 token。

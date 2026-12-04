@@ -27,7 +27,7 @@ from langbot_plugin.runtime.security import PLUGIN_FILE_STORAGE_DIR_ENV
 from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGINS = ["coze", "dashscope", "deerflow", "dify", "langflow", "n8n", "tbox", "weknora"]
+PLUGINS = ["dify", "n8n"]
 
 
 def digest(data):
@@ -150,7 +150,7 @@ async def main(destination):
             }
         )
         (destination / "inventory.json").write_text(json.dumps(report, indent=2) + "\n")
-    assert len(report["plugins"]) == 8
+    assert len(report["plugins"]) == len(PLUGINS)
     print(json.dumps({"count": len(report["plugins"]), "inventory": str(destination / "inventory.json")}))
 
 

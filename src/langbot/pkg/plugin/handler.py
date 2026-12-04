@@ -4,6 +4,7 @@ from contextlib import aclosing
 
 import asyncio
 import inspect
+import math
 import typing
 from typing import Any, Union
 import base64
@@ -111,6 +112,23 @@ def _langbot_to_runtime_action(enum_name: str, fallback_value: str) -> Any:
 
 
 _serialize_plugin_api_result = capabilities.plain
+
+
+DEFAULT_TOOL_CALL_TIMEOUT_SECONDS = 180.0
+# Core waits slightly longer than the Runtime so that the Runtime's own timeout
+# (and its error message) surfaces first instead of a bare Core-side timeout.
+TOOL_CALL_TIMEOUT_MARGIN_SECONDS = 10.0
+
+
+def _tool_call_timeout_seconds(ap: Any) -> float:
+    """Resolve ``plugin.tool_call_timeout_seconds`` with a safe fallback."""
+    instance_config = getattr(ap, 'instance_config', None)
+    config_data = getattr(instance_config, 'data', None)
+    plugin_config = config_data.get('plugin') if isinstance(config_data, dict) else None
+    value = (plugin_config or {}).get('tool_call_timeout_seconds', DEFAULT_TOOL_CALL_TIMEOUT_SECONDS)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        return DEFAULT_TOOL_CALL_TIMEOUT_SECONDS
+    return float(value)
 
 
 def _make_rag_error_response(error: Exception, error_type: str, **extra_context) -> handler.ActionResponse:
@@ -3313,6 +3331,9 @@ class RuntimeConnectionHandler(handler.Handler):
             if isinstance(binding, InstallationBinding)
             else contextlib.nullcontext(None)
         )
+        # Older Runtimes ignore ``timeout_seconds`` and keep their built-in
+        # 180s limit; newer Runtimes apply it to the Runtime -> plugin call.
+        tool_timeout = _tool_call_timeout_seconds(self.ap)
         with scope as correlation:
             result = await self.call_action(
                 LangBotToRuntimeAction.CALL_TOOL,
@@ -3322,9 +3343,10 @@ class RuntimeConnectionHandler(handler.Handler):
                     'session': session,
                     **query_ref,
                     'include_plugins': include_plugins,
+                    'timeout_seconds': tool_timeout,
                     **({AUDIT_CORRELATION_FIELD: correlation} if correlation is not None else {}),
                 },
-                timeout=180,
+                timeout=tool_timeout + TOOL_CALL_TIMEOUT_MARGIN_SECONDS,
             )
 
         return result['tool_response']

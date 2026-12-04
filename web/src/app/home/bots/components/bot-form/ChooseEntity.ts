@@ -3,6 +3,7 @@ export interface IChooseAdapterEntity {
   value: string;
   categories?: string[];
   legacy?: boolean;
+  communityMaintained?: boolean;
 }
 
 export interface IPipelineEntity {

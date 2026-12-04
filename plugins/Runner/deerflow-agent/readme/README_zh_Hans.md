@@ -1,5 +1,9 @@
 # DeerFlow Agent
 
+> **Community maintained.** This plugin is not maintained by the LangBot team. It stays in the repository for existing users and is maintained by the community. The official team does not fix bugs in, test, or guarantee compatibility for it, and automated tests and certification do not cover it. Community pull requests are welcome.
+>
+> **社区维护。** 本插件不由 LangBot 官方维护，保留在仓库中供现有用户继续使用，由社区维护。官方不负责修复问题、不做测试，也不保证兼容性，自动化测试和认证不覆盖本插件。欢迎社区提交 PR。
+
 凭据和服务端标识是不透明值：`api-key`、`auth-header`、`assistant-id`、`model-name` 保留显式空白和空值。非空 `auth-header` 优先于 Bearer `api-key`。字符串、布尔或整数类型错误会返回仅含字段名的配置错误，不会静默替换。
 
 DeerFlow Agent 将 DeerFlow LangGraph HTTP API 接入 LangBot 运行器。插件负责创建或恢复 LangGraph thread、发送运行请求、解析 SSE 事件，并把结果转换为 LangBot 流式消息和状态更新。

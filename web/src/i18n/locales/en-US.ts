@@ -2127,6 +2127,9 @@ const enUS = {
     noMatchingAdapters: 'No matching adapters found',
     legacyAdapters: 'Legacy adapters',
     legacyAdapterBadge: 'Legacy',
+    communityMaintainedBadge: 'Community maintained',
+    communityMaintainedHint:
+      'Maintained by the community, not by the LangBot team. Not covered by official testing.',
     legacyAdaptersHint:
       'Legacy adapters mainly send and receive messages and remain available for existing bot configurations.\nNew adapters connect to the same platform using events, including messages and supported friend requests or group changes, routed to processors.\nPrefer the new adapter for new bots. Existing bots can keep using legacy adapters. When switching, review connection settings and event routes; this does not upgrade your platform account.',
     adapterConfig: 'Adapter Configuration',
@@ -2362,6 +2365,7 @@ const enUS = {
       bot_removed_from_group: 'Bot removed from group',
       bot_muted: 'Bot muted',
       bot_unmuted: 'Bot unmuted',
+      schedule_triggered: 'Scheduled task fired',
       platform_specific: 'Platform-specific event',
     },
     eventDescriptions: {
@@ -2412,6 +2416,8 @@ const enUS = {
       bot_removed_from_group: 'The bot is removed from a group.',
       bot_muted: 'The bot is muted in a group.',
       bot_unmuted: 'The bot is unmuted in a group.',
+      schedule_triggered:
+        'A scheduled task or chat reminder came due and the bot speaks first in the chat.',
       platform_specific: 'An adapter-specific platform event.',
     },
     conditions: 'Conditions',

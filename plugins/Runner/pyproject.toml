@@ -19,9 +19,7 @@ dev = [
     "pyyaml>=6.0.0",
     "pytest>=7.0.0",
     "pytest-asyncio>=0.21.0",
-    "dashscope>=1.20.0",
     "pyjwt>=2.8.0",
-    "tboxsdk>=0.0.12",
 ]
 
 [tool.pytest.ini_options]

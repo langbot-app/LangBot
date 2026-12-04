@@ -4,6 +4,10 @@ metadata:
   author: langbot-team
   name: LocalAgent
   version: 0.2.17
+  compatibility:
+    langbot:
+      # schedule.*, workflow.* and web.* operations first ship in 4.12.0.
+      min: "4.12.0"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent
   label:
     en_US: Local Agent
@@ -38,6 +42,13 @@ spec:
       - agent.runs.events
       - agent.runs.list
       - agent.update
+      - artifact.create
+      - artifact.delete
+      - artifact.get
+      - artifact.read
+      - artifact.read_content
+      - artifact.release
+      - artifact.retain
       - bot.admins.list
       - bot.create
       - bot.delete
@@ -48,6 +59,8 @@ spec:
       - bot.logs
       - bot.message.send
       - bot.message.test
+      - bot.platform_commands.sync
+      - bot.plugin.registrations.list
       - bot.routes.preview
       - bot.routes.status
       - bot.runtime.get
@@ -75,6 +88,7 @@ spec:
       - mcp.server.logs
       - mcp.server.runtime
       - mcp.server.test
+      - model.asr.list
       - model.embedding.create
       - model.embedding.delete
       - model.embedding.get
@@ -99,6 +113,7 @@ spec:
       - model.rerank.list_by_provider
       - model.rerank.test
       - model.rerank.update
+      - model.tts.list
       - monitoring.embedding_calls
       - monitoring.errors
       - monitoring.execution.detail
@@ -130,16 +145,20 @@ spec:
       - pipeline.metadata
       - pipeline.run
       - pipeline.update
+      - plugin.commands.list
       - plugin.config.get
       - plugin.debug_info
       - plugin.get
       - plugin.github.assets
+      - plugin.github.refs
       - plugin.github.releases
       - plugin.install.marketplace
       - plugin.list
       - plugin.logs
+      - plugin.marketplace.readme
       - plugin.marketplace.search
       - plugin.readme
+      - plugin.webhooks
       - provider.create
       - provider.delete
       - provider.get
@@ -149,6 +168,18 @@ spec:
       - provider.update
       - requester.get
       - requester.list
+      - schedule.archive
+      - schedule.create
+      - schedule.delete
+      - schedule.get
+      - schedule.list
+      - schedule.pause
+      - schedule.preview
+      - schedule.resume
+      - schedule.run_cancel
+      - schedule.runs
+      - schedule.trigger
+      - schedule.update
       - skill.create
       - skill.delete
       - skill.file.list
@@ -160,10 +191,37 @@ spec:
       - skill.reload
       - skill.update
       - stats.basic
+      - system.info
       - task.get
       - tool.get
       - tool.list
+      - web.fetch
+      - web.repository.files
+      - web.search
+      - workflow.copy
+      - workflow.create
+      - workflow.delete
+      - workflow.execution.get
+      - workflow.execution.list
+      - workflow.get
+      - workflow.list
+      - workflow.options
+      - workflow.table.create
+      - workflow.table.delete
+      - workflow.table.get
+      - workflow.table.list
+      - workflow.table.row.add
+      - workflow.table.row.delete
+      - workflow.table.row.list
+      - workflow.table.row.update
+      - workflow.table.update
+      - workflow.test
+      - workflow.update
+      - workflow.version.get
+      - workflow.version.list
+      - workflow.version.restore
       - workspace.language.get
+      - workspace.timezone.get
     capabilities:
       - bot.message.send
       - bot.platform_api

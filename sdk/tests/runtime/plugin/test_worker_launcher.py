@@ -1324,3 +1324,59 @@ def test_shared_launcher_fails_closed_without_worker_cgroup_parent(monkeypatch):
 
     with pytest.raises(RuntimeError, match="delegated cgroup v2"):
         launcher.configure(_policy(require_hard_limits=True), "shared")
+
+
+async def test_windows_dependency_installer_tolerates_held_tmp_files(
+    tmp_path,
+    monkeypatch,
+):
+    staging_root = tmp_path / "staging"
+    staging = DependencyEnvironmentStaging(
+        root_path=staging_root,
+        site_packages_path=staging_root / "site-packages",
+        scratch_path=staging_root / ".scratch",
+        jail_root_path=staging_root / ".scratch" / "root",
+        tmp_path=staging_root / ".scratch" / "tmp",
+    )
+    staging.site_packages_path.mkdir(parents=True)
+    staging.tmp_path.mkdir(parents=True)
+    launcher = PluginWorkerLauncher(cgroup_v2_available=False, platform="win32")
+    launcher.configure(_policy(require_hard_limits=False), "oss_dev")
+    monkeypatch.setattr(worker_launcher_module.shutil, "which", lambda name: None)
+
+    real_temporary_directory = worker_launcher_module.tempfile.TemporaryDirectory
+    temporary_directory_kwargs = []
+
+    def temporary_directory(*args, **kwargs):
+        temporary_directory_kwargs.append(kwargs)
+        return real_temporary_directory(*args, **kwargs)
+
+    monkeypatch.setattr(
+        worker_launcher_module.tempfile, "TemporaryDirectory", temporary_directory
+    )
+
+    class FakeProcess:
+        returncode = 0
+
+        async def wait(self):
+            return self.returncode
+
+    async def create_subprocess_exec(*args, **kwargs):
+        return FakeProcess()
+
+    monkeypatch.setattr(
+        worker_launcher_module.asyncio,
+        "create_subprocess_exec",
+        create_subprocess_exec,
+    )
+
+    await launcher._install_dependency_environment_direct(
+        staging,
+        ["private-package==1.0.0"],
+    )
+
+    # An antivirus may still hold a file in the pip directory after a finished
+    # install; cleaning up must not turn that install into a failure.
+    assert temporary_directory_kwargs == [
+        {"prefix": "lbp-pip-", "ignore_cleanup_errors": True}
+    ]

@@ -2135,6 +2135,9 @@ const jaJP = {
     noMatchingAdapters: '一致するアダプターが見つかりません',
     legacyAdapters: '旧式アダプター',
     legacyAdapterBadge: '旧式',
+    communityMaintainedBadge: 'コミュニティ',
+    communityMaintainedHint:
+      'コミュニティが保守しています。LangBot チームは保守せず、公式テストの対象外です。',
     legacyAdaptersHint:
       '旧版は主にメッセージ送受信用で、既存の設定との互換性のために残されています。\n新版は同じプラットフォームにイベント方式で接続し、対応する友達申請やグループの変化も処理器へ振り分けます。\n新規ボットには新版を推奨します。既存ボットは旧版を継続利用できます。切り替え時は接続設定とイベントルートを確認してください。アカウントの更新ではありません。',
     adapterConfig: 'アダプター設定',
@@ -2370,6 +2373,7 @@ const jaJP = {
       bot_removed_from_group: 'ボットがグループから削除された',
       bot_muted: 'ボットがミュートされた',
       bot_unmuted: 'ボットのミュート解除',
+      schedule_triggered: 'スケジュール実行',
       platform_specific: 'プラットフォーム固有イベント',
     },
     eventDescriptions: {
@@ -2423,6 +2427,8 @@ const jaJP = {
       bot_removed_from_group: 'ボットがグループから削除されました。',
       bot_muted: 'ボットがグループでミュートされました。',
       bot_unmuted: 'ボットのグループでのミュートが解除されました。',
+      schedule_triggered:
+        'スケジュールタスクまたは会話リマインダーの時刻になり、ボットが会話で自分から発言します。',
       platform_specific: 'アダプター固有のプラットフォームイベントです。',
     },
     conditions: '条件',

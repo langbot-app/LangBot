@@ -242,7 +242,9 @@ class AssistantSandbox:
     async def _quota(self, context) -> int:
         limits = ((await self.box.resolve_workspace_selection(context)).get('limits') or {}).get('config') or {}
         configured = limits.get('workspace_quota_mb') or self.box.workspace_quota_mb or QUOTA_MB
-        return min(configured, self.box.workspace_limit_caps()['workspace_quota_mb'])
+        # Caps are optional: an unset cap (the default `workspace_limit_caps: {}`) means no ceiling.
+        cap = self.box.workspace_limit_caps().get('workspace_quota_mb')
+        return min(configured, cap) if cap else configured
 
     async def _payload(self, context) -> tuple[dict, dict]:
         settings = await self.settings(context)

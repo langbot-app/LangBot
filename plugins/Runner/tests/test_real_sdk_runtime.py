@@ -21,14 +21,8 @@ PLUGINS = {
     "acp-agent-runner": "ACPAgentRunner",  # Published identity survives the Runner component-kind rename.
     "claude-code-agent": "ClaudeCodeAgent",
     "codex-agent": "CodexAgent",
-    "coze-agent": "CozeAgent",
-    "dashscope-agent": "DashScopeAgent",
-    "deerflow-agent": "DeerFlowAgent",
     "dify-agent": "DifyAgent",
-    "langflow-agent": "LangflowAgent",
     "n8n-agent": "N8nAgent",
-    "tbox-agent": "TboxAgent",
-    "weknora-agent": "WeKnoraAgent",
 }
 
 

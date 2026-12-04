@@ -1,7 +1,7 @@
 """Exact artifact, real b5 discovery/controller/proxies and WebSocket RPC.
 
-Two native InstallationBinding connections; fake Host storage/vector/model and
-fake local HTTP provider. No Cloud, real provider, nsjail or certificate claims.
+Two native InstallationBinding connections; fake Host storage/vector/model.
+No Cloud, real provider, nsjail or certificate claims.
 """
 import asyncio
 import base64
@@ -15,7 +15,6 @@ import sys
 from contextlib import asynccontextmanager
 
 import websockets
-from aiohttp import web
 from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine
 from langbot_plugin.cli.utils.page_components import discover_plugin_components
 from langbot_plugin.cli.run.controller import PluginRuntimeController
@@ -63,7 +62,7 @@ async def main():
         declared_kinds = sorted(manifest.manifest['spec']['components'])
         assert sorted(set(kinds)) == declared_kinds, (kinds, declared_kinds)
     else:
-        assert kinds == (['KnowledgeEngine', 'Page'] if NAME == 'LangRAG' else ['KnowledgeEngine'])
+        assert kinds == ['KnowledgeEngine', 'Page'], kinds
     # Every verified candidate is a stateless shared-placement archive, so the
     # manifest inside the built artifact has to declare exactly that. The
     # declaration is not a certificate: this only checks it survived packaging.
@@ -74,37 +73,6 @@ async def main():
     # Filled only by the LongTermMemory branch, so the archived report records
     # the memory markers and retrieval scopes its assertions actually checked.
     ltm_evidence = {}
-    http_calls = []
-    async def provider(request):
-        body = await request.read()
-        marker = request.headers['Authorization'].split()[-1]
-        http_calls.append((request.method, request.path, marker))
-        await asyncio.sleep(.002)
-        if request.path.endswith('/retrieve'):
-            return web.json_response({'records': [{'segment': {'id': 'seg', 'content': marker}, 'score': .9}]})
-        if request.path.endswith('/searchTest'):
-            return web.json_response({'data': [{'id': 'seg', 'q': marker, 'score': .9}]})
-        if request.path.endswith('/retrieval'):
-            return web.json_response({'code': 0, 'data': {'chunks': [{'id': 'seg', 'content': marker, 'similarity': .9}]}})
-        if request.path.endswith('/create-by-file'):
-            assert b'fixture file' in body
-            return web.json_response({'document': {'id': 'remote-doc'}})
-        if request.path.endswith('/localFile'):
-            assert b'fixture file' in body
-            return web.json_response({'code': 200, 'data': {'collectionId': 'remote-doc'}})
-        if request.method == 'POST' and request.path.endswith('/documents'):
-            assert b'fixture file' in body
-            return web.json_response({'code': 0, 'data': [{'id': 'remote-doc'}]})
-        if request.method == 'GET':
-            return web.json_response({'code': 0, 'data': []})
-        return web.json_response({'code': 200 if NAME == 'FastGPTConnector' else 0})
-    app = web.Application()
-    app.router.add_route('*', '/{path:.*}', provider)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, '127.0.0.1', 0)
-    await site.start()
-    url = f'http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}'
     def binding(label):
         return InstallationBinding(instance_uuid='fixture-instance', workspace_uuid='workspace-'+label,
             placement_generation=1, installation_uuid='installation-'+label, runtime_revision=1, artifact_digest=DIGEST)
@@ -204,20 +172,18 @@ async def main():
                     await asyncio.gather(task, return_exceptions=True)
                     await controller.cleanup_instances()
 
-    def config(marker):
-        return {'api_base_url': url, 'api_key': marker, 'dify_apikey': marker,
-                'dataset_id': marker, 'dataset_ids': marker, 'embedding_model_uuid': 'fixture-embedding'}
+    def config():
+        return {'embedding_model_uuid': 'fixture-embedding'}
     async def ingest(call, marker):
-        ctx = {'knowledge_base_id': 'same-kb', 'creation_settings': config(marker),
+        ctx = {'knowledge_base_id': 'same-kb', 'creation_settings': config(),
                'file_object': {'metadata': {'filename': 'doc.txt', 'document_id': 'same-doc',
-                 'knowledge_base_id': 'same-kb', 'file_size': 12, 'mime_type': 'text/plain'}, 'storage_path': 'fixture-file'}}
-        if NAME == 'LangRAG':
-            ctx['parsed_content'] = {'text': 'private-' + marker}
+                 'knowledge_base_id': 'same-kb', 'file_size': 12, 'mime_type': 'text/plain'}, 'storage_path': 'fixture-file'},
+               'parsed_content': {'text': 'private-' + marker}}
         result = await call(R.INGEST_DOCUMENT, {'context': ctx})
-        assert result['status'] == ('completed' if NAME == 'LangRAG' else 'processing'), result
+        assert result['status'] == 'completed', result
     async def retrieve(call, marker):
         result = await call(R.RETRIEVE_KNOWLEDGE, {'retriever_name': '', 'retrieval_context': {
-            'query': 'fixture query', 'knowledge_base_id': 'same-kb', 'creation_settings': config(marker), 'retrieval_settings': {'top_k': 2}}})
+            'query': 'fixture query', 'knowledge_base_id': 'same-kb', 'creation_settings': config(), 'retrieval_settings': {'top_k': 2}}})
         assert result['total_found'] == 1, result
         assert marker in result['results'][0]['content'][0]['text'], result
         return result
@@ -260,92 +226,85 @@ async def main():
         assert result['total_found'] == 1, result
         text = result['results'][0]['content'][0]['text']
         assert '<mem>ltm-' + marker + ' remembered fact</mem>' in text, text
-    try:
-        async with installation(a) as (ca, cta), installation(b) as (cb, ctb):
-            if NAME == 'LongTermMemory':
-                capabilities = await ca(R.GET_RAG_CAPABILITIES, {})
-                assert capabilities['capabilities'] == ['doc_ingestion'], capabilities
-                for call in (ca, cb):
-                    created = await call(R.ON_KB_CREATE, {'kb_id': ltm_kb, 'config': dict(ltm_creation)})
-                    assert created['success'], created
-                user_keys = {}
-                for call, marker in ((ca, 'A'), (cb, 'B')):
-                    user_keys[marker] = await ltm_user_key(call, marker)
-                    await ltm_ingest(call, marker, user_keys[marker])
-                for call, marker, other in ((ca, 'A', 'B'), (cb, 'B', 'A')):
-                    mine = await ltm_episodes(call, user_keys[marker])
-                    assert mine['total'] == 1 and 'ltm-' + marker in mine['episodes'][0]['content'], mine
-                    assert (await ltm_episodes(call, user_keys[other]))['total'] == 0, other
-                    summary = await ltm_summary(call)
-                    assert summary['kb_count'] == 1, summary
-                    assert summary['kb_entries'][0]['id'] == ltm_kb, summary
-                    assert summary['profile_key_count'] == 0, summary
-                await asyncio.gather(*(ltm_retrieve(ca if i % 2 == 0 else cb, 'A' if i % 2 == 0 else 'B') for i in range(12)))
-                # Writes and reads went to this installation's own Host storage:
-                # each binding holds exactly its own episode, and the retrieval
-                # scope filter was derived from that binding's session.
-                assert [row['metadata']['user_key'] for row in vectors['workspace-A'].values()] == [user_keys['A']]
-                assert [row['metadata']['user_key'] for row in vectors['workspace-B'].values()] == [user_keys['B']]
-                for label, marker in (('workspace-A', 'A'), ('workspace-B', 'B')):
-                    scopes = [f for l, f in searches if l == label]
-                    assert scopes and all(f == {'user_key': user_keys[marker]} for f in scopes), scopes
-                ltm_evidence['memory_markers'] = sorted('ltm-' + marker for marker in user_keys)
-                ltm_evidence['retrieval_scope_filters'] = {
-                    label: sorted({json.dumps(f) for l, f in searches if l == label})
-                    for label in ('workspace-A', 'workspace-B')}
-            else:
-                await asyncio.gather(ingest(ca, 'A'), ingest(cb, 'B'))
-                await asyncio.gather(*(retrieve(ca if i % 2 == 0 else cb, 'A' if i % 2 == 0 else 'B') for i in range(12)))
-            try:
-                await ca(R.ON_KB_DELETE, {'kb_id': 'same-kb'}, context=b)
-            except ActionCallError:
-                pass
-            else:
-                raise AssertionError('Cross-Workspace action was accepted')
-            assert cta.plugin_container.plugin_instance is not ctb.plugin_container.plugin_instance
+    async with installation(a) as (ca, cta), installation(b) as (cb, ctb):
+        if NAME == 'LongTermMemory':
+            capabilities = await ca(R.GET_RAG_CAPABILITIES, {})
+            assert capabilities['capabilities'] == ['doc_ingestion'], capabilities
+            for call in (ca, cb):
+                created = await call(R.ON_KB_CREATE, {'kb_id': ltm_kb, 'config': dict(ltm_creation)})
+                assert created['success'], created
+            user_keys = {}
+            for call, marker in ((ca, 'A'), (cb, 'B')):
+                user_keys[marker] = await ltm_user_key(call, marker)
+                await ltm_ingest(call, marker, user_keys[marker])
+            for call, marker, other in ((ca, 'A', 'B'), (cb, 'B', 'A')):
+                mine = await ltm_episodes(call, user_keys[marker])
+                assert mine['total'] == 1 and 'ltm-' + marker in mine['episodes'][0]['content'], mine
+                assert (await ltm_episodes(call, user_keys[other]))['total'] == 0, other
+                summary = await ltm_summary(call)
+                assert summary['kb_count'] == 1, summary
+                assert summary['kb_entries'][0]['id'] == ltm_kb, summary
+                assert summary['profile_key_count'] == 0, summary
+            await asyncio.gather(*(ltm_retrieve(ca if i % 2 == 0 else cb, 'A' if i % 2 == 0 else 'B') for i in range(12)))
+            # Writes and reads went to this installation's own Host storage:
+            # each binding holds exactly its own episode, and the retrieval
+            # scope filter was derived from that binding's session.
+            assert [row['metadata']['user_key'] for row in vectors['workspace-A'].values()] == [user_keys['A']]
+            assert [row['metadata']['user_key'] for row in vectors['workspace-B'].values()] == [user_keys['B']]
+            for label, marker in (('workspace-A', 'A'), ('workspace-B', 'B')):
+                scopes = [f for l, f in searches if l == label]
+                assert scopes and all(f == {'user_key': user_keys[marker]} for f in scopes), scopes
+            ltm_evidence['memory_markers'] = sorted('ltm-' + marker for marker in user_keys)
+            ltm_evidence['retrieval_scope_filters'] = {
+                label: sorted({json.dumps(f) for l, f in searches if l == label})
+                for label in ('workspace-A', 'workspace-B')}
+        else:
+            await asyncio.gather(ingest(ca, 'A'), ingest(cb, 'B'))
+            await asyncio.gather(*(retrieve(ca if i % 2 == 0 else cb, 'A' if i % 2 == 0 else 'B') for i in range(12)))
+        try:
+            await ca(R.ON_KB_DELETE, {'kb_id': 'same-kb'}, context=b)
+        except ActionCallError:
+            pass
+        else:
+            raise AssertionError('Cross-Workspace action was accepted')
+        assert cta.plugin_container.plugin_instance is not ctb.plugin_container.plugin_instance
+        if NAME == 'LangRAG':
+            sa, sb = await page(ca, '/snapshot'), await page(cb, '/snapshot')
+            assert sa['data']['counters']['ingest.total'] == sb['data']['counters']['ingest.total'] == 1
+            await page(ca, '/clear', 'POST')
+            assert (await page(ca, '/snapshot'))['data']['counters'] == {}
+            assert (await page(cb, '/snapshot'))['data']['counters']['ingest.total'] == 1
+    # Fresh real controller objects recover each installation's durable state.
+    async with installation(a) as (ca, _), installation(b) as (cb, _):
+        if NAME == 'LongTermMemory':
+            for call, marker in ((ca, 'A'), (cb, 'B')):
+                assert (await ltm_summary(call))['kb_count'] == 1, marker
+                assert (await ltm_episodes(call, user_keys[marker]))['total'] == 1, marker
+            deleted = await ca(R.DELETE_DOCUMENT, {'kb_id': ltm_kb, 'document_id': ltm_doc})
+            assert deleted['success'], deleted
+            assert (await ltm_episodes(ca, user_keys['A']))['total'] == 0
+            assert (await ltm_episodes(cb, user_keys['B']))['total'] == 1
+            assert (await ca(R.ON_KB_DELETE, {'kb_id': ltm_kb}))['success']
+            assert (await ltm_summary(ca))['kb_count'] == 0
+            assert (await ltm_summary(cb))['kb_count'] == 1
+            await ltm_retrieve(cb, 'B')
+        else:
             if NAME == 'LangRAG':
-                sa, sb = await page(ca, '/snapshot'), await page(cb, '/snapshot')
-                assert sa['data']['counters']['ingest.total'] == sb['data']['counters']['ingest.total'] == 1
-                await page(ca, '/clear', 'POST')
                 assert (await page(ca, '/snapshot'))['data']['counters'] == {}
                 assert (await page(cb, '/snapshot'))['data']['counters']['ingest.total'] == 1
-        # Fresh real controller objects recover each installation's durable state.
-        async with installation(a) as (ca, _), installation(b) as (cb, _):
-            if NAME == 'LongTermMemory':
-                for call, marker in ((ca, 'A'), (cb, 'B')):
-                    assert (await ltm_summary(call))['kb_count'] == 1, marker
-                    assert (await ltm_episodes(call, user_keys[marker]))['total'] == 1, marker
-                deleted = await ca(R.DELETE_DOCUMENT, {'kb_id': ltm_kb, 'document_id': ltm_doc})
-                assert deleted['success'], deleted
-                assert (await ltm_episodes(ca, user_keys['A']))['total'] == 0
-                assert (await ltm_episodes(cb, user_keys['B']))['total'] == 1
-                assert (await ca(R.ON_KB_DELETE, {'kb_id': ltm_kb}))['success']
-                assert (await ltm_summary(ca))['kb_count'] == 0
-                assert (await ltm_summary(cb))['kb_count'] == 1
-                await ltm_retrieve(cb, 'B')
-            else:
-                if NAME == 'LangRAG':
-                    assert (await page(ca, '/snapshot'))['data']['counters'] == {}
-                    assert (await page(cb, '/snapshot'))['data']['counters']['ingest.total'] == 1
-                result = await ca(R.DELETE_DOCUMENT, {'kb_id': 'same-kb', 'document_id': 'same-doc'})
-                assert result['success']
-                if NAME != 'LangRAG':
-                    assert http_calls[-1][2] == 'A'
-                    await ca(R.ON_KB_DELETE, {'kb_id': 'same-kb'})
-                    assert not (await ca(R.DELETE_DOCUMENT, {'kb_id': 'same-kb', 'document_id': 'same-doc'}))['success']
-                await retrieve(cb, 'B')
-        after = {str(p.relative_to(CODE)): hashlib.sha256(p.read_bytes()).hexdigest() for p in CODE.rglob('*') if p.is_file()}
-        assert before == after, 'Runtime wrote into shared artifact tree'
-        report = {'name': NAME, 'sdk': '0.7.4', 'artifact_sha256': DIGEST, 'components': kinds,
-                  'native_installation_bindings': 2, 'concurrent_retrievals': 12,
-                  'cross_workspace_denied': True, 'restart_state_recovered': True,
-                  'artifact_unchanged': True, 'host_calls': len(calls), 'http_calls': len(http_calls),
-                  'scope': 'Real SDK loopback RPC; fake Host/provider; no production or nsjail execution',
-                  **ltm_evidence}
-        (OUT / (NAME + '-rpc-results.json')).write_text(json.dumps(report, indent=2))
-        print(json.dumps(report, indent=2))
-    finally:
-        await runner.cleanup()
+            result = await ca(R.DELETE_DOCUMENT, {'kb_id': 'same-kb', 'document_id': 'same-doc'})
+            assert result['success']
+            await retrieve(cb, 'B')
+    after = {str(p.relative_to(CODE)): hashlib.sha256(p.read_bytes()).hexdigest() for p in CODE.rglob('*') if p.is_file()}
+    assert before == after, 'Runtime wrote into shared artifact tree'
+    report = {'name': NAME, 'sdk': '0.7.4', 'artifact_sha256': DIGEST, 'components': kinds,
+              'native_installation_bindings': 2, 'concurrent_retrievals': 12,
+              'cross_workspace_denied': True, 'restart_state_recovered': True,
+              'artifact_unchanged': True, 'host_calls': len(calls),
+              'scope': 'Real SDK loopback RPC; fake Host/provider; no production or nsjail execution',
+              **ltm_evidence}
+    (OUT / (NAME + '-rpc-results.json')).write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == '__main__':

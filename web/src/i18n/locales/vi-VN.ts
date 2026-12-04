@@ -2120,6 +2120,9 @@ const viVN = {
     noMatchingAdapters: 'Không tìm thấy adapter phù hợp',
     legacyAdapters: 'Adapter cũ',
     legacyAdapterBadge: 'Cũ',
+    communityMaintainedBadge: 'Cộng đồng',
+    communityMaintainedHint:
+      'Do cộng đồng duy trì, không phải đội ngũ LangBot. Không nằm trong phạm vi kiểm thử chính thức.',
     legacyAdaptersHint:
       'Adapter cũ chủ yếu gửi và nhận tin nhắn, được giữ để tương thích với cấu hình bot hiện có.\nAdapter mới kết nối cùng nền tảng qua sự kiện, gồm tin nhắn và các yêu cầu kết bạn hoặc thay đổi nhóm được hỗ trợ, rồi chuyển đến bộ xử lý.\nƯu tiên bản mới khi tạo bot. Bot hiện có vẫn dùng được bản cũ. Khi chuyển đổi, kiểm tra kết nối và tuyến sự kiện; tài khoản nền tảng không được nâng cấp.',
     adapterConfig: 'Cấu hình Adapter',
@@ -2352,6 +2355,7 @@ const viVN = {
       bot_removed_from_group: 'Bot bị xóa khỏi nhóm',
       bot_muted: 'Bot bị cấm gửi tin nhắn',
       bot_unmuted: 'Bot được phép gửi tin nhắn trở lại',
+      schedule_triggered: 'Tác vụ hẹn giờ kích hoạt',
       platform_specific: 'Sự kiện riêng của nền tảng',
     },
     eventDescriptions: {
@@ -2399,6 +2403,8 @@ const viVN = {
       bot_removed_from_group: 'Bot bị xóa khỏi nhóm.',
       bot_muted: 'Bot bị tắt tiếng trong nhóm.',
       bot_unmuted: 'Bot được bỏ tắt tiếng trong nhóm.',
+      schedule_triggered:
+        'Đến giờ của tác vụ hẹn giờ hoặc lời nhắc, bot chủ động nhắn trong cuộc trò chuyện.',
       platform_specific: 'Sự kiện nền tảng riêng của bộ chuyển đổi.',
     },
     conditions: 'Điều kiện',

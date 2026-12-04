@@ -89,7 +89,7 @@ A reminder is a scheduled task with `owner_type='conversation'` and `owner_ref='
 - **Scope:** bot, chat, requester and processor come from the frozen run session; arguments cannot name a chat. WebUI debug runs have none.
 - **Processor:** frozen to the creator (`agent` or `pipeline` mode). If it no longer exists, the reminder follows the bot's route.
 - **Trust:** `instruction_author` is `agent`, so the text stays in event data. A member changing only the time keeps it; `action_spec.reminder` is never taken from input.
-- **Limits:** 20 per chat, 1000 per workspace (not counted against configured schedules), 15 minutes between repeats, one year ahead, chain depth 3, group repeats need a bot administrator. Quiet hours (`reminder_quiet_hours` metadata, `HH:MM-HH:MM` or `off`, default 23:00-07:00) apply only to fixed intervals: a clock time is what the user asked for.
+- **Limits:** 20 per chat, 1000 per workspace (not counted against configured schedules), 5 minutes between repeats, one year ahead, chain depth 3, group repeats need a bot administrator. Quiet hours (`reminder_quiet_hours` metadata, `HH:MM-HH:MM` or `off`, default 23:00-07:00) apply only to fixed intervals: a clock time is what the user asked for.
 
 ## Phase trade-offs
 

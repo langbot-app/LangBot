@@ -3655,6 +3655,7 @@ class PluginManager:
         include_plugins: list[str] | None = None,
         query_uuid: str | None = None,
         binding: InstallationBinding | None = None,
+        timeout: float | None = None,
     ) -> dict[str, typing.Any]:
         plugins = (
             self.plugins_for_binding(binding)
@@ -3678,21 +3679,18 @@ class PluginManager:
                     if plugin._runtime_plugin_handler is None:
                         continue
 
-                    if query_uuid is None:
-                        resp = await plugin._runtime_plugin_handler.call_tool(
-                            tool_name,
-                            tool_parameters,
-                            session,
-                            query_id,
-                        )
-                    else:
-                        resp = await plugin._runtime_plugin_handler.call_tool(
-                            tool_name,
-                            tool_parameters,
-                            session,
-                            query_id,
-                            query_uuid,
-                        )
+                    call_kwargs: dict[str, typing.Any] = {}
+                    if query_uuid is not None:
+                        call_kwargs["query_uuid"] = query_uuid
+                    if timeout is not None:
+                        call_kwargs["timeout"] = timeout
+                    resp = await plugin._runtime_plugin_handler.call_tool(
+                        tool_name,
+                        tool_parameters,
+                        session,
+                        query_id,
+                        **call_kwargs,
+                    )
 
                     return resp["tool_response"]
 

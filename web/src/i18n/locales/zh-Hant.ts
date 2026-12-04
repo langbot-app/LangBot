@@ -2007,6 +2007,9 @@ const zhHant = {
     noMatchingAdapters: '找不到符合條件的適配器',
     legacyAdapters: '舊版適配器',
     legacyAdapterBadge: '過時',
+    communityMaintainedBadge: '社群維護',
+    communityMaintainedHint:
+      '由社群維護，LangBot 官方不負責維護，也不在官方測試範圍內。',
     legacyAdaptersHint:
       '舊版主要用於訊息收發，保留以相容現有機器人設定。\n新版是同一平台的事件驅動接入，除訊息外，也可處理平台支援的好友請求、群成員變化等事件，透過事件路由交給處理器。\n新建機器人優先選新版。現有機器人可繼續使用舊版；切換時請依新版要求檢查連線參數和事件路由，並非直接升級平台帳號。',
     adapterConfig: '適配器設定',
@@ -2228,6 +2231,7 @@ const zhHant = {
       bot_removed_from_group: '機器人被移出群組',
       bot_muted: '機器人被禁言',
       bot_unmuted: '機器人被解除禁言',
+      schedule_triggered: '排程任務觸發',
       platform_specific: '平台特定事件',
     },
     eventDescriptions: {
@@ -2269,6 +2273,7 @@ const zhHant = {
       bot_removed_from_group: '機器人被移出羣組。',
       bot_muted: '機器人在羣組中被禁言。',
       bot_unmuted: '機器人在羣組中解除禁言。',
+      schedule_triggered: '排程任務或對話提醒到點，機器人在對話裡主動發言。',
       platform_specific: '適配器保留的平臺專屬事件。',
     },
     conditions: '觸發條件',

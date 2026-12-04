@@ -24,14 +24,11 @@ from langbot_plugin.api.entities.builtin.runner import (
 from langbot_plugin.api.proxies.invocation import bind_invocation
 
 ROOT = Path(os.environ.get("HTTP_RUNNER_SOURCE_ROOT", Path(__file__).resolve().parents[1]))
-GATEWAYS = ["coze", "dashscope", "dify", "langflow", "n8n"]
-IDENTITIES = ["coze", "dify", "n8n", "tbox", "weknora"]
+GATEWAYS = ["dify", "n8n"]
+IDENTITIES = ["dify", "n8n"]
 IDENTITY_ERRORS = {
-    "coze": ("CozeConfigError", "AsyncCozeClient"),
     "dify": ("DifyConfigError", "AsyncDifyClient"),
     "n8n": ("N8nConfigError", "AsyncN8nClient"),
-    "tbox": ("TboxConfigError", "AsyncTboxClient"),
-    "weknora": ("WeKnoraConfigError", "AsyncWeKnoraClient"),
 }
 
 

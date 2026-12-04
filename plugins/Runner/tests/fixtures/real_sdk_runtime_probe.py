@@ -11,7 +11,6 @@ import socket
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 import langbot_plugin
 import websockets
@@ -83,15 +82,6 @@ async def vendor_fixture(request):
     CALLS.append({"boundary": "loopback HTTP vendor fixture", "path": request.path, "body": body})
     if PLUGIN == "n8n-agent":
         return web.json_response({"response": "FIXTURE_OK"})
-    if PLUGIN == "langflow-agent":
-        return sse([(None, {"messages": [{"message": "FIXTURE_OK"}], "session_id": "fixture-session"})])
-    if PLUGIN == "coze-agent":
-        return sse(
-            [
-                ("conversation.message.delta", {"content": "FIXTURE_OK"}),
-                ("conversation.chat.completed", {"conversation_id": "fixture-conversation"}),
-            ]
-        )
     if PLUGIN == "dify-agent":
         return sse(
             [
@@ -99,14 +89,6 @@ async def vendor_fixture(request):
                 (None, {"event": "message_end", "conversation_id": "fixture-conversation"}),
             ]
         )
-    if PLUGIN == "weknora-agent":
-        if request.path.endswith("/sessions"):
-            return web.json_response({"data": {"id": "fixture-session"}})
-        return sse([(None, {"response_type": "answer", "content": "FIXTURE_OK", "done": True})])
-    if PLUGIN == "deerflow-agent":
-        if request.path.endswith("/threads"):
-            return web.json_response({"thread_id": "fixture-thread"})
-        return sse([("values", {"messages": [{"type": "ai", "content": "FIXTURE_OK", "id": "fixture-message"}]})])
     raise AssertionError(f"Unexpected fixture HTTP request: {PLUGIN} {request.path}")
 
 
@@ -176,8 +158,6 @@ async def probe(destination):
         "langbot-assets-enabled": False,
         "timeout": 5,
     }
-    if PLUGIN == "weknora-agent":
-        config["app-type"] = "chat"
     invalid = {"location": "invalid"} if PLUGIN in {"acp-agent-runner", "claude-code-agent", "codex-agent"} else {}
     try:
         async with websockets.serve(runtime_peer, "127.0.0.1", 0) as server:
@@ -212,7 +192,6 @@ async def probe(destination):
                     stream=True,
                 )
                 with tempfile.TemporaryDirectory(prefix="runner-cli-fixture-") as work:
-                    patches = []
                     if PLUGIN in {"claude-code-agent", "codex-agent"}:
                         helpers = runpy.run_path(str(ROOT / "tests/test_plugin_layout.py"))
                         cli = Path(work) / "fixture_cli.py"
@@ -241,45 +220,13 @@ async def probe(destination):
                             }
                         )
                         CALLS.append({"boundary": "local subprocess ACP JSON-RPC fixture", "script": str(cli)})
-                    elif PLUGIN in {"dashscope-agent", "tbox-agent"}:
-                        client_module = importlib.import_module("pkg." + PLUGIN.removesuffix("-agent") + "_client")
-                        transport = importlib.import_module("pkg.vendor_process")
-                        worker = Path(client_module.__file__).with_name("vendor_worker.py")
-                        wrapper = Path(work) / "vendor_fixture.py"
-                        fixture = ROOT / "http-certification-tests/fixtures/worker_transport_fixture.py"
-                        wrapper.write_text(
-                            "import runpy, socket, sys\n"
-                            + "def guard(event, args):\n"
-                            + " if event == 'socket.connect' and args[0].family in (socket.AF_INET, socket.AF_INET6):\n"
-                            + "  raise AssertionError('Vendor fixture must not connect to a network')\n"
-                            + "sys.addaudithook(guard)\n"
-                            + f'runpy.run_path({str(fixture)!r}, init_globals={{"WORKER":{str(worker)!r},"PLUGIN":{PLUGIN!r}}})\n'
-                        )
-                        original = transport.vendor_stream
-                        patches.append(
-                            patch.object(
-                                client_module,
-                                "vendor_stream",
-                                lambda payload, timeout: original(payload, timeout=timeout, worker=wrapper),
-                            )
-                        )
-                        config["streaming"] = False if PLUGIN == "tbox-agent" else True
-                        CALLS.append(
-                            {"boundary": "real vendor SDK in killable subprocess, simulated transport", "live": False}
-                        )
-                    for item in patches:
-                        item.start()
-                    try:
-                        fixture_results = await rpc(
-                            conn,
-                            RuntimeToPluginAction.RUN_RUNNER,
-                            {"runner_name": "default", "context": ctx("fixture-run", config)},
-                            4,
-                            stream=True,
-                        )
-                    finally:
-                        for item in reversed(patches):
-                            item.stop()
+                    fixture_results = await rpc(
+                        conn,
+                        RuntimeToPluginAction.RUN_RUNNER,
+                        {"runner_name": "default", "context": ctx("fixture-run", config)},
+                        4,
+                        stream=True,
+                    )
                 for result in invalid_results + fixture_results:
                     RunnerResult.model_validate(result)
                 evidence = {
