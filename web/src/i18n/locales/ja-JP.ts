@@ -2363,6 +2363,7 @@ const jaJP = {
       bot_removed_from_group: 'ボットがグループから削除された',
       bot_muted: 'ボットがミュートされた',
       bot_unmuted: 'ボットのミュート解除',
+      schedule_triggered: 'スケジュール実行',
       platform_specific: 'プラットフォーム固有イベント',
     },
     eventDescriptions: {
@@ -2416,6 +2417,8 @@ const jaJP = {
       bot_removed_from_group: 'ボットがグループから削除されました。',
       bot_muted: 'ボットがグループでミュートされました。',
       bot_unmuted: 'ボットのグループでのミュートが解除されました。',
+      schedule_triggered:
+        'スケジュールタスクまたは会話リマインダーの時刻になり、ボットが会話で自分から発言します。',
       platform_specific: 'アダプター固有のプラットフォームイベントです。',
     },
     conditions: '条件',

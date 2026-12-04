@@ -2225,6 +2225,7 @@ const zhHans = {
       bot_removed_from_group: '机器人被移出群',
       bot_muted: '机器人被禁言',
       bot_unmuted: '机器人被解除禁言',
+      schedule_triggered: '定时任务触发',
       platform_specific: '平台特定事件',
     },
     eventDescriptions: {
@@ -2266,6 +2267,7 @@ const zhHans = {
       bot_removed_from_group: '机器人被移出群组。',
       bot_muted: '机器人在群组中被禁言。',
       bot_unmuted: '机器人在群组中解除禁言。',
+      schedule_triggered: '定时任务或会话提醒到点，机器人在会话里主动发言。',
       platform_specific: '适配器保留的平台专属事件。',
     },
     conditions: '触发条件',

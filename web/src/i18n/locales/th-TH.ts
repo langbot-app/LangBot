@@ -2305,6 +2305,7 @@ const thTH = {
       bot_removed_from_group: 'บอตถูกนำออกจากกลุ่ม',
       bot_muted: 'บอตถูกปิดสิทธิ์ส่งข้อความ',
       bot_unmuted: 'บอตได้รับสิทธิ์ส่งข้อความคืน',
+      schedule_triggered: 'งานตามกำหนดเวลาทำงาน',
       platform_specific: 'เหตุการณ์เฉพาะแพลตฟอร์ม',
     },
     eventDescriptions: {
@@ -2350,6 +2351,8 @@ const thTH = {
       bot_removed_from_group: 'บอทถูกนำออกจากกลุ่ม',
       bot_muted: 'บอทถูกปิดเสียงในกลุ่ม',
       bot_unmuted: 'บอทถูกยกเลิกการปิดเสียงในกลุ่ม',
+      schedule_triggered:
+        'ถึงเวลาของงานตามกำหนดเวลาหรือการเตือน บอตจะส่งข้อความในแชตก่อน',
       platform_specific: 'เหตุการณ์แพลตฟอร์มเฉพาะอะแดปเตอร์',
     },
     conditions: 'เงื่อนไข',
