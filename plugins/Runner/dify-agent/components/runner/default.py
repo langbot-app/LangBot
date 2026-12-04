@@ -51,6 +51,10 @@ LEGACY_CONVERSATION_ID_KEY = "external.conversation_id"
 CONVERSATION_IDS_KEY = "external.conversation_ids"
 MAX_CONVERSATION_IDS = 256
 
+# Dify reports knowledge citations as document names (no download links).
+MAX_CITATIONS = 5
+DEFAULT_CITATIONS_TITLE = "引用："
+
 
 def _to_bool(value: typing.Any, default: bool = False) -> bool:
     if value is None:
@@ -416,6 +420,79 @@ def _form_step_descriptions(
     return descriptions, action_description
 
 
+class _Citations:
+    """Collect Dify knowledge sources and render them as a reply footer.
+
+    Sources come from ``metadata.retriever_resources`` (chat/agent/chatflow
+    ``message_end``) and from knowledge-retrieval node outputs (workflow and
+    chatflow ``node_finished``). Disabled instances never change content.
+    """
+
+    def __init__(self, enabled: bool = False, title: str = DEFAULT_CITATIONS_TITLE):
+        self.enabled = enabled
+        self.title = title.strip() or DEFAULT_CITATIONS_TITLE
+        self._sources: dict[str, tuple[str, str]] = {}
+        self._retriever_seen = False
+        self.attached = False
+
+    @classmethod
+    def from_ctx(cls, ctx: typing.Any) -> _Citations:
+        config = getattr(ctx, "config", None) or {}
+        return cls(
+            _to_bool(config.get("show-citations"), False),
+            str(config.get("citations-title") or DEFAULT_CITATIONS_TITLE),
+        )
+
+    def _add(self, items: typing.Any) -> None:
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else item
+            name = str(meta.get("document_name") or item.get("title") or "").strip()
+            if not name:
+                continue
+            key = str(meta.get("document_id") or name)
+            if key not in self._sources:
+                self._sources[key] = (name, str(meta.get("dataset_name") or "").strip())
+
+    def add_event(self, event: dict[str, typing.Any]) -> None:
+        """Record citation sources carried by one Dify stream event."""
+        if not self.enabled:
+            return
+        if event.get("event") == "message_end":
+            metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+            resources = metadata.get("retriever_resources")
+            if isinstance(resources, list) and resources:
+                # Dify's own citation list is authoritative over raw retrieval results.
+                if not self._retriever_seen:
+                    self._sources.clear()
+                    self._retriever_seen = True
+                self._add(resources)
+        elif event.get("event") == "node_finished" and not self._retriever_seen:
+            data = event.get("data") if isinstance(event.get("data"), dict) else {}
+            if data.get("node_type") == "knowledge-retrieval":
+                outputs = data.get("outputs") if isinstance(data.get("outputs"), dict) else {}
+                self._add(outputs.get("result"))
+
+    def footer(self) -> str:
+        if not self.enabled or not self._sources:
+            return ""
+        lines = []
+        for index, (name, dataset) in enumerate(list(self._sources.values())[:MAX_CITATIONS], start=1):
+            lines.append(f"{index}. {name} ({dataset})" if dataset else f"{index}. {name}")
+        return f"\n\n{self.title}\n" + "\n".join(lines)
+
+    def attach(self, content: str) -> str:
+        """Append the footer to final visible text."""
+        footer = self.footer()
+        if not footer or not content:
+            return content
+        self.attached = True
+        return content + footer
+
+
 class DefaultRunner(Runner):
     """Real Runner for Dify Service API.
 
@@ -432,6 +509,8 @@ class DefaultRunner(Runner):
     - timeout: Request timeout in seconds
     - stream-budget-mb: Accumulated byte budget for one streaming response, in MiB
     - remove-think: Whether to remove thinking tags from output
+    - show-citations: Append cited Dify knowledge documents after the final reply
+    - citations-title: Heading line for the citation footer
 
     Runtime state (from ctx.state):
     - external.conversation_ids: Dify conversation ID per provider user (hashed)
@@ -1089,11 +1168,14 @@ class DefaultRunner(Runner):
         final_conversation_id = conversation_id
         usage: dict[str, typing.Any] | None = None
         workflow_run_id = ""
+        citations = _Citations.from_ctx(ctx)
+        last_final = ""
 
         async for event in self._chat_message_events(client, inputs, input_text, user, conversation_id, files):
             event_type = event.get("event", "")
             logger.debug(f"Dify {app_type} event: {event_type}")
             usage = _usage_from_payload(event) or usage
+            citations.add_event(event)
 
             if event_type in {
                 "workflow_started",
@@ -1175,8 +1257,9 @@ class DefaultRunner(Runner):
                 if pending_content:
                     content, _ = process_thinking_content(pending_content, remove_think)
                     has_response = True
+                    last_final = content
                     yield RunnerResult.message_delta(
-                        ctx.run_id, MessageChunk(role="assistant", content=content, is_final=True)
+                        ctx.run_id, MessageChunk(role="assistant", content=citations.attach(content), is_final=True)
                     )
                 pending_content = ""
 
@@ -1254,8 +1337,13 @@ class DefaultRunner(Runner):
             if content:
                 has_response = True
                 yield RunnerResult.message_delta(
-                    ctx.run_id, MessageChunk(role="assistant", content=content, is_final=True)
+                    ctx.run_id, MessageChunk(role="assistant", content=citations.attach(content), is_final=True)
                 )
+        elif last_final and not citations.attached and citations.footer():
+            # Sources arrived after the final answer (e.g. a later knowledge node).
+            yield RunnerResult.message_delta(
+                ctx.run_id, MessageChunk(role="assistant", content=citations.attach(last_final), is_final=True)
+            )
 
         if not has_response:
             raise DifyAPIError(
@@ -1321,6 +1409,7 @@ class DefaultRunner(Runner):
         ignored_events = ["workflow_started"]
         usage: dict[str, typing.Any] | None = None
         workflow_run_id = ""
+        citations = _Citations.from_ctx(ctx)
 
         async for event in client.workflow_run(
             inputs=workflow_inputs,
@@ -1330,6 +1419,7 @@ class DefaultRunner(Runner):
             event_type = event.get("event", "")
             logger.debug(f"Dify workflow event: {event_type}")
             usage = _usage_from_payload(event) or usage
+            citations.add_event(event)
 
             if event_type == "workflow_started":
                 workflow_run_id = _workflow_run_id(event, workflow_run_id)
@@ -1371,7 +1461,7 @@ class DefaultRunner(Runner):
                         has_response = True
                         yield RunnerResult.message_delta(
                             ctx.run_id,
-                            MessageChunk(role="assistant", content=content, is_final=True),
+                            MessageChunk(role="assistant", content=citations.attach(content), is_final=True),
                         )
 
             elif event_type in {"workflow_paused", "human_input_required"}:
@@ -1416,7 +1506,7 @@ class DefaultRunner(Runner):
                     content, _ = process_thinking_content(summary, remove_think)
                     has_response = True
                     yield RunnerResult.message_delta(
-                        ctx.run_id, MessageChunk(role="assistant", content=content, is_final=True)
+                        ctx.run_id, MessageChunk(role="assistant", content=citations.attach(content), is_final=True)
                     )
 
         # Handle remaining pending content
@@ -1425,7 +1515,7 @@ class DefaultRunner(Runner):
             if content:
                 has_response = True
                 yield RunnerResult.message_delta(
-                    ctx.run_id, MessageChunk(role="assistant", content=content, is_final=True)
+                    ctx.run_id, MessageChunk(role="assistant", content=citations.attach(content), is_final=True)
                 )
 
         if not has_response:
@@ -1482,6 +1572,7 @@ class DefaultRunner(Runner):
         final_response = False
         terminal = False
         usage: dict[str, typing.Any] | None = None
+        citations = _Citations.from_ctx(ctx)
         async for event in client.workflow_submit(
             form_token=str(continuation["form_token"]),
             workflow_run_id=str(continuation["workflow_run_id"]),
@@ -1491,6 +1582,7 @@ class DefaultRunner(Runner):
         ):
             event_type = event.get("event", "")
             usage = _usage_from_payload(event) or usage
+            citations.add_event(event)
             if event_type == "error":
                 raise DifyAPIError(
                     f"Dify workflow error: {event.get('message', 'Unknown error')}",
@@ -1531,7 +1623,7 @@ class DefaultRunner(Runner):
                             streamed_content = content
                             yield RunnerResult.message_delta(
                                 ctx.run_id,
-                                MessageChunk(role="assistant", content=content, is_final=True),
+                                MessageChunk(role="assistant", content=citations.attach(content), is_final=True),
                             )
             elif event_type in {"workflow_paused", "human_input_required"}:
                 if pending_content:
@@ -1572,7 +1664,7 @@ class DefaultRunner(Runner):
                         streamed_content = content
                         yield RunnerResult.message_delta(
                             ctx.run_id,
-                            MessageChunk(role="assistant", content=content, is_final=True),
+                            MessageChunk(role="assistant", content=citations.attach(content), is_final=True),
                         )
                 terminal = True
 
@@ -1587,7 +1679,7 @@ class DefaultRunner(Runner):
                 has_response = True
                 yield RunnerResult.message_delta(
                     ctx.run_id,
-                    MessageChunk(role="assistant", content=content, is_final=True),
+                    MessageChunk(role="assistant", content=citations.attach(content), is_final=True),
                 )
         if not has_response:
             raise DifyAPIError(

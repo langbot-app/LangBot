@@ -2,6 +2,8 @@
 
 `remove-think` (boolean, default `false`) hides think-tagged reasoning, including unfinished reasoning. `app-type` also accepts `chatflow`.
 
+`show-citations` (boolean, default `false`) appends the knowledge documents Dify cited ("Citations and Attributions" / knowledge retrieval results) after the final reply, deduplicated by document and capped at 5; `citations-title` sets the heading (default `引用：`). Dify returns document names only, no download links.
+
 Run a Dify application as a LangBot Runner.
 
 ## Runner ID
