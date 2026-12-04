@@ -1131,3 +1131,117 @@ def test_each_topic_has_its_own_session(thread_id, chat_type):
     expected = 'oc_1_omt_1' if group and thread_id else None
     for form in (event, event.to_legacy_event()):
         assert LarkAdapter.get_launcher_id(None, form) == expected
+
+
+def _plain_text(chain: platform_message.MessageChain) -> str:
+    return ''.join(component.text for component in chain if isinstance(component, platform_message.Plain))
+
+
+@pytest.mark.asyncio
+async def test_lark_post_keeps_paragraph_line_breaks():
+    content = {
+        'title': '',
+        'content': [
+            [{'tag': 'text', 'text': '请按步骤处理：'}],
+            [{'tag': 'text', 'text': '1. '}, {'tag': 'text', 'text': '第一步', 'style': ['bold']}],
+            [{'tag': 'text', 'text': '2. 第二步 '}, {'tag': 'at', 'user_id': '@_user_1', 'user_name': 'Alice'}],
+            [],
+            [{'tag': 'code_block', 'language': 'PYTHON', 'text': 'print(1)\nprint(2)'}],
+        ],
+    }
+    event = await LarkEventConverter.target2yiri(
+        lark_event('p2p', message_type='post', content=json.dumps(content, ensure_ascii=False)),
+        DummyAPIClient(),
+    )
+
+    chain = event.message_chain
+    assert _plain_text(chain) == '请按步骤处理：\n1. 第一步\n2. 第二步 \nprint(1)\nprint(2)'
+    mention = next(component for component in chain if isinstance(component, platform_message.At))
+    assert mention.target == 'user-mention'
+
+
+CARD_SEND_SCHEMA = {
+    'config': {'wide_screen_mode': True},
+    'header': {'title': {'tag': 'plain_text', 'content': '告警通知'}, 'template': 'red'},
+    'elements': [
+        {'tag': 'div', 'text': {'tag': 'lark_md', 'content': '**服务** api 响应超时'}},
+        {'tag': 'markdown', 'content': '影响范围：华东区'},
+        {'tag': 'hr'},
+        {
+            'tag': 'column_set',
+            'columns': [
+                {'tag': 'column', 'elements': [{'tag': 'div', 'text': {'tag': 'plain_text', 'content': '级别 P1'}}]},
+                {'tag': 'column', 'elements': [{'tag': 'markdown', 'content': '负责人 Bob'}]},
+            ],
+        },
+        {'tag': 'div', 'fields': [{'is_short': True, 'text': {'tag': 'lark_md', 'content': '时间 10:00'}}]},
+        {'tag': 'note', 'elements': [{'tag': 'plain_text', 'content': '来自监控系统'}]},
+        {'tag': 'action', 'actions': [{'tag': 'button', 'text': {'tag': 'plain_text', 'content': '确认'}}]},
+    ],
+}
+
+CARD_GET_SHAPE = {
+    'title': '告警通知',
+    'elements': [
+        [{'tag': 'text', 'text': '服务 api 响应超时'}],
+        [{'tag': 'text', 'text': '负责人 '}, {'tag': 'at', 'user_id': 'ou_bob', 'user_name': 'Bob'}],
+        [{'tag': 'img', 'image_key': 'img_v2_x'}],
+        [{'tag': 'button', 'text': '确认', 'type': 'primary'}],
+    ],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('card', 'expected'),
+    [
+        (
+            CARD_SEND_SCHEMA,
+            '告警通知\n**服务** api 响应超时\n影响范围：华东区\n级别 P1\n负责人 Bob\n时间 10:00\n来自监控系统\n确认',
+        ),
+        (CARD_GET_SHAPE, '告警通知\n服务 api 响应超时\n负责人 @Bob\n确认'),
+        (
+            {'schema': '2.0', 'body': {'elements': [{'tag': 'markdown', 'content': 'v2 正文'}]}},
+            'v2 正文',
+        ),
+    ],
+    ids=['send-schema', 'message-get-shape', 'card-v2'],
+)
+async def test_lark_interactive_card_extracts_text(card, expected):
+    event = await LarkEventConverter.target2yiri(
+        lark_event('group', message_type='interactive', content=json.dumps(card, ensure_ascii=False)),
+        DummyAPIClient(),
+    )
+
+    assert _plain_text(event.message_chain) == expected
+
+
+@pytest.mark.asyncio
+async def test_lark_interactive_card_without_text_falls_back_to_json():
+    card = {'elements': [{'tag': 'hr'}]}
+    chain = await LarkMessageConverter.target2yiri(
+        lark_event(message_type='interactive', content=json.dumps(card)).event.message, DummyAPIClient()
+    )
+
+    assert _plain_text(chain) == json.dumps(card)
+
+
+@pytest.mark.asyncio
+async def test_lark_quoted_interactive_card_uses_message_get_shape():
+    client = DummyAPIClient()
+    quoted = SimpleNamespace(
+        message_id='card-msg',
+        msg_type='interactive',
+        create_time=1_714_000_000_000,
+        body=SimpleNamespace(content=json.dumps(CARD_GET_SHAPE, ensure_ascii=False)),
+        mentions=[],
+        chat_id='chat-1',
+    )
+    client.im.v1.message.aget = AsyncMock(return_value=DummyResponse(SimpleNamespace(items=[quoted])))
+    raw = lark_event('group', content='{"text":"总结一下这张卡片"}')
+    raw.event.message.parent_id = 'card-msg'
+
+    event = await LarkEventConverter.target2yiri(raw, client)
+
+    quote = next(component for component in event.message_chain if isinstance(component, platform_message.Quote))
+    assert _plain_text(quote.origin) == '告警通知\n服务 api 响应超时\n负责人 @Bob\n确认'
