@@ -249,7 +249,13 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                 if isinstance(ele, dict):
                     flattened.append(ele)
                 elif isinstance(ele, list):
-                    flattened.extend(item for item in ele if isinstance(item, dict))
+                    # Each list is one paragraph (line); keep paragraphs on separate lines.
+                    paragraph = [item for item in ele if isinstance(item, dict)]
+                    if not paragraph:
+                        continue
+                    if flattened:
+                        flattened.append({'tag': 'text', 'text': '\n', 'style': []})
+                    flattened.extend(paragraph)
             for index, ele in enumerate(flattened):
                 if ele.get('tag') == 'at':
                     mentions = LarkMessageConverter._split_text_mentions(
@@ -284,7 +290,95 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     'file_name': content.get('file_name', ''),
                 }
             ]
+        if message.message_type == 'interactive':
+            card_text = LarkMessageConverter._card_text(content)
+            if card_text:
+                return [{'tag': 'text', 'text': card_text, 'style': []}]
         return [{'tag': 'text', 'text': json.dumps(content, ensure_ascii=False), 'style': []}]
+
+    @staticmethod
+    def _card_text(content: dict) -> str:
+        """Extract readable text from an interactive card.
+
+        Handles the card send schema (``header``/``elements`` or 2.0 ``body.elements``)
+        and the simplified shape returned by im.v1.message.get / receive events
+        (``{"title": str, "elements": [[{"tag": "text", "text": ...}, ...], ...]}``).
+        """
+        if not isinstance(content, dict):
+            return ''
+        lines: list[str] = []
+
+        title = content.get('title')
+        if title is None:
+            header = content.get('header')
+            if isinstance(header, dict):
+                title = header.get('title')
+        title_text = LarkMessageConverter._card_node_text(title)
+        if title_text:
+            lines.append(title_text)
+
+        elements = content.get('elements')
+        if elements is None and isinstance(content.get('body'), dict):
+            elements = content['body'].get('elements')
+        if elements is None and isinstance(content.get('i18n_elements'), dict):
+            elements = next(iter(content['i18n_elements'].values()), None)
+        LarkMessageConverter._collect_card_lines(elements, lines)
+        return '\n'.join(line for line in lines if line)
+
+    @staticmethod
+    def _card_node_text(node) -> str:
+        if isinstance(node, str):
+            return node.strip()
+        if isinstance(node, dict):
+            for key in ('content', 'text'):
+                value = node.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+                if isinstance(value, dict):
+                    nested = LarkMessageConverter._card_node_text(value)
+                    if nested:
+                        return nested
+        return ''
+
+    @staticmethod
+    def _card_inline_text(segment: dict) -> str:
+        tag = segment.get('tag')
+        if tag == 'at':
+            name = segment.get('user_name') or segment.get('user_id') or ''
+            return f'@{name}' if name else ''
+        if tag in {'img', 'hr', 'emotion'}:
+            return ''
+        text = segment.get('text')
+        if isinstance(text, str):
+            return text
+        return LarkMessageConverter._card_node_text(segment)
+
+    @staticmethod
+    def _collect_card_lines(node, lines: list[str]) -> None:
+        if isinstance(node, list):
+            for item in node:
+                if isinstance(item, list):
+                    # message.get shape: a list of inline segments forms one line.
+                    line = ''.join(
+                        LarkMessageConverter._card_inline_text(seg) for seg in item if isinstance(seg, dict)
+                    ).strip()
+                    if line:
+                        lines.append(line)
+                else:
+                    LarkMessageConverter._collect_card_lines(item, lines)
+            return
+        if not isinstance(node, dict):
+            return
+        tag = node.get('tag')
+        if tag in {'hr', 'img', 'image'}:
+            return
+        own_text = LarkMessageConverter._card_node_text(node)
+        if own_text:
+            lines.append(own_text)
+        for key in ('fields', 'elements', 'columns', 'actions', 'extra'):
+            child = node.get(key)
+            if isinstance(child, (list, dict)):
+                LarkMessageConverter._collect_card_lines(child, lines)
 
     @staticmethod
     async def _inbound_file(
