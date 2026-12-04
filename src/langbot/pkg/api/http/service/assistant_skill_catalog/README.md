@@ -18,8 +18,11 @@
 
 1. 在 `assistant_skill_catalog/` 下新建一个唯一名称的子目录，例如 `my-workspace-guide/`。
 2. 在子目录中添加 `SKILL.md`，使用 `name`、`description` YAML frontmatter；正文写清适用场景和具体建议。
-3. 将 Skill 加入 `pyproject.toml` 的 `langbot` package-data（当前 `assistant_skill_catalog/**` 规则已覆盖该目录）。
-4. 添加/更新测试，检查 `assistant_skill_list` 可发现该 Skill，并且 `assistant_skill_read` 能分页读取其内容。
-5. 运行相关 Assistant 单测、Ruff 检查，并用 `uv build --wheel` 确认新增 `SKILL.md` 被包含在发行包中。
+3. 需要随 Skill 提供参考资料时，在子目录下添加 `resources/`，只放纯文本文件（`.md` / `.txt`），并在 `SKILL.md` 里说明如何按主题检索。助手通过 `assistant_skill_read` 的 `resource` 参数读取，例如 `resource: "INDEX.md"`；不要放图片、二进制或可执行文件。
+4. 将 Skill 加入 `pyproject.toml` 的 `langbot` package-data（当前 `assistant_skill_catalog/**` 规则已覆盖该目录）。
+5. 添加/更新测试，检查 `assistant_skill_list` 可发现该 Skill，并且 `assistant_skill_read` 能分页读取其内容与 `resources/` 文件。
+6. 运行相关 Assistant 单测、Ruff 检查，并用 `uv build --wheel` 确认新增 `SKILL.md` 与 `resources/` 被包含在发行包中。
+
+`langbot-docs` 的 `resources/` 由 `docs/scripts/build-assistant-docs.py` 从 `docs/` 生成；更新文档后重新运行脚本并提交结果，不要手写或手工挑选文档内容。
 
 顶层 `skills/skills/<name>/SKILL.md` 可以作为内容来源，但必须将需要提供给工作区助手的内容复制到本目录；禁止在助手运行时直接读取顶层仓库目录。两份内容不会自动同步，更新来源 Skill 时应明确审阅并同步需要的变更。
