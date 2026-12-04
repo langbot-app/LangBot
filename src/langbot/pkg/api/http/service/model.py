@@ -43,6 +43,25 @@ def _runtime_model_data(model_uuid: str, model_data: dict) -> dict:
     return {**model_data, 'uuid': model_uuid}
 
 
+# Postgres INTEGER is a signed 32-bit column; larger values (for example a
+# context length typed as 99999999999) make asyncpg raise DataError, which the
+# API surfaced as an opaque 500. Reject them as a 400 instead.
+_INT32_MIN = -(2**31)
+_INT32_MAX = 2**31 - 1
+
+
+def _validate_integer_columns(model_cls: type, model_data: dict) -> None:
+    """Reject out-of-range values for the model table's INTEGER columns."""
+    for column in model_cls.__table__.columns:
+        if not isinstance(column.type, sqlalchemy.Integer) or column.name not in model_data:
+            continue
+        value = model_data[column.name]
+        if isinstance(value, bool) or not isinstance(value, int):
+            continue
+        if not _INT32_MIN <= value <= _INT32_MAX:
+            raise ValueError(f'{column.name} must be between {_INT32_MIN} and {_INT32_MAX}')
+
+
 def _redact_model_secrets(model_data: dict) -> dict:
     """Return a copy with model args and embedded provider credentials masked."""
 
@@ -411,6 +430,8 @@ class LLMModelsService:
         model_entity = persistence_model.LLMModel(**model_data)
         _validate_llm_reasoning_capability(model_entity, runtime_provider)
 
+        _validate_integer_columns(persistence_model.LLMModel, model_data)
+
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_model.LLMModel).values(**model_data))
 
         runtime_llm_model = await self.ap.model_mgr.load_llm_model_with_provider(
@@ -559,6 +580,8 @@ class LLMModelsService:
         model_entity = persistence_model.LLMModel(**_runtime_model_data(model_uuid, merged_model_data))
         _validate_llm_reasoning_capability(model_entity, runtime_provider)
 
+        _validate_integer_columns(persistence_model.LLMModel, model_data)
+
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
                 sqlalchemy.update(persistence_model.LLMModel)
@@ -662,6 +685,8 @@ class EmbeddingModelsService:
         """Create a new embedding model"""
         model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'text-embedding')
 
+        _validate_integer_columns(persistence_model.EmbeddingModel, model_data)
+
         await self.ap.persistence_mgr.execute_async(
             sqlalchemy.insert(persistence_model.EmbeddingModel).values(**model_data)
         )
@@ -755,6 +780,8 @@ class EmbeddingModelsService:
         await _require_workspace_provider(self.ap, context, provider_uuid)
         await _assert_cloud_managed_provider_mutable(self.ap, context, provider_uuid)
         await _validate_provider_supports(self.ap, context, provider_uuid, 'text-embedding')
+
+        _validate_integer_columns(persistence_model.EmbeddingModel, model_data)
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
@@ -870,6 +897,8 @@ class RerankModelsService:
         """Create a new rerank model"""
         model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'rerank')
 
+        _validate_integer_columns(persistence_model.RerankModel, model_data)
+
         await self.ap.persistence_mgr.execute_async(
             sqlalchemy.insert(persistence_model.RerankModel).values(**model_data)
         )
@@ -963,6 +992,8 @@ class RerankModelsService:
         await _require_workspace_provider(self.ap, context, provider_uuid)
         await _assert_cloud_managed_provider_mutable(self.ap, context, provider_uuid)
         await _validate_provider_supports(self.ap, context, provider_uuid, 'rerank')
+
+        _validate_integer_columns(persistence_model.RerankModel, model_data)
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
@@ -1094,6 +1125,8 @@ class ASRModelsService:
         """Create a new ASR model"""
         model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'asr')
 
+        _validate_integer_columns(persistence_model.ASRModel, model_data)
+
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_model.ASRModel).values(**model_data))
 
         runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
@@ -1183,6 +1216,8 @@ class ASRModelsService:
         await _require_workspace_provider(self.ap, context, provider_uuid)
         await _assert_cloud_managed_provider_mutable(self.ap, context, provider_uuid)
         await _validate_provider_supports(self.ap, context, provider_uuid, 'asr')
+
+        _validate_integer_columns(persistence_model.ASRModel, model_data)
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
@@ -1296,6 +1331,8 @@ class TTSModelsService:
         """Create a new TTS model"""
         model_data = await _prepare_new_model(self.ap, context, model_data, preserve_uuid, 'tts')
 
+        _validate_integer_columns(persistence_model.TTSModel, model_data)
+
         await self.ap.persistence_mgr.execute_async(sqlalchemy.insert(persistence_model.TTSModel).values(**model_data))
 
         runtime_provider = await _require_runtime_provider(self.ap, context, model_data['provider_uuid'])
@@ -1385,6 +1422,8 @@ class TTSModelsService:
         await _require_workspace_provider(self.ap, context, provider_uuid)
         await _assert_cloud_managed_provider_mutable(self.ap, context, provider_uuid)
         await _validate_provider_supports(self.ap, context, provider_uuid, 'tts')
+
+        _validate_integer_columns(persistence_model.TTSModel, model_data)
 
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
