@@ -14,10 +14,10 @@ It is not evidence for a final immutable candidate SHA; rerun after committing.
 It is repeated fresh pytest processes with real SQLite, not a long-lived Core,
 PostgreSQL/S3, Runtime, model-understanding or one-hour endurance claim.
 
-Command:
+Command with the current runner path:
 
 ```sh
-.venv/bin/python tools/entrypoints/skill_artifact_soak.py \
+.venv/bin/python -m tools.runners.skill_artifact_soak \
   --duration 60 --interval 1 --output .qa/phase4-repeat-smoke \
   'tests/integration/storage/test_skill_artifacts.py::test_skill_artifact_fixed_version_no_copies_and_restart[sqlite-database]' \
   'tests/integration/storage/test_skill_artifacts.py::test_skill_artifact_gc_never_deletes_package_or_other_reference[sqlite-database]' \

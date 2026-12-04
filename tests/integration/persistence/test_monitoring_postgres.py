@@ -25,6 +25,7 @@ from langbot.pkg.api.http.service.monitoring import MonitoringService
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.entity.persistence import monitoring as models
 from langbot.pkg.entity.persistence.workspace import Workspace
+from langbot.pkg.entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
 from langbot.pkg.persistence.tenant_uow import TenantScopeRequiredError
 from langbot.pkg.pipeline.monitoring_helper import MonitoringHelper
@@ -365,6 +366,92 @@ async def test_rls_is_enforced_without_application_workspace_predicates(service,
             assert rows == [(workspace,)]
     with pytest.raises(TenantScopeRequiredError):
         await service.ap.persistence_mgr.execute_async(sa.select(models.MonitoringMessage.id))
+
+
+async def test_workflow_detail_uses_workspace_rls(service, cloud_database):
+    _, admin = cloud_database
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    async with admin.begin() as conn:
+        for workspace in (WORKSPACE_A, WORKSPACE_B):
+            await conn.execute(
+                sa.insert(WorkflowExecution).values(
+                    uuid=workspace,
+                    workspace_uuid=workspace,
+                    workflow_uuid='workflow',
+                    bot_uuid='bot',
+                    session_id='person_1',
+                    trigger='message',
+                    status='running',
+                    started_at=now,
+                    input_text='hello',
+                )
+            )
+            await conn.execute(
+                sa.insert(WorkflowExecutionStep).values(
+                    workspace_uuid=workspace,
+                    execution_uuid=workspace,
+                    seq=1,
+                    node_id=workspace,
+                    node_type='reply',
+                    node_name='Reply',
+                    status='completed',
+                    started_at=now,
+                    inputs='{}',
+                    outputs='{}',
+                )
+            )
+    for workspace in (WORKSPACE_A, WORKSPACE_B):
+        context = _context(workspace)
+        detail = await _read(service, 'get_execution_detail', context, 'workflow', workspace)
+        assert [step['node_id'] for step in detail['steps']] == [workspace]
+        with pytest.raises(ValueError, match='Execution not found'):
+            await _read(
+                service,
+                'get_execution_detail',
+                context,
+                'workflow',
+                WORKSPACE_B if workspace == WORKSPACE_A else WORKSPACE_A,
+            )
+        async with service.ap.persistence_mgr.tenant_uow(workspace) as uow:
+            assert (await uow.session.scalars(sa.select(WorkflowExecution.uuid))).all() == [workspace]
+
+
+async def test_cloud_workflow_table_writes(service, cloud_database, monkeypatch):
+    import asyncio
+    from langbot.pkg.api.http.service import workflow_tables
+    from langbot.pkg.api.http.service.workflow import WorkflowService
+    from langbot.pkg.entity.persistence.workflow import Workflow
+
+    tables = workflow_tables.WorkflowTableService(service.ap)
+    monkeypatch.setattr(workflow_tables, 'MAX_TABLES', 1)
+    results = await asyncio.gather(
+        *(tables.create_table(WORKSPACE_A, 'Test', [{'key': 'name'}]) for _ in range(2)), return_exceptions=True
+    )
+    assert sum(isinstance(result, workflow_tables.TableError) for result in results) == 1, results
+    table = next(result['uuid'] for result in results if isinstance(result, dict))
+    monkeypatch.setattr(workflow_tables, 'MAX_ROWS', 1)
+    results = await asyncio.gather(*(tables.add_row(WORKSPACE_A, table, {}) for _ in range(2)), return_exceptions=True)
+    assert sum(isinstance(result, workflow_tables.TableError) for result in results) == 1, results
+    assert await tables.list_tables(WORKSPACE_B) == []
+    workflows = WorkflowService(service.ap)
+    assert await workflows.fail_stale_runs(WORKSPACE_A) == 0
+    _, admin = cloud_database
+    async with admin.begin() as conn:
+        await conn.execute(
+            sa.insert(Workflow).values(
+                uuid='versions', workspace_uuid=WORKSPACE_A, name='Old', graph={'nodes': [], 'edges': []}
+            )
+        )
+
+    async def rename(name):
+        async with service.ap.persistence_mgr.tenant_scope(WORKSPACE_A):
+            await workflows.update_workflow(WORKSPACE_A, 'versions', {'name': name})
+
+    await asyncio.gather(rename('First'), rename('Second'))
+    async with service.ap.persistence_mgr.tenant_scope(WORKSPACE_A):
+        versions = await workflows.list_versions(WORKSPACE_A, 'versions')
+    assert [item['version'] for item in versions] == [3, 2, 1]
+    assert {item['name'] for item in versions} == {'Old', 'First', 'Second'}
 
 
 async def test_shared_resource_urls_preserve_cloud_workspace_authorization(service, cloud_database):

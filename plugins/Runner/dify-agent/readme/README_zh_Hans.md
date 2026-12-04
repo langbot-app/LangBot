@@ -2,6 +2,8 @@
 
 `remove-think`（布尔值，默认 `false`）隐藏 think 标签中的推理内容，包括未结束的思考。`app-type` 也支持 `chatflow`。
 
+`show-citations`（布尔值，默认 `false`）在最终回复末尾附上 Dify 引用的知识库文档（「引用和归属」或知识检索结果），按文档去重，最多 5 条；`citations-title` 设置标题（默认 `引用：`）。Dify 只返回文档名，不提供下载链接。
+
 Dify Agent 将 Dify 的 Chat、Agent、Chatflow 或 Workflow 应用接入 LangBot 运行器。插件负责组装输入、管理 Dify conversation ID、解析阻塞或流式响应，并可通过 SDK Asset Gateway 让 Dify Agent 在当前运行范围内调用 LangBot 工具、知识库和历史。
 
 ## 运行器 ID

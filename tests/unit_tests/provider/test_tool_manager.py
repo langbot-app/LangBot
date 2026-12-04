@@ -141,14 +141,20 @@ class TestToolManagerSchemaGeneration:
         manager = toolmgr.ToolManager(mock_app)
         result = await manager.generate_tools_for_openai(sample_tools)
 
-        for tool_schema in result:
-            assert 'type' in tool_schema
+        assert [schema['function']['name'] for schema in result] == ['get_weather', 'calculate']
+        expected_fields = [
+            ('Get current weather for a location', 'location', 'City name'),
+            ('Perform a calculation', 'expression', 'Math expression'),
+        ]
+        for tool_schema, (description, argument, help_text) in zip(result, expected_fields, strict=True):
             assert tool_schema['type'] == 'function'
-            assert 'function' in tool_schema
             func = tool_schema['function']
-            assert 'name' in func
-            assert 'description' in func
-            assert 'parameters' in func
+            assert func['description'] == description
+            assert func['parameters'] == {
+                'type': 'object',
+                'properties': {argument: {'type': 'string', 'description': help_text}},
+                'required': [argument],
+            }
 
 
 class TestToolManagerExecuteFuncCall:

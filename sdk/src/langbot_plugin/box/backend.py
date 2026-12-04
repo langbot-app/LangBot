@@ -83,6 +83,14 @@ class BaseSandboxBackend(abc.ABC):
     async def stop_session(self, session: BoxSessionInfo):
         pass
 
+    async def start_durable_session(self, spec: BoxSpec, owner: str) -> BoxSessionInfo:
+        """Start a session whose files outlive it.
+
+        Local backends mount the directory the Runtime keeps; a remote one resumes
+        what it kept for ``owner``.
+        """
+        return await self.start_session(spec)
+
     def _file_workspace_root(self, session: BoxSessionInfo) -> str:
         if not session.host_path or session.host_path_mode == BoxHostMountMode.NONE:
             raise BoxError(f"{self.name} file transfer requires a mapped workspace")

@@ -876,8 +876,8 @@ class PluginsRouterGroup(group.RouterGroup):
         )
         async def _(request_context: RequestContext) -> str:
             """Get assets from a specific GitHub release"""
+            data = await group.require_json_object()
             await self._require_authenticated_plugin_runtime_context(request_context)
-            data = await quart.request.json
             owner = data.get('owner', '')
             repo = data.get('repo', '')
             release_id = data.get('release_id', '')
@@ -1002,11 +1002,10 @@ class PluginsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(request_context: RequestContext) -> str:
+            data = await group.require_json_object()
             limit_error = await self._check_extensions_limit(request_context)
             if limit_error is not None:
                 return limit_error
-
-            data = await quart.request.json
 
             plugin_author = data.get('plugin_author', '')
             plugin_name = data.get('plugin_name', '')

@@ -526,6 +526,26 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             action_context=action_context,
         )
 
+    async def delete_durable_workspace(
+        self, spec: BoxSpec, action_context: ActionContext | None = None
+    ) -> None:
+        await self._call(
+            LangBotToBoxAction.DELETE_DURABLE_WORKSPACE,
+            spec.model_dump(mode="json"),
+            timeout=180.0,
+            action_context=action_context,
+        )
+
+    async def get_durable_workspace(
+        self, name: str, action_context: ActionContext | None = None
+    ) -> dict:
+        return await self._call(
+            LangBotToBoxAction.GET_DURABLE_WORKSPACE,
+            {"name": name},
+            timeout=30.0,
+            action_context=action_context,
+        )
+
     async def create_session(
         self, spec: BoxSpec, action_context: ActionContext | None = None
     ) -> dict:

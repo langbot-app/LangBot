@@ -1,0 +1,1010 @@
+{
+  "schema_version": 1,
+  "description": "Declarative runtime dependency graph and hidden-internal boundaries for all top-level packages under src/langbot/pkg/ (see #3206, #3208). `depends_on` permits only same-layer or downward dependencies; `legacy_upward_depends_on` tracks shrink-only historical upward debt.",
+  "layers": [
+    "foundation",
+    "infrastructure",
+    "domain",
+    "orchestration",
+    "interface",
+    "bootstrap"
+  ],
+  "modules": {
+    "config": {
+      "layer": "foundation",
+      "depends_on": []
+    },
+    "entity": {
+      "layer": "foundation",
+      "depends_on": [],
+      "legacy_upward_depends_on": [
+        "persistence"
+      ],
+      "legacy_upward_readiness": {
+        "persistence": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/persistence/test_media_reference_text.py",
+            "tests/unit_tests/persistence/test_resource_urls.py",
+            "tests/integration/persistence/test_media_reference_postgres.py",
+            "tests/unit_tests/agent/test_run_ledger_store.py"
+          ],
+          "notes": "E12 (entity->persistence): all 7 ORM entities 100%L and MediaReferenceText/JSON verified on SQLite and PostgreSQL (98.0%L/100%B)."
+        }
+      }
+    },
+    "i18n": {
+      "layer": "foundation",
+      "depends_on": [
+        "entity"
+      ],
+      "legacy_upward_depends_on": [
+        "persistence"
+      ],
+      "legacy_upward_readiness": {
+        "persistence": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/integration/api/test_workspaces.py",
+            "tests/unit_tests/api/test_application_audit.py",
+            "tests/unit_tests/test_backend_i18n.py"
+          ],
+          "notes": "E13 (i18n->persistence): i18n/workspace.py 92.5%L/78.6%B with unit, integration, P0 blackbox, and daily regression evidence."
+        }
+      }
+    },
+    "notification": {
+      "layer": "foundation",
+      "depends_on": [
+        "utils"
+      ]
+    },
+    "utils": {
+      "layer": "foundation",
+      "depends_on": [
+        "entity"
+      ],
+      "legacy_upward_depends_on": [
+        "core",
+        "persistence",
+        "workspace"
+      ],
+      "legacy_upward_readiness": {
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/utils/test_proxy.py"
+          ],
+          "notes": "E45 (utils->core): TYPE_ONLY imports; proxy.py is 100%L/100%B, but utils/version.py is 30.2%L/0%B with no dedicated unit test."
+        },
+        "persistence": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/test_execution_lease.py",
+            "tests/integration/persistence/test_execution_lease_scopes_postgres.py"
+          ],
+          "notes": "E46 (utils->persistence): SQLite/PG upsert tested, but _workspace_uow branch (50%B) and maintain_execution_leases background loop lack characterization tests."
+        },
+        "workspace": {
+          "coverage_tier": "none",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [],
+          "notes": "E47 (utils->workspace): utils/execution_lease.py:350 (_check_workspace) has 0/8L (0%) coverage; all existing lease tests stub check_workspace."
+        }
+      }
+    },
+    "discover": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "core"
+      ],
+      "legacy_upward_readiness": {
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/discover/test_engine.py"
+          ],
+          "notes": "E11 (discover->core): TYPE_ONLY import in discover/engine.py, but module branch coverage is 40.3%B with weak error-branch assertions."
+        }
+      }
+    },
+    "operation_trace": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "entity",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/test_operation_trace_incremental.py",
+            "tests/unit_tests/test_operation_trace_integrity.py",
+            "tests/unit_tests/test_operation_trace_tenant_scope.py",
+            "tests/unit_tests/api/test_application_audit.py"
+          ],
+          "notes": "E16 (operation_trace->api): service.py well covered (80.9%L/64.2%B), but operation_trace/routes.py (5 HTTP routes) has 0 tests and 0%B."
+        }
+      }
+    },
+    "persistence": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "entity",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "platform"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/integration/skill/test_legacy_skill_migration.py",
+            "tests/integration/storage/test_legacy_storage_migration.py"
+          ],
+          "notes": "E18 (persistence->api): persistence/legacy_migration.py covered by integration tests but 0% in unit coverage and lacks ExecutionContext rejection unit test."
+        },
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/integration/persistence/test_migrations.py",
+            "tests/integration/persistence/test_migrations_postgres.py",
+            "tests/unit_tests/persistence/test_tenant_uow.py",
+            "tests/unit_tests/persistence/test_tenant_uow_failed_commit.py",
+            "tests/unit_tests/persistence/test_release_migration.py",
+            "tests/integration/persistence/test_release_migration_postgres.py"
+          ],
+          "notes": "E20 (persistence->core): database.py:8 is TYPE_ONLY (96%L), but mgr.py is 30.7%L/11.4%B in unit tests and release_migration.py:13-15 CLI entry has 0 tests."
+        },
+        "platform": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/persistence/test_resource_urls.py",
+            "tests/integration/persistence/test_monitoring_postgres.py",
+            "tests/e2e/test_local_runner_fake_provider.py"
+          ],
+          "notes": "E21 (persistence->platform): persistence/resource_urls.py:264 (refresh_images) 91.0%L/80.5%B with concurrency, cancel, TTL, and SQLite/PG assertions."
+        }
+      },
+      "private_submodules": [
+        "databases",
+        "migrations",
+        "alembic"
+      ],
+      "notes": "Upward runtime deps (api/cloud/core/platform) are shrink-only legacy debt tracked in #3208; private_submodules hide concrete DB drivers and migrations."
+    },
+    "storage": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "entity",
+        "i18n",
+        "persistence",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/storage/test_inline_media_cleanup.py",
+            "tests/unit_tests/storage/test_workspace_scoping.py",
+            "tests/integration/storage/test_artifacts.py",
+            "tests/integration/storage/test_artifact_publication_policy.py",
+            "tests/integration/storage/test_legacy_storage_migration.py"
+          ],
+          "notes": "E39 (storage->api): integration/P0 coverage is strong, but artifacts.bind_business (0/13L) and artifact_publication.get (0/11L) have 0 tests."
+        },
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/storage/test_storage_manager.py",
+            "tests/unit_tests/storage/test_localstorage_path_traversal.py",
+            "tests/unit_tests/storage/test_s3storage.py"
+          ],
+          "notes": "E40 (storage->core): TYPE_ONLY imports across 4 files; 3 files 83.8-100%L, but storage/provider.py load_bounded default has 0% branch coverage."
+        }
+      }
+    },
+    "telemetry": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "entity",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "command",
+        "core",
+        "message_policy"
+      ],
+      "legacy_upward_readiness": {
+        "command": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/telemetry/test_heartbeat.py",
+            "tests/unit_tests/telemetry/test_message_policy.py"
+          ],
+          "notes": "E42 (telemetry->command): heartbeat._message_policy_counts (100%L/100%B) and telemetry/message_policy.py (83.3%L/80.0%B) thoroughly tested."
+        },
+        "core": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/telemetry/test_telemetry.py"
+          ],
+          "notes": "E43 (telemetry->core): TYPE_ONLY import in telemetry/telemetry.py (86.8%L/90.6%B) with full error/timeout/auth/no-raise unit assertions."
+        },
+        "message_policy": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/telemetry/test_heartbeat.py"
+          ],
+          "notes": "E44 (telemetry->message_policy): heartbeat._message_policy_counts 100%L/100%B with cloud/alert/redaction assertions."
+        }
+      }
+    },
+    "vector": {
+      "layer": "infrastructure",
+      "depends_on": [
+        "entity",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "workspace"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/vector/test_mgr.py",
+            "tests/unit_tests/rag/test_tenant_isolation.py"
+          ],
+          "notes": "E48 (vector->api): collection derivation and tenant isolation well covered, but 4/5 WorkspaceRequiredError raise sites in vector/mgr.py are uncovered."
+        },
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/vector/test_mgr.py",
+            "tests/integration/vector/test_chroma_lazy.py",
+            "tests/unit_tests/vector/test_pgvector_search_type.py",
+            "tests/unit_tests/vector/test_seekdb.py",
+            "tests/unit_tests/vector/test_valkey_search_filter.py"
+          ],
+          "notes": "E49 (vector->core): TYPE_ONLY imports across 7 files; vector/mgr.py 91.3%L, but 6 vector DB drivers have <45% unit branch coverage."
+        },
+        "workspace": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/vector/test_mgr.py"
+          ],
+          "notes": "E50 (vector->workspace): vector/mgr.py:14 (WorkspaceNotFoundError) main function is 93.3%L, but the exact WorkspaceNotFoundError handler branch is uncovered."
+        }
+      }
+    },
+    "alerts": {
+      "layer": "domain",
+      "depends_on": [
+        "entity",
+        "i18n",
+        "notification",
+        "persistence",
+        "telemetry",
+        "utils",
+        "workspace"
+      ]
+    },
+    "box": {
+      "layer": "domain",
+      "depends_on": [
+        "cloud",
+        "entity",
+        "i18n",
+        "persistence",
+        "provider",
+        "storage",
+        "telemetry",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "agent",
+        "api"
+      ],
+      "legacy_upward_readiness": {
+        "agent": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/box/test_runner_box.py",
+            "tests/unit_tests/box/test_box_service.py",
+            "tests/integration/storage/test_run_output_finalization.py",
+            "tests/integration/box/test_box_integration.py"
+          ],
+          "notes": "E05 (box->agent): all 3 runtime call sites (box/runner.py:50,138; box/service.py:1187) have 96.5-100%L and unit/integration/daily evidence."
+        },
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/box/test_box_admission.py",
+            "tests/unit_tests/box/test_runner_box.py",
+            "tests/unit_tests/box/test_box_service.py"
+          ],
+          "notes": "E06 (box->api): happy paths covered, but run_artifact_context invalid-context rejection and BoxService context error branches are at 50%B."
+        }
+      }
+    },
+    "cloud": {
+      "layer": "domain",
+      "depends_on": [
+        "alerts",
+        "entity",
+        "i18n",
+        "notification",
+        "persistence",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "platform"
+      ],
+      "legacy_upward_readiness": {
+        "platform": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/cloud/test_plan_policy.py"
+          ],
+          "notes": "E07 (cloud->platform): cloud/plan_policy.py 96.7%L/93.8%B with direct assertions on aliases, entitlements, and OSS/unavailable projections."
+        }
+      }
+    },
+    "message_policy": {
+      "layer": "domain",
+      "depends_on": [
+        "i18n",
+        "telemetry",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "pipeline",
+        "platform"
+      ],
+      "legacy_upward_readiness": {
+        "pipeline": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/message_policy/test_manager.py",
+            "tests/unit_tests/message_policy/test_schema.py"
+          ],
+          "notes": "E14 (message_policy->pipeline): manager.py and schema.py well covered, but runtime.py has 14 imports with no dedicated unit test and send_reply at 33.3%B."
+        },
+        "platform": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/message_policy/test_promotion.py"
+          ],
+          "notes": "E15 (message_policy->platform): message_policy/promotion.py 100%L/100%B with direct assertions on routing and boundary cases."
+        }
+      }
+    },
+    "provider": {
+      "layer": "domain",
+      "depends_on": [
+        "box",
+        "discover",
+        "entity",
+        "i18n",
+        "persistence",
+        "storage",
+        "telemetry",
+        "utils",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "agent",
+        "api",
+        "core",
+        "pipeline",
+        "platform"
+      ],
+      "legacy_upward_readiness": {
+        "agent": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/provider/test_session_manager.py",
+            "tests/unit_tests/api/service/test_session_context_reset.py",
+            "tests/unit_tests/provider/test_skill_tools.py",
+            "tests/unit_tests/provider/test_skill_artifact_tools.py",
+            "tests/integration/storage/test_skill_artifact_loader.py"
+          ],
+          "notes": "E29 (provider->agent): all 3 runtime call sites (sessionmgr.py:301; loaders/skill.py:165,185) at 90-100%L with unit and integration assertions."
+        },
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/provider/test_model_manager.py",
+            "tests/unit_tests/provider/test_requester_base.py",
+            "tests/unit_tests/provider/test_tool_manager_native.py",
+            "tests/unit_tests/provider/test_skill_tools.py",
+            "tests/integration/persistence/test_codex_auth.py"
+          ],
+          "notes": "E30 (provider->api): core provider modules covered, but codex_auth.py unit coverage is low (26.9%L/8.3%B) and mcp.py queue_server/tenant-context paths are at 25-50%B."
+        },
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/provider/test_model_manager.py",
+            "tests/unit_tests/provider/test_requester_base.py",
+            "tests/unit_tests/provider/test_session_manager.py",
+            "tests/unit_tests/provider/test_mcp_lifecycle_retry.py"
+          ],
+          "notes": "E31 (provider->core): 3 TYPE_ONLY files well covered, but runtime provider/tools/loaders/mcp.py:_host_mcp_server has 0/26L (0%B) in unit tests."
+        },
+        "pipeline": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/provider/test_requester_base.py",
+            "tests/unit_tests/provider/test_session_manager.py",
+            "tests/unit_tests/provider/test_tool_manager.py",
+            "tests/unit_tests/provider/test_mcp_workspace_backend.py"
+          ],
+          "notes": "E32 (provider->pipeline): requester/mcp/toolmgr call sites 90.9-100%L, but sessionmgr.py _query_session_key fallback branches are 50%B."
+        },
+        "platform": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/platform/test_onebot_image_urls.py",
+            "tests/unit_tests/provider/test_requester_base.py"
+          ],
+          "notes": "E33 (provider->platform): invoke_llm and invoke_llm_stream 100%L/100%B with direct assertions on refresh, disconnect, and local-media skip."
+        }
+      }
+    },
+    "rag": {
+      "layer": "domain",
+      "depends_on": [
+        "entity",
+        "i18n",
+        "persistence",
+        "telemetry",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "plugin"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/rag/test_kbmgr.py",
+            "tests/unit_tests/rag/test_tenant_isolation.py",
+            "tests/unit_tests/rag/test_runtime_service.py"
+          ],
+          "notes": "E34 (rag->api): retrieval and tenant isolation well covered, but WorkspaceRequiredError branches in kbmgr.py/runtime.py and store_artifact (0/10L) are uncovered."
+        },
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/rag/test_kbmgr.py",
+            "tests/integration/persistence/test_rag_interrupted_ingestion.py"
+          ],
+          "notes": "E35 (rag->core): base.py is TYPE_ONLY (77.8%L), but kbmgr.py background file scheduling/cancellation branches are at 50%B."
+        },
+        "plugin": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/rag/test_kbmgr.py"
+          ],
+          "notes": "E36 (rag->plugin): single exception import (PluginNotInstalledError) in kbmgr._on_kb_delete (100%L/75%B) backed by 56 unit tests and daily runs."
+        }
+      }
+    },
+    "skill": {
+      "layer": "domain",
+      "depends_on": [
+        "entity",
+        "persistence",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/api/test_skill_package_publish.py",
+            "tests/integration/skill/test_persistent_skill_replicas.py",
+            "tests/integration/skill/test_legacy_skill_migration.py"
+          ],
+          "notes": "E37 (skill->api): repository.py well covered (90.5%L), but skill/manager.py initialize is 0/6L (40.0%B) and skill/migration.py has 0% unit coverage."
+        },
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/integration/skill/test_persistent_skill_replicas.py",
+            "tests/unit_tests/test_skill_service.py"
+          ],
+          "notes": "E38 (skill->core): TYPE_ONLY import in skill/manager.py, but file unit coverage is 58.4%L/40.0%B (initialize 0/6L)."
+        }
+      }
+    },
+    "survey": {
+      "layer": "domain",
+      "depends_on": [
+        "entity",
+        "persistence",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "core"
+      ],
+      "legacy_upward_readiness": {
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/survey/test_survey_manager.py"
+          ],
+          "notes": "E41 (survey->core): trigger_event 100%L/100%B in unit tests, but survey/manager.py overall is 68.0%L/63.6%B with no blackbox or daily evidence."
+        }
+      }
+    },
+    "workspace": {
+      "layer": "domain",
+      "depends_on": [
+        "entity",
+        "notification",
+        "persistence",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/test_workspace_subscription_limits.py",
+            "tests/unit_tests/workspace/test_workspace_collaboration.py",
+            "tests/integration/api/test_workspaces.py"
+          ],
+          "notes": "E51 (workspace->api): workspace/collaboration.py:727 (_member_limit) 100%L/100%B covering OSS, Cloud signed quotas, and missing-resolver fail-closed."
+        }
+      }
+    },
+    "agent": {
+      "layer": "orchestration",
+      "depends_on": [
+        "box",
+        "entity",
+        "i18n",
+        "persistence",
+        "pipeline",
+        "provider",
+        "schedule",
+        "storage",
+        "telemetry",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "platform"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/agent/test_orchestrator_integration.py",
+            "tests/unit_tests/agent/test_context_builder_state.py",
+            "tests/unit_tests/agent/test_execution_context.py",
+            "tests/unit_tests/agent/test_resource_builder.py",
+            "tests/unit_tests/agent/test_run_recovery.py",
+            "tests/unit_tests/api/test_runner_workspace_operations.py"
+          ],
+          "notes": "E01 (agent->api): 6/7 files well covered (83.5-92.9%L), but agent/runner/default_config.py has 0 tests (28.9%L/0%B)."
+        },
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/agent/test_orchestrator_integration.py",
+            "tests/unit_tests/agent/test_context_builder_state.py",
+            "tests/unit_tests/agent/test_invoker_interaction_deadline.py",
+            "tests/unit_tests/agent/test_registry.py",
+            "tests/unit_tests/agent/test_run_journal.py"
+          ],
+          "notes": "E02 (agent->core): TYPE_ONLY imports across 8 files; 7 files 85.1-92.9%L, but agent/runner/default_config.py lacks behavioral tests."
+        },
+        "platform": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/agent/test_input_media.py",
+            "tests/unit_tests/platform/test_qqofficial_faces.py",
+            "tests/unit_tests/agent/test_run_recovery.py"
+          ],
+          "notes": "E03 (agent->platform): input_media face conversion covered, but run_recovery.py:187 standalone RuntimeBot recovery branch has 0 coverage."
+        }
+      }
+    },
+    "command": {
+      "layer": "orchestration",
+      "depends_on": [
+        "agent",
+        "entity",
+        "i18n",
+        "persistence",
+        "utils"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "platform"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/command/test_cmdmgr.py",
+            "tests/unit_tests/command/test_operator.py",
+            "tests/unit_tests/platform/test_bot_command_routing.py"
+          ],
+          "notes": "E08 (command->api): command/cmdmgr.py 100%L/95.0%B covering registration, execution, and error paths."
+        },
+        "core": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/command/test_cmdmgr.py",
+            "tests/unit_tests/command/test_operator.py"
+          ],
+          "notes": "E09 (command->core): TYPE_ONLY imports in cmdmgr.py (100%L/95%B) and operator.py (97.8%L)."
+        },
+        "platform": {
+          "coverage_tier": "none",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [],
+          "notes": "E10 (command->platform): command/builtin.py:14 (descriptions) only used in _help() plugin loop L33-39 which has 0% coverage and 0 tests."
+        }
+      }
+    },
+    "pipeline": {
+      "layer": "orchestration",
+      "depends_on": [
+        "agent",
+        "cloud",
+        "entity",
+        "i18n",
+        "message_policy",
+        "persistence",
+        "plugin",
+        "provider",
+        "telemetry",
+        "utils",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "platform"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/pipeline/test_aggregator.py",
+            "tests/unit_tests/pipeline/test_binding_guard.py",
+            "tests/unit_tests/pipeline/test_pipelinemgr.py",
+            "tests/unit_tests/pipeline/test_pool.py",
+            "tests/unit_tests/pipeline/test_command_settings_cache.py"
+          ],
+          "notes": "E22 (pipeline->api): happy paths strong, but 9/11 WorkspaceRequiredError branches in pipelinemgr.py and pool/command_settings error paths are uncovered."
+        },
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/pipeline/test_aggregator.py",
+            "tests/unit_tests/pipeline/test_pipelinemgr.py",
+            "tests/unit_tests/pipeline/test_controller_tenancy.py",
+            "tests/integration/pipeline/test_full_flow.py"
+          ],
+          "notes": "E23 (pipeline->core): 7 TYPE_ONLY base files well covered (86-96%L), but runtime aggregator._delayed_flush (42.9%L) and controller.consumer (57.1%B) have gaps."
+        },
+        "platform": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/integration/pipeline/test_full_flow.py",
+            "tests/unit_tests/pipeline/test_controller_tenancy.py",
+            "tests/unit_tests/platform/test_websocket_session_isolation.py"
+          ],
+          "notes": "E24 (pipeline->platform): both runtime call sites in pipelinemgr.py (_check_output 91.5%L/75%B; _process_query_with_language 96.1%L/100%B) covered in unit/integration/daily."
+        }
+      }
+    },
+    "plugin": {
+      "layer": "orchestration",
+      "depends_on": [
+        "agent",
+        "box",
+        "entity",
+        "i18n",
+        "persistence",
+        "pipeline",
+        "provider",
+        "storage",
+        "telemetry",
+        "utils",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "api",
+        "core",
+        "platform"
+      ],
+      "legacy_upward_readiness": {
+        "api": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/plugin/test_marketplace_upgrade.py",
+            "tests/unit_tests/plugin/test_connector_methods.py",
+            "tests/unit_tests/plugin/test_handler.py",
+            "tests/unit_tests/plugin/test_handler_actions.py",
+            "tests/integration/plugin/test_execution_api_routing.py"
+          ],
+          "notes": "E26 (plugin->api): main paths covered, but connector (_install_skill_from_zip/call_tool/execute_command) and handler (secured_internal_stream_action/list_tools) have 0% sub-paths."
+        },
+        "core": {
+          "coverage_tier": "sufficient",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/plugin/test_connector_methods.py",
+            "tests/unit_tests/plugin/test_handler.py",
+            "tests/unit_tests/plugin/test_handler_actions.py",
+            "tests/unit_tests/plugin/test_runner_stream_context.py",
+            "tests/integration/plugin/test_execution_api_routing.py"
+          ],
+          "notes": "E27 (plugin->core): TYPE_ONLY imports across 3 files (agent_run_support 84.4%L, connector 73.0%L, handler 73.8%L) backed by extensive unit/integration/daily suites."
+        },
+        "platform": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/platform/test_onebot_image_urls.py",
+            "tests/unit_tests/plugin/test_handler.py"
+          ],
+          "notes": "E28 (plugin->platform): handler.count_tokens and agent_pull_actions.history_page covered, but history_search image refresh branch (37.5%B) is uncovered."
+        }
+      }
+    },
+    "workflow": {
+      "layer": "orchestration",
+      "depends_on": [
+        "agent",
+        "entity",
+        "persistence",
+        "schedule",
+        "storage",
+        "utils"
+      ]
+    },
+    "api": {
+      "layer": "interface",
+      "depends_on": [
+        "agent",
+        "alerts",
+        "cloud",
+        "command",
+        "discover",
+        "entity",
+        "i18n",
+        "message_policy",
+        "operation_trace",
+        "persistence",
+        "pipeline",
+        "platform",
+        "schedule",
+        "plugin",
+        "provider",
+        "rag",
+        "skill",
+        "storage",
+        "telemetry",
+        "utils",
+        "workflow",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "core"
+      ],
+      "legacy_upward_readiness": {
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/api/test_application_errors.py",
+            "tests/unit_tests/api/http/test_internal_error_responses.py",
+            "tests/unit_tests/api/service/test_pipeline_migration.py",
+            "tests/unit_tests/api/service/test_mcp_service.py",
+            "tests/unit_tests/api/service/test_provider_service.py",
+            "tests/unit_tests/api/service/test_webhook_service.py"
+          ],
+          "notes": "E04 (api->core): core services well covered, but controller/groups/plugins.py, knowledge/migration.py, and websocket_chat.py taskmgr paths lack unit tests."
+        }
+      }
+    },
+    "platform": {
+      "layer": "interface",
+      "depends_on": [
+        "agent",
+        "api",
+        "cloud",
+        "command",
+        "config",
+        "discover",
+        "entity",
+        "i18n",
+        "message_policy",
+        "persistence",
+        "pipeline",
+        "schedule",
+        "plugin",
+        "telemetry",
+        "utils",
+        "workflow",
+        "workspace"
+      ],
+      "legacy_upward_depends_on": [
+        "core"
+      ],
+      "legacy_upward_readiness": {
+        "core": {
+          "coverage_tier": "partial",
+          "mutation_status": "not_run",
+          "refactor_admitted": false,
+          "tests": [
+            "tests/unit_tests/platform/test_aiocqhttp_eba_adapter.py",
+            "tests/unit_tests/platform/test_websocket_session_isolation.py",
+            "tests/unit_tests/platform/test_websocket_adapter_attachments.py"
+          ],
+          "notes": "E25 (platform->core): aiocqhttp and websocket_adapter well covered, but botmgr.shutdown (0/13L), credential_setup (35.3%B), and legacy gewechat/qqbotpy lack tests."
+        }
+      }
+    },
+    "schedule": {
+      "layer": "domain",
+      "depends_on": []
+    },
+    "core": {
+      "layer": "bootstrap",
+      "depends_on": [
+        "agent",
+        "alerts",
+        "api",
+        "box",
+        "cloud",
+        "command",
+        "config",
+        "discover",
+        "i18n",
+        "message_policy",
+        "notification",
+        "operation_trace",
+        "persistence",
+        "pipeline",
+        "platform",
+        "plugin",
+        "provider",
+        "rag",
+        "schedule",
+        "skill",
+        "storage",
+        "survey",
+        "telemetry",
+        "utils",
+        "vector",
+        "workflow",
+        "workspace"
+      ]
+    }
+  }
+}

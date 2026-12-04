@@ -40,6 +40,9 @@ class ContextAPICapabilities(pydantic.BaseModel):
     input_attachments: bool = False
     """Whether input attachment bytes can be read by ref with read_input_attachment."""
 
+    input_attachment_chunks: bool = False
+    """Whether attachments can be read in chunks, including files too large for one read."""
+
     reply_stream: bool = False
     """Whether explicit streaming replies are available (independent of model streaming)."""
 

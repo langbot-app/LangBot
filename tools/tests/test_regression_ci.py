@@ -14,19 +14,22 @@ from unittest.mock import Mock, call, patch
 
 import yaml
 
-from tools.entrypoints import regression_ci
-from tools.entrypoints.regression_ci import (
+from tools.runners import ci_engine as regression_ci
+from tools.base import env as regression_env
+from tools.runners.regression_ci import main
+from tools.runners.ci_engine import _remove_box_container, merge_restart_log_anomalies
+from tools.runners.ci_scenarios import (
     SUITE_BUDGETS,
-    _remove_box_container,
-    _stop_owned_process,
     apply_thread_drift_allowance,
-    main,
-    merge_restart_log_anomalies,
+    merge_skill_exec_scenarios,
     mixed_scenarios,
+    skill_exec_scenarios,
+    state_pgvector_config,
     suite_profile,
 )
-from tools.entrypoints.regression_coverage import load_catalog
-from tools.entrypoints.regression_suite import validate
+from tools.base.env import ROOT, _stop_owned_process
+from tools.capabilities.coverage import load_catalog
+from tools.runners.suite_engine import validate
 
 
 class OwnedProcessTeardownTests(unittest.TestCase):
@@ -34,7 +37,7 @@ class OwnedProcessTeardownTests(unittest.TestCase):
         process = Mock(pid=1234)
         process.poll.return_value = None
 
-        with patch('tools.entrypoints.regression_ci.os.killpg') as killpg:
+        with patch('tools.base.env.os.killpg') as killpg:
             _stop_owned_process(process, timeout=5)
 
         process.terminate.assert_called_once_with()
@@ -46,7 +49,7 @@ class OwnedProcessTeardownTests(unittest.TestCase):
         process.poll.return_value = None
         process.wait.side_effect = [subprocess.TimeoutExpired(['service'], 5), 0]
 
-        with patch('tools.entrypoints.regression_ci.os.killpg') as killpg:
+        with patch('tools.base.env.os.killpg') as killpg:
             _stop_owned_process(process, timeout=5)
 
         process.terminate.assert_called_once_with()
@@ -57,7 +60,7 @@ class OwnedProcessTeardownTests(unittest.TestCase):
         process = Mock(pid=1234)
         process.poll.return_value = 0
 
-        with patch('tools.entrypoints.regression_ci.os.killpg', side_effect=ProcessLookupError) as killpg:
+        with patch('tools.base.env.os.killpg', side_effect=ProcessLookupError) as killpg:
             _stop_owned_process(process, timeout=5)
 
         process.terminate.assert_not_called()
@@ -76,6 +79,29 @@ class PipelinePermissionProfileTests(unittest.TestCase):
 
 
 class CIProfileTest(unittest.TestCase):
+    def test_state_pgvector_backend_is_scoped_to_postgresql_state(self):
+        for database_url, suite in ((None, 'state'), ('postgresql+asyncpg://user@host/db', 'endurance')):
+            with self.subTest(database_url=database_url, suite=suite):
+                config = {'vdb': {'use': 'chroma'}}
+                self.assertIs(state_pgvector_config(config, database_url, suite), config)
+                self.assertEqual(config['vdb'], {'use': 'chroma'})
+        config = {'vdb': {'use': 'chroma', 'pgvector': {'index_type': 'hnsw'}}}
+        state_pgvector_config(config, 'postgresql+asyncpg://user@host/db', 'state')
+        self.assertEqual(config['vdb']['use'], 'pgvector')
+        self.assertTrue(config['vdb']['pgvector']['use_business_database'])
+        self.assertEqual(config['vdb']['pgvector']['index_type'], 'hnsw')
+        self.assertEqual(
+            config['vdb']['pgvector']['allowed_dimensions'],
+            [384, 512, 768, 1024, 1536, 2048, 3072],
+        )
+
+    def test_skill_exec_scenarios_merge_and_fail_closed_on_collision(self):
+        merged = skill_exec_scenarios()
+        self.assertIn('mock-skill-exec', merged)
+        self.assertIn('mock-chat', merged)
+        with self.assertRaises(ValueError):
+            merge_skill_exec_scenarios({'mock-chat': {}}, {'mock-chat': {}})
+
     def test_merge_restart_log_anomalies_preserves_both_evidence_sources(self):
         with tempfile.TemporaryDirectory() as folder:
             restart = Path(folder) / 'restart-checks'
@@ -137,7 +163,7 @@ class CIProfileTest(unittest.TestCase):
                     'scenarios',
                     '--scenario-groups',
                     '--plugins',
-                    str(regression_ci.ROOT / 'plugins'),
+                    str(ROOT / 'plugins'),
                     '--box-backend',
                     'host',
                     '--plugin-wheelhouse',
@@ -150,12 +176,12 @@ class CIProfileTest(unittest.TestCase):
                     patch.object(regression_ci, 'prepare_source_plugins', return_value={'plugins': []}),
                     patch.object(regression_ci, 'package_marketplace', return_value=nullcontext('http://localhost')),
                     patch.object(subprocess, 'Popen', return_value=Mock(pid=123)),
-                    patch.object(regression_ci, '_stop_owned_process') as stop,
+                    patch.object(regression_env, '_stop_owned_process') as stop,
                     patch.object(regression_ci, 'ready'),
                     patch.object(regression_ci.Suite, 'call', return_value={'workspace_uuid': 'ws'}),
                     patch.object(regression_ci, 'api', return_value=(200, {'code': 0, 'data': {'token': 'test'}})),
                     patch.object(regression_ci, 'install_plugins'),
-                    patch('tools.regression.regression_lifecycle_cases.run_restart_checks', side_effect=restart_checks),
+                    patch('tools.runners.restart_checks.run_restart_checks', side_effect=restart_checks),
                     patch.object(regression_ci, 'supervise', side_effect=supervise),
                     patch.object(regression_ci, 'write_report', return_value={'evidence_errors': []}),
                     patch('builtins.print'),
@@ -179,7 +205,7 @@ class CIProfileTest(unittest.TestCase):
                     self.assertEqual(json.loads((suite / filename).read_text()), expected)
 
     def test_box_cleanup_is_bounded(self):
-        with patch('tools.entrypoints.regression_ci.subprocess.run') as cleanup_run:
+        with patch('tools.runners.ci_engine.subprocess.run') as cleanup_run:
             cleanup_run.side_effect = subprocess.TimeoutExpired(['docker', 'rm', '-f', 'box'], 15)
             self.assertEqual(_remove_box_container('box'), 'timed out removing container')
             self.assertEqual(cleanup_run.call_count, 2)
@@ -251,7 +277,7 @@ class CIProfileTest(unittest.TestCase):
                     'sys.argv',
                     [*base, '--suite', 'endurance', '--load-profile', str(settings_path), '--budget-seconds', '1800'],
                 ),
-                patch('tools.entrypoints.regression_ci.run', return_value={'passed': True}) as run,
+                patch('tools.runners.ci_engine.run', return_value={'passed': True}) as run,
                 patch('builtins.print'),
                 self.assertRaises(SystemExit) as result,
             ):
@@ -269,7 +295,7 @@ class CIProfileTest(unittest.TestCase):
                 with (
                     self.subTest(extra=extra),
                     patch('sys.argv', [*base, *extra]),
-                    patch('tools.entrypoints.regression_ci.run') as run,
+                    patch('tools.runners.ci_engine.run') as run,
                     patch('sys.stderr'),
                     self.assertRaises(SystemExit) as result,
                 ):
@@ -287,7 +313,7 @@ class CIProfileTest(unittest.TestCase):
                     'sys.argv',
                     [*base, '--suite', 'endurance', '--thread-drift-allowance', '16'],
                 ),
-                patch('tools.entrypoints.regression_ci.run', return_value={'passed': True}) as run,
+                patch('tools.runners.ci_engine.run', return_value={'passed': True}) as run,
                 patch('builtins.print'),
                 self.assertRaises(SystemExit) as result,
             ):
@@ -303,7 +329,7 @@ class CIProfileTest(unittest.TestCase):
                 with (
                     self.subTest(extra=extra),
                     patch('sys.argv', [*base, *extra]),
-                    patch('tools.entrypoints.regression_ci.run') as run,
+                    patch('tools.runners.ci_engine.run') as run,
                     patch('sys.stderr'),
                     self.assertRaises(SystemExit) as result,
                 ):
@@ -326,7 +352,7 @@ class CIProfileTest(unittest.TestCase):
                 [
                     sys.executable,
                     '-m',
-                    'tools.entrypoints.regression_ci',
+                    'tools.runners.regression_ci',
                     '--suite',
                     'smoke',
                     '--scenario-groups',
@@ -397,7 +423,7 @@ class CIProfileTest(unittest.TestCase):
 
 def run_report(mode, directory, *options):
     return subprocess.run(
-        [sys.executable, '-m', 'tools.entrypoints.regression_report', mode, str(directory), *options],
+        [sys.executable, '-m', 'tools.runners.regression_report', mode, str(directory), *options],
         cwd=Path(__file__).resolve().parents[2],
         capture_output=True,
         text=True,
@@ -976,6 +1002,7 @@ class MixedScheduleTest(unittest.TestCase):
             (True, False, manual, 0),
             (False, False, workload_only, 0),
             (False, False, {**workload_only, 'persistence-runtime': 'skipped'}, 1),
+            (False, False, {**workload_only, 'fuzz-contracts': 'failure'}, 1),
             (False, False, {**workload_only, 'postgres-endurance': 'skipped'}, 1),
             (False, False, {**workload_only, 'postgres-endurance': 'failure'}, 1),
             (True, True, {name: state for name, state in daily.items() if name != 'migrations'}, 1),
@@ -1007,8 +1034,10 @@ class MixedScheduleTest(unittest.TestCase):
             ('isolation', 300),
             ('cli', 180),
             ('plugin-lifecycle', 600),
+            ('fuzz', 600),
         ):
             with self.subTest(suite=suite_name), tempfile.TemporaryDirectory() as folder:
+                self.assertEqual(SUITE_BUDGETS[suite_name], expected_budget)
                 root = Path(folder) / suite_name / 'run'
                 (root / 'gate/suite').mkdir(parents=True)
                 (root.parent / 'daily-workload.txt').write_text(suite_name + '\n')
@@ -1035,7 +1064,7 @@ class MixedScheduleTest(unittest.TestCase):
         self.assertEqual(set(workflow[True].keys()), {'schedule', 'workflow_dispatch'})
         for pr_workflow in ('.github/workflows/run-tests.yml', '.github/workflows/core-smoke.yml'):
             text = (repo_root / pr_workflow).read_text(encoding='utf-8')
-            for suite_name in ('state', 'isolation', 'cli', 'plugin-lifecycle'):
+            for suite_name in ('state', 'isolation', 'cli', 'plugin-lifecycle', 'fuzz'):
                 self.assertNotIn(f'--suite {suite_name}', text)
 
         jobs = workflow['jobs']
@@ -1068,10 +1097,10 @@ class MixedScheduleTest(unittest.TestCase):
             )
             calls = [line.split() for line in (root / 'calls.txt').read_text().splitlines()]
             expected_suites = ['state', 'isolation', 'cli', 'plugin-lifecycle']
-            self.assertEqual(len(calls), 4)
+            self.assertEqual(len(calls), len(expected_suites))
             self.assertEqual([args[args.index('--suite') + 1] for args in calls], expected_suites)
             outputs = [args[args.index('--output') + 1] for args in calls]
-            self.assertEqual(len(set(outputs)), 4)
+            self.assertEqual(len(set(outputs)), len(expected_suites))
             self.assertEqual(outputs, [f'.qa/daily-state-isolation/{name}/run' for name in expected_suites])
             for args in calls:
                 self.assertIn('--collect-coverage', args)
@@ -1107,7 +1136,7 @@ class MixedScheduleTest(unittest.TestCase):
                 },
             )
             self.assertEqual(failed.returncode, 1)
-            self.assertEqual(len((root / 'calls.txt').read_text().splitlines()), 4)
+            self.assertEqual(len((root / 'calls.txt').read_text().splitlines()), len(expected_suites))
             self.assertEqual((root / '.qa/daily-state-isolation/state/step-outcome.txt').read_text().strip(), 'failure')
             for name in ('isolation', 'cli', 'plugin-lifecycle'):
                 self.assertEqual(
@@ -1146,7 +1175,7 @@ class MixedScheduleTest(unittest.TestCase):
             )
             uv_wrapper.chmod(0o700)
             (root / 'tools').symlink_to(repo_root / 'tools')
-            for suite_name in ('state', 'isolation', 'cli', 'plugin-lifecycle'):
+            for suite_name in expected_suites:
                 run_dir = root / '.qa/daily-state-isolation' / suite_name / 'run'
                 run_dir.mkdir(parents=True)
                 for log_name in ('core.log', 'runtime.log', 'box.log'):
@@ -1190,7 +1219,7 @@ class MixedScheduleTest(unittest.TestCase):
         coverage_job = jobs['coverage']
         self.assertEqual(
             coverage_job['needs'],
-            ['endurance', 'api-contracts', 'state-isolation-contracts', 'postgres-endurance'],
+            ['endurance', 'api-contracts', 'state-isolation-contracts', 'fuzz-contracts', 'postgres-endurance'],
         )
         steps = {step.get('name'): step for step in coverage_job['steps']}
         self.assertEqual(
@@ -1204,6 +1233,10 @@ class MixedScheduleTest(unittest.TestCase):
         self.assertEqual(
             steps['Download daily state and isolation artifacts']['with']['name'],
             'daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}',
+        )
+        self.assertEqual(
+            steps['Download daily fuzz artifacts']['with'],
+            {'name': 'daily-fuzz-${{ github.run_id }}-${{ github.run_attempt }}', 'path': '.qa/artifacts/fuzz'},
         )
         self.assertEqual(
             steps['Download daily PostgreSQL artifacts']['with']['name'],
@@ -1267,9 +1300,9 @@ class MixedScheduleTest(unittest.TestCase):
 
             # Run the real aggregation entrypoints against the same tiny source tree as the coverage inputs.
             shutil.copytree(repo_root / 'tools', root / 'tools', ignore=shutil.ignore_patterns('__pycache__', 'tests'))
-            (root / 'scripts').mkdir()
-            (root / 'scripts/module_graph.json').write_text('{"modules": {}}')
-            (root / 'scripts/storage_boundaries_readiness.json').write_text('{}')
+            (root / 'scripts/gates').mkdir(parents=True)
+            (root / 'scripts/gates/module_graph.json').write_text('{"modules": {}}')
+            (root / 'scripts/gates/storage_boundaries_readiness.json').write_text('{}')
             source = root / 'src/langbot/a.py'
             source.parent.mkdir(parents=True)
             source.write_text('value = 1\n')
@@ -1287,6 +1320,7 @@ class MixedScheduleTest(unittest.TestCase):
                 (root / '.qa/artifacts/state-isolation/state/run', 'state', (), 'sqlite'),
                 (root / '.qa/artifacts/state-isolation/isolation/run', 'isolation', (), 'sqlite'),
                 (root / '.qa/artifacts/state-isolation/.qa/daily-state-isolation/cli/run', 'cli', (), 'sqlite'),
+                (root / '.qa/artifacts/fuzz/run', 'fuzz', (), 'sqlite'),
                 (root / '.qa/artifacts/state-isolation/plugin-lifecycle/run', 'plugin-lifecycle', (), 'sqlite'),
                 (root / '.qa/artifacts/pg/mixed/run', 'endurance', (), 'postgresql'),
                 (root / '.qa/artifacts/pg/state/run', 'state', (), 'postgresql'),
@@ -1372,8 +1406,9 @@ class MixedScheduleTest(unittest.TestCase):
                 report = json.loads((root / '.qa/daily-coverage/e2e-coverage-report.json').read_text())
                 return report['coverage_json']
 
-            self.assertEqual(len(core_inputs()), 7)
-            self.assertIn('Coverage inputs: 7', summary_text)
+            self.assertIn('.qa/artifacts/fuzz/run/gate/e2e-coverage.json', core_inputs())
+            self.assertEqual(len(core_inputs()), 8)
+            self.assertIn('Coverage inputs: 8', summary_text)
             for workload in ('mixed', 'faults'):
                 partial = subprocess.run(
                     ['bash', '-e', '-c', aggregate_cmd],
@@ -1383,7 +1418,7 @@ class MixedScheduleTest(unittest.TestCase):
                     env={**env, 'WORKLOAD': workload},
                 )
                 self.assertEqual(partial.returncode, 0, partial.stderr)
-                self.assertEqual(len(core_inputs()), 6)
+                self.assertEqual(len(core_inputs()), 7)
                 self.assertFalse(any('/contracts/' in path for path in core_inputs()))
 
             gate = root / '.qa/artifacts/api/gate'

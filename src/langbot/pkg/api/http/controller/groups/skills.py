@@ -214,7 +214,7 @@ class SkillsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def write_skill_file(skill_name: str, path: str, request_context: RequestContext) -> quart.Response:
-            data = await quart.request.json
+            data = await group.require_json_object()
             content = data.get('content', '')
             base_revision = str(data.get('base_revision', '') or '').strip() or None
             if content is None:
@@ -253,7 +253,7 @@ class SkillsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def install_skill_from_github(request_context: RequestContext) -> quart.Response:
-            data = await quart.request.json
+            data = await group.require_json_object()
             required_fields = ['asset_url', 'owner', 'repo']
             for field in required_fields:
                 if field not in data or not data[field]:
@@ -280,7 +280,7 @@ class SkillsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def preview_skill_from_github(request_context: RequestContext) -> quart.Response:
-            data = await quart.request.json
+            data = await group.require_json_object()
             required_fields = ['asset_url', 'owner', 'repo']
             for field in required_fields:
                 if field not in data or not data[field]:

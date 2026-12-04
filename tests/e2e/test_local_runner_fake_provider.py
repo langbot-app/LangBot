@@ -669,7 +669,7 @@ def test_local_runner_shared_provider_counts_and_group_history(
     monkeypatch.setenv('LITELLM_LOCAL_MODEL_COST_MAP', 'True')
     from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message
     from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester
-    from tools.entrypoints.mock_llm import MockServer
+    from tools.base.fake_llm import MockServer
 
     record_path = local_agent_e2e_tmpdir / 'shared-provider-requests.jsonl'
     with MockServer(('127.0.0.1', 0), {'gpt-4o': {'steps': [{'content': 'CONCURRENT_OK'}]}}, record_path) as server:
@@ -1420,7 +1420,8 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(
                 'retrieval-top-k': 1,
                 'max-tool-iterations': 4,
                 'tool-execution-mode': 'serial',
-                'context-window-tokens': 950,
+                # Room for the local-time and reminder guidance in the system prompt.
+                'context-window-tokens': 1050,
                 'context-reserve-tokens': 300,
                 'context-keep-recent-tokens': 140,
                 'context-summary-tokens': 260,

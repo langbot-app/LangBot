@@ -75,6 +75,7 @@ from langbot_plugin.entities.io.context import (
     PluginWorkerPolicy,
     RuntimeIdentity,
 )
+from langbot_plugin.entities.io.actions.enums import LangBotToRuntimeAction
 from ..core import taskmgr
 from ..entity.persistence import bstorage as persistence_bstorage
 from ..entity.persistence import plugin as persistence_plugin
@@ -493,6 +494,71 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         # Unit-level and explicitly injected handlers do not own a transport.
         # A managed transport must also have completed its handshake.
         return self._transport_task is None or self._connected.is_set()
+
+    async def trigger_scheduled_task(
+        self,
+        binding: InstallationBinding,
+        *,
+        task_uuid: str,
+        run_uuid: str,
+        occurrence_key: str,
+        handler_key: str,
+        payload: dict[str, Any],
+        trigger_source: str,
+        scheduled_for: Any,
+        attempt: int,
+        timeout: float,
+    ) -> dict[str, Any]:
+        """Dispatch a Core-owned scheduled callback under one installation binding."""
+        if not self._runtime_available():
+            raise PluginRuntimeNotConnectedError('Plugin runtime is not connected')
+        runtime_handler = self._runtime_handler()
+        data = {
+            'task_uuid': task_uuid,
+            'run_uuid': run_uuid,
+            'occurrence_key': occurrence_key,
+            'handler_key': handler_key,
+            'payload': payload,
+            'trigger_source': trigger_source,
+            'scheduled_for': scheduled_for.isoformat() if hasattr(scheduled_for, 'isoformat') else scheduled_for,
+            'attempt': attempt,
+        }
+        with runtime_handler.installation_scope(binding):
+            return await runtime_handler.call_action(
+                LangBotToRuntimeAction.TRIGGER_SCHEDULED_TASK,
+                data,
+                timeout=timeout,
+                action_context=binding,
+                cancel_peer_on_cancel=True,
+            )
+
+    async def get_installation_binding(self, workspace_uuid: str, installation_uuid: str):
+        """Return the current binding for a scheduled plugin installation."""
+        state = self._known_desired_states.get(installation_uuid)
+        if state is not None:
+            binding = state.binding
+            return binding if binding.workspace_uuid == workspace_uuid else None
+        try:
+            result = await self.ap.persistence_mgr.execute_async(
+                sqlalchemy.select(persistence_plugin.PluginSetting).where(
+                    persistence_plugin.PluginSetting.workspace_uuid == workspace_uuid,
+                    persistence_plugin.PluginSetting.installation_uuid == installation_uuid,
+                )
+            )
+            setting = result.scalar_one_or_none()
+            if setting is None:
+                return None
+            execution = await self.ap.workspace_service.get_execution_binding(workspace_uuid)
+            binding = self._binding_from_setting(execution, setting)
+            if getattr(self, 'handler', None) is not None:
+                self.handler.register_installation_binding(
+                    binding,
+                    plugin_author=setting.plugin_author,
+                    plugin_name=setting.plugin_name,
+                )
+            return binding
+        except Exception:
+            return None
 
     def _load_worker_policy(self) -> PluginWorkerPolicy:
         """Validate the instance policy without consulting plugin manifests."""
@@ -1177,6 +1243,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             settings = await self._load_workspace_settings(execution_context)
             desired_states = await self._load_workspace_desired_states(execution_context, settings=settings)
             desired_by_uuid = {state.binding.installation_uuid: state for state in desired_states}
+            settings_by_uuid = {setting.installation_uuid: setting for setting in settings}
             previous_ids = set(self._workspace_installations.get(execution_context.workspace_uuid, set()))
             for installation_uuid in previous_ids - set(desired_by_uuid):
                 changed = True
@@ -1190,7 +1257,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             for installation_uuid, desired in desired_by_uuid.items():
                 if self._known_desired_states.get(installation_uuid) == desired:
                     continue
-                setting = next(item for item in settings if item.installation_uuid == installation_uuid)
+                setting = settings_by_uuid.get(installation_uuid)
+                if setting is None:
+                    # Preserve the legacy StopIteration behavior for malformed
+                    # state while keeping the normal path O(1).
+                    setting = next(item for item in settings if item.installation_uuid == installation_uuid)
                 if setting.permission_declaration is None:
                     from ..api.application.plugin_permissions import warn_compatibility
 
@@ -1802,9 +1873,9 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if not plugin_author or not plugin_name:
             return
 
-        deadline = time.time() + timeout
+        deadline = time.monotonic() + timeout
         last_error: Exception | None = None
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             try:
                 plugin = await self.get_plugin_info(plugin_author, plugin_name)
                 if plugin is not None:
@@ -2581,8 +2652,16 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if task_context is not None:
             task_context.set_current_action('validating plugin package')
             task_context.metadata['progress_percent'] = 32
-        install_info, verified_certificate = self._admit_plugin_archive(file_bytes, install_info)
-        manifest_author, manifest_name = self._inspect_plugin_package(file_bytes, task_context)
+        install_info, verified_certificate = await asyncio.to_thread(
+            self._admit_plugin_archive,
+            file_bytes,
+            install_info,
+        )
+        manifest_author, manifest_name = await asyncio.to_thread(
+            self._inspect_plugin_package,
+            file_bytes,
+            task_context,
+        )
         if not manifest_author or not manifest_name:
             raise ValueError('Plugin package manifest identity is missing')
         if plugin_author and plugin_author != manifest_author:
@@ -2590,7 +2669,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if plugin_name and plugin_name != manifest_name:
             raise ValueError('Plugin package name does not match the requested plugin')
         plugin_author, plugin_name = manifest_author, manifest_name
-        manifest, _, _ = inspect_plugin_archive_metadata(file_bytes, require_manifest=True)
+        manifest, _, _ = await asyncio.to_thread(
+            inspect_plugin_archive_metadata,
+            file_bytes,
+            require_manifest=True,
+        )
         status = compatibility(manifest)
         if status['status'] in {'invalid', 'incompatible'} and install_info.get('allow_incompatible') is not True:
             raise incompatible_package(status)
@@ -2772,6 +2855,10 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         execution_context, setting = await self._setting_for_plugin(plugin_author, plugin_name)
         binding = self._binding_from_setting(execution_context, setting)
         self._invalidate_workspace_caches(execution_context.workspace_uuid)
+        schedule_repository = getattr(getattr(self.ap, 'scheduler_mgr', None), 'repository', None)
+        archive_plugin_tasks = getattr(schedule_repository, 'archive_plugin_tasks', None)
+        if callable(archive_plugin_tasks):
+            await archive_plugin_tasks(execution_context.workspace_uuid, binding.installation_uuid)
         is_legacy_oss = self.runtime_profile == 'oss_dev' and (
             not isinstance(setting.install_info, dict)
             or setting.install_info.get('_artifact_storage') != _PLUGIN_ARTIFACT_STORAGE_MARKER
@@ -2853,6 +2940,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
 
         execution_context = await self._current_execution_context()
         settings = await self._load_workspace_settings(execution_context)
+        settings_by_plugin_id = {f'{setting.plugin_author}/{setting.plugin_name}': setting for setting in settings}
         for setting in settings:
             plugin_id = f'{setting.plugin_author}/{setting.plugin_name}'
             if (
@@ -2862,13 +2950,18 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             ):
                 plugins.append(self._pending_plugin_info(setting))
                 seen_plugin_ids.add(plugin_id)
-            from ..api.application.plugin_permissions import permission_status
+        from ..api.application.plugin_permissions import permission_status
 
-            for plugin in plugins:
-                metadata = plugin.get('manifest', {}).get('manifest', {}).get('metadata', {})
-                if plugin_id == f'{metadata.get("author", "")}/{metadata.get("name", "")}':
-                    plugin['permission_status'] = permission_status(self.ap, setting)
-                    self._apply_setting_install_source(plugin, setting)
+        plugins_by_id = {}
+        for plugin in plugins:
+            metadata = plugin.get('manifest', {}).get('manifest', {}).get('metadata', {})
+            plugin_id = f'{metadata.get("author", "")}/{metadata.get("name", "")}'
+            plugins_by_id[plugin_id] = plugin
+        for plugin_id, setting in settings_by_plugin_id.items():
+            plugin = plugins_by_id.get(plugin_id)
+            if plugin is not None:
+                plugin['permission_status'] = permission_status(self.ap, setting)
+                self._apply_setting_install_source(plugin, setting)
 
         # Filter plugins by component kinds if specified
         if component_kinds is not None:
@@ -3318,7 +3411,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         package = await self._load_artifact_package(execution_context, setting.artifact_digest)
         if package is None:
             raise ValueError('The installed plugin package is missing; reinstall the plugin and try again')
-        manifest, _, _ = inspect_plugin_archive_metadata(package, require_manifest=True)
+        manifest, _, _ = await asyncio.to_thread(
+            inspect_plugin_archive_metadata,
+            package,
+            require_manifest=True,
+        )
         metadata = (manifest or {}).get('metadata') or {}
         version = str(metadata.get('version') or '')
         return {

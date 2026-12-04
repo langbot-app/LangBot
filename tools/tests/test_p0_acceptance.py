@@ -8,7 +8,7 @@ import unittest
 
 import yaml
 
-from scripts.p0_acceptance_scope import select
+from scripts.build.p0_acceptance_scope import select
 
 
 class TestP0Scope(unittest.TestCase):
@@ -99,7 +99,7 @@ class TestP0Scope(unittest.TestCase):
             git('commit', '-qm', 'move backend out of src')
             output = repo / 'changes'
             subprocess.run(
-                [sys.executable, str(root / 'scripts/p0_acceptance_scope.py')],
+                [sys.executable, str(root / 'scripts/build/p0_acceptance_scope.py')],
                 cwd=repo,
                 env={
                     **os.environ,
@@ -191,7 +191,7 @@ class TestP0Scope(unittest.TestCase):
 
             output = base_dir / 'changes'
             subprocess.run(
-                [sys.executable, str(root / 'scripts/p0_acceptance_scope.py')],
+                [sys.executable, str(root / 'scripts/build/p0_acceptance_scope.py')],
                 cwd=repo,
                 env={
                     **os.environ,
@@ -222,7 +222,7 @@ class TestP0Scope(unittest.TestCase):
 
             output.unlink()
             subprocess.run(
-                [sys.executable, str(root / 'scripts/p0_acceptance_scope.py')],
+                [sys.executable, str(root / 'scripts/build/p0_acceptance_scope.py')],
                 cwd=repo,
                 env={
                     **os.environ,
@@ -245,7 +245,7 @@ class TestP0Scope(unittest.TestCase):
             subprocess.check_output(['git', 'clone', '--depth', '1', f'file://{repo}', str(shallow)], text=True)
             shallow_output = base_dir / 'shallow-changes'
             subprocess.run(
-                [sys.executable, str(root / 'scripts/p0_acceptance_scope.py')],
+                [sys.executable, str(root / 'scripts/build/p0_acceptance_scope.py')],
                 cwd=shallow,
                 env={
                     **os.environ,

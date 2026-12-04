@@ -1,5 +1,7 @@
 # Docker Compose configuration for LangBot
 # For Kubernetes deployment, see kubernetes.yaml and the deployment guide at https://langbot.app/docs
+name: langbot
+
 services:
 
   langbot_plugin_runtime:

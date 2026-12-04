@@ -1,0 +1,21 @@
+{
+  "mock-skill-exec": {
+    "substitute_mock_scope": true,
+    "steps": [
+      {
+        "tool_calls": [
+          {
+            "name": "activate",
+            "arguments": {
+              "skill_name": "{mock_scope}"
+            }
+          }
+        ]
+      },
+      {
+        "expect_tool_output": "LANGBOT_SKILL_INSTRUCTIONS_MARKER",
+        "content": "LANGBOT_SKILL_EXEC_OK"
+      }
+    ]
+  }
+}

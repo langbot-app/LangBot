@@ -7,47 +7,11 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
 
 import yaml
 
 
-def parse_postgresql_url(value: str) -> dict:
-    """Parse the supported regression PostgreSQL DSN into Core config fields."""
-    if not isinstance(value, str) or not value:
-        raise ValueError('PostgreSQL database URL must be a non-empty string')
-    try:
-        parsed = urlsplit(value)
-        if parsed.scheme.lower() not in {'postgresql', 'postgresql+asyncpg'}:
-            raise ValueError('database URL must use postgresql or postgresql+asyncpg')
-        if parsed.fragment:
-            raise ValueError('database URL contains an invalid fragment')
-        host = parsed.hostname
-        user = unquote(parsed.username or '')
-        password = unquote(parsed.password or '')
-        if not parsed.path.startswith('/') or parsed.path.count('/') != 1:
-            raise ValueError('database URL must contain exactly one database path segment')
-        database = unquote(parsed.path[1:])
-        port = 5432 if parsed.port is None else parsed.port
-        query = parse_qs(parsed.query, keep_blank_values=True)
-        sslmode = query.get('sslmode', [None])[-1]
-        ssl = query.get('ssl', [None])[-1]
-        if sslmode is not None and ssl is not None and ssl != sslmode:
-            raise ValueError('database URL cannot specify conflicting ssl and sslmode options')
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f'Invalid PostgreSQL database URL: {exc}') from None
-    if not host or not user or not database or '/' in database or any(character.isspace() for character in database):
-        raise ValueError('PostgreSQL database URL must include host, user, and database')
-    if not 1 <= port <= 65535:
-        raise ValueError('PostgreSQL database URL port must be between 1 and 65535')
-    return {
-        'url': value,
-        'host': host,
-        'port': port,
-        'user': user,
-        'password': password,
-        'database': database,
-    }
+from tools.base.env import parse_postgresql_url  # noqa: F401
 
 
 def create_minimal_config(tmpdir: Path, port: int = 15300, database_url: str | None = None) -> Path:

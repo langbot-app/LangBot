@@ -14,9 +14,10 @@ from unittest.mock import patch
 
 import yaml
 
-from tools.entrypoints.regression_job import Job, load_profile, main
-from tools.regression.regression_scenarios import ExecutionWindow
-from tools.entrypoints.regression_suite import Suite
+from tools.runners.regression_job import main
+from tools.runners.job_engine import Job, load_profile
+from tools.runners.scenarios import ExecutionWindow
+from tools.runners.suite_engine import Suite
 from tools.tests.test_regression_suite import FAKE_CLI, profile
 
 
@@ -97,7 +98,7 @@ class JobTests(unittest.TestCase):
             root = Path(folder)
             job = ControlledJob({}, profile(), root / 'profile.json', root / 'run', 'unused')
             with patch(
-                'tools.entrypoints.regression_job.prepare_published_plugins',
+                'tools.runners.job_engine.prepare_published_plugins',
                 side_effect=RuntimeError('release unavailable'),
             ):
                 result = job.run()
@@ -126,7 +127,7 @@ class JobTests(unittest.TestCase):
                 load_profile(path)
 
     def test_validate_applies_phase_overrides_before_checking_worker_limit(self):
-        from tools.entrypoints.regression_suite import main as suite_main
+        from tools.runners.regression_suite import main as suite_main
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -221,10 +222,8 @@ class JobTests(unittest.TestCase):
                 self.assertTrue((job.deploy / 'data').exists())
                 self.assertFalse(any('uninstall' in call for call in job.calls))
                 with (
-                    patch.object(
-                        sys, 'argv', ['tools.entrypoints.regression_job', 'cleanup', '--output', str(job.output)]
-                    ),
-                    patch('tools.entrypoints.regression_job.Job', return_value=job),
+                    patch.object(sys, 'argv', ['tools.runners.regression_job', 'cleanup', '--output', str(job.output)]),
+                    patch('tools.runners.job_engine.Job', return_value=job),
                 ):
                     main()
                 self.assertFalse((job.deploy / 'data').exists())
@@ -289,7 +288,7 @@ class JobTests(unittest.TestCase):
                     patch.object(job, 'prepare', side_effect=prepare),
                     patch.object(job, 'collect', side_effect=lambda: events.append('collect')),
                     patch.object(job, 'cleanup', side_effect=lambda: events.append('teardown')),
-                    patch('tools.regression.observations.read_endpoint_snapshot', return_value={'http.ok': 1}),
+                    patch('tools.base.observations.read_endpoint_snapshot', return_value={'http.ok': 1}),
                 ):
                     result = job.run()
                 self.assertFalse(result['passed'])

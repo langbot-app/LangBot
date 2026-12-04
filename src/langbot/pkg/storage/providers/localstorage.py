@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import os
-import aiofiles
 import shutil
 
 from ...core import app
-
+from ...utils import bounded_executor
 from .. import provider
 
 
@@ -14,20 +13,25 @@ LOCAL_STORAGE_PATH = os.path.join('data', 'storage')
 
 
 def _safe_resolve(base: str, key: str) -> str:
-    """Resolve *key* under *base* and ensure the result stays inside *base*.
+    """Resolve *key* under *base* and require a strict descendant of *base*."""
+    if not isinstance(key, str) or not key or '\x00' in key:
+        raise ValueError('Storage key must be a non-empty path without NUL bytes')
 
-    Raises ``ValueError`` if the resolved path escapes the storage root
-    (e.g. via absolute paths, ``..`` components, or symlinks).
-    """
-    # os.path.realpath resolves symlinks and normalises the path.
     resolved = os.path.realpath(os.path.join(base, key))
     canonical_base = os.path.realpath(base)
-    # The resolved path must be *strictly* inside the base directory (or equal
-    # to it only for directory operations).  We append os.sep so that a base of
-    # "/data/storage" does not match "/data/storage_evil".
-    if not (resolved == canonical_base or resolved.startswith(canonical_base + os.sep)):
+    if not resolved.startswith(canonical_base + os.sep):
         raise ValueError(f'Path traversal detected: key {key!r} resolves outside storage root')
     return resolved
+
+
+def _write_file(path: str, value: bytes) -> None:
+    with open(path, 'wb') as file:
+        file.write(value)
+
+
+def _read_file(path: str, max_bytes: int) -> bytes:
+    with open(path, 'rb') as file:
+        return file.read(max_bytes + 1)
 
 
 class LocalStorageProvider(provider.StorageProvider):
@@ -43,9 +47,8 @@ class LocalStorageProvider(provider.StorageProvider):
     ):
         resolved = await asyncio.to_thread(_safe_resolve, LOCAL_STORAGE_PATH, key)
         parent = os.path.dirname(resolved)
-        await asyncio.to_thread(os.makedirs, parent, exist_ok=True)
-        async with aiofiles.open(resolved, 'wb') as f:
-            await f.write(value)
+        await bounded_executor.run_blocking_atomic(os.makedirs, parent, exist_ok=True)
+        await bounded_executor.run_blocking_atomic(_write_file, resolved, value)
 
     async def load(
         self,
@@ -61,8 +64,7 @@ class LocalStorageProvider(provider.StorageProvider):
     ) -> bytes:
         max_bytes = provider.normalize_read_limit(max_bytes)
         resolved = await asyncio.to_thread(_safe_resolve, LOCAL_STORAGE_PATH, key)
-        async with aiofiles.open(resolved, 'rb') as f:
-            value = await f.read(max_bytes + 1)
+        value = await bounded_executor.run_blocking_atomic(_read_file, resolved, max_bytes)
         if len(value) > max_bytes:
             raise ValueError(f'Storage object exceeds the {max_bytes}-byte read limit')
         return value
@@ -72,21 +74,21 @@ class LocalStorageProvider(provider.StorageProvider):
         key: str,
     ) -> bool:
         resolved = await asyncio.to_thread(_safe_resolve, LOCAL_STORAGE_PATH, key)
-        return await asyncio.to_thread(os.path.exists, resolved)
+        return await bounded_executor.run_blocking_atomic(os.path.exists, resolved)
 
     async def delete(
         self,
         key: str,
     ):
         resolved = await asyncio.to_thread(_safe_resolve, LOCAL_STORAGE_PATH, key)
-        await asyncio.to_thread(os.remove, resolved)
+        await bounded_executor.run_blocking_atomic(os.remove, resolved)
 
     async def size(
         self,
         key: str,
     ) -> int:
         resolved = await asyncio.to_thread(_safe_resolve, LOCAL_STORAGE_PATH, key)
-        return await asyncio.to_thread(os.path.getsize, resolved)
+        return await bounded_executor.run_blocking_atomic(os.path.getsize, resolved)
 
     async def delete_dir_recursive(
         self,
@@ -97,5 +99,5 @@ class LocalStorageProvider(provider.StorageProvider):
             LOCAL_STORAGE_PATH,
             dir_path,
         )
-        if await asyncio.to_thread(os.path.exists, resolved):
-            await asyncio.to_thread(shutil.rmtree, resolved)
+        if await bounded_executor.run_blocking_atomic(os.path.exists, resolved):
+            await bounded_executor.run_blocking_atomic(shutil.rmtree, resolved)

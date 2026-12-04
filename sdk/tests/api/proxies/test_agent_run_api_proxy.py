@@ -579,6 +579,45 @@ class TestRunnerAPIProxyResourceValidation:
         assert "query_id" not in data
 
     @pytest.mark.anyio
+    async def test_call_tool_uses_remaining_run_budget_beyond_180s(self):
+        """A long run deadline lets a tool call run past the old 180s cap."""
+        mock_handler = MockHandler()
+        mock_handler.call_action_mock.return_value = {"result": {"status": "success"}}
+        ctx = create_mock_context(
+            deadline_at=time.time() + 600, tools=[{"tool_name": "slow_tool"}]
+        )
+        proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=mock_handler)
+
+        await proxy.call_tool("slow_tool", {})
+
+        timeout = mock_handler.call_action_mock.call_args[0][2]
+        assert 590 < timeout <= 600
+
+    @pytest.mark.anyio
+    async def test_call_tool_is_bounded_by_short_run_deadline(self):
+        mock_handler = MockHandler()
+        mock_handler.call_action_mock.return_value = {"result": {"status": "success"}}
+        ctx = create_mock_context(
+            deadline_at=time.time() + 20, tools=[{"tool_name": "slow_tool"}]
+        )
+        proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=mock_handler)
+
+        await proxy.call_tool("slow_tool", {})
+
+        assert mock_handler.call_action_mock.call_args[0][2] <= 20
+
+    @pytest.mark.anyio
+    async def test_call_tool_without_deadline_keeps_default_ceiling(self):
+        mock_handler = MockHandler()
+        mock_handler.call_action_mock.return_value = {"result": {"status": "success"}}
+        ctx = create_mock_context(tools=[{"tool_name": "slow_tool"}])
+        proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=mock_handler)
+
+        await proxy.call_tool("slow_tool", {})
+
+        assert mock_handler.call_action_mock.call_args[0][2] == 180.0
+
+    @pytest.mark.anyio
     async def test_call_tool_with_unauthorized_tool_raises_error(self):
         """call_tool raises PermissionDeniedError when tool is NOT authorized."""
         mock_handler = MockHandler()

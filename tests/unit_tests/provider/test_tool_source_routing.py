@@ -200,7 +200,7 @@ async def test_plugin_tool_loader_logs_leveled_exception_without_raw_stderr(caps
     import io
     import logging
     from langbot_plugin.utils.log import ServiceFormatter
-    from tools.regression.service_logs import records as parse_service_logs
+    from tools.base.service_logs import records as parse_service_logs
 
     stream = io.StringIO()
     log_handler = logging.StreamHandler(stream)

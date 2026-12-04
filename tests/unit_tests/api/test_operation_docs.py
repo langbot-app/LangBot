@@ -48,11 +48,13 @@ def in_scope_operation_ids(operations_by_id: dict[str, Operation]) -> set[str]:
             or op_id == 'system.info'
             or op_id == 'task.get'
             or op_id == 'workspace.language.get'
+            or op_id == 'workspace.timezone.get'
             or op_id.startswith('workspace.sandbox.')
             or op_id.startswith('bot.')
             or op_id.startswith('adapter.')
             or op_id.startswith('agent.')
             or op_id.startswith('pipeline.')
+            or op_id.startswith('workflow.')
             or op_id.startswith('knowledge.')
             or op_id.startswith('plugin.')
             or op_id.startswith('mcp.')
@@ -63,6 +65,9 @@ def in_scope_operation_ids(operations_by_id: dict[str, Operation]) -> set[str]:
             or op_id.startswith('provider.')
             or op_id.startswith('requester.')
             or op_id.startswith('artifact.')
+            or op_id.startswith('web.')
+            or op_id.startswith(('assistant.sandbox.', 'assistant.records.'))
+            or (op_id.startswith('schedule.') and not op_id.startswith('schedule.self.'))
         ):
             in_scope.add(op_id)
     return in_scope
@@ -115,7 +120,7 @@ def test_restricted_exposure_operations(all_application_operations: list[Operati
             assert doc.exposure == 'none', f"Streaming operation {op_id} must have exposure='none'"
 
         if (
-            op_id.startswith('assistant.')
+            op_id.startswith('assistant.sandbox.')
             or op_id.startswith('api_key.')
             or op_id.startswith('workspace.sandbox.')
             or op_id.startswith('workspace.member.')

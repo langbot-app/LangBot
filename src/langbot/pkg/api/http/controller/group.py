@@ -5,13 +5,12 @@ import asyncio
 import typing
 import enum
 import quart
-import sqlalchemy.exc
 import time
 import traceback
 import inspect
 import uuid
 from quart.typing import RouteCallable
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import BadRequest, HTTPException
 
 from ....utils import constants
 from ....telemetry import usage
@@ -21,7 +20,7 @@ from ....workspace.errors import WorkspaceNotFoundError
 from ....cloud.entitlements import EntitlementUnavailableError
 from ....core.errors import TaskCapacityError
 from ....rag.errors import KnowledgeIngestionInProgressError
-from ....plugin.errors import PluginRuntimeNotConnectedError
+from ....plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError
 from ...application.contracts import ApplicationAPIException
 from ....provider.modelmgr.codex_errors import CodexProviderError
 from ....i18n import DEFAULT_LANGUAGE, language, language_scope, t, error_text
@@ -36,6 +35,7 @@ from ..authz import (
     require_permission,
 )
 from ..context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from ..service.auth_errors import is_transient_database_error
 from ....cloud.support_admin import SupportAdminSessionError
 
 if typing.TYPE_CHECKING:
@@ -61,6 +61,14 @@ def group_class(name: str, path: str) -> typing.Callable[[typing.Type[RouterGrou
         return cls
 
     return decorator
+
+
+async def require_json_object() -> dict:
+    """Read a route's object payload without imposing a schema on raw ingress or uploads."""
+    body = await quart.request.get_json()
+    if not isinstance(body, dict):
+        raise BadRequest('JSON object required')
+    return body
 
 
 class AuthType(enum.Enum):
@@ -315,7 +323,7 @@ class RouterGroup(abc.ABC):
                         return self.http_status(403, 'entitlement_unavailable', str(e))
                     if isinstance(e, AuthorizationError):
                         return self.http_status(e.status_code, e.error_code, str(e))
-                    if isinstance(e, WorkspaceNotFoundError):
+                    if isinstance(e, (WorkspaceNotFoundError, PluginNotInstalledError)):
                         return self.http_status(404, 'resource_not_found', 'Resource not found')
                     if isinstance(e, MembershipPermissionError):
                         return self.http_status(403, e.code, str(e))
@@ -744,13 +752,10 @@ class RouterGroup(abc.ABC):
                 TaskCapacityError,
                 OSError,  # includes socket.gaierror, ConnectionError, TimeoutError
                 asyncio.TimeoutError,
-                sqlalchemy.exc.OperationalError,
-                sqlalchemy.exc.InterfaceError,
-                sqlalchemy.exc.TimeoutError,
             ),
         ):
             return True
-        return False
+        return is_transient_database_error(error)
 
     def _auth_error_response(self, error: Exception) -> typing.Any:
         if self._is_transient_auth_failure(error):

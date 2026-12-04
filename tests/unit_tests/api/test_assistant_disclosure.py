@@ -33,6 +33,7 @@ from langbot.pkg.api.http.service.assistant_disclosure import (
     workspace_search,
 )
 from langbot.pkg.api.http.service.assistant_tools import (
+    SANDBOX_TOOLS,
     TOOLS,
     tool_definitions,
 )
@@ -107,23 +108,36 @@ def mock_app():
 # 1. 工具名不重复
 def test_tool_names_not_duplicated():
     ctx = make_context(manage=True, audit=True)
-    defs = tool_definitions(ctx)
+    defs = tool_definitions(ctx, sandbox=True)
     names = [tool.name for tool in defs]
 
     assert len(names) == len(set(names)), f'Tool names contain duplicates: {names}'
-    assert (
-        set(names)
-        == set(TOOLS)
-        == {
-            'workspace_search',
-            'workspace_describe',
-            'workspace_call',
-            'present_setup_plan',
-            'assistant_skill_list',
-            'assistant_skill_read',
-            'assistant_todo',
-        }
-    )
+    assert set(names) == set(TOOLS)
+    assert set(TOOLS) == {
+        'workspace_search',
+        'workspace_describe',
+        'workspace_call',
+        'present_setup_plan',
+        'workflow_guide',
+        'get_workflow',
+        'start_workflow',
+        'check_workflow',
+        'save_workflow',
+        'open_page',
+        'web_search',
+        'web_fetch',
+        'repository_files',
+        'assistant_skill_list',
+        'assistant_skill_read',
+        'assistant_todo',
+        *SANDBOX_TOOLS,
+    }
+    assert SANDBOX_TOOLS.isdisjoint(tool.name for tool in tool_definitions(ctx))
+
+
+def test_saving_a_workflow_is_always_confirmed():
+    assert is_write('save_workflow', {}) is True
+    assert not any(is_write(name, {}) for name in TOOLS if name != 'save_workflow')
 
 
 # 2. 只有 view 权限的成员搜不到写操作

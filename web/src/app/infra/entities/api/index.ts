@@ -239,7 +239,7 @@ export interface ApiRespPipelines {
 }
 
 export type AgentKind =
-  'agent' | 'pipeline' | 'event_processor' | 'command_processor';
+  'agent' | 'pipeline' | 'event_processor' | 'command_processor' | 'workflow';
 
 export interface RunnerDescriptor {
   id: string;
@@ -385,6 +385,19 @@ export interface GetAgentMetadataResponseData {
   }>;
 }
 
+/** One operation of LangBot's own API that a workflow step may use. */
+export interface WorkflowOperation {
+  id: string;
+  group: I18nObject;
+  label: I18nObject;
+  summary: string;
+  risk: 'read' | 'write' | 'dangerous';
+  side_effect: boolean;
+  /** Whether this member may add it to a workflow. */
+  grantable: boolean;
+  input_schema: Record<string, unknown>;
+}
+
 export interface AgentPlatformTool {
   name: string;
   api: string;
@@ -395,6 +408,8 @@ export interface AgentPlatformTool {
   description: I18nObject;
   event_patterns: string[];
   parameters: Record<string, unknown>;
+  /** `langbot` when LangBot serves it for every bot (reminders), not an adapter API. */
+  provided_by?: 'langbot' | 'adapter';
 }
 
 export interface Pipeline {
@@ -418,6 +433,13 @@ export interface ApiRespPlatformAdapter {
   adapter: Adapter;
 }
 
+export interface ProactiveMessaging {
+  level: 'yes' | 'limited' | 'unknown';
+  notes: I18nObject[];
+  source: string | null;
+  checked: string;
+}
+
 export interface Adapter {
   name: string;
   label: I18nObject;
@@ -429,9 +451,11 @@ export interface Adapter {
     community_maintained?: boolean;
     help_links?: Record<string, string>;
     supported_events?: string[];
-    supported_apis?: string[];
+    supported_apis?: { required?: string[]; optional?: string[] };
     command_registration?: PlatformCommandCapability;
-    platform_specific_apis?: { action: string }[];
+    platform_specific_apis?: { action: string; description?: I18nObject }[];
+    /** Whether the platform lets a bot write first, and its limits. */
+    proactive?: ProactiveMessaging;
     config: IDynamicFormItemSchema[];
   };
 }
@@ -526,6 +550,8 @@ export interface PlatformCommandSync {
 
 export interface PluginProcessorBinding {
   processor_uuid: string;
+  /** A workflow that listens along; plugin processors leave this out. */
+  kind?: 'workflow';
   enabled: boolean;
 }
 
@@ -808,6 +834,7 @@ export interface PluginReorderElement {
 export interface SystemLimitation {
   max_bots: number;
   max_pipelines: number;
+  max_workflows?: number;
   max_extensions: number;
   max_knowledge_bases?: number;
   /** When non-empty, every pipeline is forced to this Box sandbox-scope
@@ -1223,7 +1250,276 @@ export interface ApiRespToolDetail {
   };
 }
 
-// Skills
+// ============ Workflow Types ============
+export type WorkflowStepType =
+  | 'start'
+  | 'agent'
+  | 'call'
+  | 'tool'
+  | 'operation'
+  | 'ask'
+  | 'llm'
+  | 'classify'
+  | 'extract'
+  | 'condition'
+  | 'remember'
+  | 'set'
+  | 'transform'
+  | 'reply'
+  | 'send'
+  | 'http'
+  | 'handoff'
+  | 'knowledge'
+  | 'tts'
+  | 'asr'
+  | 'random'
+  | 'code'
+  | 'history'
+  | 'platform'
+  | 'loop'
+  | 'delay'
+  | 'table';
+
+export interface WorkflowStep {
+  id: string;
+  type: WorkflowStepType;
+  name: string;
+  config: Record<string, unknown>;
+  /** Place on the canvas. */
+  position?: WorkflowPosition;
+}
+
+export interface WorkflowPosition {
+  x: number;
+  y: number;
+}
+
+export interface WorkflowEdge {
+  from: string;
+  to: string;
+  branch?: string;
+}
+
+export type WorkflowSettingType =
+  'text' | 'number' | 'boolean' | 'choice' | 'list' | 'secret';
+
+/** A value steps read as `settings.<key>`; people change it without opening steps. */
+export interface WorkflowSetting {
+  key: string;
+  label: string;
+  type: WorkflowSettingType;
+  value: string;
+  options?: string;
+}
+
+export interface WorkflowGraph {
+  nodes: WorkflowStep[];
+  edges: WorkflowEdge[];
+  settings?: WorkflowSetting[];
+}
+
+export interface WorkflowTrigger {
+  type: 'message' | 'command' | 'schedule' | 'event' | 'webhook';
+  [key: string]: unknown;
+}
+
+export interface Workflow {
+  uuid: string;
+  name: string;
+  description?: string | null;
+  emoji?: string | null;
+  is_enabled?: boolean;
+  timezone?: string;
+  triggers?: WorkflowTrigger[];
+  graph: WorkflowGraph;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface WorkflowSummary {
+  uuid: string;
+  name: string;
+  description?: string | null;
+  emoji?: string | null;
+  is_enabled?: boolean;
+  /** Event patterns a bot route can send to this workflow. */
+  event_patterns?: string[];
+  step_count?: number;
+  updated_at?: string;
+}
+
+export interface WorkflowIssue {
+  code: string;
+  severity: 'error' | 'warning';
+  node_id?: string;
+  field?: string;
+}
+
+export interface ApiRespWorkflows {
+  workflows: WorkflowSummary[];
+}
+
+export interface ApiRespWorkflow {
+  workflow: Workflow;
+  issues: WorkflowIssue[];
+}
+
+/** A saved state of a workflow, newest first in lists. */
+export interface WorkflowVersion {
+  version: number;
+  name: string;
+  timezone: string;
+  saved_by: string | null;
+  /** `restore:<n>` when the version came from restoring version n. */
+  note: string | null;
+  step_count: number;
+  created_at: string | null;
+  graph?: WorkflowGraph;
+}
+
+export type DataTableColumnType = 'text' | 'number' | 'boolean' | 'date';
+
+export interface DataTableColumn {
+  key: string;
+  label: string;
+  type: DataTableColumnType;
+}
+
+export interface DataTable {
+  uuid: string;
+  name: string;
+  description: string;
+  columns: DataTableColumn[];
+  updated_at: string | null;
+  row_count?: number;
+}
+
+export type DataTableValue = string | number | boolean | null;
+
+export interface DataTableRow {
+  id: string;
+  values: Record<string, DataTableValue>;
+  created_at: string | null;
+}
+
+export interface DataTableFilter {
+  column: string;
+  op:
+    | 'equals'
+    | 'not_equals'
+    | 'contains'
+    | 'not_contains'
+    | 'gt'
+    | 'gte'
+    | 'lt'
+    | 'lte'
+    | 'is_empty'
+    | 'not_empty';
+  value?: DataTableValue;
+}
+
+export interface WorkflowStepRun {
+  seq: number;
+  node_id: string;
+  node_type: WorkflowStepType;
+  node_name: string;
+  status: 'completed' | 'failed' | 'skipped' | 'running';
+  branch?: string | null;
+  inputs?: Record<string, unknown>;
+  outputs?: Record<string, unknown>;
+  error?: string | null;
+  started_at?: string;
+  finished_at?: string;
+  duration_ms?: number;
+}
+
+export interface WorkflowHandoff {
+  target_type: 'chat' | 'agent' | 'workflow';
+  target_uuid: string;
+  name?: string;
+}
+
+export interface WorkflowExecution {
+  uuid: string;
+  workflow_uuid: string;
+  status: 'running' | 'completed' | 'failed' | 'waiting';
+  trigger: string;
+  input_text?: string | null;
+  bot_uuid?: string | null;
+  session_id?: string | null;
+  handoff?: WorkflowHandoff | null;
+  error?: string | null;
+  started_at?: string;
+  finished_at?: string | null;
+  duration_ms?: number | null;
+  steps?: WorkflowStepRun[];
+}
+
+export interface ApiRespWorkflowExecutions {
+  executions: WorkflowExecution[];
+  total: number;
+}
+
+export interface ApiRespWorkflowExecution {
+  execution: WorkflowExecution;
+}
+
+export interface WorkflowTestRequest {
+  text: string;
+  session_type: 'person' | 'group';
+  graph?: WorkflowGraph;
+  triggers?: WorkflowTrigger[];
+  /** Simulate a platform event instead of a message. */
+  event?: { type: string; data: Record<string, unknown> };
+  /** Run from this start step. */
+  start?: string;
+  /** Request body for a webhook start. */
+  payload?: Record<string, unknown>;
+  /** Continue a test conversation with what it remembered. */
+  session_id?: string;
+  memory?: Record<string, Record<string, unknown>>;
+  history?: WorkflowTestMessage[];
+  /** Requests and tools only pretend to run (default). */
+  simulate?: boolean;
+}
+
+export interface WorkflowTestMessage {
+  role: 'user' | 'bot';
+  text: string;
+  time: string;
+}
+
+export interface ApiRespWorkflowTest {
+  session_id?: string;
+  history?: WorkflowTestMessage[];
+  memory?: Record<string, Record<string, unknown>>;
+  execution_uuid: string;
+  status: WorkflowExecution['status'];
+  error?: string | null;
+  replies: string[];
+  handoff?: WorkflowHandoff | null;
+  steps: WorkflowStepRun[];
+}
+
+export interface CreateWorkflowRequest {
+  name: string;
+  description?: string;
+  emoji?: string;
+  is_enabled?: boolean;
+  timezone?: string;
+  graph?: WorkflowGraph;
+}
+
+export interface UpdateWorkflowRequest {
+  name?: string;
+  description?: string;
+  emoji?: string;
+  is_enabled?: boolean;
+  graph?: WorkflowGraph;
+  triggers?: WorkflowTrigger[];
+  timezone?: string;
+}
+
 export interface Skill {
   name: string;
   display_name?: string;
@@ -1260,3 +1556,25 @@ export type {
   PipelineExecutionDetail,
   ExecutionDetail,
 } from './monitoring-executions';
+
+/** How long the Workspace keeps assistant conversations and their turn records. */
+export interface AssistantRecordSettings {
+  /** 0 keeps them until they are deleted. */
+  retention_days: number;
+  max_retention_days: number;
+  /** Cloud may use records to improve the assistant; self-hosted never uploads them. */
+  deployment: 'oss' | 'cloud';
+}
+
+/** The sandbox of the workspace assistant; `state` says why it cannot be used. */
+export interface AssistantSandboxState {
+  state: string;
+  backend: string | null;
+  enabled: boolean;
+  network: boolean;
+  exists?: boolean;
+  awake?: boolean;
+  running?: boolean;
+  size_bytes?: number;
+  quota_bytes?: number;
+}

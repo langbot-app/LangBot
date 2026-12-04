@@ -81,6 +81,10 @@ class CoverageWorkflowTests(unittest.TestCase):
             select_core_tests(['tests/integration/persistence/test_migrations_postgres.py'], False, ROOT),
             (['tests/smoke'], ['tests/integration/persistence']),
         )
+        self.assertEqual(
+            select_core_tests(['tests/integration/box/test_box_integration.py'], False, ROOT),
+            (['tests/smoke'], []),
+        )
         for paths in ([], ['src/langbot/new_boundary.py'], ['tests/integration/persistence/test_removed.py']):
             with self.subTest(paths=paths):
                 self.assertEqual(select_core_tests(paths, False, ROOT), FULL)
@@ -123,14 +127,14 @@ class CoverageWorkflowTests(unittest.TestCase):
     def test_p0_image_covers_image_inputs_without_enabling_other_suites(self):
         import runpy
 
-        select = runpy.run_path(str(ROOT / 'scripts/p0_acceptance_scope.py'))['select']
+        select = runpy.run_path(str(ROOT / 'scripts/build/p0_acceptance_scope.py'))['select']
         for path in (
             'web/package.json',
             'web/pnpm-lock.yaml',
             '.github/actions/classify-test-changes/action.yml',
             '.github/actions/classify-test-changes/classify.py',
-            'scripts/stamp_build_revision.py',
-            'scripts/check_core_artifacts.py',
+            'scripts/build/stamp_build_revision.py',
+            'scripts/build/check_core_artifacts.py',
             'Dockerfile',
         ):
             with self.subTest(path=path):
@@ -188,7 +192,7 @@ class CoverageWorkflowTests(unittest.TestCase):
         flags = ('CORE', 'CORE_FULL', 'SDK', 'COMPATIBILITY', 'PERSISTENCE', 'PERMISSIONS', 'BOX', 'FRONTEND')
         cases = [
             ('pull_request', ['src/langbot/pkg/api/http/controller/groups/skills.py'], {'CORE'}, True),
-            ('pull_request', ['tools/regression/regression_api_resources.py'], set(flags), True),
+            ('pull_request', ['tools/capabilities/api_resources.py'], set(flags), True),
             ('pull_request', [], set(flags), True),
             ('pull_request', ['docs/index.mdx'], set(), False),
             ('schedule', [], set(flags), False),
@@ -238,8 +242,71 @@ class CoverageWorkflowTests(unittest.TestCase):
                 )
                 args = result.stdout.splitlines()
                 suite = args.index('--suite')
-                self.assertIn('tools.entrypoints.regression_ci', args)
+                self.assertIn('tools.runners.regression_ci', args)
                 self.assertEqual(args[suite + 1 : args.index('--lbctl')], ['api', *expected])
+
+    def test_daily_fuzz_seed_and_standalone_coverage(self):
+        jobs = yaml.safe_load((ROOT / '.github/workflows/daily-endurance.yml').read_text())['jobs']
+        job = jobs['fuzz-contracts']
+        self.assertNotIn('needs', job)
+        command = next(step['run'] for step in job['steps'] if step.get('id') == 'execute')
+        with tempfile.TemporaryDirectory() as directory:
+            capture = 'uv() { printf "%s\\n" "$*" >> calls.txt; }\n'
+            subprocess.run(
+                ['bash', '-e', '-c', capture + command],
+                cwd=directory,
+                check=True,
+                env={**os.environ, 'GITHUB_RUN_ID': '123456', 'LBCTL_BIN': 'lbctl'},
+            )
+            calls = [shlex.split(line) for line in (Path(directory) / 'calls.txt').read_text().splitlines()]
+            root = Path(directory) / '.qa/daily-fuzz'
+            self.assertEqual((root / 'daily-workload.txt').read_text(), 'fuzz\n')
+            self.assertEqual((root / 'step-outcome.txt').read_text(), 'success\n')
+            failed = subprocess.run(['bash', '-e', '-c', 'uv() { return 19; }\n' + command], cwd=directory)
+            self.assertEqual(failed.returncode, 19)
+            self.assertEqual((root / 'step-outcome.txt').read_text(), 'failure\n')
+        seeded = [args for args in calls if '--fuzz-seed' in args]
+        self.assertEqual(len(seeded), 1)
+        args = seeded[0]
+        self.assertEqual(args[args.index('--suite') + 1], 'fuzz')
+        self.assertEqual(args[args.index('--fuzz-seed') + 1], '123456')
+        self.assertIn('--collect-coverage', args)
+        self.assertEqual(args[args.index('--output') + 1], '.qa/daily-fuzz/run')
+
+        steps = {step.get('name'): step for step in job['steps']}
+        upload = steps['Preserve fuzz verdicts, observations, and coverage']
+        self.assertEqual(upload['with']['name'], 'daily-fuzz-${{ github.run_id }}-${{ github.run_attempt }}')
+        self.assertIn('.qa/daily-fuzz/coverage/*', upload['with']['path'])
+        self.assertEqual(upload['with']['retention-days'], 30)
+        blackbox = steps['Publish blackbox contract coverage dashboard']
+        self.assertEqual(blackbox['if'], 'always()')
+        self.assertIn('--http-log .qa/daily-fuzz/run/core.log', blackbox['run'])
+        core = steps['Publish E2E Core coverage report']
+        self.assertEqual(core['if'], 'always()')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / '.qa/daily-fuzz'
+            gate = root / 'run/gate'
+            gate.mkdir(parents=True)
+            (root / 'coverage').mkdir()
+            (root / 'coverage/e2e-coverage-report.md').write_text('published')
+            summary = Path(directory) / 'summary'
+
+            def report():
+                return subprocess.run(
+                    ['bash', '-e', '-c', 'python() { return 0; }\n' + core['run']],
+                    cwd=directory,
+                    env={**os.environ, 'GITHUB_STEP_SUMMARY': str(summary)},
+                    capture_output=True,
+                ).returncode
+
+            self.assertNotEqual(report(), 0)
+            (gate / 'e2e-coverage.json').touch()
+            self.assertNotEqual(report(), 0)
+            (gate / 'e2e-coverage.json').write_text('{}')
+            self.assertEqual(report(), 0)
+            self.assertEqual(summary.read_text(), 'published')
+            (gate / 'e2e-coverage-errors.json').write_text('[]')
+            self.assertNotEqual(report(), 0)
 
     def test_summary_gate_matches_selected_jobs_and_fails_closed(self):
         command = next(

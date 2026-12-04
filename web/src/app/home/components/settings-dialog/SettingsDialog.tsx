@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   BellRing,
+  Box,
   HardDrive,
   History,
   KeyRound,
+  MessagesSquare,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   UsersRound,
 } from 'lucide-react';
@@ -20,17 +23,22 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
 } from '@/components/ui/sidebar';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import AccountSettingsPanel from '@/app/home/components/account-settings-dialog/AccountSettingsPanel';
 import ApiIntegrationPanel from '@/app/home/components/api-integration-dialog/ApiIntegrationPanel';
 import ModelsPanel from '@/app/home/components/models-dialog/ModelsPanel';
 import StorageAnalysisPanel from '@/app/home/components/storage-analysis-dialog/StorageAnalysisPanel';
 import WorkspaceSettingsPanel from '@/app/home/components/workspace-settings/WorkspaceSettingsPanel';
+import WorkspaceMembersPanel from '@/app/home/components/workspace-settings/WorkspaceMembersPanel';
+import ExecutionEnvironmentPanel from '@/app/home/components/workspace-settings/ExecutionEnvironmentPanel';
+import AssistantSettingsPanel from '@/app/home/components/workspace-settings/AssistantSettingsPanel';
 import AlertsPanel from '@/app/home/components/alerts/AlertsPanel';
 import OperationTracePanel from '@/app/home/components/workspace-settings/OperationTracePanel';
 import { useCurrentWorkspace } from '@/app/infra/http';
@@ -39,6 +47,9 @@ import { useCurrentWorkspace } from '@/app/infra/http';
 // are also reused as the ?action= query param suffix so deep links keep working.
 export type SettingsSection =
   | 'workspace'
+  | 'members'
+  | 'executionEnvironment'
+  | 'assistant'
   | 'operationTrace'
   | 'alerts'
   | 'account'
@@ -51,6 +62,9 @@ export type SettingsSection =
 // showStorageAnalysis) continue to resolve to the right section.
 export const SETTINGS_ACTION_BY_SECTION: Record<SettingsSection, string> = {
   workspace: 'showWorkspaceSettings',
+  members: 'showWorkspaceMembers',
+  executionEnvironment: 'showExecutionEnvironmentSettings',
+  assistant: 'showAssistantSettings',
   operationTrace: 'showOperationTrace',
   alerts: 'showAlerts',
   account: 'showAccountSettings',
@@ -59,13 +73,16 @@ export const SETTINGS_ACTION_BY_SECTION: Record<SettingsSection, string> = {
   storageAnalysis: 'showStorageAnalysis',
 };
 
-export const SETTINGS_SECTION_BY_ACTION: Record<string, SettingsSection> =
-  Object.fromEntries(
+export const SETTINGS_SECTION_BY_ACTION: Record<string, SettingsSection> = {
+  ...Object.fromEntries(
     Object.entries(SETTINGS_ACTION_BY_SECTION).map(([section, action]) => [
       action,
       section as SettingsSection,
     ]),
-  );
+  ),
+  // Earlier name of the execution environment link.
+  showWorkspaceSandbox: 'executionEnvironment',
+};
 
 interface SettingsDialogProps {
   open: boolean;
@@ -74,40 +91,55 @@ interface SettingsDialogProps {
   onSectionChange: (section: SettingsSection) => void;
 }
 
-export default function SettingsDialog({
-  open,
-  onOpenChange,
-  section,
-  onSectionChange,
-}: SettingsDialogProps) {
+export interface SettingsNavItem {
+  id: SettingsSection;
+  label: string;
+  title: string;
+  description: string;
+  icon: React.ReactNode;
+  group: 'workspace' | 'personal';
+}
+
+/**
+ * The settings sections the current member may open, in display order:
+ * Workspace sections first, then Personal. The dialog navigation and the
+ * account menu both read this, so they always list the same entries.
+ */
+export function useSettingsNavItems() {
   const { t } = useTranslation();
   const currentWorkspace = useCurrentWorkspace();
-  // A nested modal (e.g. the provider form) can request that we ignore
-  // outer-close until it is dismissed.
-  const [blocking, setBlocking] = useState(false);
-
-  // Only the Models panel can raise a blocking nested modal. When we navigate
-  // away from it (or close the dialog) the panel unmounts without resetting,
-  // so clear the flag here to avoid getting stuck unable to close.
-  useEffect(() => {
-    if (section !== 'models' || !open) {
-      setBlocking(false);
-    }
-  }, [section, open]);
-
-  const allNavItems: {
-    id: SettingsSection;
-    label: string;
-    title: string;
-    description: string;
-    icon: React.ReactNode;
-  }[] = [
+  const allNavItems: SettingsNavItem[] = [
     {
       id: 'workspace',
-      label: t('settingsDialog.nav.workspace'),
-      title: t('workspace.title'),
-      description: t('workspace.description'),
+      label: t('settingsDialog.nav.general'),
+      title: t('workspaceSettings.general.title'),
+      description: t('workspaceSettings.general.description'),
+      icon: <SlidersHorizontal className="size-4" />,
+      group: 'workspace',
+    },
+    {
+      id: 'members',
+      label: t('settingsDialog.nav.members'),
+      title: t('workspaceSettings.members.title'),
+      description: t('workspaceSettings.members.description'),
       icon: <UsersRound className="size-4" />,
+      group: 'workspace',
+    },
+    {
+      id: 'executionEnvironment',
+      label: t('settingsDialog.nav.sandbox'),
+      title: t('workspaceSettings.sandbox.title'),
+      description: t('workspaceSettings.sandbox.description'),
+      icon: <Box className="size-4" />,
+      group: 'workspace',
+    },
+    {
+      id: 'assistant',
+      label: t('settingsDialog.nav.assistant'),
+      title: t('workspaceSettings.assistant.title'),
+      description: t('workspaceSettings.assistant.description'),
+      icon: <MessagesSquare className="size-4" />,
+      group: 'workspace',
     },
     {
       id: 'models',
@@ -115,6 +147,7 @@ export default function SettingsDialog({
       title: t('models.title'),
       description: t('models.description'),
       icon: <Sparkles className="size-4" />,
+      group: 'workspace',
     },
     {
       id: 'apiIntegration',
@@ -122,6 +155,7 @@ export default function SettingsDialog({
       title: t('common.apiIntegration'),
       description: t('common.apiIntegrationDescription'),
       icon: <KeyRound className="size-4" />,
+      group: 'workspace',
     },
     {
       id: 'alerts',
@@ -129,6 +163,7 @@ export default function SettingsDialog({
       title: t('alerts.title'),
       description: t('alerts.description'),
       icon: <BellRing className="size-4" />,
+      group: 'workspace',
     },
     {
       id: 'storageAnalysis',
@@ -136,6 +171,7 @@ export default function SettingsDialog({
       title: t('storageAnalysis.title'),
       description: t('storageAnalysis.description'),
       icon: <HardDrive className="size-4" />,
+      group: 'workspace',
     },
     {
       id: 'account',
@@ -143,6 +179,7 @@ export default function SettingsDialog({
       title: t('account.settings'),
       description: t('account.settingsDescription'),
       icon: <Settings className="size-4" />,
+      group: 'personal',
     },
     {
       id: 'operationTrace',
@@ -150,6 +187,7 @@ export default function SettingsDialog({
       title: t('operationTrace.title'),
       description: t('operationTrace.description'),
       icon: <History className="size-4" />,
+      group: 'workspace',
     },
   ];
   const permissions = currentWorkspace?.permissions ?? [];
@@ -175,6 +213,46 @@ export default function SettingsDialog({
     }
     return true;
   });
+  const ordered = [
+    ...navItems.filter((item) => item.group === 'workspace'),
+    ...navItems.filter((item) => item.group === 'personal'),
+  ];
+  return {
+    navItems: ordered,
+    canManageApiKeys,
+    canViewStorageAnalysis,
+    canViewOperationTrace,
+    canViewAudit,
+  };
+}
+
+export default function SettingsDialog({
+  open,
+  onOpenChange,
+  section,
+  onSectionChange,
+}: SettingsDialogProps) {
+  const { t } = useTranslation();
+  // A nested modal (e.g. the provider form) can request that we ignore
+  // outer-close until it is dismissed.
+  const [blocking, setBlocking] = useState(false);
+
+  // Only the Models panel can raise a blocking nested modal. When we navigate
+  // away from it (or close the dialog) the panel unmounts without resetting,
+  // so clear the flag here to avoid getting stuck unable to close.
+  useEffect(() => {
+    if (section !== 'models' || !open) {
+      setBlocking(false);
+    }
+  }, [section, open]);
+
+  const {
+    navItems,
+    canManageApiKeys,
+    canViewStorageAnalysis,
+    canViewOperationTrace,
+    canViewAudit,
+  } = useSettingsNavItems();
 
   useEffect(() => {
     const forbiddenSection =
@@ -207,7 +285,9 @@ export default function SettingsDialog({
       }}
     >
       <DialogContent
-        className="flex h-[80dvh] max-h-[800px] min-h-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[52rem] [&>button:last-child]:z-20"
+        // Opening on a section must not ring the first nav entry as if it were chosen.
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        className="flex h-[80dvh] max-h-[800px] min-h-0 flex-col gap-0 overflow-hidden p-0 outline-none sm:max-w-[52rem] [&>button:last-child]:z-20"
         // Fixed height so switching sections never resizes the dialog; each
         // panel scrolls its own content internally.
       >
@@ -225,47 +305,64 @@ export default function SettingsDialog({
           >
             <SidebarContent>
               <SidebarGroup>
-                <SidebarGroupContent>
-                  <div className="px-2 py-3 text-sm font-semibold">
-                    {t('settingsDialog.title')}
-                  </div>
-                  <SidebarMenu>
-                    {navItems.map((item) => (
-                      <SidebarMenuItem key={item.id}>
-                        <SidebarMenuButton
-                          isActive={section === item.id}
-                          onClick={() => onSectionChange(item.id)}
-                        >
-                          {item.icon}
-                          <span>{item.label}</span>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    ))}
-                  </SidebarMenu>
-                </SidebarGroupContent>
+                <div className="px-2 py-3 text-sm font-semibold">
+                  {t('settingsDialog.title')}
+                </div>
               </SidebarGroup>
+              {(['workspace', 'personal'] as const).map((group) => (
+                <SidebarGroup key={group} className="pt-0">
+                  <SidebarGroupLabel>
+                    {t(`settingsDialog.groups.${group}`)}
+                  </SidebarGroupLabel>
+                  <SidebarGroupContent>
+                    <SidebarMenu>
+                      {navItems
+                        .filter((item) => item.group === group)
+                        .map((item) => (
+                          <SidebarMenuItem key={item.id}>
+                            <SidebarMenuButton
+                              isActive={section === item.id}
+                              onClick={() => onSectionChange(item.id)}
+                            >
+                              {item.icon}
+                              <span>{item.label}</span>
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        ))}
+                    </SidebarMenu>
+                  </SidebarGroupContent>
+                </SidebarGroup>
+              ))}
             </SidebarContent>
           </Sidebar>
 
           <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             {/* Mobile section switcher (sidebar is hidden on small screens) */}
-            <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-2 md:hidden">
-              {navItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSectionChange(item.id)}
-                  className={cn(
-                    'flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm',
-                    section === item.id
-                      ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                      : 'text-muted-foreground',
-                  )}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
+            <div className="shrink-0 border-b md:hidden">
+              {/* Stops short of the dialog's close X instead of scrolling under it. */}
+              <div className="mr-10 flex items-center gap-1 overflow-x-auto py-2 pl-3">
+                {[
+                  ...navItems.filter((item) => item.group === 'workspace'),
+                  ...navItems.filter((item) => item.group === 'personal'),
+                ].map((item) => (
+                  <Button
+                    key={item.id}
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onSectionChange(item.id)}
+                    className={cn(
+                      'shrink-0 gap-1.5 px-3 font-normal',
+                      section === item.id
+                        ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                        : 'text-muted-foreground',
+                    )}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </Button>
+                ))}
+              </div>
             </div>
 
             {/* Unified section header (shared across all tabs). The extra
@@ -286,6 +383,19 @@ export default function SettingsDialog({
               {section === 'workspace' && (
                 <WorkspaceSettingsPanel
                   active={open && section === 'workspace'}
+                />
+              )}
+              {section === 'members' && (
+                <WorkspaceMembersPanel active={open && section === 'members'} />
+              )}
+              {section === 'executionEnvironment' && (
+                <ExecutionEnvironmentPanel
+                  active={open && section === 'executionEnvironment'}
+                />
+              )}
+              {section === 'assistant' && (
+                <AssistantSettingsPanel
+                  active={open && section === 'assistant'}
                 />
               )}
               {section === 'operationTrace' && canViewOperationTrace && (

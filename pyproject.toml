@@ -1,6 +1,6 @@
 [project]
 name = "langbot"
-version = "4.11.9"
+version = "4.12.0"
 description = "Production-grade platform for building agentic IM bots"
 readme = "README.md"
 license-files = ["LICENSE"]
@@ -144,6 +144,7 @@ include = ["langbot", "langbot.*"]
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.100.0",
     "moto>=5.2.1",
     "mypy>=1.16.0",
     "pre-commit>=4.2.0",
@@ -254,9 +255,6 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 "tests/**" = ["TID251"]
 "tools/**" = ["TID251"]
 "scripts/**" = ["TID251"]
-# Legacy dialect-import debt tracked in #3196 (remove entries as files are migrated).
-"src/langbot/pkg/agent/runner/event_log_store.py" = ["TID251"]
-"src/langbot/pkg/agent/runner/persistent_state_store.py" = ["TID251"]
 
 [tool.ruff.format]
 # Like Black, use double quotes for strings.

@@ -327,6 +327,9 @@ plugin:
     enable: true
     # Maximum time for the Runtime transport, handshake, and desired-state replay.
     connect_timeout_seconds: 180.0
+    # Maximum time a single plugin tool call may run (Core -> Runtime -> plugin).
+    # Raise it for long-running tools; override with PLUGIN__TOOL_CALL_TIMEOUT_SECONDS.
+    tool_call_timeout_seconds: 180.0
     runtime_ws_url: 'ws://langbot_plugin_runtime:5400/control/ws'
     enable_marketplace: true
     # Console debug endpoint; its port is also passed to Core-managed Runtime
@@ -511,9 +514,22 @@ box:
         # Cloud bootstrap requires a positive hard quota.
         workspace_quota_mb: 0
         readiness_cache_sec: 15
-    # Optional administrator ceilings for Workspace overrides; requires a matching SDK/Box Runtime.
-    # Omitted values use the Workspace settings defaults. Example: {memory_mb: 4096, max_sessions: 8}
+    # Optional deployment defaults for Workspace sandbox limits (timeout_sec, idle_ttl_sec,
+    # max_sessions, cpus, memory_mb, pids_limit, workspace_quota_mb).
+    # Self-hosted deployments can leave this empty to use the built-in defaults;
+    # SaaS or managed deployments can configure workspace defaults here.
+    workspace_limit_defaults: {}
+    # Optional administrator ceilings (maximum allowed values) for Workspace sandbox limits;
+    # requires a matching SDK/Box Runtime.
+    # Self-hosted deployments can leave this empty (no ceiling is enforced or displayed in the UI);
+    # SaaS or managed deployments can configure explicit ceilings here.
+    # Example: {timeout_sec: 120, idle_ttl_sec: 3600, max_sessions: 8, cpus: 2, memory_mb: 2048, pids_limit: 256, workspace_quota_mb: 2048}
     workspace_limit_caps: {}
+    # The workspace assistant keeps its sandbox files (/workspace) between
+    # conversations. When a Workspace has not used its assistant sandbox for
+    # this many days, the hourly maintenance deletes those files. 0 keeps them.
+    # Can be written via BOX__ASSISTANT_SANDBOX_RETENTION_DAYS.
+    assistant_sandbox_retention_days: 30
     local:
         profile: 'default'  # Network enabled by default. Use 'offline' to disable network by default.
         image: ''  # Custom local sandbox image. Leave empty to use the profile default.

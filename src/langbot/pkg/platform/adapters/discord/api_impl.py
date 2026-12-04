@@ -7,6 +7,7 @@ import discord
 
 from langbot.pkg.platform.adapters.discord.event_converter import DiscordEventConverter
 from langbot.pkg.platform.adapters.discord.message_converter import DiscordMessageConverter
+from langbot.pkg.platform.adapters.discord.message_split import send_split, split_discord_text
 from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
 from langbot_plugin.api.entities.builtin.platform import events as platform_events
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
@@ -25,11 +26,16 @@ class DiscordAPIMixin:
         channel = await self._get_channel(chat_id)
         message = await channel.fetch_message(int(message_id))
         content, files = await DiscordMessageConverter.yiri2target(new_content)
+        chunks = split_discord_text(content) or [content]
         if files:
-            await message.edit(content=content, attachments=[])
-            await channel.send(content=content, files=files)
+            # Attachments cannot be added by an edit: resend the text with the files.
+            await message.edit(content=chunks[0], attachments=[])
+            await send_split(channel.send, content, files=files)
             return
-        await message.edit(content=content)
+        # The edited message keeps the first chunk; overflow follows as new messages.
+        await message.edit(content=chunks[0])
+        for chunk in chunks[1:]:
+            await channel.send(content=chunk)
 
     async def delete_message(
         self,
@@ -53,8 +59,8 @@ class DiscordAPIMixin:
         to_channel = await self._get_channel(to_chat_id)
         message = await from_channel.fetch_message(int(message_id))
         files = [await attachment.to_file() for attachment in message.attachments]
-        sent = await to_channel.send(content=message.content, files=files)
-        return platform_events.MessageResult(message_id=sent.id, raw={'message_id': sent.id})
+        sent = await send_split(to_channel.send, message.content, files=files)
+        return platform_events.MessageResult(message_id=sent[0].id, raw={'message_id': sent[0].id})
 
     async def get_group_info(self, group_id: typing.Union[int, str]) -> platform_entities.UserGroup:
         guild = await self._get_guild(group_id)

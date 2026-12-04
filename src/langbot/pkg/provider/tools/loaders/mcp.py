@@ -12,6 +12,7 @@ import re
 import time
 import typing
 import ipaddress
+from functools import lru_cache
 from urllib.parse import unquote, urlparse
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
@@ -70,6 +71,8 @@ MCP_RESOURCE_LINKS_QUERY_KEY = '_mcp_resource_links'
 MCP_RESOURCE_CONTEXT_QUERY_KEY = '_mcp_resource_context'
 MCP_TRANSPORT_CLEANUP_TIMEOUT_SECONDS = 5.0
 MCP_TOOL_CALL_TIMEOUT_DEFAULT_SECONDS = 300.0
+
+_MCP_URI_PLACEHOLDER_PATTERN = re.compile(r'\{[^{}]+\}')
 
 TEXT_LIKE_MIME_TYPES = {
     'application/json',
@@ -188,15 +191,30 @@ def _is_text_like_mime(mime_type: str) -> bool:
     return normalized.startswith('text/') or normalized in TEXT_LIKE_MIME_TYPES or normalized.endswith('+json')
 
 
+@lru_cache(maxsize=256)
+def _compile_uri_template(uri_template: str) -> re.Pattern[str]:
+    pattern_parts: list[str] = []
+    pos = 0
+    for match in _MCP_URI_PLACEHOLDER_PATTERN.finditer(uri_template):
+        pattern_parts.append(re.escape(uri_template[pos : match.start()]))
+        pattern_parts.append(r'[^\s]+')
+        pos = match.end()
+    pattern_parts.append(re.escape(uri_template[pos:]))
+    return re.compile(''.join(pattern_parts))
+
+
 def _uri_matches_template(uri: str, uri_template: str) -> bool:
     if uri_template == uri:
         return True
     if not uri_template or '{' not in uri_template:
         return False
 
+    if type(uri_template) is str:
+        return _compile_uri_template(uri_template).fullmatch(uri) is not None
+
     pattern_parts: list[str] = []
     pos = 0
-    for match in re.finditer(r'\{[^{}]+\}', uri_template):
+    for match in _MCP_URI_PLACEHOLDER_PATTERN.finditer(uri_template):
         pattern_parts.append(re.escape(uri_template[pos : match.start()]))
         pattern_parts.append(r'[^\s]+')
         pos = match.end()
@@ -336,6 +354,7 @@ class RuntimeMCPSession:
         # together, instead of each racing to rebuild the session itself.
         self._reconnect_event = asyncio.Event()
         self._reconnected_event: asyncio.Event | None = None
+        self._pending_caller_reconnect = False
         self._connection_generation = 0
         # Set transiently when a WS transport drop should NOT stop the managed
         # process (it will be re-attached on the next initialize()).
@@ -564,11 +583,16 @@ class RuntimeMCPSession:
     _MAX_RETRIES = 3
     _RETRY_DELAYS = [2, 4, 8]
 
+    def _notify_caller_reconnect_waiters(self) -> None:
+        if self._reconnected_event is not None and not self._reconnected_event.is_set():
+            self._reconnected_event.set()
+
     async def _lifecycle_loop(self):
         """Manage the full MCP session lifecycle in a background task."""
         wait_tasks: list[asyncio.Task] = []
         try:
             await self._assert_execution_active()
+            self._reconnect_event.clear()
             if self.server_config['mode'] == 'stdio':
                 await self._init_stdio_python_server()
             elif self.server_config['mode'] == 'remote':
@@ -586,9 +610,13 @@ class RuntimeMCPSession:
 
             self.status = MCPSessionStatus.CONNECTED
             self._connection_generation += 1
+            if self._pending_caller_reconnect:
+                self._pending_caller_reconnect = False
+                self.ap.logger.info(f'MCP session {self.server_name} reconnected successfully after session expiry')
 
-            # Notify start() that connection is established
+            # Notify start() and any waiting _trigger_reconnect() callers
             self._ready_event.set()
+            self._notify_caller_reconnect_waiters()
 
             # Wait for shutdown signal, with optional health monitoring for Box stdio
             if self._uses_box_stdio():
@@ -658,6 +686,10 @@ class RuntimeMCPSession:
             # _lifecycle_loop_with_retry will reuse it on the next attempt.
             self._preserve_managed_process = True
             raise
+        except (_CallerReconnect, _TransportReconnect):
+            # Intentional reconnect signals; let finally tear down the current
+            # attempt in this same task and re-raise to _lifecycle_loop_with_retry.
+            raise
         except Exception as e:
             self.status = MCPSessionStatus.ERROR
             self.error_message = str(e)
@@ -678,175 +710,165 @@ class RuntimeMCPSession:
     async def _lifecycle_loop_with_retry(self):
         """Wrap _lifecycle_loop with retry and exponential backoff."""
         attempt = 0
-        while attempt <= self._MAX_RETRIES:
-            connection_generation_before = self._connection_generation
-            try:
-                lifecycle_task = asyncio.create_task(self._lifecycle_loop())
+        try:
+            while attempt <= self._MAX_RETRIES:
+                connection_generation_before = self._connection_generation
                 try:
-                    await lifecycle_task
-                except asyncio.CancelledError as exc:
+                    lifecycle_task = asyncio.create_task(self._lifecycle_loop())
+                    try:
+                        await lifecycle_task
+                    except asyncio.CancelledError as exc:
+                        if self._shutdown_event.is_set():
+                            return
+                        if not self._uses_box_stdio():
+                            raise
+                        error = self._prepare_box_transport_retry('Box MCP transport task was cancelled unexpectedly')
+                        raise error from exc
+                    if self._uses_box_stdio() and not self._shutdown_event.is_set():
+                        raise self._prepare_box_transport_retry('Box MCP lifecycle ended unexpectedly')
+                    return  # Normal shutdown, don't retry
+                except _TransportReconnect as e:
+                    # Transient WS transport drop while the managed process is still
+                    # alive. Reconnect promptly WITHOUT consuming the fatal retry
+                    # budget and WITHOUT stopping the process — initialize() will
+                    # re-attach to the live process. This is what lets a long-lived
+                    # stdio MCP survive repeated brief event-loop stalls / pings.
                     if self._shutdown_event.is_set():
                         return
-                    if not self._uses_box_stdio():
-                        raise
-                    error = self._prepare_box_transport_retry('Box MCP transport task was cancelled unexpectedly')
-                    raise error from exc
-                if self._uses_box_stdio() and not self._shutdown_event.is_set():
-                    raise self._prepare_box_transport_retry('Box MCP lifecycle ended unexpectedly')
-                return  # Normal shutdown, don't retry
-            except _TransportReconnect as e:
-                # Transient WS transport drop while the managed process is still
-                # alive. Reconnect promptly WITHOUT consuming the fatal retry
-                # budget and WITHOUT stopping the process — initialize() will
-                # re-attach to the live process. This is what lets a long-lived
-                # stdio MCP survive repeated brief event-loop stalls / pings.
-                if self._shutdown_event.is_set():
-                    return
-                self.ap.logger.info(
-                    f'MCP session {self.server_name}: reconnecting transport ({self._describe_exception(e)})'
-                )
-                self.status = MCPSessionStatus.CONNECTING
-                self.error_message = None
-                self.error_phase = None
-                try:
-                    await self._sleep_with_execution_fence(1)
-                except WorkspaceError as fence_error:
-                    self._stop_for_stale_execution(fence_error)
-                    return
-                continue
-            except _CallerReconnect:
-                # A tool/resource call hit a server-expired session and asked us
-                # to rebuild the connection. Same treatment as _TransportReconnect:
-                # reconnect immediately WITHOUT consuming the fatal retry budget.
-                # Wake any callers waiting in _trigger_reconnect() regardless of
-                # outcome so they don't block for the full timeout.
-                reconnected_event = self._reconnected_event
-                if self._shutdown_event.is_set():
-                    if reconnected_event is not None:
-                        reconnected_event.set()
-                    return
-                self.status = MCPSessionStatus.CONNECTING
-                self.error_message = None
-                self.error_phase = None
-                try:
-                    await self._assert_execution_active()
-                    if self.server_config['mode'] == 'stdio':
-                        await self._init_stdio_python_server()
-                    elif self.server_config['mode'] == 'remote':
-                        await self._init_remote_server()
-                    elif self.server_config['mode'] == 'sse':
-                        await self._init_sse_server()
-                    elif self.server_config['mode'] == 'http':
-                        await self._init_streamable_http_server()
-                    await self.refresh()
-                    await self._assert_execution_active()
-                    self.status = MCPSessionStatus.CONNECTED
-                    self.ap.logger.info(f'MCP session {self.server_name} reconnected successfully after session expiry')
-                except WorkspaceError as reconnect_err:
-                    self._stop_for_stale_execution(reconnect_err)
-                    return
-                except Exception as reconnect_err:
-                    self.status = MCPSessionStatus.ERROR
-                    self.error_message = str(reconnect_err)
-                    self.ap.logger.error(
-                        f'MCP session {self.server_name}: reconnect after session expiry failed: '
-                        f'{self._describe_exception(reconnect_err)}'
+                    self.ap.logger.info(
+                        f'MCP session {self.server_name}: reconnecting transport ({self._describe_exception(e)})'
                     )
-                finally:
-                    if reconnected_event is not None:
-                        reconnected_event.set()
-                continue
-            except _ColdStartRetry as e:
-                # The managed process is alive but still cold-starting (e.g.
-                # `npx -y <pkg>` is still installing) and cannot yet answer the
-                # handshake. Reuse the live process and retry the attach WITHOUT
-                # consuming the fatal retry budget or stopping the process, so a
-                # slow cold start is waited out instead of failing. Preserve the
-                # process across the finally-block cleanup.
-                if self._shutdown_event.is_set():
-                    return
-                self._preserve_managed_process = True
-                self.ap.logger.debug(
-                    f'MCP session {self.server_name}: waiting for cold start ({self._describe_exception(e)})'
-                )
-                self.status = MCPSessionStatus.CONNECTING
-                self.error_message = None
-                self.error_phase = None
-                try:
-                    await self._sleep_with_execution_fence(2)
-                except WorkspaceError as fence_error:
-                    self._stop_for_stale_execution(fence_error)
-                    return
-                continue
-            except WorkspaceError as e:
-                self._stop_for_stale_execution(e)
-                return
-            except Exception as e:
-                self.retry_count += 1
-                if self._shutdown_event.is_set():
-                    return  # Shutdown requested, don't retry
-                if self.error_phase == MCPSessionErrorPhase.OAUTH_REQUIRED:
-                    self.retry_count = attempt + 1
-                    self.status = MCPSessionStatus.ERROR
-                    self._ready_event.set()
-                    return
-                if self.error_phase == MCPSessionErrorPhase.CONFIG_ERROR:
-                    self.retry_count = attempt + 1
-                    self.status = MCPSessionStatus.ERROR
-                    self.error_message = str(e)
-                    self._ready_event.set()
-                    return
-                # A lifecycle that reached CONNECTED proved its preceding
-                # startup attempt was healthy. Give a later runtime failure a
-                # fresh consecutive-startup retry budget instead of exhausting
-                # the budget across the entire process lifetime.
-                if self._connection_generation > connection_generation_before:
+                    self.status = MCPSessionStatus.CONNECTING
+                    self.error_message = None
+                    self.error_phase = None
+                    try:
+                        await self._sleep_with_execution_fence(1)
+                    except WorkspaceError as fence_error:
+                        self._stop_for_stale_execution(fence_error)
+                        return
+                    continue
+                except _CallerReconnect:
+                    # A tool/resource call hit a server-expired session and asked us
+                    # to rebuild the connection. Do NOT initialize the transport here
+                    # in the outer retry task: AsyncExitStack enters AnyIO cancel
+                    # scopes that must be entered and exited in the same child
+                    # lifecycle_task. The next loop iteration will initialize inside
+                    # a fresh lifecycle_task and signal _reconnected_event.
+                    if self._shutdown_event.is_set():
+                        self._pending_caller_reconnect = False
+                        self._notify_caller_reconnect_waiters()
+                        return
+                    self.status = MCPSessionStatus.CONNECTING
+                    self.error_message = None
+                    self.error_phase = None
+                    self._pending_caller_reconnect = True
                     attempt = 0
-                if self.error_phase == MCPSessionErrorPhase.BOX_UNAVAILABLE:
-                    box_service = getattr(self.ap, 'box_service', None)
-                    if box_service is not None and getattr(box_service, 'enabled', True):
-                        # Box is configured and may recover independently of
-                        # this MCP session. Keep retrying without consuming the
-                        # fatal budget; _wait_for_box_runtime() rate-limits the
-                        # loop to one warning per startup timeout.
-                        self.status = MCPSessionStatus.CONNECTING
-                        self.error_message = None
-                        self.error_phase = None
-                        try:
-                            await self._sleep_with_execution_fence(1)
-                        except WorkspaceError as fence_error:
-                            self._stop_for_stale_execution(fence_error)
-                            return
-                        continue
-                    # Explicitly disabled Box is a deliberate refusal, not a
-                    # transient failure. Surface it immediately without log
-                    # spam or a misleading "Failed after N attempts" message.
+                    continue
+                except _ColdStartRetry as e:
+                    # The managed process is alive but still cold-starting (e.g.
+                    # `npx -y <pkg>` is still installing) and cannot yet answer the
+                    # handshake. Reuse the live process and retry the attach WITHOUT
+                    # consuming the fatal retry budget or stopping the process, so a
+                    # slow cold start is waited out instead of failing. Preserve the
+                    # process across the finally-block cleanup.
+                    if self._shutdown_event.is_set():
+                        return
+                    self._preserve_managed_process = True
+                    self.ap.logger.debug(
+                        f'MCP session {self.server_name}: waiting for cold start ({self._describe_exception(e)})'
+                    )
+                    self.status = MCPSessionStatus.CONNECTING
+                    self.error_message = None
+                    self.error_phase = None
+                    try:
+                        await self._sleep_with_execution_fence(2)
+                    except WorkspaceError as fence_error:
+                        self._stop_for_stale_execution(fence_error)
+                        return
+                    continue
+                except WorkspaceError as e:
+                    self._pending_caller_reconnect = False
+                    self._notify_caller_reconnect_waiters()
+                    self._stop_for_stale_execution(e)
+                    return
+                except Exception as e:
+                    if self._pending_caller_reconnect:
+                        self._pending_caller_reconnect = False
+                        self.ap.logger.error(
+                            f'MCP session {self.server_name}: reconnect after session expiry failed: '
+                            f'{self._describe_exception(e)}'
+                        )
+                        self._notify_caller_reconnect_waiters()
+                    self.retry_count += 1
+                    if self._shutdown_event.is_set():
+                        return  # Shutdown requested, don't retry
+                    if self.error_phase == MCPSessionErrorPhase.OAUTH_REQUIRED:
+                        self.retry_count = attempt + 1
+                        self.status = MCPSessionStatus.ERROR
+                        self._ready_event.set()
+                        return
+                    if self.error_phase == MCPSessionErrorPhase.CONFIG_ERROR:
+                        self.retry_count = attempt + 1
+                        self.status = MCPSessionStatus.ERROR
+                        self.error_message = str(e)
+                        self._ready_event.set()
+                        return
+                    # A lifecycle that reached CONNECTED proved its preceding
+                    # startup attempt was healthy. Give a later runtime failure a
+                    # fresh consecutive-startup retry budget instead of exhausting
+                    # the budget across the entire process lifetime.
+                    if self._connection_generation > connection_generation_before:
+                        attempt = 0
+                    if self.error_phase == MCPSessionErrorPhase.BOX_UNAVAILABLE:
+                        box_service = getattr(self.ap, 'box_service', None)
+                        if box_service is not None and getattr(box_service, 'enabled', True):
+                            # Box is configured and may recover independently of
+                            # this MCP session. Keep retrying without consuming the
+                            # fatal budget; _wait_for_box_runtime() rate-limits the
+                            # loop to one warning per startup timeout.
+                            self.status = MCPSessionStatus.CONNECTING
+                            self.error_message = None
+                            self.error_phase = None
+                            try:
+                                await self._sleep_with_execution_fence(1)
+                            except WorkspaceError as fence_error:
+                                self._stop_for_stale_execution(fence_error)
+                                return
+                            continue
+                        # Explicitly disabled Box is a deliberate refusal, not a
+                        # transient failure. Surface it immediately without log
+                        # spam or a misleading "Failed after N attempts" message.
+                        self.retry_count = attempt + 1
+                        self.status = MCPSessionStatus.ERROR
+                        self.error_message = str(e)
+                        self._ready_event.set()
+                        return
                     self.retry_count = attempt + 1
-                    self.status = MCPSessionStatus.ERROR
-                    self.error_message = str(e)
-                    self._ready_event.set()
-                    return
-                self.retry_count = attempt + 1
-                if attempt >= self._MAX_RETRIES:
-                    self.status = MCPSessionStatus.ERROR
-                    self.error_message = f'Failed after {self._MAX_RETRIES + 1} attempts: {self._describe_exception(e)}'
-                    self._ready_event.set()
-                    return
-                delay = self._RETRY_DELAYS[attempt]
-                self.ap.logger.warning(
-                    f'MCP session {self.server_name} failed (attempt {attempt + 1}), '
-                    f'retrying in {delay}s: {self._describe_exception(e)}'
-                )
-                # Reset status for retry
-                self.status = MCPSessionStatus.CONNECTING
-                self.error_message = None
-                self.error_phase = None
-                try:
-                    await self._sleep_with_execution_fence(delay)
-                except WorkspaceError as fence_error:
-                    self._stop_for_stale_execution(fence_error)
-                    return
-                attempt += 1
+                    if attempt >= self._MAX_RETRIES:
+                        self.status = MCPSessionStatus.ERROR
+                        self.error_message = (
+                            f'Failed after {self._MAX_RETRIES + 1} attempts: {self._describe_exception(e)}'
+                        )
+                        self._ready_event.set()
+                        return
+                    delay = self._RETRY_DELAYS[attempt]
+                    self.ap.logger.warning(
+                        f'MCP session {self.server_name} failed (attempt {attempt + 1}), '
+                        f'retrying in {delay}s: {self._describe_exception(e)}'
+                    )
+                    # Reset status for retry
+                    self.status = MCPSessionStatus.CONNECTING
+                    self.error_message = None
+                    self.error_phase = None
+                    try:
+                        await self._sleep_with_execution_fence(delay)
+                    except WorkspaceError as fence_error:
+                        self._stop_for_stale_execution(fence_error)
+                        return
+                    attempt += 1
+        finally:
+            self._pending_caller_reconnect = False
+            self._notify_caller_reconnect_waiters()
 
     def _prepare_box_transport_retry(self, message: str) -> RuntimeError:
         error = RuntimeError(message)
@@ -1014,10 +1036,12 @@ class RuntimeMCPSession:
     async def _trigger_reconnect(self) -> bool:
         """Ask the owning lifecycle loop to rebuild the session and wait for it.
 
-        Concurrent callers that hit the timeout at the same time all signal
-        the same _reconnect_event and await the same _reconnected_event, so
-        the lifecycle loop reconnects once and every caller resumes together
-        — instead of each caller racing to rebuild the session itself.
+        The first caller initiates the rebuild by creating a fresh
+        _reconnected_event and setting _reconnect_event. Concurrent or
+        staggered callers arriving while that rebuild is still in flight join
+        the existing _reconnected_event without setting _reconnect_event again,
+        so the replacement lifecycle task is not immediately torn down once it
+        connects.
 
         Returns True if reconnection succeeded within the timeout.
         """
@@ -1027,8 +1051,8 @@ class RuntimeMCPSession:
 
         if self._reconnected_event is None or self._reconnected_event.is_set():
             self._reconnected_event = asyncio.Event()
+            self._reconnect_event.set()
         reconnected_event = self._reconnected_event
-        self._reconnect_event.set()
 
         try:
             await asyncio.wait_for(reconnected_event.wait(), timeout=self._RECONNECT_WAIT_TIMEOUT)

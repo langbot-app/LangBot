@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 import pytest
 
+from langbot.pkg.utils.web_page import WebPage
 from langbot.pkg.api.application.api import ApplicationAPI
 from langbot.pkg.api.application.granted_operations import call, list_granted
 from langbot.pkg.api.context import PrincipalType
@@ -45,6 +46,7 @@ def sweep_app(monkeypatch):
             record=AsyncMock(),
         ),
         pipeline_service=Mock(),
+        workflow_service=Mock(),
         llm_model_service=Mock(),
         embedding_models_service=Mock(),
         rerank_models_service=Mock(),
@@ -66,6 +68,22 @@ def sweep_app(monkeypatch):
     )
 
     # Pipeline service
+    ap.workflow_service.get_workflows = AsyncMock(return_value=[])
+    ap.workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1'})
+    ap.workflow_service.get_node_types = AsyncMock(return_value=[])
+    ap.workflow_service.get_operations = Mock(return_value=[])
+    ap.workflow_service.get_executions = AsyncMock(return_value={'executions': [], 'total': 0})
+    ap.workflow_service.get_execution = AsyncMock(return_value={'uuid': 'run-1', 'steps': []})
+    ap.workflow_service.workflow_response = AsyncMock(return_value={'workflow': {'uuid': 'wf-1'}, 'issues': []})
+    ap.workflow_service.list_versions = AsyncMock(return_value=[])
+    ap.workflow_service.get_version = AsyncMock(
+        return_value={'version': 1, 'name': 'W', 'graph': {'nodes': [], 'edges': []}}
+    )
+    ap._workflow_table_service = SimpleNamespace(
+        list_tables=AsyncMock(return_value=[]),
+        get_table=AsyncMock(return_value={'uuid': 'tb-1', 'columns': []}),
+        list_rows=AsyncMock(return_value={'rows': [], 'total': 0}),
+    )
     ap.pipeline_service.get_pipelines = AsyncMock(return_value=[])
     ap.pipeline_service.get_pipeline = AsyncMock(
         return_value={'uuid': 'p-1', 'name': 'Pipeline 1', 'extensions_preferences': {}}
@@ -222,6 +240,14 @@ def sweep_app(monkeypatch):
     ap.model_mgr.get_available_requesters_info = lambda model_type=None: []
     ap.model_mgr.get_available_requester_info_by_name = lambda name: {'name': name}
 
+    # Schedule service
+    ap.schedule_service = SimpleNamespace(
+        list_schedules=AsyncMock(return_value=[]),
+        get_schedule=AsyncMock(return_value={'uuid': 'sched-1'}),
+        preview_schedule=AsyncMock(return_value={'next_runs': [], 'warning': None}),
+        list_runs=AsyncMock(return_value=[]),
+    )
+
     api = ApplicationAPI(ap)
     ap.application_api = api
     return ap
@@ -272,17 +298,31 @@ MIN_READ_PARAMS = {
     'plugin.github.refs': {'repo_url': 'https://github.com/langbot-app/test/tree/main'},
     'plugin.github.releases': {'repo_url': 'https://github.com/langbot-app/test/tree/main'},
     'plugin.logs': {'author': 'a', 'plugin_name': 'p'},
+    'plugin.marketplace.readme': {'author': 'a', 'plugin_name': 'p'},
     'plugin.readme': {'author': 'a', 'plugin_name': 'p'},
     'plugin.webhooks': {'author': 'a', 'plugin_name': 'p'},
     'provider.get': {'provider_uuid': 'pr-1'},
     'provider.models.count': {'provider_uuid': 'pr-1'},
     'requester.get': {'requester_name': 'req-1'},
+    'schedule.get': {'schedule_uuid': 'sched-1'},
+    'schedule.preview': {'schedule_data': {'schedule_type': 'interval', 'interval_seconds': 60}},
+    'schedule.runs': {'schedule_uuid': 'sched-1'},
     'skill.file.list': {'skill_name': 'sk-1'},
     'skill.file.read': {'skill_name': 'sk-1', 'path': 'README.md'},
     'skill.get': {'skill_name': 'sk-1'},
     'skill.github.preview': {'data': {}},
     'task.get': {'task_id': 1},
     'tool.get': {'tool_name': 'test_tool'},
+    'web.fetch': {'url': 'https://example.com/'},
+    'web.repository.files': {'owner': 'o', 'repo': 'r'},
+    'web.search': {'query': 'q'},
+    'workflow.get': {'workflow_uuid': 'wf-1'},
+    'workflow.execution.list': {'workflow_uuid': 'wf-1'},
+    'workflow.execution.get': {'workflow_uuid': 'wf-1', 'execution_uuid': 'run-1'},
+    'workflow.version.list': {'workflow_uuid': 'wf-1'},
+    'workflow.version.get': {'workflow_uuid': 'wf-1', 'version': 1},
+    'workflow.table.get': {'table_uuid': 'tb-1'},
+    'workflow.table.row.list': {'table_uuid': 'tb-1'},
 }
 
 
@@ -297,7 +337,7 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
         and not spec.side_effect
         and (spec.principals is None or PrincipalType.PROCESSOR in spec.principals)
     ]
-    assert len(read_op_ids) == 95
+    assert len(read_op_ids) == 114
 
     proc_ctx = await build_processor_request_context(
         sweep_app,
@@ -309,7 +349,12 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
     )
     assert proc_ctx.allowed_operation_ids == frozenset(read_op_ids)
 
-    marketplace = httpx.MockTransport(lambda request: httpx.Response(200, json={'code': 0, 'data': {'plugins': []}}))
+    def answer(request):
+        if request.url.path.endswith('/chat/completions'):
+            return httpx.Response(200, json={'choices': [{'message': {'content': '{"results": []}'}}]})
+        return httpx.Response(200, json={'code': 0, 'data': {'plugins': [], 'readme': 'text'}})
+
+    marketplace = httpx.MockTransport(answer)
     real_client = httpx.AsyncClient
 
     def marketplace_client(*args, **kwargs):
@@ -325,6 +370,13 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
             AsyncMock(side_effect=lambda url: [] if url.endswith('/releases') else {'assets': []}),
         ),
         patch('langbot.pkg.api.application.plugin_operations.httpx.AsyncClient', marketplace_client),
+        patch(
+            'langbot.pkg.api.application.web_operations._gateway', AsyncMock(return_value=('https://gateway', 'key'))
+        ),
+        patch(
+            'langbot.pkg.api.application.web_operations.read_page',
+            AsyncMock(return_value=WebPage('https://example.com/', '', '{"tree": []}', 'text/html', ())),
+        ),
     ):
         for op_id in read_op_ids:
             args = MIN_READ_PARAMS.get(op_id, {})

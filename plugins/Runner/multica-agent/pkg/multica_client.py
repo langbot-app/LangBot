@@ -1,12 +1,14 @@
-"""Minimal async client for the Multica chat API.
+"""Minimal async client for the Multica API.
 
-Only the endpoints the Runner needs are wrapped:
+Only the endpoints the Runner and the issue lookup need are wrapped:
 
 - GET  /api/agents
 - POST /api/chat/sessions
 - POST /api/chat/sessions/{id}/messages
 - GET  /api/chat/sessions/{id}/messages/page
 - GET  /api/chat/sessions/{id}/pending-task
+- GET  /api/workspaces/{id}
+- GET  /api/issues/{identifier}
 
 Multica exposes no task event stream: a caller can only observe a task's
 lifecycle (queued -> running -> gone) and the reply row written at the end.
@@ -257,6 +259,26 @@ class AsyncMulticaClient:
             query=query,
             visible=agents,
         )
+
+    async def get_workspace(self) -> dict[str, str]:
+        """Issue prefix (uppercase) and URL slug of this client's workspace."""
+        data = await self._request("GET", f"/api/workspaces/{self.workspace_id}")
+        prefix = data.get("issue_prefix") if isinstance(data, dict) else None
+        if not prefix:
+            raise MulticaAPIError("Multica workspace has no issue prefix", code="multica.invalid_response")
+        return {"prefix": str(prefix).upper(), "slug": str(data.get("slug") or "")}
+
+    async def get_issue(self, identifier: str) -> dict[str, typing.Any] | None:
+        """Issue by identifier (``LANG-123``), or ``None`` when it does not exist."""
+        try:
+            data = await self._request("GET", f"/api/issues/{identifier}")
+        except MulticaAPIError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        if not isinstance(data, dict):
+            raise MulticaAPIError("Multica issue has an unexpected shape", code="multica.invalid_response")
+        return data
 
     async def create_session(self, agent_id: str, title: str) -> str:
         data = await self._request("POST", "/api/chat/sessions", payload={"agent_id": agent_id, "title": title})

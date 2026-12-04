@@ -534,6 +534,7 @@
                 "pages": [
                   "en/deploy/langbot/one-line",
                   "en/deploy/lbctl",
+                  "en/deploy/mcp-server",
                   "en/deploy/langbot/package",
                   "en/deploy/langbot/docker",
                   "en/deploy/langbot/kubernetes",
@@ -551,6 +552,7 @@
                 "group": "Configure Bots",
                 "pages": [
                   "en/usage/platforms/readme",
+                  "en/usage/platforms/proactive-messages",
                   "en/usage/platforms/discord",
                   "en/usage/platforms/telegram",
                   "en/usage/platforms/slack",
@@ -608,6 +610,7 @@
                 "pages": [
                   "en/usage/models/readme",
                   "en/usage/pipelines/readme",
+                  "en/usage/workflows",
                   {
                     "group": "Agent Platforms",
                     "pages": [
@@ -1029,6 +1032,7 @@
                 "pages": [
                   "zh/deploy/langbot/one-line",
                   "zh/deploy/lbctl",
+                  "zh/deploy/mcp-server",
                   "zh/deploy/langbot/package",
                   "zh/deploy/langbot/docker",
                   "zh/deploy/langbot/kubernetes",
@@ -1046,6 +1050,7 @@
                 "group": "配置机器人",
                 "pages": [
                   "zh/usage/platforms/readme",
+                  "zh/usage/platforms/proactive-messages",
                   {
                     "group": "企业微信",
                     "icon": "/images/platforms/wecom.svg",
@@ -1105,6 +1110,7 @@
                 "pages": [
                   "zh/usage/models/readme",
                   "zh/usage/pipelines/readme",
+                  "zh/usage/workflows",
                   {
                     "group": "Agent 平台",
                     "pages": [
@@ -1552,6 +1558,7 @@
                 "pages": [
                   "ja/deploy/langbot/one-line",
                   "ja/deploy/lbctl",
+                  "ja/deploy/mcp-server",
                   "ja/deploy/langbot/package",
                   "ja/deploy/langbot/docker",
                   "ja/deploy/langbot/kubernetes",
@@ -1569,6 +1576,7 @@
                 "group": "ボットを設定",
                 "pages": [
                   "ja/usage/platforms/readme",
+                  "ja/usage/platforms/proactive-messages",
                   "ja/usage/platforms/discord",
                   "ja/usage/platforms/telegram",
                   "ja/usage/platforms/slack",
@@ -1626,6 +1634,7 @@
                 "pages": [
                   "ja/usage/models/readme",
                   "ja/usage/pipelines/readme",
+                  "ja/usage/workflows",
                   {
                     "group": "Agent プラットフォーム",
                     "pages": [

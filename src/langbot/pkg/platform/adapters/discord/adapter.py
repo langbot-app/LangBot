@@ -15,6 +15,7 @@ import langbot_plugin.api.definition.abstract.platform.event_logger as abstract_
 from langbot.pkg.platform.adapters.discord.api_impl import DiscordAPIMixin
 from langbot.pkg.platform.adapters.discord.event_converter import DiscordEventConverter
 from langbot.pkg.platform.adapters.discord.message_converter import DiscordMessageConverter
+from langbot.pkg.platform.adapters.discord.message_split import send_split, split_discord_text
 from langbot.pkg.platform.adapters.discord.platform_api import PLATFORM_API_MAP
 from langbot.pkg.platform.adapters.discord.interaction import (
     interaction_delivery_capabilities,
@@ -360,7 +361,8 @@ class DiscordAdapter(DiscordAPIMixin, abstract_platform_adapter.AbstractPlatform
         channel = await self._get_channel(str(handle.context.get('channel_id') or handle.context['target_id']))
         message = await channel.fetch_message(int(handle.message_id))
         label = {'submitted': 'Submitted', 'expired': 'Expired', 'cancelled': 'Cancelled'}[state]
-        await message.edit(content=f'{handle.context["request"]["title"]}\n\n{label}', view=None)
+        title = str(handle.context['request']['title'])[:1900]
+        await message.edit(content=f'{title}\n\n{label}', view=None)
         return handle
 
     async def send_message(self, target_type: str, target_id: str, message: platform_message.MessageChain):
@@ -374,11 +376,16 @@ class DiscordAdapter(DiscordAPIMixin, abstract_platform_adapter.AbstractPlatform
                 raise ValueError('Discord guild has no system channel configured for event replies')
         else:
             channel = await self._get_channel(target_id)
-        kwargs = {'content': content}
-        if files:
-            kwargs['files'] = files
-        sent = await channel.send(**kwargs)
-        return platform_events.MessageResult(message_id=sent.id, raw={'message_id': sent.id})
+        sent = await send_split(channel.send, content, files=files)
+        return self._message_result(sent)
+
+    @staticmethod
+    def _message_result(sent: list) -> platform_events.MessageResult:
+        # The first message carries the reply reference; expose every ID of a split reply.
+        raw = {'message_id': sent[0].id}
+        if len(sent) > 1:
+            raw['message_ids'] = [message.id for message in sent]
+        return platform_events.MessageResult(message_id=sent[0].id, raw=raw)
 
     async def reply_to_event(
         self, *, context: dict, target_type: str, target_id: str, message: platform_message.MessageChain
@@ -399,14 +406,14 @@ class DiscordAdapter(DiscordAPIMixin, abstract_platform_adapter.AbstractPlatform
             channel_id = target_id
         channel = await self._get_channel(channel_id)
         content, files = await self.message_converter.yiri2target(message)
-        kwargs = {'content': content}
-        if files:
-            kwargs['files'] = files
+        first_kwargs = {}
         if quote_origin:
-            kwargs['reference'] = discord.MessageReference(message_id=int(message_id), channel_id=int(channel.id))
-            kwargs['mention_author'] = any(isinstance(component, platform_message.At) for component in message.root)
-        sent = await channel.send(**kwargs)
-        return platform_events.MessageResult(message_id=sent.id, raw={'message_id': sent.id})
+            first_kwargs['reference'] = discord.MessageReference(message_id=int(message_id), channel_id=int(channel.id))
+            first_kwargs['mention_author'] = any(
+                isinstance(component, platform_message.At) for component in message.root
+            )
+        sent = await send_split(channel.send, content, files=files, first_kwargs=first_kwargs)
+        return self._message_result(sent)
 
     async def reply_message(
         self,
@@ -416,19 +423,24 @@ class DiscordAdapter(DiscordAPIMixin, abstract_platform_adapter.AbstractPlatform
     ):
         content, files = await self.message_converter.yiri2target(message)
         if isinstance(message_source.source_platform_object, discord.Interaction):
-            sent = await message_source.source_platform_object.followup.send(
-                content=content or None, files=files, wait=True
-            )
-            return platform_events.MessageResult(message_id=sent.id, raw={'message_id': sent.id})
+            followup = message_source.source_platform_object.followup
+            chunks = split_discord_text(content or '') or [None]
+            sent = []
+            for index, chunk in enumerate(chunks):
+                chunk_files = files if index == len(chunks) - 1 else []
+                sent.append(await followup.send(content=chunk, files=chunk_files, wait=True))
+            return self._message_result(sent)
         assert isinstance(message_source.source_platform_object, discord.Message)
-        kwargs = {'content': content}
-        if files:
-            kwargs['files'] = files
+        first_kwargs = {}
         if quote_origin:
-            kwargs['reference'] = message_source.source_platform_object
-            kwargs['mention_author'] = any(isinstance(component, platform_message.At) for component in message.root)
-        sent = await message_source.source_platform_object.channel.send(**kwargs)
-        return platform_events.MessageResult(message_id=sent.id, raw={'message_id': sent.id})
+            first_kwargs['reference'] = message_source.source_platform_object
+            first_kwargs['mention_author'] = any(
+                isinstance(component, platform_message.At) for component in message.root
+            )
+        sent = await send_split(
+            message_source.source_platform_object.channel.send, content, files=files, first_kwargs=first_kwargs
+        )
+        return self._message_result(sent)
 
     async def _dispatch_gateway_tuple(self, kind: str, payload, bot_user_id: int | None):
         try:
@@ -536,8 +548,9 @@ class DiscordAdapter(DiscordAPIMixin, abstract_platform_adapter.AbstractPlatform
             sent = ctx['sent_message']
             if content:
                 # Discord limits each message to 2000 characters. Keep the first
-                # message as the live preview and deliver the remainder at completion.
-                preview = content[:2000]
+                # chunk as the live preview and deliver the remainder at completion.
+                chunks = split_discord_text(content) or [content[:2000]]
+                preview = chunks[0]
                 if sent is None:
                     sent = await ctx['channel'].send(preview)
                     ctx['sent_message'] = sent
@@ -548,8 +561,8 @@ class DiscordAdapter(DiscordAPIMixin, abstract_platform_adapter.AbstractPlatform
                         except discord.NotFound:
                             ctx['sent_message'] = await ctx['channel'].send(preview)
                 if terminal:
-                    for offset in range(2000, len(content), 2000):
-                        await ctx['channel'].send(content[offset : offset + 2000])
+                    for chunk in chunks[1:]:
+                        await ctx['channel'].send(chunk)
             if terminal:
                 attachments = platform_message.MessageChain(
                     [

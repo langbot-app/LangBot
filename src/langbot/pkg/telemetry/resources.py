@@ -1,6 +1,7 @@
 """Bound-resource reporting for one execution.
 
-Answers "what was this execution given", never "what did it use": the ids and
+Answers "what was this execution given", not "what did it use" (except for the
+steps a workflow walked, see :func:`note_workflow_run`): the ids and
 names of the Plugins, MCP servers, knowledge bases, tools, skills and models
 that were bound or granted to a Pipeline lane or an Agent run. Nothing here is
 user content - only code-defined identifiers (uuids, plugin names, tool names)
@@ -31,6 +32,8 @@ import typing
 MAX_ITEMS_PER_LIST = 64
 MAX_NAME_CHARS = 512
 MAX_RESOURCES_BYTES = 32 * 1024
+MAX_WORKFLOW_RUNS = 8
+MAX_WORKFLOW_STEPS = 64
 
 _resources: contextvars.ContextVar[dict[str, typing.Any] | None] = contextvars.ContextVar(
     'telemetry_resources', default=None
@@ -220,6 +223,37 @@ def note_agent(
         return
 
 
+def note_workflow_run(*, trigger: str, steps: list[dict]) -> None:
+    """Record the steps one workflow run of this execution walked, in order.
+
+    Steps hold codes only: type, variant, outcome, milliseconds and exception
+    class. ``nodes`` counts every step by type even when the list is cut.
+    """
+    try:
+        bucket = _bucket('workflow')
+        if bucket is None:
+            return
+        bucket['run_count'] = bucket.get('run_count', 0) + 1
+        runs = bucket.setdefault('runs', [])
+        if len(runs) >= MAX_WORKFLOW_RUNS:
+            return
+        nodes: dict[str, int] = {}
+        for step in steps:
+            nodes[step['type']] = nodes.get(step['type'], 0) + 1
+        # All runs of an execution share one budget, so nested ones cannot add up.
+        room = MAX_WORKFLOW_STEPS - sum(len(run['steps']) for run in runs)
+        runs.append(
+            {
+                'trigger': trigger,
+                'step_count': len(steps),
+                'nodes': nodes,
+                'steps': [{key: value for key, value in step.items() if value != ''} for step in steps[: max(room, 0)]],
+            }
+        )
+    except Exception:
+        return
+
+
 def snapshot(root: dict[str, typing.Any] | None = None) -> dict[str, typing.Any] | None:
     """Return the bounded snapshot of this execution; None when nothing was noted."""
     try:
@@ -241,6 +275,8 @@ def snapshot(root: dict[str, typing.Any] | None = None) -> dict[str, typing.Any]
             bucket = reduced.get(section)
             if isinstance(bucket, dict):
                 bucket.pop('tools', None)
+        for run in (reduced.get('workflow') or {}).get('runs') or []:
+            run['steps'] = []
         reduced['truncated'] = True
         if encoded_size(reduced) <= MAX_RESOURCES_BYTES:
             return reduced

@@ -34,6 +34,7 @@ from langbot_plugin.api.entities.builtin.runner import RunnerContext, RunnerResu
 from pkg.endpoint import endpoint
 from pkg.errors import MulticaAPIError, MulticaConfigError
 from pkg.i18n import DEFAULT_LANGUAGE, get_text, normalize_language
+from pkg.issues import lookup, only_identifiers
 from pkg.multica_client import (
     TASK_RUNNING,
     AgentResolutionError,
@@ -57,6 +58,9 @@ STATE_SESSION_AGENT = "multica.session_agent_id"
 STATE_PENDING = "multica.pending_task"
 # Undelivered replies older than this are dropped instead of being sent late.
 PENDING_TTL = 24 * 3600
+
+# The agent waits for the issue lookup, so a slow Multica must not hold it up for long.
+ISSUE_LOOKUP_TIMEOUT = 10.0
 
 PROGRESS_MODES = ("off", "messages", "stream")
 CHOICES_TTL = 600  # seconds a numbered agent list stays valid for "<prefix> use <number>"
@@ -124,6 +128,7 @@ class DefaultRunner(Runner):
             "legacy_agent_id": str(config.get("agent-id") or "").strip(),
             "allow_agent_switch": bool(config.get("allow-agent-switch", True)),
             "command_prefix": prefix,
+            "expand_issues": bool(config.get("expand-issues", False)),
             "timeout": timeout,
             "poll_interval": poll_interval,
             "request_timeout": request_timeout,
@@ -169,6 +174,17 @@ class DefaultRunner(Runner):
                 )
                 return
 
+            progress = _Progress(
+                ctx.run_id, config["progress_mode"], config["progress_interval"], config["progress_max_messages"]
+            )
+            issue_cards = await self._issue_cards(client, config, text)
+            if issue_cards and only_identifiers(text):
+                # Nothing was asked besides the issues themselves: no agent task is needed.
+                for result in progress.answer(issue_cards):
+                    yield result
+                yield RunnerResult.run_completed(ctx.run_id)
+                return
+
             try:
                 agent_id, agent_name, updates = await self._select_agent(ctx.run_id, client, config, state)
             except AgentResolutionError as e:
@@ -191,9 +207,6 @@ class DefaultRunner(Runner):
             for update in updates:
                 yield update
 
-            progress = _Progress(
-                ctx.run_id, config["progress_mode"], config["progress_interval"], config["progress_max_messages"]
-            )
             # A task an earlier run submitted but never delivered: its late reply goes out first,
             # or, if it is still running, after this message's reply (it is ahead in the queue).
             late: tuple[str, str] | None = None
@@ -236,9 +249,12 @@ class DefaultRunner(Runner):
             )
             submitted = True
 
+            if issue_cards:
+                for result in progress.extra(issue_cards):
+                    yield result
             if late is not None:
                 header = get_text(lang, "late.header", agent=late[0])
-                for result in progress.late_reply(f"{header}\n{late[1]}"):
+                for result in progress.extra(f"{header}\n{late[1]}"):
                     yield result
             for result in progress.emit(get_text(lang, "progress.submitted", agent=label, task_id=short_id(task_id))):
                 yield result
@@ -263,7 +279,7 @@ class DefaultRunner(Runner):
                 outcome, row = await _recover(client, carried)
                 if outcome == "reply":
                     header = get_text(lang, "late.header", agent=str(carried.get("agent") or ""))
-                    for result in progress.late_reply(f"{header}\n{_reply_text(lang, row)}"):
+                    for result in progress.extra(f"{header}\n{_reply_text(lang, row)}"):
                         yield result
 
             if reply.get("failure_reason"):
@@ -293,6 +309,16 @@ class DefaultRunner(Runner):
                 error=get_text(lang, "error.unexpected", name=e.__class__.__name__),
                 code="multica.unexpected_error",
             )
+
+    async def _issue_cards(self, client: AsyncMulticaClient, config: dict[str, typing.Any], text: str) -> str:
+        """Overview of the issues mentioned in the message; a failed lookup never stops the chat."""
+        if not config["expand_issues"]:
+            return ""
+        try:
+            return await asyncio.wait_for(lookup(client, text, config["language"]), ISSUE_LOOKUP_TIMEOUT)
+        except (TimeoutError, MulticaAPIError) as e:
+            logger.warning("Multica issue lookup failed (%s)", getattr(e, "code", "timeout"))
+            return ""
 
     async def _select_agent(
         self,
@@ -536,8 +562,8 @@ class _Progress:
             return [self._delta(f"{line}\n", final=True)]
         return self.emit(line)
 
-    def late_reply(self, content: str) -> list[RunnerResult]:
-        """A reply an earlier run failed to deliver.
+    def extra(self, content: str) -> list[RunnerResult]:
+        """Content besides this run's answer: issue cards or an earlier run's late reply.
 
         In ``messages`` mode it takes one slot of the progress budget so the per-message
         reply cap still leaves room for the answer.

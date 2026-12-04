@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.regression.mixload_profile import compile_mixload, load_mixload, parse_mixload
+from tools.capabilities.mixload_profile import compile_mixload, load_mixload, parse_mixload
 
 
 def phase(name='normal', **updates):

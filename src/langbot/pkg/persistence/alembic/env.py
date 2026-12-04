@@ -35,6 +35,7 @@ from langbot.pkg.entity.persistence import (
     transcript,  # noqa: F401
     user,  # noqa: F401
     webhook,  # noqa: F401
+    schedule,  # noqa: F401
 )
 
 target_metadata = Base.metadata

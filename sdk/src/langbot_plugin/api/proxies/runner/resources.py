@@ -14,6 +14,9 @@ from langbot_plugin.api.entities.builtin.provider import message as provider_mes
 from langbot_plugin.api.entities.builtin.resource import tool as resource_tool
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
+# Tool call timeout for runs without a deadline (Runner ``timeout`` unset/0).
+RUNNER_TOOL_CALL_TIMEOUT_WITHOUT_DEADLINE = 180.0
+
 
 class AgentRunResourceAPIMixin:
     def get_allowed_models(self) -> list[Any]:
@@ -300,7 +303,17 @@ class AgentRunResourceAPIMixin:
                 responders=parameters.get("responders", "actor"),
             )
             return result.model_dump(mode="json")
-        timeout = self._bounded_timeout(default=180.0)
+        # A tool call may use the rest of the run budget (the Runner ``timeout``
+        # config); the Host applies its own per-source tool limits. Runs without
+        # a deadline keep the historical ceiling.
+        remaining = self._remaining_deadline_seconds()
+        timeout = self._bounded_timeout(
+            default=(
+                RUNNER_TOOL_CALL_TIMEOUT_WITHOUT_DEADLINE
+                if remaining is None
+                else remaining
+            )
+        )
         resp = await self._api.plugin_runtime_handler.call_action(
             PluginToRuntimeAction.CALL_TOOL,
             {

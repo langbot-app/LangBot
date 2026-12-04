@@ -27,11 +27,13 @@ UNIT_AREAS = {
     'plugin': ('plugin', 'agent', 'api', 'box', 'core', 'discover', 'pipeline', 'platform', 'rag'),
     'provider': ('provider', 'agent', 'pipeline'),
     'rag': ('rag', 'plugin', 'vector'),
+    'schedule': ('schedule', 'persistence', 'api', 'plugin', 'box'),
     'skill': ('agent', 'api', 'box', 'core', 'plugin', 'provider', 'storage'),
     'storage': ('storage', 'agent', 'api', 'box', 'core', 'persistence', 'plugin', 'provider', 'rag'),
     'survey': ('survey', 'api'),
     'telemetry': ('telemetry', 'api'),
     'vector': ('vector', 'rag'),
+    'workflow': ('workflow', 'platform', 'schedule', 'api'),
     'workspace': (
         'workspace',
         'api',
@@ -64,14 +66,16 @@ INTEGRATION_AREAS = {
     'plugin': ('api', 'persistence', 'pipeline', 'plugin', 'storage'),
     'provider': ('pipeline', 'plugin'),
     'rag': ('plugin', 'vector', 'persistence'),
+    'schedule': ('api', 'plugin'),
     'skill': ('api', 'plugin', 'skill'),
     'storage': ('api', 'persistence', 'plugin', 'skill', 'storage'),
     'survey': ('api',),
     'telemetry': ('api',),
     'vector': ('vector', 'persistence'),
+    'workflow': ('persistence', 'api'),
     'workspace': ('api', 'persistence', 'pipeline', 'plugin', 'skill', 'storage', 'vector'),
 }
-TEST_ROOTS = ('tests/unit_tests', 'tests/integration', 'tests/smoke', 'tests/e2e', 'tests/integration_tests')
+TEST_ROOTS = ('tests/unit_tests', 'tests/integration', 'tests/smoke', 'tests/e2e')
 FULL = (['tests/unit_tests', 'tests/smoke'], ['tests/integration'])
 
 
@@ -108,7 +112,7 @@ def select_core_tests(paths, full, root):
                 return FULL
             if test_root == 'tests/unit_tests':
                 unit.add(name)
-            elif test_root == 'tests/integration':
+            elif test_root == 'tests/integration' and not name.startswith('tests/integration/box/'):
                 # Probe the area, not just the changed file: a slow-only file is
                 # deselected in the fast lane, but may run in a service-backed lane.
                 area = '/'.join(path.parts[:3])
@@ -145,13 +149,39 @@ def build_plan():
     full_e2e = any(flags[flag] for flag in ('core_full', 'sdk', 'compatibility', 'permissions', 'box'))
     full_e2e = full_e2e or any(path.startswith('tests/e2e/') for path in paths)
     box = flags['box'] or flags['sdk'] or flags['compatibility']
-    box = box or any(path.startswith('tests/integration_tests/') for path in paths)
+    box = box or any(path.startswith('tests/integration/box/') for path in paths)
+    scheduled_tasks_prefixes = (
+        'src/langbot/pkg/schedule/',
+        'src/langbot/pkg/persistence/repositories/schedule.py',
+        'src/langbot/pkg/entity/persistence/schedule.py',
+        'src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py',
+        'src/langbot/pkg/api/http/service/schedule.py',
+        'src/langbot/pkg/api/http/service/workflow.py',
+        'src/langbot/pkg/api/http/controller/groups/schedules.py',
+        'src/langbot/pkg/agent/schedule_executor.py',
+        'src/langbot/pkg/platform/schedule_',
+        'src/langbot/pkg/plugin/schedule_executor.py',
+        'src/langbot/pkg/box/schedule_executor.py',
+        'src/langbot/pkg/workflow/schedule_executor.py',
+        'tests/unit_tests/schedule/',
+        'tests/unit_tests/persistence/test_schedule_repository.py',
+        'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py',
+        'sdk/tests/api/test_scheduled_tasks.py',
+    )
+    scheduled_tasks = (
+        flags['core_full']
+        or flags['persistence']
+        or flags['sdk']
+        or flags['compatibility']
+        or any(path.startswith(scheduled_tasks_prefixes) for path in paths)
+    )
     plan = {
         'test': unit,
         'sqlalchemy-compat': flags['compatibility'] or flags['persistence'],
         'integration': unit and integration == FULL[1],
         'api-contracts': unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'postgres-contracts': flags['persistence'] or flags['permissions'] or flags['compatibility'],
+        'scheduled-tasks-contracts': scheduled_tasks,
         'e2e': full_e2e or flags['frontend'],
         'local-agent-contracts': full_e2e,
         'box-integration': box,

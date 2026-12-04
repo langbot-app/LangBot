@@ -1,0 +1,137 @@
+/* Drawn with what the canvas is made of: its dots, its lines and one blue. */
+.veil,
+.band {
+  --blue: #2288ee;
+}
+.veil {
+  background: color-mix(in oklab, var(--blue) 4%, transparent);
+  animation: arrive 260ms ease-out both;
+}
+:global(.dark) .veil,
+:global(.dark) .band {
+  --blue: #4aa3f5;
+}
+:global(.dark) .veil {
+  background: color-mix(in oklab, var(--blue) 5%, transparent);
+}
+.leaving {
+  animation: leave 450ms 100ms ease-in both;
+}
+
+/* Dashed while it is a draft, closed when it is done. */
+.frame {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: calc(100% - 16px);
+  height: calc(100% - 16px);
+  overflow: visible;
+  pointer-events: none;
+}
+.frame rect {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 1.5;
+  stroke-dasharray: 7 6;
+  stroke-linecap: round;
+  animation: march 1.1s linear infinite;
+}
+.leaving .frame rect {
+  stroke-dasharray: none;
+  animation: none;
+}
+
+/*
+ * On the canvas, behind the cards. A band passes over a layer of dots that stays where it is: the layer moves
+ * back as far as the band moves on. Only transforms, so it costs the canvas
+ * nothing.
+ */
+.band {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    #000 50%,
+    transparent 70%
+  );
+  animation: pass 4.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.band i {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(
+    circle,
+    var(--blue) 1.1px,
+    transparent 1.7px
+  );
+  background-size: 18px 18px;
+  opacity: 0.6;
+  animation: stay 4.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.mark {
+  transform-origin: 30% 80%;
+  animation: wave 1.6s ease-in-out infinite;
+}
+.pill {
+  animation: rise 260ms 120ms ease-out both;
+}
+
+@keyframes march {
+  to {
+    stroke-dashoffset: -13;
+  }
+}
+@keyframes pass {
+  from {
+    transform: translateX(-70%);
+  }
+  to {
+    transform: translateX(70%);
+  }
+}
+@keyframes stay {
+  from {
+    transform: translateX(70%);
+  }
+  to {
+    transform: translateX(-70%);
+  }
+}
+@keyframes wave {
+  50% {
+    transform: rotate(-10deg);
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes leave {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .veil,
+  .leaving,
+  .frame rect,
+  .mark,
+  .pill {
+    animation: none;
+  }
+  .band {
+    display: none;
+  }
+}

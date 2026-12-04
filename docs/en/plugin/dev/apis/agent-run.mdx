@@ -212,6 +212,8 @@ if data is None:
 
 `await ctx.read_input_attachment_content(ref, mode="auto", offset=0, max_chars=8192, page_start=1, page_end=None)` returns bounded text or structured media with the same frozen run grant. See [Artifact reading](/en/develop/artifacts) for modes and limits. This new method requires coordinated Core, SDK and Runtime versions; upgrade them and the LocalAgent plugin together.
 
+`await ctx.api.read_input_attachment_chunk(ref, offset=0, length=4194304)` reads one part of an attachment, so a Runner can save files of up to 100 MiB without holding them in memory. Continue from `offset + len(chunk.data)` until `chunk.is_last`. Check `ctx.context.available_apis.input_attachment_chunks` first; on older Hosts fall back to `read_input_attachment`, which is limited to 10 MiB.
+
 ### Box and attachments
 
 The Runner owns enablement, acquisition, and reuse policy. Use the [LangBot Box APIs](/en/plugin/dev/apis/common#box-sandbox) for resources and these context methods for the current run.

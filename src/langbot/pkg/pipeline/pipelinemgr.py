@@ -156,6 +156,7 @@ class RuntimePipeline:
         self.enable_all_mcp_servers = extensions_prefs['enable_all_mcp_servers'] is True
         self.workspace_operations = extensions_prefs.get('workspace_operations', [])
         self.allowed_platform_tools = extensions_prefs.get('allowed_platform_tools', [])
+        self.allow_reminders = extensions_prefs.get('allow_reminders', True)
         pipeline_config = pipeline_entity.config or {}
         runner_config: dict[str, typing.Any] = {}
         runner_id = RunnerConfigResolver.resolve_runner_id(pipeline_config)
@@ -248,6 +249,7 @@ class RuntimePipeline:
             query.variables['_pipeline_mcp_resource_agent_read_enabled'] = self.mcp_resource_agent_read_enabled
             query.variables['_pipeline_workspace_operations'] = self.workspace_operations
             query.variables['_pipeline_allowed_platform_tools'] = self.allowed_platform_tools
+            query.variables['_pipeline_allow_reminders'] = self.allow_reminders
             # Telemetry: the bindings this lane runs with. None means "all enabled",
             # which the *_all flags make explicit in the chain record.
             try:
@@ -484,6 +486,20 @@ class RuntimePipeline:
         with ensure_execution_binding_scope():
             await self._execute_from_stage_in_scope(i, query)
 
+    async def _close_stage_generator(self, iterator: typing.AsyncIterator) -> None:
+        aclose = getattr(iterator, 'aclose', None)
+        if aclose is None or getattr(iterator, 'ag_frame', True) is None:
+            # Exhausted or already closed: nothing would run, keep the binding lease.
+            return
+        invalidate_execution_binding_lease()
+        try:
+            await aclose()
+        except Exception:
+            # Never let cleanup replace the error that ended the stage.
+            self.ap.logger.warning('Failed to close pipeline stage generator', exc_info=True)
+        finally:
+            invalidate_execution_binding_lease()
+
     async def _execute_from_stage_in_scope(
         self,
         stage_index: int,
@@ -498,6 +514,16 @@ class RuntimePipeline:
             is_local_stage = self._is_local_non_mutating_stage(stage_inst)
             is_processor_stage = type(stage_inst) is _PROCESSOR_STAGE_CLASS
             is_response_wrapper_stage = type(stage_inst) is _RESPONSE_WRAPPER_STAGE_CLASS
+
+            if getattr(query, '_workflow_admitted', False) and stage_container.inst_name in {
+                'BanSessionCheckStage',
+                'GroupRespondRuleCheckStage',
+                'RequireRateLimitOccupancy',
+                'ReleaseRateLimitOccupancy',
+                'PreContentFilterStage',
+            }:
+                i += 1
+                continue
 
             query.current_stage_name = stage_container.inst_name  # 标记到 Query 对象里
 
@@ -541,39 +567,50 @@ class RuntimePipeline:
                 self.ap.logger.debug(f'Stage {stage_container.inst_name} processed query {query.query_id} gen')
 
                 iterator = result.__aiter__()
-                while True:
-                    await self._assert_execution_active(query)
-                    if is_response_wrapper_stage:
-                        try:
-                            has_item, sub_result, suspended = await anext_tracking_suspension(iterator)
-                        except BaseException:
-                            invalidate_execution_binding_lease()
-                            raise
-                        if has_item or suspended:
-                            invalidate_execution_binding_lease()
-                        if not has_item:
-                            break
-                    else:
-                        try:
-                            invalidate_execution_binding_lease()
-                            sub_result = await anext(iterator)
-                        except StopAsyncIteration:
-                            invalidate_execution_binding_lease()
-                            break
-                        finally:
-                            invalidate_execution_binding_lease()
-                    self.ap.logger.debug(
-                        f'Stage {stage_container.inst_name} processed query {query.query_id} res {sub_result.result_type}'
-                    )
-                    await self._check_output(query, sub_result)
+                try:
+                    while True:
+                        await self._assert_execution_active(query)
+                        if is_response_wrapper_stage:
+                            try:
+                                has_item, sub_result, suspended = await anext_tracking_suspension(iterator)
+                            except BaseException:
+                                invalidate_execution_binding_lease()
+                                raise
+                            if has_item or suspended:
+                                invalidate_execution_binding_lease()
+                            if not has_item:
+                                break
+                        else:
+                            try:
+                                invalidate_execution_binding_lease()
+                                sub_result = await anext(iterator)
+                            except StopAsyncIteration:
+                                invalidate_execution_binding_lease()
+                                break
+                            finally:
+                                invalidate_execution_binding_lease()
+                        self.ap.logger.debug(
+                            f'Stage {stage_container.inst_name} processed query {query.query_id} res {sub_result.result_type}'
+                        )
+                        await self._check_output(query, sub_result)
 
-                    if sub_result.result_type == pipeline_entities.ResultType.INTERRUPT:
-                        self.ap.logger.debug(f'Stage {stage_container.inst_name} interrupted query {query.query_id}')
-                        await self._mark_stage_interrupt(query, stage_container.inst_name)
-                        break
-                    elif sub_result.result_type == pipeline_entities.ResultType.CONTINUE:
-                        query = sub_result.new_query
-                        await self._execute_from_stage_in_scope(i + 1, query)
+                        if sub_result.result_type == pipeline_entities.ResultType.INTERRUPT:
+                            self.ap.logger.debug(
+                                f'Stage {stage_container.inst_name} interrupted query {query.query_id}'
+                            )
+                            await self._mark_stage_interrupt(query, stage_container.inst_name)
+                            break
+                        elif sub_result.result_type == pipeline_entities.ResultType.CONTINUE:
+                            query = sub_result.new_query
+                            await self._execute_from_stage_in_scope(i + 1, query)
+                finally:
+                    # Close the stage generator here, in this task and context. If a
+                    # later stage raises (e.g. a send failure) or the stage interrupts,
+                    # an unclosed generator is left to garbage collection, whose
+                    # finalizer closes each nested generator in its own detached task;
+                    # those tasks race ("aclose(): asynchronous generator is already
+                    # running") and run the Agent cleanup outside the query's context.
+                    await self._close_stage_generator(iterator)
                 break
 
             i += 1

@@ -466,6 +466,7 @@ class SpaceService:
         *,
         file_bytes: bytes | None = None,
         filename: str = 'artifact.zip',
+        icon: bytes | None = None,
     ) -> dict:
         """Submit a skill / remote MCP / prompt for Space review (LANG-439)."""
         import json as _json
@@ -475,6 +476,8 @@ class SpaceService:
         form.add_field('metadata', _json.dumps(metadata, ensure_ascii=False))
         if file_bytes is not None:
             form.add_field('file', file_bytes, filename=filename, content_type='application/zip')
+        if icon:
+            form.add_field('icon', icon, filename='icon', content_type='application/octet-stream')
         return await self.space_api(
             'POST', '/api/v1/marketplace/content-submissions', access_token=access_token, form=form
         )

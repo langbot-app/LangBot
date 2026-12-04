@@ -47,7 +47,7 @@ uv run --no-sync pytest tests/unit_tests/storage/test_artifact_reader.py \
   tests/unit_tests/storage/test_skill_resource_parallel.py -q -rs
 uv run --no-sync pytest tests/integration/storage -q -rs
 uv run --no-sync pytest tests/integration/plugin --required-suite sdk_core -q -rs
-uv run --no-sync python scripts/generate_plugin_workspace_api.py --check
+uv run --no-sync python scripts/build/generate_plugin_workspace_api.py --check
 ```
 
 Use the exact `skill_persistence` and `skill_network` commands and opt-in settings
@@ -58,7 +58,7 @@ permission means these rows remain unexecuted; it does not block local work.
 
 ## Repeat-run harness
 
-`tools/entrypoints/skill_artifact_soak.py` is Linux-only and records repeated
+`tools/runners/skill_artifact_soak.py` is Linux-only and records repeated
 pytest scenarios with per-round logs, JUnit and a JSON-lines manifest. Each round
 runs under its own subreaper supervisor. On timeout, SIGINT or SIGTERM, the
 supervisor cleans up and reaps its descendants, including detached processes
@@ -68,7 +68,7 @@ collections, skips, xfails, failures and missing reports. Supply exact phase-fou
 node IDs; there is deliberately no fallback to unrelated tests. For example:
 
 ```sh
-uv run --no-sync python tools/entrypoints/skill_artifact_soak.py \
+uv run --no-sync python tools/runners/skill_artifact_soak.py \
   --duration 3600 --interval 5 --output .qa/skill-artifact-soak \
   'tests/integration/storage/test_skill_artifacts.py::test_skill_artifact_fixed_version_no_copies_and_restart[sqlite-database]' \
   'tests/integration/storage/test_skill_artifacts.py::test_skill_artifact_gc_never_deletes_package_or_other_reference[sqlite-database]' \

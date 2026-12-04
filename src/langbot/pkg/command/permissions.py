@@ -2,7 +2,7 @@ from ..i18n import t
 
 
 BUILTIN_GROUPS = {
-    'session': ('help', 'new', 'stop', 'retry', 'undo'),
+    'session': ('help', 'new', 'stop', 'retry', 'undo', 'remind'),
     'info': ('whoami', 'status', 'usage'),
     'admin': ('model', 'tools', 'plugins', 'version'),
 }

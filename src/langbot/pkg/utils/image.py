@@ -17,6 +17,37 @@ _INSECURE_SSL_CONTEXT.verify_mode = ssl.CERT_NONE
 DEFAULT_BASE64_MEDIA_LIMIT = 10 * 1024 * 1024
 
 
+def inline_image_payload(node: dict) -> str | None:
+    """Recognize platform and provider image payloads without fetching URLs."""
+    node_type = node.get('type')
+    if node_type == 'Image':
+        payload = node.get('base64')
+        url = node.get('url')
+    elif node_type in ('image', 'image_url', 'image_base64'):
+        payload = node.get('image_base64')
+        url = node.get('image_url')
+        if isinstance(url, dict):
+            url = url.get('url')
+    else:
+        return None
+    if isinstance(payload, str) and payload:
+        return payload
+    if isinstance(url, str) and url.startswith('data:image/'):
+        return url
+    return None
+
+
+def has_inline_images(value: typing.Any) -> bool:
+    """Check nested lists and dictionaries for structured inline images."""
+    if isinstance(value, list):
+        return any(has_inline_images(item) for item in value)
+    if isinstance(value, dict):
+        return inline_image_payload(value) is not None or any(
+            has_inline_images(item) for item in value.values() if isinstance(item, (list, dict))
+        )
+    return False
+
+
 def normalize_image_data_url(value: str) -> str:
     """Wrap raw image base64 with its detected MIME type, never a guessed one.
 

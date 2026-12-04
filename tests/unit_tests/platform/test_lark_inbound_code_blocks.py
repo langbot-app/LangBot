@@ -63,16 +63,13 @@ async def test_inbound_post_preserves_code_between_text_and_mentions(converter):
         api_client,
     )
 
+    # The omni adapter keeps post paragraphs on separate lines (#1897); legacy stays frozen.
+    separator = ['\n'] if converter is LarkMessageConverter else []
+    expected_plain = ['Explain: ', *separator, 'print(1 + 2)', *separator, ' What is the result?']
     assert [type(component) for component in chain] == [
         platform_message.Source,
         platform_message.At,
-        platform_message.Plain,
-        platform_message.Plain,
-        platform_message.Plain,
+        *[platform_message.Plain] * len(expected_plain),
     ]
-    assert [component.text for component in chain if isinstance(component, platform_message.Plain)] == [
-        'Explain: ',
-        'print(1 + 2)',
-        ' What is the result?',
-    ]
+    assert [component.text for component in chain if isinstance(component, platform_message.Plain)] == expected_plain
     assert api_client.mock_calls == []

@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 
-from .. import database
+from .. import alembic_runner, database
 from ..postgresql_url import normalize_asyncpg_url
 
 
@@ -165,3 +165,29 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
 
     def record_pool_timeout(self) -> None:
         self._pool_timeouts_total += 1
+
+    async def upgrade_schema(self, manager, *, release_bootstrap: bool) -> None:
+        from ..mgr import PersistenceMode
+
+        current_revision = await alembic_runner.get_alembic_current(self.engine)
+        head_revision = alembic_runner.get_alembic_head()
+
+        if release_bootstrap:
+            # Base.metadata represents the complete 0010 schema. An empty
+            # Cloud database has no legacy data to transform and must not
+            # run 0009's OSS singleton Workspace bootstrap.
+            if current_revision is not None:
+                raise RuntimeError('Empty PostgreSQL release bootstrap unexpectedly has an Alembic revision')
+            await alembic_runner.run_alembic_stamp(self.engine, alembic_runner.RESOURCE_SCOPE_ALEMBIC_REVISION)
+        elif current_revision != head_revision:
+            # A legacy database may not contain tenant tables introduced
+            # by a newer release. Upgrade the account/resource contract,
+            # then create deferred tables before the RLS migration runs.
+            await manager._run_alembic_migrations(alembic_runner.RESOURCE_SCOPE_ALEMBIC_REVISION)
+            await manager.create_tables()
+
+        await manager._run_alembic_migrations()
+        await manager._validate_postgres_tenant_schema(validate_runtime_role=False)
+
+        if manager.mode == PersistenceMode.OSS_COMPAT:
+            await manager._install_oss_postgres_tenant_scope()

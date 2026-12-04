@@ -50,6 +50,7 @@ import {
 } from '@/app/home/agents/runner-marketplace';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import {
   Sheet,
   SheetContent,
@@ -253,6 +254,7 @@ function AgentFormComponent(
     runner_config: z.record(z.string(), z.any()),
     supported_event_patterns: z.array(z.string()),
     allowed_platform_tools: z.array(z.string()),
+    allow_reminders: z.boolean(),
     allowed_tools: z.array(z.string()),
     allowed_workspace_operations: z.array(z.string()),
   });
@@ -270,6 +272,7 @@ function AgentFormComponent(
       runner_config: {},
       supported_event_patterns: ['*'],
       allowed_platform_tools: [],
+      allow_reminders: true,
       allowed_tools: [],
       allowed_workspace_operations: [],
     },
@@ -393,12 +396,14 @@ function AgentFormComponent(
             (config.runner_config as Record<string, unknown>) ?? {},
           ),
           supported_event_patterns: normalizedEventPatterns,
+          // Keep schema key order: the saved snapshot is the resolver's output.
           allowed_platform_tools: configuredPlatformTools.filter((name) => {
             const tool = availablePlatformTools.find(
               (candidate) => candidate.name === name,
             );
             return !tool || tool.scope === 'platform';
           }),
+          allow_reminders: config.allow_reminders !== false,
           allowed_tools:
             configuredHostTools ?? availableHostTools.map((tool) => tool.name),
           allowed_workspace_operations: configuredWorkspaceOperations,
@@ -739,6 +744,7 @@ function AgentFormComponent(
         runner,
         runner_config: values.runner_config ?? {},
         allowed_platform_tools: values.allowed_platform_tools,
+        allow_reminders: values.allow_reminders,
         allowed_workspace_operations: values.allowed_workspace_operations,
       };
       if (hostToolCatalogAvailable) {
@@ -1072,6 +1078,27 @@ function AgentFormComponent(
                     </div>
                   ))}
                 </dl>
+                <FormField
+                  control={form.control}
+                  name="allow_reminders"
+                  render={({ field }) => (
+                    <label className="mt-3 flex items-center justify-between gap-4 rounded-md bg-muted/40 px-3 py-2">
+                      <span>
+                        <span className="block text-sm font-medium">
+                          {t('schedules.allowReminders')}
+                        </span>
+                        <span className="block text-xs text-muted-foreground">
+                          {t('schedules.allowRemindersHint')}
+                        </span>
+                      </span>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        aria-label={t('schedules.allowReminders')}
+                      />
+                    </label>
+                  )}
+                />
               </PrimaryBlock>
 
               {!runnerInstallRecovering && activeRunnerStage && (

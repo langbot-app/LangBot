@@ -2,7 +2,7 @@ from dataclasses import dataclass
 import json
 import unittest
 
-from tools.entrypoints.vdb_benchmark_memray_report import summarize
+from tools.capabilities.vdb_benchmark_memray_report import summarize
 
 
 @dataclass

@@ -1,0 +1,145 @@
+"""Management of the workspace assistant: its sandbox and the records of its conversations."""
+
+from __future__ import annotations
+
+import datetime
+from typing import Any
+
+from langbot_plugin.box.errors import BoxError
+
+from ..authz import Permission
+from ..context import PrincipalType
+from .contracts import Input, Operation
+
+
+class Empty(Input):
+    pass
+
+
+class SandboxSettings(Input):
+    enabled: bool | None = None
+    network: bool | None = None
+
+
+class RecordSettings(Input):
+    #: Days to keep assistant conversations and their turn records; 0 keeps them.
+    retention_days: int
+
+
+class RecordExport(Input):
+    #: ISO 8601 bounds on when a turn started; without a zone they are UTC.
+    since: str | None = None
+    until: str | None = None
+    #: The `next` of the previous page.
+    after: str | None = None
+    limit: int = 100
+
+
+def _instant(value: str | None) -> datetime.datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError as exc:
+        raise ValueError(f'Invalid time: {value}') from exc
+
+
+async def sandbox_get(ap, context, payload) -> dict[str, Any]:
+    return await ap.box_service.assistant.describe(context)
+
+
+async def sandbox_update(ap, context, payload) -> dict[str, Any]:
+    return await ap.box_service.assistant.update(context, **payload.model_dump())
+
+
+async def sandbox_reset(ap, context, payload) -> dict[str, Any]:
+    try:
+        return await ap.box_service.assistant.reset(context)
+    except BoxError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def _records(ap):
+    from ..http.service.assistant_records import shared_records
+
+    return shared_records(ap)
+
+
+async def records_settings_get(ap, context, payload) -> dict[str, Any]:
+    return await _records(ap).settings(context)
+
+
+async def records_settings_update(ap, context, payload) -> dict[str, Any]:
+    from ..http.service.assistant_records import RecordsError
+
+    try:
+        return await _records(ap).update_settings(context, payload.retention_days)
+    except RecordsError as exc:
+        raise ValueError(exc.code) from exc
+
+
+async def records_export(ap, context, payload) -> dict[str, Any]:
+    from ..http.service.assistant_records import RecordsError
+
+    try:
+        return await _records(ap).export(
+            context,
+            since=_instant(payload.since),
+            until=_instant(payload.until),
+            after=payload.after,
+            limit=payload.limit,
+        )
+    except RecordsError as exc:
+        raise ValueError(exc.code) from exc
+
+
+def operations() -> list[Operation]:
+    account = frozenset({PrincipalType.ACCOUNT})
+    return [
+        Operation(
+            'assistant.sandbox.get', Permission.RUNTIME_OPERATE, sandbox_get, Empty, dict[str, Any], principals=account
+        ),
+        Operation(
+            'assistant.sandbox.update',
+            Permission.WORKSPACE_UPDATE,
+            sandbox_update,
+            SandboxSettings,
+            dict[str, Any],
+            True,
+            principals=account,
+        ),
+        Operation(
+            'assistant.records.settings.get',
+            Permission.RESOURCE_VIEW,
+            records_settings_get,
+            Empty,
+            dict[str, Any],
+            principals=account,
+        ),
+        Operation(
+            'assistant.records.settings.update',
+            Permission.WORKSPACE_UPDATE,
+            records_settings_update,
+            RecordSettings,
+            dict[str, Any],
+            True,
+            principals=account,
+        ),
+        Operation(
+            'assistant.records.export',
+            Permission.WORKSPACE_UPDATE,
+            records_export,
+            RecordExport,
+            dict[str, Any],
+            principals=account,
+        ),
+        Operation(
+            'assistant.sandbox.reset',
+            Permission.WORKSPACE_UPDATE,
+            sandbox_reset,
+            Empty,
+            dict[str, Any],
+            True,
+            principals=account,
+        ),
+    ]

@@ -626,7 +626,7 @@ class AgentService:
 
         pipeline = await self.ap.pipeline_service.get_pipeline(context, agent_uuid)
         if pipeline is None:
-            raise ValueError(f'Agent {agent_uuid} not found')
+            raise WorkspaceNotFoundError('Agent not found')
         await self.ap.pipeline_service.delete_pipeline(context, agent_uuid)
 
     async def _validate_runner_for_agent(self, context, runner_id):

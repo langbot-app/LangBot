@@ -6,8 +6,8 @@ from pathlib import Path
 
 import unittest
 
-from tools.entrypoints.mock_llm import select_message, validate_scenarios
-from tools.regression.mixload_cases import (
+from tools.base.fake_llm import select_message, validate_scenarios
+from tools.capabilities.mixload_cases import (
     CASE_MODELS,
     CASE_WIRE_STREAMS,
     MEDIA_DATA_URL,
@@ -227,7 +227,7 @@ class MixloadCaseTests(unittest.TestCase):
         self._test_memory_model_checks_tool_receipt_not_transcript(None)
 
     def _test_memory_model_checks_tool_receipt_not_transcript(self, contents):
-        from tools.regression.mixload_cases import memory_scenario
+        from tools.capabilities.mixload_cases import memory_scenario
 
         session = 'QA session memory qa-one'
         user = {'role': 'user', 'content': 'LB_GROUP=qa-one LB_TURN=1 LB_TOKEN=abc LB_PREVIOUS=none'}

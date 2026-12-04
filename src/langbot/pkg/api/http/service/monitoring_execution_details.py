@@ -14,9 +14,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ....entity.persistence.agent_run import AgentRun, AgentRunEvent
 from ....entity.persistence.event_log import EventLog
 from ....entity.persistence.transcript import Transcript
+from ....entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
 from ....entity.persistence import monitoring as models
 from ....persistence.dialect import json_text
 from .tenant import require_workspace_uuid
+
+
+class ExecutionNotFound(ValueError):
+    error_code = 'not_found'
+    status_code = 404
 
 
 def epoch(value):
@@ -209,7 +215,7 @@ def event_handling(metadata: dict) -> dict:
         }
     elif target in {'plugin', 'event_processor'}:
         facts = {'handling': 'plugin', 'hook': route.get('hook')}
-    elif target in {'pipeline', 'agent'}:
+    elif target in {'pipeline', 'agent', 'workflow'}:
         facts = {'handling': 'ai'}
     return facts
 
@@ -414,7 +420,7 @@ class ExecutionDetailsMixin:
             ),
             (target.in_(['builtin_command', 'plugin_command']), 'command'),
             (target.in_(['plugin', 'event_processor']), 'plugin'),
-            (target.in_(['pipeline', 'agent']), 'ai'),
+            (target.in_(['pipeline', 'agent', 'workflow']), 'ai'),
         )
 
     async def route_counts_24h(self, context, bot_uuid):
@@ -512,6 +518,12 @@ class ExecutionDetailsMixin:
                     metadata['status'] = 'ignored'
             if safe_routes and safe_routes[0].get('target_type') == 'plugin':
                 metadata['handled_by'] = safe_routes[0]['target_uuid']
+            elif (
+                safe_routes
+                and safe_routes[0].get('target_type') == 'workflow'
+                and safe_routes[0]['status'] == 'delivered'
+            ):
+                metadata['handled_by'] = safe_routes[0]['route_ref']
             elif safe_routes and safe_routes[0].get('target_type') == 'builtin_command':
                 metadata['handled_by'] = 'builtin_command:' + safe_routes[0]['target_uuid']
                 if safe_routes[0]['status'] == 'failed':
@@ -618,7 +630,7 @@ class ExecutionDetailsMixin:
             for column in model.__table__.columns
             if column.name not in {'message_content', 'variables', 'input_json', 'authorization_json', 'metadata_json'}
         ]
-        if model is models.MonitoringMessage:
+        if model is models.MonitoringMessage or not hasattr(model, 'metadata_json'):
             return sa.select(*columns)
         keys = (
             ('processor_id', 'processor_type', 'event_type', 'agent_name', 'target_name', 'bot_name')
@@ -874,6 +886,8 @@ class ExecutionDetailsMixin:
             'tool_calls',
             'errors',
         }
+        if source in {'auto', 'workflow'}:
+            sections.add('steps')
         if section is not None and section not in sections | {'overview'}:
             raise ValueError('Unknown execution section')
         requested = (
@@ -914,8 +928,19 @@ class ExecutionDetailsMixin:
                 ),
             )
             event = rows[0] if rows else None
+        workflow = None
         if run is None and message is None and event is None:
-            raise ValueError('Execution not found')
+            if source in {'workflow', 'auto'}:
+                rows = await self._execution_rows(
+                    workspace,
+                    sa.select(WorkflowExecution).where(
+                        *self._workflow_execution_conditions(workspace), WorkflowExecution.uuid == execution_id
+                    ),
+                )
+                if rows:
+                    workflow = self._serialize_workflow_execution(rows[0], await self._workflow_names(workspace, rows))
+            if not workflow:
+                raise ExecutionNotFound('Execution not found')
 
         if message and message.run_id:
             linked = await self._execution_rows(
@@ -946,6 +971,10 @@ class ExecutionDetailsMixin:
                 )
                 row['usage'] = parsed(linked_run.usage_json)
                 row['status_reason'] = linked_run.status_reason
+        elif workflow:
+            row = workflow
+            event_id, bot, conversation, thread = None, row['bot_id'], row['session_id'], None
+            run_id = execution_id
         else:
             row = self._serialize_event_execution(event)
             event_id, bot, conversation, thread = event.event_id, event.bot_id, event.conversation_id, event.thread_id
@@ -1046,6 +1075,25 @@ class ExecutionDetailsMixin:
             )
 
         counts = {}
+        if workflow:
+            step = WorkflowExecutionStep
+            statements['steps'] = (
+                sa.select(step)
+                .where(step.workspace_uuid == workspace, step.execution_uuid == execution_id)
+                .order_by(step.seq),
+                lambda item: {
+                    'seq': item.seq,
+                    'node_id': item.node_id,
+                    'node_type': item.node_type,
+                    'node_name': item.node_name,
+                    'status': item.status,
+                    'started_at_ms': epoch(item.started_at),
+                    'finished_at_ms': epoch(item.finished_at),
+                    'error': item.error,
+                    'inputs': item.inputs[:1000],
+                    'outputs': item.outputs[:1000],
+                },
+            )
         if section in (None, 'overview'):
             # Cheap totals let collapsed diagnostics show their size up front.
             for name in ('llm_calls', 'tool_calls', 'events'):
@@ -1128,7 +1176,9 @@ class ExecutionDetailsMixin:
                 sa.literal('pipeline'), models.MonitoringMessage.id, models.MonitoringMessage.timestamp
             ).where(
                 *message_scope,
-                models.MonitoringMessage.event_id.in_(event_ids),
+                sa.or_(models.MonitoringMessage.event_id.in_(event_ids), related_message)
+                if workflow
+                else models.MonitoringMessage.event_id.in_(event_ids),
                 models.MonitoringMessage.role != 'assistant',
                 models.MonitoringMessage.id != (message.id if message else ''),
             )
@@ -1184,7 +1234,7 @@ class ExecutionDetailsMixin:
         if message:
             result['message'] = self.ap.persistence_mgr.serialize_model(models.MonitoringMessage, message)
         # Backwards-compatible fields for existing API consumers.
-        for key in ('events', 'llm_calls', 'tool_calls', 'errors'):
+        for key in ('steps', 'events', 'llm_calls', 'tool_calls', 'errors'):
             if key in pages:
                 result[key] = pages[key]['items']
         result['has_more'] = pages.get('events', {}).get('has_more', False)

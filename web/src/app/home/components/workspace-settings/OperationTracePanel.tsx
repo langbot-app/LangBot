@@ -39,6 +39,9 @@ import OperationTraceCollectionDialog from './OperationTraceCollectionDialog';
 import {
   PanelBody,
   PanelToolbar,
+  SETTINGS_ITEM_CLASS,
+  SettingsEmpty,
+  SettingsGroup,
 } from '@/app/home/components/settings-dialog/panel-layout';
 
 interface OperationTracePanelProps {
@@ -528,9 +531,6 @@ export default function OperationTracePanel({
     <>
       <PanelToolbar>
         <div className="flex min-w-0 items-center gap-2">
-          <p className="truncate text-sm font-medium">
-            {t('operationTrace.title')}
-          </p>
           {governance && (
             <Badge
               variant={governance.configured_level > 0 ? 'default' : 'outline'}
@@ -607,30 +607,32 @@ export default function OperationTracePanel({
                   The counters cover the whole filtered history, so they stay
                   stable while the operator pages through the records. */}
               {(page?.integrity_failed_count ?? 0) > 0 && (
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  className="h-auto p-0 hover:bg-transparent"
                   onClick={() => toggleIntegrityFilter('hash_mismatch')}
-                  className="cursor-pointer"
                 >
                   <Badge variant="destructive">
                     {t('operationTrace.integrityFailedCount', {
                       count: page?.integrity_failed_count ?? 0,
                     })}
                   </Badge>
-                </button>
+                </Button>
               )}
               {(page?.chain_failed_count ?? 0) > 0 && (
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  className="h-auto p-0 hover:bg-transparent"
                   onClick={() => toggleIntegrityFilter('chain_broken')}
-                  className="cursor-pointer"
                 >
                   <Badge variant="destructive">
                     {t('operationTrace.chainFailedCount', {
                       count: page?.chain_failed_count ?? 0,
                     })}
                   </Badge>
-                </button>
+                </Button>
               )}
               {page?.scan_truncated && (
                 <Badge variant="outline">
@@ -640,7 +642,7 @@ export default function OperationTracePanel({
                 </Badge>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
               <Select
                 value={query.action ?? ALL_VALUE}
                 onValueChange={(value) =>
@@ -651,7 +653,7 @@ export default function OperationTracePanel({
                   }))
                 }
               >
-                <SelectTrigger size="sm" className="w-40">
+                <SelectTrigger size="sm" className="w-full">
                   <SelectValue placeholder={t('operationTrace.filterAction')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -677,7 +679,7 @@ export default function OperationTracePanel({
                   }))
                 }
               >
-                <SelectTrigger size="sm" className="w-40">
+                <SelectTrigger size="sm" className="w-full">
                   <SelectValue
                     placeholder={t('operationTrace.filterResource')}
                   />
@@ -708,7 +710,7 @@ export default function OperationTracePanel({
                   }))
                 }
               >
-                <SelectTrigger size="sm" className="w-44">
+                <SelectTrigger size="sm" className="w-full">
                   <SelectValue placeholder={t('operationTrace.filterActor')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -746,26 +748,29 @@ export default function OperationTracePanel({
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-4">
             {groupedRecords.length === 0 && (
-              <p className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">
-                {integrityFilter === 'all'
-                  ? t('operationTrace.empty')
-                  : t('operationTrace.emptyFiltered')}
-              </p>
+              <SettingsGroup>
+                <SettingsEmpty icon={<History />}>
+                  {integrityFilter === 'all'
+                    ? t('operationTrace.empty')
+                    : t('operationTrace.emptyFiltered')}
+                </SettingsEmpty>
+              </SettingsGroup>
             )}
             {dayGroups.map((group) => (
-              <div key={group.key} className="space-y-2">
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="text-[11px] font-medium text-muted-foreground">
+              <SettingsGroup
+                key={group.key}
+                title={
+                  <span className="text-xs font-medium text-muted-foreground">
                     {dayHeading(group.key, {
                       today: t('operationTrace.today'),
                       yesterday: t('operationTrace.yesterday'),
                       unknown: t('operationTrace.unknownDay'),
                     })}
                   </span>
-                  <span className="h-px flex-1 bg-border" />
-                </div>
+                }
+              >
                 {group.records.map(({ key, record, count }) => {
                   const expanded = expandedId === record.id;
                   const actor =
@@ -779,7 +784,6 @@ export default function OperationTracePanel({
                     <Item
                       key={key}
                       size="sm"
-                      variant="muted"
                       role="button"
                       tabIndex={0}
                       aria-expanded={expanded}
@@ -790,11 +794,9 @@ export default function OperationTracePanel({
                           setExpandedId(expanded ? null : record.id);
                         }
                       }}
-                      className={`items-start rounded-lg ${
-                        record.tampered
-                          ? 'border-destructive/60 bg-destructive/5'
-                          : ''
-                      } ${expanded ? 'ring-1 ring-border' : ''}`}
+                      className={`${SETTINGS_ITEM_CLASS} cursor-pointer items-start hover:bg-muted/40 ${
+                        record.tampered ? 'bg-destructive/5' : ''
+                      } ${expanded ? 'bg-muted/40' : ''}`}
                     >
                       <ItemMedia variant="icon">
                         {record.tampered ? (
@@ -863,7 +865,7 @@ export default function OperationTracePanel({
                             the log and the data already arrived with the page,
                             so the diff is spelled out on the collapsed row. */}
                         {record.changes.length > 0 && (
-                          <div className="rounded-md bg-background/60 p-2">
+                          <div className="rounded-md bg-muted/50 p-2">
                             <ChangeList
                               changes={record.changes}
                               redactedLabel={t('operationTrace.redacted')}
@@ -932,11 +934,13 @@ export default function OperationTracePanel({
                     </Item>
                   );
                 })}
-              </div>
+              </SettingsGroup>
             ))}
           </div>
 
-          <div className="flex items-center justify-between">
+          <div
+            className={`flex items-center justify-between ${pageCount > 1 ? '' : 'hidden'}`}
+          >
             <span className="text-xs text-muted-foreground">
               {t('operationTrace.pageInfo', {
                 from: total === 0 ? 0 : offset + 1,
