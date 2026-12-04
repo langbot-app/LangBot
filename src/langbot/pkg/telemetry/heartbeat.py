@@ -474,7 +474,14 @@ async def heartbeat_loop(ap: core_app.Application) -> None:
                 # Heartbeats are a daily bounded batch, not best-effort query events.
                 # Await each send so the TelemetryManager's 8-task queue cannot drop
                 # Workspaces after the first batch.
-                batch = payload['features'].get('usage')
+                # Sending every Workspace of a Cloud instance takes most of an hour, so
+                # take the counters again right before sending: what happened since the
+                # payloads were built goes out now, not a whole pass later.
+                batch = usage.take_batch(payload['workspace_uuid']) if usage.enabled(ap) else None
+                if batch:
+                    payload['features']['usage'] = batch
+                else:
+                    payload['features'].pop('usage', None)
                 try:
                     sent = await ap.telemetry.send(payload)
                 except Exception:
