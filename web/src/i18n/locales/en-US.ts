@@ -2355,6 +2355,7 @@ const enUS = {
       bot_removed_from_group: 'Bot removed from group',
       bot_muted: 'Bot muted',
       bot_unmuted: 'Bot unmuted',
+      schedule_triggered: 'Scheduled task fired',
       platform_specific: 'Platform-specific event',
     },
     eventDescriptions: {
@@ -2405,6 +2406,8 @@ const enUS = {
       bot_removed_from_group: 'The bot is removed from a group.',
       bot_muted: 'The bot is muted in a group.',
       bot_unmuted: 'The bot is unmuted in a group.',
+      schedule_triggered:
+        'A scheduled task or chat reminder came due and the bot speaks first in the chat.',
       platform_specific: 'An adapter-specific platform event.',
     },
     conditions: 'Conditions',

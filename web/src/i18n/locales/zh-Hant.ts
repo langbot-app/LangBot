@@ -2221,6 +2221,7 @@ const zhHant = {
       bot_removed_from_group: '機器人被移出群組',
       bot_muted: '機器人被禁言',
       bot_unmuted: '機器人被解除禁言',
+      schedule_triggered: '排程任務觸發',
       platform_specific: '平台特定事件',
     },
     eventDescriptions: {
@@ -2262,6 +2263,7 @@ const zhHant = {
       bot_removed_from_group: '機器人被移出羣組。',
       bot_muted: '機器人在羣組中被禁言。',
       bot_unmuted: '機器人在羣組中解除禁言。',
+      schedule_triggered: '排程任務或對話提醒到點，機器人在對話裡主動發言。',
       platform_specific: '適配器保留的平臺專屬事件。',
     },
     conditions: '觸發條件',

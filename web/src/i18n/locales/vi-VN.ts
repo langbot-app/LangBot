@@ -2346,6 +2346,7 @@ const viVN = {
       bot_removed_from_group: 'Bot bị xóa khỏi nhóm',
       bot_muted: 'Bot bị cấm gửi tin nhắn',
       bot_unmuted: 'Bot được phép gửi tin nhắn trở lại',
+      schedule_triggered: 'Tác vụ hẹn giờ kích hoạt',
       platform_specific: 'Sự kiện riêng của nền tảng',
     },
     eventDescriptions: {
@@ -2393,6 +2394,8 @@ const viVN = {
       bot_removed_from_group: 'Bot bị xóa khỏi nhóm.',
       bot_muted: 'Bot bị tắt tiếng trong nhóm.',
       bot_unmuted: 'Bot được bỏ tắt tiếng trong nhóm.',
+      schedule_triggered:
+        'Đến giờ của tác vụ hẹn giờ hoặc lời nhắc, bot chủ động nhắn trong cuộc trò chuyện.',
       platform_specific: 'Sự kiện nền tảng riêng của bộ chuyển đổi.',
     },
     conditions: 'Điều kiện',
