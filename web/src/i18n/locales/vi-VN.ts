@@ -585,6 +585,7 @@ const viVN = {
     error:
       'Lượt này chưa hoàn tất. Hãy kiểm tra tài nguyên và kết quả rồi nhắn để tiếp tục; thay đổi không được tự động thử lại.',
     placeholder: 'Mô tả ứng dụng của bạn…',
+    inspectAttachments: 'Vui lòng xem các tệp đính kèm.',
     addAttachment: 'Thêm tệp đính kèm',
     removeAttachment: 'Xóa tệp đính kèm',
     dropFiles: 'Thả tệp để đính kèm',

@@ -597,6 +597,7 @@ const esES = {
     error:
       'Este turno no terminó. Revisa los recursos y resultados y envía un mensaje para continuar; los cambios no se reintentan automáticamente.',
     placeholder: 'Describe tu aplicación…',
+    inspectAttachments: 'Revisa los archivos adjuntos.',
     addAttachment: 'Añadir archivo adjunto',
     removeAttachment: 'Quitar archivo adjunto',
     dropFiles: 'Suelta los archivos para adjuntarlos',
