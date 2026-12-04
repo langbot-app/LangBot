@@ -18,10 +18,20 @@
 @keyframes route-hint-glow {
   0%,
   100% {
-    box-shadow: 0 0 6px 1px color-mix(in srgb, var(--color-amber-400) var(--route-glow-soft), transparent);
+    box-shadow: 0 0 6px 1px
+      color-mix(
+        in srgb,
+        var(--color-amber-400) var(--route-glow-soft),
+        transparent
+      );
   }
   50% {
-    box-shadow: 0 0 14px 4px color-mix(in srgb, var(--color-amber-400) var(--route-glow-strong), transparent);
+    box-shadow: 0 0 14px 4px
+      color-mix(
+        in srgb,
+        var(--color-amber-400) var(--route-glow-strong),
+        transparent
+      );
   }
 }
 

@@ -79,6 +79,7 @@ function getStoredSidebarWidth() {
 function SidebarProvider({
   defaultOpen = true,
   open: openProp,
+  remember = true,
   onOpenChange: setOpenProp,
   className,
   style,
@@ -87,6 +88,8 @@ function SidebarProvider({
 }: React.ComponentProps<'div'> & {
   defaultOpen?: boolean;
   open?: boolean;
+  /** Whether a change is the preference for the next visit. */
+  remember?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
   const isMobile = useIsMobile();
@@ -116,11 +119,11 @@ function SidebarProvider({
       }
 
       // Persist sidebar state to localStorage
-      if (typeof window !== 'undefined') {
+      if (remember && typeof window !== 'undefined') {
         localStorage.setItem(SIDEBAR_STORAGE_KEY, String(openState));
       }
     },
-    [setOpenProp, open],
+    [setOpenProp, open, remember],
   );
 
   const setSidebarWidth = React.useCallback(
@@ -301,12 +304,8 @@ function Sidebar({
       />
       <div
         data-slot="sidebar-container"
-        style={{
-          top: 'var(--cloud-banner-height, 0px)',
-          height: 'calc(100svh - var(--cloud-banner-height, 0px))',
-        }}
         className={cn(
-          'fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex',
+          'absolute inset-y-0 z-10 hidden h-full w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex',
           isSidebarResizing && 'transition-none',
           side === 'left'
             ? 'left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]'

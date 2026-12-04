@@ -75,7 +75,7 @@ rsync -a \
     --exclude='res/' \
     ./ "${FPK_DIR}/app/langbot/"
 
-python3 "${SRC_ROOT}/scripts/check_core_artifacts.py" --source "${FPK_DIR}/app/langbot"
+python3 "${SRC_ROOT}/scripts/build/check_core_artifacts.py" --source "${FPK_DIR}/app/langbot"
 
 [ -d "${FPK_DIR}/app/langbot/web/dist" ] || { echo "ERROR: web/dist missing after rsync!" >&2; exit 1; }
 echo "    Source synced ($(du -sh "${FPK_DIR}/app/langbot" | cut -f1))"

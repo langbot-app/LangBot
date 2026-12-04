@@ -10,6 +10,8 @@ from langbot.pkg.utils import image
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
+_QQ_BASE64_PATTERN = re.compile(r'[A-Za-z0-9+/=\s]{20,}')
+
 
 def _is_base64_data(value: str) -> bool:
     if not value:
@@ -18,7 +20,7 @@ def _is_base64_data(value: str) -> bool:
         return True
     if value.startswith(('http://', 'https://', '/', './', '../')):
         return False
-    return bool(re.fullmatch(r'[A-Za-z0-9+/=\s]{20,}', value))
+    return bool(_QQ_BASE64_PATTERN.fullmatch(value))
 
 
 class QQOfficialMessageConverter(abstract_platform_adapter.AbstractMessageConverter):

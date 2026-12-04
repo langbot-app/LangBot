@@ -1,0 +1,400 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LangBot regression suite profile",
+  "$comment": "The runner checks case references, dependent settings, and runtime budgets after schema validation.",
+  "type": "object",
+  "required": ["version", "cli", "cases", "observe"],
+  "additionalProperties": false,
+  "if": {"not": {"required": ["smoke"]}},
+  "then": {
+    "required": ["phases"],
+    "properties": {"phases": {"minItems": 1}}
+  },
+  "properties": {
+    "version": {"const": 1},
+    "cli": {
+      "type": "object",
+      "required": ["config"],
+      "additionalProperties": false,
+      "properties": {"config": {"$ref": "#/$defs/text"}, "executable": {"$ref": "#/$defs/text"}}
+    },
+    "vars": {
+      "type": "object",
+      "propertyNames": {
+        "not": {"enum": ["profile_dir", "run_dir", "workspace_uuid", "group_secret"]}
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {"type": "string", "not": {"pattern": "\\$\\{"}},
+          {"type": ["number", "boolean"]}
+        ]
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "file"],
+        "additionalProperties": false,
+        "properties": {
+          "source": {"enum": ["local", "github", "marketplace"]},
+          "file": {"$ref": "#/$defs/text"}
+        }
+      }
+    },
+    "resources": {"type": "array", "items": {"$ref": "#/$defs/resource"}},
+    "cases": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/case"}},
+    "phases": {"type": "array", "items": {"$ref": "#/$defs/phase"}},
+    "observe": {
+      "type": "object",
+      "required": ["health"],
+      "additionalProperties": false,
+      "properties": {
+        "health": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"type": "string"}
+        },
+        "pids": {
+          "type": "object",
+          "additionalProperties": {"type": "integer", "minimum": 1}
+        },
+        "pid_files": {"type": "object", "additionalProperties": {}},
+        "containers": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+        "box_data_root": {"$ref": "#/$defs/text"},
+        "service_logs": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/text"},
+          "additionalProperties": {"$ref": "#/$defs/text"}
+        }
+      }
+    },
+    "cleanup": {"enum": ["always", "on-success", "never"]},
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min_rps_ratio": {"$ref": "#/$defs/ratio"},
+        "max_p95_seconds": {"type": "object", "additionalProperties": {"$ref": "#/$defs/seconds"}},
+        "max_arrival_p95_seconds": {"type": "object", "additionalProperties": {"$ref": "#/$defs/seconds"}}
+      }
+    },
+    "smoke": {
+      "type": "object",
+      "required": ["ledger_db"],
+      "additionalProperties": false,
+      "properties": {
+        "ledger_db": {"$ref": "#/$defs/text"},
+        "mock_records": {"$ref": "#/$defs/text"},
+        "timeout_seconds": {"$ref": "#/$defs/seconds"},
+        "group_turns": {"type": "integer", "minimum": 2, "maximum": 10},
+        "groups_per_case": {"type": "integer", "minimum": 2, "maximum": 10},
+        "required_plugins": {"type": "array", "items": {"$ref": "#/$defs/text"}}
+      }
+    },
+    "verification": {
+      "type": ["object", "null"],
+      "required": ["ledger_db"],
+      "additionalProperties": false,
+      "properties": {
+        "ledger_db": {"$ref": "#/$defs/text"},
+        "timeout_seconds": {"$ref": "#/$defs/seconds"}
+      }
+    },
+    "resource_limits": {"$ref": "#/$defs/resource_limits"},
+    "coverage_suite": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*(?![\\s\\S])"},
+    "database_backend": {"enum": ["sqlite", "postgresql"]},
+    "execution": {
+      "type": ["object", "null"],
+      "required": ["total_seconds", "drain_seconds", "cooldown_seconds"],
+      "additionalProperties": false,
+      "properties": {
+        "total_seconds": {"$ref": "#/$defs/seconds"},
+        "drain_seconds": {"$ref": "#/$defs/seconds"},
+        "cooldown_seconds": {"$ref": "#/$defs/seconds"}
+      }
+    },
+    "performance_mode": {"enum": ["gate", "observe"]},
+    "scenario_groups": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "faults",
+          "resources",
+          "lifecycle",
+          "plugins",
+          "api",
+          "isolation",
+          "plugin-lifecycle",
+          "fuzz",
+          "cli"
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "identifier": {"type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*(?![\\s\\S])"},
+    "nonnegative": {"type": "number", "minimum": 0},
+    "seconds": {"type": "number", "minimum": 0.001},
+    "ratio": {"type": "number", "minimum": 0, "maximum": 1},
+    "truthy": {
+      "description": "A supplied file or parser identifier must have a value.",
+      "not": {
+        "anyOf": [
+          {"enum": [null, false, 0, ""]},
+          {"type": "array", "maxItems": 0},
+          {"type": "object", "maxProperties": 0}
+        ]
+      }
+    },
+    "case": {
+      "type": "object",
+      "required": ["name", "expect"],
+      "additionalProperties": false,
+      "if": {
+        "not": {
+          "anyOf": [
+            {"required": ["scenario"]},
+            {"required": ["http_probe"]},
+            {"required": ["http_group"]}
+          ]
+        }
+      },
+      "then": {"required": ["args"]},
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "weight": {"type": "integer", "minimum": 1},
+        "args": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "expect": {"$ref": "#/$defs/text"},
+        "body": {"type": "object"},
+        "http_group": {"$ref": "#/$defs/http_group"},
+        "box_exec": {
+          "type": "object",
+          "required": ["count", "backend", "stdout"],
+          "additionalProperties": false,
+          "properties": {
+            "count": {"type": "integer", "minimum": 1},
+            "backend": {"$ref": "#/$defs/text"},
+            "stdout": {"$ref": "#/$defs/text"},
+            "exit_code": {"type": "integer", "minimum": 0},
+            "stderr": {"type": "string"}
+          }
+        },
+        "attachment": {
+          "type": "object",
+          "required": ["name", "text"],
+          "additionalProperties": false,
+          "properties": {"name": {"$ref": "#/$defs/text"}, "text": {"$ref": "#/$defs/text"}}
+        },
+        "stage": {"$ref": "#/$defs/text"},
+        "mock_requests": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["model", "status", "stream"],
+            "additionalProperties": false,
+            "properties": {
+              "model": {"$ref": "#/$defs/text"},
+              "status": {"type": "integer", "minimum": 100},
+              "stream": {"type": "boolean"}
+            }
+          }
+        },
+        "fields": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/text"},
+          "additionalProperties": {}
+        },
+        "forbid": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+        "reject_group": {
+          "enum": [
+            "missing_signature",
+            "bad_signature",
+            "expired_signature",
+            "future_signature",
+            "bad_timestamp",
+            "tampered_body",
+            "invalid_json",
+            "invalid_object",
+            "missing_session",
+            "invalid_message"
+          ]
+        },
+        "http_probe": {
+          "type": "object",
+          "required": ["url", "auth"],
+          "additionalProperties": false,
+          "properties": {
+            "url": {"$ref": "#/$defs/text"},
+            "auth": {"enum": ["missing", "invalid"]}
+          }
+        },
+        "reset_group": {"const": true},
+        "scenario": {"type": "string"}
+      }
+    },
+    "resource": {
+      "type": "object",
+      "required": ["id", "kind", "body"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {"kind": {"const": "model"}}
+          },
+          "then": {
+            "required": ["type"],
+            "properties": {"type": {"enum": ["llm", "embedding", "rerank"]}}
+          }
+        },
+        {
+          "if": {
+            "properties": {"kind": {"const": "bot"}}
+          },
+          "then": {
+            "properties": {
+              "body": {
+                "required": ["adapter", "adapter_config"],
+                "properties": {
+                  "adapter": {"const": "http_bot"},
+                  "adapter_config": {
+                    "type": "object",
+                    "required": ["inbound_secret"],
+                    "properties": {"inbound_secret": {"const": "${group_secret}"}}
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {"kind": {"not": {"const": "knowledge-base"}}}
+          },
+          "then": {
+            "properties": {"documents": {"maxItems": 0}}
+          }
+        }
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/identifier"},
+        "kind": {"enum": ["provider", "model", "pipeline", "knowledge-base", "bot"]},
+        "type": {},
+        "body": {"type": "object"},
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "parser_plugin_id"],
+            "additionalProperties": true,
+            "properties": {
+              "file": {"$ref": "#/$defs/truthy"},
+              "parser_plugin_id": {"$ref": "#/$defs/truthy"}
+            }
+          }
+        }
+      }
+    },
+    "phase": {
+      "type": "object",
+      "required": ["name", "duration_seconds", "rps", "workers"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/identifier"},
+        "duration_seconds": {"$ref": "#/$defs/seconds"},
+        "rps": {"$ref": "#/$defs/seconds"},
+        "workers": {"type": "integer", "minimum": 1, "maximum": 32},
+        "sender_workers": {"type": "integer", "minimum": 1, "maximum": 256},
+        "cooldown_seconds": {"$ref": "#/$defs/nonnegative"},
+        "groups": {"type": "integer", "minimum": 0, "maximum": 4096},
+        "members_per_group": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "max_requests": {"type": "integer", "minimum": 1},
+        "arrival_mode": {"enum": ["paced", "open-loop"]},
+        "queue_capacity": {"type": "integer", "minimum": 0},
+        "drain_all": {"type": "boolean"},
+        "drain_timeout_seconds": {"$ref": "#/$defs/seconds"},
+        "scenario_weights": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "prefixItems": [
+              {"type": "string"},
+              {"type": "integer", "minimum": 1, "maximum": 1000}
+            ],
+            "items": false
+          }
+        },
+        "min_delivery_ratio": {"$ref": "#/$defs/ratio"}
+      }
+    },
+    "resource_limits": {
+      "type": "object",
+      "required": ["warmup_seconds", "window_seconds", "min_samples", "targets"],
+      "additionalProperties": false,
+      "properties": {
+        "warmup_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "window_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "min_samples": {"type": "integer", "minimum": 3},
+        "targets": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/text"},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "rss_bytes": {"$ref": "#/$defs/nonnegative"},
+              "open_fds": {"$ref": "#/$defs/nonnegative"},
+              "threads": {"$ref": "#/$defs/nonnegative"},
+              "processes": {"$ref": "#/$defs/nonnegative"}
+            }
+          }
+        },
+        "containers": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "memory_bytes": {"$ref": "#/$defs/nonnegative"},
+            "pids": {"$ref": "#/$defs/nonnegative"},
+            "count": {"$ref": "#/$defs/nonnegative"}
+          }
+        }
+      }
+    },
+    "http_group": {
+      "type": "object",
+      "required": ["url", "message", "secret_env"],
+      "additionalProperties": false,
+      "properties": {
+        "url": {"$ref": "#/$defs/text"},
+        "message": {"$ref": "#/$defs/text"},
+        "secret_env": {"const": "LANGBOT_QA_GROUP_SECRET"},
+        "components": {
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["type", "base64"],
+            "additionalProperties": false,
+            "properties": {
+              "type": {"const": "Image"},
+              "base64": {
+                "type": "string",
+                "pattern": "^data:image/png;base64,",
+                "maxLength": 16384
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

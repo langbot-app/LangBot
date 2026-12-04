@@ -26,7 +26,6 @@ from tests.integration.skill.test_persistent_skill_replicas import (
     _PNG,
     _SCRIPT,
     _assert_package,
-    _discard_cache,
     _zip_package,
 )
 
@@ -203,12 +202,11 @@ def _exercise_core_pair(core_pair):
     script_url = f'/api/v1/skills/{_NAME}/files/scripts/probe.py'
     script = _data(a.client.get(script_url, headers=headers))
     assert script['content'].encode() == _SCRIPT
-    assert (a.root / 'skills/.database-cache').is_dir()
+    assert not (a.root / 'skills/.database-cache').exists()
     assert not (b.root / 'skills/.database-cache').exists()
 
     _stop(a.process)
     assert not a.process.is_running() and b.process.is_running()
-    _discard_cache(a)
     for filename in ('langbot.stdout.log', 'langbot.stderr.log'):
         shutil.copyfile(a.root / filename, a.root / ('before-restart-' + filename))
     _start(a)
@@ -220,7 +218,7 @@ def _exercise_core_pair(core_pair):
     assert not (a.root / 'skills/.database-cache').exists(), 'Package download must read durable bytes directly'
     script = _data(a.client.get(script_url, headers=headers))
     assert script['content'].encode() == _SCRIPT
-    assert (a.root / 'skills/.database-cache').is_dir()
+    assert not (a.root / 'skills/.database-cache').exists()
     assert not (b.root / 'skills/.database-cache').exists()
     print(
         json.dumps(
@@ -305,9 +303,9 @@ def _exercise_skill_artifact_recovery(core_pair):
     )
     rendered = json.loads(chunks[0]['text'])
     assert rendered['text'] == old_bytes.decode()[:8] and rendered['next_offset'] == 8
-    # Stop before removing the disposable cache: no shared cache or existing service is touched.
+    # Restart replica A and confirm immutable artifact reads remain available without local disk cache.
     _stop(a.process)
-    _discard_cache(a)
+    assert not (a.root / 'skills/.database-cache').exists()
     _start(a)
     for replica in (a, b):
         assert read(replica, first) == old_bytes

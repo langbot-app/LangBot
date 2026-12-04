@@ -41,10 +41,10 @@ Box API、Agent 工具、会话作用域、生命周期、Skills 和 stdio MCP �
 | 现象 | 优先检查 |
 |------|---------|
 | Agent 没有 `exec/read/write` 工具 | `box.enabled`、后端是否可用、聊天是否用内置 Agent |
-| Skill 列表为空 | Box Runtime 状态、`box.local.skills_root`、聊天绑定 |
-| stdio MCP 启动失败 | Box Runtime 状态、MCP 命令和环境变量、启动超时 |
-| Docker 部署沙箱启不来 | `langbot_box` 是否挂载 `docker.sock`、Box 根目录路径是否一致 |
-| 文件读写失败 | `box.local.host_root`、`box.local.allowed_mount_roots` |
+| Skill 列表为空 | Core Skill 仓库（`skills.*`）、聊天绑定 |
+| stdio MCP 启动失败 | Box Runtime 状态、MCP 命令和环境变量、启动超时（确认未配置已移除的 `box.host_path`） |
+| Docker 部署沙箱启不来 | `langbot_box` 是否挂载 `docker.sock`、`LANGBOT_BOX_ROOT` 是否与宿主机挂载路径一致 |
+| 文件读写失败 | Box Runtime 连接状态、工作区配额（`box.local.workspace_quota_mb`）以及会话写权限（`offline_readonly` 为只读） |
 | 后端选择不生效 | 确认 `BOX__BACKEND` 设在 `langbot` 服务上，不是 `langbot_box` |
 | Host 后端不可用 | 确认系统为 POSIX 且 `PATH` 中存在 `sh`；Windows 使用 WSL |
 | 外部 Host Box 连接被拒绝 | LangBot 与 Box Runtime 两侧设置相同的 `LANGBOT_BOX_CONTROL_TOKEN` |

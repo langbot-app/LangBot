@@ -271,6 +271,50 @@ class TestChatMessageHandlerReal:
         assert results[0].result_type == get_entities().ResultType.CONTINUE
         assert [(message.role, message.content) for message in query.resp_messages] == [('assistant', 'response')]
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('is_stream', [False, True])
+    async def test_closing_handler_closes_agent_run_in_same_task(
+        self, fake_app, mock_event_ctx, chat_session, is_stream
+    ):
+        """Closing the handler at a yield closes the Agent run in this task (LANG-814).
+
+        The pipeline closes the handler when a later stage (SendResponseBackStage)
+        fails. The run must not be left to the asyncgen GC finalizer.
+        """
+        import asyncio
+
+        from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
+
+        from tests.factories import text_query
+
+        fake_app.plugin_connector.emit_event = AsyncMock(return_value=mock_event_ctx)
+        query = text_query('hello')
+        query.session = chat_session
+        query.adapter.is_stream_output_supported = AsyncMock(return_value=is_stream)
+        query.adapter.create_message_card = AsyncMock()
+        closed = []
+
+        async def run_from_query(_query):
+            try:
+                if is_stream:
+                    yield MessageChunk(role='assistant', content='first', is_final=True)
+                    yield MessageChunk(role='assistant', content='second', is_final=True)
+                else:
+                    yield Message(role='assistant', content='first')
+                    yield Message(role='assistant', content='second')
+            finally:
+                await asyncio.sleep(0)
+                closed.append(asyncio.current_task())
+
+        fake_app.agent_run_orchestrator.run_from_query = run_from_query
+        handler = get_chat_handler().ChatMessageHandler(fake_app).handle(query)
+
+        first = await anext(handler)
+        assert first.result_type == get_entities().ResultType.CONTINUE
+        await handler.aclose()
+
+        assert closed == [asyncio.current_task()]
+
 
 @pytest.mark.usefixtures('mock_circular_import_chain')
 class TestChatHandlerStreaming:

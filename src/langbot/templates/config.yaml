@@ -72,7 +72,7 @@ cloud:
     # that would exceed them is rejected atomically rather than truncated.
     directory:
         # Tune downward from the measured production capacity curve. Core has
-        # an absolute safety ceiling of 5,000 active Workspaces.
+        # an absolute safety ceiling of 10,000 active Workspaces.
         max_active_workspaces: 1000
         # Full snapshots contain current Workspaces only. Archived tombstones
         # are delivered through bounded per-Workspace deltas.
@@ -327,6 +327,9 @@ plugin:
     enable: true
     # Maximum time for the Runtime transport, handshake, and desired-state replay.
     connect_timeout_seconds: 180.0
+    # Maximum time a single plugin tool call may run (Core -> Runtime -> plugin).
+    # Raise it for long-running tools; override with PLUGIN__TOOL_CALL_TIMEOUT_SECONDS.
+    tool_call_timeout_seconds: 180.0
     runtime_ws_url: 'ws://langbot_plugin_runtime:5400/control/ws'
     enable_marketplace: true
     # Console debug endpoint; its port is also passed to Core-managed Runtime
@@ -451,7 +454,7 @@ skills:
     # Metadata and retained versions live in the DB; content uses storage.content.
     # Existing filesystem configurations remain explicit upgrade choices.
     persistence: database
-    # Legacy import source and disposable legacy-mode cache, never DB authority.
+    # Legacy import source and filesystem-mode storage root, never DB authority.
     root: './data/skills'
     migration:
         # For a populated upgrade, keep root pointing to the old Skill volume
@@ -470,10 +473,6 @@ box:
     # isolation. It is never auto-selected and is only for trusted local
     # development. Can be written via BOX__BACKEND.
     backend: 'local'  # 'local' (Docker/nsjail), 'docker', 'nsjail', 'e2b', or explicit unsafe 'host'.
-    # Requires a compatible Core SDK and Runtime; startup checks the handshake.
-    # 'legacy' explicitly preserves shared Core/Box transfer paths.
-    file_transfer_mode: 'network'
-    workspace_mode: 'private'
     runtime:
         # LANGBOT_BOX_CONTROL_TOKEN is optional for OSS external WebSocket
         # runtimes. To protect an exposed endpoint, set the same strong secret
@@ -483,8 +482,8 @@ box:
         max_sessions: 64
         max_managed_processes: 64
         max_completed_processes: 256
-        # Core scans a Workspace before and after quota-enforced executions.
-        # Fail closed instead of repeatedly walking an inode bomb.
+        # Box Runtime scans a private Workspace before and after quota-enforced
+        # executions. Fail closed instead of repeatedly walking an inode bomb.
         # Supports BOX__LIMITS__MAX_WORKSPACE_ENTRIES (hard cap: 1000000).
         max_workspace_entries: 100000
         # Retained admission fences prevent replay after entitlement expiry or
@@ -515,17 +514,25 @@ box:
         # Cloud bootstrap requires a positive hard quota.
         workspace_quota_mb: 0
         readiness_cache_sec: 15
-    # Optional administrator ceilings for Workspace overrides; requires a matching SDK/Box Runtime.
-    # Omitted values use the Workspace settings defaults. Example: {memory_mb: 4096, max_sessions: 8}
+    # Optional deployment defaults for Workspace sandbox limits (timeout_sec, idle_ttl_sec,
+    # max_sessions, cpus, memory_mb, pids_limit, workspace_quota_mb).
+    # Self-hosted deployments can leave this empty to use the built-in defaults;
+    # SaaS or managed deployments can configure workspace defaults here.
+    workspace_limit_defaults: {}
+    # Optional administrator ceilings (maximum allowed values) for Workspace sandbox limits;
+    # requires a matching SDK/Box Runtime.
+    # Self-hosted deployments can leave this empty (no ceiling is enforced or displayed in the UI);
+    # SaaS or managed deployments can configure explicit ceilings here.
+    # Example: {timeout_sec: 120, idle_ttl_sec: 3600, max_sessions: 8, cpus: 2, memory_mb: 2048, pids_limit: 256, workspace_quota_mb: 2048}
     workspace_limit_caps: {}
+    # The workspace assistant keeps its sandbox files (/workspace) between
+    # conversations. When a Workspace has not used its assistant sandbox for
+    # this many days, the hourly maintenance deletes those files. 0 keeps them.
+    # Can be written via BOX__ASSISTANT_SANDBOX_RETENTION_DAYS.
+    assistant_sandbox_retention_days: 30
     local:
         profile: 'default'  # Network enabled by default. Use 'offline' to disable network by default.
         image: ''  # Custom local sandbox image. Leave empty to use the profile default.
-        host_root: './data/box'  # Base host directory for local workspace mounts. Docker deployments should override this with an absolute host path.
-        default_workspace: ''  # Defaults to '<host_root>/default'. Relative paths are resolved under host_root.
-        allowed_mount_roots:  # Defaults to ['<host_root>'] when left empty.
-            - './data/box'
-            - '/tmp'
         workspace_quota_mb: null  # Optional disk quota override (>= 0). null = profile default.
         # Extra environment variables injected into every Box exec payload.
         # The agent-supplied per-call env overrides matching keys. Values must be strings.

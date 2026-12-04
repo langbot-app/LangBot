@@ -1,0 +1,186 @@
+"""Validated action specifications for scheduled tasks."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal, TypeAlias
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+
+
+class ScheduleTarget(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    target_type: str = Field(min_length=1, max_length=32)
+    target_id: str = Field(min_length=1, max_length=255)
+
+
+class ResponseDelivery(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    mode: Literal['none', 'bot_target'] = 'none'
+    condition: Literal['always', 'on_failure', 'on_non_empty'] = 'always'
+    bot_uuid: str | None = None
+    target: ScheduleTarget | None = None
+
+    @model_validator(mode='after')
+    def _target_required_for_bot_delivery(self):
+        if self.mode == 'bot_target' and (not self.bot_uuid or self.target is None):
+            raise ValueError('bot_uuid and target are required for bot_target delivery')
+        if self.mode == 'none' and (self.bot_uuid is not None or self.target is not None):
+            raise ValueError('bot_uuid and target require bot_target delivery')
+        return self
+
+
+class AgentActionSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    type: Literal['agent']
+    agent_uuid: str = Field(min_length=1, max_length=255)
+    prompt_template: str = Field(min_length=1, max_length=100_000)
+    conversation_mode: Literal['isolated', 'target_session'] = 'isolated'
+    artifact_ids: list[str] = Field(default_factory=list)
+    response_delivery: ResponseDelivery = Field(default_factory=ResponseDelivery)
+
+
+class BotMessageActionSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    type: Literal['bot_message']
+    bot_uuid: str = Field(min_length=1, max_length=255)
+    target: ScheduleTarget
+    message_chain: list[dict] | dict
+
+
+class RouteProcessor(BaseModel):
+    """Use the processor the bot's ``message.received`` route picks for the conversation."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    mode: Literal['route'] = 'route'
+
+
+class AgentProcessor(BaseModel):
+    """Use one Agent regardless of the bot's routes."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    mode: Literal['agent']
+    agent_uuid: str = Field(min_length=1, max_length=255)
+
+
+class PipelineProcessor(BaseModel):
+    """Use one Chat regardless of the bot's routes."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    mode: Literal['pipeline']
+    pipeline_uuid: str = Field(min_length=1, max_length=255)
+
+
+class ReminderSpec(BaseModel):
+    """What only a reminder created inside a chat carries; written by the service."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    # Who asked for it, and their own words, for explainability (event data only).
+    creator_id: str | None = Field(default=None, max_length=255)
+    user_request_excerpt: str | None = Field(default=None, max_length=200)
+    # How many reminder-triggered runs led to this one.
+    chain_depth: int = Field(default=0, ge=0, le=100)
+    expires_at: str | None = None
+    # Open-ended repetition stays silent during the Workspace's quiet hours.
+    quiet_hours: bool = False
+
+
+class ConversationActionSpec(BaseModel):
+    """Let a bot proactively do something in one conversation when the task is due.
+
+    The task enters the conversation as a ``schedule.triggered`` system event;
+    ``instruction`` is never sent as a user message.
+    """
+
+    model_config = ConfigDict(extra='forbid')
+
+    type: Literal['conversation']
+    bot_uuid: str = Field(min_length=1, max_length=255)
+    target: ScheduleTarget
+    processor: Annotated[RouteProcessor | AgentProcessor | PipelineProcessor, Field(discriminator='mode')] = Field(
+        default_factory=RouteProcessor
+    )
+    instruction: str = Field(min_length=1, max_length=100_000)
+    allow_skip: bool = True
+    # Set by the service from the caller, never trusted from input: only a
+    # member's instruction is placed among the Runner's developer instructions.
+    instruction_author: Literal['member', 'agent', 'end_user'] = 'member'
+    # Present only on reminders; set by the service, never trusted from input.
+    reminder: ReminderSpec | None = None
+
+    @model_validator(mode='after')
+    def _conversation_target(self):
+        if self.target.target_type not in {'group', 'person'}:
+            raise ValueError('target.target_type must be group or person')
+        return self
+
+
+class WorkflowActionSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    type: Literal['workflow']
+    workflow_uuid: str = Field(min_length=1, max_length=255)
+    start_step_id: str | None = Field(default=None, min_length=1, max_length=255)
+    bot_uuid: str | None = Field(default=None, max_length=255)
+    targets: list[dict] = Field(default_factory=list)
+
+
+class PluginHandlerActionSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    type: Literal['plugin_handler']
+    installation_uuid: str = Field(min_length=1, max_length=255)
+    handler_key: str = Field(min_length=1, max_length=255)
+    payload: dict = Field(default_factory=dict)
+
+
+class BoxScriptActionSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    type: Literal['box_script']
+    language: Literal['bash', 'python']
+    script_body: str = Field(min_length=1, max_length=1_000_000)
+    secret_refs: list[str] = Field(default_factory=list)
+    box_profile: str | None = None
+    output_policy: dict = Field(default_factory=dict)
+
+
+ActionSpec: TypeAlias = Annotated[
+    AgentActionSpec
+    | BotMessageActionSpec
+    | ConversationActionSpec
+    | WorkflowActionSpec
+    | PluginHandlerActionSpec
+    | BoxScriptActionSpec,
+    Field(discriminator='type'),
+]
+
+ACTION_SPEC_ADAPTER = TypeAdapter(ActionSpec)
+
+
+def validate_action_spec(value: ActionSpec | dict) -> ActionSpec:
+    return ACTION_SPEC_ADAPTER.validate_python(value)
+
+
+__all__ = [
+    'ActionSpec',
+    'ACTION_SPEC_ADAPTER',
+    'AgentActionSpec',
+    'BotMessageActionSpec',
+    'AgentProcessor',
+    'BoxScriptActionSpec',
+    'ConversationActionSpec',
+    'PluginHandlerActionSpec',
+    'ResponseDelivery',
+    'RouteProcessor',
+    'ScheduleTarget',
+    'WorkflowActionSpec',
+    'validate_action_spec',
+]

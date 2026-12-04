@@ -115,6 +115,8 @@ class SkillService:
         return await self._repository().get_skill_package(execution_context, skill_name, revision)
 
     async def create_skill(self, context: TenantContext, data: dict) -> dict:
+        if not isinstance(data, dict):
+            raise ValueError('JSON object required')
         execution_context = await self._execution_context(context)
         created = await self._repository().create_skill(execution_context, data)
         await self._reload_skills(execution_context)
@@ -139,6 +141,8 @@ class SkillService:
         return self._serialize_skill(created)
 
     async def update_skill(self, context: TenantContext, skill_name: str, data: dict) -> dict:
+        if not isinstance(data, dict):
+            raise ValueError('JSON object required')
         execution_context = await self._execution_context(context)
         payload = dict(data)
         base_revision = str(payload.pop('base_revision', '') or '').strip() or None

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import datetime
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -24,6 +27,7 @@ from langbot.pkg.entity.persistence.event_log import EventLog
 from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.entity.persistence.monitoring import MonitoringLLMCall, MonitoringMessage, MonitoringSession
 from langbot.pkg.persistence.dialect import (
+    is_supported_dialect,
     is_unique_violation,
     json_text,
     lock_rows_for_write,
@@ -34,6 +38,7 @@ from langbot.pkg.persistence.dialect import (
     upsert_insert,
 )
 from langbot.pkg.persistence.mgr import PersistenceManager
+from langbot.pkg.persistence.session_summary_writer import SessionSummaryWriter
 from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork, _validate_scoped_statement_call
 from langbot.pkg.persistence.workspace_metadata import (
     delete_workspace_metadata,
@@ -42,6 +47,14 @@ from langbot.pkg.persistence.workspace_metadata import (
     upsert_workspace_metadata,
 )
 from langbot.pkg.utils import execution_lease
+
+
+def test_dialect_imports_in_a_fresh_process():
+    subprocess.run(
+        [sys.executable, '-c', 'import langbot.pkg.persistence.dialect'],
+        cwd=Path(__file__).resolve().parents[3] / 'src',
+        check=True,
+    )
 
 
 def _compile(statement, dialect_name: str) -> str:
@@ -82,6 +95,24 @@ def test_resolve_dialect_name_supports_manager_engine_dialect_and_string():
 
 
 @pytest.mark.parametrize(
+    ('url', 'insert', 'collation'),
+    [('sqlite+aiosqlite://', sqlite.insert, 'BINARY'), ('postgresql+asyncpg://', postgresql.insert, 'C')],
+)
+def test_summary_writer_accepts_engine(url, insert, collation):
+    writer = SessionSummaryWriter(create_async_engine(url))
+
+    assert writer._insert is insert
+    assert writer._collation == collation
+
+
+async def test_reclaim_storage_skips_postgresql():
+    manager = PersistenceManager(SimpleNamespace())
+    manager.db = SimpleNamespace(get_engine=lambda: SimpleNamespace(dialect=postgresql.dialect()))
+
+    assert await manager.reclaim_storage() is None
+
+
+@pytest.mark.parametrize(
     'dialect_name,bucket,iso_format,expected_fragment',
     [
         ('postgresql', 'hour', False, "date_trunc('hour'"),
@@ -114,14 +145,115 @@ def test_time_bucket_rejects_invalid_bucket_and_dialect():
 
 @pytest.mark.parametrize('dialect_name', ['sqlite', 'postgresql'])
 def test_json_text_contract_for_sqlite_and_postgresql(dialect_name: str):
-    expr = json_text(dialect_name, EventLog.metadata_json, 'session_id')
+    expr = json_text(dialect_name, EventLog.metadata_json, key='status')
     stmt = sa.select(expr)
     _validate_scoped_statement_call((stmt,), {})
     sql = _compile(stmt, dialect_name)
     if dialect_name == 'postgresql':
-        assert 'CAST(event_log.metadata_json AS JSON)' in sql
+        assert "CAST(event_log.metadata_json AS JSON) ->> 'status'" in sql
     else:
         assert 'JSON_QUOTE' in sql or 'JSON_EXTRACT' in sql
+
+
+@pytest.mark.parametrize('dialect_name', ['sqlite', 'postgresql'])
+@pytest.mark.parametrize('key', ['target_run_id', '0'])
+def test_json_text_supports_nested_path_extraction(dialect_name: str, key: str):
+    expr = json_text(dialect_name, EventLog.metadata_json, 'steering', key)
+    stmt = sa.select(expr)
+    _validate_scoped_statement_call((stmt,), {})
+    sql = _compile(stmt, dialect_name)
+    if dialect_name == 'postgresql':
+        assert f"(CAST(event_log.metadata_json AS JSON) -> 'steering') ->> '{key}'" in sql
+    else:
+        assert 'JSON_EXTRACT(event_log.metadata_json, ' in sql
+        assert f'$."steering"."{key}"' in sql
+
+
+@pytest.mark.parametrize('dialect_name', ['sqlite', 'postgresql'])
+def test_json_text_keeps_legacy_tuple_path_callers(dialect_name: str):
+    expr = json_text(dialect_name, EventLog.metadata_json, ('routes', 0, 'target_type'))
+    sql = _compile(sa.select(expr), dialect_name)
+    if dialect_name == 'postgresql':
+        assert "#>> '{routes, 0, target_type}'" in sql
+    else:
+        assert '\'$."routes"[0]."target_type"\'' in sql
+
+
+def test_json_text_preserves_single_segment_postgres_tuple_path():
+    column = EventLog.metadata_json
+    assert "#>> '{0}'" in _compile(sa.select(json_text('postgresql', column, ('0',))), 'postgresql')
+    assert "->> '0'" in _compile(sa.select(json_text('postgresql', column, '0')), 'postgresql')
+
+
+def test_json_text_nested_path_matches_legacy_json_extract_on_sqlite():
+    engine = sa.create_engine('sqlite://')
+    payloads = [
+        '{"steering": {"target_run_id": "run-1"}}',
+        '{"steering": {"other": "value"}}',
+        '{"steering": null}',
+        '{"steering": "not-an-object"}',
+        '{"other": 1}',
+        'null',
+        None,
+    ]
+    with engine.begin() as connection:
+        connection.exec_driver_sql('CREATE TABLE payloads (metadata_json TEXT)')
+        for payload in payloads:
+            connection.execute(sa.text('INSERT INTO payloads (metadata_json) VALUES (:payload)'), {'payload': payload})
+        table = sa.table('payloads', sa.column('metadata_json', sa.Text))
+        nested = json_text('sqlite', table.c.metadata_json, 'steering', 'target_run_id')
+        legacy = sa.func.json_extract(table.c.metadata_json, '$.steering.target_run_id')
+        rows = connection.execute(sa.select(nested, legacy)).all()
+    assert [row[0] for row in rows] == ['run-1'] + [None] * (len(payloads) - 1)
+    assert [row[0] for row in rows] == [row[1] for row in rows]
+
+
+def test_json_text_numeric_key_does_not_index_sqlite_array():
+    engine = sa.create_engine('sqlite://')
+    with engine.connect() as connection:
+        payload = sa.cast(sa.bindparam('payload', type_=sa.Text), sa.Text)
+        stmt = sa.select(json_text(engine, payload, 'steering', '0'))
+        assert connection.execute(stmt, {'payload': '{"steering": ["queued"]}'}).scalar_one() is None
+        assert connection.execute(stmt, {'payload': '{"steering": {"0": "queued"}}'}).scalar_one() == 'queued'
+
+
+def test_json_text_rejects_invalid_paths():
+    with pytest.raises(TypeError, match='key'):
+        json_text('sqlite', EventLog.metadata_json)
+    for key in (('steering',), ['steering']):
+        with pytest.raises(ValueError):
+            json_text('sqlite', EventLog.metadata_json, key, 'status')
+    with pytest.raises(ValueError, match='at least one JSON path segment'):
+        json_text('sqlite', EventLog.metadata_json, ())
+    with pytest.raises(ValueError, match='non-empty'):
+        json_text('sqlite', EventLog.metadata_json, '')
+    with pytest.raises(ValueError, match='non-empty'):
+        json_text('sqlite', EventLog.metadata_json, 'steering', '')
+    with pytest.raises(ValueError, match='non-empty'):
+        json_text('sqlite', EventLog.metadata_json, ('steering', ''))
+    with pytest.raises(ValueError, match='non-empty strings'):
+        json_text('sqlite', EventLog.metadata_json, 1)
+    for key in ('a"."b', 'a\x00b'):
+        with pytest.raises(ValueError, match='double quotes or NUL'):
+            json_text('sqlite', EventLog.metadata_json, 'steering', key)
+    with pytest.raises(ValueError, match='Unsupported database dialect'):
+        json_text('mysql', EventLog.metadata_json, 'session_id')
+
+
+def test_is_supported_dialect_classifies_targets():
+    assert is_supported_dialect('sqlite') is True
+    assert is_supported_dialect(sqlite.dialect()) is True
+    assert is_supported_dialect('postgresql') is True
+    assert is_supported_dialect(postgresql.dialect()) is True
+    assert is_supported_dialect('mysql') is False
+    assert is_supported_dialect(SimpleNamespace(db=SimpleNamespace(name='mysql'))) is False
+    assert (
+        is_supported_dialect(
+            SimpleNamespace(get_db_engine=lambda: SimpleNamespace(dialect=SimpleNamespace(name='unsupported')))
+        )
+        is False
+    )
+    assert is_supported_dialect(object()) is False
 
 
 @pytest.mark.parametrize('dialect_name', ['sqlite', 'postgresql'])
@@ -443,7 +575,7 @@ async def test_execution_lease_reconcile_uses_tenant_uow(monkeypatch):
             owner_id='host-1',
         )
         assert changed == 0
-        assert entered == ['ws-lease', 'ws-lease']
+        assert entered == ['ws-lease', 'ws-lease', 'ws-lease']
     finally:
         await engine.dispose()
 
@@ -492,3 +624,34 @@ async def test_bot_admin_duplicate_translates_to_409_without_leaking_driver_erro
         assert not hasattr(bots_controller_module, 'IntegrityError')
     finally:
         await engine.dispose()
+
+
+def test_backfill_extracts_nested_sender_only_for_platform_messages():
+    from langbot.pkg.persistence.session_summary_backfill import SessionSummaryBackfill
+
+    engine = sa.create_engine('sqlite://')
+    backfill = SessionSummaryBackfill(None, engine)
+    try:
+        with engine.begin() as connection:
+            EventLog.__table__.create(connection)
+            for event_id, source, payload in [
+                ('1', 'platform', '{"sender":{"id":"user-42"}}'),
+                ('2', 'webui', 'invalid JSON outside the backfill scope'),
+            ]:
+                connection.execute(
+                    sa.insert(EventLog).values(
+                        event_id=event_id, event_type='message.received', source=source, input_json=payload
+                    )
+                )
+            sender = backfill._json_text(EventLog.input_json, ('sender', 'id'))
+            assert connection.scalars(sa.select(sender).order_by(EventLog.event_id)).all() == ['user-42', None]
+    finally:
+        engine.dispose()
+
+
+def test_summary_dialect_errors_remain_distinct():
+    with pytest.raises(KeyError) as unsupported:
+        SessionSummaryWriter('mysql')
+    assert unsupported.value.args == ('mysql',)
+    with pytest.raises(ValueError, match='Unsupported database dialect target'):
+        SessionSummaryWriter(object())

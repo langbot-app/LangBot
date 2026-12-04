@@ -69,6 +69,15 @@ class LangBotAPIProxy:
             )
         return self._workspace_proxy
 
+    @property
+    def schedules(self):
+        """Installation-scoped scheduled-task operations."""
+        if not hasattr(self, "_schedules_proxy"):
+            from .scheduled_tasks import ScheduledTasksProxy
+
+            self._schedules_proxy = ScheduledTasksProxy(self.workspace)
+        return self._schedules_proxy
+
     async def _reasoning_payload(self, level: ReasoningLevel | None) -> dict[str, Any]:
         """Keep legacy calls unchanged and reject unsupported explicit options."""
         if level is None:

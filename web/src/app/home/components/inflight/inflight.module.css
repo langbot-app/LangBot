@@ -16,13 +16,6 @@
     width: 40%;
   }
 }
-.panel {
-  contain: layout;
-  overflow-x: hidden;
-  transition:
-    width 180ms ease-out,
-    transform 180ms ease-out;
-}
 .task {
   animation: arrive 180ms ease-out both;
 }
@@ -53,31 +46,6 @@
 @media (prefers-reduced-motion: reduce) {
   .task,
   .leaving {
-    animation: none;
-  }
-}
-
-.panel[data-dragging='true'] {
-  transition: none;
-}
-.dockContent {
-  animation: dockReveal 160ms ease-out both;
-}
-@keyframes dockReveal {
-  from {
-    opacity: 0.35;
-    transform: translateX(5px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .panel {
-    transition: none;
-  }
-  .dockContent {
     animation: none;
   }
 }

@@ -5,12 +5,12 @@ import asyncio
 import typing
 import enum
 import quart
-import sqlalchemy.exc
 import time
 import traceback
 import inspect
 import uuid
 from quart.typing import RouteCallable
+from werkzeug.exceptions import BadRequest, HTTPException
 
 from ....utils import constants
 from ....telemetry import usage
@@ -20,7 +20,7 @@ from ....workspace.errors import WorkspaceNotFoundError
 from ....cloud.entitlements import EntitlementUnavailableError
 from ....core.errors import TaskCapacityError
 from ....rag.errors import KnowledgeIngestionInProgressError
-from ....plugin.errors import PluginRuntimeNotConnectedError
+from ....plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError
 from ...application.contracts import ApplicationAPIException
 from ....provider.modelmgr.codex_errors import CodexProviderError
 from ....i18n import DEFAULT_LANGUAGE, language, language_scope, t, error_text
@@ -35,6 +35,7 @@ from ..authz import (
     require_permission,
 )
 from ..context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from ..service.auth_errors import is_transient_database_error
 from ....cloud.support_admin import SupportAdminSessionError
 
 if typing.TYPE_CHECKING:
@@ -60,6 +61,14 @@ def group_class(name: str, path: str) -> typing.Callable[[typing.Type[RouterGrou
         return cls
 
     return decorator
+
+
+async def require_json_object() -> dict:
+    """Read a route's object payload without imposing a schema on raw ingress or uploads."""
+    body = await quart.request.get_json()
+    if not isinstance(body, dict):
+        raise BadRequest('JSON object required')
+    return body
 
 
 class AuthType(enum.Enum):
@@ -308,11 +317,13 @@ class RouterGroup(abc.ABC):
                         )
                     if isinstance(e, CodexProviderError):
                         return self.http_status(e.status_code, e.error_code, str(e))
+                    if isinstance(e, HTTPException) and e.code is not None and 400 <= e.code < 500:
+                        return self.http_status(e.code, -1, e.description or str(e))
                     if isinstance(e, EntitlementUnavailableError):
                         return self.http_status(403, 'entitlement_unavailable', str(e))
                     if isinstance(e, AuthorizationError):
                         return self.http_status(e.status_code, e.error_code, str(e))
-                    if isinstance(e, WorkspaceNotFoundError):
+                    if isinstance(e, (WorkspaceNotFoundError, PluginNotInstalledError)):
                         return self.http_status(404, 'resource_not_found', 'Resource not found')
                     if isinstance(e, MembershipPermissionError):
                         return self.http_status(403, e.code, str(e))
@@ -414,7 +425,12 @@ class RouterGroup(abc.ABC):
             method = str(quart.request.method or options.get('methods', ['GET'])[0])
             status_code = self._extract_status_code(response, failure)
             if failure is not None:
-                outcome = 'denied' if isinstance(failure, AuthorizationError) else 'error'
+                outcome = (
+                    'denied'
+                    if isinstance(failure, AuthorizationError)
+                    or (isinstance(failure, HTTPException) and 400 <= status_code < 500)
+                    else 'error'
+                )
             elif status_code >= 500:
                 outcome = 'error'
             elif status_code >= 400:
@@ -490,6 +506,9 @@ class RouterGroup(abc.ABC):
 
         if failure is not None:
             status = getattr(failure, 'status_code', None)
+            if isinstance(status, int):
+                return status
+            status = getattr(failure, 'code', None)
             if isinstance(status, int):
                 return status
             return 500
@@ -733,13 +752,10 @@ class RouterGroup(abc.ABC):
                 TaskCapacityError,
                 OSError,  # includes socket.gaierror, ConnectionError, TimeoutError
                 asyncio.TimeoutError,
-                sqlalchemy.exc.OperationalError,
-                sqlalchemy.exc.InterfaceError,
-                sqlalchemy.exc.TimeoutError,
             ),
         ):
             return True
-        return False
+        return is_transient_database_error(error)
 
     def _auth_error_response(self, error: Exception) -> typing.Any:
         if self._is_transient_auth_failure(error):

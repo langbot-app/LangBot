@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.entrypoints.baseline_compare import BaselineError, compare_baselines, render_markdown
+from tools.capabilities.baseline_compare import BaselineError, compare_baselines, render_markdown
 
 
 class BaselineCompareTests(unittest.TestCase):
@@ -220,7 +220,7 @@ class BaselineCompareTests(unittest.TestCase):
             [
                 sys.executable,
                 '-m',
-                'tools.entrypoints.baseline_compare',
+                'tools.runners.baseline_compare',
                 str(self.before),
                 str(self.after),
                 '--json',
@@ -256,7 +256,7 @@ class BaselineCompareTests(unittest.TestCase):
             [
                 sys.executable,
                 '-m',
-                'tools.entrypoints.baseline_compare',
+                'tools.runners.baseline_compare',
                 str(self.before),
                 str(self.after),
                 '--sections',
@@ -274,7 +274,7 @@ class BaselineCompareTests(unittest.TestCase):
             [
                 sys.executable,
                 '-m',
-                'tools.entrypoints.baseline_compare',
+                'tools.runners.baseline_compare',
                 str(self.before),
                 str(self.after),
                 '--json',

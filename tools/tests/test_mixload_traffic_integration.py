@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.regression_traffic import main
+from tools.runners.regression_traffic import main
 
 
 class MixloadTrafficIntegrationTest(unittest.TestCase):
@@ -58,7 +58,7 @@ class MixloadTrafficIntegrationTest(unittest.TestCase):
             with (
                 patch.object(sys, 'argv', argv),
                 patch.dict(os.environ, {'TEST_MIXLOAD_SECRET': 'test-only-fake'}),
-                patch('tools.entrypoints.regression_traffic.group_request', side_effect=respond),
+                patch('tools.capabilities.traffic.group_request', side_effect=respond),
                 redirect_stdout(io.StringIO()),
             ):
                 main()

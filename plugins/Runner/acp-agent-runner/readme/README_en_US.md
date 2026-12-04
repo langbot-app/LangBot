@@ -339,6 +339,7 @@ The current LangBot `run_id` is included in the prompt for diagnostics only. ACP
 
 In addition to the common fields described above, the current runner exposes:
 
+- `model` and `thought-level` to choose the model and thinking budget. They are applied through the runtime's ACP session config options (`model` / `thought_level` categories, falling back to `session/set_model`) on every new or resumed session. Values must be among the choices the runtime advertises; otherwise the run fails and lists them. Thinking levels depend on the selected model (for example Claude Haiku has none).
 - `daemon-connect-timeout` for waiting on a selected daemon.
 - `langbot-assets-gateway-host`, `langbot-assets-gateway-port`, `langbot-assets-gateway-public-url`, and `langbot-assets-token-ttl` for Asset Gateway mode.
 - `ssh-connect-timeout`, `ssh-extra-options`, and `ssh-identity-file` for SSH execution.
@@ -350,7 +351,7 @@ In addition to the common fields described above, the current runner exposes:
 
 ## Scope
 
-This plugin intentionally does not implement an agent platform, task board, workspace manager, or provider-specific CLI behavior. Provider setup, login, model selection, and tool permission semantics still belong to the ACP agent executable being launched.
+This plugin intentionally does not implement an agent platform, task board, workspace manager, or provider-specific CLI behavior. Provider setup, login, available models, and tool permission semantics still belong to the ACP agent executable being launched.
 
 
 ## Shared-worker candidate / daemon upgrade

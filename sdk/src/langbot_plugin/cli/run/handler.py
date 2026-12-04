@@ -16,6 +16,7 @@ from langbot_plugin.runtime.io import connection
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.runtime.plugin.container import PluginContainer, ComponentContainer
 from langbot_plugin.runtime.io.handler import Handler
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 from langbot_plugin.api.entities import events
 from langbot_plugin.api.definition.components.base import NoneComponent
 from langbot_plugin.api.definition.components.common.event_listener import EventListener
@@ -46,6 +47,8 @@ from langbot_plugin.api.definition.components.webhook import (
 )
 from langbot_plugin.utils import packaging as packaging_util
 from langbot_plugin.api.entities.builtin.rag.context import RetrievalContext
+from langbot_plugin.api.entities.context import ScheduledTaskContext
+from langbot_plugin.api.definition.plugin import BasePlugin
 from langbot_plugin.api.entities.builtin.rag.models import (
     IngestionContext,
     ParseContext,
@@ -289,6 +292,38 @@ class PluginRuntimeHandler(Handler):
             return ActionResponse.success(
                 describe_container(self.plugin_container, data)
             )
+
+        @self.action(RuntimeToPluginAction.TRIGGER_SCHEDULED_TASK)
+        async def trigger_scheduled_task(data: dict[str, typing.Any]) -> ActionResponse:
+            """Invoke one declared plugin scheduled-task handler."""
+            handler_key = str(data.get("handler_key") or "").strip()
+            if not handler_key:
+                return ActionResponse.error("handler_key is required")
+            plugin = self.plugin_container.plugin_instance
+            if not isinstance(plugin, BasePlugin):
+                return ActionResponse.error("Plugin is not initialized")
+            callback = plugin.get_schedule_handler(handler_key)
+            if callback is None:
+                return ActionResponse.error("scheduled handler not found")
+            context = ScheduledTaskContext.model_validate(
+                {
+                    key: data.get(key)
+                    for key in (
+                        "task_uuid",
+                        "run_uuid",
+                        "occurrence_key",
+                        "handler_key",
+                        "payload",
+                        "trigger_source",
+                        "scheduled_for",
+                        "attempt",
+                    )
+                }
+            )
+            result = await callback(context)
+            if hasattr(result, "model_dump"):
+                result = result.model_dump(mode="json")
+            return ActionResponse.success({"result": result})
 
         @self.action(RuntimeToPluginAction.GET_PLUGIN_ICON)
         async def get_plugin_icon(data: dict[str, typing.Any]) -> ActionResponse:
@@ -692,6 +727,12 @@ class PluginRuntimeHandler(Handler):
             In debug mode (when shutdown_callback is set), this will trigger reconnection.
             In production mode, this will just acknowledge the shutdown.
             """
+            # The host closes its end of the stdio pipe immediately after the
+            # acknowledgement. Mark the plugin-side reader before scheduling
+            # any asynchronous cleanup so that the resulting EOF is treated as
+            # the expected end of a graceful shutdown.
+            if isinstance(self.conn, StdioConnection):
+                self.conn.expecting_eof = True
             if self.shutdown_callback is not None:
                 if self._shutdown_task is None or self._shutdown_task.done():
                     self._shutdown_task = asyncio.create_task(self.shutdown_callback())

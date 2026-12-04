@@ -102,3 +102,18 @@ def test_disabled_box_never_prepares():
     ctx.config["box-enabled"] = False
     box = LocalAgentBox(ctx, SimpleContext(get_allowed_tools=lambda: [SimpleContext(tool_name="exec")]))
     assert not box.needed()
+
+
+@pytest.mark.asyncio
+async def test_legacy_box_local_mounts_fails_explicitly():
+    ctx = context()
+    ctx.config["box-local-mounts"] = "dataset-a, dataset-b"
+    api = SimpleContext(
+        get_allowed_tools=lambda: [SimpleContext(tool_name="exec")],
+        get_box_status=AsyncMock(return_value=BoxStatus(enabled=True, available=True, remaining=1)),
+        acquire_box=AsyncMock(return_value=BoxSession(id="box", status="ready")),
+    )
+    box = LocalAgentBox(ctx, api)
+    with pytest.raises(RuntimeError, match="box-local-mounts.*no longer supported"):
+        await box.prepare()
+    api.acquire_box.assert_not_awaited()

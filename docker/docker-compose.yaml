@@ -1,5 +1,7 @@
 # Docker Compose configuration for LangBot
 # For Kubernetes deployment, see kubernetes.yaml and the deployment guide at https://langbot.app/docs
+name: langbot
+
 services:
 
   langbot_plugin_runtime:
@@ -63,10 +65,9 @@ services:
     restart: on-failure
     environment:
       - TZ=Asia/Shanghai
+      # Box Runtime owns its private workspaces, artifact cache, and Docker
+      # artifact projections under LANGBOT_BOX_DATA_DIR on this host-visible mount.
       - LANGBOT_BOX_DATA_DIR=${LANGBOT_BOX_ROOT:-${PWD}/data/box}/runtime
-      # Network INIT keeps Runtime-owned roots. Docker artifact projections
-      # must live on this host-visible mount, never the container's private /tmp.
-      - 'LANGBOT_BOX_CONFIG={"local":{"host_root":"${LANGBOT_BOX_ROOT:-${PWD}/data/box}","allowed_mount_roots":["${LANGBOT_BOX_ROOT:-${PWD}/data/box}"]}}'
       - LANGBOT_BOX_INSTANCE_ID=${LANGBOT_BOX_INSTANCE_ID:-}
       # Optional shared control-plane secret used to authenticate both the RPC
       # socket and managed-process relay. Leave unset on both OSS services, or
@@ -103,9 +104,6 @@ services:
     container_name: langbot
     volumes:
       - ./data:/app/data
-      # Retained for existing explicit legacy deployments. After network
-      # migration, Core can remove this mount; Box keeps its own host-visible root.
-      - ${LANGBOT_BOX_ROOT:-${PWD}/data/box}:${LANGBOT_BOX_ROOT:-${PWD}/data/box}
     restart: on-failure
     environment:
       - TZ=Asia/Shanghai
@@ -121,14 +119,8 @@ services:
       - SYSTEM__BLOCKING_EXECUTOR__MAX_PENDING=${LANGBOT_BLOCKING_EXECUTOR_MAX_PENDING:-128}
       - SYSTEM__BLOCKING_EXECUTOR__MAX_INFLIGHT_PER_SCOPE=${LANGBOT_BLOCKING_EXECUTOR_MAX_INFLIGHT_PER_SCOPE:-4}
       # Unified env-override convention: SECTION__SUBSECTION__KEY overrides the
-      # matching config.yaml field (see LoadConfigStage). These map onto
-      # box.* and are forwarded to the Box runtime via INIT RPC.
-      - BOX__LOCAL__HOST_ROOT=${LANGBOT_BOX_ROOT:-${PWD}/data/box}
-      - BOX__LOCAL__DEFAULT_WORKSPACE=default
-      # TODO(next-major): default LANGBOT_SKILLS_ROOT to ${PWD}/data/skills
-      # after the historical Box storage path no longer needs zero-copy upgrades.
-      - SKILLS__ROOT=${LANGBOT_SKILLS_ROOT:-${LANGBOT_BOX_ROOT:-${PWD}/data/box}/skills}
-      - BOX__LOCAL__ALLOWED_MOUNT_ROOTS=${LANGBOT_BOX_ROOT:-${PWD}/data/box}
+      # matching config.yaml field (see LoadConfigStage).
+      - SKILLS__ROOT=${LANGBOT_SKILLS_ROOT:-/app/data/skills}
       - BOX__DOCKER__CPU_LIMIT_ENABLED=${LANGBOT_BOX_DOCKER_CPU_LIMIT_ENABLED:-true}
     ports:
       - 5300:5300  # For web ui and webhook callback

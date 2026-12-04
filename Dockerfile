@@ -170,7 +170,7 @@ RUN ln -s /app/.venv/bin/uv /usr/local/bin/uv
 COPY . .
 
 ARG LANGBOT_BUILD_REVISION
-RUN if [ -n "$LANGBOT_BUILD_REVISION" ]; then python3 scripts/stamp_build_revision.py --revision "$LANGBOT_BUILD_REVISION"; fi
+RUN if [ -n "$LANGBOT_BUILD_REVISION" ]; then python3 scripts/build/stamp_build_revision.py --revision "$LANGBOT_BUILD_REVISION"; fi
 
 COPY --from=node /app/web/dist ./web/dist
 

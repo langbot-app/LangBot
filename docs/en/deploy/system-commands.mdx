@@ -15,6 +15,7 @@ Set each command, including plugin commands, to `everyone` or `admins`. Add send
 | `/stop` | Stop the current reply | ✓ | everyone |
 | `/retry` | Regenerate the last reply | ✓ | everyone |
 | `/undo` | Remove the last turn | ✓ | everyone |
+| `/remind` | List, cancel or pause reminders in this chat: `/remind`, `/remind cancel <id\|all>`, `/remind off`, `/remind on` | ✓ | everyone |
 | `/whoami` | Show sender and session IDs | ✓ | everyone |
 | `/status` | Show session status | ✓ | admins |
 | `/usage` | Show session usage | ✓ | admins |
@@ -22,3 +23,13 @@ Set each command, including plugin commands, to `everyone` or `admins`. Add send
 | `/tools` | List available tools | ✓ | admins |
 | `/plugins` | List enabled plugins | ✓ | admins |
 | `/version` | Show the LangBot version | ✓ | admins |
+
+## Chat reminders
+
+Tell the bot "remind me to drink water in 5 minutes" or "wake me at 7 every morning". The Agent or Chat handling the message sets a reminder and speaks in the same chat when it is due.
+
+- Times use the workspace time zone (Settings → Workspace).
+- A chat holds up to 20 reminders; repeating ones are at least 5 minutes apart. Fixed-interval reminders stay silent from 23:00 to 07:00; reminders at a clock time are not affected.
+- In groups, members can set one-time reminders and manage their own; repeating reminders need a bot administrator.
+- Administrators see and cancel reminders under **Schedules** (source: Chat reminder) and in the bot's **Session Monitoring**.
+- Turn off **Can set reminders** in the tool settings of an Agent or Chat if you do not want this.

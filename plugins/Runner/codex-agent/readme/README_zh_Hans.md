@@ -34,6 +34,9 @@ Codex Agent 通过 Codex app-server JSON-RPC 协议把 Codex CLI 接入 LangBot 
 | --- | --- |
 | `location` | `local`、`remote-ssh` 或 `daemon` |
 | `workspace` | Codex 工作目录 |
+| `model` | 执行任务使用的模型，如 `gpt-5.5`；留空使用 Codex 配置 |
+| `reasoning-effort` | 思考预算：`inherit`（继承 Codex 配置）、`none`、`minimal`、`low`、`medium`、`high`、`xhigh`；每轮生效，恢复的会话也跟随当前配置 |
+| `session-prompt` | 每个新会话开始时注入的固定指令（以 Codex developer instructions 形式，排在用户消息之前）；恢复的会话沿用开始时的提示词 |
 | `advanced-settings` | 展开命令、超时、会话和 LangBot 桥接调优选项 |
 | `command` | Codex CLI 命令 |
 | `args-json` | 追加的 app-server 参数 JSON |
@@ -54,9 +57,13 @@ Codex Agent 通过 Codex app-server JSON-RPC 协议把 Codex CLI 接入 LangBot 
 
 runner 会在工作区下准备隔离的每次运行 `CODEX_HOME`，链接用户已有的 Codex 认证与 session 状态，并把托管的 MCP server 配置写入 `config.toml`。敏感 MCP 信息不会通过命令行参数传递。
 
+## 附件
+
+`location=local` 时，当前消息及其引用消息中的附件会写入 `<workspace>/.langbot-attachments/`，Codex 会收到每个文件的实际路径。支持分块读取的 LangBot 单个文件最大 100 MiB；旧版本最大 10 MiB。文件最多保留 7 天，超过 2 GiB 时先清理较旧的文件。`remote-ssh` 和 `daemon` 不传输文件。
+
 ## Thread 与 Steering
 
-启用 session 复用后，runner 使用 `thread/resume` 恢复 Codex thread。同一 LangBot 会话在运行期间收到新消息时，runner 会在 turn 边界拉取 steering 输入，并继续当前 thread。steering 不会在 token 输出中途插入，跟进消息附件目前不会转发。
+启用 session 复用后，runner 使用 `thread/resume` 恢复 Codex thread。同一 LangBot 会话在运行期间收到新消息时，runner 会在 turn 边界拉取 steering 输入，并继续当前 thread。steering 不会在 token 输出中途插入，带附件的跟进消息会在当前任务结束后单独处理（需要支持分块读取的 LangBot）。
 
 ## 安全说明
 

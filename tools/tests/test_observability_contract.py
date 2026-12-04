@@ -10,8 +10,8 @@ import threading
 import time
 import unittest
 
-from tools.regression.arrival_schedule import run_open_loop
-from tools.regression.observability_contract import (
+from tools.capabilities.arrival_schedule import run_open_loop
+from tools.capabilities.observability_contract import (
     ActionWriter,
     ObservationWriter,
     inflight_journal_path,
@@ -20,7 +20,7 @@ from tools.regression.observability_contract import (
     write_manifest,
     write_trace_index,
 )
-from tools.regression.service_logs import records as parse_service_log_records
+from tools.base.service_logs import records as parse_service_log_records
 
 
 class ObservabilityContractTests(unittest.TestCase):
@@ -452,7 +452,7 @@ class ObservabilityContractTests(unittest.TestCase):
             ready_path = tmp_path / 'ready.json'
             child_code = (
                 'import json, time; from pathlib import Path; '
-                'from tools.regression.observability_contract import ActionWriter; '
+                'from tools.capabilities.observability_contract import ActionWriter; '
                 f'w = ActionWriter(Path({str(actions_path)!r})); '
                 'a = w.begin("sigkill_op", trace_id="Y-deadbeef00000001", metadata={"step": 1}); '
                 f'Path({str(ready_path)!r}).write_text(json.dumps({{"action_id": a.action_id}})); '
@@ -700,7 +700,7 @@ class ObservabilityContractTests(unittest.TestCase):
                 [
                     sys.executable,
                     '-m',
-                    'tools.entrypoints.regression_traffic',
+                    'tools.runners.regression_traffic',
                     '--lbctl',
                     str(cli),
                     '--config',

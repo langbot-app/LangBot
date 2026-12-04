@@ -4,9 +4,10 @@ import time
 import typing
 
 import lark_oapi
-from lark_oapi.api.im.v1 import EventMessage, GetMessageRequest, Message
+from lark_oapi.api.im.v1 import EventMessage, GetMessageRequest, Mention, Message
 
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
+from langbot.pkg.platform import lark_resource
 from langbot.pkg.platform.adapters.lark.message_converter import LarkMessageConverter
 from langbot.pkg.platform.adapters.lark.types import ADAPTER_NAME
 from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
@@ -145,6 +146,7 @@ class LarkEventConverter(abstract_platform_adapter.AbstractEventConverter):
         message = event.event.message
         message_chain = await LarkMessageConverter.target2yiri(message, api_client)
         await LarkEventConverter._append_quote_content(message, message_chain, api_client)
+        lark_resource.bind_tenant(message_chain, getattr(getattr(event, 'header', None), 'tenant_key', None))
 
         sender = LarkEventConverter.user_from_event(event)
         chat_type = platform_entities.ChatType.PRIVATE
@@ -276,12 +278,21 @@ class LarkEventConverter(abstract_platform_adapter.AbstractEventConverter):
         content = getattr(body, 'content', None) if body else None
         if not content:
             return None
+        mentions = []
+        for mention in getattr(message_item, 'mentions', []) or []:
+            if isinstance(mention, Mention):
+                identity = {mention.id_type or 'open_id': mention.id} if mention.id else None
+                mentions.append(
+                    {'key': mention.key, 'id': identity, 'name': mention.name, 'tenant_key': mention.tenant_key}
+                )
+            else:
+                mentions.append(mention)
         event_data = {
             'message_id': message_item.message_id,
             'message_type': message_item.msg_type,
             'content': content,
             'create_time': message_item.create_time,
-            'mentions': getattr(message_item, 'mentions', []) or [],
+            'mentions': mentions,
         }
         for key in ('parent_id', 'root_id', 'thread_id', 'chat_id'):
             value = getattr(message_item, key, None)

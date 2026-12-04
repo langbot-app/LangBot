@@ -39,7 +39,7 @@ import sqlalchemy
 
 from ..api.http.authz import WorkspaceRole
 from ..api.http.context import PrincipalType, RequestContext
-from ..core import app
+from ..api.secrets import is_sensitive_key, is_url_key, redact_url_secrets
 from ..entity.persistence import metadata as persistence_metadata
 from ..entity.persistence import operation_log as persistence_operation_log
 from ..entity.persistence.operation_log import (
@@ -48,6 +48,9 @@ from ..entity.persistence.operation_log import (
     OPERATION_LEVEL_READ,
 )
 from ..utils import constants
+
+if typing.TYPE_CHECKING:
+    from ..core import app
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +131,8 @@ MAX_INTEGRITY_SCAN_ROWS = 20000
 #: turn the incremental scan into a permanent blind spot for exactly the
 #: tampering this feature exists to expose.
 INTEGRITY_CACHE_TTL_SECONDS = 30.0
+# Filters include free-form search terms. Bound the number of retained scan windows.
+_MAX_INTEGRITY_CACHE_VIEWS = 16
 
 #: ``integrity`` query values accepted by :meth:`query_logs`. ``all`` keeps the
 #: previous behaviour; the other two map to the two failure modes the panel
@@ -855,7 +860,7 @@ def is_sensitive_field(field_name: str) -> bool:
     """Return whether a field name must never be copied into a diff."""
 
     lowered = (field_name or '').lower()
-    return any(marker in lowered for marker in _SENSITIVE_FIELD_MARKERS)
+    return any(marker in lowered for marker in _SENSITIVE_FIELD_MARKERS) or is_sensitive_key(field_name)
 
 
 def truncate(value: typing.Any, limit: int) -> typing.Any:
@@ -869,16 +874,31 @@ def truncate(value: typing.Any, limit: int) -> typing.Any:
     return text[: max(limit - 1, 0)] + '…'
 
 
+def _redact_url_field(value: typing.Any, *, depth: int = 0) -> typing.Any:
+    if isinstance(value, str):
+        return redact_url_secrets(value)
+    if isinstance(value, (list, tuple)):
+        if depth > 4:
+            return REDACTED_SENTINEL
+        return [_redact_url_field(item, depth=depth + 1) for item in value]
+    return redact_payload(value, depth=depth)
+
+
 def redact_payload(payload: typing.Any, *, depth: int = 0) -> typing.Any:
     """Recursively drop sensitive keys from a payload before persisting it."""
 
     if depth > 4:
+        if isinstance(payload, (dict, list, tuple)):
+            return REDACTED_SENTINEL
         return truncate(payload, _MAX_FIELD_VALUE_CHARS)
     if isinstance(payload, dict):
         redacted: dict[str, typing.Any] = {}
         for key, value in payload.items():
             if is_sensitive_field(str(key)):
                 redacted[str(key)] = REDACTED_SENTINEL
+                continue
+            if is_url_key(key):
+                redacted[str(key)] = _redact_url_field(value, depth=depth + 1)
                 continue
             redacted[str(key)] = redact_payload(value, depth=depth + 1)
         return redacted
@@ -920,11 +940,17 @@ def changed_fields(
                 }
             )
             continue
+        if is_url_key(field_name):
+            old_redacted = _redact_url_field(old_value)
+            new_redacted = _redact_url_field(new_value)
+        else:
+            old_redacted = redact_payload(old_value)
+            new_redacted = redact_payload(new_value)
         changes.append(
             {
                 'field': str(field_name),
-                'before': truncate(old_value, _MAX_FIELD_VALUE_CHARS),
-                'after': truncate(new_value, _MAX_FIELD_VALUE_CHARS),
+                'before': truncate(old_redacted, _MAX_FIELD_VALUE_CHARS),
+                'after': truncate(new_redacted, _MAX_FIELD_VALUE_CHARS),
             }
         )
     return changes
@@ -979,7 +1005,7 @@ def resolve_resource_identity(
             value = params.get(key)
             if value is None:
                 value = payload.get(key)
-            if value is None or value == '' or is_sensitive_field(key):
+            if value is None or isinstance(value, (dict, list, tuple)) or value == '' or is_sensitive_field(key):
                 parts = []
                 break
             parts.append(str(value))
@@ -1208,11 +1234,6 @@ class WorkspaceSettingsService:
         self._policy_cache_ttl = 5.0
         # Inserts since the last row-budget check, keyed by Workspace UUID.
         self._insert_counters: dict[str, int] = {}
-        # Verification cache keyed by (Workspace UUID, listing filters). The
-        # verification result is shareable across whatever narrows the listing,
-        # so keying on the whole filter set (not just the Workspace) lets the
-        # panel's common views -- "everything" and "mutations only" -- both hit
-        # the cache instead of forcing a full rescan on every page turn.
         # Single-writer queue. Trace recording must never run on the request
         # path: when tracing is enabled the WebUI fires a burst of parallel
         # requests (login alone touches a dozen endpoints) and doing several
@@ -1223,11 +1244,7 @@ class WorkspaceSettingsService:
         # race that used to manufacture false "chain broken" reports.
         self._queue: asyncio.Queue[dict[str, typing.Any]] = asyncio.Queue(maxsize=_QUEUE_MAX_SIZE)
         self._writer_task: asyncio.Task[None] | None = None
-        # Incremental integrity verification cache, keyed by Workspace UUID. The
-        # chain is append-only, so once a prefix is verified it stays valid; a
-        # later read only has to verify the rows appended since. Without this the
-        # panel re-hashed up to MAX_INTEGRITY_SCAN_ROWS rows on every open,
-        # refresh and page turn, which is what made reading the log feel slow.
+        # Each bounded entry is one full verification window for a Workspace and its listing filters.
         self._integrity_cache: dict[tuple, dict[str, typing.Any]] = {}
         self._dropped_count = 0
         # Failed persistence attempts, so a silently broken writer (a missing
@@ -1270,27 +1287,13 @@ class WorkspaceSettingsService:
     def _workspace_scope(self, workspace_uuid: str) -> typing.AsyncContextManager[typing.Any]:
         """Carry a Workspace scope into persistence work that runs off-request.
 
-        Cloud runtime rejects every database call made without an explicit scope,
-        and the audit table is RLS-protected on ``langbot.workspace_uuid``, so the
-        background writer and the retention loop have to establish their own
-        scope. On the request path the caller already bound the Workspace: that
-        scope is the correct one, so the boundary is skipped rather than nested.
+        The persistence boundary joins a matching request scope and rejects
+        a different active Workspace before any SQL is executed.
         """
 
-        manager = getattr(self.ap, 'persistence_mgr', None)
-        tenant_scope = getattr(manager, 'tenant_scope', None)
-        current_scope = getattr(manager, 'current_scope', None)
+        tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
         if not callable(tenant_scope) or not workspace_uuid:
             return contextlib.nullcontext()
-        if callable(current_scope):
-            try:
-                active = current_scope()
-            except Exception:
-                # A child task that inherited its parent's scope cannot use it;
-                # an explicit boundary of its own is exactly what it needs.
-                active = None
-            if active is not None:
-                return contextlib.nullcontext()
         return tenant_scope(workspace_uuid)
 
     async def prime_global_flag(self) -> None:
@@ -1844,7 +1847,9 @@ class WorkspaceSettingsService:
     ) -> bool:
         """Classify and persist one HTTP request from the route wrapper."""
 
-        target_workspace = workspace_uuid or (ctx.workspace_uuid if ctx is not None else None)
+        if ctx is not None and workspace_uuid and workspace_uuid != ctx.workspace_uuid:
+            return False
+        target_workspace = ctx.workspace_uuid if ctx is not None else workspace_uuid
         if not target_workspace:
             return False
 
@@ -1948,6 +1953,54 @@ class WorkspaceSettingsService:
             self.ap.logger.debug(f'Operation log count skipped: {exc}')
             return 0
 
+    async def list_operation_summaries(self, workspace_uuid: str, *, search, action, resource_type, actor, limit):
+        filters = {'search': search, 'action': action, 'resource_type': resource_type, 'actor': actor}
+        page = await self.query_logs(
+            workspace_uuid,
+            limit=limit,
+            search=search,
+            action=action,
+            resource_type=resource_type,
+            actor_account_uuid=actor,
+        )
+        records = []
+        for row in page['records']:
+            record = {
+                key: row.get(key)
+                for key in (
+                    'id',
+                    'created_at',
+                    'actor_role',
+                    'action',
+                    'action_i18n_key',
+                    'resource_type',
+                    'resource_id',
+                    'summary',
+                    'outcome',
+                    'http_method',
+                    'route',
+                    'integrity_ok',
+                    'chain_ok',
+                    'tampered',
+                )
+            }
+            record['actor'] = row.get('actor_name') or row.get('actor_account_uuid')
+            record['changes'] = [
+                {
+                    'field': change.get('field'),
+                    'before': truncate(change.get('before'), 160),
+                    'after': truncate(change.get('after'), 160),
+                }
+                for change in (row.get('changes') or [])[:6]
+            ]
+            records.append(record)
+        return {
+            **{key: page[key] for key in ('total', 'tampered_count', 'integrity_failed_count', 'chain_failed_count')},
+            'query': {key: value for key, value in filters.items() if value},
+            'returned': len(records),
+            'records': records,
+        }
+
     async def query_logs(
         self,
         workspace_uuid: str,
@@ -2040,14 +2093,16 @@ class WorkspaceSettingsService:
             )
             total = int(total_result.scalar_one_or_none() or 0)
 
-            rows_result = await self.ap.persistence_mgr.execute_async(
-                sqlalchemy.select(model)
-                .where(*visible_filters)
-                .order_by(model.id.desc())
-                .limit(resolved_limit)
-                .offset(resolved_offset)
-            )
-            rows = list(rows_result.all())
+            rows = []
+            if resolved_offset < total:
+                rows_result = await self.ap.persistence_mgr.execute_async(
+                    sqlalchemy.select(model)
+                    .where(*visible_filters)
+                    .order_by(model.id.desc())
+                    .limit(resolved_limit)
+                    .offset(resolved_offset)
+                )
+                rows = rows_result.all()
 
             predecessors = await self._log_predecessors(model, rows)
             records = [
@@ -2195,9 +2250,12 @@ class WorkspaceSettingsService:
         started = time.monotonic()
         try:
             rows_result = await self.ap.persistence_mgr.execute_async(
-                _integrity_scan_select(model, *filters).order_by(model.id.desc()).limit(MAX_INTEGRITY_SCAN_ROWS)
+                _integrity_scan_select(model, *filters).order_by(model.id.desc()).limit(MAX_INTEGRITY_SCAN_ROWS + 1)
             )
-            rows = list(rows_result.all())
+            rows = rows_result.all()
+            truncated = len(rows) > MAX_INTEGRITY_SCAN_ROWS
+            if truncated:
+                rows.pop()
 
             predecessors = await self._log_predecessors(model, rows)
             # Every pass re-verifies every scanned row. The map is deliberately
@@ -2209,7 +2267,6 @@ class WorkspaceSettingsService:
 
             tampered_ids, integrity_failed_ids, chain_failed_ids = self._verified_lists(new_verified)
             scanned = len(new_verified)
-            truncated = scanned >= MAX_INTEGRITY_SCAN_ROWS
             summary = {
                 'tampered': len(tampered_ids),
                 'integrity_failed': len(integrity_failed_ids),
@@ -2224,6 +2281,9 @@ class WorkspaceSettingsService:
                 'chain_failed_ids': chain_failed_ids,
             }
             if cacheable:
+                self._integrity_cache.pop(cache_key, None)
+                if len(self._integrity_cache) >= _MAX_INTEGRITY_CACHE_VIEWS:
+                    del self._integrity_cache[next(iter(self._integrity_cache))]
                 self._integrity_cache[cache_key] = {
                     'verified': new_verified,
                     'computed_at': now,
@@ -2362,28 +2422,9 @@ class WorkspaceSettingsService:
             rows_result = await self.ap.persistence_mgr.execute_async(
                 sqlalchemy.select(model).where(*filters).order_by(model.id.desc()).limit(limit)
             )
-            rows = list(rows_result.all())
-
-            # One extra older row so the oldest exported record still has its
-            # chain link verifiable inside the artifact.
-            chain_rows: list[typing.Any] = list(rows)
-            if rows:
-                oldest_id = rows[-1].id
-                older_result = await self.ap.persistence_mgr.execute_async(
-                    sqlalchemy.select(model)
-                    .where(model.workspace_uuid == workspace_uuid, model.id < oldest_id)
-                    .order_by(model.id.desc())
-                    .limit(1)
-                )
-                chain_rows = list(rows) + list(older_result.all())
-
-            records = [
-                self._serialize_log(
-                    row,
-                    previous_row=chain_rows[index + 1] if index + 1 < len(chain_rows) else None,
-                )
-                for index, row in enumerate(rows)
-            ]
+            rows = rows_result.all()
+            predecessors = await self._log_predecessors(model, rows)
+            records = [self._serialize_log(row, previous_row=predecessors.get(row.id)) for row in rows]
         except Exception as exc:  # pragma: no cover - defensive
             self.ap.logger.debug(f'Operation log export skipped: {exc}')
             records = []
@@ -2483,23 +2524,17 @@ class WorkspaceSettingsService:
         try:
             model = persistence_operation_log.WorkspaceOperationLog
             oldest_ids = (
-                (
-                    await self.ap.persistence_mgr.execute_async(
-                        sqlalchemy.select(model.id)
-                        .where(model.workspace_uuid == workspace_uuid)
-                        .order_by(model.id.asc())
-                        .limit(int(count))
-                    )
-                )
-                .scalars()
-                .all()
+                sqlalchemy.select(model.id)
+                .where(model.workspace_uuid == workspace_uuid)
+                .order_by(model.id)
+                .limit(count)
             )
-            if not oldest_ids:
-                return 0
-            await self.ap.persistence_mgr.execute_async(sqlalchemy.delete(model).where(model.id.in_(list(oldest_ids))))
-            # Cached verification no longer matches the surviving prefix.
-            self._invalidate_integrity_cache(workspace_uuid)
-            return len(oldest_ids)
+            result = await self.ap.persistence_mgr.execute_async(
+                sqlalchemy.delete(model).where(model.workspace_uuid == workspace_uuid, model.id.in_(oldest_ids))
+            )
+            if result.rowcount:
+                self._invalidate_integrity_cache(workspace_uuid)
+            return result.rowcount
         except Exception as exc:  # pragma: no cover - defensive
             self.ap.logger.debug(f'Operation log trim skipped: {exc}')
             return 0

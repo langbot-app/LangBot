@@ -139,7 +139,10 @@ def parse_frontmatter(content: str) -> tuple[dict, str]:
         if lines[index].strip() == "---":
             metadata_text = "".join(lines[1:index])
             instructions = "".join(lines[index + 1 :]).lstrip("\n")
-            metadata = yaml.safe_load(metadata_text) or {}
+            try:
+                metadata = yaml.safe_load(metadata_text) or {}
+            except yaml.YAMLError as exc:
+                raise ValueError("Invalid Skill frontmatter YAML") from exc
             if not isinstance(metadata, dict):
                 metadata = {}
             return metadata, instructions

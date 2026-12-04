@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from pathlib import Path
 from typing import Any, AsyncGenerator
 
@@ -78,6 +79,7 @@ TENANT_SCOPED_CONTROL_ACTIONS = frozenset(
         LangBotToRuntimeAction.RUN_RUNNER.value,
         LangBotToRuntimeAction.APPLY_PLUGIN_INSTALLATION.value,
         LangBotToRuntimeAction.REMOVE_PLUGIN_INSTALLATION.value,
+        LangBotToRuntimeAction.TRIGGER_SCHEDULED_TASK.value,
     }
 )
 
@@ -92,6 +94,20 @@ LEGACY_OSS_PLUGIN_LIFECYCLE_ACTIONS = frozenset(
         LangBotToRuntimeAction.UPGRADE_PLUGIN.value,
     }
 )
+
+
+def _optional_tool_call_timeout(value: Any) -> float | None:
+    """Return the host-requested tool call timeout, or ``None`` for the default.
+
+    ``timeout_seconds`` is an optional ``call_tool`` field sent by newer
+    LangBot Core releases (``plugin.tool_call_timeout_seconds``). Older Core
+    releases omit it and keep the Runtime's built-in default.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return float(value)
 
 
 class ControlConnectionHandler(handler.Handler):
@@ -319,6 +335,13 @@ class ControlConnectionHandler(handler.Handler):
             )
             return handler.ActionResponse.success(result)
 
+        @self.action(LangBotToRuntimeAction.TRIGGER_SCHEDULED_TASK)
+        async def trigger_scheduled_task(
+            data: dict[str, Any],
+        ) -> handler.ActionResponse:
+            result = await self.context.plugin_mgr.trigger_scheduled_task(data)
+            return handler.ActionResponse.success(result)
+
         @self.action(LangBotToRuntimeAction.WEBHOOK_REQUEST)
         async def webhook_request(
             data: dict[str, Any],
@@ -514,23 +537,20 @@ class ControlConnectionHandler(handler.Handler):
                         )
                     session_payload[field_name] = trusted_value
 
-            if query_uuid is None:
-                resp = await self.context.plugin_mgr.call_tool(
-                    tool_name,
-                    tool_parameters,
-                    session_payload,
-                    query_id,
-                    include_plugins,
-                )
-            else:
-                resp = await self.context.plugin_mgr.call_tool(
-                    tool_name,
-                    tool_parameters,
-                    session_payload,
-                    query_id,
-                    include_plugins,
-                    query_uuid=query_uuid,
-                )
+            call_kwargs: dict[str, Any] = {}
+            if query_uuid is not None:
+                call_kwargs["query_uuid"] = query_uuid
+            timeout = _optional_tool_call_timeout(data.get("timeout_seconds"))
+            if timeout is not None:
+                call_kwargs["timeout"] = timeout
+            resp = await self.context.plugin_mgr.call_tool(
+                tool_name,
+                tool_parameters,
+                session_payload,
+                query_id,
+                include_plugins,
+                **call_kwargs,
+            )
 
             return handler.ActionResponse.success(
                 {

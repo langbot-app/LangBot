@@ -11,7 +11,7 @@ from typing import Any, Literal
 from pydantic import TypeAdapter
 
 from ..authz import has_permission
-from ..context import RequestContext
+from ..context import PrincipalType, RequestContext
 from ..secrets import redact_secrets
 from .contracts import Operation
 from .errors import error_from_exception
@@ -36,6 +36,8 @@ class GrantedOperation:
     permission: str
     input_schema: dict[str, Any]
     output_schema: dict[str, Any]
+    domain_label: dict[str, str] = dataclasses.field(default_factory=dict)
+    domain_summary: str = ''
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -49,6 +51,8 @@ class GrantedOperation:
             'permission': self.permission,
             'input_schema': self.input_schema,
             'output_schema': self.output_schema,
+            'domain_label': self.domain_label,
+            'domain_summary': self.domain_summary,
         }
 
     def __getitem__(self, key: str) -> Any:
@@ -72,6 +76,8 @@ class GrantedOperation:
             'permission',
             'input_schema',
             'output_schema',
+            'domain_label',
+            'domain_summary',
         )
 
     def __iter__(self):
@@ -91,6 +97,7 @@ def _clean_input_schema(spec: Operation) -> dict[str, Any]:
 
 def _build_granted_operation(spec: Operation) -> GrantedOperation:
     doc = get_operation_doc(spec.operation_id, side_effect=spec.side_effect)
+    domain_meta = DOMAINS.get(doc.domain, {})
     perm = spec.permission
     perm_str = perm.value if hasattr(perm, 'value') else str(perm)
     return GrantedOperation(
@@ -104,6 +111,8 @@ def _build_granted_operation(spec: Operation) -> GrantedOperation:
         permission=perm_str,
         input_schema=_clean_input_schema(spec),
         output_schema=TypeAdapter(spec.output_type).json_schema(),
+        domain_label=domain_meta.get('label', {'zh_Hans': doc.domain, 'en_US': doc.domain.capitalize()}),
+        domain_summary=domain_meta.get('summary', ''),
     )
 
 
@@ -171,7 +180,9 @@ def list_granted(
             discarded.append((op_id, 'principal_not_allowed'))
             continue
         doc = get_operation_doc(spec.operation_id, side_effect=spec.side_effect)
-        if doc.exposure != 'all':
+        if doc.exposure != 'all' and not (
+            principal_type == PrincipalType.PLUGIN and spec.principals == frozenset({PrincipalType.PLUGIN})
+        ):
             discarded.append((op_id, f'exposure_{doc.exposure}'))
             continue
         granted_ops.append(_build_granted_operation(spec))
@@ -269,7 +280,10 @@ def _is_operation_granted(
         return has_permission(context, spec.permission)
 
     # consumer == 'processor'
-    if doc.exposure != 'all':
+    if doc.exposure != 'all' and not (
+        context.principal.principal_type == PrincipalType.PLUGIN
+        and spec.principals == frozenset({PrincipalType.PLUGIN})
+    ):
         return False
     ctx_allowed = getattr(context, 'allowed_operation_ids', None)
     if ctx_allowed is None or spec.operation_id not in ctx_allowed:
@@ -277,6 +291,15 @@ def _is_operation_granted(
     if granted is not None and spec.operation_id not in set(granted):
         return False
     return True
+
+
+def granted_operation(ap, context, operation_id, *, consumer, granted=None) -> Operation | None:
+    """Resolve one operation with the same access rules used for execution."""
+    api = getattr(ap, 'application_api', None)
+    spec = getattr(api, '_operations', {}).get(operation_id)
+    if spec and _is_operation_granted(spec, context, consumer=consumer, granted=granted):
+        return spec
+    return None
 
 
 async def call(
@@ -289,11 +312,8 @@ async def call(
     granted: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Directly execute an authorized operation without raising exceptions."""
-    app_api = getattr(ap, 'application_api', None)
-    operations_map: dict[str, Operation] = getattr(app_api, '_operations', {}) if app_api is not None else {}
-    spec = operations_map.get(operation_id)
-
-    if spec is None or not _is_operation_granted(spec, context, consumer=consumer, granted=granted):
+    spec = granted_operation(ap, context, operation_id, consumer=consumer, granted=granted)
+    if spec is None:
         return {
             'ok': False,
             'error': {
@@ -306,7 +326,7 @@ async def call(
     doc = get_operation_doc(spec.operation_id, side_effect=spec.side_effect)
 
     try:
-        raw_result = await app_api.execute(operation_id, context, clean_arguments)
+        raw_result = await ap.application_api.execute(operation_id, context, clean_arguments)
         result = TypeAdapter(spec.output_type).dump_python(raw_result, mode='json')
         return {
             'ok': True,
@@ -333,6 +353,7 @@ __all__ = [
     'GrantedOperation',
     'call',
     'domains',
+    'granted_operation',
     'list_granted',
     'requires_confirmation',
 ]

@@ -67,8 +67,8 @@ Bot 维护事件到处理器的引用：
 class EventBinding(BaseModel):
     id: str
     event_pattern: str                # 精确、namespace.* 或 *
-    target_type: str                  # agent | pipeline | discard
-    target_uuid: str | None           # Agent/Pipeline 原始 UUID
+    target_type: str                  # agent | pipeline | workflow | event_processor | discard
+    target_uuid: str | None           # Agent/Pipeline/Workflow 原始 UUID
     filters: list[dict]
     priority: int
     enabled: bool

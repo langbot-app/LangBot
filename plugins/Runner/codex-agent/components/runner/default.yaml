@@ -39,6 +39,65 @@ spec:
       type: string
       required: false
       default: ''
+    - name: model
+      label:
+        en_US: Model
+        zh_Hans: 模型
+      description:
+        en_US: Codex model used to run tasks, for example gpt-5.5 or gpt-5.4-mini. Leave empty to use the model from the Codex config.
+        zh_Hans: 执行任务使用的 Codex 模型，例如 gpt-5.5 或 gpt-5.4-mini。留空使用 Codex 配置中的模型。
+      type: string
+      required: false
+      default: ''
+    - name: reasoning-effort
+      label:
+        en_US: Thinking Budget
+        zh_Hans: 思考预算
+      description:
+        en_US: Reasoning effort for each turn. Not every model supports every level.
+        zh_Hans: 每轮任务的思考强度。并非所有模型都支持全部档位。
+      type: select
+      required: false
+      default: inherit
+      options:
+        - name: inherit
+          label:
+            en_US: Inherit Codex Config
+            zh_Hans: 继承 Codex 配置
+        - name: none
+          label:
+            en_US: None
+            zh_Hans: 不思考
+        - name: minimal
+          label:
+            en_US: Minimal
+            zh_Hans: 最少
+        - name: low
+          label:
+            en_US: Low
+            zh_Hans: 低
+        - name: medium
+          label:
+            en_US: Medium
+            zh_Hans: 中
+        - name: high
+          label:
+            en_US: High
+            zh_Hans: 高
+        - name: xhigh
+          label:
+            en_US: Extra High
+            zh_Hans: 超高
+    - name: session-prompt
+      label:
+        en_US: Session Prompt
+        zh_Hans: 会话开场提示词
+      description:
+        en_US: Fixed instructions added at the start of every new Codex session. A resumed session keeps the prompt it started with.
+        zh_Hans: 每个新 Codex 会话开始时注入的固定指令。恢复的会话沿用它开始时的提示词。
+      type: text
+      required: false
+      default: ''
     - name: advanced-settings
       label:
         en_US: Advanced Settings

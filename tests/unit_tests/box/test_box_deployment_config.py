@@ -49,21 +49,20 @@ def test_kubernetes_startup_probe_protects_pre_http_migration():
 
 def test_kubernetes_network_artifact_root_is_visible_to_docker_daemon():
     documents = yaml.safe_load_all((_REPO_ROOT / 'docker/kubernetes.yaml').read_text())
-    deployment = next(
-        item
-        for item in documents
-        if item and item.get('kind') == 'Deployment' and item['metadata']['name'] == 'langbot-box'
-    )
-    spec = deployment['spec']['template']['spec']
-    container = next(item for item in spec['containers'] if item['name'] == 'langbot-box')
-    environment = {item['name']: item.get('value') for item in container['env']}
-    local = json.loads(environment['LANGBOT_BOX_CONFIG'])['local']
-    root = local['host_root']
-    mount = next(item for item in container['volumeMounts'] if item['mountPath'] == root)
-    volume = next(item for item in spec['volumes'] if item['name'] == mount['name'])
-    assert Path(root).is_absolute()
-    assert local['allowed_mount_roots'] == [root]
-    assert volume['hostPath']['path'] == root
+    deployments = {item['metadata']['name']: item for item in documents if item and item.get('kind') == 'Deployment'}
+    box_spec = deployments['langbot-box']['spec']['template']['spec']
+    box_container = next(item for item in box_spec['containers'] if item['name'] == 'langbot-box')
+    environment = {item['name']: item.get('value') for item in box_container['env']}
+    data_dir = Path(environment['LANGBOT_BOX_DATA_DIR'])
+    assert data_dir.is_absolute()
+    mount = next(item for item in box_container['volumeMounts'] if data_dir.is_relative_to(Path(item['mountPath'])))
+    volume = next(item for item in box_spec['volumes'] if item['name'] == mount['name'])
+    assert volume['hostPath']['path'] == mount['mountPath']
+    # Core no longer mounts the Box hostPath volume or pins podAffinity to it.
+    core_spec = deployments['langbot']['spec']['template']['spec']
+    core_container = next(item for item in core_spec['containers'] if item['name'] == 'langbot')
+    assert all(item['name'] != 'box-root' for item in core_container.get('volumeMounts', []))
+    assert 'affinity' not in box_spec
 
 
 _CONTROL_LINKS = [

@@ -1,4 +1,4 @@
-"""Verify opt-in live adapters/embedding nightly workflow, P2 bindings, and secret safety."""
+"""Verify local opt-in live adapters/embedding runners, P2 bindings, and secret safety."""
 
 from __future__ import annotations
 
@@ -6,23 +6,14 @@ import copy
 import json
 import os
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-import yaml
-
-from tools.entrypoints.regression_coverage import (
-    check_required_priorities,
-    collect,
-    load_catalog,
-    report,
-    write_report,
-)
-from tools.entrypoints.regression_live import main as live_main, validate_live_environment
-from tools.regression.regression_live_cases import (
+from tools.capabilities.coverage import check_required_priorities, collect, load_catalog, report, write_report
+from tools.runners.regression_live import main as live_main
+from tools.runners.live_engine import validate_live_environment
+from tools.cases.live import (
     OneBotSandboxPeer,
     SEMANTIC_DOCUMENTS,
     SEMANTIC_QUERIES,
@@ -36,7 +27,6 @@ from tools.regression.regression_live_cases import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = ROOT / '.github/workflows/live-adapters-nightly.yml'
 
 
 def _valid_embedding_env() -> dict[str, str]:
@@ -57,289 +47,14 @@ def _valid_adapter_env() -> dict[str, str]:
     }
 
 
-class LiveWorkflowContractTests(unittest.TestCase):
-    def workflow(self) -> dict:
-        return yaml.safe_load(WORKFLOW_PATH.read_text(encoding='utf-8'))
-
-    def test_workflow_triggers_exclude_pr_and_push_and_do_not_inflate_default_ci(self):
-        wf = self.workflow()
-        triggers = wf[True]
-        self.assertEqual(set(triggers.keys()), {'schedule', 'workflow_dispatch'})
-        self.assertNotIn('pull_request', triggers)
-        self.assertNotIn('push', triggers)
-        inputs = triggers['workflow_dispatch']['inputs']
-        self.assertEqual(inputs['require_live_embedding']['type'], 'boolean')
-        self.assertTrue(inputs['require_live_embedding']['default'])
-        self.assertEqual(inputs['require_live_adapter']['type'], 'boolean')
-        self.assertTrue(inputs['require_live_adapter']['default'])
-        self.assertEqual(wf['permissions'], {'contents': 'read'})
-        self.assertFalse(wf['concurrency']['cancel-in-progress'])
-
-        for ci_file in (
-            '.github/workflows/run-tests.yml',
-            '.github/workflows/core-smoke.yml',
-            '.github/workflows/daily-endurance.yml',
-        ):
-            content = (ROOT / ci_file).read_text(encoding='utf-8')
-            self.assertNotIn('regression_live', content)
-            self.assertNotIn('live-adapters-nightly', content)
-
-    def test_secret_check_steps_fail_closed_when_any_required_secret_is_missing(self):
-        wf = self.workflow()
-        cases = (
-            (
-                'live-embedding',
-                'Verify required live embedding secrets (fail-closed)',
-                _valid_embedding_env(),
-            ),
-            (
-                'live-adapter',
-                'Verify required live LLM and adapter secrets (fail-closed)',
-                {
-                    'LIVE_LLM_API_KEY': 'sk-live-llm-1',
-                    'LIVE_LLM_BASE_URL': 'https://api.openai.com/v1',
-                    'LIVE_LLM_MODEL': 'gpt-4o-mini',
-                },
-            ),
-        )
-        for job_name, step_name, valid_env in cases:
-            step = next(s for s in wf['jobs'][job_name]['steps'] if s.get('name') == step_name)
-            ok = subprocess.run(
-                ['bash', '-e', '-c', step['run']],
-                env={**os.environ, **valid_env},
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(ok.returncode, 0, ok.stderr)
-
-            for missing_key in valid_env:
-                with self.subTest(job=job_name, missing=missing_key):
-                    broken_env = {**os.environ, **valid_env, missing_key: ''}
-                    failed = subprocess.run(
-                        ['bash', '-e', '-c', step['run']],
-                        env=broken_env,
-                        capture_output=True,
-                        text=True,
-                    )
-                    self.assertEqual(failed.returncode, 1)
-                    self.assertIn(missing_key, failed.stderr)
-                    self.assertIn('fail-closed', failed.stderr)
-
-    def test_artifact_uploads_exclude_private_dir_and_secret_guard_blocks_leaks(self):
-        wf = self.workflow()
-        for job_name, run_subdir, env_key in (
-            ('live-embedding', '.qa/live/embedding/run', 'LIVE_EMBEDDING_API_KEY'),
-            ('live-adapter', '.qa/live/adapter/run', 'LIVE_LLM_API_KEY'),
-        ):
-            steps = {step.get('name'): step for step in wf['jobs'][job_name]['steps']}
-            scan_step = steps['Scan service logs']
-            self.assertFalse(scan_step.get('continue-on-error', False))
-            self.assertIn('tools.entrypoints.log_scan', scan_step['run'])
-
-            upload_step = next(
-                step for step in wf['jobs'][job_name]['steps'] if 'upload-artifact' in step.get('uses', '')
-            )
-            self.assertNotIn('.private', upload_step['with']['path'])
-            self.assertIn("steps.secret_guard.outcome == 'success'", upload_step['if'])
-
-            guard_cmd = steps['Verify artifacts contain no live secrets']['run']
-            secret = 'sk-live-super+secret/value'
-            with tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
-                run_dir = root / run_subdir
-                (run_dir / '.private').mkdir(parents=True)
-                (run_dir / 'suite').mkdir(parents=True)
-                # Secrets inside .private are intentionally excluded from upload and ignored by the guard.
-                (run_dir / '.private/config.yaml').write_text(f'api_key: {secret}\n', encoding='utf-8')
-                (run_dir / 'suite/summary.json').write_text('{"api_key": "[REDACTED]"}\n', encoding='utf-8')
-                clean = subprocess.run(
-                    ['bash', '-e', '-c', guard_cmd],
-                    cwd=root,
-                    env={**os.environ, env_key: secret},
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(clean.returncode, 0, clean.stderr)
-
-                (run_dir / 'core.log').write_text(f'leaked={secret}\n', encoding='utf-8')
-                leaked = subprocess.run(
-                    ['bash', '-e', '-c', guard_cmd],
-                    cwd=root,
-                    env={**os.environ, env_key: secret},
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(leaked.returncode, 1)
-                self.assertIn('core.log', leaked.stderr)
-
-    def test_verdict_job_enforces_selected_lanes_and_rejects_empty_selection(self):
-        wf = self.workflow()
-        verdict = wf['jobs']['verdict']
-        self.assertEqual(set(verdict['needs']), {'live-embedding', 'live-adapter', 'coverage'})
-        cmd = verdict['steps'][0]['run']
-        cases = (
-            (
-                True,
-                True,
-                {'live-embedding': 'success', 'live-adapter': 'success', 'coverage': 'success'},
-                0,
-            ),
-            (
-                True,
-                False,
-                {'live-embedding': 'success', 'live-adapter': 'skipped', 'coverage': 'success'},
-                0,
-            ),
-            (
-                False,
-                True,
-                {'live-embedding': 'skipped', 'live-adapter': 'success', 'coverage': 'success'},
-                0,
-            ),
-            (
-                False,
-                False,
-                {'live-embedding': 'skipped', 'live-adapter': 'skipped', 'coverage': 'skipped'},
-                1,
-            ),
-            (
-                True,
-                True,
-                {'live-embedding': 'skipped', 'live-adapter': 'success', 'coverage': 'success'},
-                1,
-            ),
-            (
-                True,
-                True,
-                {'live-embedding': 'failure', 'live-adapter': 'success', 'coverage': 'success'},
-                1,
-            ),
-            (
-                True,
-                False,
-                {'live-embedding': 'success', 'live-adapter': 'skipped', 'coverage': 'failure'},
-                1,
-            ),
-        )
-        for req_emb, req_adp, states, expected_rc in cases:
-            with (
-                self.subTest(req_emb=req_emb, req_adp=req_adp, states=states),
-                tempfile.NamedTemporaryFile() as summary,
-            ):
-                needs = {name: {'result': result} for name, result in states.items()}
-                proc = subprocess.run(
-                    ['bash', '-e', '-c', cmd],
-                    env={
-                        **os.environ,
-                        'JOB_RESULTS': json.dumps(needs),
-                        'REQUIRE_EMBEDDING': 'true' if req_emb else 'false',
-                        'REQUIRE_ADAPTER': 'true' if req_adp else 'false',
-                        'GITHUB_SHA': 'deadbeef',
-                        'GITHUB_STEP_SUMMARY': summary.name,
-                    },
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(proc.returncode, expected_rc, proc.stderr)
-
-    def test_coverage_job_aggregates_live_lanes_and_fails_on_missing_or_empty_selection(self):
-        wf = self.workflow()
-        agg_cmd = next(
-            step['run']
-            for step in wf['jobs']['coverage']['steps']
-            if step.get('name') == 'Aggregate live P2 contract coverage'
-        )
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            bindir = root / 'bin'
-            bindir.mkdir()
-            (bindir / 'python').symlink_to(sys.executable)
-
-            _, emb_cfg, adp_cfg = validate_live_environment('all', {**_valid_embedding_env(), **_valid_adapter_env()})
-            emb_suite = root / '.qa/live-artifacts/embedding/run/suite'
-            emb_suite.mkdir(parents=True)
-            (emb_suite / 'profile.json').write_text(
-                json.dumps(live_profile(['real_embedding'], embedding_config=emb_cfg)), encoding='utf-8'
-            )
-            (emb_suite / 'cases.json').write_text(
-                json.dumps(
-                    [
-                        {
-                            'case': 'live_semantic_embedding',
-                            'live_mode': 'real_embedding',
-                            'status': 'passed',
-                            'assertions': {
-                                'embedding_provider_verified': 'passed',
-                                'semantic_documents_ingested': 'passed',
-                                'semantic_recall_ranking': 'passed',
-                                'distractor_filtered': 'passed',
-                                'embedding_cleanup': 'passed',
-                            },
-                        }
-                    ]
-                ),
-                encoding='utf-8',
-            )
-            adp_suite = root / '.qa/live-artifacts/adapter/run/suite'
-            adp_suite.mkdir(parents=True)
-            (adp_suite / 'profile.json').write_text(
-                json.dumps(live_profile(['real_adapter'], adapter_config=adp_cfg)), encoding='utf-8'
-            )
-            (adp_suite / 'cases.json').write_text(
-                json.dumps(
-                    [
-                        {
-                            'case': 'live_real_adapter',
-                            'live_mode': 'real_adapter',
-                            'status': 'passed',
-                            'assertions': {
-                                'adapter_auth_rejected': 'passed',
-                                'adapter_private_roundtrip': 'passed',
-                                'adapter_group_roundtrip': 'passed',
-                                'adapter_ledger_terminal': 'passed',
-                                'adapter_cleanup': 'passed',
-                            },
-                        }
-                    ]
-                ),
-                encoding='utf-8',
-            )
-
-            summary = root / 'summary.md'
-            base_env = {
-                **os.environ,
-                'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
-                'PYTHONPATH': str(ROOT),
-                'GITHUB_STEP_SUMMARY': str(summary),
-            }
-            ok = subprocess.run(
-                ['bash', '-e', '-c', agg_cmd],
-                cwd=root,
-                env={**base_env, 'REQUIRE_EMBEDDING': 'true', 'REQUIRE_ADAPTER': 'true'},
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(ok.returncode, 0, ok.stderr)
-
-            empty_sel = subprocess.run(
-                ['bash', '-e', '-c', agg_cmd],
-                cwd=root,
-                env={**base_env, 'REQUIRE_EMBEDDING': 'false', 'REQUIRE_ADAPTER': 'false'},
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(empty_sel.returncode, 1)
-
-            (adp_suite / 'profile.json').unlink()
-            missing_adp = subprocess.run(
-                ['bash', '-e', '-c', agg_cmd],
-                cwd=root,
-                env={**base_env, 'REQUIRE_EMBEDDING': 'true', 'REQUIRE_ADAPTER': 'true'},
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(missing_adp.returncode, 1)
-            self.assertIn('Missing live coverage evidence', missing_adp.stderr)
+class LiveWorkflowRemovalTests(unittest.TestCase):
+    def test_live_workflow_is_removed_and_no_ci_workflow_runs_live_regression(self):
+        workflows = ROOT / '.github/workflows'
+        self.assertFalse((workflows / 'live-adapters-nightly.yml').exists())
+        for path in sorted(workflows.glob('*.y*ml')):
+            content = path.read_text(encoding='utf-8')
+            self.assertNotIn('regression_live', content, path.name)
+            self.assertNotIn('live-adapters-nightly', content, path.name)
 
 
 class LiveValidationAndOracleTests(unittest.TestCase):

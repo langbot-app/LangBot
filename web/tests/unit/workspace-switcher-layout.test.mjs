@@ -18,6 +18,9 @@ const homeSidebarSource = readSource(
 const workspaceSettingsPanelSource = readSource(
   'src/app/home/components/workspace-settings/WorkspaceSettingsPanel.tsx',
 );
+const workspaceMembersPanelSource = readSource(
+  'src/app/home/components/workspace-settings/WorkspaceMembersPanel.tsx',
+);
 test('renders WorkspaceSwitcher only from HomeSidebar', () => {
   assert.doesNotMatch(homeLayoutSource, /<WorkspaceSwitcher\b/);
   assert.doesNotMatch(workspaceSettingsPanelSource, /<WorkspaceSwitcher\b/);
@@ -25,8 +28,13 @@ test('renders WorkspaceSwitcher only from HomeSidebar', () => {
 });
 
 test('keeps Cloud workspace member management in Workspace Settings', () => {
-  assert.match(workspaceSettingsPanelSource, /workspace\.inviteMember/);
-  assert.doesNotMatch(workspaceSettingsPanelSource, /#workspace-members/);
-  assert.doesNotMatch(workspaceSettingsPanelSource, /cloudMembersURL/);
-  assert.doesNotMatch(workspaceSettingsPanelSource, /canManageCloudMembers/);
+  assert.match(workspaceMembersPanelSource, /workspace\.inviteMember/);
+  for (const source of [
+    workspaceSettingsPanelSource,
+    workspaceMembersPanelSource,
+  ]) {
+    assert.doesNotMatch(source, /#workspace-members/);
+    assert.doesNotMatch(source, /cloudMembersURL/);
+    assert.doesNotMatch(source, /canManageCloudMembers/);
+  }
 });

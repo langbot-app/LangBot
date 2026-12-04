@@ -13,6 +13,7 @@ import yaml
 from langbot.__main__ import _build_parser
 from langbot.pkg.cloud.bootstrap import SUPPORTED_PGVECTOR_DIMENSIONS
 from langbot.pkg.core import app as core_app
+from langbot.pkg.core import release_migration as core_release_migration
 from langbot.pkg.persistence import release_migration
 from langbot.pkg.persistence.mgr import (
     _RELEASE_MIGRATION_ADVISORY_LOCK_ID,
@@ -456,11 +457,11 @@ async def test_run_cloud_release_migration_from_config_orchestrates_real_app_in_
             events.append('shutdown')
 
     monkeypatch.setenv('TEST_LANGBOT_OPERATOR_DSN', _operator_environ()['TEST_LANGBOT_OPERATOR_DSN'])
-    monkeypatch.setattr(release_migration, 'LoadConfigStage', StubLoadConfigStage)
-    monkeypatch.setattr(release_migration, 'SetupLoggerStage', StubSetupLoggerStage)
+    monkeypatch.setattr(core_release_migration, 'LoadConfigStage', StubLoadConfigStage)
+    monkeypatch.setattr(core_release_migration, 'SetupLoggerStage', StubSetupLoggerStage)
     monkeypatch.setattr(release_migration, 'PersistenceManager', StubPersistenceManager)
 
-    await release_migration.run_cloud_release_migration_from_config(loop)
+    await core_release_migration.run_cloud_release_migration_from_config(loop)
 
     assert events == ['load_config', 'setup_logger', 'manager_init', 'initialize', 'shutdown']
     assert seen_manager_args['mode'] is PersistenceMode.RELEASE_MIGRATION
@@ -503,14 +504,14 @@ async def test_run_cloud_release_migration_from_config_with_real_load_config_sta
         async def shutdown(self) -> None:
             captured['shutdown'] = True
 
-    monkeypatch.setattr(release_migration, 'SetupLoggerStage', StubSetupLoggerStage)
+    monkeypatch.setattr(core_release_migration, 'SetupLoggerStage', StubSetupLoggerStage)
     monkeypatch.setattr(release_migration, 'PersistenceManager', StubPersistenceManager)
 
     loop = asyncio.get_running_loop()
     previous_executor = getattr(loop, '_default_executor', None)
     loop._default_executor = None  # type: ignore[attr-defined]
     try:
-        await release_migration.run_cloud_release_migration_from_config(loop)
+        await core_release_migration.run_cloud_release_migration_from_config(loop)
         assert captured['mode'] is PersistenceMode.RELEASE_MIGRATION
         assert captured['database_url'].drivername == 'postgresql+asyncpg'
         assert captured['database_url'].username == 'langbot_migrator'
@@ -550,12 +551,12 @@ async def test_run_cloud_release_migration_from_config_propagates_failures_witho
             nonlocal manager_called
             manager_called = True
 
-    monkeypatch.setattr(release_migration, 'LoadConfigStage', FailingLoadConfigStage)
-    monkeypatch.setattr(release_migration, 'SetupLoggerStage', RecordingSetupLoggerStage)
+    monkeypatch.setattr(core_release_migration, 'LoadConfigStage', FailingLoadConfigStage)
+    monkeypatch.setattr(core_release_migration, 'SetupLoggerStage', RecordingSetupLoggerStage)
     monkeypatch.setattr(release_migration, 'PersistenceManager', RecordingPersistenceManager)
 
     with pytest.raises(RuntimeError, match='config load boom'):
-        await release_migration.run_cloud_release_migration_from_config(loop)
+        await core_release_migration.run_cloud_release_migration_from_config(loop)
     assert logger_called is False
     assert manager_called is False
 
@@ -568,11 +569,11 @@ async def test_run_cloud_release_migration_from_config_propagates_failures_witho
         async def run(self, ap: core_app.Application) -> None:
             raise RuntimeError('logger setup boom')
 
-    monkeypatch.setattr(release_migration, 'LoadConfigStage', OkLoadConfigStage)
-    monkeypatch.setattr(release_migration, 'SetupLoggerStage', FailingSetupLoggerStage)
+    monkeypatch.setattr(core_release_migration, 'LoadConfigStage', OkLoadConfigStage)
+    monkeypatch.setattr(core_release_migration, 'SetupLoggerStage', FailingSetupLoggerStage)
 
     with pytest.raises(RuntimeError, match='logger setup boom'):
-        await release_migration.run_cloud_release_migration_from_config(loop)
+        await core_release_migration.run_cloud_release_migration_from_config(loop)
     assert manager_called is False
 
     # 3. Invalid pgvector dimensions loaded from config raise before PersistenceManager is constructed.
@@ -581,14 +582,14 @@ async def test_run_cloud_release_migration_from_config_propagates_failures_witho
             ap.instance_config = SimpleNamespace(data=_config_with(vdb__pgvector__allowed_dimensions=[128]))
 
     monkeypatch.setenv('TEST_LANGBOT_OPERATOR_DSN', _operator_environ()['TEST_LANGBOT_OPERATOR_DSN'])
-    monkeypatch.setattr(release_migration, 'LoadConfigStage', BadDimensionsLoadConfigStage)
-    monkeypatch.setattr(release_migration, 'SetupLoggerStage', RecordingSetupLoggerStage)
+    monkeypatch.setattr(core_release_migration, 'LoadConfigStage', BadDimensionsLoadConfigStage)
+    monkeypatch.setattr(core_release_migration, 'SetupLoggerStage', RecordingSetupLoggerStage)
 
     with pytest.raises(
         release_migration.CloudReleaseMigrationConfigurationError,
         match='pgvector dimensions are outside the release-created index set',
     ):
-        await release_migration.run_cloud_release_migration_from_config(loop)
+        await core_release_migration.run_cloud_release_migration_from_config(loop)
     assert logger_called is True
     assert manager_called is False
 
@@ -606,11 +607,11 @@ async def test_run_cloud_release_migration_from_config_propagates_failures_witho
             nonlocal shutdown_called
             shutdown_called = True
 
-    monkeypatch.setattr(release_migration, 'LoadConfigStage', OkLoadConfigStage)
+    monkeypatch.setattr(core_release_migration, 'LoadConfigStage', OkLoadConfigStage)
     monkeypatch.setattr(release_migration, 'PersistenceManager', FailingPersistenceManager)
 
     with pytest.raises(RuntimeError, match='release head validation failed'):
-        await release_migration.run_cloud_release_migration_from_config(loop)
+        await core_release_migration.run_cloud_release_migration_from_config(loop)
     assert shutdown_called is True
 
 

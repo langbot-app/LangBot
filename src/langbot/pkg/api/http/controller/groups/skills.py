@@ -74,6 +74,8 @@ class SkillsRouterGroup(group.RouterGroup):
         )
         async def create_skill(request_context: RequestContext) -> quart.Response:
             data = await quart.request.json
+            if not isinstance(data, dict):
+                return self.http_status(400, -1, 'JSON object required')
             if 'name' not in data or not data['name']:
                 return self.http_status(400, -1, 'Missing required field: name')
 
@@ -138,6 +140,8 @@ class SkillsRouterGroup(group.RouterGroup):
             quart.g.operation_log_resource_id = skill_name
             if quart.request.method == 'PUT':
                 data = await quart.request.json
+                if not isinstance(data, dict):
+                    return self.http_status(400, -1, 'JSON object required')
                 try:
                     previous = await self.ap.skill_service.get_skill(request_context, skill_name)
                 except ValueError:
@@ -210,7 +214,7 @@ class SkillsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def write_skill_file(skill_name: str, path: str, request_context: RequestContext) -> quart.Response:
-            data = await quart.request.json
+            data = await group.require_json_object()
             content = data.get('content', '')
             base_revision = str(data.get('base_revision', '') or '').strip() or None
             if content is None:
@@ -249,7 +253,7 @@ class SkillsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def install_skill_from_github(request_context: RequestContext) -> quart.Response:
-            data = await quart.request.json
+            data = await group.require_json_object()
             required_fields = ['asset_url', 'owner', 'repo']
             for field in required_fields:
                 if field not in data or not data[field]:
@@ -276,7 +280,7 @@ class SkillsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def preview_skill_from_github(request_context: RequestContext) -> quart.Response:
-            data = await quart.request.json
+            data = await group.require_json_object()
             required_fields = ['asset_url', 'owner', 'repo']
             for field in required_fields:
                 if field not in data or not data[field]:

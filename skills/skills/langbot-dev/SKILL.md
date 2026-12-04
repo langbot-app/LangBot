@@ -47,8 +47,11 @@ src/langbot/
 │   │   ├── http/           # Quart controllers + services
 │   │   │   ├── controller/groups/   # route groups (@group.group_class)
 │   │   │   └── service/             # business logic (called by controllers AND MCP)
-│   │   └── mcp/            # MCP server (server.py = tools, mount.py = ASGI dispatch)
+│   │   └── mcp/            # MCP server (declarative.py = operation→tool table, server.py, mount.py)
 │   ├── core/               # app bootstrap, stages, task manager
+│   ├── workflow/           # workflow processor engine: graph.py (step catalog, validation), flow.py
+│   │                       #   (walker: branches, loop, delay budget), steps.py, guide.py (assistant guide)
+│   ├── schedule/           # scheduled tasks (engine, actions incl. workflow runs)
 │   ├── platform/ provider/ pipeline/ plugin/ box/ skill/ rag/ vector/
 │   ├── command/ persistence/ storage/ config/ entity/ telemetry/
 │   └── templates/config.yaml        # config template (top-level: api, system, plugin, box, space...)
@@ -102,11 +105,17 @@ discovered by `importutil.import_modules_in_pkg`.
    `operation_docs.py`. Design: `dev-docs/architecture/application-api.md`.
 2. Wire each consumer that should support it and note the decision in the PR:
    HTTP controller in `pkg/api/http/controller/groups/` (pick the right
-   `AuthType`), MCP tool in `pkg/api/mcp/server.py` + `langbot-mcp-ops` skill,
+   `AuthType`), MCP tool in `pkg/api/mcp/declarative.py` + `langbot-mcp-ops` skill,
    Workspace assistant/LocalAgent tools, plugin exposure/permissions, and
-   [`langbot-cli`](https://github.com/langbot-app/langbot-cli) compatibility.
+   [`langbot-cli`](https://github.com/langbot-app/langbot-cli) compatibility,
+   and workflows: Workspace operations with exposure `all` appear in the
+   "Use LangBot" step; capabilities a step calls directly are Execution API
+   operations in `pkg/api/application/workflow_operations.py` (steps never call
+   services). A new step type needs `workflow/graph.py` CATALOG, `steps.py`,
+   `guide.py`, the editor catalog/form in `web/src/app/home/workflows/`, and
+   telemetry `WORKFLOW_STEPS` in `pkg/telemetry/usage.py`.
 3. If plugins can call it, regenerate the SDK proxy with
-   `uv run python scripts/generate_plugin_workspace_api.py` and update
+   `uv run python scripts/build/generate_plugin_workspace_api.py` and update
    `docs/*/plugin/dev/apis/workspace.mdx` / `permissions.mdx`.
 4. Update `dev-docs/service-api-openapi.json` if you maintain the OpenAPI overview.
 
@@ -127,13 +136,26 @@ uv run python -m langbot.pkg.persistence.alembic_runner autogenerate "descriptio
 - Consider toC and toB compatibility + security.
 - Commit format: `<type>(<scope>): <subject>` (feat/fix/docs/refactor/...).
 
-## Tests
+## Tests & QA Tools
 
 ```bash
 uv run pytest tests/unit_tests -q          # unit tests
-uv run pytest tests/unit_tests/api -q      # API service tests
+uv run pytest tests/integration -q         # integration tests
+uv run pytest tools/tests -q               # quality/CI tool tests
 uv run python tests/manual/mcp_smoke.py    # MCP server e2e smoke
 ```
+
+Reuse the standalone tools in [`tools/README.md`](../../../tools/README.md) instead of writing throwaway mocks or log scripts:
+
+```bash
+uv run python -m tools.runners.mock_llm --port 18080 --record /tmp/mock.jsonl  # zero-token OpenAI mock LLM
+python3 -m tools.runners.log_scan --input /path/to/core.log --findings-json    # stdlib log anomaly scan
+uv run python -m tools.runners.control_plane_probe --backend-url "$LANGBOT_BACKEND_URL"
+uv run python -m tools.runners.mutation_audit --target <file.py> --test-cmd "pytest -q <test.py> -x" --output .qa/mutation
+python scripts/gates/check_module_graph.py && python scripts/gates/check_tools_boundaries.py
+```
+
+When adding a new subsystem, API domain, or workflow, wire its tests, PR change-selection (`tools/ci_core_tests.py`, `.github/actions/classify-test-changes/classify.py`), and CI job in the same PR — see [`tools/docs/adding-tests-and-jobs.md`](../../../tools/docs/adding-tests-and-jobs.md).
 
 ## See also
 

@@ -1,12 +1,17 @@
 """Challenge plugin lifecycle task verdicts and worker cleanup evidence."""
 
+from datetime import datetime, timedelta
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from tools.entrypoints.regression_ci import suite_profile
-from tools.regression.regression_local_cases import DEFAULT_GROUPS
-from tools.regression.regression_plugin_lifecycle import (
+from tools.base.log_scan import blocking_anomalies, gate_summary, scan
+from tools.runners.ci_scenarios import suite_profile
+from tools.cases.local import DEFAULT_GROUPS
+from tools.base.evidence import declare_expected_log_anomaly
+from tools.capabilities.plugin_lifecycle import (
     CASE_NAMES,
     PLUGIN_READY_TIMEOUT_SECONDS,
     PLUGIN_TASK_TIMEOUT_SECONDS,
@@ -17,11 +22,18 @@ from tools.regression.regression_plugin_lifecycle import (
     wait_plugin_ready,
     workers_stopped,
 )
-from tools.entrypoints.regression_suite import validate
+from tools.runners.suite_engine import validate
 
 
 class PluginLifecycleTests(unittest.TestCase):
-    def run_recovery_case(self, *, upgrade_version='0.0.1', state_config_marker=None, upload_error=None):
+    def run_recovery_case(
+        self,
+        *,
+        scenario='plugin_upgrade_recovery',
+        upgrade_version='0.0.1',
+        state_config_marker=None,
+        upload_error=None,
+    ):
         state = {'version': '0.0.1', 'pid': 101, 'deleted': False}
         suite = SimpleNamespace(
             variables={'workspace_uuid': 'workspace'},
@@ -91,11 +103,14 @@ class PluginLifecycleTests(unittest.TestCase):
             row['assertions'][label + '_task'] = 'passed'
             if expected == 'failed':
                 row['assertions'][label + '_error'] = 'passed'
-            if label == 'broken_upgrade':
+            if label in {'broken_upgrade', 'upgrade_v2'}:
                 if upload_error:
                     raise upload_error
-                state['version'] = upgrade_version
+                state['version'] = upgrade_version if label == 'broken_upgrade' else '0.0.2'
                 state['pid'] = 202
+            elif label == 'recovered_v3':
+                state['version'] = '0.0.3'
+                state['pid'] = 303
             else:
                 state['version'] = '0.0.1'
 
@@ -112,22 +127,22 @@ class PluginLifecycleTests(unittest.TestCase):
         state['token'] = None
         stopped = Mock()
         with (
-            patch('tools.regression.regression_plugin_lifecycle.api', side_effect=fake_api),
-            patch('tools.regression.regression_plugin_lifecycle.request', side_effect=fake_request),
-            patch('tools.regression.regression_plugin_lifecycle.package', return_value=b'package'),
-            patch('tools.regression.regression_plugin_lifecycle.upload', side_effect=fake_upload),
-            patch('tools.regression.regression_plugin_lifecycle.cleanup', side_effect=fake_cleanup),
-            patch('tools.regression.regression_plugin_lifecycle.journal'),
-            patch('tools.regression.regression_plugin_lifecycle.workers_stopped', stopped),
+            patch('tools.capabilities.plugin_lifecycle.api', side_effect=fake_api),
+            patch('tools.capabilities.plugin_lifecycle.request', side_effect=fake_request),
+            patch('tools.capabilities.plugin_lifecycle.package', return_value=b'package'),
+            patch('tools.capabilities.plugin_lifecycle.upload', side_effect=fake_upload),
+            patch('tools.capabilities.plugin_lifecycle.cleanup', side_effect=fake_cleanup),
+            patch('tools.capabilities.plugin_lifecycle.journal'),
+            patch('tools.capabilities.plugin_lifecycle.workers_stopped', stopped),
             patch(
-                'tools.regression.regression_plugin_lifecycle.process_identity',
+                'tools.capabilities.plugin_lifecycle.process_identity',
                 side_effect=lambda pid: f'start-{pid}',
             ),
         ):
             try:
                 outcome = run_case(
                     suite,
-                    {'scenario': 'plugin_upgrade_recovery', 'expect': 'PLUGIN_LIFECYCLE_OK'},
+                    {'scenario': scenario, 'expect': 'PLUGIN_LIFECYCLE_OK'},
                     row,
                 )
             except Exception as exc:
@@ -165,7 +180,7 @@ class PluginLifecycleTests(unittest.TestCase):
             row = {}
             with (
                 self.subTest(responses=responses),
-                patch('tools.regression.regression_plugin_lifecycle.api', side_effect=responses),
+                patch('tools.capabilities.plugin_lifecycle.api', side_effect=responses),
             ):
                 with self.assertRaises(ValueError):
                     failed_generation_safe(None, row, path, Mock())
@@ -178,7 +193,7 @@ class PluginLifecycleTests(unittest.TestCase):
             row, verify_good = {}, Mock()
             with (
                 self.subTest(responses=responses),
-                patch('tools.regression.regression_plugin_lifecycle.api', side_effect=responses),
+                patch('tools.capabilities.plugin_lifecycle.api', side_effect=responses),
             ):
                 failed_generation_safe(None, row, path, verify_good)
                 self.assertEqual(row['assertions']['failed_generation_safe'], 'passed')
@@ -188,7 +203,7 @@ class PluginLifecycleTests(unittest.TestCase):
             row, verify_good = {}, Mock(side_effect=state_error)
             with (
                 self.subTest(state_error=state_error),
-                patch('tools.regression.regression_plugin_lifecycle.api', return_value=plugin('0.0.1', 'initialized')),
+                patch('tools.capabilities.plugin_lifecycle.api', return_value=plugin('0.0.1', 'initialized')),
             ):
                 if state_error:
                     with self.assertRaisesRegex(ValueError, 'lost configuration'):
@@ -214,6 +229,27 @@ class PluginLifecycleTests(unittest.TestCase):
         outcome, row, stopped, error = self.run_recovery_case()
         self.assertIsNone(error)
         self.assertEqual(outcome['result'], 'PLUGIN_LIFECYCLE_OK')
+        self.assertEqual(len(row['expected_log_anomalies']), 3)
+        plugin_declaration, runtime_declaration, eof_declaration = row['expected_log_anomalies']
+        self.assertIn('regression-qa/lifecycle-', plugin_declaration['pattern'])
+        self.assertLess(plugin_declaration['not_before'], plugin_declaration['not_after'])
+        self.assertEqual(plugin_declaration['max_count'], 8)
+        self.assertEqual(
+            runtime_declaration['pattern'],
+            'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed',
+        )
+        self.assertEqual(runtime_declaration['case'], 'plugin_upgrade_recovery')
+        self.assertEqual(runtime_declaration['max_count'], 8)
+        self.assertEqual(runtime_declaration['not_before'], plugin_declaration['not_before'])
+        self.assertEqual(runtime_declaration['not_after'], plugin_declaration['not_after'])
+        self.assertEqual(
+            eof_declaration['pattern'],
+            'runtime|RUNTIME.IO|receive||Error receiving message: 标准输出流意外关闭。',
+        )
+        self.assertEqual(eof_declaration['case'], 'plugin_upgrade_recovery')
+        self.assertEqual(eof_declaration['max_count'], 8)
+        self.assertEqual(eof_declaration['not_before'], plugin_declaration['not_before'])
+        self.assertEqual(eof_declaration['not_after'], plugin_declaration['not_after'])
         for check_name in (
             'broken_upgrade_task',
             'broken_upgrade_error',
@@ -225,6 +261,78 @@ class PluginLifecycleTests(unittest.TestCase):
         ):
             self.assertEqual(row['assertions'][check_name], 'passed')
         self.assertEqual(stopped.call_args_list[1].args[1], {'101': 'start-101'})
+
+    def test_broken_plugin_runtime_anomalies_are_windowed_for_both_crash_cases(self):
+        fingerprints = {
+            'connection': 'runtime|RUNTIME.IO|receive||Error receiving message: Connection closed',
+            'eof': 'runtime|RUNTIME.IO|receive||Error receiving message: 标准输出流意外关闭。',
+        }
+
+        for scenario in ('plugin_failed_activation', 'plugin_upgrade_recovery'):
+            with self.subTest(scenario=scenario):
+                outcome, row, _stopped, error = self.run_recovery_case(scenario=scenario)
+                self.assertIsNone(error)
+                self.assertEqual(outcome['result'], 'PLUGIN_LIFECYCLE_OK')
+                rules = row['expected_log_anomalies']
+                runtime_rules = {rule['pattern']: rule for rule in rules if rule['pattern'].startswith('runtime|')}
+                self.assertEqual(set(runtime_rules), set(fingerprints.values()))
+
+                inside = datetime.fromisoformat(rules[0]['not_before']) + timedelta(microseconds=1)
+                outside = datetime.fromisoformat(rules[0]['not_after']) + timedelta(microseconds=1)
+
+                def line(timestamp, message):
+                    return (
+                        f'[{timestamp.isoformat()}] ERROR [RUNTIME.IO] receive (io.py:1) '
+                        f'[1][MainThread/task][ws=test][-] {message}'
+                    )
+
+                with tempfile.TemporaryDirectory() as folder:
+                    log_file = Path(folder) / 'runtime.log'
+                    log_file.write_text(
+                        '\n'.join(
+                            (
+                                line(inside, 'Error receiving message: Connection closed'),
+                                line(inside, 'Error receiving message: 标准输出流意外关闭。'),
+                                line(outside, 'Error receiving message: 标准输出流意外关闭。'),
+                            )
+                        ),
+                        encoding='utf-8',
+                    )
+                    report = scan([(log_file, 'runtime')], [], [], rules)
+
+                self.assertEqual(gate_summary(report)['blocking_count'], 1)
+                self.assertEqual(len(blocking_anomalies(report)), 1)
+                self.assertEqual(blocking_anomalies(report)[0]['fingerprint'], fingerprints['eof'])
+
+    def test_normal_upgrade_does_not_declare_expected_anomaly(self):
+        outcome, row, _stopped, error = self.run_recovery_case(scenario='plugin_upgrade')
+        self.assertIsNone(error)
+        self.assertEqual(outcome['result'], 'PLUGIN_LIFECYCLE_OK')
+        self.assertNotIn('expected_log_anomalies', row)
+
+    def test_expected_anomaly_declaration_rejects_unbounded_or_wildcard_rules(self):
+        suite = SimpleNamespace(write=Mock())
+        row = {'case': 'plugin-failure'}
+        valid = {
+            'pattern': 'plugin:regression-qa/one|PLUGIN.regression-qa/one|add_line|RuntimeError|RuntimeError: deliberate',
+            'max_count': 8,
+            'case': 'plugin-failure',
+            'reason': 'The lifecycle fixture deliberately fails.',
+            'not_before': '2026-11-28T14:15:00+00:00',
+            'not_after': '2026-11-28T14:16:00+00:00',
+        }
+        invalid = [
+            {'pattern': '**'},
+            {'pattern': 'plugin:*|PLUGIN.foo|add_line|RuntimeError|message'},
+            {'pattern': 'plugin:regression-qa/one|PLUGIN.regression-qa/one|add_line|RuntimeError|*'},
+            {'not_before': None},
+            {'not_after': None},
+            {'case': None},
+        ]
+        for changes in invalid:
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    declare_expected_log_anomaly(suite, row, **(valid | changes))
 
     def test_upgrade_recovery_rejects_successful_or_corrupt_rollback_and_still_cleans(self):
         for options, message in (
@@ -243,7 +351,7 @@ class PluginLifecycleTests(unittest.TestCase):
         self.assertGreaterEqual(PLUGIN_TASK_TIMEOUT_SECONDS, 2 * PLUGIN_READY_TIMEOUT_SECONDS)
         observed = []
         suite = SimpleNamespace(timeout=lambda seconds: observed.append(seconds) or 0)
-        with patch('tools.regression.regression_plugin_lifecycle.request', return_value={'id': 7, 'status': 'running'}):
+        with patch('tools.capabilities.plugin_lifecycle.request', return_value={'id': 7, 'status': 'running'}):
             with self.assertRaisesRegex(TimeoutError, 'did not finish'):
                 wait_task(suite, {}, 7, 'succeeded', 'broken_upgrade')
         self.assertEqual(observed, [PLUGIN_TASK_TIMEOUT_SECONDS])
@@ -258,37 +366,35 @@ class PluginLifecycleTests(unittest.TestCase):
         ):
             with (
                 self.subTest(task=task),
-                patch('tools.regression.regression_plugin_lifecycle.request', return_value=task),
+                patch('tools.capabilities.plugin_lifecycle.request', return_value=task),
             ):
                 with self.assertRaises(ValueError):
                     wait_task(suite, {}, 7, 'failed', 'broken_upgrade')
         row = {}
         task = {'id': 7, 'status': 'failed', 'error': {'type': 'task_failed'}}
-        with patch('tools.regression.regression_plugin_lifecycle.request', return_value=task):
+        with patch('tools.capabilities.plugin_lifecycle.request', return_value=task):
             wait_task(suite, row, 7, 'failed', 'broken_upgrade')
         self.assertEqual(row['assertions']['broken_upgrade_task'], 'passed')
         self.assertEqual(row['plugin_tasks'][0]['status'], 'failed')
 
     def test_live_worker_is_a_cleanup_failure_but_reused_pid_is_not(self):
         suite = SimpleNamespace(timeout=lambda seconds: 0)
-        with patch('tools.regression.regression_plugin_lifecycle.process_identity', return_value='same-start'):
+        with patch('tools.capabilities.plugin_lifecycle.process_identity', return_value='same-start'):
             with self.assertRaisesRegex(ValueError, 'worker remains'):
                 workers_stopped(suite, {'100': 'same-start'})
         for identity in (None, 'new-start'):
-            with patch('tools.regression.regression_plugin_lifecycle.process_identity', return_value=identity):
+            with patch('tools.capabilities.plugin_lifecycle.process_identity', return_value=identity):
                 workers_stopped(suite, {'100': 'same-start'})
 
     def test_unfinished_task_cannot_be_accepted(self):
         suite = SimpleNamespace(timeout=lambda seconds: 0)
-        with patch(
-            'tools.regression.regression_plugin_lifecycle.request', Mock(return_value={'id': 7, 'status': 'running'})
-        ):
+        with patch('tools.capabilities.plugin_lifecycle.request', Mock(return_value={'id': 7, 'status': 'running'})):
             with self.assertRaisesRegex(TimeoutError, 'did not finish'):
                 wait_task(suite, {}, 7, 'succeeded', 'install')
 
     def test_completed_install_confirms_pending_permissions(self):
-        suite = SimpleNamespace(timeout=lambda seconds: seconds)
-        row = {}
+        suite = SimpleNamespace(timeout=lambda seconds: seconds, write=Mock())
+        row = {'case': 'install_with_confirmation'}
         task = {'id': 7, 'status': 'succeeded', 'pending_permission_confirmation': True}
         permission_state = {
             'permissions': [
@@ -299,11 +405,11 @@ class PluginLifecycleTests(unittest.TestCase):
         confirmed = {'enabled': True, 'pending_confirmation': False}
         with (
             patch(
-                'tools.regression.regression_plugin_lifecycle.request',
+                'tools.capabilities.plugin_lifecycle.request',
                 side_effect=[task, permission_state, confirmed],
             ) as request_mock,
             patch(
-                'tools.regression.regression_plugin_lifecycle.api',
+                'tools.capabilities.plugin_lifecycle.api',
                 side_effect=[
                     (404, {'code': -1}),
                     (200, {'code': 0, 'data': {'plugin': {'status': 'mounted', 'enabled': True}}}),
@@ -338,10 +444,10 @@ class PluginLifecycleTests(unittest.TestCase):
         self.assertEqual(api_mock.call_count, 3)
 
     def test_permission_confirmation_waits_through_startup_window(self):
-        suite = SimpleNamespace(timeout=lambda seconds: seconds)
-        row = {}
+        suite = SimpleNamespace(timeout=lambda seconds: seconds, write=Mock())
+        row = {'case': 'permission_readiness'}
         with patch(
-            'tools.regression.regression_plugin_lifecycle.api',
+            'tools.capabilities.plugin_lifecycle.api',
             side_effect=[
                 (404, {'code': -1}),
                 (200, {'code': 0, 'data': {'plugin': {'status': 'mounted', 'enabled': True}}}),
@@ -350,6 +456,9 @@ class PluginLifecycleTests(unittest.TestCase):
         ) as api_mock:
             wait_plugin_ready(suite, row, '/api/v1/plugins/regression-qa/probe', 'install_v1')
         self.assertEqual(api_mock.call_count, 3)
+        (rule,) = row['expected_log_anomalies']
+        self.assertEqual(rule['pattern'], 'core|CORE.HTTP|access||GET /api/v1/plugins/regression-qa/probe 404')
+        self.assertEqual(rule['max_count'], 1)
         self.assertEqual(row['assertions']['install_v1_permission_ready'], 'passed')
 
     def test_permission_confirmation_runs_readiness_before_returning(self):
@@ -367,8 +476,8 @@ class PluginLifecycleTests(unittest.TestCase):
             events.append(('ready',))
 
         with (
-            patch('tools.regression.regression_plugin_lifecycle.request', side_effect=fake_request),
-            patch('tools.regression.regression_plugin_lifecycle.wait_plugin_ready', side_effect=fake_ready),
+            patch('tools.capabilities.plugin_lifecycle.request', side_effect=fake_request),
+            patch('tools.capabilities.plugin_lifecycle.wait_plugin_ready', side_effect=fake_ready),
         ):
             confirm_permissions(suite, row, '/api/v1/plugins/regression-qa/probe/permissions', 'install_v1')
         self.assertEqual(
@@ -385,7 +494,7 @@ class PluginLifecycleTests(unittest.TestCase):
         row = {}
         with (
             patch(
-                'tools.regression.regression_plugin_lifecycle.request',
+                'tools.capabilities.plugin_lifecycle.request',
                 side_effect=[
                     {'id': 7, 'status': 'succeeded', 'pending_permission_confirmation': True},
                     ValueError('permission confirmation failed'),

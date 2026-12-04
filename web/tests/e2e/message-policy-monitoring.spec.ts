@@ -196,9 +196,11 @@ test('execution list badges, handling filter and message policy timeline', async
     page.getByText('Plugin intercepted · qa/guard (CommandSent)'),
   ).toBeVisible();
 
+  await page.getByTestId('monitoring-filters').click();
   await page.locator('#monitoring-filter-handling').click();
   await page.getByRole('option', { name: 'Blocked by policy' }).click();
   await expect.poll(() => handlings.at(-1)).toBe('policy');
+  await page.keyboard.press('Escape');
   await expect(page.getByText('System command /help')).toHaveCount(0);
 
   await page
@@ -219,8 +221,10 @@ test('execution list badges, handling filter and message policy timeline', async
   );
   await page.keyboard.press('Escape');
 
+  await page.getByTestId('monitoring-filters').click();
   await page.locator('#monitoring-filter-handling').click();
   await page.getByRole('option', { name: 'AI', exact: true }).click();
+  await page.keyboard.press('Escape');
   await page.getByRole('button').filter({ hasText: 'a long question' }).click();
   await expect(timeline).toContainText('Handled by Support chat');
   for (const chip of [

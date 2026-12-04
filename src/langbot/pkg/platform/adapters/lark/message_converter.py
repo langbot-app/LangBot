@@ -25,8 +25,14 @@ from lark_oapi.api.im.v1 import (
 )
 
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
+from langbot.pkg.platform import lark_resource
 from langbot.pkg.utils import httpclient
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
+
+_LARK_MARKDOWN_IMAGE_PATTERN = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
+_LARK_PARAGRAPH_PATTERN = re.compile(r'\n\s*\n')
+_LARK_MULTIPLE_NEWLINES_PATTERN = re.compile(r'\n{3,}')
+_LARK_MENTION_PATTERN = re.compile(r'@_user_\d+')
 
 
 class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
@@ -86,10 +92,9 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         message_elements: list[list[dict]] = []
         media_items: list[dict] = []
         pending_paragraph: list[dict] = []
-        markdown_image_pattern = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
 
         async def process_text_with_images(text: str) -> tuple[str, list[str]]:
-            matches = list(markdown_image_pattern.finditer(text))
+            matches = list(_LARK_MARKDOWN_IMAGE_PATTERN.finditer(text))
             if not matches:
                 return text, []
             cleaned_text = text
@@ -97,7 +102,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
             for match in reversed(matches):
                 extracted_urls.insert(0, match.group(2))
                 cleaned_text = cleaned_text[: match.start()] + cleaned_text[match.end() :]
-            cleaned_text = re.sub(r'\n{3,}', '\n\n', cleaned_text).strip()
+            cleaned_text = _LARK_MULTIPLE_NEWLINES_PATTERN.sub('\n\n', cleaned_text).strip()
             return cleaned_text, extracted_urls
 
         for msg in message_chain:
@@ -106,7 +111,7 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
             if isinstance(msg, platform_message.Plain):
                 cleaned_text, extracted_urls = await process_text_with_images(msg.text)
                 if cleaned_text:
-                    segments = re.split(r'\n\s*\n', cleaned_text)
+                    segments = _LARK_PARAGRAPH_PATTERN.split(cleaned_text)
                     for i, segment in enumerate(segments):
                         segment = segment.strip()
                         if not segment:
@@ -219,17 +224,14 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     )
                 )
             elif tag == 'file':
-                file_key = ele.get('file_key') or ''
-                file_name = ele.get('file_name') or 'file'
-                file_data = await LarkMessageConverter._download_resource(
-                    api_client, message.message_id, file_key, 'file'
-                )
+                components.append(await LarkMessageConverter._inbound_file(api_client, message.message_id, ele))
+            elif tag == 'media':
                 components.append(
-                    platform_message.File(
-                        id=file_key,
-                        name=file_name,
-                        size=file_data.pop('size', 0),
-                        **file_data,
+                    lark_resource.deferred_file(
+                        message.message_id,
+                        ele.get('file_key') or '',
+                        ele.get('file_name') or '',
+                        default_name='video.mp4',
                     )
                 )
 
@@ -247,7 +249,13 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                 if isinstance(ele, dict):
                     flattened.append(ele)
                 elif isinstance(ele, list):
-                    flattened.extend(item for item in ele if isinstance(item, dict))
+                    # Each list is one paragraph (line); keep paragraphs on separate lines.
+                    paragraph = [item for item in ele if isinstance(item, dict)]
+                    if not paragraph:
+                        continue
+                    if flattened:
+                        flattened.append({'tag': 'text', 'text': '\n', 'style': []})
+                    flattened.extend(paragraph)
             for index, ele in enumerate(flattened):
                 if ele.get('tag') == 'at':
                     mentions = LarkMessageConverter._split_text_mentions(
@@ -274,17 +282,130 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     'duration': content.get('duration', 0),
                 }
             ]
+        if message.message_type == 'media':
+            return [
+                {
+                    'tag': 'media',
+                    'file_key': content.get('file_key', ''),
+                    'file_name': content.get('file_name', ''),
+                }
+            ]
+        if message.message_type == 'interactive':
+            card_text = LarkMessageConverter._card_text(content)
+            if card_text:
+                return [{'tag': 'text', 'text': card_text, 'style': []}]
         return [{'tag': 'text', 'text': json.dumps(content, ensure_ascii=False), 'style': []}]
+
+    @staticmethod
+    def _card_text(content: dict) -> str:
+        """Extract readable text from an interactive card.
+
+        Handles the card send schema (``header``/``elements`` or 2.0 ``body.elements``)
+        and the simplified shape returned by im.v1.message.get / receive events
+        (``{"title": str, "elements": [[{"tag": "text", "text": ...}, ...], ...]}``).
+        """
+        if not isinstance(content, dict):
+            return ''
+        lines: list[str] = []
+
+        title = content.get('title')
+        if title is None:
+            header = content.get('header')
+            if isinstance(header, dict):
+                title = header.get('title')
+        title_text = LarkMessageConverter._card_node_text(title)
+        if title_text:
+            lines.append(title_text)
+
+        elements = content.get('elements')
+        if elements is None and isinstance(content.get('body'), dict):
+            elements = content['body'].get('elements')
+        if elements is None and isinstance(content.get('i18n_elements'), dict):
+            elements = next(iter(content['i18n_elements'].values()), None)
+        LarkMessageConverter._collect_card_lines(elements, lines)
+        return '\n'.join(line for line in lines if line)
+
+    @staticmethod
+    def _card_node_text(node) -> str:
+        if isinstance(node, str):
+            return node.strip()
+        if isinstance(node, dict):
+            for key in ('content', 'text'):
+                value = node.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+                if isinstance(value, dict):
+                    nested = LarkMessageConverter._card_node_text(value)
+                    if nested:
+                        return nested
+        return ''
+
+    @staticmethod
+    def _card_inline_text(segment: dict) -> str:
+        tag = segment.get('tag')
+        if tag == 'at':
+            name = segment.get('user_name') or segment.get('user_id') or ''
+            return f'@{name}' if name else ''
+        if tag in {'img', 'hr', 'emotion'}:
+            return ''
+        text = segment.get('text')
+        if isinstance(text, str):
+            return text
+        return LarkMessageConverter._card_node_text(segment)
+
+    @staticmethod
+    def _collect_card_lines(node, lines: list[str]) -> None:
+        if isinstance(node, list):
+            for item in node:
+                if isinstance(item, list):
+                    # message.get shape: a list of inline segments forms one line.
+                    line = ''.join(
+                        LarkMessageConverter._card_inline_text(seg) for seg in item if isinstance(seg, dict)
+                    ).strip()
+                    if line:
+                        lines.append(line)
+                else:
+                    LarkMessageConverter._collect_card_lines(item, lines)
+            return
+        if not isinstance(node, dict):
+            return
+        tag = node.get('tag')
+        if tag in {'hr', 'img', 'image'}:
+            return
+        own_text = LarkMessageConverter._card_node_text(node)
+        if own_text:
+            lines.append(own_text)
+        for key in ('fields', 'elements', 'columns', 'actions', 'extra'):
+            child = node.get(key)
+            if isinstance(child, (list, dict)):
+                LarkMessageConverter._collect_card_lines(child, lines)
+
+    @staticmethod
+    async def _inbound_file(
+        api_client: lark_oapi.Client, message_id: str, ele: dict
+    ) -> platform_message.MessageComponent:
+        file_key = ele.get('file_key') or ''
+        file_name = ele.get('file_name') or 'file'
+        data = await lark_resource.read_inline_file(api_client, message_id, file_key)
+        if data is None:
+            return lark_resource.deferred_file(message_id, file_key, file_name, default_name='file')
+        mime_type = mimetypes.guess_type(file_name)[0] or 'application/octet-stream'
+        encoded = (await asyncio.to_thread(base64.b64encode, data)).decode()
+        return platform_message.File(
+            id=file_key,
+            name=file_name,
+            size=len(data),
+            base64=f'data:{mime_type};base64,{encoded}',
+        )
 
     @staticmethod
     def _split_text_mentions(text: str, mentions: list) -> list[dict]:
         if not text:
             return []
         mention_by_key = {getattr(m, 'key', ''): m for m in mentions}
-        pattern = re.compile(r'@_user_\d+')
         result: list[dict] = []
         pos = 0
-        for match in pattern.finditer(text):
+        for match in _LARK_MENTION_PATTERN.finditer(text):
             if match.start() > pos:
                 result.append({'tag': 'text', 'text': text[pos : match.start()], 'style': []})
             mention = mention_by_key.get(match.group(0))

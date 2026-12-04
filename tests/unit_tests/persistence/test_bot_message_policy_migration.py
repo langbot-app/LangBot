@@ -353,6 +353,29 @@ async def test_upgrade_moves_settings_to_route_overrides_and_keeps_bots_neutral(
 
 
 @pytest.mark.asyncio
+async def test_upgrade_report_marks_workspaces_and_bots_that_predate_it(database):
+    def scenario(conn):
+        _seed(conn)
+        metadata = sa.Table(
+            'workspace_metadata',
+            sa.MetaData(),
+            sa.Column('workspace_uuid', sa.String(36), primary_key=True),
+            sa.Column('key', sa.String(255), primary_key=True),
+            sa.Column('value', sa.Text(), nullable=False),
+        )
+        metadata.create(conn)
+        _run(conn, migration.upgrade)
+        reports = {
+            row.workspace_uuid: json.loads(row.value)
+            for row in conn.execute(sa.select(metadata).where(metadata.c.key == 'message_policy_upgrade:0059'))
+        }
+        assert sorted(reports['ws-1']['bots']) == ['bot-empty', 'bot-multi', 'bot-shared']
+        assert reports['ws-2']['bots'] == ['bot-foreign']
+
+    await database(scenario)
+
+
+@pytest.mark.asyncio
 async def test_migrated_route_reproduces_every_legacy_setting(database):
     def scenario(conn):
         _seed(conn)

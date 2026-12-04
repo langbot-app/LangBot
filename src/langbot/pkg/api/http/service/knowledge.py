@@ -37,6 +37,19 @@ class KnowledgeService:
         knowledge_bases = await self.ap.rag_mgr.get_all_knowledge_base_details(context)
         return knowledge_bases if include_secret else [redact_secrets(base) for base in knowledge_bases]
 
+    async def get_knowledge_base_summaries(self, context: TenantContext) -> list[dict]:
+        """List stored knowledge bases without requiring Knowledge Engine runtime enrichment."""
+        result = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.select(
+                persistence_rag.KnowledgeBase.uuid,
+                persistence_rag.KnowledgeBase.name,
+                persistence_rag.KnowledgeBase.description,
+                persistence_rag.KnowledgeBase.knowledge_engine_plugin_id,
+                persistence_rag.KnowledgeBase.initialized,
+            ).where(persistence_rag.KnowledgeBase.workspace_uuid == require_workspace_uuid(context))
+        )
+        return [dict(row) for row in result.mappings().all()]
+
     async def get_knowledge_base(
         self,
         context: TenantContext,
@@ -472,7 +485,7 @@ class KnowledgeService:
             )
         # Confirm upstream deletion before releasing recovery material or business pins.
         await self.ap.rag_mgr.delete_knowledge_base(context, kb_uuid)
-        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid):
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
             for file in files:
                 if file.artifact_id:
                     await self.ap.artifact_service.release_business(
@@ -481,17 +494,20 @@ class KnowledgeService:
                         holder_type='knowledge_file',
                         holder_id=file.uuid,
                     )
-                await self.ap.persistence_mgr.execute_async(
+            file_ids = [file.uuid for file in files]
+            for offset in range(0, len(file_ids), 500):
+                file_id_batch = file_ids[offset : offset + 500]
+                await uow.execute(
                     sqlalchemy.delete(persistence_rag.Chunk)
                     .where(persistence_rag.Chunk.workspace_uuid == workspace_uuid)
-                    .where(persistence_rag.Chunk.file_id == file.uuid)
+                    .where(persistence_rag.Chunk.file_id.in_(file_id_batch))
                 )
-                await self.ap.persistence_mgr.execute_async(
+                await uow.execute(
                     sqlalchemy.delete(persistence_rag.File)
                     .where(persistence_rag.File.workspace_uuid == workspace_uuid)
-                    .where(persistence_rag.File.uuid == file.uuid)
+                    .where(persistence_rag.File.uuid.in_(file_id_batch))
                 )
-            await self.ap.persistence_mgr.execute_async(
+            await uow.execute(
                 sqlalchemy.delete(persistence_rag.KnowledgeBase)
                 .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)
                 .where(persistence_rag.KnowledgeBase.uuid == kb_uuid)

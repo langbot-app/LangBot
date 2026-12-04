@@ -126,11 +126,6 @@ def _cloud_config() -> dict:
                 'max_grant_ttl_sec': 300,
                 'workspace_quota_mb': 32,
             },
-            'local': {
-                'host_root': '/var/lib/langbot/box',
-                'default_workspace': '/var/lib/langbot/box/workspaces',
-                'allowed_mount_roots': ['/var/lib/langbot/box'],
-            },
         },
         # Proves mutable product metadata does not participate in selection.
         'system': {'edition': 'community'},
@@ -149,9 +144,11 @@ async def test_no_closed_entry_point_selects_oss_singleton_even_if_edition_says_
 
 
 async def test_verified_closed_entry_point_activates_cloud_policy():
+    config = _cloud_config()
+    config['vdb']['pgvector']['allowed_dimensions'] = [384, 512, 768, 1024, 1536, 2048, 3072]
     deployment = await resolve_deployment(
         instance_uuid='instance-a',
-        instance_config=_cloud_config(),
+        instance_config=config,
         entry_points=lambda: _EntryPoints([_EntryPoint(_Provider)]),
         now=1_000,
     )
@@ -217,6 +214,8 @@ async def test_cloud_directory_capacity_contract_is_fail_closed(directory_config
         ({'use_business_database': False, 'allowed_dimensions': [1536]}, 'use_business_database=true'),
         ({'use_business_database': True, 'allowed_dimensions': []}, 'allowed_dimensions'),
         ({'use_business_database': True, 'allowed_dimensions': [True]}, 'allowed_dimensions'),
+        ({'use_business_database': True, 'allowed_dimensions': [1536.0]}, 'allowed_dimensions'),
+        ({'use_business_database': True, 'allowed_dimensions': [1536, 4096]}, 'allowed_dimensions'),
     ],
 )
 async def test_cloud_pgvector_contract_is_fail_closed(pgvector_config, message):
@@ -271,16 +270,6 @@ async def test_cloud_runtime_allows_explicitly_disabled_box():
             lambda config: config['box']['admission'].update(workspace_quota_mb=True),
             'workspace_quota_mb must be a positive integer',
         ),
-        (
-            lambda config: config['box']['local'].update(default_workspace='relative/workspaces'),
-            'default_workspace must be an absolute',
-        ),
-        (
-            lambda config: config['box']['local'].update(
-                default_workspace='/other/workspaces',
-            ),
-            'under allowed_mount_roots',
-        ),
     ],
 )
 async def test_cloud_box_contract_is_fail_closed(mutate, message):
@@ -294,6 +283,29 @@ async def test_cloud_box_contract_is_fail_closed(mutate, message):
             entry_points=lambda: _EntryPoints([_EntryPoint(_Provider())]),
             now=1_000,
         )
+
+
+async def test_cloud_box_ignores_deprecated_local_workspace_keys_with_warning(caplog):
+    import logging
+
+    config = _cloud_config()
+    config['box']['local'] = {
+        'host_root': '/var/lib/langbot/box',
+        'default_workspace': 'relative/workspaces',
+        'allowed_mount_roots': ['/other/workspaces'],
+    }
+
+    with caplog.at_level(logging.WARNING):
+        deployment = await resolve_deployment(
+            instance_uuid='instance-a',
+            instance_config=config,
+            entry_points=lambda: _EntryPoints([_EntryPoint(_Provider())]),
+            now=1_000,
+        )
+
+    assert isinstance(deployment, VerifiedCloudDeployment)
+    assert 'box.local.default_workspace' in caplog.text
+    assert 'box.local.allowed_mount_roots' in caplog.text
 
 
 async def test_invalid_provider_never_falls_back_to_oss():

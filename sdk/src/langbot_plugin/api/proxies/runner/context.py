@@ -15,7 +15,10 @@ from langbot_plugin.api.entities.builtin.runner.page_results import (
     HistoryPage,
     HistorySearchResult,
 )
-from langbot_plugin.api.entities.builtin.runner.input import InputAttachmentData
+from langbot_plugin.api.entities.builtin.runner.input import (
+    InputAttachmentChunk,
+    InputAttachmentData,
+)
 from langbot_plugin.api.entities.builtin.runner.steering import (
     SteeringAckResult,
     SteeringPullResult,
@@ -280,6 +283,54 @@ class RunnerContextAPIMixin:
             mime_type=resp.get("mime_type"),
             data=data,
         )
+
+    async def read_input_attachment_chunk(
+        self, ref: str, offset: int = 0, length: int = 4 * 1024 * 1024
+    ) -> InputAttachmentChunk:
+        """Read one part of a current-event attachment by its ref.
+
+        Use this for files that may be too large for ``read_input_attachment``.
+        The Host may return fewer bytes than requested. Check
+        ``available_apis.input_attachment_chunks`` first: older Hosts do not
+        offer chunked reads.
+
+        Raises:
+            PermissionDeniedError: If the Host does not offer this API.
+            AgentAPIException: If the ref is unknown, the file cannot be
+                downloaded, or a size limit is exceeded.
+        """
+        self._require_context_api("input_attachment_chunks")
+        action = PluginToRuntimeAction.READ_INPUT_ATTACHMENT
+        resp = await self._api.plugin_runtime_handler.call_action(
+            action,
+            {"run_id": self.run_id, "ref": ref, "offset": offset, "length": length},
+            self._bounded_timeout(default=180.0),
+        )
+        try:
+            chunk = InputAttachmentChunk(
+                ref=str(resp.get("ref") or ref),
+                name=resp.get("name"),
+                mime_type=resp.get("mime_type"),
+                size=resp["size"],
+                offset=resp["offset"],
+                data=base64.b64decode(resp["content"], validate=True),
+            )
+            if (
+                chunk.offset != offset
+                or chunk.offset + len(chunk.data) > chunk.size
+                or (not chunk.data and not chunk.is_last)
+            ):
+                raise ValueError("inconsistent chunk")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AgentAPIException(
+                AgentAPIError(
+                    code="host.malformed_response",
+                    message=f"{action.value} returned an invalid chunk",
+                    retryable=False,
+                    details={"action": action.value},
+                )
+            ) from exc
+        return chunk
 
     async def read_input_attachment_content(
         self,

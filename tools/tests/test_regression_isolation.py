@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.regression_ci import suite_profile
-from tools.regression.regression_isolation_cases import (
+from tools.runners.ci_scenarios import suite_profile
+from tools.cases.isolation import (
     CASE_NAMES,
     cancel_neighbor,
     check_reply,
@@ -17,9 +17,9 @@ from tools.regression.regression_isolation_cases import (
     verify_blackbox_replies,
     verify_wire,
 )
-from tools.regression.regression_local_cases import DEFAULT_GROUPS
-from tools.regression.regression_scenarios import expanded_profile
-from tools.entrypoints.regression_suite import validate
+from tools.cases.local import DEFAULT_GROUPS
+from tools.runners.scenarios import expanded_profile
+from tools.runners.suite_engine import validate
 
 
 class IsolationTests(unittest.TestCase):
@@ -152,14 +152,14 @@ class IsolationTests(unittest.TestCase):
                     before_cancel()
 
                 with (
-                    patch('tools.regression.regression_isolation_cases.turn', side_effect=fake_turn),
-                    patch('tools.regression.regression_isolation_cases.execution.run_case', side_effect=fake_run_case),
+                    patch('tools.cases.isolation.turn', side_effect=fake_turn),
+                    patch('tools.cases.isolation.execution.run_case', side_effect=fake_run_case),
                     patch(
-                        'tools.regression.regression_isolation_cases.execution._poll',
+                        'tools.cases.isolation.execution._poll',
                         return_value={'run_id': 'run-peer', 'started_at': '2026-11-29 00:00:00'},
                     ),
                     patch(
-                        'tools.regression.regression_isolation_cases.execution._sessions',
+                        'tools.cases.isolation.execution._sessions',
                         return_value={'sess-1': {'status': 'running'}},
                     ),
                     self.assertRaises(type(error)) as ctx,

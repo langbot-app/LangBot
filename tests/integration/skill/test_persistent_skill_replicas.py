@@ -14,7 +14,6 @@ import io
 import logging
 import os
 from pathlib import Path
-import shutil
 from types import SimpleNamespace
 import uuid
 import zipfile
@@ -101,15 +100,6 @@ def _assert_package(content):
         assert archive.getinfo('scripts/probe.py').external_attr >> 16 & 0o111
         metadata = yaml.safe_load(archive.read('SKILL.md').decode().split('---', 2)[1])
         assert str(metadata['released']) == '2024-01-02'
-
-
-def _discard_cache(replica):
-    cache = replica.root / 'skills' / '.database-cache'
-    assert cache.is_dir(), 'Snapshot reads must have materialized a replica-local cache'
-    # Publications are sealed read-only; this case owns the cache and has no live run.
-    for directory, _children, _files in os.walk(cache):
-        os.chmod(directory, 0o700)
-    shutil.rmtree(cache)
 
 
 async def _close_replica(replica):
@@ -367,16 +357,25 @@ async def test_skill_publications_survive_cache_loss_and_replica_cas(replicas):
         snapshot = await replica.app.skill_repository.get_skill(
             replica.context, _NAME, snapshot=True, revision=original
         )
-        assert Path(snapshot['package_root']).is_relative_to(replica.root)
-        assert Path(snapshot['package_root'], 'references/payload.bin').read_bytes() == _BINARY
-        _discard_cache(replica)
+        assert snapshot is not None
+        assert snapshot['revision'] == original
+        assert 'package_root' not in snapshot
+        assert not (replica.root / 'skills/.database-cache').exists()
+        binary_resource = await replica.app.skill_repository.read_skill_resource(
+            replica.context, _NAME, 'references/payload.bin', expected_revision=original
+        )
+        assert binary_resource['encoding'] == 'base64'
+        import base64
+
+        assert base64.b64decode(binary_resource['content']) == _BINARY
     for replica in (a, b):
         await _assert_metadata_without_cache(replica, headers, original)
     assert await (await b.client.get(package_url, headers=headers)).get_data() == original_package
     recovered = await b.app.skill_repository.get_skill(b.context, _NAME, snapshot=True, revision=original)
     assert recovered['metadata']['released'] == '2024-01-02' and recovered['revision'] == original
-    assert Path(recovered['package_root'], 'scripts/probe.py').read_bytes() == _SCRIPT
-    assert Path(recovered['package_root'], 'scripts/probe.py').stat().st_mode & 0o111
+    assert 'package_root' not in recovered
+    recovered_pkg = await b.app.skill_repository.get_skill_package(b.context, _NAME, original)
+    _assert_package(recovered_pkg['content'])
     await _assert_backend(a, 'skill', original, 'database')
     if replicas.minio:
         for replica in (a, b):

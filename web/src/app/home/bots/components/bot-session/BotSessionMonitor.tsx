@@ -1,4 +1,5 @@
 import { useCurrentWorkspace } from '@/app/infra/http';
+import ChatReminders from '@/app/home/schedules/ChatReminders';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -1179,6 +1180,14 @@ const BotSessionMonitor = forwardRef<
                     )}
                   </dl>
                 </div>
+                {selectedSession && (
+                  <ChatReminders
+                    key={selectedSession.session_id}
+                    botId={botId}
+                    sessionId={selectedSession.session_id}
+                    canManage={canReset}
+                  />
+                )}
                 {canReset && (
                   <Button
                     variant="outline"

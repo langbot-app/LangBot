@@ -52,21 +52,21 @@ export LBCTL=/path/to/lbctl
 uv sync --dev --frozen --python 3.12
 uv run --no-sync python -m unittest discover -s tools/tests -p 'test_*.py' -q
 
-uv run --no-sync python -m tools.entrypoints.regression_ci \
+uv run --no-sync python -m tools.runners.regression_ci \
   --suite endurance --plugins plugins --lbctl "$LBCTL" \
   --output "$LAB_ROOT/runs/baseline"
 
-uv run --no-sync python -m tools.entrypoints.regression_ci \
+uv run --no-sync python -m tools.runners.regression_ci \
   --suite endurance --plugins plugins --lbctl "$LBCTL" \
   --load-profile tools/profiles/arrival-ramp.json --budget-seconds 900 \
   --output "$LAB_ROOT/runs/arrival-ramp"
 
-uv run --no-sync python -m tools.entrypoints.regression_ci \
+uv run --no-sync python -m tools.runners.regression_ci \
   --suite endurance --plugins plugins --lbctl "$LBCTL" \
   --load-profile tools/profiles/arrival-soak.json --budget-seconds 1200 \
   --output "$LAB_ROOT/runs/concurrent-soak"
 
-uv run --no-sync python -m tools.entrypoints.regression_ci \
+uv run --no-sync python -m tools.runners.regression_ci \
   --suite scenarios --scenario-groups faults lifecycle --restart-services \
   --plugins plugins --lbctl "$LBCTL" --output "$LAB_ROOT/runs/recovery-contracts"
 ```

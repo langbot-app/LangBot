@@ -52,14 +52,19 @@ CI_TOOL_PATHS = {
 }
 # Tools modules imported directly by tests/e2e/*.py (keep full E2E and LocalAgent active).
 E2E_TOOL_PATHS = {
-    'tools/entrypoints/mock_llm.py',
-    'tools/regression/http_bot.py',
-    'tools/regression/regression_lifecycle_cases.py',
-    'tools/regression/service_logs.py',
+    'tools/runners/mock_llm.py',
+    'tools/base/env.py',
+    'tools/base/fake_llm.py',
+    'tools/base/http_bot.py',
+    'tools/cases/lifecycle.py',
+    'tools/runners/restart_checks.py',
+    'tools/base/service_logs.py',
 }
 REGRESSION_TOOL_PREFIXES = (
-    'tools/entrypoints/',
-    'tools/regression/',
+    'tools/runners/',
+    'tools/base/',
+    'tools/capabilities/',
+    'tools/cases/',
     'tools/profiles/',
     'tools/contracts/',
     'tools/fixtures/',
@@ -83,8 +88,8 @@ def classify(paths):
             '.dockerignore',
             'pyproject.toml',
             'uv.lock',
-            'scripts/stamp_build_revision.py',
-            'scripts/check_core_artifacts.py',
+            'scripts/build/stamp_build_revision.py',
+            'scripts/build/check_core_artifacts.py',
             '.github/workflows/core-packaging.yml',
             '.github/actions/classify-test-changes/action.yml',
             '.github/actions/classify-test-changes/classify.py',
@@ -131,9 +136,9 @@ def classify(paths):
             '.gitattributes',
             '.gitignore',
             'MANIFEST.in',
-            'scripts/check_core_artifacts.py',
-            'scripts/check_sdk_release_pin.py',
-            'scripts/stamp_build_revision.py',
+            'scripts/build/check_core_artifacts.py',
+            'scripts/build/check_sdk_release_pin.py',
+            'scripts/build/stamp_build_revision.py',
         }:
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
         elif under(path, 'src/langbot/', 'tests/'):
@@ -179,7 +184,7 @@ def classify(paths):
                 'tests/unit_tests/plugin/',
                 'tests/unit_tests/pipeline/',
                 'tests/unit_tests/agent/',
-                'tests/integration_tests/',
+                'tests/integration/box/',
                 'tests/e2e/',
             ):
                 lanes |= {'box', 'sdk', 'permissions'}

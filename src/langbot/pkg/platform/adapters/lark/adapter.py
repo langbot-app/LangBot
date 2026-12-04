@@ -66,6 +66,7 @@ from .stream_card import build_card, streaming_text
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 import langbot_plugin.api.definition.abstract.platform.event_logger as abstract_platform_logger
 from langbot.pkg.platform.adapters.lark.api_impl import LarkAPIMixin
+from langbot.pkg.platform import lark_resource
 from langbot.pkg.platform.adapters.lark.event_converter import LarkEventConverter
 from langbot.pkg.platform.adapters.lark.message_converter import LarkMessageConverter
 from langbot.pkg.platform.adapters.lark.platform_api import PLATFORM_API_MAP
@@ -718,12 +719,25 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
     def set_bot_uuid(self, bot_uuid: str):
         self.bot_uuid = bot_uuid
 
+    async def open_file_stream(self, file_id: str) -> typing.AsyncGenerator[bytes, None]:
+        """Stream an inbound file that was deferred when its message arrived."""
+        resource = lark_resource.LarkResource.decode(file_id)
+        if resource is None:
+            raise lark_resource.LarkResourceError('unknown file')
+        token = None
+        if self.config.get('app_type', 'self') == 'isv':
+            token = await asyncio.to_thread(self.get_tenant_access_token, resource.tenant_key)
+        async for chunk in lark_resource.stream_resource(self.api_client, resource, tenant_token=token):
+            yield chunk
+
     def get_launcher_id(self, event: platform_events.MessageEvent) -> str | None:
         source_event = getattr(event.source_platform_object, 'event', None)
         message = getattr(source_event, 'message', None) if source_event else None
         thread_id = getattr(message, 'thread_id', None)
-        if thread_id and isinstance(event, platform_events.MessageReceivedEvent) and event.group:
-            return f'{event.group.id}_{thread_id}'
+        # Core keys sessions with the legacy event; both forms carry the group.
+        if thread_id and isinstance(event, (platform_events.MessageReceivedEvent, platform_events.GroupMessage)):
+            if event.group:
+                return f'{event.group.id}_{thread_id}'
         return None
 
     def _verify_webhook_signature(self, request, raw_body: bytes) -> bool:

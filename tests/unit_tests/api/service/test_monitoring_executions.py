@@ -19,8 +19,62 @@ from langbot.pkg.entity.persistence import agent_run as persistence_agent_run
 from langbot.pkg.entity.persistence import monitoring as persistence_monitoring
 from langbot.pkg.entity.persistence import workspace as persistence_workspace  # noqa: F401
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
 
 WORKSPACE = 'workspace-1'
+
+
+async def test_workflow_execution_paging_and_detail(engine, service):
+    await _seed(engine)
+    async with AsyncSession(engine) as session:
+        for identity, workspace, trigger in [
+            ('live', WORKSPACE, 'message'),
+            ('editor', WORKSPACE, 'test'),
+            ('hook', WORKSPACE, 'webhook'),
+            ('foreign', 'other', 'message'),
+        ]:
+            session.add(
+                WorkflowExecution(
+                    uuid=identity,
+                    workflow_uuid='flow',
+                    workspace_uuid=workspace,
+                    trigger=trigger,
+                    status='completed',
+                    bot_uuid='bot-1' if trigger == 'message' else None,
+                    session_id='person_1',
+                    started_at=_dt(10, 4, 30),
+                    finished_at=_dt(10, 4, 31),
+                    input_text='x' * 250,
+                )
+            )
+        session.add(
+            WorkflowExecutionStep(
+                workspace_uuid=WORKSPACE,
+                execution_uuid='live',
+                seq=0,
+                node_id='reply',
+                node_type='reply',
+                node_name='Reply',
+                status='completed',
+                inputs='x' * 1001,
+                outputs='{}',
+                started_at=_dt(10, 4, 30),
+            )
+        )
+        await session.commit()
+    page = await service.get_executions(WORKSPACE, source='workflow', include_summary=False)
+    assert {row['id'] for row in page['items']} == {'live', 'editor', 'hook'}
+    for row in page['items']:
+        detail = await service.get_execution_detail(WORKSPACE, 'auto', row['id'])
+        assert detail['row'] == row
+        assert row['debug'] == (row['id'] == 'editor')
+    detail = await service.get_execution_detail(WORKSPACE, 'workflow', 'live')
+    assert detail['row']['input_preview'] == 'x' * 200
+    assert detail['row']['duration_ms'] == 1000
+    assert detail['steps'][0]['inputs'] == 'x' * 1000
+    for identity in ('missing', 'foreign'):
+        with pytest.raises(ValueError, match='Execution not found'):
+            await service.get_execution_detail(WORKSPACE, 'workflow', identity)
 
 
 async def test_route_counts_only_include_current_bot_day_and_workspace(engine, service):
@@ -508,7 +562,7 @@ async def test_execution_summary_uses_explicit_denominator(engine, service):
     executions = summary['executions']
 
     # completed = run-done + run-debug + msg-user; failed = run-failed.
-    assert executions['by_source'] == {'agent': 3, 'pipeline': 2}
+    assert executions['by_source'] == {'agent': 3, 'pipeline': 2, 'workflow': 0}
     assert executions['completed'] == 3
     assert executions['failed'] == 1
     assert executions['ignored'] == 1
@@ -1601,3 +1655,108 @@ def test_legacy_policy_drop_reason_still_names_layer_and_rule():
     assert facts == {'handling': 'policy', 'policy_item': 'group-respond-rules', 'policy_layer': 'bot'}
     route = event_handling({'routes': [{'failure_code': 'message_policy', 'reason': 'route:r1: safety.rate-limit'}]})
     assert (route['policy_layer'], route['policy_item']) == ('route', 'rate-limit')
+
+
+@pytest.mark.asyncio
+async def test_workflow_runs_are_their_own_executions(engine, service):
+    from langbot.pkg.entity.persistence import workflow as persistence_workflow
+
+    async with AsyncSession(engine) as session:
+        session.add(persistence_workflow.Workflow(uuid='wf-1', workspace_uuid=WORKSPACE, name='Sign in', graph={}))
+        for uuid, status, trigger, hour in (
+            ('run-ok', 'completed', 'message', 9),
+            ('run-bad', 'failed', 'schedule', 8),
+            ('run-live', 'running', 'webhook', 7),
+            ('run-test', 'completed', 'test', 6),
+        ):
+            session.add(
+                persistence_workflow.WorkflowExecution(
+                    uuid=uuid,
+                    workspace_uuid=WORKSPACE,
+                    workflow_uuid='wf-1',
+                    status=status,
+                    trigger=trigger,
+                    bot_uuid='bot-1',
+                    session_id='s',
+                    input_text='hi',
+                    error='boom' if status == 'failed' else None,
+                    started_at=_dt(hour),
+                    finished_at=None if status == 'running' else _dt(hour, 0, 2),
+                )
+            )
+        session.add(
+            persistence_workflow.WorkflowExecution(
+                uuid='other-ws',
+                workspace_uuid='other',
+                workflow_uuid='wf-1',
+                status='completed',
+                trigger='message',
+                session_id='s',
+                input_text='x',
+                started_at=_dt(9),
+            )
+        )
+        # The message record a workflow keeps for the conversation is not a Chat run.
+        session.add(
+            persistence_monitoring.MonitoringMessage(
+                id='msg-wf',
+                workspace_uuid=WORKSPACE,
+                timestamp=_dt(9),
+                bot_id='bot-1',
+                bot_name='b',
+                pipeline_id='wf-1',
+                pipeline_name='Sign in',
+                message_content='hi',
+                session_id='s',
+                status='error',
+                handled_by='workflow:wf-1',
+                level='info',
+            )
+        )
+        await session.commit()
+
+    result = await service.get_executions(WORKSPACE, source='workflow')
+    rows = {row['id']: row for row in result['items']}
+    assert set(rows) == {'run-ok', 'run-bad', 'run-live', 'run-test'}
+    assert rows['run-bad']['status_group'] == 'failed' and rows['run-bad']['status_reason'] == 'boom'
+    assert rows['run-ok']['target_kind'] == 'workflow' and rows['run-ok']['target_name'] == 'Sign in'
+    assert rows['run-ok']['duration_ms'] == 2000 and rows['run-live']['status_group'] == 'running'
+    assert rows['run-test']['debug'] is True and rows['run-bad']['trigger'] == 'schedule'
+
+    every = await service.get_executions(WORKSPACE)
+    assert 'msg-wf' not in {row['id'] for row in every['items']}
+    summary = every['summary']['executions']
+    assert summary['by_source']['workflow'] == 4
+    real = (await service.get_executions(WORKSPACE, mode='real', source='workflow'))['items']
+    assert {row['id'] for row in real} == {'run-ok', 'run-bad', 'run-live'}
+    assert {row['id'] for row in (await service.get_executions(WORKSPACE, pipeline_ids=['wf-1']))['items']} >= {
+        'run-ok',
+        'run-bad',
+    }
+    running = await service.get_executions(WORKSPACE, statuses=['running'], include_summary=False)
+    assert [row['id'] for row in running['items'] if row['source'] == 'workflow'] == ['run-live']
+
+
+async def test_inflight_snapshot_with_only_workflow_runs(engine, service):
+    from langbot.pkg.entity.persistence import workflow as persistence_workflow
+
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    async with AsyncSession(engine) as session:
+        session.add(persistence_workflow.Workflow(uuid='wf-1', workspace_uuid=WORKSPACE, name='Sign in', graph={}))
+        session.add(
+            persistence_workflow.WorkflowExecution(
+                uuid='run-live',
+                workspace_uuid=WORKSPACE,
+                workflow_uuid='wf-1',
+                trigger='message',
+                status='running',
+                bot_uuid='bot-1',
+                session_id='person_1',
+                input_text='hello',
+                started_at=now,
+            )
+        )
+        await session.commit()
+    # No Agent/Chat rows means no ledger links to look up.
+    snapshot = await service.get_inflight_snapshot(WORKSPACE)
+    assert [row['id'] for row in snapshot['items'] if row['source'] == 'workflow'] == ['run-live']

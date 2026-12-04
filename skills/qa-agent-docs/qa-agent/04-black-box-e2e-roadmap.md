@@ -205,7 +205,7 @@ evidence:
 `env_any` 和 `automation_env_any` 用于表达 URL-or-name 这类 one-of 输入，避免把可替代变量误判为全部必填。
 
 当前也有 `skills/<skill>/suites/*.yaml` 和 `bin/lbs suite plan <suite-id>`，用于组织常跑测试集，
-例如 `core-smoke`、`local-agent-gate` 和
+例如 `browser-smoke`、`local-agent-gate` 和
 `agent-runner-release-gate`。发布门禁使用 `agent-runner-release-preflight`
 先分类配置 blockers 和 runtime env issues，再运行较重的浏览器 Debug Chat case。
 依赖 fixture 的 case 可以在浏览器执行前先跑 `bin/lbs fixture check`，检查

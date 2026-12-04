@@ -221,7 +221,12 @@ async def test_box_stdio_connection_does_not_capture_unconsumed_stderr(
             self.release = asyncio.Event()
 
         async def call_action(self, action, data, **kwargs):
-            return None
+            return {
+                'initialized': True,
+                'network_workspace': True,
+                'directory_archive': True,
+                'artifact_cache_preflight': True,
+            }
 
         async def run(self):
             await self.release.wait()
@@ -267,7 +272,12 @@ async def test_box_disconnect_notifies_once_and_clears_handler(
             pass
 
         async def call_action(self, action, data, **kwargs):
-            return None
+            return {
+                'initialized': True,
+                'network_workspace': True,
+                'directory_archive': True,
+                'artifact_cache_preflight': True,
+            }
 
         async def run(self):
             return None

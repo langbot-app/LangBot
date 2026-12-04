@@ -44,6 +44,9 @@ class WorkspaceResourceSnapshot(typing.TypedDict):
     event_processor_count: int
     plugin_processor_count: int
     event_binding_count: int
+    workflow_count: int
+    workflow_enabled_count: int
+    workflow_table_count: int
     adapters: list[str]
     execution_generation: int
 
@@ -79,6 +82,26 @@ async def _workspace_agent_kind_counts(ap: core_app.Application, workspace_uuid:
             result = await ap.persistence_mgr.execute_async(statement)
         for kind, count in result.all():
             counts[str(kind or 'agent')] = int(count or 0)
+        # Workflows and their data tables are configuration rows too.
+        from ..entity.persistence import workflow as persistence_workflow
+
+        workflows = persistence_workflow.Workflow
+        for key, model, condition in (
+            ('workflow', workflows, sqlalchemy.true()),
+            ('workflow_enabled', workflows, workflows.is_enabled.is_(True)),
+            ('workflow_table', persistence_workflow.WorkflowTable, sqlalchemy.true()),
+        ):
+            statement = sqlalchemy.select(sqlalchemy.func.count()).select_from(model).where(condition)
+            if callable(tenant_uow):
+                async with tenant_uow(workspace_uuid):
+                    counted = await ap.persistence_mgr.execute_async(
+                        statement.where(model.workspace_uuid == workspace_uuid)
+                    )
+            else:
+                counted = await ap.persistence_mgr.execute_async(
+                    statement.where(model.workspace_uuid == workspace_uuid)
+                )
+            counts[key] = int(counted.scalar() or 0)
     except Exception:
         counts = {}
     _agent_count_cache[workspace_uuid] = (now + _AGENT_COUNT_CACHE_TTL_SECONDS, dict(counts))
@@ -185,6 +208,9 @@ async def _cloud_workspace_resource_counts(ap: core_app.Application, bindings) -
             'event_processor_count': -1,
             'plugin_processor_count': 0,
             'event_binding_count': 0,
+            'workflow_count': -1,
+            'workflow_enabled_count': -1,
+            'workflow_table_count': -1,
             'adapters': [],
             'execution_generation': binding.placement_generation,
         }
@@ -226,6 +252,9 @@ async def _cloud_workspace_resource_counts(ap: core_app.Application, bindings) -
         if agent_counts:
             resource['agent_count'] = int(agent_counts.get('agent', 0))
             resource['event_processor_count'] = int(agent_counts.get('event_processor', 0))
+            resource['workflow_count'] = int(agent_counts.get('workflow', -1))
+            resource['workflow_enabled_count'] = int(agent_counts.get('workflow_enabled', -1))
+            resource['workflow_table_count'] = int(agent_counts.get('workflow_table', -1))
     return list(counts.values())
 
 
@@ -260,10 +289,7 @@ async def build_heartbeat_payload(
             }
             box_cfg = config.get('box', {})
             box_info['backend'] = box_cfg.get('backend', 'local')
-            try:
-                box_info['shares_fs'] = bool(box_service.shares_filesystem_with_box)
-            except Exception:
-                pass
+            box_info['shares_fs'] = False
             features['box'] = box_info
     except Exception:
         pass
@@ -332,6 +358,9 @@ async def build_heartbeat_payload(
         agent_counts = await _workspace_agent_kind_counts(ap, workspace_uuid)
         features['agent_count'] = int(agent_counts.get('agent', 0)) if agent_counts else -1
         features['event_processor_count'] = int(agent_counts.get('event_processor', 0)) if agent_counts else -1
+        features['workflow_count'] = int(agent_counts.get('workflow', -1)) if agent_counts else -1
+        features['workflow_enabled_count'] = int(agent_counts.get('workflow_enabled', -1)) if agent_counts else -1
+        features['workflow_table_count'] = int(agent_counts.get('workflow_table', -1)) if agent_counts else -1
 
     if workspace_resource is not None:
         features.update({key: value for key, value in workspace_resource.items() if key != 'workspace_uuid'})

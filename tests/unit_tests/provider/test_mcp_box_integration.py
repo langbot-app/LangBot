@@ -1,4 +1,4 @@
-"""Tests for MCP Box integration: path rewriting, host_path inference, config model, payloads.
+"""Tests for MCP Box integration: config model, payloads, and network-only stdio lifecycle.
 
 Uses importlib.util.spec_from_file_location to load mcp.py directly without
 triggering the circular import chain through the app module.
@@ -10,7 +10,6 @@ import importlib
 import importlib.util
 import os
 import sys
-import tempfile
 import types
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -195,7 +194,6 @@ class TestMCPServerBoxConfig:
         assert cfg.image is None
         assert cfg.network == 'on'
         assert cfg.host_path is None
-        assert cfg.host_path_mode == 'ro'
         assert cfg.env == {}
         assert cfg.startup_timeout_sec == 300
         assert cfg.cpus is None
@@ -209,7 +207,6 @@ class TestMCPServerBoxConfig:
                 'image': 'node:20',
                 'network': 'on',
                 'host_path': '/home/user/mcp',
-                'host_path_mode': 'rw',
                 'env': {'FOO': 'bar'},
                 'startup_timeout_sec': 60,
                 'cpus': 2.0,
@@ -220,6 +217,7 @@ class TestMCPServerBoxConfig:
         )
         assert cfg.image == 'node:20'
         assert cfg.network == 'on'
+        assert cfg.host_path == '/home/user/mcp'
         assert cfg.cpus == 2.0
         assert cfg.memory_mb == 1024
 
@@ -227,159 +225,13 @@ class TestMCPServerBoxConfig:
         cfg = mcp_module.MCPServerBoxConfig.model_validate(
             {
                 'image': 'node:20',
+                'host_path_mode': 'rw',
                 'unknown_field': 'whatever',
             }
         )
         assert cfg.image == 'node:20'
+        assert not hasattr(cfg, 'host_path_mode')
         assert not hasattr(cfg, 'unknown_field')
-
-
-# ── Path Rewriting ──────────────────────────────────────────────────
-
-
-class TestRewritePath:
-    def test_no_host_path_returns_unchanged(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': 'python',
-                'args': [],
-            },
-        )
-        assert s._rewrite_path('/some/path', None) == '/some/path'
-
-    def test_empty_path_returns_empty(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': 'python',
-                'args': [],
-            },
-        )
-        assert s._rewrite_path('', '/home/user/mcp') == ''
-
-    def test_prefix_match_rewrites(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': 'python',
-                'args': [],
-            },
-        )
-        result = s._rewrite_path('/home/user/mcp/server.py', '/home/user/mcp')
-        assert result == '/workspace/server.py'
-
-    def test_exact_match_rewrites_to_workspace(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': 'python',
-                'args': [],
-            },
-        )
-        result = s._rewrite_path('/home/user/mcp', '/home/user/mcp')
-        assert result == '/workspace'
-
-    def test_non_matching_path_unchanged(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': 'python',
-                'args': [],
-            },
-        )
-        result = s._rewrite_path('/opt/other/server.py', '/home/user/mcp')
-        assert result == '/opt/other/server.py'
-
-    def test_similar_prefix_not_rewritten(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': 'python',
-                'args': [],
-            },
-        )
-        result = s._rewrite_path('/home/user/mcp-other/file.py', '/home/user/mcp')
-        assert result == '/home/user/mcp-other/file.py'
-
-    def test_nested_subpath_rewrites(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': 'python',
-                'args': [],
-            },
-        )
-        result = s._rewrite_path('/home/user/mcp/src/lib/main.py', '/home/user/mcp')
-        assert result == '/workspace/src/lib/main.py'
-
-
-# ── host_path Inference ─────────────────────────────────────────────
-
-
-class TestInferHostPath:
-    def test_no_absolute_paths_returns_none(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': 'python',
-                'args': ['server.py'],
-            },
-        )
-        assert s._infer_host_path() is None
-
-    def test_nonexistent_path_returns_none(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': '/nonexistent/path/to/python',
-                'args': [],
-            },
-        )
-        assert s._infer_host_path() is None
-
-    def test_existing_absolute_path_infers_directory(self, mcp_module):
-        with tempfile.NamedTemporaryFile(suffix='.py') as f:
-            s = _make_session(
-                mcp_module,
-                {
-                    'name': 'test',
-                    'uuid': 'u1',
-                    'mode': 'sse',
-                    'command': 'python',
-                    'args': [f.name],
-                },
-            )
-            result = s._infer_host_path()
-            assert result is not None
-            assert result == os.path.dirname(os.path.realpath(f.name))
 
 
 # ── Build Box Session Payload ───────────────────────────────────────
@@ -402,22 +254,6 @@ class TestBuildBoxSessionPayload:
         assert payload['workdir'] == '/workspace'
         assert payload['env'] == {}
         assert 'host_path' not in payload
-
-    def test_with_host_path(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': 'python',
-                'args': [],
-                'box': {'host_path': '/home/user/mcp', 'host_path_mode': 'ro'},
-            },
-        )
-        payload = s._build_box_session_payload('session-123')
-        assert payload['host_path'] == '/home/user/mcp'
-        assert payload['host_path_mode'] == 'ro'
 
     def test_optional_fields_included_when_set(self, mcp_module):
         s = _make_session(
@@ -475,118 +311,22 @@ class TestBuildBoxProcessPayload:
         assert payload['env'] == {'KEY': 'val'}
         assert payload['cwd'] == '/workspace'
 
-    def test_path_rewriting_applied(self, mcp_module):
+    def test_args_passed_verbatim_without_host_rewriting(self, mcp_module):
         s = _make_session(
             mcp_module,
             {
                 'name': 'test',
                 'uuid': 'u1',
-                'mode': 'sse',
-                'command': '/home/user/mcp/venv/bin/python',
-                'args': ['/home/user/mcp/server.py', '--config', '/home/user/mcp/config.json'],
+                'mode': 'stdio',
+                'command': 'npx',
+                'args': ['-y', '@modelcontextprotocol/server-time', '--flag'],
                 'env': {},
-                'box': {'host_path': '/home/user/mcp'},
             },
         )
         payload = s._build_box_process_payload()
-        # venv python is replaced with plain 'python' (deps installed in-container)
-        assert payload['command'] == 'python'
-        assert payload['args'] == ['/workspace/server.py', '--config', '/workspace/config.json']
-
-    def test_non_matching_args_not_rewritten(self, mcp_module):
-        s = _make_session(
-            mcp_module,
-            {
-                'name': 'test',
-                'uuid': 'u1',
-                'mode': 'sse',
-                'command': 'python',
-                'args': ['/opt/other/server.py', '--flag'],
-                'env': {},
-                'box': {'host_path': '/home/user/mcp'},
-            },
-        )
-        payload = s._build_box_process_payload()
-        assert payload['command'] == 'python'
-        assert payload['args'] == ['/opt/other/server.py', '--flag']
-
-
-# ── Python Workspace Preparation ────────────────────────────────────
-
-
-class TestPythonWorkspacePreparation:
-    def test_requirements_workspace_uses_venv_bootstrap(self, mcp_module, tmp_path):
-        host_path = tmp_path / 'mcp-source'
-        host_path.mkdir()
-        (host_path / 'requirements.txt').write_text('mcp==1.26.0\n', encoding='utf-8')
-
-        command = mcp_module.BoxStdioSessionRuntime.detect_install_command(
-            str(host_path),
-            '/workspace/.mcp/u1/workspace',
-        )
-
-        assert command is not None
-        assert '_LB_SYSTEM_PYTHON="$(command -v python3 || command -v python || true)"' in command
-        assert '"$_LB_SYSTEM_PYTHON" -m venv "$_LB_VENV_DIR"' in command
-        assert 'python -m pip install -r "/workspace/.mcp/u1/workspace/requirements.txt"' in command
-        assert 'pip install --no-cache-dir -r' not in command
-
-    def test_staging_refresh_removes_stale_source_files_but_preserves_runtime_dirs(self, mcp_module, tmp_path):
-        source = tmp_path / 'source'
-        source.mkdir()
-        (source / 'server.py').write_text('print("new")\n', encoding='utf-8')
-        (source / 'requirements.txt').write_text('mcp==1.26.0\n', encoding='utf-8')
-        (source / '.env').write_text('TOKEN=new\n', encoding='utf-8')
-
-        process_root = tmp_path / 'shared' / '.mcp' / 'u1'
-        workspace = process_root / 'workspace'
-        (workspace / '.venv' / 'bin').mkdir(parents=True)
-        (workspace / '.venv' / 'bin' / 'python').write_text('', encoding='utf-8')
-        (workspace / '.langbot').mkdir()
-        (workspace / '.langbot' / 'python-env.lock').mkdir()
-        (workspace / '.env').write_text('TOKEN=old\n', encoding='utf-8')
-        (workspace / 'server.py').write_text('print("old")\n', encoding='utf-8')
-        (workspace / 'removed.py').write_text('stale\n', encoding='utf-8')
-        (workspace / 'removed_dir').mkdir()
-        (workspace / 'removed_dir' / 'old.txt').write_text('stale\n', encoding='utf-8')
-
-        mcp_module.BoxStdioSessionRuntime._copy_workspace_tree(str(source), str(process_root), str(workspace))
-
-        assert (workspace / 'server.py').read_text(encoding='utf-8') == 'print("new")\n'
-        assert (workspace / 'requirements.txt').read_text(encoding='utf-8') == 'mcp==1.26.0\n'
-        assert (workspace / '.env').read_text(encoding='utf-8') == 'TOKEN=new\n'
-        assert not (workspace / 'removed.py').exists()
-        assert not (workspace / 'removed_dir').exists()
-        assert (workspace / '.venv' / 'bin' / 'python').exists()
-        assert (workspace / '.langbot' / 'python-env.lock').is_dir()
-
-    def test_staging_refresh_ignores_unlink_race(self, mcp_module, tmp_path, monkeypatch):
-        mcp_stdio_module = sys.modules['langbot.pkg.provider.tools.loaders.mcp_stdio']
-
-        source = tmp_path / 'source'
-        source.mkdir()
-        (source / 'server.py').write_text('print("new")\n', encoding='utf-8')
-
-        process_root = tmp_path / 'shared' / '.mcp' / 'u1'
-        workspace = process_root / 'workspace'
-        workspace.mkdir(parents=True)
-        stale_file = workspace / 'removed.py'
-        stale_file.write_text('stale\n', encoding='utf-8')
-
-        real_unlink = os.unlink
-
-        def unlink_with_race(path):
-            if os.fspath(path) == str(stale_file):
-                real_unlink(path)
-                raise FileNotFoundError(path)
-            real_unlink(path)
-
-        monkeypatch.setattr(mcp_stdio_module.os, 'unlink', unlink_with_race)
-
-        mcp_module.BoxStdioSessionRuntime._copy_workspace_tree(str(source), str(process_root), str(workspace))
-
-        assert not stale_file.exists()
-        assert (workspace / 'server.py').read_text(encoding='utf-8') == 'print("new")\n'
+        assert payload['command'] == 'npx'
+        assert payload['args'] == ['-y', '@modelcontextprotocol/server-time', '--flag']
+        assert payload['cwd'] == '/workspace'
 
 
 # ── get_runtime_info_dict ───────────────────────────────────────────
@@ -748,19 +488,19 @@ class TestGetRuntimeInfoDict:
         assert constrained._build_box_session_id().startswith('mcp-shared-')
         assert constrained._build_box_session_id() != default._build_box_session_id()
 
-        writable = _make_session(
+        custom_image = _make_session(
             mcp_module,
             {
-                'name': 'writable',
-                'uuid': 'writable-uuid',
+                'name': 'custom-image',
+                'uuid': 'custom-image-uuid',
                 'mode': 'stdio',
                 'command': 'uvx',
                 'args': ['mcp-server-time'],
-                'box': {'host_path_mode': 'rw'},
+                'box': {'image': 'node:20'},
             },
             ap=ap,
         )
-        assert writable._build_box_session_id() != default._build_box_session_id()
+        assert custom_image._build_box_session_id() != default._build_box_session_id()
 
     def test_stdio_session_waits_for_enabled_box_when_temporarily_unavailable(self, mcp_module):
         ap = _make_ap()
@@ -948,7 +688,7 @@ class TestBoxConfigParsing:
         )
         assert isinstance(s.box_config, mcp_module.MCPServerBoxConfig)
         assert s.box_config.image is None
-        assert s.box_config.host_path_mode == 'ro'
+        assert s.box_config.host_path is None
 
 
 @pytest.mark.asyncio
@@ -977,7 +717,35 @@ async def test_stdio_instance_gate_runs_before_box_transport(mcp_module):
 
 
 @pytest.mark.asyncio
-async def test_init_box_stdio_server_stages_host_path_in_shared_workspace(mcp_module, tmp_path):
+async def test_init_box_stdio_server_rejects_legacy_host_path_as_config_error(mcp_module):
+    ap = _make_ap()
+    ap.box_service.available = True
+    ap.box_service.create_session = AsyncMock()
+    ap.box_service.start_managed_process = AsyncMock()
+
+    session = _make_session(
+        mcp_module,
+        {
+            'name': 'legacy-mcp',
+            'uuid': 'u1',
+            'mode': 'stdio',
+            'command': 'python',
+            'args': ['server.py'],
+            'box': {'host_path': '/home/user/mcp'},
+        },
+        ap=ap,
+    )
+
+    with pytest.raises(ValueError, match='box.host_path.*no longer supported'):
+        await session._init_box_stdio_server()
+
+    assert session.error_phase == mcp_module.MCPSessionErrorPhase.CONFIG_ERROR
+    ap.box_service.create_session.assert_not_awaited()
+    ap.box_service.start_managed_process.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_init_box_stdio_server_connects_package_stdio_server_over_authenticated_ws(mcp_module):
     mcp_stdio_module = sys.modules['langbot.pkg.provider.tools.loaders.mcp_stdio']
 
     class FakeClientSession:
@@ -1006,14 +774,7 @@ async def test_init_box_stdio_server_stages_host_path_in_shared_workspace(mcp_mo
 
     ap = _make_ap()
     ap.box_service.available = True
-    shared_workspace = tmp_path / 'shared-box-workspace' / 'tenants' / 'workspace-a'
-    ap.box_service.default_workspace = str(tmp_path / 'shared-box-workspace')
-    ap.box_service.workspace_host_path = Mock(return_value=str(shared_workspace))
     ap.box_service.create_session = AsyncMock(return_value={'session_id': 'mcp-shared', 'backend_name': None})
-    ap.box_service.build_spec = Mock(return_value='validated-spec')
-    ap.box_service.client = SimpleNamespace(
-        execute=AsyncMock(return_value=SimpleNamespace(ok=True, stderr='', exit_code=0))
-    )
     ap.box_service.start_managed_process = AsyncMock(return_value={})
     ap.box_service.get_managed_process_websocket_connection = AsyncMock(
         return_value=(
@@ -1027,20 +788,14 @@ async def test_init_box_stdio_server_stages_host_path_in_shared_workspace(mcp_mo
         )
     )
 
-    host_path = tmp_path / 'mcp-source'
-    host_path.mkdir()
-    server_file = host_path / 'server.py'
-    server_file.write_text('print("hello")\n', encoding='utf-8')
-
     session = _make_session(
         mcp_module,
         {
-            'name': 'test',
+            'name': 'time',
             'uuid': 'u1',
             'mode': 'stdio',
-            'command': str(host_path / '.venv' / 'bin' / 'python'),
-            'args': [str(server_file)],
-            'box': {'host_path': str(host_path)},
+            'command': 'uvx',
+            'args': ['mcp-server-time'],
         },
         ap=ap,
     )
@@ -1053,20 +808,13 @@ async def test_init_box_stdio_server_stages_host_path_in_shared_workspace(mcp_mo
     session_payload = ap.box_service.create_session.await_args.args[1]
     assert session_payload['session_id'] == 'mcp-shared'
     assert 'host_path' not in session_payload
-    assert ap.box_service.build_spec.call_count == 1
-    assert ap.box_service.build_spec.call_args.kwargs.get('skip_host_mount_validation', False) is False
-    assert ap.box_service.build_spec.call_args.args[0]['host_path'] == str(host_path)
-
-    staged_file = shared_workspace / '.mcp' / 'u1' / 'workspace' / 'server.py'
-    assert staged_file.read_text(encoding='utf-8') == 'print("hello")\n'
-    ap.box_service.workspace_host_path.assert_called_with(session.execution_context)
 
     assert ap.box_service.start_managed_process.await_args.args[0] == session.execution_context
     process_payload = ap.box_service.start_managed_process.await_args.args[2]
     assert process_payload['process_id'] == 'u1'
-    assert process_payload['command'] == 'python'
-    assert process_payload['args'] == ['/workspace/.mcp/u1/workspace/server.py']
-    assert process_payload['cwd'] == '/workspace/.mcp/u1/workspace'
+    assert process_payload['command'] == 'uvx'
+    assert process_payload['args'] == ['mcp-server-time']
+    assert process_payload['cwd'] == '/workspace'
     assert captured_transport == {
         'url': 'ws://box.example/process',
         'headers': {
@@ -1219,8 +967,8 @@ def test_mcp_workspace_helpers_share_pinned_limit_revision_and_session_id(mcp_mo
     )
     first = session._build_box_session_id()
     assert first.endswith('-limits-first-backend-docker')
-    one = session._box_stdio_runtime._build_workspace(host_path=None)
-    two = session._box_stdio_runtime._build_workspace(host_path=None)
+    one = session._box_stdio_runtime._build_workspace()
+    two = session._box_stdio_runtime._build_workspace()
     assert one.session_id == two.session_id == first
     assert one.selected_limits == two.selected_limits == session.sandbox_limits
     changed = _make_session(

@@ -17,7 +17,7 @@ from langbot.pkg.vector.vdb import (
 
 try:
     import pyseekdb
-    from pyseekdb import HNSWConfiguration
+    from pyseekdb import FulltextIndexConfig, HNSWConfiguration, Schema, VectorIndexConfig
 
     SEEKDB_AVAILABLE = True
 except ImportError:
@@ -25,6 +25,78 @@ except ImportError:
 
 SEEKDB_EMBEDDING_MODEL_UUID = 'seekdb-builtin-embedding'
 SEEKDB_EMBEDDING_REQUESTER = 'seekdb-embedding'
+_RRF_K = 60
+_WORD_TOKEN_RE = re.compile(r"[^\W_]+(?:['-][^\W_]+)*")
+_ENGLISH_STOP_WORDS = frozenset(
+    {
+        'the',
+        'and',
+        'for',
+        'with',
+        'did',
+        'does',
+        'was',
+        'were',
+        'are',
+        'is',
+        'what',
+        'when',
+        'where',
+        'who',
+        'how',
+        'why',
+        'has',
+        'have',
+        'had',
+        'can',
+        'could',
+        'would',
+        'should',
+        'will',
+        'about',
+        'from',
+        'that',
+        'this',
+        'into',
+        'over',
+        'her',
+        'his',
+        'she',
+        'he',
+        'they',
+        'them',
+        'their',
+        'you',
+        'your',
+        'our',
+        'not',
+        'but',
+        'all',
+        'any',
+        'been',
+        'being',
+        'more',
+        'most',
+        'some',
+        'such',
+        'than',
+        'too',
+        'very',
+        'in',
+        'on',
+        'at',
+        'to',
+        'of',
+        'by',
+        'as',
+        'or',
+        'an',
+        'it',
+        'be',
+        'do',
+        'a',
+    }
+)
 
 
 class SeekDBVectorDatabase(VectorDatabase):
@@ -154,7 +226,9 @@ class SeekDBVectorDatabase(VectorDatabase):
                 'Ensure add_embeddings is called before any standalone get_or_create_collection.'
             )
 
-        # Create HNSW configuration
+        # Create HNSW + IK max_word full-text schema without built-in embedding
+        # (LangBot manages embeddings externally). ``ik_max_word`` outperforms
+        # SeekDB's default ``ik_smart`` on both Chinese and English full-text recall.
         config = HNSWConfiguration(dimension=vector_size, distance='cosine')
         remember_bounded_mapping(
             self._collection_configs,
@@ -163,12 +237,20 @@ class SeekDBVectorDatabase(VectorDatabase):
             self._runtime_cache_limit,
         )
 
-        # Create collection without embedding function (we manage embeddings externally)
+        schema = Schema(
+            vector_index=VectorIndexConfig(
+                hnsw=config,
+                embedding_function=None,
+            ),
+            fulltext_index=FulltextIndexConfig(
+                analyzer='ik',
+                properties={'ik_mode': 'max_word'},
+            ),
+        )
         coll = await asyncio.to_thread(
             self.client.create_collection,
             name=collection,
-            configuration=config,
-            embedding_function=None,  # Disable automatic embedding
+            schema=schema,
         )
 
         remember_bounded_mapping(
@@ -183,6 +265,39 @@ class SeekDBVectorDatabase(VectorDatabase):
     def _clean_metadata(self, meta: Dict[str, Any]) -> Dict[str, Any]:
         """Keep supported scalar metadata values without altering strings."""
         return {k: v if isinstance(v, (str, int, float, bool)) else str(v) for k, v in meta.items() if v is not None}
+
+    @staticmethod
+    def _sanitize_full_text_query(query_text: str) -> str:
+        """Normalize full-text $contains queries for SeekDB.
+
+        1. Strips ``%`` to work around pyseekdb <= 1.4.1 passing ``params=[]``
+           to PyMySQL ``cursor.execute`` (oceanbase/pyseekdb#304).
+        2. Strips English stopwords and punctuation while preserving meaningful
+           alphanumeric terms and all non-ASCII scripts so OceanBase full-text
+           matching is not diluted by high-frequency words or escaped punctuation.
+        """
+        cleaned_raw = query_text.replace('%', ' ')
+        tokens: list[str] = []
+        fallback_tokens: list[str] = []
+        for raw in _WORD_TOKEN_RE.findall(cleaned_raw):
+            token = raw.strip("'-").casefold()
+            if token.endswith("'s") and len(token) > 2:
+                token = token[:-2]
+            if not token:
+                continue
+            fallback_tokens.append(token)
+            if token.isascii():
+                if token in _ENGLISH_STOP_WORDS:
+                    continue
+                if len(token) < 2 and not token.isdigit():
+                    continue
+            tokens.append(token)
+
+        if tokens:
+            return ' '.join(tokens)
+        if fallback_tokens:
+            return ' '.join(fallback_tokens)
+        return ''
 
     @staticmethod
     def _relevance_scores_to_distances(results: Dict[str, Any]) -> None:
@@ -285,11 +400,12 @@ class SeekDBVectorDatabase(VectorDatabase):
         # and returns relevance scores in the nested ``distances`` field.
         returns_relevance_scores = False
         if search_type == SearchType.FULL_TEXT:
-            if not query_text:
+            sanitized_query = self._sanitize_full_text_query(query_text) if query_text else ''
+            if not sanitized_query:
                 return {'ids': [[]], 'metadatas': [[]], 'distances': [[]]}
 
             query_cfg: Dict[str, Any] = {
-                'where_document': {'$contains': query_text},
+                'where_document': {'$contains': sanitized_query},
                 'n_results': k,
             }
             if filter:
@@ -308,7 +424,8 @@ class SeekDBVectorDatabase(VectorDatabase):
             returns_relevance_scores = True
 
         elif search_type == SearchType.HYBRID:
-            if not query_text:
+            sanitized_query = self._sanitize_full_text_query(query_text) if query_text else ''
+            if not sanitized_query:
                 # Fall back to pure vector search when no text is provided
                 query_kwargs: Dict[str, Any] = {
                     'n_results': k,
@@ -318,37 +435,56 @@ class SeekDBVectorDatabase(VectorDatabase):
                     query_kwargs['where'] = filter
                 results = await asyncio.to_thread(coll.query, **query_kwargs)
             else:
+                candidate_k = max(k * 3, 20)
                 query_cfg = {
-                    'where_document': {'$contains': query_text},
-                    'n_results': k,
+                    'where_document': {'$contains': sanitized_query},
+                    'n_results': candidate_k,
                 }
                 knn_cfg: Dict[str, Any] = {
                     'query_embeddings': query_embedding,
-                    'n_results': k,
+                    'n_results': candidate_k,
                 }
                 if filter:
                     query_cfg['where'] = filter
                     knn_cfg['where'] = filter
 
-                # Apply vector_weight via pyseekdb's native boost parameter
+                # Apply vector_weight via SeekDB's weighted RRF (weights order:
+                # [query_weight, knn_weight]) instead of field ``boost``, which
+                # is a no-op inside SQL ``RANK() OVER (...)``.
+                rrf_cfg: Dict[str, Any] = {'rank_constant': _RRF_K}
                 if vector_weight is not None:
-                    knn_cfg['boost'] = vector_weight
-                    query_cfg['boost'] = 1.0 - vector_weight
+                    clamped_weight = max(0.0, min(1.0, float(vector_weight)))
+                    rrf_cfg['weights'] = [1.0 - clamped_weight, clamped_weight]
+
                 self.ap.logger.info(
                     f"SeekDB hybrid fusion config in '{collection}': "
-                    f'vector_weight={vector_weight}, '
-                    f'knn_boost={knn_cfg.get("boost", 1.0)}, '
-                    f'query_boost={query_cfg.get("boost", 1.0)}'
+                    f'vector_weight={vector_weight}, candidate_k={candidate_k}, rrf={rrf_cfg}'
                 )
 
-                results = await asyncio.to_thread(
-                    coll.hybrid_search,
-                    query=query_cfg,
-                    knn=knn_cfg,
-                    rank={'rrf': {}},
-                    n_results=k,
-                    include=['documents', 'metadatas'],
-                )
+                try:
+                    results = await asyncio.to_thread(
+                        coll.hybrid_search,
+                        query=query_cfg,
+                        knn=knn_cfg,
+                        rank={'rrf': rrf_cfg},
+                        n_results=k,
+                        include=['documents', 'metadatas'],
+                    )
+                except ValueError as exc:
+                    if 'weighted rrf' not in str(exc).lower() or 'weights' not in rrf_cfg:
+                        raise
+                    self.ap.logger.warning(
+                        f"SeekDB weighted RRF unsupported on server for '{collection}', "
+                        f'falling back to unweighted RRF: {exc}'
+                    )
+                    results = await asyncio.to_thread(
+                        coll.hybrid_search,
+                        query=query_cfg,
+                        knn=knn_cfg,
+                        rank={'rrf': {'rank_constant': _RRF_K}},
+                        n_results=k,
+                        include=['documents', 'metadatas'],
+                    )
                 returns_relevance_scores = True
                 self.ap.logger.info(
                     f"SeekDB hybrid search in '{collection}' returned {len(results.get('ids', [[]])[0])} results."

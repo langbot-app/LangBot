@@ -36,6 +36,7 @@ from langbot_plugin.cli.run.handler import (
 )
 from langbot_plugin.entities.io.actions.enums import RuntimeToPluginAction
 from langbot_plugin.entities.io.context import ActionContext, InstallationBinding
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 
 from tests.helpers.protocol import ProtocolConnection, ProtocolSession
 
@@ -92,6 +93,12 @@ class FakeComponentContainer:
             component_class=component_class,
         )
         self.component_instance = component_instance
+
+
+class FakeStdioConnection(ProtocolConnection, StdioConnection):
+    def __init__(self):
+        ProtocolConnection.__init__(self)
+        self.expecting_eof = False
 
 
 class FakePage(Page):
@@ -821,6 +828,27 @@ async def test_plugin_runtime_handler_shutdown_schedules_callback():
         await asyncio.wait_for(called.wait(), timeout=1)
 
     assert response["data"] == {}
+
+
+async def test_plugin_runtime_handler_marks_stdio_shutdown_before_callback():
+    handler, _initialized = _handler()
+    connection = FakeStdioConnection()
+    handler.conn = connection
+    observed: list[bool] = []
+    called = asyncio.Event()
+
+    async def shutdown():
+        observed.append(connection.expecting_eof)
+        called.set()
+
+    handler.shutdown_callback = shutdown
+
+    async with ProtocolSession(handler) as session:
+        response = await session.request(RuntimeToPluginAction.SHUTDOWN.value)
+        await asyncio.wait_for(called.wait(), timeout=1)
+
+    assert response["data"] == {}
+    assert observed == [True]
 
 
 async def test_plugin_runtime_handler_coalesces_shutdown_callbacks():

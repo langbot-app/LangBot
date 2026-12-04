@@ -108,6 +108,7 @@ export type WorkspaceLimits = Partial<
 
 export interface WorkspaceSandboxSettings {
   limits?: WorkspaceLimits;
+  limit_defaults?: Partial<Record<keyof WorkspaceLimits, number | null>>;
   limit_caps?: WorkspaceLimits;
   e2b?: Omit<E2BConfigInput, 'api_key'> & {
     api_key_configured: boolean;

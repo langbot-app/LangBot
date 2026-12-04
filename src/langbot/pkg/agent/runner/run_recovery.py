@@ -11,14 +11,9 @@ from langbot_plugin.api.entities.builtin.platform import entities as platform_en
 from langbot_plugin.api.entities.builtin.platform import events as platform_events
 
 from ...api.http.context import ExecutionContext
-from ...pipeline.extension_preferences import normalize_extension_preferences
-from .config_resolver import RunnerConfigResolver
-from .config_schema import extract_prompt_config, uses_host_tools
-from .execution_context import build_execution_query, project_mcp_resource_config
 from .host_models import AgentEventEnvelope
-from .query_entry_adapter import QueryEntryAdapter
-from .run_ledger_store import RunLedgerStore, TERMINAL_STATUSES
-from .resource_policy import ResourcePolicyProjector
+from .pipeline_entry import build_pipeline_query
+from .run_ledger_store import RunLedgerStore, TERMINAL_STATUSES, TerminalWriteDeferred
 
 
 class _RecoveryDeliveryAdapter:
@@ -138,48 +133,7 @@ async def dispatch_recovery(ap, source, *, resume=False, from_sequence=None, rea
         pipeline = await ap.pipeline_service.get_pipeline(context, processor_id, include_secret=True)
         if not pipeline:
             raise ValueError('Pipeline is no longer available in this Workspace')
-        query = build_execution_query(event, [], context)
-        query.pipeline_config = pipeline['config']
-        query.pipeline_uuid = processor_id
-        prefs = normalize_extension_preferences(pipeline.get('extensions_preferences', {}))
-        bound_plugins = (
-            None if prefs['enable_all_plugins'] else [f'{p["author"]}/{p["name"]}' for p in prefs['plugins']]
-        )
-        query.variables['_pipeline_bound_plugins'] = bound_plugins
-        query.variables['_pipeline_bound_mcp_servers'] = (
-            None if prefs['enable_all_mcp_servers'] else prefs['mcp_servers']
-        )
-        query.variables['_pipeline_bound_skills'] = None if prefs['enable_all_skills'] else prefs['skills']
-        query.variables['_pipeline_workspace_operations'] = prefs['workspace_operations']
-        query.variables['_pipeline_allowed_platform_tools'] = prefs['allowed_platform_tools']
-        runner_id = RunnerConfigResolver.resolve_runner_id(pipeline['config'])
-        runner_config = RunnerConfigResolver.resolve_runner_config(pipeline['config'], runner_id)
-        descriptor = await orchestrator.registry.get(context, runner_id, bound_plugins)
-        query.variables['_pipeline_mcp_resource_attachments'] = runner_config.get(
-            'mcp-resources', prefs['mcp_resources']
-        )
-        query.variables['_pipeline_mcp_resource_agent_read_enabled'] = runner_config.get(
-            'mcp-resource-agent-read-enabled', prefs['mcp_resource_agent_read_enabled']
-        )
-        if uses_host_tools(descriptor):
-            from ...provider.tools.toolmgr import ToolManager
-
-            catalog = await ap.tool_mgr.get_resolved_tool_catalog(
-                context,
-                bound_plugins,
-                query.variables['_pipeline_bound_mcp_servers'],
-                include_skill_authoring=True,
-                include_mcp_resource_tools=query.variables['_pipeline_mcp_resource_agent_read_enabled'],
-            )
-            policy = ResourcePolicyProjector.from_runner_config(
-                runner_config, resolved_tool_names=ResourcePolicyProjector.extract_tool_names(catalog)
-            )
-            catalog = ResourcePolicyProjector.filter_tools(catalog, policy)
-            ToolManager.bind_query_tool_sources(query, catalog)
-            query.use_funcs = ToolManager.tools_from_catalog(catalog)
-        binding = orchestrator.binding_resolver.resolve_one(
-            event, [QueryEntryAdapter.config_to_agent_config(query, runner_id)]
-        )
+        query, binding, bound_plugins = await build_pipeline_query(ap, context, event, processor_id, pipeline)
     else:
         agent = await ap.agent_service.get_agent(context, processor_id)
         if not agent or agent.get('kind') != authorization.get('processor_type'):
@@ -192,15 +146,6 @@ async def dispatch_recovery(ap, source, *, resume=False, from_sequence=None, rea
         raise ValueError('Processor Runner has changed; submit a new request')
     binding.binding_id = source['binding_id']
     descriptor = await orchestrator.registry.get(context, binding.runner_id, bound_plugins)
-    if query is not None:
-        from langbot_plugin.api.entities.builtin.provider.prompt import Prompt
-        from langbot_plugin.api.entities.builtin.provider.message import Message
-
-        query.prompt = Prompt(
-            name='default',
-            messages=[Message(**item) for item in extract_prompt_config(descriptor, binding.runner_config, [])],
-        )
-        project_mcp_resource_config(query, binding.runner_config)
     if resume and descriptor.raw_manifest.get('metadata', {}).get('supports_resume') is not True:
         raise ValueError('This Runner does not support checkpoint resume')
     events, sequence = await _resume_events(store, source['run_id'], from_sequence) if resume else ([], None)
@@ -275,6 +220,8 @@ async def dispatch_recovery(ap, source, *, resume=False, from_sequence=None, rea
 
                     if output_pipeline is not None and isinstance(result, Message):
                         await output_pipeline.deliver_runner_result(query, result)
+        except TerminalWriteDeferred:
+            raise
         except BaseException as exc:
             latest = await store.get_run(run_id)
             if latest and latest['status'] not in TERMINAL_STATUSES:

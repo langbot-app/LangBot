@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 import json
 import sqlalchemy
@@ -64,8 +65,12 @@ class PipelineService:
         from ....utils import paths as path_utils
 
         template_path = path_utils.get_resource_path('templates/default-pipeline-config.json')
-        with open(template_path, 'r', encoding='utf-8') as f:
-            config = json.load(f)
+
+        def load_template(path):
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+
+        config = await asyncio.to_thread(load_template, template_path)
 
         registry = getattr(self.ap, 'runner_registry', None)
         if registry is None:
@@ -199,6 +204,8 @@ class PipelineService:
         runner_id: str | None = None,
     ) -> str:
         workspace_uuid = require_workspace_uuid(context)
+        if not isinstance(pipeline_data.get('name'), str) or not pipeline_data['name'].strip():
+            raise ValueError('name is required and must be a non-empty string')
         if 'extensions_preferences' in pipeline_data:
             self._validate_extension_preferences(pipeline_data['extensions_preferences'])
         if 'config' in pipeline_data:
@@ -257,6 +264,58 @@ class PipelineService:
         await self.ap.pipeline_mgr.load_pipeline(context, pipeline)
 
         return pipeline_data['uuid']
+
+    async def configure_local_agent(
+        self,
+        context: TenantContext,
+        pipeline_uuid: str,
+        model_uuid: str,
+        system_prompt: str,
+        knowledge_base_uuids: list[str],
+    ) -> str:
+        pipeline = await self.get_pipeline(context, pipeline_uuid, include_secret=True)
+        if pipeline is None:
+            raise WorkspaceNotFoundError('Pipeline not found')
+        await self.ap.model_mgr.get_model_by_uuid(context, model_uuid)
+        for kb_uuid in knowledge_base_uuids:
+            if await self.ap.knowledge_service.get_knowledge_base(context, kb_uuid) is None:
+                raise WorkspaceNotFoundError('Knowledge base not found')
+
+        runner_id = 'plugin:langbot-team/LocalAgent/default'
+
+        def section(parent, key):
+            value = parent.get(key)
+            return value if isinstance(value, dict) else {}
+
+        ai = copy.deepcopy(section(pipeline['config'], 'ai'))
+        runner = section(ai, 'runner')
+        configs = section(ai, 'runner_config')
+        local = section(configs, runner_id)
+        model = section(local, 'model')
+        local['model'] = {
+            'primary': model_uuid,
+            'fallbacks': model.get('fallbacks') if isinstance(model.get('fallbacks'), list) else [],
+            'reasoning': section(model, 'reasoning'),
+        }
+        local['prompt'] = [{'role': 'system', 'content': system_prompt}]
+        local['knowledge-bases'] = knowledge_base_uuids
+        ai['runner'] = {'id': runner_id, 'expire-time': runner.get('expire-time', 0)}
+        ai['runner_config'] = {**configs, runner_id: local}
+        ai.pop('local-agent', None)
+        update = {'config': {'ai': ai}}
+        prefs = pipeline.get('extensions_preferences')
+        if isinstance(prefs, dict) and prefs.get('enable_all_plugins') is False:
+            plugins = prefs.get('plugins') if isinstance(prefs.get('plugins'), list) else []
+            if not any(
+                isinstance(p, dict) and p.get('author') == 'langbot-team' and p.get('name') == 'LocalAgent'
+                for p in plugins
+            ):
+                update['extensions_preferences'] = {
+                    **prefs,
+                    'plugins': [*plugins, {'author': 'langbot-team', 'name': 'LocalAgent'}],
+                }
+        await self.update_pipeline(context, pipeline_uuid, update)
+        return pipeline_uuid
 
     async def update_pipeline(self, context: TenantContext, pipeline_uuid: str, pipeline_data: dict) -> None:
         workspace_uuid = require_workspace_uuid(context)
@@ -454,6 +513,7 @@ class PipelineService:
             'available_workspace_operations': catalog['workspace_operations'],
             'available_platform_tools': platform_tool_catalog(),
             'allowed_platform_tools': prefs.get('allowed_platform_tools', []),
+            'allow_reminders': prefs.get('allow_reminders', True) is not False,
             'domains': catalog['domains'],
         }
 
@@ -471,6 +531,7 @@ class PipelineService:
         mcp_resource_agent_read_enabled: bool | None = None,
         workspace_operations: list[str] | None = None,
         allowed_platform_tools: list[str] | None = None,
+        allow_reminders: bool | None = None,
     ) -> None:
         """Update the bound plugins and MCP servers for a pipeline"""
         workspace_uuid = require_workspace_uuid(context)
@@ -538,6 +599,8 @@ class PipelineService:
         old_ops = extensions_preferences.get('workspace_operations', [])
         if allowed_platform_tools is not None:
             extensions_preferences['allowed_platform_tools'] = sorted(set(allowed_platform_tools))
+        if allow_reminders is not None:
+            extensions_preferences['allow_reminders'] = allow_reminders is True
         if workspace_operations is not None:
             extensions_preferences['workspace_operations'] = validate_operation_preferences(
                 self.ap, context, old_ops, workspace_operations

@@ -8,6 +8,7 @@ import pytest
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.http.service.skill import SkillService
+from langbot.pkg.skill.repository import SkillRepository
 
 
 _CONTEXT = ExecutionContext(
@@ -18,9 +19,7 @@ _CONTEXT = ExecutionContext(
 
 
 def _workspace_service():
-    return SimpleNamespace(
-        get_execution_binding=AsyncMock(return_value=SimpleNamespace(instance_uuid=_CONTEXT.instance_uuid))
-    )
+    return SimpleNamespace(get_execution_binding=AsyncMock(return_value=_CONTEXT))
 
 
 class TestSkillRepositoryBoundary:
@@ -105,6 +104,16 @@ class TestSkillRepositoryBoundary:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('payload', [None, [], 'x', 123])
+    async def test_create_and_update_reject_non_object_payloads(self, payload):
+        service = SkillService(self._ap_with_repository())
+
+        with pytest.raises(ValueError, match='JSON object required'):
+            await service.create_skill(_CONTEXT, payload)
+        with pytest.raises(ValueError, match='JSON object required'):
+            await service.update_skill(_CONTEXT, 'x', payload)
+
+    @pytest.mark.asyncio
     async def test_get_skill_returns_repository_revision(self):
         ap = self._ap_with_repository()
         service = SkillService(ap)
@@ -173,3 +182,69 @@ class TestGithubSkillArchiveLimits:
                     'repo-main/skill',
                     'safe',
                 )
+
+
+@pytest.fixture
+def upload_service(tmp_path):
+    ap = SimpleNamespace(
+        workspace_service=_workspace_service(),
+        instance_config=SimpleNamespace(data={'skills': {'root': str(tmp_path / 'skills')}}),
+    )
+    ap.skill_repository = SkillRepository(ap)
+    return SkillService(ap)
+
+
+def _skill_zip(manifest, *resources):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as archive:
+        archive.writestr(zipfile.ZipInfo('sample/SKILL.md'), manifest)
+        for name, content in resources:
+            archive.writestr(zipfile.ZipInfo(name), content)
+    return buffer.getvalue()
+
+
+def _manifest(description):
+    return f'---\nname: sample\ndescription: {description}\n---\n\nRead the guide.'
+
+
+@pytest.mark.asyncio
+async def test_zip_upload_previews_then_publishes_at_description_limit(upload_service):
+    description = 'x' * 1024
+    archive = _skill_zip(_manifest(description), ('sample/guide.txt', 'Verified resource.'))
+    upload = {'filename': 'bundle.zip', 'file_bytes': archive}
+
+    preview = await upload_service.preview_install_from_zip_upload(_CONTEXT, **upload)
+    assert [(item['name'], item['description']) for item in preview] == [('sample', description)]
+    assert await upload_service.list_skills(_CONTEXT) == []
+
+    installed = await upload_service.install_from_zip_upload(_CONTEXT, **upload)
+    assert [(item['name'], item['instructions']) for item in installed] == [('sample', 'Read the guide.')]
+    current = await upload_service.get_skill(_CONTEXT, 'sample')
+    assert current['description'] == description
+    assert current['revision'] == installed[0]['revision']
+    resource = await upload_service.read_skill_file(_CONTEXT, 'sample', 'guide.txt')
+    assert resource['content'] == 'Verified resource.'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('archive', 'reason'),
+    [
+        pytest.param(b'plain text', r'valid \.zip archive', id='malformed-archive'),
+        pytest.param(_skill_zip(b'\xff'), 'not valid UTF-8', id='non-utf8-manifest'),
+        pytest.param(_skill_zip('---\n- sample\n---\nBody.'), 'must declare a frontmatter name', id='yaml-sequence'),
+        pytest.param(_skill_zip(_manifest('x' * 1025)), 'description cannot exceed 1024', id='description-over-limit'),
+        pytest.param(_skill_zip(_manifest('Sample'), ('../', b'')), 'unsafe path', id='parent-directory'),
+        pytest.param(
+            _skill_zip(_manifest('Sample'), ('sample/guide.txt', 'one'), ('sample/./guide.txt', 'two')),
+            'duplicate path',
+            id='duplicate-destination',
+        ),
+    ],
+)
+async def test_invalid_zip_is_rejected_by_preview_and_install(upload_service, archive, reason):
+    upload = {'filename': 'bundle.zip', 'file_bytes': archive}
+    for operation in (upload_service.preview_install_from_zip_upload, upload_service.install_from_zip_upload):
+        with pytest.raises(ValueError, match=reason):
+            await operation(_CONTEXT, **upload)
+        assert await upload_service.list_skills(_CONTEXT) == []

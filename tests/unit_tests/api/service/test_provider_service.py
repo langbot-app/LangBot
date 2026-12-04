@@ -24,12 +24,9 @@ from langbot.pkg.api.http.service.provider import ModelProviderService
 from langbot.pkg.entity.persistence.model import (
     ModelProvider,
     LLMModel,
-    EmbeddingModel,
-    RerankModel,
-    ASRModel,
-    TTSModel,
 )
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
+from langbot.pkg.entity.errors import provider as provider_errors
 
 
 pytestmark = pytest.mark.asyncio
@@ -327,6 +324,26 @@ class TestModelProviderServiceCreateProvider:
         ap.model_mgr.load_provider.assert_awaited_once_with(WORKSPACE_UUID, expected)
         ap.model_mgr.cache_provider.assert_awaited_once_with(WORKSPACE_UUID, runtime_provider)
 
+    @pytest.mark.parametrize('payload', [None, [], 'x', 123])
+    async def test_create_provider_rejects_non_object_payload(self, payload):
+        with pytest.raises(ValueError, match='JSON object required'):
+            await ModelProviderService(SimpleNamespace()).create_provider(WORKSPACE_UUID, payload)
+
+    @pytest.mark.parametrize(
+        'payload',
+        [
+            {'name': [], 'requester': 'openai'},
+            {'name': 'Provider', 'requester': {}, 'base_url': ''},
+            {'name': 'Provider', 'requester': 'openai', 'base_url': {}},
+            {'name': 'Provider', 'requester': 'openai', 'api_keys': 1},
+            {'name': 'Provider'},
+            {'name': 'Provider', 'requester': ''},
+        ],
+    )
+    async def test_create_provider_rejects_invalid_fields(self, payload):
+        with pytest.raises(ValueError):
+            await ModelProviderService(SimpleNamespace()).create_provider(WORKSPACE_UUID, payload)
+
     async def test_create_provider_loads_to_runtime(self):
         """Loads provider to runtime model_mgr."""
         # Setup
@@ -388,14 +405,35 @@ class TestModelProviderServiceUpdateProvider:
 
         # Verify - reload called
         ap.model_mgr.reload_provider.assert_awaited_once_with(WORKSPACE_UUID, 'existing-uuid')
-        ap.persistence_mgr.execute_async.assert_awaited_once()
-        statement = ap.persistence_mgr.execute_async.await_args.args[0]
-        assert statement.is_update
-        assert 'uuid' not in statement.compile().params
-        assert statement.compile().params.get('name') == 'Updated Name'
-        assert statement.whereclause.compare(
+        result = ap.persistence_mgr.execute_async.await_args.args[0]
+        assert result.is_update
+        assert 'uuid' not in result.compile().params
+        assert result.compile().params.get('name') == 'Updated Name'
+        assert result.whereclause.compare(
             sqlalchemy.and_(ModelProvider.uuid == 'existing-uuid', ModelProvider.workspace_uuid == WORKSPACE_UUID)
         )
+
+    @pytest.mark.parametrize('payload', [None, [], 'x', 123])
+    async def test_update_provider_rejects_non_object_payload(self, payload):
+        with pytest.raises(ValueError, match='JSON object required'):
+            await ModelProviderService(SimpleNamespace()).update_provider(WORKSPACE_UUID, 'provider', payload)
+
+    @pytest.mark.parametrize('payload', [{'name': []}, {'requester': {}}, {'base_url': {}}, {'api_keys': True}])
+    async def test_update_provider_rejects_invalid_fields(self, payload):
+        with pytest.raises(ValueError):
+            await ModelProviderService(SimpleNamespace()).update_provider(WORKSPACE_UUID, 'provider', payload)
+
+    async def test_update_provider_maps_concurrent_reload_delete_to_not_found(self):
+        ap = SimpleNamespace(
+            persistence_mgr=SimpleNamespace(execute_async=AsyncMock()),
+            model_mgr=SimpleNamespace(
+                reload_provider=AsyncMock(side_effect=provider_errors.ProviderNotFoundError('provider'))
+            ),
+        )
+
+        with pytest.raises(WorkspaceNotFoundError, match='Provider not found'):
+            await ModelProviderService(ap).update_provider(WORKSPACE_UUID, 'provider', {'name': 'Updated'})
+        ap.model_mgr.reload_provider.assert_awaited_once_with(WORKSPACE_UUID, 'provider')
 
     async def test_update_provider_reloads_runtime(self):
         """Reloads provider in runtime after update."""
@@ -457,35 +495,13 @@ class TestModelProviderServiceGetProviderModelCounts:
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
 
-        # Mock scalar results for counts
-        llm_result = Mock()
-        llm_result.scalar = Mock(return_value=3)
-        embedding_result = Mock()
-        embedding_result.scalar = Mock(return_value=2)
-        rerank_result = Mock()
-        rerank_result.scalar = Mock(return_value=1)
-
-        results_by_table = {
-            LLMModel.__tablename__: (LLMModel, llm_result),
-            EmbeddingModel.__tablename__: (EmbeddingModel, embedding_result),
-            RerankModel.__tablename__: (RerankModel, rerank_result),
-            ASRModel.__tablename__: (ASRModel, Mock(scalar=Mock(return_value=4))),
-            TTSModel.__tablename__: (TTSModel, Mock(scalar=Mock(return_value=5))),
-        }
-
-        async def mock_execute(query):
-            model_type, result = results_by_table[query.get_final_froms()[0].name]
-            assert query.whereclause.compare(
-                sqlalchemy.and_(
-                    model_type.provider_uuid == 'provider-uuid', model_type.workspace_uuid == WORKSPACE_UUID
-                )
-            )
-            return result
-
-        ap.persistence_mgr.execute_async = AsyncMock(side_effect=mock_execute)
+        result = Mock()
+        result.first.return_value = SimpleNamespace(
+            llm_count=3, embedding_count=2, rerank_count=1, asr_count=4, tts_count=5
+        )
+        ap.persistence_mgr.execute_async = AsyncMock(return_value=result)
 
         service = ModelProviderService(ap)
-        service.get_provider = AsyncMock(return_value={'uuid': 'provider-uuid'})
 
         # Execute
         result = await service.get_provider_model_counts(WORKSPACE_UUID, 'provider-uuid')
@@ -504,12 +520,13 @@ class TestModelProviderServiceGetProviderModelCounts:
         ap.persistence_mgr = SimpleNamespace()
 
         zero_result = Mock()
-        zero_result.scalar = Mock(return_value=0)
+        zero_result.first.return_value = SimpleNamespace(
+            llm_count=0, embedding_count=0, rerank_count=0, asr_count=0, tts_count=0
+        )
 
         ap.persistence_mgr.execute_async = AsyncMock(return_value=zero_result)
 
         service = ModelProviderService(ap)
-        service.get_provider = AsyncMock(return_value={'uuid': 'empty-provider'})
 
         # Execute
         result = await service.get_provider_model_counts(WORKSPACE_UUID, 'empty-provider')

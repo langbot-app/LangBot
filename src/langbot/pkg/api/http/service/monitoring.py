@@ -5,6 +5,7 @@ import uuid
 import datetime
 import functools
 import json
+import math
 from contextlib import asynccontextmanager
 import sqlalchemy
 
@@ -12,12 +13,14 @@ from ....core import app
 from ....persistence.dialect import time_bucket, upsert_insert
 from ....entity.persistence import agent as persistence_agent
 from ....entity.persistence import monitoring as persistence_monitoring
+from ....entity.persistence import workflow as persistence_workflow
 from ....entity.persistence import agent_run as persistence_agent_run
 from ....entity.persistence import agent_interaction as persistence_agent_interaction
 from ....entity.persistence.pipeline import LegacyPipeline
 from ....entity.persistence.event_log import EventLog
 from ....storage.media import MediaCache
 from ....utils import constants
+from ...secrets import redact_secrets
 from ..authz import WorkspaceRequiredError
 from ..context import ExecutionContext
 from .tenant import TenantContext, require_workspace_uuid
@@ -70,8 +73,15 @@ _PIPELINE_STATUS_GROUP = {
 EXECUTION_HANDLINGS = ('ai', 'command', 'plugin', 'policy')
 
 
+_WORKFLOW_STATUS_GROUP = {
+    'running': 'running',
+    'completed': 'completed',
+    'failed': 'failed',
+}
+
+
 def _status_group(status: str, source: str) -> str:
-    table = _AGENT_STATUS_GROUP if source == 'agent' else _PIPELINE_STATUS_GROUP
+    table = {'agent': _AGENT_STATUS_GROUP, 'workflow': _WORKFLOW_STATUS_GROUP}.get(source, _PIPELINE_STATUS_GROUP)
     return table.get(status, status)
 
 
@@ -88,23 +98,41 @@ def _percentile_ms(values: list[float], fraction: float) -> int | None:
     """Nearest-rank percentile (ms) over a non-empty, prefix-sorted list."""
     if not values:
         return None
-    rank = max(1, min(len(values), int(round(fraction * len(values)))))
+    rank = max(1, min(len(values), math.ceil(fraction * len(values))))
     return int(round(values[rank - 1]))
 
 
-def _collect_text(node, out: list[str], depth: int = 0) -> None:
-    """Best-effort extraction of human text from a serialised message chain."""
+def _message_text_parts(node, depth: int = 0):
+    """Yield text fragments in message-chain order."""
     if depth > 6:
         return
     if isinstance(node, dict):
         for key, value in node.items():
             if key == 'text' and isinstance(value, str):
-                out.append(value)
+                yield value
             elif isinstance(value, (dict, list)):
-                _collect_text(value, out, depth + 1)
+                yield from _message_text_parts(value, depth + 1)
     elif isinstance(node, list):
         for item in node:
-            _collect_text(item, out, depth + 1)
+            yield from _message_text_parts(item, depth + 1)
+
+
+def _parsed_message_preview(parsed, limit: int, raw: str | None = None) -> str:
+    parts = []
+    remaining = limit
+    for part in _message_text_parts(parsed):
+        text = part.strip()
+        if not text:
+            continue
+        if parts:
+            remaining -= 1
+        parts.append(text[:remaining])
+        remaining -= len(parts[-1])
+        if remaining == 0:
+            break
+    if parts:
+        return ' '.join(parts)
+    return (raw if raw is not None else json.dumps(parsed, ensure_ascii=False))[:limit]
 
 
 def _message_preview(raw: str | None, limit: int = 160) -> str:
@@ -114,10 +142,7 @@ def _message_preview(raw: str | None, limit: int = 160) -> str:
         parsed = json.loads(raw)
     except (TypeError, ValueError):
         return raw[:limit]
-    parts: list[str] = []
-    _collect_text(parsed, parts)
-    text = ' '.join(part.strip() for part in parts if part.strip())
-    return (text or raw)[:limit]
+    return _parsed_message_preview(parsed, limit, raw)
 
 
 def _normalize_user_id(value: str | int | None) -> str | None:
@@ -185,7 +210,7 @@ class MonitoringService(ExecutionDetailsMixin):
             yield uow.session
 
     def _summary_writer(self):
-        return SessionSummaryWriter(self.ap.persistence_mgr.get_db_engine().dialect.name)
+        return SessionSummaryWriter(self.ap.persistence_mgr.get_db_engine())
 
     @asynccontextmanager
     async def _summary_write_session(self, workspace: str, operation='monitoring.summary'):
@@ -389,6 +414,24 @@ class MonitoringService(ExecutionDetailsMixin):
                 persistence_monitoring.MonitoringFeedback.timestamp,
                 persistence_monitoring.MonitoringFeedback.id,
             ),
+            (
+                'workflow_execution_steps',
+                persistence_workflow.WorkflowExecutionStep,
+                persistence_workflow.WorkflowExecutionStep.started_at,
+                persistence_workflow.WorkflowExecutionStep.id,
+            ),
+            (
+                'workflow_executions',
+                persistence_workflow.WorkflowExecution,
+                persistence_workflow.WorkflowExecution.started_at,
+                persistence_workflow.WorkflowExecution.uuid,
+            ),
+            (
+                'workflow_memory',
+                persistence_workflow.WorkflowMemory,
+                persistence_workflow.WorkflowMemory.expires_at,
+                persistence_workflow.WorkflowMemory.id,
+            ),
         ]
 
         async def delete_records() -> dict[str, int]:
@@ -414,9 +457,7 @@ class MonitoringService(ExecutionDetailsMixin):
         else:
             deleted_counts = await delete_records()
 
-        from ....persistence.sqlite_reclamation import reclaim_free_pages
-
-        await reclaim_free_pages(self.ap.persistence_mgr.get_db_engine())
+        await self.ap.persistence_mgr.reclaim_storage()
         return deleted_counts
 
     async def _delete_expired_in_batches(
@@ -530,10 +571,13 @@ class MonitoringService(ExecutionDetailsMixin):
         if isinstance(payload, str):
             text = payload
         else:
+            structured = isinstance(payload, (dict, list, tuple))
             try:
-                text = json.dumps(payload, ensure_ascii=False, default=str)
+                value = redact_secrets(payload) if structured else payload
+                text = json.dumps(value, ensure_ascii=False, default=str)
             except Exception:
-                text = str(payload)
+                # A raw repr of an unencodable container may expose its credentials.
+                text = '[unserializable tool payload]' if structured else str(payload)
 
         if len(text) <= max_length:
             return text
@@ -1122,9 +1166,10 @@ class MonitoringService(ExecutionDetailsMixin):
         if hasattr(model, 'message_id'):
             return sqlalchemy.or_(model.message_id.in_(runs), model.message_id.in_(message_ids))
         if model is persistence_monitoring.MonitoringSession:
+            session_key = sqlalchemy.tuple_(model.bot_id, model.session_id)
             return sqlalchemy.or_(
-                model.session_id.in_(sqlalchemy.select(roots.session_id).where(*root_conditions)),
-                model.session_id.in_(sqlalchemy.select(Run.conversation_id).where(*run_conditions)),
+                session_key.in_(sqlalchemy.select(roots.bot_id, roots.session_id).where(*root_conditions)),
+                session_key.in_(sqlalchemy.select(Run.bot_id, Run.conversation_id).where(*run_conditions)),
             )
         return sqlalchemy.false()
 
@@ -1210,6 +1255,8 @@ class MonitoringService(ExecutionDetailsMixin):
             MonitoringMessage.workspace_uuid == workspace_uuid,
             # Assistant replies are outputs of a query, not an execution of their own.
             sqlalchemy.or_(MonitoringMessage.role.is_(None), MonitoringMessage.role != 'assistant'),
+            # A message a workflow handled is listed as that workflow's run.
+            ~sqlalchemy.func.coalesce(MonitoringMessage.handled_by, '').like('workflow:%'),
         ]
         if bot_ids:
             conditions.append(MonitoringMessage.bot_id.in_(bot_ids))
@@ -1225,6 +1272,95 @@ class MonitoringService(ExecutionDetailsMixin):
             debug_condition = self._debug_pipeline_condition(MonitoringMessage)
             conditions.append(debug_condition if debug else sqlalchemy.not_(debug_condition))
         return conditions
+
+    def _workflow_execution_conditions(
+        self,
+        workspace_uuid: str,
+        *,
+        bot_ids: list[str] | None = None,
+        processor_ids: list[str] | None = None,
+        statuses: list[str] | None = None,
+        start_time: datetime.datetime | None = None,
+        end_time: datetime.datetime | None = None,
+        debug: bool | None = None,
+    ) -> list:
+        """Runs of workflows; test runs from the editor are the debug ones."""
+        Run = persistence_workflow.WorkflowExecution
+        conditions = [Run.workspace_uuid == workspace_uuid]
+        if bot_ids:
+            conditions.append(Run.bot_uuid.in_(bot_ids))
+        if processor_ids:
+            conditions.append(Run.workflow_uuid.in_(processor_ids))
+        if statuses is not None:
+            conditions.append(Run.status.in_(statuses) if statuses else sqlalchemy.false())
+        if start_time:
+            conditions.append(Run.started_at >= start_time)
+        if end_time:
+            conditions.append(Run.started_at <= end_time)
+        if debug is not None:
+            conditions.append(Run.trigger == 'test' if debug else Run.trigger != 'test')
+        return conditions
+
+    @staticmethod
+    def _raw_workflow_statuses(groups: list[str] | None) -> list[str] | None:
+        if not groups:
+            return None
+        return [status for status, mapped in _WORKFLOW_STATUS_GROUP.items() if mapped in groups]
+
+    async def _workflow_names(self, workspace_uuid: str, rows: list) -> dict[str, tuple[str, str]]:
+        ids = {row.workflow_uuid for row in rows} - {None, ''}
+        if not ids:
+            return {}
+        Workflow = persistence_workflow.Workflow
+        result = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.select(Workflow.uuid, Workflow.name, Workflow.emoji).where(
+                Workflow.workspace_uuid == workspace_uuid, Workflow.uuid.in_(ids)
+            )
+        )
+        return {row.uuid: (row.name, row.emoji) for row in self._model_rows(result)}
+
+    def _serialize_workflow_execution(self, row, names: dict | None = None, *, summary_only=False) -> dict:
+        name, emoji = (names or {}).get(row.workflow_uuid, (None, None))
+        started_at_ms = _epoch_ms(row.started_at)
+        finished_at_ms = _epoch_ms(row.finished_at)
+        duration_ms = (
+            int(round((row.finished_at - row.started_at).total_seconds() * 1000))
+            if row.started_at and row.finished_at
+            else None
+        )
+        preview = '' if summary_only else str(getattr(row, 'input_text', '') or '')[:200]
+        return {
+            'source': 'workflow',
+            'id': row.uuid,
+            'event_id': None,
+            'status': row.status,
+            'status_group': _status_group(row.status, 'workflow'),
+            'title': name or preview,
+            'target_kind': 'workflow',
+            'target_id': row.workflow_uuid,
+            'target_name': name,
+            'target_emoji': emoji,
+            'trigger': row.trigger,
+            'bot_id': row.bot_uuid,
+            'bot_name': None,
+            'pipeline_id': None,
+            'pipeline_name': None,
+            'runner_id': None,
+            'conversation_id': row.session_id,
+            'session_id': row.session_id,
+            'created_at_ms': started_at_ms,
+            'started_at_ms': started_at_ms,
+            'finished_at_ms': finished_at_ms,
+            'duration_ms': duration_ms,
+            'usage': None,
+            'cost': None,
+            'queue_name': None,
+            'debug': row.trigger == 'test',
+            'has_error': row.status == 'failed',
+            'status_reason': getattr(row, 'error', None),
+            'input_preview': preview,
+            'handling': 'ai',
+        }
 
     @staticmethod
     def _raw_agent_statuses(groups: list[str] | None) -> list[str] | None:
@@ -1332,7 +1468,7 @@ class MonitoringService(ExecutionDetailsMixin):
             'debug': is_debug,
             'has_error': row.status in {'failed', 'timeout'},
             'status_reason': row.status_reason,
-            'input_preview': _message_preview(json.dumps(metadata.get('input') or {}, ensure_ascii=False), 200),
+            'input_preview': _parsed_message_preview(metadata.get('input') or {}, 200),
             **(
                 {'handling': 'command', 'command_kind': 'processor'}
                 if str(row.binding_id or '').startswith('command_processor:')
@@ -1586,7 +1722,45 @@ class MonitoringService(ExecutionDetailsMixin):
         )
         waiting = waiting_result.scalar() or 0
 
+        WorkflowRun = persistence_workflow.WorkflowExecution
+        workflow_conditions = self._workflow_execution_conditions(
+            workspace_uuid,
+            bot_ids=bot_ids,
+            processor_ids=pipeline_ids,
+            statuses=self._raw_workflow_statuses(statuses),
+            start_time=start_time,
+            end_time=end_time,
+            debug=True if mode == 'debug' else False if mode == 'real' else None,
+        )
+        workflow_result = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.select(WorkflowRun.status, sqlalchemy.func.count(WorkflowRun.uuid))
+            .where(*workflow_conditions)
+            .group_by(WorkflowRun.status)
+        )
+        workflow_counts = {row[0]: row[1] for row in workflow_result.all()}
+        workflow_total = sum(workflow_counts.values())
+        workflow_debug = (
+            await self.ap.persistence_mgr.execute_async(
+                sqlalchemy.select(sqlalchemy.func.count(WorkflowRun.uuid)).where(
+                    *workflow_conditions, WorkflowRun.trigger == 'test'
+                )
+            )
+        ).scalar() or 0
+        debug_count += workflow_debug
+        workflow_timing = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.select(WorkflowRun.started_at, WorkflowRun.finished_at)
+            .where(*workflow_conditions, WorkflowRun.status == 'completed', WorkflowRun.finished_at.is_not(None))
+            .order_by(WorkflowRun.started_at.desc())
+            .limit(self._detail_limit())
+        )
+        durations = sorted(
+            durations + [(row[1] - row[0]).total_seconds() * 1000 for row in workflow_timing.all() if row[0] and row[1]]
+        )
+
         by_status: dict[str, int] = {}
+        for status, count in workflow_counts.items():
+            group = _status_group(status, 'workflow')
+            by_status[group] = by_status.get(group, 0) + count
         for status, count in agent_counts.items():
             group = _status_group(status, 'agent')
             by_status[group] = by_status.get(group, 0) + count
@@ -1597,10 +1771,10 @@ class MonitoringService(ExecutionDetailsMixin):
         completed = by_status.get('completed', 0)
         failed = by_status.get('failed', 0)
         denominator = completed + failed
-        total = agent_total + pipeline_total
+        total = agent_total + pipeline_total + workflow_total
         return {
             'total': total,
-            'by_source': {'agent': agent_total, 'pipeline': pipeline_total},
+            'by_source': {'agent': agent_total, 'pipeline': pipeline_total, 'workflow': workflow_total},
             'by_status': by_status,
             'completed': completed,
             'failed': failed,
@@ -1661,7 +1835,7 @@ class MonitoringService(ExecutionDetailsMixin):
         workspace_uuid = require_workspace_uuid(context)
         handling = handling if handling in EXECUTION_HANDLINGS else None
         limit, offset = self.normalize_page_window(limit, offset)
-        if source not in {'all', 'agent', 'pipeline', 'event'}:
+        if source not in {'all', 'agent', 'pipeline', 'event', 'workflow'}:
             source = 'all'
         if mode not in {'all', 'real', 'debug'}:
             mode = 'all'
@@ -1709,6 +1883,25 @@ class MonitoringService(ExecutionDetailsMixin):
                     Message.timestamp.label('time'),
                 ).where(*conditions)
             )
+        if source in {'all', 'workflow'} and not agent_ids and handling in (None, 'ai'):
+            Run = persistence_workflow.WorkflowExecution
+            branches.append(
+                sqlalchemy.select(
+                    sqlalchemy.literal('workflow').label('source'),
+                    Run.uuid.label('id'),
+                    Run.started_at.label('time'),
+                ).where(
+                    *self._workflow_execution_conditions(
+                        workspace_uuid,
+                        bot_ids=bot_ids,
+                        processor_ids=pipeline_ids,
+                        statuses=self._raw_workflow_statuses(statuses),
+                        start_time=start_time,
+                        end_time=end_time,
+                        debug=debug,
+                    )
+                )
+            )
         if source in {'all', 'event'} and mode != 'debug' and not pipeline_ids and not agent_ids and not for_inflight:
             conditions = self._unhandled_event_conditions(workspace_uuid, bot_ids, start_time, end_time)
             if statuses:
@@ -1738,15 +1931,17 @@ class MonitoringService(ExecutionDetailsMixin):
                 )
             ).all()
             by_key = {}
+            WorkflowRun = persistence_workflow.WorkflowExecution
             for kind, model, identity_column in [
                 ('agent', AgentRun, AgentRun.run_id),
                 ('pipeline', Message, Message.id),
                 ('event', EventLog, EventLog.event_id),
+                ('workflow', WorkflowRun, WorkflowRun.uuid),
             ]:
                 ids = [r.id for r in refs if r.source == kind]
                 if not ids:
                     continue
-                workspace_column = model.workspace_uuid if kind == 'pipeline' else model.workspace_id
+                workspace_column = model.workspace_uuid if kind in ('pipeline', 'workflow') else model.workspace_id
                 records = await self._execution_rows(
                     workspace_uuid,
                     self._execution_statement(model, summary_only=for_inflight).where(
@@ -1754,11 +1949,19 @@ class MonitoringService(ExecutionDetailsMixin):
                     ),
                     summary_only=for_inflight,
                 )
-                names = await self._agent_names(workspace_uuid, records) if kind == 'agent' else {}
+                names = (
+                    await self._agent_names(workspace_uuid, records)
+                    if kind == 'agent'
+                    else await self._workflow_names(workspace_uuid, records)
+                    if kind == 'workflow'
+                    else {}
+                )
                 for record in records:
                     item = (
                         self._serialize_agent_execution(record, names)
                         if kind == 'agent'
+                        else self._serialize_workflow_execution(record, names, summary_only=for_inflight)
+                        if kind == 'workflow'
                         else self._serialize_pipeline_execution(record, summary_only=for_inflight)
                         if kind == 'pipeline'
                         else self._serialize_event_execution(record)
@@ -1840,6 +2043,12 @@ class MonitoringService(ExecutionDetailsMixin):
                 persistence_monitoring.MonitoringMessage.id,
                 persistence_monitoring.MonitoringMessage.workspace_uuid,
             ),
+            (
+                'workflow',
+                persistence_workflow.WorkflowExecution,
+                persistence_workflow.WorkflowExecution.uuid,
+                persistence_workflow.WorkflowExecution.workspace_uuid,
+            ),
         ]:
             missing = [r['id'] for r in (previous or [])[:100] if r['source'] == kind and (kind, r['id']) not in items]
             if missing:
@@ -1849,11 +2058,19 @@ class MonitoringService(ExecutionDetailsMixin):
                 if kind == 'pipeline':
                     statement = statement.where(self._inflight_pipeline_condition())
                 records = await self._execution_rows(workspace, statement, summary_only=True)
-                names = await self._agent_names(workspace, records) if kind == 'agent' else {}
+                names = (
+                    await self._agent_names(workspace, records)
+                    if kind == 'agent'
+                    else await self._workflow_names(workspace, records)
+                    if kind == 'workflow'
+                    else {}
+                )
                 for record in records:
                     row = (
                         self._serialize_agent_execution(record, names)
                         if kind == 'agent'
+                        else self._serialize_workflow_execution(record, names, summary_only=True)
+                        if kind == 'workflow'
                         else self._serialize_pipeline_execution(record, summary_only=True)
                     )
                     items[(kind, row['id'])] = row
@@ -1891,11 +2108,15 @@ class MonitoringService(ExecutionDetailsMixin):
                 .join(Run, sqlalchemy.and_(Run.workspace_id == workspace, Run.run_id == Message.run_id))
                 .where(Message.workspace_uuid == workspace)
             )
+        if not links:
+            # Only workflow runs: they have no Agent ledger to link or phase.
+            inflight_hub.track(workspace, [])
+            return snapshot
         linked = await self.ap.persistence_mgr.execute_async(
             links[0] if len(links) == 1 else sqlalchemy.union_all(*links)
         )
         identities = {
-            r.run_id: ('pipeline', r.message_id) if r.message_id in pipeline_ids else ('agent', r.run_id)
+            r.run_id: ('pipeline', r.message_id) if r.message_id is not None else ('agent', r.run_id)
             for r in linked.all()
         }
         inflight_hub.track(workspace, identities)
@@ -1964,13 +2185,21 @@ class MonitoringService(ExecutionDetailsMixin):
                 query = query.where(sqlalchemy.and_(*conditions))
             return query
 
+        def successful_sum(column):
+            value = sqlalchemy.case((LLMCall.status == 'success', column), else_=0)
+            return sqlalchemy.func.coalesce(sqlalchemy.func.sum(value), 0)
+
+        successful_input_tokens = successful_sum(LLMCall.input_tokens)
+        successful_output_tokens = successful_sum(LLMCall.output_tokens)
+        successful_total_tokens = successful_sum(LLMCall.total_tokens)
+
         # ---- Summary aggregates ----
         summary_query = _apply(
             sqlalchemy.select(
                 sqlalchemy.func.count(LLMCall.id),
-                sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.input_tokens), 0),
-                sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.output_tokens), 0),
-                sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.total_tokens), 0),
+                successful_input_tokens,
+                successful_output_tokens,
+                successful_total_tokens,
                 sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.duration), 0),
                 sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.cost), 0.0),
                 sqlalchemy.func.sum(sqlalchemy.case((LLMCall.status == 'success', 1), else_=0)),
@@ -2021,22 +2250,21 @@ class MonitoringService(ExecutionDetailsMixin):
         }
 
         # ---- Per-model breakdown ----
-        model_total_tokens = sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.total_tokens), 0)
         model_limit, _unused_offset = self.normalize_page_window(_HARD_MAX_MONITORING_PAGE_ROWS)
         by_model_query = (
             _apply(
                 sqlalchemy.select(
                     LLMCall.model_name,
                     sqlalchemy.func.count(LLMCall.id),
-                    sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.input_tokens), 0),
-                    sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.output_tokens), 0),
-                    model_total_tokens,
+                    successful_input_tokens,
+                    successful_output_tokens,
+                    successful_total_tokens,
                     sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.duration), 0),
                     sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.cost), 0.0),
                     sqlalchemy.func.sum(sqlalchemy.case((LLMCall.status == 'error', 1), else_=0)),
                 ).group_by(LLMCall.model_name)
             )
-            .order_by(model_total_tokens.desc())
+            .order_by(successful_total_tokens.desc(), LLMCall.model_name)
             .limit(model_limit + 1)
         )
         by_model_result = await self.ap.persistence_mgr.execute_async(by_model_query)
@@ -2081,9 +2309,9 @@ class MonitoringService(ExecutionDetailsMixin):
             _apply(
                 sqlalchemy.select(
                     bucket_expression.label('bucket'),
-                    sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.input_tokens), 0),
-                    sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.output_tokens), 0),
-                    sqlalchemy.func.coalesce(sqlalchemy.func.sum(LLMCall.total_tokens), 0),
+                    successful_input_tokens,
+                    successful_output_tokens,
+                    successful_total_tokens,
                     sqlalchemy.func.count(LLMCall.id),
                 ).group_by(bucket_expression)
             )
@@ -2184,7 +2412,8 @@ class MonitoringService(ExecutionDetailsMixin):
 
         # Get messages
         query = sqlalchemy.select(persistence_monitoring.MonitoringMessage).order_by(
-            persistence_monitoring.MonitoringMessage.timestamp.desc()
+            persistence_monitoring.MonitoringMessage.timestamp.desc(),
+            persistence_monitoring.MonitoringMessage.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))
@@ -2251,7 +2480,8 @@ class MonitoringService(ExecutionDetailsMixin):
 
         # Get LLM calls
         query = sqlalchemy.select(persistence_monitoring.MonitoringLLMCall).order_by(
-            persistence_monitoring.MonitoringLLMCall.timestamp.desc()
+            persistence_monitoring.MonitoringLLMCall.timestamp.desc(),
+            persistence_monitoring.MonitoringLLMCall.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))
@@ -2317,7 +2547,8 @@ class MonitoringService(ExecutionDetailsMixin):
         total = count_result.scalar() or 0
 
         query = sqlalchemy.select(persistence_monitoring.MonitoringToolCall).order_by(
-            persistence_monitoring.MonitoringToolCall.timestamp.desc()
+            persistence_monitoring.MonitoringToolCall.timestamp.desc(),
+            persistence_monitoring.MonitoringToolCall.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))
@@ -2375,7 +2606,8 @@ class MonitoringService(ExecutionDetailsMixin):
 
         # Get embedding calls
         query = sqlalchemy.select(persistence_monitoring.MonitoringEmbeddingCall).order_by(
-            persistence_monitoring.MonitoringEmbeddingCall.timestamp.desc()
+            persistence_monitoring.MonitoringEmbeddingCall.timestamp.desc(),
+            persistence_monitoring.MonitoringEmbeddingCall.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))
@@ -2597,7 +2829,8 @@ class MonitoringService(ExecutionDetailsMixin):
 
         # Get errors
         query = sqlalchemy.select(persistence_monitoring.MonitoringError).order_by(
-            persistence_monitoring.MonitoringError.timestamp.desc()
+            persistence_monitoring.MonitoringError.timestamp.desc(),
+            persistence_monitoring.MonitoringError.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))
@@ -3573,7 +3806,8 @@ class MonitoringService(ExecutionDetailsMixin):
 
         # Get feedback list
         query = sqlalchemy.select(persistence_monitoring.MonitoringFeedback).order_by(
-            persistence_monitoring.MonitoringFeedback.timestamp.desc()
+            persistence_monitoring.MonitoringFeedback.timestamp.desc(),
+            persistence_monitoring.MonitoringFeedback.id.desc(),
         )
         if conditions:
             query = query.where(sqlalchemy.and_(*conditions))

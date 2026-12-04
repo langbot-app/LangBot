@@ -227,3 +227,66 @@ def test_flush_batches_one_workspace_per_request():
     counters.manager = types.SimpleNamespace(send=send, telemetry_config={})
     asyncio.run(counters.flush())
     assert sent[0]['workspace_uuid'] == 'ws-1' and len(sent[0]['records']) == 1
+
+
+def test_one_cycle_drains_interleaved_workspaces():
+    _, execution, _ = modules()
+    counters, _ = build_counters()
+    sent = []
+
+    async def send(payload):
+        sent.append(payload)
+        return True
+
+    async def scenario():
+        counters.manager = types.SimpleNamespace(send=send, telemetry_config={'telemetry_flush_seconds': 1})
+        for index in range(60):
+            counters._enqueue_record({'workspace_uuid': f'ws-{index % 5}', 'n': index})
+        await asyncio.wait_for(counters.task, timeout=5)
+
+    asyncio.run(scenario())
+    assert counters.records == [] and counters.sent == 60 and counters.dropped == 0
+    # One request per Workspace, each in recording order.
+    assert [payload['workspace_uuid'] for payload in sent] == [f'ws-{index}' for index in range(5)]
+    for payload in sent:
+        assert {record['workspace_uuid'] for record in payload['records']} == {payload['workspace_uuid']}
+        numbers = [record['n'] for record in payload['records']]
+        assert numbers == sorted(numbers)
+
+
+def test_refused_workspace_does_not_hold_back_the_others(monkeypatch):
+    _, execution, _ = modules()
+    monkeypatch.setattr(execution, 'FLUSH_RETRY_BACKOFF_SECONDS', 0)
+    counters, _ = build_counters()
+    counters.records = [{'workspace_uuid': 'ws-bad', 'n': 0}, {'workspace_uuid': 'ws-ok', 'n': 1}]
+
+    async def send(payload):
+        return payload['workspace_uuid'] != 'ws-bad'
+
+    async def scenario():
+        counters.manager = types.SimpleNamespace(send=send, telemetry_config={})
+        assert await counters.flush() is False
+        assert await counters.flush() is True
+
+    asyncio.run(scenario())
+    assert [record['n'] for record in counters.records] == [0]
+
+
+def test_eviction_during_send_keeps_unsent_records(monkeypatch):
+    _, execution, _ = modules()
+    monkeypatch.setattr(execution, 'MAX_BUFFERED_RECORDS', 2)
+    counters, _ = build_counters()
+    counters.records = [{'workspace_uuid': 'ws-1', 'n': 0}, {'workspace_uuid': 'ws-2', 'n': 1}]
+
+    async def send(payload):
+        # The buffer is full: recording now evicts the record in flight.
+        counters._enqueue_record({'workspace_uuid': 'ws-3', 'n': 2})
+        return True
+
+    async def scenario():
+        counters.manager = types.SimpleNamespace(send=send, telemetry_config={})
+        await counters.flush()
+        counters.task.cancel()
+
+    asyncio.run(scenario())
+    assert [record['n'] for record in counters.records] == [1, 2]

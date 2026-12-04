@@ -1,0 +1,40 @@
+---
+title: "MCP サーバー"
+description: "Claude、Cursor などの MCP クライアントから LangBot ワークスペースを管理する：エンドポイント、認証、ツール。"
+---
+
+LangBot には専用の MCP サーバーがあります。外部の AI アシスタントや Agent から、1 つのワークスペースのボット、処理、ワークフロー、ナレッジベース、スケジュール、モニタリングを管理できます。（ボットに他の MCP サーバーのツールを使わせる場合は [MCP](/ja/usage/mcp/readme) を参照してください。）
+
+## 接続
+
+| 項目 | 値 |
+| --- | --- |
+| トランスポート | Streamable HTTP |
+| URL | `http://<あなたの LangBot>:5300/mcp` |
+| 認証 | `X-API-Key: <key>` または `Authorization: Bearer <key>` |
+
+サイドバーの **API統合** でキーを作成します。キーは 1 つのワークスペースに属し、許可された範囲だけにアクセスできます。ワークスペースが 1 つのセルフホスト環境では、`config.yaml` のグローバルキー `api.global_api_key` も使えます。キーはパスワードと同じように扱ってください。書き込み権限のあるキーはボットを変更できます。
+
+## ツール
+
+ツールは WebUI と同じ操作・権限・検証を使い、返すデータの秘密情報は隠されます。
+
+| 分類 | ツール |
+| --- | --- |
+| ボット | `list_bots`、`get_bot`、`create_bot`、`update_bot`、`delete_bot`、`list_bot_event_route_statuses` など |
+| Agent とその他の処理 | `list_processors`、`create_processor`、`update_processor`、`debug_agent`、`list_processor_runs` など |
+| チャット（パイプライン） | `list_pipelines`、`create_pipeline`、`update_pipeline`、`run_pipeline` など |
+| [ワークフロー](/ja/usage/workflows) | `list_workflows`、`get_workflow`、`get_workflow_options`、`create_workflow`、`update_workflow`、`test_workflow`、`copy_workflow`、`delete_workflow` |
+| ワークフローの実行とバージョン | `list_workflow_runs`、`get_workflow_run`、`list_workflow_versions`、`get_workflow_version`、`restore_workflow_version` |
+| ワークフローのデータテーブル | `list_workflow_data_tables`、`create_workflow_data_table`、`list_workflow_data_table_rows`、`add_workflow_data_table_row`、`update_workflow_data_table_rows`、`delete_workflow_data_table_rows` など |
+| スケジュール | `list_schedules`、`create_schedule`、`pause_schedule`、`trigger_schedule`、`list_schedule_runs` など |
+| ナレッジ、モデル、プラグイン、スキル | `list_knowledge_bases`、`retrieve_knowledge_base`、`list_llm_models`、`list_plugins`、`list_skills` など |
+| モニタリング | `get_monitoring_executions`、`get_inflight_executions`、`get_monitoring_errors`、`get_monitoring_llm_calls` など |
+| ワークスペースとサンドボックス | `get_system_info`、`get_workspace_timezone`、`get_sandbox_status` など |
+
+ワークフローのグラフ構造、手順の種類、トリガーの形式はスキル [`langbot-mcp-ops`](https://github.com/langbot-app/LangBot/blob/master/skills/skills/langbot-mcp-ops/SKILL.md) に記載されています。Agent にワークフローを作らせる前に読ませてください。`get_workflow_options` は、そのインスタンスで使える手順の種類と操作を返します。
+
+## 関連
+
+- [`lbctl`](/ja/deploy/lbctl)：同じワークスペースをターミナルから操作します。
+- [設定ファイル](/ja/deploy/settings)：`api.global_api_key`。

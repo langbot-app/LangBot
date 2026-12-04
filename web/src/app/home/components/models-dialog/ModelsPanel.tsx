@@ -24,7 +24,7 @@ import {
   LANGBOT_MODELS_PROVIDER_REQUESTER,
 } from './types';
 import { CustomApiError } from '@/app/infra/entities/common';
-import { PanelBody } from '../settings-dialog/panel-layout';
+import { PanelBody, SettingsEmpty } from '../settings-dialog/panel-layout';
 import { useCurrentWorkspace } from '@/app/infra/http';
 import type { WorkspaceSpaceBilling } from '@/app/infra/entities/workspace';
 import { useLangBotModelAvailability } from '../model-availability/useLangBotModelAvailability';
@@ -729,30 +729,35 @@ export default function ModelsPanel({
             top, above the "add custom provider" action row. */}
         {langbotProvider && renderProviderCard(langbotProvider, true)}
 
-        {/* Add-provider row: stays below the pinned card by design. */}
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <span className="text-sm text-muted-foreground">
-            {otherProviders.length === 0
-              ? t(
-                  systemInfo.disable_models_service
-                    ? 'models.addProviderHintSimple'
-                    : 'models.addProviderHint',
-                )
-              : t('models.providerCount', { count: otherProviders.length })}
-          </span>
+        {/* Custom providers: a heading with its action, below the pinned card by design. */}
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-2 px-1">
+          <div className="min-w-0 space-y-0.5">
+            <h3 className="text-sm font-semibold">
+              {t('models.customProviders')}
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              {otherProviders.length === 0
+                ? t(
+                    systemInfo.disable_models_service
+                      ? 'models.addProviderHintSimple'
+                      : 'models.addProviderHint',
+                  )
+                : t('models.providerCount', { count: otherProviders.length })}
+            </p>
+          </div>
           {canManage && (
             <Button size="sm" variant="outline" onClick={handleCreateProvider}>
-              <Plus className="h-4 w-4 mr-1" />
+              <Plus className="size-4" />
               {t('models.addProvider')}
             </Button>
           )}
         </div>
 
-        {/* Provider List */}
         {otherProviders.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-            <Boxes className="h-12 w-12 mb-3 opacity-50" />
-            <p className="text-sm">{t('models.noProviders')}</p>
+          <div className="rounded-lg border bg-card">
+            <SettingsEmpty icon={<Boxes />}>
+              {t('models.noProviders')}
+            </SettingsEmpty>
           </div>
         ) : (
           otherProviders.map((p) => renderProviderCard(p))

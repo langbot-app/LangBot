@@ -234,6 +234,8 @@ storage:
 # プラグイン Worker のインスタンス全体のハード上限と受け入れ予算です。
 plugin:
     enable: true
+    # プラグインツール呼び出し 1 回あたりの最大時間（Core -> Runtime -> プラグイン）。
+    tool_call_timeout_seconds: 180.0
     runtime_ws_url: 'ws://langbot_plugin_runtime:5400/control/ws'
     enable_marketplace: true
     display_plugin_debug_url: 'ws://localhost:5401/plugin/debug/ws'
@@ -311,17 +313,10 @@ box:
         read_only_rootfs: true
         workspace_quota_mb: 0
         readiness_cache_sec: 15
-    # ローカル作業領域、Skill ディレクトリ、マウントルート、任意のディスククォータです。
+    # ローカルサンドボックスのセキュリティプロファイル、カスタムイメージ、任意のディスククォータです。
     local:
         profile: 'default'
         image: ''
-        # Docker 配置では、コンテナからマウントできるホストの絶対パスに変更します。
-        host_root: './data/box'
-        default_workspace: ''
-        skills_root: 'skills'
-        allowed_mount_roots:
-            - './data/box'
-            - '/tmp'
         workspace_quota_mb: null
     # 各 MCP stdio プロセスに対する nsjail cgroup の既定メモリ上限（MiB）です。
     default_memory_mb: 1536
@@ -377,6 +372,7 @@ space:
 ### ストレージ、プラグイン、MCP、監視
 
 - `storage.max_object_read_bytes` は Core のメモリへ読み込む 1 オブジェクトの上限です。クリーンアップ項目は 1 回のファイル走査量を、`s3.max_concurrency` はワーカースレッドへ委譲する boto3 操作数を制限します。
+- `plugin.tool_call_timeout_seconds`（既定 `180`、環境変数 `PLUGIN__TOOL_CALL_TIMEOUT_SECONDS`）はプラグインツール呼び出し 1 回あたりの最大時間です。長時間かかるツールでは引き上げてください。対応する Plugin Runtime はこの値をプラグイン呼び出しに適用します（旧 Runtime は 180 秒のまま）。Agent（LocalAgent など）から呼ぶツールには個別の 180 秒上限がなくなり、その実行の残り実行タイムアウト（LocalAgent 詳細設定「実行タイムアウト」、既定 300 秒）まで使えます。3〜5 分かかるツールでは、その値と本項目の両方を引き上げてください（MCP ツールは独自のタイムアウト設定を使います）。
 - `plugin.worker` は各インストールとインスタンス全体のハード上限です。プラグイン manifest から緩和できません。再起動関連項目は Runtime の再起動ストームを抑制します。
 - `mcp.lifecycle_concurrency` は MCP の起動・停止バーストを制限します。`mcp.stdio.enabled` は HTTP/SSE MCP を維持したままローカル stdio MCP だけを無効化できます。
 - `monitoring.query_limits` と `auto_cleanup` は大きなページ、CSV、offset、古いレコードがメモリや PostgreSQL を独占しないようにします。
@@ -387,7 +383,7 @@ space:
 - `box.backend` は `local`、`docker`、`nsjail`、`e2b` から選び、`runtime.endpoint` は外部 WebSocket Runtime への接続に使います。
 - `box.limits` はセッション、プロセス、Workspace 走査、保持する受付フェンス、RPC ファイルサイズを制限します。
 - `box.admission` は Cloud v2 の強制受付ポリシーです。OSS の既定値は `required: false` で、チャットや Workspace 権限、ツール呼び出しから Runtime 所有の上限を緩和できません。
-- Docker では `box.local.host_root` に Box コンテナからマウント可能な絶対ホストパスを指定します。
+- `box.local` はセキュリティプロファイル、カスタムイメージ、任意のディスククォータを制御します。Box Runtime はセッション専用の非公開ワークスペースを内部管理し、認証済み RPC で Core とファイルを送受信します。
 - `box.default_memory_mb` は各 stdio MCP プロセスの nsjail cgroup メモリ既定値です。Node.js MCP は Python MCP より多く必要になりやすく、低すぎる場合は終了コード `137` がよく発生します。
 
 ### LangBot Space

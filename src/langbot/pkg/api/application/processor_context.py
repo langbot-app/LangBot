@@ -8,7 +8,7 @@ from collections.abc import Iterable
 
 from ..context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
 
-_VALID_PROCESSOR_KINDS: typing.Final = frozenset({'agent', 'pipeline', 'event_processor'})
+_VALID_PROCESSOR_KINDS: typing.Final = frozenset({'agent', 'pipeline', 'event_processor', 'workflow'})
 
 
 async def build_processor_request_context(

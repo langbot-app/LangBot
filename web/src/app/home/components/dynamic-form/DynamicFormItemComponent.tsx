@@ -55,7 +55,6 @@ import {
   Eye,
   EyeOff,
   Wrench,
-  BrainCircuit,
   Trash2,
   Sparkles,
   Info,
@@ -82,7 +81,12 @@ import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '@/app/home/components/models-
 import ReasoningLevelPicker, {
   REASONING_LEVELS,
 } from '@/app/home/components/reasoning/ReasoningLevelPicker';
-import LangBotModelMetadata from '@/app/home/components/model-availability/LangBotModelMetadata';
+import {
+  BotOption,
+  KnowledgeBaseOption,
+  ModelOption,
+  type ModelOptionData,
+} from '@/app/home/components/entity-select/EntityOptions';
 import { sortModelsByCatalog } from '@/app/home/components/model-availability/sort-models';
 import { useLangBotModelAvailability } from '@/app/home/components/model-availability/useLangBotModelAvailability';
 
@@ -184,39 +188,12 @@ export default function DynamicFormItemComponent({
     isModelSelector && !systemInfo.disable_models_service,
   );
 
-  const renderModelOption = (model: {
-    uuid: string;
-    name: string;
-    abilities?: string[];
-    reasoning_capabilities?: { supported?: boolean };
-    provider?: { requester?: string };
-  }) => (
-    <span className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
-      <span className="inline-flex min-w-0 items-center gap-1">
-        <span className="truncate">{model.name}</span>
-        {model.abilities?.includes('vision') && (
-          <Eye className="h-3 w-3 text-muted-foreground" />
-        )}
-        {model.abilities?.includes('func_call') && (
-          <Wrench className="h-3 w-3 text-muted-foreground" />
-        )}
-        {hasModelReasoningAbility(model) && (
-          <BrainCircuit
-            className="h-3 w-3 shrink-0 text-muted-foreground"
-            aria-label={t('models.reasoningAbility')}
-          />
-        )}
-      </span>
-      {model.provider?.requester === LANGBOT_MODELS_PROVIDER_REQUESTER && (
-        <LangBotModelMetadata
-          metadata={
-            langbotModelMetadata[model.uuid] ?? langbotModelMetadata[model.name]
-          }
-          loaded={langbotModelAvailabilityLoaded}
-          compact
-        />
-      )}
-    </span>
+  const renderModelOption = (model: ModelOptionData) => (
+    <ModelOption
+      model={model}
+      metadata={langbotModelMetadata}
+      loaded={langbotModelAvailabilityLoaded}
+    />
   );
 
   const fetchLlmModels = () => {
@@ -1663,16 +1640,9 @@ export default function DynamicFormItemComponent({
                   (kb) => kb.uuid === field.value,
                 );
                 return (
-                  <div className="flex min-w-0 items-center gap-2">
-                    {selectedKb?.emoji && (
-                      <span className="text-sm shrink-0">
-                        {selectedKb.emoji}
-                      </span>
-                    )}
-                    <span className="truncate">
-                      {selectedKb?.name ?? field.value}
-                    </span>
-                  </div>
+                  <KnowledgeBaseOption
+                    base={selectedKb ?? { name: field.value }}
+                  />
                 );
               })()
             ) : (
@@ -1689,12 +1659,7 @@ export default function DynamicFormItemComponent({
                 <SelectLabel>{engineName}</SelectLabel>
                 {kbs.map((base) => (
                   <SelectItem key={base.uuid} value={base.uuid}>
-                    <div className="flex items-center gap-2">
-                      {base.emoji && (
-                        <span className="text-sm shrink-0">{base.emoji}</span>
-                      )}
-                      <span>{base.name}</span>
-                    </div>
+                    <KnowledgeBaseOption base={base} />
                   </SelectItem>
                 ))}
               </SelectGroup>
@@ -1882,16 +1847,7 @@ export default function DynamicFormItemComponent({
             <SelectGroup>
               {bots.filter(hasUsableUuid).map((bot) => (
                 <SelectItem key={bot.uuid} value={bot.uuid}>
-                  <span className="flex min-w-0 items-center gap-2">
-                    {bot.adapter && (
-                      <img
-                        src={httpClient.getAdapterIconURL(bot.adapter)}
-                        alt=""
-                        className="size-4 shrink-0 rounded-sm object-contain"
-                      />
-                    )}
-                    <span className="truncate">{bot.name}</span>
-                  </span>
+                  <BotOption bot={bot} />
                 </SelectItem>
               ))}
             </SelectGroup>

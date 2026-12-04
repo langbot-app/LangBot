@@ -162,3 +162,57 @@ async def test_content_proxy_rejects_missing_capability_and_malformed_response()
     with pytest.raises(AgentAPIException) as failure:
         await proxy.read_input_attachment_content("att-1")
     assert failure.value.error.code == "host.malformed_response"
+
+
+def _chunk_proxy(response, *, chunks=True):
+    context = _context(enabled=True)
+    context.context.available_apis.input_attachment_chunks = chunks
+    handler = _handler()
+    handler.call_action.return_value = response
+    return RunnerAPIProxy(ctx=context, plugin_runtime_handler=handler), handler
+
+
+def _chunk_response(**changes):
+    return {
+        "ref": "att-1",
+        "name": "clip.mp4",
+        "mime_type": "video/mp4",
+        "size": 10,
+        "offset": 4,
+        "content": base64.b64encode(b"abc").decode(),
+        **changes,
+    }
+
+
+@pytest.mark.anyio
+async def test_read_chunk_sends_the_range_and_reports_progress():
+    api, handler = _chunk_proxy(_chunk_response())
+    chunk = await api.read_input_attachment_chunk("att-1", 4, 3)
+    assert (chunk.data, chunk.size, chunk.is_last) == (b"abc", 10, False)
+    action, data, _ = handler.call_action.await_args.args
+    assert action == PluginToRuntimeAction.READ_INPUT_ATTACHMENT
+    assert data == {"run_id": "run-1", "ref": "att-1", "offset": 4, "length": 3}
+
+    api, _ = _chunk_proxy(_chunk_response(size=7))
+    assert (await api.read_input_attachment_chunk("att-1", 4)).is_last
+    api, _ = _chunk_proxy(_chunk_response(size=0, offset=0, content=""))
+    assert (await api.read_input_attachment_chunk("att-1")).is_last
+
+
+@pytest.mark.anyio
+async def test_read_chunk_is_never_sent_to_an_older_host():
+    api, handler = _chunk_proxy(_chunk_response(), chunks=False)
+    with pytest.raises(PermissionDeniedError):
+        await api.read_input_attachment_chunk("att-1")
+    handler.call_action.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "changes",
+    [{"offset": 0}, {"size": 5}, {"content": ""}, {"content": "!"}, {"size": None}],
+)
+async def test_read_chunk_rejects_inconsistent_responses(changes):
+    api, _ = _chunk_proxy(_chunk_response(**changes))
+    with pytest.raises(AgentAPIException):
+        await api.read_input_attachment_chunk("att-1", 4)

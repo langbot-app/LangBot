@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
-from tools.regression import vdb_public_assets as assets
+from tools.base import vdb_public_assets as assets
 
 
 class Response(BytesIO):
@@ -48,7 +48,8 @@ class PublicAssetsTest(TestCase):
             request.assert_not_called()
 
     def test_experiment_rejects_cache_or_output_inside_checkout(self):
-        from tools.entrypoints.vdb_benchmark_local import ROOT, external_path
+        from tools.base.env import ROOT
+        from tools.capabilities.vdb_benchmark_local import external_path
 
         with self.assertRaisesRegex(ValueError, 'outside the repository'):
             external_path(ROOT / 'results', '--output')

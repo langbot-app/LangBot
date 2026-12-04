@@ -295,12 +295,13 @@ class TotpService:
 
     def consume_login_challenge(self, token: str) -> TotpChallengeData:
         data = self._challenges.get(token)
-        if data is None or data.expires_at < time.monotonic():
+        if data is None or data.expires_at <= time.monotonic():
             self._challenges.pop(token, None)
             raise TotpChallengeError('Invalid or expired second-factor challenge')
         return data
 
     def complete_login_challenge(self, token: str) -> None:
+        self.consume_login_challenge(token)
         self._challenges.pop(token, None)
 
     def record_failed_attempt(self, token: str) -> None:
@@ -317,7 +318,7 @@ class TotpService:
 
     def _prune_challenges(self) -> None:
         now = time.monotonic()
-        for token in [token for token, data in self._challenges.items() if data.expires_at < now]:
+        for token in [token for token, data in self._challenges.items() if data.expires_at <= now]:
             self._challenges.pop(token, None)
 
     # ------------------------------------------------------------------
@@ -373,7 +374,10 @@ class TotpService:
             async with session.begin():
                 await session.execute(
                     sqlalchemy.update(totp_entity.TotpCredential)
-                    .where(totp_entity.TotpCredential.account_uuid == account_uuid)
+                    .where(
+                        totp_entity.TotpCredential.account_uuid == account_uuid,
+                        totp_entity.TotpCredential.disabled_at.is_(None),
+                    )
                     .values(disabled_at=_utc_now_naive())
                 )
                 await session.execute(
@@ -419,19 +423,22 @@ class TotpService:
             raise TotpAlreadyEnrolledError('TOTP is already enabled for this Account')
 
         counter = self._verify_counter(credential, code)
-        codes = _generate_recovery_codes()
         now = _utc_now_naive()
 
         async with self._session_factory()() as session:
             async with session.begin():
-                await session.execute(
+                result = await session.execute(
                     sqlalchemy.update(totp_entity.TotpCredential)
                     .where(
                         totp_entity.TotpCredential.uuid == credential.uuid,
                         totp_entity.TotpCredential.confirmed_at.is_(None),
+                        totp_entity.TotpCredential.disabled_at.is_(None),
                     )
                     .values(confirmed_at=now, last_used_at=now, last_used_counter=counter)
                 )
+                if result.rowcount != 1:
+                    raise TotpAlreadyEnrolledError('TOTP enrollment was already confirmed')
+                codes = _generate_recovery_codes()
                 self._store_recovery_codes(session, account_uuid, credential.uuid, codes)
 
         return TotpRecoveryCodes(codes=codes)
@@ -493,11 +500,16 @@ class TotpService:
         now = _utc_now_naive()
         async with self._session_factory()() as session:
             async with session.begin():
-                await session.execute(
+                result = await session.execute(
                     sqlalchemy.update(totp_entity.TotpCredential)
-                    .where(totp_entity.TotpCredential.account_uuid == account_uuid)
+                    .where(
+                        totp_entity.TotpCredential.uuid == credential.uuid,
+                        totp_entity.TotpCredential.disabled_at.is_(None),
+                    )
                     .values(disabled_at=now)
                 )
+                if result.rowcount != 1:
+                    return False
                 await session.execute(
                     sqlalchemy.delete(totp_entity.TotpRecoveryCode).where(
                         totp_entity.TotpRecoveryCode.account_uuid == account_uuid
@@ -608,7 +620,7 @@ class TotpService:
         normalized = _normalize_code(code)
         if credential.algorithm.upper() != 'SHA1':
             raise TotpError('Only SHA1 TOTP is supported')
-        if len(normalized) != credential.digits:
+        if len(normalized) != credential.digits or not normalized.isascii():
             raise TotpInvalidCodeError('Invalid TOTP code')
 
         # The stored plaintext is the base32 secret; HMAC needs the raw key.
@@ -650,10 +662,11 @@ class TotpService:
             now = _utc_now_naive()
             async with self._session_factory()() as session:
                 async with session.begin():
-                    await session.execute(
+                    result = await session.execute(
                         sqlalchemy.update(totp_entity.TotpCredential)
                         .where(
                             totp_entity.TotpCredential.uuid == credential.uuid,
+                            totp_entity.TotpCredential.disabled_at.is_(None),
                             sqlalchemy.or_(
                                 totp_entity.TotpCredential.last_used_counter.is_(None),
                                 totp_entity.TotpCredential.last_used_counter < counter,
@@ -661,6 +674,8 @@ class TotpService:
                         )
                         .values(last_used_counter=counter, last_used_at=now)
                     )
+                    if result.rowcount != 1:
+                        raise TotpInvalidCodeError('Invalid TOTP code')
         return True
 
     async def use_recovery_code(self, account_uuid: str, code: str) -> bool:
@@ -684,7 +699,14 @@ class TotpService:
             # timing, how many codes were probed before the match was found.
             matched_id: int | None = None
             for row in rows:
-                if hmac.compare_digest(_pbkdf2_digest(normalized, row.salt, row.iterations), row.digest):
+                try:
+                    matched = hmac.compare_digest(
+                        _pbkdf2_digest(normalized, row.salt, row.iterations).encode('ascii'),
+                        str(row.digest).encode('ascii'),
+                    )
+                except UnicodeEncodeError:
+                    matched = False
+                if matched:
                     matched_id = row.id
             if matched_id is None:
                 return False

@@ -319,7 +319,7 @@ class TestInitializePluginSettings:
         import io
         import logging
         from langbot_plugin.utils.log import ServiceFormatter
-        from tools.regression.service_logs import records as parse_service_logs
+        from tools.base.service_logs import records as parse_service_logs
 
         stream = io.StringIO()
         handler = logging.StreamHandler(stream)
@@ -553,11 +553,11 @@ class TestSetBinaryStorage:
     @pytest.mark.asyncio
     async def test_negative_limit_falls_back_to_bounded_default(self, app, monkeypatch):
         """Negative max_value_bytes cannot disable the process memory boundary."""
-        import langbot.pkg.plugin.handler as handler_module
+        from langbot.pkg.api.application import capabilities
 
         runtime_handler = make_handler(app)
         app.instance_config.data['plugin']['binary_storage']['max_value_bytes'] = -1
-        monkeypatch.setattr(handler_module, '_DEFAULT_BINARY_STORAGE_VALUE_BYTES', 1024)
+        monkeypatch.setattr(capabilities, 'DEFAULT_STORAGE_VALUE_BYTES', 1024)
 
         response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
             self.payload(b'x' * 2048)
@@ -1675,7 +1675,7 @@ class TestAgentRunProxyActions:
         import logging
         from langbot_plugin.utils.log import ServiceFormatter
         from langbot.pkg.agent.runner.session_registry import get_session_registry
-        from tools.regression.service_logs import records as parse_service_logs
+        from tools.base.service_logs import records as parse_service_logs
 
         stream = io.StringIO()
         log_handler = logging.StreamHandler(stream)
@@ -1749,7 +1749,7 @@ class TestAgentRunProxyActions:
         import logging
         from langbot_plugin.utils.log import ServiceFormatter
         from langbot.pkg.agent.runner.session_registry import get_session_registry
-        from tools.regression.service_logs import records as parse_service_logs
+        from tools.base.service_logs import records as parse_service_logs
 
         stream = io.StringIO()
         log_handler = logging.StreamHandler(stream)
@@ -1930,7 +1930,6 @@ class TestAgentRunProxyActions:
         app.box_service.execute_tool.assert_awaited_once_with(
             {'command': 'pwd'},
             query,
-            read_only_mounts=[],
         )
 
     @pytest.mark.asyncio

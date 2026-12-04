@@ -1,0 +1,33 @@
+---
+title: "能動メッセージ"
+description: "各メッセージプラットフォームでボットから先にメッセージを送れるか（スケジュールタスク、リマインダー、ワークフロー送信）と、その時間枠・上限。"
+---
+スケジュールタスク、チャットのリマインダー、ワークフローの「メッセージ送信」ステップは、いずれもボットが**先に話しかける**送信です。ユーザーが直前にメッセージを送ったわけではありません。こうした能動メッセージの扱いはプラットフォームによって大きく異なり、いつでも送れるもの、ユーザーの最後の発言から一定時間内だけのもの、月額の通数を消費するものがあります。
+
+スケジュールタスクのエディターで選んだボット、ボット詳細画面のプラットフォーム欄に、そのプラットフォームのルールが表示されます。制限のあるプラットフォームで Agent がリマインダーを設定すると、Agent にもこの制限が伝えられ、ユーザーに説明します。
+
+下表は各プラットフォームの公式開発ドキュメントを 2026-12-02 時点で確認したものです。ルールは変更されることがあり、公式ドキュメントが優先されます。
+
+| プラットフォーム | 先に送れるか | 条件と上限 | 公式ルール |
+| --- | --- | --- | --- |
+| QQ 公式ボット | 制限あり | メッセージ受信後 60 分間は返信可（個人チャット最大 4 件、グループ 5 件）。個人チャットはその後、最後の発言から 30 日以内に期間ごとに 1 件の呼び戻しメッセージのみで、ユーザーは能動メッセージをオフにできます。グループは 1 グループあたり毎分 20 件・1 日 1000 件。Tencent は能動メッセージを制限し続けているため、実際のボットで確認してください。 | [メッセージ](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html) |
+| WeChat 公式アカウント | 制限あり | カスタマーサービスメッセージ：ユーザーのメッセージから 48 時間以内に最大 5 件、メニュー操作・フォロー・QR スキャンから 1 分以内に最大 3 件。それ以外は認証済みサービスアカウントのテンプレートメッセージ、またはユーザーが登録した通知のみ。 | [カスタマーメッセージ](https://developers.weixin.qq.com/doc/service/api/customer/message/api_sendcustommessage.html) |
+| WeCom アプリ | 可 | アプリの表示範囲内のメンバー。同一メンバーへ毎分 30 件・毎時 1000 件まで（超過分は破棄）。アプリごとに 1 日：アカウント席数 × 200 人回。 | [アプリメッセージ送信](https://developer.work.weixin.qq.com/document/path/90236) |
+| WeCom スマートボット | 制限あり | 長時間接続モードのみ。ユーザーが先にボットへ送信した会話にだけ送れます。会話ごとに毎分 30 件・毎時 1000 件（返信と共通）。 | [能動返信](https://developer.work.weixin.qq.com/document/path/101463) |
+| WeChat カスタマーサービス | 制限あり | 顧客の最後のメッセージから 48 時間以内、最大 5 件。 | [メッセージ送信](https://developer.work.weixin.qq.com/document/path/94677) |
+| Feishu / Lark | 可 | アプリの利用範囲内のユーザー。グループではボットが参加し発言を許可されている必要があります。ユーザーごと・グループごとに毎秒 5 件。 | [メッセージ送信](https://open.feishu.cn/document/server-docs/im-v1/message/create) |
+| DingTalk | 可 | ボットが組織にインストールされ、1 対 1 メッセージが有効である必要があります。グループの Webhook ボットは毎分 20 件まで、超えると 10 分間制限。 | [カスタムボット](https://open.dingtalk.com/document/orgapp/custom-robots-send-group-messages) |
+| Telegram | 制限あり | ユーザーが先にボットを開始するか、グループに追加している必要があります。チャットごとに毎秒約 1 件、グループごとに毎分 20 件、全体で毎秒約 30 件。 | [Bot FAQ](https://core.telegram.org/bots/faq) |
+| Discord | 可 | 投稿権限のあるチャンネル。ユーザーが DM を受け付けない場合 DM は失敗します。ボットごとに毎秒 50 リクエスト。 | [Rate limits](https://docs.discord.com/developers/topics/rate-limits) |
+| Slack | 可 | ボットがチャンネルに参加している必要があります。チャンネルごとに毎秒約 1 件。 | [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage) |
+| LINE | 制限あり | 友だち追加済みでブロックしていないユーザーのみ。プッシュメッセージは LINE プランの月間通数を消費します（日本の無料プランは月 200 通）。返信は無料です。 | [料金](https://developers.line.biz/en/docs/messaging-api/pricing/) |
+| KOOK | 可 | 開発者アカウントごとに 1 日 10000 件まで（全ボット共通）。 | [レート制限](https://developer.kookapp.cn/doc/rate-limit) |
+| OneBot（NapCat など） | 可 | 非公式クライアントで公開された制限はありませんが、頻繁な能動メッセージは QQ アカウントの制限につながる恐れがあります。 | — |
+| 個人 WeChat（非公式プロトコル） | 可 | 非公式プロトコルのため、能動メッセージは WeChat アカウントの制限につながる恐れがあります。 | — |
+| Satori | 接続先次第 | Satori サーバーの背後にあるプラットフォームのルールに従います。 | [Passive messages](https://satori.js.org/en-US/advanced/passive.html) |
+| Matrix | 可 | ボットが参加しているルーム。ホームサーバーの制限あり（Synapse 既定は約 5 秒に 1 件、バースト 10 件）。 | [Synapse 設定](https://element-hq.github.io/synapse/latest/usage/configuration/config_documentation.html) |
+| Mattermost | 可 | サーバーのレート制限は既定でオフ。有効時は毎秒 10 リクエスト。 | [Rate limiting](https://docs.mattermost.com/administration-guide/configure/rate-limiting-configuration-settings.html) |
+| HTTP ボット | 可 | コールバック URL に送信されます。プラットフォームの制限はありません。 | — |
+| Web チャット / WebSocket | 制限あり | その時点でチャットページを開いている訪問者にのみ届きます。 | — |
+
+送信に失敗した場合は、スケジュールタスクの実行履歴に理由が記録されます。制限のあるプラットフォームではチャットのリマインダーが届かないことがあり、Agent は設定時にユーザーへ伝えます。

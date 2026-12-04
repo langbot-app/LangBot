@@ -406,10 +406,17 @@ class InteractionManager:
                 continue
             submission: dict[str, typing.Any] = {'interaction_id': request.interaction_id, 'values': {}}
             if request.actions:
-                if not answer.isdigit() or not 1 <= int(answer) <= len(request.actions):
+                # People type the number, or the choice itself.
+                if answer.isdigit() and 1 <= int(answer) <= len(request.actions):
+                    action = request.actions[int(answer) - 1]
+                else:
+                    action = next(
+                        (item for item in request.actions if item.label.strip().casefold() == answer.casefold()), None
+                    )
+                if action is None:
                     return False
-                submission['action_id'] = request.actions[int(answer) - 1].id
-                submission['label'] = request.actions[int(answer) - 1].label
+                submission['action_id'] = action.id
+                submission['label'] = action.label
             elif request.fields:
                 field = request.fields[0]
                 value: typing.Any = answer

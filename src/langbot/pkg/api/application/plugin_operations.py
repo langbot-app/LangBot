@@ -189,6 +189,22 @@ class MarketplaceSearchInput(Input):
     tags_filter: list[str] = Field(default_factory=list, max_length=10)
 
 
+MARKETPLACE_README_CHARS = 10_000
+
+
+class MarketplaceReadmeInput(Input):
+    author: str = Field(pattern=r'^[A-Za-z0-9_.-]{1,64}$')
+    plugin_name: str = Field(pattern=r'^[A-Za-z0-9_.-]{1,64}$')
+    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN'] = 'en_US'
+    start: int = Field(default=0, ge=0, description='Where to continue: next_start of the previous call.')
+
+
+class MarketplaceReadmeResult(TypedDict):
+    readme: str
+    total_chars: int
+    next_start: int | None
+
+
 class MarketplaceSearchResult(TypedDict):
     plugins: list[dict[str, Any]]
     total: int
@@ -205,6 +221,14 @@ class LocalInstallInput(FileInput):
     allow_incompatible: bool = Field(default=False, description='Use only when explicitly requested by the user.')
     filename: str = 'local plugin'
     administrator_force: bool = False
+
+
+class ArtifactPluginInput(Input):
+    artifact_id: str = Field(min_length=1, description='Id of an owned Artifact holding a plugin package (.lbpkg)')
+
+
+class ArtifactInstallInput(ArtifactPluginInput):
+    allow_incompatible: bool = Field(default=False, description='Use only when explicitly requested by the user.')
 
 
 class FileKeyInput(Input):
@@ -411,7 +435,7 @@ def _marketplace_url(ap) -> str:
 
 
 async def marketplace_search(ap, context, payload):
-    await _fence(ap, context)
+    await ap.plugin_connector.validate_workspace_context(context)
     body = payload.model_dump(exclude_none=True)
     from langbot import __version__
 
@@ -441,6 +465,31 @@ async def marketplace_search(ap, context, payload):
         'total': total if isinstance(total, int) else len(plugins),
         'page': payload.page,
         'page_size': payload.page_size,
+    }
+
+
+async def marketplace_readme(ap, context, payload):
+    await ap.plugin_connector.validate_workspace_context(context)
+    url = f'{_marketplace_url(ap)}/api/v1/marketplace/plugins/{payload.author}/{payload.plugin_name}/resources/README'
+    try:
+        async with httpx.AsyncClient(
+            trust_env=True, timeout=15, event_hooks=httpclient.httpx_response_limit_hooks()
+        ) as client:
+            response = await client.get(url, params={'language': payload.language})
+            if response.status_code == 404:
+                _fail('marketplace_plugin_not_found', 'The plugin is not on the marketplace', 404)
+            response.raise_for_status()
+            data = await httpclient.parse_json_response(response)
+    except (httpx.HTTPError, ValueError):
+        data = None
+    readme = data.get('data', {}).get('readme') if isinstance(data, dict) and data.get('code', 0) == 0 else None
+    if not isinstance(readme, str):
+        _fail('marketplace_unavailable', 'The plugin marketplace returned an invalid response', 502)
+    end = payload.start + MARKETPLACE_README_CHARS
+    return {
+        'readme': readme[payload.start : end],
+        'total_chars': len(readme),
+        'next_start': end if end < len(readme) else None,
     }
 
 
@@ -647,6 +696,29 @@ async def install_local(ap, context, payload):
     )
 
 
+async def _artifact_package(ap, context, payload) -> tuple[bytes, str]:
+    """A plugin package its caller owns; Artifacts of others are not found."""
+    artifact = await ap.artifact_service.read(context, payload.artifact_id)
+    filename = str(artifact['metadata'].get('name') or '')
+    if not filename.endswith('.lbpkg'):
+        _fail('artifact_not_plugin', 'The Artifact is not a plugin package (.lbpkg)', 422)
+    return artifact['content'], filename
+
+
+async def preview_artifact(ap, context, payload):
+    content, filename = await _artifact_package(ap, context, payload)
+    return await preview_local(ap, context, FileInput(content=content, filename=filename))
+
+
+async def install_artifact(ap, context, payload):
+    content, filename = await _artifact_package(ap, context, payload)
+    return await install_local(
+        ap,
+        context,
+        LocalInstallInput(content=content, filename=filename, allow_incompatible=payload.allow_incompatible),
+    )
+
+
 async def preview_local(ap, context, payload):
     from ...plugin.compatibility import compatibility
 
@@ -714,6 +786,9 @@ def operations() -> list[Operation]:
         Operation(
             'plugin.marketplace.search', view, marketplace_search, MarketplaceSearchInput, MarketplaceSearchResult
         ),
+        Operation(
+            'plugin.marketplace.readme', view, marketplace_readme, MarketplaceReadmeInput, MarketplaceReadmeResult
+        ),
         Operation('plugin.upgrade', manage, upgrade, PluginInput, TaskResult, side_effect=True),
         Operation('plugin.delete', manage, delete, DeleteInput, TaskResult, side_effect=True),
         Operation('plugin.install.github', manage, install_github, GithubInstallInput, TaskResult, side_effect=True),
@@ -722,6 +797,24 @@ def operations() -> list[Operation]:
         ),
         Operation('plugin.install.local', manage, install_local, LocalInstallInput, TaskResult, side_effect=True),
         Operation('plugin.install.local.preview', manage, preview_local, FileInput, dict),
+        # Owned files only, so the same principals as Artifacts; plugins and Agents do not install code.
+        Operation(
+            'plugin.install.artifact',
+            manage,
+            install_artifact,
+            ArtifactInstallInput,
+            TaskResult,
+            side_effect=True,
+            principals=frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY}),
+        ),
+        Operation(
+            'plugin.install.artifact.preview',
+            manage,
+            preview_artifact,
+            ArtifactPluginInput,
+            dict,
+            principals=frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY}),
+        ),
         Operation('plugin.config_file.upload', manage, upload_config_file, FileInput, FileResult, side_effect=True),
         Operation(
             'plugin.config_file.delete', manage, delete_config_file, FileKeyInput, DeletedResult, side_effect=True
