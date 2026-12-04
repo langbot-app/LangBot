@@ -2,14 +2,15 @@
 
 Installation contexts are capabilities supplied by trusted Host code, never by a
 request body. A run context cannot fall back to legacy plugin-wide privileges.
-All plugin and runner runtime invocations are routed through this facade.
+All plugin and runner runtime invocations are routed through this facade, and so
+are the steps of a running workflow: see ``workflow_operations``.
 """
 
 from __future__ import annotations
 
 import contextlib
 import inspect
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
 from langbot_plugin.entities.io.context import InstallationBinding
@@ -52,11 +53,27 @@ class ExecutionAPIContext:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkflowExecutionContext:
+    """A running workflow. Trusted Host code builds it from the stored definition."""
+
+    execution: Any
+    """Workspace, bot and placement the run belongs to."""
+    workflow_uuid: str
+    run_id: str
+    runtime: Any = None
+    message: dict[str, Any] = field(default_factory=dict)
+    state: Any = None
+    """Remembered values of this run (``RunMemory``)."""
+    operations: frozenset[str] = frozenset()
+    """Workspace operations the definition was granted when it was saved."""
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionOperation:
     action: str
     input_type: type[Input]
     output_type: Any
-    scope: Literal['plugin', 'run', 'plugin_or_run', 'runner_admin'] = 'plugin'
+    scope: Literal['plugin', 'run', 'plugin_or_run', 'runner_admin', 'workflow'] = 'plugin'
     side_effect: bool = False
     streaming: bool = False
 
@@ -518,7 +535,12 @@ EXECUTION_OPERATIONS = (
     ),
     ExecutionOperation(
         'read_input_attachment',
-        _input('ExecutionReadInputAttachmentInput', ref=(Text, ...)),
+        _input(
+            'ExecutionReadInputAttachmentInput',
+            ref=(Text, ...),
+            offset=(Nonnegative | None, None),
+            length=(Positive | None, None),
+        ),
         _output(
             'ExecutionInputAttachmentOutput',
             ref=(str, ...),
@@ -526,6 +548,7 @@ EXECUTION_OPERATIONS = (
             mime_type=(str | None, None),
             size=(int, ...),
             content=(str, ...),
+            offset=(int | None, None),
         ),
         'run',
     ),
@@ -627,6 +650,7 @@ EXECUTION_OPERATIONS = (
             target_run_id=(Text | None, None),
             reason=(str | None, None),
             cleanup_confirmed=(bool, True),
+            expected_retry_count=(Nonnegative | None, None),
         ),
         RunOutput,
         'runner_admin',
@@ -819,6 +843,12 @@ class ExecutionAPI:
     def catalog(self) -> list[dict[str, Any]]:
         return [operation.as_dict() for operation in self.operations()]
 
+    def workflow_catalog(self) -> list[dict[str, Any]]:
+        """What a running workflow may invoke; ids it shares with plugins do the same thing."""
+        from .workflow_operations import WORKFLOW_HANDLERS
+
+        return [operation.as_dict() for operation, _ in WORKFLOW_HANDLERS.values()]
+
     @contextlib.asynccontextmanager
     async def _invocation(self, operation_id: str, context: ExecutionAPIContext, payload: dict, *, streaming: bool):
         operation = _BY_ID.get(operation_id)
@@ -937,7 +967,45 @@ class ExecutionAPI:
         except ValidationError:
             _fail('invalid_output', f'Output does not match {operation.action}', 500)
 
-    async def invoke(self, operation_id: str, context: ExecutionAPIContext, payload: dict | None = None) -> dict:
+    @contextlib.asynccontextmanager
+    async def _workflow_scope(self, context: WorkflowExecutionContext):
+        """Fence a stale placement and bind the Workspace's database scope."""
+        execution = context.execution
+        binding = await self.ap.workspace_service.get_execution_binding(
+            execution.workspace_uuid, expected_generation=execution.placement_generation
+        )
+        if binding.instance_uuid != execution.instance_uuid:
+            _fail('permission_denied', 'Workspace belongs to a different instance', 403)
+        async with self.ap.persistence_mgr.tenant_scope(execution.workspace_uuid):
+            yield
+
+    async def _invoke_workflow(self, operation_id: str, context: WorkflowExecutionContext, payload: dict) -> dict:
+        from .workflow_operations import WORKFLOW_HANDLERS
+
+        operation, handler = WORKFLOW_HANDLERS.get(operation_id, (None, None))
+        if operation is None:
+            _fail('unknown_operation', f'Workflows cannot use {operation_id}', 404)
+        try:
+            data = operation.input_type.model_validate(payload)
+        except ValidationError as exc:
+            fields = ', '.join('.'.join(map(str, item['loc'])) for item in exc.errors(include_input=False))
+            _fail('invalid_input', f'Invalid fields: {fields}')
+        async with self._workflow_scope(context):
+            # The step that asked shows what went wrong, so domain errors pass through.
+            result = await handler(self.ap, context, data)
+        try:
+            return TypeAdapter(operation.output_type).validate_python(result or {}, strict=True).model_dump(mode='json')
+        except ValidationError:
+            _fail('invalid_output', f'Output does not match {operation.action}', 500)
+
+    async def invoke(
+        self,
+        operation_id: str,
+        context: ExecutionAPIContext | WorkflowExecutionContext,
+        payload: dict | None = None,
+    ) -> dict:
+        if isinstance(context, WorkflowExecutionContext):
+            return await self._invoke_workflow(operation_id, context, {} if payload is None else payload)
         try:
             async with self._invocation(
                 operation_id, context, {} if payload is None else payload, streaming=False

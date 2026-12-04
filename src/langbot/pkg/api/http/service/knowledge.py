@@ -9,6 +9,7 @@ from ....api.http.authz import WorkspaceRequiredError
 from ....api.http.context import ExecutionContext, RequestContext
 from ....core import app
 from ....entity.persistence import rag as persistence_rag
+from ....rag.errors import KnowledgeIngestionInProgressError
 from ....workspace.errors import WorkspaceNotFoundError
 from .secrets import redact_secrets, restore_secret_placeholders
 from .tenant import TenantContext, require_workspace_uuid
@@ -35,6 +36,19 @@ class KnowledgeService:
         require_workspace_uuid(context)
         knowledge_bases = await self.ap.rag_mgr.get_all_knowledge_base_details(context)
         return knowledge_bases if include_secret else [redact_secrets(base) for base in knowledge_bases]
+
+    async def get_knowledge_base_summaries(self, context: TenantContext) -> list[dict]:
+        """List stored knowledge bases without requiring Knowledge Engine runtime enrichment."""
+        result = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.select(
+                persistence_rag.KnowledgeBase.uuid,
+                persistence_rag.KnowledgeBase.name,
+                persistence_rag.KnowledgeBase.description,
+                persistence_rag.KnowledgeBase.knowledge_engine_plugin_id,
+                persistence_rag.KnowledgeBase.initialized,
+            ).where(persistence_rag.KnowledgeBase.workspace_uuid == require_workspace_uuid(context))
+        )
+        return [dict(row) for row in result.mappings().all()]
 
     async def get_knowledge_base(
         self,
@@ -451,10 +465,17 @@ class KnowledgeService:
                     .where(persistence_rag.File.kb_id == kb_uuid)
                 )
             ).all()
-            if any(file.status in {'pending', 'processing', 'interrupted'} for file in files):
-                raise RuntimeError(
-                    'Knowledge base has active or interrupted ingestion; retain its files and reconcile '
-                    'plugin/upstream state before deleting the knowledge base.'
+            # Pending/processing tasks may still create upstream state after the
+            # collection is dropped, so wait for them. Interrupted files are
+            # different: their task is gone, only the remote outcome is unknown.
+            # Deleting the whole knowledge base drops the engine collection and
+            # every document in it, which settles that unknown outcome; late
+            # Host vector writes are refused once ``deleting`` is set. Refusing
+            # here left knowledge bases with interrupted files undeletable.
+            if any(file.status in {'pending', 'processing'} for file in files):
+                raise KnowledgeIngestionInProgressError(
+                    'Knowledge base has active ingestion (pending or processing files); wait for it to '
+                    'finish before deleting the knowledge base.'
                 )
             await uow.execute(
                 sqlalchemy.update(persistence_rag.KnowledgeBase)
@@ -464,7 +485,7 @@ class KnowledgeService:
             )
         # Confirm upstream deletion before releasing recovery material or business pins.
         await self.ap.rag_mgr.delete_knowledge_base(context, kb_uuid)
-        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid):
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
             for file in files:
                 if file.artifact_id:
                     await self.ap.artifact_service.release_business(
@@ -473,17 +494,20 @@ class KnowledgeService:
                         holder_type='knowledge_file',
                         holder_id=file.uuid,
                     )
-                await self.ap.persistence_mgr.execute_async(
+            file_ids = [file.uuid for file in files]
+            for offset in range(0, len(file_ids), 500):
+                file_id_batch = file_ids[offset : offset + 500]
+                await uow.execute(
                     sqlalchemy.delete(persistence_rag.Chunk)
                     .where(persistence_rag.Chunk.workspace_uuid == workspace_uuid)
-                    .where(persistence_rag.Chunk.file_id == file.uuid)
+                    .where(persistence_rag.Chunk.file_id.in_(file_id_batch))
                 )
-                await self.ap.persistence_mgr.execute_async(
+                await uow.execute(
                     sqlalchemy.delete(persistence_rag.File)
                     .where(persistence_rag.File.workspace_uuid == workspace_uuid)
-                    .where(persistence_rag.File.uuid == file.uuid)
+                    .where(persistence_rag.File.uuid.in_(file_id_batch))
                 )
-            await self.ap.persistence_mgr.execute_async(
+            await uow.execute(
                 sqlalchemy.delete(persistence_rag.KnowledgeBase)
                 .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)
                 .where(persistence_rag.KnowledgeBase.uuid == kb_uuid)

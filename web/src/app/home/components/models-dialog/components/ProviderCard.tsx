@@ -172,11 +172,11 @@ export default function ProviderCard({
   const canDelete = !isLangBotModels && totalModels === 0;
 
   return (
-    <Card className="mb-2">
+    <Card className="mb-4 gap-0 overflow-hidden py-0 shadow-none">
       <Collapsible open={isExpanded} onOpenChange={onToggle}>
-        <CardHeader className="py-0 px-4 min-w-0 [&]:grid-cols-[minmax(0,1fr)]">
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2 flex-1 min-w-0">
+        <CardHeader className="min-w-0 px-4 py-3.5 [&]:grid-cols-[minmax(0,1fr)]">
+          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               {isLangBotModels ? (
                 <div className="w-9 h-9 rounded-lg overflow-hidden flex-shrink-0">
                   <img
@@ -228,7 +228,7 @@ export default function ProviderCard({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1 ml-2 shrink-0">
+            <div className="flex shrink-0 flex-wrap items-center gap-1 sm:ml-2">
               {isLangBotModels && isWorkspaceOwner && !ownerSpaceBound && (
                 <Button
                   variant="outline"
@@ -432,13 +432,13 @@ export default function ProviderCard({
           </div>
         </CardHeader>
         <CollapsibleContent>
-          <CardContent className="px-4 mt-2">
+          <CardContent className="border-t px-0">
             {isLoading ? (
               <p className="text-sm text-muted-foreground text-center py-4">
                 {t('common.loading')}...
               </p>
             ) : models ? (
-              <div className="space-y-2">
+              <div className="divide-y">
                 {(isLangBotModels
                   ? sortModelsByCatalog(models.llm, modelMetadata)
                   : models.llm

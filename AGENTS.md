@@ -46,6 +46,17 @@ uv run pytest tests/unit_tests -q
 uv run pytest tests/integration -q
 uv run pytest tests/integration/persistence -q
 uv run pytest tests/manual/mcp_smoke.py
+uv run pytest tools/tests -q                              # quality/CI tool tests
+```
+
+Reusable standalone dev/QA tools (prefer these over throwaway mock servers or ad-hoc log scripts; full catalog in `tools/README.md`):
+
+```bash
+uv run python -m tools.runners.mock_llm --port 18080 --record /tmp/mock.jsonl   # zero-token OpenAI mock LLM
+python3 -m tools.runners.log_scan --input /path/to/core.log --findings-json     # pure-stdlib log anomaly scan
+uv run python -m tools.runners.control_plane_probe --backend-url "$LANGBOT_BACKEND_URL"
+uv run python -m tools.runners.mutation_audit --target <file.py> --test-cmd "pytest -q <test.py> -x" --output .qa/mutation
+python scripts/gates/check_tools_boundaries.py                                  # enforce tools/ 4-layer DAG
 ```
 
 ## Before-Merge Acceptance
@@ -56,7 +67,7 @@ Agents must choose and run the existing acceptance paths that exercise the chang
 - File transfer, installation grants or Box routing: full HTTP → installed Plugin Runtime Runner → Box → HTTP file delivery, plus the affected real Box backend.
 - Skill/content persistence: PostgreSQL/MinIO publication and media contracts, restricted-role RLS, two Core processes with restart and cache removal.
 
-Select by changed behavior; do not mechanically run every backend. Missing environments, unrun cases and skip/xfail are unverified acceptance, not passes. Record the candidate SHA, SDK source/version, actual backend/service configuration (without secrets), commands, results and untested scope in the PR. Use the approved developer Linux environment; developer self-testing does not mean running on the agent's Mac. These are acceptance instructions, not changes to branch protection, required checks or branch freshness rules.
+Feature PRs own their tests and CI job wiring: when adding a new subsystem, route family, or runtime path, add its E2E/regression tests, update `tools/ci_core_tests.py` and `.github/actions/classify-test-changes/classify.py`, and follow the CI workflow invariants (telemetry disabled, JUnit verification, `log_scan`) documented in [tools/docs/adding-tests-and-jobs.md](tools/docs/adding-tests-and-jobs.md). Select by changed behavior; do not mechanically run every backend. Missing environments, unrun cases and skip/xfail are unverified acceptance, not passes. Record the candidate SHA, SDK source/version, actual backend/service configuration (without secrets), commands, results and untested scope in the PR. Use the approved developer Linux environment; developer self-testing does not mean running on the agent's Mac. These are acceptance instructions, not changes to branch protection, required checks or branch freshness rules.
 
 ## SDK Work (`sdk/`)
 
@@ -69,7 +80,7 @@ uv run lbp rt                                  # or: lbp box, for standalone deb
 cd sdk && uv run pytest -q                     # SDK's own environment (Python >=3.10)
 ```
 
-CI mirrors this: Core jobs use the same local source, `sdk-tests.yml` tests the SDK alone, and the main Core job proves in-tree SDK provenance and retains the affected cross-component contracts. Official plugin checks preserve their independent released-SDK and candidate-SDK paths. Before publishing the standalone Core PyPI package, release the SDK (`sdk/vX.Y.Z` tag → PyPI), update the Core pin and pass `scripts/check_sdk_release_pin.py`. Docker/source deployments do not require that SDK publication. Never create a GitHub Release for the SDK. Details: `sdk/RELEASING.md`.
+CI mirrors this: Core jobs use the same local source, `sdk-tests.yml` tests the SDK alone, and the main Core job proves in-tree SDK provenance and retains the affected cross-component contracts. Official plugin checks preserve their independent released-SDK and candidate-SDK paths. Before publishing the standalone Core PyPI package, release the SDK (`sdk/vX.Y.Z` tag → PyPI), update the Core pin and pass `scripts/build/check_sdk_release_pin.py`. Docker/source deployments do not require that SDK publication. Never create a GitHub Release for the SDK. Details: `sdk/RELEASING.md`.
 
 Config keys in `data/config.yaml` / `src/langbot/templates/config.yaml`: `plugin.runtime_ws_url` (Docker default `langbot_plugin_runtime:5400/control/ws`), `box.enabled` / `box.backend` / `box.runtime.endpoint` (Docker default `langbot_box:5410`), `api.global_api_key`.
 
@@ -77,6 +88,9 @@ Config keys in `data/config.yaml` / `src/langbot/templates/config.yaml`: `plugin
 
 - New schema changes use Alembic under `src/langbot/pkg/persistence/alembic/versions/`. LangBot 4.x does not support upgrading 3.x databases.
 - Platform adapters only translate platform protocols; pipeline and business logic belong in `pkg/pipeline/` or services.
+- Module boundaries (`scripts/gates/module_graph.json`): runtime imports across `src/langbot/pkg/` must follow layer direction (`foundation` -> `infrastructure` -> `domain` -> `orchestration` -> `interface` -> `bootstrap`) and avoid `private_submodules`; put type-only references under `if typing.TYPE_CHECKING:` and never add entries to shrink-only `legacy_upward_depends_on`. Verify with `python scripts/gates/check_module_graph.py`.
+- Storage boundaries: keep SQLite/PostgreSQL dialects, drivers, `.dialect.name` checks, dialect SQL functions, and raw `get_db_engine().connect()/begin()` inside `src/langbot/pkg/persistence/`; HTTP controllers must go through services rather than importing `sqlalchemy` or `pkg/persistence`.
+- Architecture debt cleanup: when removing a legacy upward edge or storage boundary violation, delete its entry from `scripts/gates/module_graph.json` (`legacy_upward_depends_on`) or the storage ratchet baseline in the same PR.
 - Conversation payload columns, including new ones, must use `MediaReferenceText` and persist image references only. See the [media persistence contract](ARCHITECTURE.md#persistence-and-configuration).
 - Interactive session lists use `SessionSummaryReader` to read only `monitoring_sessions`; `SessionSummaryWriter` maintains summaries in the source transaction. Historical initialization completes before writers start, never in requests or application background tasks. Follow the [conversation summary contract](ARCHITECTURE.md#conversation-summary-boundary) and keep `uv run pytest --required-suite session_summary` passing.
 - User-facing behavior changes update `docs/` (zh/en/ja) in the same pass; internal contract changes update the matching `dev-docs/` note.
@@ -98,9 +112,10 @@ When adding or changing a Workspace capability:
    - **MCP** tool in `pkg/api/mcp/server.py` plus the `langbot-mcp-ops` skill;
    - **Workspace assistant** and LocalAgent tools, including default tool sets for new Agents/Pipelines;
    - **Plugins**: exposure, principals, risk, wildcard eligibility, and the manifest permission a plugin must declare;
+   - **Workflows**: Workspace operations with exposure `all` appear in the "Use LangBot" step; execution operations are added in `workflow_operations.py` on top of `capabilities.py`. Steps never call services or managers directly.
    - **`lbctl`** compatibility in `langbot-cli`.
    Existing HTTP/MCP entrypoints are still being migrated onto this boundary; do not add a second implementation beside it.
-3. If the plugin-visible catalog changed, regenerate the SDK typed proxy with `uv run python scripts/generate_plugin_workspace_api.py` (writes `sdk/src/langbot_plugin/api/proxies/workspace_domains.py`; `--check` detects drift) and ship it in an SDK release.
+3. If the plugin-visible catalog changed, regenerate the SDK typed proxy with `uv run python scripts/build/generate_plugin_workspace_api.py` (writes `sdk/src/langbot_plugin/api/proxies/workspace_domains.py`; `--check` detects drift) and ship it in an SDK release.
 4. Update `docs/*/plugin/dev/apis/workspace.mdx` and `permissions.mdx` when operations, risks or permissions change.
 5. Verify through every adopted transport: denied access, missing resources, invalid input, cancellation and secret handling.
 
@@ -108,7 +123,7 @@ Plugin-/run-callable actions belong in the `ExecutionAPI` catalog; never add a s
 
 ## Platform Adapters: Standard Events and APIs
 
-EBA adapters live in `src/langbot/pkg/platform/adapters/<platform>/` (legacy ones in `pkg/platform/sources/`). Standard definitions: `dev-docs/event-based-agents/01-event-system.md` (events) and `02-platform-api.md` (entities and APIs), implemented in the SDK under `langbot_plugin/api/entities/builtin/platform/`.
+EBA adapters live in `src/langbot/pkg/platform/adapters/<platform>/`. `pkg/platform/sources/` holds the legacy single-file adapters and is **frozen**: do not update, fix or extend them, and never add new adapters there. New platforms and all adapter work go into `adapters/<platform>/` (port a platform that only exists in `sources/` instead of patching it). Standard definitions: `dev-docs/event-based-agents/01-event-system.md` (events) and `02-platform-api.md` (entities and APIs), implemented in the SDK under `langbot_plugin/api/entities/builtin/platform/`.
 
 - Align with the standard definitions first. Map native events to a standard event (`message.received`, `message.edited`, `group.member_joined`, `bot.muted`, ...) and native operations to a standard API (`send_message`, `reply_message`, `get_group_info`, ...) whenever the semantics match, even if the platform names or shapes differ. Use `platform.specific` events and `call_platform_api` actions only for capabilities with no standard equivalent.
 - Extend existing standard messages/APIs before inventing new ones (example: Slack threads ride on the standard message APIs).
@@ -118,8 +133,8 @@ EBA adapters live in `src/langbot/pkg/platform/adapters/<platform>/` (legacy one
 
 ## Plugin Development
 
-- SDK, `lbp` CLI and Plugin Runtime: `sdk/` (package `langbot-plugin`). Author docs: `docs/en/plugin/dev/` (`basic-info`, `permissions`, `components/*` for EventListener, Command, Tool, Runner, KnowledgeEngine, KnowledgeRetriever, Parser, Page, and `apis/*` for common, messages, platform, workspace, agent-run, llm-requests, pipeline-events).
-- API catalogs: plugins call Workspace operations through `self.plugin.workspace.<domain>.<op>()` (runners: `ctx.api.workspace`), limited to operations declared in `spec.permissions` and granted by a member. `self.plugin.workspace.list()` returns the granted catalog at runtime; the full catalogs come from `ApplicationAPI.operation_catalog()` and `scripts/export_execution_catalog.py`. Runners expose only `ctx.resources.workspace_operations` to models.
+- SDK, `lbp` CLI and Plugin Runtime: `sdk/` (package `langbot-plugin`). Author docs: `docs/en/plugin/dev/` (`basic-info`, `permissions`, `components/*` for EventListener, Command, Tool, Runner, KnowledgeEngine, KnowledgeRetriever, Parser, Page, Webhook, and `apis/*` for common, messages, platform, workspace, agent-run, llm-requests, pipeline-events).
+- API catalogs: plugins call Workspace operations through `self.plugin.workspace.<domain>.<op>()` (runners: `ctx.api.workspace`), limited to operations declared in `spec.permissions` and granted by a member. `self.plugin.workspace.list()` returns the granted catalog at runtime; the full catalogs come from `ApplicationAPI.operation_catalog()` and `scripts/build/export_execution_catalog.py`. Runners expose only `ctx.resources.workspace_operations` to models.
 - Reference implementations: `plugins/` (start from `plugins/catalog.json`; `misc/HelloPlugin` is the minimal example, `Runner/LocalAgent` the full Runner).
 - Workflow and pitfalls: the `langbot-plugin-dev` skill. Release rules: `plugins/RELEASING.md`.
 

@@ -30,6 +30,9 @@ class ApplicationAPI:
             from .connection_operations import operations as connection_operations
             from .workspace_streams import operations as workspace_streams
             from .artifact_operations import operations as artifact_operations
+            from .assistant_operations import operations as assistant_operations
+            from .web_operations import operations as web_operations
+            from .reminders import operations as reminder_operations
 
             operations = [
                 *service_operations(),
@@ -39,6 +42,9 @@ class ApplicationAPI:
                 *connection_operations(),
                 *workspace_streams(),
                 *artifact_operations(),
+                *web_operations(),
+                *assistant_operations(),
+                *reminder_operations(),
             ]
         self._operations: dict[str, Operation] = {}
         for spec in operations:
@@ -46,8 +52,38 @@ class ApplicationAPI:
                 raise ValueError(f'Duplicate application operation: {spec.operation_id}')
             self._operations[spec.operation_id] = spec
 
+    async def execute_for_run(self, session: dict, operation_id: str, input: dict):
+        """Run a run-scoped operation for one active processor run.
+
+        Only operations that act on nothing but the run's own frozen chat are
+        accepted here, so no installation grant is needed: the run was given
+        the tool by its processor's configuration, and the context built here
+        allows exactly this one operation.
+        """
+        from .processor_context import build_processor_request_context
+        from .reminders import RUN_OPERATIONS
+
+        if operation_id not in RUN_OPERATIONS:
+            raise PermissionDeniedError(operation_id)
+        authorization = session.get('authorization') or {}
+        context = await build_processor_request_context(
+            self.ap,
+            workspace_uuid=authorization.get('workspace_id'),
+            processor_kind=authorization.get('processor_type'),
+            processor_uuid=authorization.get('processor_id'),
+            run_id=session.get('run_id'),
+            operation_ids=[operation_id],
+            trigger_actor=session.get('trigger_actor'),
+        )
+        return await self.execute(operation_id, context, input)
+
     def operation_catalog(self) -> list[dict]:
         return [spec.as_dict() for spec in self._operations.values()]
+
+    def operation(self, operation_id: str, *, streaming: bool = False) -> Operation:
+        """Return a registered operation for transport-specific registration."""
+
+        return self._operation(operation_id, streaming)
 
     def _operation(self, operation_id, streaming):
         spec = self._operations.get(operation_id)
@@ -73,6 +109,11 @@ class ApplicationAPI:
             PrincipalType.PLUGIN,
         }:
             raise AuthenticationDeniedError('This principal cannot invoke Workspace management operations')
+        # Plugin-only operations still report a missing Workspace permission as
+        # permission_denied. Principal restrictions remain authoritative after
+        # the permission check, so an authorized account cannot invoke them.
+        if spec.operation_id.startswith(('schedule.self.', 'schedule.reminder.')):
+            require_permission(context, spec.permission)
         if spec.principals is not None and context.principal.principal_type not in spec.principals:
             raise AuthenticationDeniedError('This operation requires a different principal')
         if (

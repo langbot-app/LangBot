@@ -1,7 +1,7 @@
 """Opt-in TCP HTTP → installed Runner → Box → HTTP file delivery acceptance.
 
 Run on Linux with LANGBOT_NETWORK_PLUGIN_E2E=1 and an in-tree SDK installed.
-LANGBOT_CORE_NETWORK_BACKEND selects host (default), nsjail or e2b. The latter
+LANGBOT_CORE_NETWORK_BACKEND selects host (default), docker, nsjail or e2b. The latter
 uses E2B_API_KEY/API_URL/SANDBOX_URL/TEMPLATE; nsjail uses the existing delegated
 LANGBOT_NSJAIL_CGROUP_V1_PARENT. No test client or dispatcher replacement is used.
 """
@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import contextlib
 import sqlite3
 import subprocess
 import tempfile
@@ -134,7 +135,8 @@ def _write_file_runner(plugin_root):
                         status = await ctx.api.get_box_status()
                         box = await ctx.api.acquire_box(
                             status.required_reuse_key or ctx.config['reuse_key'],
-                            {'image': ctx.config['image']} if ctx.config['image'] else {})
+                            {'image': ctx.config['image']} if ctx.config['image'] else {},
+                        )
                         await ctx.bind_box(box.id)
                         report['box_id'] = box.id
                         if request['operation'] == 'foreign-file':
@@ -152,6 +154,11 @@ def _write_file_runner(plugin_root):
                                 report['commit_denied'] = str(error)
                         elif request['operation'] == 'revoked':
                             report['unexpected_sandbox_access'] = True
+                        elif request['operation'] == 'exceed-quota':
+                            result = await ctx.call_tool('exec', {
+                                'command': 'truncate -s 9M /workspace/over-quota',
+                                'timeout_sec': 10})
+                            report['quota_result'] = result
                         else:
                             imported = await ctx.import_box_attachments()
                             assert len(imported) == 1, imported
@@ -201,7 +208,7 @@ def _write_file_runner(plugin_root):
 def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_ports, network_process_env):
     directory = runner_e2e_tmpdir
     backend = os.environ.get('LANGBOT_CORE_NETWORK_BACKEND', 'host')
-    assert backend in {'host', 'nsjail', 'e2b'}, 'select one supported backend'
+    assert backend in {'host', 'docker', 'nsjail', 'e2b'}, 'select one supported backend'
     path = create_minimal_config(directory, port=runner_e2e_port)
     create_test_directories(directory)
     config = yaml.safe_load(path.read_text())
@@ -211,14 +218,11 @@ def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_po
     )
     config['box'].update(
         enabled=True,
-        backend='docker' if backend == 'e2b' else backend,
+        backend=backend,
         instance_id='full-network-' + uuid.uuid4().hex,
-        file_transfer_mode='network',
         limits={'max_sessions': 1, 'max_rpc_file_bytes': 3 * 1024 * 1024},
     )
-    host_root = directory / 'box-workspaces'
-    host_root.mkdir()
-    config['box']['local'].update(host_root=str(host_root), allowed_mount_roots=[str(host_root)], image='')
+    config['box']['local'].update(image='')
     if backend == 'nsjail':
         parent = os.environ.get('LANGBOT_NSJAIL_CGROUP_V1_PARENT')
         assert parent, 'nsjail requires the existing delegated cgroup parent'
@@ -402,7 +406,7 @@ def _turn(client, bot_id, request, *, url=None, session='file-owner'):
 
 
 def _read_installation(db_path):
-    with sqlite3.connect(f'file:{db_path}?mode=ro', uri=True) as db:
+    with contextlib.closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)) as db:
         row = db.execute(
             'SELECT installation_uuid, artifact_digest, runtime_revision, enabled, '
             'permission_grants, permission_snapshot, workspace_uuid FROM plugin_settings '
@@ -418,7 +422,7 @@ def _read_installation(db_path):
 def _completed_snapshot(db_path, run_id):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        with sqlite3.connect(f'file:{db_path}?mode=ro', uri=True) as db:
+        with contextlib.closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)) as db:
             row = db.execute(
                 'SELECT status, runner_id, authorization_json FROM agent_run WHERE run_id=?', (run_id,)
             ).fetchone()
@@ -445,10 +449,13 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     source_url, content, source_requests = file_source
     backend = os.environ.get('LANGBOT_CORE_NETWORK_BACKEND', 'host')
     image = runner_langbot_process.e2b_config['template'] if backend == 'e2b' else ''
+    if backend == 'docker':
+        image = 'python:3.12-alpine'
     if backend != 'host':
         selection = {'backend': backend, 'limits': {'timeout_sec': 10, 'idle_ttl_sec': 60, 'max_sessions': 1}}
         if backend == 'e2b':
             selection['e2b'] = runner_langbot_process.e2b_config
+            selection['limits']['workspace_quota_mb'] = 8
         else:
             selection['limits'].update(cpus=0.25, memory_mb=128, pids_limit=32)
         saved = _data(client.put('/api/v1/workspaces/current/sandbox', headers=headers, json=selection))
@@ -577,6 +584,16 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     roundtrip()
     assert source_requests == ['/input.bin', '/input.bin'], source_requests
 
+    if backend == 'e2b':
+        sessions = _data(client.get('/api/v1/box/sessions', headers=headers))
+        assert len(sessions) == 1
+        quota, files = _turn(client, bot_id, {'operation': 'exceed-quota'})
+        result = quota.get('quota_result') or {}
+        assert 'workspace quota exceeded' in (quota.get('error') or result.get('error', '')), quota
+        assert not files and not result.get('ok'), quota
+        assert quota['box_id'] == sessions[0]['session_id']
+        _provider_presence(sessions[0], False, runner_langbot_process.e2b_config)
+
     _data(
         client.put(
             _PERMISSIONS,
@@ -591,7 +608,7 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     revoked, files = _turn(client, bot_id, {'operation': 'revoked'})
     assert revoked.get('error') and 'unexpected_sandbox_access' not in revoked and not files, revoked
     assert any(word in revoked['error'].lower() for word in ('permission', 'capability', 'sandbox', 'denied')), revoked
-    with sqlite3.connect(f'file:{db_path}?mode=ro', uri=True) as db:
+    with contextlib.closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)) as db:
         grants = db.execute(
             'SELECT permission_grants FROM plugin_settings WHERE installation_uuid=?', (before[0],)
         ).fetchone()

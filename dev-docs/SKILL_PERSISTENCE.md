@@ -1,9 +1,9 @@
 # Skill and persistent content storage
 
-Fresh configuration uses `skills.persistence: database`, `storage.use: persistent`
-and `box.file_transfer_mode: network`. Existing explicit choices remain intact;
-LoadConfig fills older missing keys with filesystem/local/legacy. The constructor
-fallbacks retain those compatibility semantics for embedding callers too.
+Fresh configuration uses `skills.persistence: database` and `storage.use: persistent`.
+Existing explicit choices for `skills.persistence` and `storage.use` remain intact;
+LoadConfig fills older missing keys with filesystem/local. Box runs exclusively in
+network private workspace mode without shared Core/Box directories.
 Use coordinated Core SDK and Runtime builds: the published package pin is a
 separate artifact from this source tree. Missing SDK capabilities and a connected
 Runtime's incompatible handshake stop startup. Ordinary Runtime unavailability
@@ -55,13 +55,9 @@ Deleting a registration retains its versions for authorized pinned runs.
 
 Lists, ordinary metadata and package downloads do not build filesystem caches.
 SkillManager refreshes the database catalog at request/run boundaries; an active
-run continues to use its pinned version. In legacy mode, resource reads and execution snapshots
-restore the exact authorized publication under
-`skills.root/.database-cache/tenants/<namespace>`. This directory is disposable,
-but callers must not remove it while execution is using it. Legacy catalogs live
-outside this cache and are not imported or modified by enabling database mode.
-Explicit network mode returns path-free metadata and reads resources directly
-from the verified archive without restoring a tree. Runtime cache probes use
+run continues to use its pinned version. Database mode returns path-free metadata
+and reads resources directly from verified archives without materializing a
+persistent `.database-cache` tree. Runtime cache probes use
 scoped version/manifest/size/digest metadata; archive bytes are fetched only on a
 miss. Both hits and misses retain placement and sandbox admission checks.
 
@@ -76,8 +72,8 @@ HTTP clients can use the authenticated binary endpoint. Existing MCP,
 assistant, plugin and Runner Skill operations retain their current permissions;
 the binary package operation is not advertised to them. The Host can prepare a
 pinned publication through the [Runtime artifact cache](BOX_ARTIFACT_CACHE.md)
-without materializing a Core tree. Native script execution uses these references
-when `box.file_transfer_mode: network` is explicitly enabled. Draft registration
+without materializing a Core tree. Native script execution always uses these
+references. Draft registration
 downloads a bounded ZIP from Box and publishes through the same tenant CAS;
 validation, cancellation before publication or a stale base cannot publish a
 partial version. The original sandbox draft is retained.
@@ -88,6 +84,12 @@ exact media key and a SELECT-only PostgreSQL policy; the public scope clears the
 OSS singleton Workspace setting. Private bytes cannot be exposed by giving them
 a media-shaped filename. Scoped upload aliases continue to validate their
 Workspace and placement through StorageMgr.
+
+## Complete package publication from lbctl
+
+`POST /api/v1/skills/<skill_name>/package` accepts multipart `file` and required `base_revision`. `/package/preview` uses the same fields with read-only Workspace semantics. Both validate the archive through the SDK in disposable staging, including the internal Skill name, executable modes and binary resources. Preview returns `base_revision`, `proposed_revision`, added/modified/deleted paths, required permissions and `can_publish`. Publication delegates to the existing `import_skill_zip` revision CAS, then returns the published Skill. The CLI verifies the resulting revision through `skill.get`.
+
+The Application API registers `skill.package.preview` and `skill.package.publish` for account/API-key principals. Preview requires `resource.view`. Publication also requires `resource.manage`. Both have `exposure=none`. Their consumer is the authenticated CLI, while model-facing authoring uses the existing draft tools. Core adds these IDs to system capabilities for `lbctl skill push`. A stale base returns HTTP 409, a missing Skill returns 404, and a mismatched internal name or invalid archive returns 400. Preview uses disposable validation storage and read-only Workspace operations.
 
 ## Backend changes and cleanup
 

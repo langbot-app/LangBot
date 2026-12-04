@@ -23,12 +23,14 @@ import concurrent.futures
 import re
 import logging
 import stat
+import struct
 import threading
 import weakref
 from dataclasses import dataclass
 from contextlib import contextmanager
 from langbot_plugin.runtime.io import connection
 from langbot_plugin.entities.io.req import ActionRequest
+from langbot_plugin.utils.log import log_scope, trace_id
 from langbot_plugin.entities.io.context import (
     ActionEnvelopeContext,
     InstallationBinding,
@@ -60,6 +62,13 @@ FILE_STORAGE_DIR = "data/temp/lbp"
 SHARED_WORKER_FILE_STORAGE_DIR = "/tmp/lbp-rpc"
 FILE_CHUNK_LENGTH = 1024 * 16  # 16KB
 BOX_FILE_CHUNK_LENGTH = 1024 * 256
+BOX_FILE_CHUNK_MAX_LENGTH = 1024 * 1024 * 2  # 2 MiB ceiling for adaptive transfers
+BOX_FILE_CHUNK_MIN_ADAPTIVE_LENGTH = 1024 * 64  # 64 KiB backoff floor on slow links
+BOX_FILE_CHUNK_INITIAL_ADAPTIVE_LENGTH = 1024 * 1024  # 1 MiB initial adaptive target
+_ADAPTIVE_CHUNK_FAST_RTT_SEC = 0.15
+_ADAPTIVE_CHUNK_SLOW_RTT_SEC = 0.75
+_BINARY_FILE_CHUNK_MAGIC = b"LBF1"
+_MAX_BINARY_FILE_CHUNK_HEADER_BYTES = 64 * 1024
 MAX_INFLIGHT_ACTIONS = 128
 MAX_RESERVED_ACTIONS = 4
 MAX_STREAM_QUEUE_SIZE = 128
@@ -780,6 +789,7 @@ class Handler(abc.ABC):
     resp_queues: dict[int, asyncio.Queue[ActionResponse | BaseException]] = {}
 
     seq_id_index: int = 0
+    supports_log_trace: bool = False
 
     _disconnect_callback: Callable[[Handler], Coroutine[Any, Any, bool]] | None
 
@@ -866,6 +876,9 @@ class Handler(abc.ABC):
         self._deleted_transfer_payloads: set[str] = set()
         self._file_chunk_length = FILE_CHUNK_LENGTH
         self._file_chunk_receive_limit = FILE_CHUNK_LENGTH
+        self._adaptive_file_chunk_length: int | None = None
+        self._file_chunk_binary_send_enabled = False
+        self._file_chunk_binary_receive_enabled = False
         self._large_file_chunk_send_lock = asyncio.Lock()
 
         self._disconnect_callback = disconnect_callback
@@ -873,14 +886,22 @@ class Handler(abc.ABC):
         @self.action(CommonAction.FILE_CHUNK)
         async def file_chunk(data: dict[str, Any]) -> ActionResponse:
             chunk_limit = self._file_chunk_receive_limit
-            chunk_base64 = data["chunk_base64"]
+            raw_chunk = data.get("_chunk_bytes")
+            chunk_base64: str | None = None
+            if isinstance(raw_chunk, bytes):
+                if not self._file_chunk_binary_receive_enabled:
+                    raise ValueError("Binary file transfer chunks are not negotiated")
+                if len(raw_chunk) > chunk_limit:
+                    raise ValueError("File transfer chunk exceeds the protocol limit")
+            else:
+                chunk_base64 = data.get("chunk_base64")
+                if (
+                    not isinstance(chunk_base64, str)
+                    or len(chunk_base64) > ((chunk_limit + 2) // 3) * 4
+                ):
+                    raise ValueError("File transfer chunk exceeds the protocol limit")
             chunk_index = data["chunk_index"]
             chunk_amount = data["chunk_amount"]
-            if (
-                not isinstance(chunk_base64, str)
-                or len(chunk_base64) > ((chunk_limit + 2) // 3) * 4
-            ):
-                raise ValueError("File transfer chunk exceeds the protocol limit")
             if (
                 isinstance(chunk_index, bool)
                 or not isinstance(chunk_index, int)
@@ -892,7 +913,11 @@ class Handler(abc.ABC):
             ):
                 raise ValueError("Invalid file chunk position")
             async with self._file_transfer_lock:
-                chunk_bytes = base64.b64decode(chunk_base64, validate=True)
+                if isinstance(raw_chunk, bytes):
+                    chunk_bytes = raw_chunk
+                else:
+                    assert chunk_base64 is not None
+                    chunk_bytes = base64.b64decode(chunk_base64, validate=True)
                 if len(chunk_bytes) > chunk_limit:
                     raise ValueError("File transfer chunk exceeds the protocol limit")
                 transfer_context = self.resolve_effective_action_context()
@@ -1031,6 +1056,49 @@ class Handler(abc.ABC):
                 model_type.model_validate, payload
             )
 
+    @staticmethod
+    def _decode_binary_file_chunk_frame(frame: bytes | bytearray) -> dict[str, Any]:
+        if len(frame) < 8 or frame[:4] != _BINARY_FILE_CHUNK_MAGIC:
+            raise ValueError("Invalid binary file chunk frame magic")
+        header_len = struct.unpack("!I", frame[4:8])[0]
+        if (
+            header_len <= 0
+            or header_len > _MAX_BINARY_FILE_CHUNK_HEADER_BYTES
+            or 8 + header_len > len(frame)
+        ):
+            raise ValueError("Invalid binary file chunk header length")
+        req_data = json.loads(bytes(frame[8 : 8 + header_len]).decode("utf-8"))
+        if (
+            not isinstance(req_data, dict)
+            or "code" in req_data
+            or req_data.get("action") != CommonAction.FILE_CHUNK.value
+            or not isinstance(req_data.get("data"), dict)
+            or "chunk_base64" in req_data["data"]
+            or "_chunk_bytes" in req_data["data"]
+        ):
+            raise ValueError("Invalid binary file chunk envelope")
+        req_data["data"]["_chunk_bytes"] = bytes(frame[8 + header_len :])
+        return req_data
+
+    async def _send_binary_file_chunk_request(self, payload: ActionRequest) -> None:
+        chunk_bytes = payload.data["_chunk_bytes"]
+        header_data = {
+            key: value for key, value in payload.data.items() if key != "_chunk_bytes"
+        }
+        header_request = payload.model_copy(update={"data": header_data})
+        header_bytes = json.dumps(
+            header_request.model_dump(), separators=(",", ":")
+        ).encode("utf-8")
+        if len(header_bytes) > _MAX_BINARY_FILE_CHUNK_HEADER_BYTES:
+            raise ValueError("Binary file chunk header exceeds protocol limit")
+        frame = (
+            _BINARY_FILE_CHUNK_MAGIC
+            + struct.pack("!I", len(header_bytes))
+            + header_bytes
+            + chunk_bytes
+        )
+        await self.conn.send_bytes(frame)
+
     async def _send_message(
         self,
         payload: Any,
@@ -1039,6 +1107,21 @@ class Handler(abc.ABC):
         blocking_scope: str | None = None,
     ) -> None:
         """Keep serialization and transport chunking in one tenant scope."""
+
+        if (
+            isinstance(payload, ActionRequest)
+            and self.supports_log_trace
+            and trace_id.get() != "-"
+        ):
+            payload.log_trace_id = trace_id.get()
+
+        if (
+            isinstance(payload, ActionRequest)
+            and payload.action == CommonAction.FILE_CHUNK.value
+            and isinstance(payload.data.get("_chunk_bytes"), bytes)
+        ):
+            await self._send_binary_file_chunk_request(payload)
+            return
 
         inline = bool(getattr(self.conn, "_first_message_send_inline", False))
         if inline:
@@ -1121,34 +1204,52 @@ class Handler(abc.ABC):
                 if message is None:
                     continue
 
-                control_candidate = self._uses_reserved_decode_capacity(message)
-                try:
-                    if control_candidate:
-                        # Certified shared stdio registration must not depend on
-                        # either the ordinary or transport-control pool. Preserve
-                        # the existing 16 MiB wire contract while isolating its
-                        # one-shot codec work from the event loop.
-                        if len(message.encode("utf-8")) > MAX_INLINE_REGISTRATION_BYTES:
-                            raise ValueError(
-                                "Registration frame exceeds inline size limit"
-                            )
-                        if self._registration_codec_executor is None:
-                            self._registration_codec_executor = (
-                                concurrent.futures.ThreadPoolExecutor(
-                                    max_workers=1,
-                                    thread_name_prefix="plugin-registration-codec",
-                                )
-                            )
-                        req_data = await asyncio.get_running_loop().run_in_executor(
-                            self._registration_codec_executor,
-                            json.loads,
-                            message,
+                if isinstance(message, (bytes, bytearray)):
+                    control_candidate = False
+                    try:
+                        req_data = self._decode_binary_file_chunk_frame(message)
+                    except (
+                        json.JSONDecodeError,
+                        UnicodeDecodeError,
+                        TypeError,
+                        ValueError,
+                    ) as exc:
+                        logger.warning(
+                            "Ignored malformed binary runtime message: %s", exc
                         )
-                    else:
-                        req_data = await self._decode_message(message)
-                except (json.JSONDecodeError, TypeError, ValueError) as exc:
-                    logger.warning("Ignored malformed runtime message: %s", exc)
-                    continue
+                        continue
+                else:
+                    control_candidate = self._uses_reserved_decode_capacity(message)
+                    try:
+                        if control_candidate:
+                            # Certified shared stdio registration must not depend on
+                            # either the ordinary or transport-control pool. Preserve
+                            # the existing 16 MiB wire contract while isolating its
+                            # one-shot codec work from the event loop.
+                            if (
+                                len(message.encode("utf-8"))
+                                > MAX_INLINE_REGISTRATION_BYTES
+                            ):
+                                raise ValueError(
+                                    "Registration frame exceeds inline size limit"
+                                )
+                            if self._registration_codec_executor is None:
+                                self._registration_codec_executor = (
+                                    concurrent.futures.ThreadPoolExecutor(
+                                        max_workers=1,
+                                        thread_name_prefix="plugin-registration-codec",
+                                    )
+                                )
+                            req_data = await asyncio.get_running_loop().run_in_executor(
+                                self._registration_codec_executor,
+                                json.loads,
+                                message,
+                            )
+                        else:
+                            req_data = await self._decode_message(message)
+                    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                        logger.warning("Ignored malformed runtime message: %s", exc)
+                        continue
                 if not isinstance(req_data, dict):
                     logger.warning("Ignored non-object runtime message")
                     continue
@@ -1333,11 +1434,17 @@ class Handler(abc.ABC):
             )
 
             with (
+                log_scope(
+                    request.log_trace_id,
+                    getattr(action_context, "workspace_uuid", None),
+                ),
                 audit_correlation_scope(
                     request.data.pop(AUDIT_CORRELATION_FIELD, None)
                 ),
                 self.action_invocation_scope(action_name, action_context),
             ):
+                if not action_name.startswith("__"):
+                    logger.debug("[Action] %s", action_name)
                 with blocking_work_scope(
                     getattr(action_context, "workspace_uuid", None)
                 ):
@@ -1420,8 +1527,6 @@ class Handler(abc.ABC):
                 self._action_task_contexts.pop(current_task, None)
                 self._action_cancel_callbacks.pop(current_task, None)
                 self._pending_action_cancellations.pop(current_task, None)
-            if action_name and not action_name.startswith("__"):
-                logger.debug("[Action] %s", action_name)
 
     def set_current_action_cancel_callback(self, callback: Callable[[], None]) -> None:
         """Run a synchronous fence before peer cancellation reaches action code."""
@@ -1593,6 +1698,14 @@ class Handler(abc.ABC):
                 del self.resp_waiters[this_seq_id]
             if this_seq_id in self.resp_queues:
                 del self.resp_queues[this_seq_id]
+            # Consume any disconnect exception placed on the waiter while
+            # sending, timing out, or cancelling so GC never reports
+            # "Future exception was never retrieved" after the caller exits.
+            if future.done():
+                if not future.cancelled():
+                    future.exception()
+            else:
+                future.cancel()
 
     async def _cancel_peer_action(
         self,
@@ -2509,16 +2622,112 @@ class Handler(abc.ABC):
             raise FileNotFoundError(file_key)
         return stored_context, expected_payload
 
-    def _prepare_box_file_chunks(self) -> None:
-        self._file_chunk_receive_limit = BOX_FILE_CHUNK_LENGTH
+    def _supported_box_file_chunk_max_bytes(self, *, binary: bool = False) -> int:
+        frame_limit = getattr(self.conn, "max_receive_frame_bytes", None)
+        if not isinstance(frame_limit, int) or frame_limit <= 0:
+            return BOX_FILE_CHUNK_MAX_LENGTH
+        usable = frame_limit - _MAX_BINARY_FILE_CHUNK_HEADER_BYTES
+        if not binary:
+            usable = (usable * 3) // 4
+        if usable < BOX_FILE_CHUNK_LENGTH:
+            return BOX_FILE_CHUNK_LENGTH
+        step = BOX_FILE_CHUNK_LENGTH
+        ceiling = min(usable, BOX_FILE_CHUNK_MAX_LENGTH)
+        while step * 2 <= ceiling:
+            step *= 2
+        return step
 
-    def _configure_box_file_chunks(self, enabled: bool) -> None:
-        self._file_chunk_length = (
-            BOX_FILE_CHUNK_LENGTH if enabled is True else FILE_CHUNK_LENGTH
+    def _prepare_box_file_chunks(
+        self,
+        *,
+        max_chunk_bytes: int = BOX_FILE_CHUNK_LENGTH,
+        binary: bool = False,
+    ) -> None:
+        limit = max(
+            BOX_FILE_CHUNK_LENGTH,
+            min(int(max_chunk_bytes), BOX_FILE_CHUNK_MAX_LENGTH),
         )
+        if limit > self._file_chunk_receive_limit:
+            self._file_chunk_receive_limit = limit
+        if binary and getattr(self.conn, "supports_binary_frames", False) is True:
+            self._file_chunk_binary_receive_enabled = True
+
+    def _configure_box_file_chunks(
+        self,
+        enabled: bool,
+        *,
+        max_chunk_bytes: int | None = None,
+        binary: bool = False,
+    ) -> None:
         if enabled is True:
+            target_max = (
+                BOX_FILE_CHUNK_LENGTH
+                if max_chunk_bytes is None
+                else max(
+                    BOX_FILE_CHUNK_LENGTH,
+                    min(int(max_chunk_bytes), BOX_FILE_CHUNK_MAX_LENGTH),
+                )
+            )
+            self._file_chunk_length = target_max
+            if target_max > BOX_FILE_CHUNK_LENGTH:
+                initial = min(BOX_FILE_CHUNK_INITIAL_ADAPTIVE_LENGTH, target_max)
+                if self._adaptive_file_chunk_length is None:
+                    self._adaptive_file_chunk_length = initial
+                else:
+                    self._adaptive_file_chunk_length = max(
+                        BOX_FILE_CHUNK_MIN_ADAPTIVE_LENGTH,
+                        min(self._adaptive_file_chunk_length, target_max),
+                    )
+            else:
+                self._adaptive_file_chunk_length = None
+            use_binary = (
+                binary is True
+                and getattr(self.conn, "supports_binary_frames", False) is True
+            )
+            self._file_chunk_binary_send_enabled = use_binary
             # A later INIT cannot invalidate a transfer already using this limit.
-            self._prepare_box_file_chunks()
+            self._prepare_box_file_chunks(
+                max_chunk_bytes=target_max,
+                binary=use_binary,
+            )
+        else:
+            self._file_chunk_length = FILE_CHUNK_LENGTH
+            self._adaptive_file_chunk_length = None
+            self._file_chunk_binary_send_enabled = False
+
+    def _select_file_chunk_length(self) -> tuple[int, bool]:
+        max_chunk = self._file_chunk_length
+        adaptive = self._adaptive_file_chunk_length
+        if adaptive is not None and max_chunk > BOX_FILE_CHUNK_LENGTH:
+            return (
+                max(BOX_FILE_CHUNK_MIN_ADAPTIVE_LENGTH, min(adaptive, max_chunk)),
+                True,
+            )
+        return max_chunk, False
+
+    def _record_adaptive_file_chunk_result(
+        self,
+        chunk_size: int,
+        planned_chunk_length: int,
+        rtt_sec: float,
+        *,
+        timed_out: bool = False,
+    ) -> None:
+        current = self._adaptive_file_chunk_length
+        max_chunk = self._file_chunk_length
+        if current is None or max_chunk <= BOX_FILE_CHUNK_LENGTH:
+            return
+        if timed_out or rtt_sec > _ADAPTIVE_CHUNK_SLOW_RTT_SEC:
+            self._adaptive_file_chunk_length = max(
+                BOX_FILE_CHUNK_MIN_ADAPTIVE_LENGTH,
+                current // 2,
+            )
+        elif (
+            rtt_sec < _ADAPTIVE_CHUNK_FAST_RTT_SEC
+            and chunk_size >= planned_chunk_length
+            and current < max_chunk
+        ):
+            self._adaptive_file_chunk_length = min(max_chunk, current * 2)
 
     async def _acquire_large_file_chunk_send_lock(self) -> None:
         acquire = asyncio.create_task(self._large_file_chunk_send_lock.acquire())
@@ -2552,11 +2761,12 @@ class Handler(abc.ABC):
         action_context: ActionEnvelopeContext | dict[str, Any] | None = None,
         file_key: str | None = None,
     ) -> str:
-        """Send a file to the peer, chunk by chunk, in base64."""
+        """Send a file to the peer, chunk by chunk (binary when negotiated, else base64)."""
         from langbot_plugin.api.proxies.invocation import invocation_capability
 
         invocation = invocation_capability(self)
-        chunk_length = self._file_chunk_length
+        chunk_length, adaptive_enabled = self._select_file_chunk_length()
+        use_binary = self._file_chunk_binary_send_enabled
         if self.max_file_bytes is not None and len(file_bytes) > self.max_file_bytes:
             raise ValueError("File transfer exceeds the configured size limit")
         if not isinstance(file_extension, str):
@@ -2581,43 +2791,60 @@ class Handler(abc.ABC):
                 try:
                     await self._acquire_large_file_chunk_send_lock()
                 except asyncio.TimeoutError:
+                    if adaptive_enabled:
+                        self._record_adaptive_file_chunk_result(
+                            chunk_length, chunk_length, 15.0, timed_out=True
+                        )
                     raise ActionCallTimeoutError(
                         f"Action {CommonAction.FILE_CHUNK.value} call timed out"
                     ) from None
+            chunk_bytes = b""
+            chunk_base64 = ""
             try:
                 if invocation is not None:
                     invocation.require_active()
                 chunk_bytes = file_bytes[i * chunk_length : (i + 1) * chunk_length]
-                chunk_base64 = base64.b64encode(chunk_bytes).decode("utf-8")
-                # response = await self.conn.send(json.dumps({
-                #     "action": CommonAction.FILE_CHUNK.value,
-                #     "data": {
-                #         "file_key": file_key,
-                #         "file_length": file_length,
-                #         "chunk_base64": chunk_base64,
-                #         "chunk_index": i,
-                #         "chunk_amount": chunk_amount,
-                #         "chunk_size": len(chunk_bytes),
-                #     }
-                # }))
+                chunk_payload: dict[str, Any] = {
+                    "file_key": file_key,
+                    "file_length": file_length,
+                    "chunk_index": i,
+                    "chunk_amount": chunk_amount,
+                    "chunk_size": len(chunk_bytes),
+                }
+                if use_binary:
+                    chunk_payload["_chunk_bytes"] = chunk_bytes
+                else:
+                    chunk_base64 = base64.b64encode(chunk_bytes).decode("utf-8")
+                    chunk_payload["chunk_base64"] = chunk_base64
+                loop = asyncio.get_running_loop()
+                chunk_started = loop.time()
                 timeout_options = (
-                    {"timeout": max(0.0, deadline - asyncio.get_running_loop().time())}
+                    {"timeout": max(0.0, deadline - chunk_started)}
                     if large_chunk
                     else {}
                 )
-                await self.call_action(
-                    CommonAction.FILE_CHUNK,
-                    {
-                        "file_key": file_key,
-                        "file_length": file_length,
-                        "chunk_base64": chunk_base64,
-                        "chunk_index": i,
-                        "chunk_amount": chunk_amount,
-                        "chunk_size": len(chunk_bytes),
-                    },
-                    action_context=action_context,
-                    **timeout_options,
-                )
+                try:
+                    await self.call_action(
+                        CommonAction.FILE_CHUNK,
+                        chunk_payload,
+                        action_context=action_context,
+                        **timeout_options,
+                    )
+                except ActionCallTimeoutError:
+                    if adaptive_enabled:
+                        self._record_adaptive_file_chunk_result(
+                            len(chunk_bytes),
+                            chunk_length,
+                            loop.time() - chunk_started,
+                            timed_out=True,
+                        )
+                    raise
+                if adaptive_enabled:
+                    self._record_adaptive_file_chunk_result(
+                        len(chunk_bytes),
+                        chunk_length,
+                        loop.time() - chunk_started,
+                    )
             finally:
                 if large_chunk:
                     chunk_bytes = b""

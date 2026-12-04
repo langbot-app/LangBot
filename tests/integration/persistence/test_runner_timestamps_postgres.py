@@ -6,6 +6,7 @@ unique schema and an unprivileged role; no existing tables or policies change.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import importlib
 import os
@@ -123,6 +124,59 @@ async def _legacy_run(engine, *, status='queued'):
                 else None,
             )
         )
+
+
+@pytest.mark.contract('runner_timestamps')
+async def test_concurrent_cancel_ack_is_single_in_history(pg_engine):
+    stores = [run_ledger_store.RunLedgerStore(pg_engine) for _ in range(3)]
+    await stores[0].create_run(run_id='cancel', event_id=None, binding_id=None, runner_id='runner')
+    replies = await asyncio.gather(*(store.acknowledge_cancel(run_id='cancel') for store in stores))
+    assert all(
+        reply['metadata']['cancel_ack']
+        == {'acknowledged_at': int(NOW.timestamp()), 'cleanup_confirmed': True, 'reason': None}
+        for reply in replies
+    )
+    history, *_ = await stores[0].page_run_events(run_id='cancel')
+    assert [(e['sequence'], e['type']) for e in history] == [(1, 'run.cancel_ack')]
+
+
+@pytest.mark.contract('runner_timestamps')
+async def test_ack_waiting_on_external_requeue_checks_committed_attempt(pg_engine, monkeypatch):
+    retrying = run_ledger_store.RunLedgerStore(pg_engine)
+    acknowledging = run_ledger_store.RunLedgerStore(pg_engine)
+    await retrying.create_run(run_id='requeue', event_id=None, binding_id=None, runner_id='runner', queue_name='work')
+    await retrying.finalize_run(run_id='requeue', status='cancelled')
+    retry_locked, release = asyncio.Event(), asyncio.Event()
+    ack_pid = asyncio.get_running_loop().create_future()
+    read_retry = retrying._get_run_row
+    lock_ack = acknowledging._lock_run
+
+    async def pause_retry(*args):
+        row = await read_retry(*args)
+        retry_locked.set()
+        await release.wait()
+        return row
+
+    async def begin_ack(session, run_id):
+        ack_pid.set_result(await session.scalar(sa.text('SELECT pg_backend_pid()')))
+        return await lock_ack(session, run_id)
+
+    monkeypatch.setattr(retrying, '_get_run_row', pause_retry)
+    monkeypatch.setattr(acknowledging, '_lock_run', begin_ack)
+    retry = asyncio.create_task(retrying.retry_run(run_id='requeue'))
+    try:
+        await asyncio.wait_for(retry_locked.wait(), 5)
+        ack = asyncio.create_task(acknowledging.acknowledge_cancel(run_id='requeue', expected_retry_count=0))
+        pid = await asyncio.wait_for(ack_pid, 5)
+        async with pg_engine.connect() as observer, asyncio.timeout(5):
+            while not await observer.scalar(sa.text('SELECT pg_blocking_pids(:pid)'), {'pid': pid}):
+                await asyncio.sleep(0.01)
+    finally:
+        release.set()
+    assert (await retry)['metadata']['retry_count'] == 1
+    with pytest.raises(ValueError, match='does not match'):
+        await ack
+    assert (await acknowledging.page_run_events(run_id='requeue'))[0] == []
 
 
 @pytest.mark.contract('runner_timestamps')
@@ -263,3 +317,65 @@ async def test_transcript_timestamp_and_retention(pg_engine, offset):
     cutoff = NOW.replace(tzinfo=None) if offset is None else NOW.astimezone(dt.timezone(dt.timedelta(hours=offset)))
     assert await store.cleanup_transcripts_older_than(cutoff) == 0
     assert await store.cleanup_transcripts_older_than(cutoff + dt.timedelta(seconds=1)) == 1
+
+
+@pytest.mark.contract('runner_timestamps')
+async def test_concurrent_pop_of_same_turn_has_one_winner(pg_engine):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from langbot.pkg.entity.persistence.runner_state import RunnerState
+
+    # Transcript visibility consults the conversation reset marker.
+    async with pg_engine.begin() as conn:
+        await conn.run_sync(RunnerState.__table__.create, checkfirst=True)
+    store = transcript_store.TranscriptStore(pg_engine)
+    for role, content in [('user', 'previous'), ('assistant', 'one'), ('user', 'latest'), ('assistant', 'two')]:
+        await store.append_transcript(None, 'e', 'c', role, content=content)
+
+    # Both transactions have selected the latest turn before either sends its DELETE.
+    ready = asyncio.Barrier(2)
+
+    class CompetingSession(AsyncSession):
+        reads = 0
+
+        async def scalars(self, *args, **kwargs):
+            result = await super().scalars(*args, **kwargs)
+            self.reads += 1
+            if self.reads == 2:
+                await ready.wait()
+            return result
+
+    store._session_factory = async_sessionmaker(pg_engine, class_=CompetingSession, expire_on_commit=False)
+    async with asyncio.timeout(5):
+        popped = await asyncio.gather(*(store.pop_last_turn('c', None, None, None) for _ in range(2)))
+    assert popped.count(None) == 1
+    assert [message.content for message in popped if message] == ['latest']
+    assert [m.content for m in await store.get_legacy_provider_messages('c')] == ['previous', 'one']
+
+
+@pytest.mark.contract('runner_timestamps')
+async def test_pop_preserves_turn_committed_between_reads(pg_engine):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+    from langbot.pkg.entity.persistence.runner_state import RunnerState
+
+    async with pg_engine.begin() as conn:
+        await conn.run_sync(RunnerState.__table__.create, checkfirst=True)
+    writer = transcript_store.TranscriptStore(pg_engine)
+    await writer.append_transcript(None, 'e', 'c', 'user', content='first')
+    await writer.append_transcript(None, 'e', 'c', 'assistant', content='one')
+
+    class InterleavedSession(AsyncSession):
+        first_read = True
+
+        async def scalars(self, *args, **kwargs):
+            result = await super().scalars(*args, **kwargs)
+            if self.first_read:
+                self.first_read = False
+                await writer.append_transcript(None, 'e', 'c', 'user', content='second')
+                await writer.append_transcript(None, 'e', 'c', 'assistant', content='two')
+            return result
+
+    reader = transcript_store.TranscriptStore(pg_engine)
+    reader._session_factory = async_sessionmaker(pg_engine, class_=InterleavedSession, expire_on_commit=False)
+    assert await reader.pop_last_turn('c', None, None, None) is None
+    assert [m.content for m in await writer.get_legacy_provider_messages('c')] == ['first', 'one', 'second', 'two']

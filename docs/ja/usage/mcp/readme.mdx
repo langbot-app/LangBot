@@ -23,7 +23,7 @@ LangBot は MCP サーバー由来のツールを利用できます。MCP サー
 </Note>
 
 <Note>
-MCP ツールを使うには、パイプラインで**組み込み Agent** を選択し、**ツール使用が有効化されたモデル**を使用する必要があります。[モデル](../models/readme)を参照。Dify、n8n、Langflow、Coze などの外部 Runner は各プラットフォームのツール機構を使います。
+MCP ツールを使うには、チャットで**組み込み Agent** を選択し、**ツール使用が有効化されたモデル**を使用する必要があります。[モデル](../models/readme)を参照。Dify、n8n、Langflow、Coze などの外部 Runner は各プラットフォームのツール機構を使います。
 </Note>
 
 ## MCP サーバーをインストール
@@ -48,37 +48,34 @@ MCP ツールを使うには、パイプラインで**組み込み Agent** を�
 
 <img width="400px" src="/images/zh/deploy/mcp/mcp05.png" alt="MCP サーバー詳細" />
 
-## パイプラインで有効化
+## チャットで有効化
 
-MCP サーバーを追加したあと、パイプライン拡張設定で Agent から見える MCP を決めます：
+MCP サーバーを追加したあと、チャットの拡張設定で Agent から見える MCP を決めます：
 
 - 「すべての MCP サーバーを有効化」をオン、または
 - 指定した MCP サーバーのみをバインド
 
-バインドしていない MCP のツールはそのパイプラインのツール一覧に入りません。
+バインドしていない MCP のツールはそのチャットのツール一覧に入りません。
 
 ## 高度な設定：stdio MCP
 
 stdio MCP は Box Runtime によってホストされます。接続前に LangBot は以下を行います：
 
 1. 共有の MCP Box session を作成または再利用
-2. コマンドからローカルプロジェクトのパスを推測できれば、プロジェクトをワークスペースに staging
-3. プロジェクトに `requirements.txt`、`pyproject.toml`、`setup.py`、`setup.cfg` がある場合は依存をインストール
-4. WebSocket relay 経由で MCP プロセスの stdin/stdout に接続
+2. Box ワークスペース（`/workspace`）内でパッケージベースの stdio コマンド（`npx` や `uvx` など）を起動
+3. 認証済み WebSocket relay 経由で MCP プロセスの stdin/stdout に接続
 
-マウント、ネットワーク、タイムアウトを細かく調整したい場合、MCP 設定の `extra_args` に `box` オーバーライドを追加できます：
+ネットワーク、イメージ、リソース制限、タイムアウトを調整したい場合、MCP 設定の `extra_args` に `box` オーバーライドを追加できます：
 
 ```json
 {
   "mode": "stdio",
   "extra_args": {
-    "command": "python",
-    "args": ["server.py"],
+    "command": "uvx",
+    "args": ["mcp-server-time"],
     "env": {},
     "box": {
-      "host_path": "/path/to/mcp-project",
       "network": "on",
-      "host_path_mode": "ro",
       "startup_timeout_sec": 120,
       "image": "python:3.11-slim"
     }
@@ -90,14 +87,13 @@ stdio MCP は Box Runtime によってホストされます。接続前に LangB
 
 | フィールド | 説明 |
 |------|------|
-| `host_path` | ホスト上の MCP プロジェクトディレクトリ。`box.local.allowed_mount_roots` の許可範囲内である必要があります |
-| `network` | ネットワークを許可するか（依存インストールでよく使う） |
-| `host_path_mode` | `host_path` を staging するときのアクセスモード。デフォルトは `ro`。stdio MCP は通常ワークスペースに staging されます |
-| `startup_timeout_sec` | Box 準備と依存インストールのタイムアウト、デフォルト 120 秒。接続待ちで約 30 秒追加されます |
+| `network` | ネットワークを許可するか（パッケージ取得や API アクセスで必要） |
+| `startup_timeout_sec` | Box 準備とコマンド起動のタイムアウト、デフォルト 300 秒 |
 | `image` | Docker バックエンドで使用するランタイムイメージ |
+| `memory_mb` | このサーバー専用のメモリ上限（MB）。グローバルな `box.default_memory_mb` を上書きします |
 
 <Warning>
-stdio MCP は Box 内で実行されます。依存インストールとプロセス起動は sandbox profile、ネットワーク権限、リソース制限、マウント許可リストの影響を受けます。
+stdio MCP はネットワーク専用 Box モードで動作します。`box.host_path` によるホストプロジェクトのマウントは廃止され、設定されたサーバーは起動時に明示的なエラーとなります。`npx` / `uvx` などのパッケージコマンド、またはリモート HTTP/SSE MCP サーバーを使用してください。
 </Warning>
 
 ## LangBot Space に共有
@@ -109,12 +105,14 @@ stdio MCP は Box 内で実行されます。依存インストールとプロ�
 - マーケットからインストールした MCP は無効の状態で追加され、詳細ページに入力が必要なプレースホルダーが表示されます。自分の値に置き換えて保存してから有効化してください。
 - 投稿は審査を通過すると公開されます。
 
+投稿時にアイコン（PNG、JPEG、WebP、GIF、2 MB まで）を添付でき、審査の通過後に反映されます。公開後は LangBot Space のプロフィールにある投稿一覧からいつでも変更でき、すぐに反映されます。
+
 ## よくある問題
 
 | 症状 | 確認項目 |
 |------|--------|
 | MCP の接続に失敗 | URL、コマンド、引数、環境変数が正しいか |
 | stdio MCP が接続中のまま | Box Runtime の状態、`startup_timeout_sec` が短すぎないか |
-| 依存インストールに失敗 | sandbox がネットワークを許可しているか、依存ファイルが正しいか |
-| ローカルファイルにアクセスできない | `host_path` が存在し、`allowed_mount_roots` 内にあるか |
-| Agent が MCP ツールを認識しない | パイプラインで組み込み Agent を使っているか、モデルでツール使用を有効にしているか、MCP がパイプラインにバインドされているか |
+| 依存インストールに失敗 | sandbox がネットワークを許可しているか、パッケージ名と引数が正しいか |
+| 旧 `box.host_path` エラー | `box.host_path` を削除し、`npx` / `uvx` またはリモート HTTP/SSE MCP サーバーへ移行してください |
+| Agent が MCP ツールを認識しない | チャットで組み込み Agent を使っているか、モデルでツール使用を有効にしているか、MCP がチャットにバインドされているか |

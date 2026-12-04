@@ -226,26 +226,6 @@ async def test_initialize_wraps_failure_in_unavailable(client, handler):
 
 
 @pytest.mark.anyio
-async def test_verify_shared_workspace_uses_host_control_action(client, handler):
-    marker_name = ".langbot-box-volume-probe-" + "a" * 32
-    handler.call_action.return_value = {
-        "marker_name": marker_name,
-        "sha256": "b" * 64,
-        "size": 64,
-    }
-
-    result = await client.verify_shared_workspace(marker_name)
-
-    assert result["sha256"] == "b" * 64
-    args, kwargs = handler.call_action.call_args
-    assert args == (
-        LangBotToBoxAction.VERIFY_SHARED_WORKSPACE,
-        {"marker_name": marker_name},
-    )
-    assert kwargs["action_context"] is None
-
-
-@pytest.mark.anyio
 async def test_upsert_sandbox_admission_grant_uses_host_control_action(client, handler):
     handler.call_action.return_value = {"installed": True}
     grant = SandboxAdmissionGrant(
@@ -316,7 +296,9 @@ async def test_execute_sends_spec_and_parses_result(client, handler):
     # Verify the EXEC action, json-serialized spec payload, and 300s timeout.
     args, kwargs = handler.call_action.call_args
     assert args[0] is LangBotToBoxAction.EXEC
-    assert args[1] == spec.model_dump(mode="json", exclude={"artifact_mounts"})
+    assert args[1] == spec.model_dump(
+        mode="json", exclude={"artifact_mounts", "local_mounts"}
+    )
     assert kwargs["timeout"] == 300.0
     assert kwargs["cancel_peer_on_cancel"] is True
 
@@ -433,7 +415,9 @@ async def test_create_session_sends_spec(client, handler):
     assert result == {"session_id": "new-sess", "backend_name": "nsjail"}
     args = handler.call_action.call_args.args
     assert args[0] is LangBotToBoxAction.CREATE_SESSION
-    assert args[1] == spec.model_dump(mode="json", exclude={"artifact_mounts"})
+    assert args[1] == spec.model_dump(
+        mode="json", exclude={"artifact_mounts", "local_mounts"}
+    )
 
 
 @pytest.mark.anyio
@@ -635,11 +619,23 @@ def test_ws_url_uses_generation_scoped_physical_session(client):
 
 @pytest.mark.anyio
 async def test_init_sends_config(client, handler):
-    handler.call_action.return_value = {}
+    from langbot_plugin.runtime.io.handler import BOX_FILE_CHUNK_MAX_LENGTH
+
+    handler.call_action.return_value = {
+        "initialized": True,
+        "network_workspace": True,
+        "directory_archive": True,
+        "artifact_cache_preflight": True,
+    }
     await client.init({"backend": "nsjail", "foo": 1})
     args = handler.call_action.call_args.args
     assert args[0] is LangBotToBoxAction.INIT
-    assert args[1] == {"backend": "nsjail", "foo": 1, "file_chunk_256k": True}
+    assert args[1] == {
+        "backend": "nsjail",
+        "foo": 1,
+        "file_chunk_256k": True,
+        "file_chunk_max_bytes": BOX_FILE_CHUNK_MAX_LENGTH,
+    }
 
 
 @pytest.mark.anyio

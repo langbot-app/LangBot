@@ -119,6 +119,83 @@ PLATFORM_TOOL_DEFINITIONS: tuple[PlatformToolDefinition, ...] = (
         'reply_target',
     ),
     PlatformToolDefinition(
+        'reminder_create',
+        'reminder',
+        'event',
+        'reminder',
+        'write',
+        {'zh_Hans': '设置提醒', 'en_US': 'Set a reminder'},
+        {
+            'zh_Hans': '在当前会话设置提醒，到点时由你在这个会话里主动发言。目标由 LangBot 固定。'
+            '只有收到返回的确认后，才能答应用户会提醒。',
+            'en_US': (
+                'Set a reminder in the current conversation; when it is due you are run again and speak there. '
+                'LangBot fixes the conversation. Give exactly one of at, after, every_minutes or cron. '
+                'Promise the user a reminder only after this returns a confirmation, and repeat the time it states.'
+            ),
+        },
+        _object_schema(
+            {
+                'instruction': {
+                    **_TEXT,
+                    'maxLength': 2000,
+                    'description': 'What to do when it is due, written as a note to yourself',
+                },
+                'at': {'type': 'string', 'description': 'Local date-time such as 2026-12-02T07:00'},
+                'after': {'type': 'string', 'description': 'ISO 8601 duration from now, such as PT5M or PT2H'},
+                'every_minutes': {
+                    'type': 'integer',
+                    'minimum': 5,
+                    'description': 'Repeat at this interval; stays silent at night',
+                },
+                'cron': {
+                    'type': 'string',
+                    'description': 'Repeat at clock times: minute hour day month weekday, such as 0 7 * * *',
+                },
+                'timezone': {'type': 'string', 'description': 'IANA time zone; the Workspace time zone by default'},
+                'user_request_excerpt': {'type': 'string', 'maxLength': 200, 'description': "The user's own words"},
+                'allow_skip': {'type': 'boolean', 'description': 'false for alarms that must always be sent'},
+                'max_fires': {'type': 'integer', 'minimum': 1, 'description': 'Stop after this many runs'},
+                'expires_at': {'type': 'string', 'description': 'Local date-time after which it stops'},
+            },
+            ['instruction'],
+        ),
+        ('message.*', 'schedule.triggered'),
+        'reply_target',
+    ),
+    PlatformToolDefinition(
+        'reminder_list',
+        'reminder',
+        'event',
+        'reminder',
+        'read',
+        {'zh_Hans': '查看提醒', 'en_US': 'List reminders'},
+        {
+            'zh_Hans': '列出当前会话中生效的提醒。',
+            'en_US': 'List the reminders set in the current conversation.',
+        },
+        _object_schema({}),
+        ('message.*', 'schedule.triggered'),
+        'reply_target',
+    ),
+    PlatformToolDefinition(
+        'reminder_cancel',
+        'reminder',
+        'event',
+        'reminder',
+        'write',
+        {'zh_Hans': '取消提醒', 'en_US': 'Cancel a reminder'},
+        {
+            'zh_Hans': '按 id 取消当前会话中的一条提醒，或传 all 取消全部。',
+            'en_US': 'Cancel one reminder of the current conversation by id, or pass all.',
+        },
+        _object_schema(
+            {'reminder_id': {**_ID, 'description': 'Reminder id from reminder_list, or all'}}, ['reminder_id']
+        ),
+        ('message.*', 'schedule.triggered'),
+        'reply_target',
+    ),
+    PlatformToolDefinition(
         'event_reply',
         'send_message',
         'event',
@@ -429,6 +506,14 @@ PLATFORM_TOOL_DEFINITIONS: tuple[PlatformToolDefinition, ...] = (
     ),
 )
 
+# Host tools that act on the run's own chat through the Unified API.
+REMINDER_API = 'reminder'
+REMINDER_OPERATIONS = {
+    'reminder_create': 'schedule.reminder.create',
+    'reminder_list': 'schedule.reminder.list',
+    'reminder_cancel': 'schedule.reminder.cancel',
+}
+
 PLATFORM_TOOLS_BY_NAME = {definition.name: definition for definition in PLATFORM_TOOL_DEFINITIONS}
 
 # Pipelines reply with the LLM's text output automatically, so explicit reply
@@ -453,6 +538,7 @@ def default_pipeline_platform_tools() -> list[str]:
 def resolve_agent_platform_tool_names(config: typing.Mapping[str, typing.Any], event_type: str) -> list[str]:
     """Resolve platform tools plus the event actions implied by this event."""
     configured = [name for name in config.get('allowed_platform_tools', []) if isinstance(name, str)]
+    reminders = config.get('allow_reminders', True) is not False
     selected = [
         name
         for name in configured
@@ -461,7 +547,9 @@ def resolve_agent_platform_tool_names(config: typing.Mapping[str, typing.Any], e
     selected.extend(
         definition.name
         for definition in PLATFORM_TOOL_DEFINITIONS
-        if definition.scope == 'event' and _event_matches(event_type, definition.event_patterns)
+        if definition.scope == 'event'
+        and _event_matches(event_type, definition.event_patterns)
+        and (reminders or definition.api != REMINDER_API)
     )
     return selected
 
@@ -478,6 +566,8 @@ def platform_tool_catalog() -> list[dict[str, typing.Any]]:
             'description': item.description,
             'event_patterns': list(item.event_patterns),
             'parameters': copy.deepcopy(item.parameters),
+            # Reminders are served by LangBot for every bot, not by an adapter API.
+            'provided_by': 'langbot' if item.api == REMINDER_API else 'adapter',
         }
         for item in PLATFORM_TOOL_DEFINITIONS
     ]
@@ -557,7 +647,11 @@ def build_platform_tool_resources(
             reason = 'unknown_tool'
         elif (
             definition.api not in supported_apis
-            and not (definition.name == PRESENT_INTERACTIVE_CARD_TOOL and 'send_message' in supported_apis)
+            and not (
+                definition.name == PRESENT_INTERACTIVE_CARD_TOOL or definition.api == REMINDER_API
+                if 'send_message' in supported_apis
+                else False
+            )
             and not (
                 definition.name == 'event_reply'
                 and {'reply_message', 'get_message'} <= supported_apis
@@ -615,17 +709,6 @@ def freeze_platform_context(event: AgentEventEnvelope) -> dict[str, typing.Any]:
     }
 
 
-def get_platform_tool_detail(session: typing.Mapping[str, typing.Any], tool_name: str) -> dict[str, typing.Any] | None:
-    for tool in session.get('authorization', {}).get('resources', {}).get('tools', []):
-        if tool.get('tool_name') == tool_name and tool.get('source') == 'platform':
-            return {
-                'name': tool_name,
-                'description': tool.get('description'),
-                'parameters': copy.deepcopy(tool.get('parameters') or _object_schema({})),
-            }
-    return None
-
-
 def _require_string(parameters: dict[str, typing.Any], name: str) -> str:
     value = parameters.get(name)
     if not isinstance(value, str) or not value.strip():
@@ -644,7 +727,7 @@ def _event_params(
         subject.get('subject_id') if subject.get('subject_type') == 'group' else None
     )
     actor_id = actor.get('actor_id')
-    if definition.name == PRESENT_INTERACTIVE_CARD_TOOL:
+    if definition.name == PRESENT_INTERACTIVE_CARD_TOOL or definition.api == REMINDER_API:
         return dict(parameters)
     if definition.binding == 'reply_target':
         return {
@@ -880,6 +963,8 @@ async def execute_platform_tool(
         bot_id = authorization.get('bot_id')
         if not bot_id:
             raise ValueError('This run is not associated with a platform bot')
+        if definition.api == REMINDER_API:
+            return await ap.application_api.execute_for_run(session, REMINDER_OPERATIONS[definition.name], normalized)
         bot = await ap.platform_mgr.get_bot_by_uuid(execution_context, bot_id)
         if bot is None:
             raise ValueError(f'Bot {bot_id} is not running')
@@ -930,6 +1015,23 @@ async def execute_platform_tool(
                 )
 
         reply_streams = session.get('reply_streams')
+        if (
+            definition.name == 'event_reply'
+            and message_chain is not None
+            and reply_streams is not None
+            and reply_streams.adapter is bot.adapter
+            and reply_streams.policy_query is not None
+        ):
+
+            async def api_func(target_type, target_id, message):
+                chain = await reply_streams.prepare_reply(message)
+                if chain is not None:
+                    return await bot.adapter.reply_message(
+                        message_source=reply_streams.source,
+                        message=chain,
+                        quote_origin=reply_streams.policy_query._message_policy.quote_origin,
+                    )
+
         if (
             definition.name == 'event_reply'
             and message_chain is None
@@ -1072,7 +1174,6 @@ __all__ = [
     'build_platform_tool_resources',
     'execute_platform_tool',
     'freeze_platform_context',
-    'get_platform_tool_detail',
     'platform_tool_catalog',
     'resolve_agent_platform_tool_names',
 ]

@@ -4,18 +4,19 @@ from concurrent.futures import ThreadPoolExecutor
 import base64
 from http.client import IncompleteRead
 import json
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import struct
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import tools.entrypoints.mock_llm as mock_llm
-from tools.entrypoints.mock_llm import MockServer, validate_scenarios
+import tools.base.fake_llm as mock_llm
+from tools.base.fake_llm import MockServer, validate_scenarios
 
 
 class MockLLMTest(unittest.TestCase):
@@ -126,6 +127,7 @@ class MockLLMTest(unittest.TestCase):
         for messages in ([second], [first, second], [other, reply, second]):
             with self.subTest(messages=messages), self.assertRaises(HTTPError) as failure:
                 self.post(messages=messages)
+            self.addCleanup(failure.exception.close)
             self.assertEqual(failure.exception.code, 400)
 
     def test_embedding_http_float_base64_and_validation(self):
@@ -141,6 +143,7 @@ class MockLLMTest(unittest.TestCase):
         for patch in ({'input': []}, {'dimensions': 0}, {'encoding_format': 'bad'}, {'model': 'unknown'}):
             with self.subTest(patch=patch), self.assertRaises(HTTPError) as caught:
                 self.embed(**patch)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
 
     def box_turn(self, streaming=False):
@@ -198,6 +201,7 @@ class MockLLMTest(unittest.TestCase):
     def test_rag_requires_expected_model_input(self):
         with self.assertRaises(HTTPError) as caught:
             self.post('mock-rag')
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 400)
         response = json.loads(
             self.post(
@@ -215,6 +219,7 @@ class MockLLMTest(unittest.TestCase):
         for leaked in ('aurora-parser-rag-9137', 'cedar-isolation-4826'):
             with self.subTest(leaked=leaked), self.assertRaises(HTTPError) as caught:
                 self.post('mock-daily-empty-rag-chat', messages=[{'role': 'user', 'content': leaked}])
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
 
     def test_concurrent_scopes_fail_independently_then_recover(self):
@@ -223,6 +228,7 @@ class MockLLMTest(unittest.TestCase):
             body = {'messages': [{'role': 'user', 'content': f'hello LB_MOCK_SCOPE={scope}'}]}
             with self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', **body)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 503)
             self.assertIn('LANGBOT_CHAT_OK', self.post())
             self.assertIn('LANGBOT_RECOVERY_OK', self.post('mock-recover-503', **body))
@@ -242,7 +248,8 @@ class MockLLMTest(unittest.TestCase):
                 self.post('mock-recover-503', mock_scope='same-scope')
                 return 200
             except HTTPError as exc:
-                return exc.code
+                with exc:
+                    return exc.code
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             statuses = list(pool.map(request, range(8)))
@@ -288,6 +295,7 @@ class MockLLMTest(unittest.TestCase):
             scope = f'embed-{status}'
             with self.assertRaises(HTTPError) as caught:
                 self.embed(model=f'mock-embedding-{status}', mock_scope=scope)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, status)
             self.assertEqual(self.records(scope, 1)[0]['faults'], [{'kind': 'http_error', 'status': status}])
         with self.assertRaises(TimeoutError):
@@ -314,6 +322,7 @@ class MockLLMTest(unittest.TestCase):
         def conversation(scope):
             with self.assertRaises(HTTPError) as caught:
                 self.embed(model='mock-embedding-recover-503', mock_scope=scope)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 503)
             result = self.embed(model='mock-embedding-recover-503', mock_scope=scope)
             self.assertEqual(result['data'], expected)
@@ -326,6 +335,7 @@ class MockLLMTest(unittest.TestCase):
     def test_markers_select_current_scope_and_invalid_input_does_not_advance(self):
         with self.assertRaises(HTTPError) as caught:
             self.post('mock-recover-503', messages=[], mock_scope='marker-current')
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 400)
         with self.assertRaises(HTTPError) as caught:
             self.post(
@@ -336,6 +346,7 @@ class MockLLMTest(unittest.TestCase):
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'LB_MOCK_SCOPE=marker-current'}]},
                 ],
             )
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 503)
         self.assertEqual(self.records('marker-current', 1)[0]['attempt'], 1)
         self.assertIn('LANGBOT_RECOVERY_OK', self.post('mock-recover-503', mock_scope='marker-current'))
@@ -343,6 +354,7 @@ class MockLLMTest(unittest.TestCase):
         self.assertEqual(self.release('marker-old')['released'], 0)
         with self.assertRaises(HTTPError) as caught:
             self.embed(model='mock-embedding-recover-503', input=['LB_MOCK_SCOPE=marker-embed'])
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 503)
         self.assertEqual(self.records('marker-embed', 1)[0]['attempt'], 1)
         self.release('marker-embed')
@@ -351,22 +363,27 @@ class MockLLMTest(unittest.TestCase):
         for scope in (None, '', [], 'x' * 129, 'bad/scope'):
             with self.subTest(scope=scope), self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', mock_scope=scope)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
         with patch.object(mock_llm, 'MAX_FAULT_SCOPES', len(self.server.fault_scopes) + 1):
             with self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', mock_scope='capacity-a')
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 503)
             with self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', mock_scope='capacity-b')
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
             self.assertIn('scope limit', caught.exception.read().decode())
             self.assertIn('LANGBOT_RECOVERY_OK', self.post('mock-recover-503', mock_scope='capacity-a'))
             self.assertEqual(self.release('capacity-a')['released'], 1)
             with self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', mock_scope='capacity-b')
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 503)
             with patch.object(mock_llm, 'FAULT_SCOPE_TTL_SECONDS', 0), self.assertRaises(HTTPError) as caught:
                 self.post('mock-recover-503', mock_scope='capacity-b')
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 503)
         self.assertEqual(self.release('capacity-b')['released'], 1)
         self.assertEqual(self.release('capacity-b')['released'], 0)
@@ -393,6 +410,7 @@ class MockLLMTest(unittest.TestCase):
         for status in (401, 429, 503):
             with self.subTest(status=status), self.assertRaises(HTTPError) as caught:
                 self.post(f'mock-{status}')
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, status)
         for kwargs in (
             {'model': 'unknown'},
@@ -402,6 +420,7 @@ class MockLLMTest(unittest.TestCase):
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(HTTPError) as caught:
                 self.post(**kwargs)
+            self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
         messages = [
             {'role': 'user', 'content': 'test'},
@@ -409,10 +428,12 @@ class MockLLMTest(unittest.TestCase):
         ]
         with self.assertRaises(HTTPError) as caught:
             self.post('mock-box', messages=messages)
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 400)
         messages.append({'role': 'tool', 'tool_call_id': 'call1', 'content': 'wrong output'})
         with self.assertRaises(HTTPError) as caught:
             self.post('mock-box', messages=messages)
+        self.addCleanup(caught.exception.close)
         self.assertEqual(caught.exception.code, 400)
 
     def test_record_omits_authorization(self):
@@ -421,6 +442,161 @@ class MockLLMTest(unittest.TestCase):
             recorded = self.record.read_text()
         self.assertNotIn('must-not-be-recorded', recorded)
         self.assertIn('"request_id"', recorded)
+
+
+FIXTURE_PATH = Path(__file__).resolve().parents[1] / 'fixtures/mock_llm/e2e_local_agent.json'
+
+
+def fixture_body(text, *, tools=(), previous=(), **options):
+    return {
+        'model': 'qa-model',
+        'messages': [{'role': 'user', 'content': text}, *previous],
+        'tools': [{'type': 'function', 'function': {'name': name}} for name in tools],
+        **options,
+    }
+
+
+class MockFixtureTest(unittest.TestCase):
+    def test_handler_routes_completion_and_records_over_in_memory_transport(self):
+        from tools.base.fake_llm_control import MockControl
+
+        control = MockControl('qa-model', {'first_token_delay_ms': 0, 'chunk_delay_ms': 0})
+        server = Mock(
+            control=control,
+            scenarios={},
+            fixture=json.loads(FIXTURE_PATH.read_text()),
+        )
+        body = json.dumps(fixture_body('Reply "abc123"', stream=True)).encode()
+        request = Mock()
+        request.makefile.return_value = BytesIO(
+            b'POST /chat/completions HTTP/1.1\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body
+        )
+        mock_llm.Handler(request, ('127.0.0.1', 1), server)
+        wire = b''.join(call.args[0] for call in request.sendall.call_args_list)
+        self.assertIn(b'HTTP/1.0 200', wire)
+        self.assertIn(b'"content": "abc123"', wire)
+        self.assertTrue(wire.endswith(b'data: [DONE]\n\n'))
+        recent = control.snapshot(recent=True)['recent_requests']
+        self.assertEqual(recent[0]['status'], 'ok')
+        self.assertEqual(recent[0]['content_chunk_count'], 1)
+
+    def select(self, text, *, tools=(), previous=(), request_id='example'):
+        from tools.base.fake_llm_control import DEFAULT_CONFIG
+        from tools.base.fake_llm_fixture import select_fixture_message
+
+        return select_fixture_message(
+            fixture_body(text, tools=tools, previous=previous),
+            json.loads(FIXTURE_PATH.read_text()),
+            DEFAULT_CONFIG,
+            request_id,
+        )
+
+    def test_parallel_and_sequential_tools_require_their_results_and_context(self):
+        for marker, label, sentinel in (
+            ('PARALLEL_COMBO', 'parallel', 'qa_parallel_compaction_sentinel_8142'),
+            ('MULTITOOL_COMBO', 'multi', 'qa_multitool_compaction_sentinel_6718'),
+            ('COMBO_FINAL', 'combo', 'qa_combo_compaction_sentinel_2406'),
+        ):
+            with self.subTest(marker=marker):
+                inputs = (
+                    ['combo-tool-ok-local-agent']
+                    if label == 'combo'
+                    else [f'{label}-tool-a-local-agent', f'{label}-tool-b-local-agent']
+                )
+                tools = ['qa_plugin_echo']
+                reply = self.select(marker, tools=tools)
+                expected = inputs if label == 'parallel' else inputs[:1]
+                self.assertEqual(
+                    [json.loads(call['function']['arguments'])['text'] for call in reply['tool_calls']], expected
+                )
+                results = [{'role': 'tool', 'content': 'qa-plugin-smoke:' + item} for item in inputs]
+                if label == 'multi':
+                    reply = self.select(marker, tools=tools, previous=results[:1])
+                    self.assertEqual(json.loads(reply['tool_calls'][0]['function']['arguments'])['text'], inputs[1])
+                self.assertIn('_MISSING', self.select(marker, tools=tools, previous=results)['content'])
+                context = {'role': 'system', 'content': sentinel + ' azalea-cobalt-7421'}
+                reply = self.select(marker, tools=tools, previous=[context, *results])
+                final_marker = marker if label == 'combo' else marker + '_FINAL'
+                self.assertEqual(
+                    reply['content'],
+                    ' '.join([final_marker, sentinel, 'azalea-cobalt-7421', *(m['content'] for m in results)]),
+                )
+
+    def test_summary_error_loop_and_parameterized_tool(self):
+        summary = self.select('Conversation to summarize: qa_compaction_sentinel_7391 and parallel_rag_goal')
+        self.assertIn('- qa_compaction_sentinel_7391\n- PARALLEL_RAG_GOAL', summary['content'])
+        error = self.select(
+            'TOOL_ERROR_RECOVERY',
+            tools=['qa_plugin_fail'],
+            previous=[{'role': 'tool', 'content': {'error': 'Error: qa-plugin-smoke forced failure'}}],
+        )
+        self.assertEqual(error['content'], 'TOOL_ERROR_RECOVERY_FINAL qa-plugin-smoke forced failure observed')
+        loop = [
+            self.select('LOOP_LIMIT', tools=['qa_plugin_echo'], request_id=str(index))['tool_calls'][0]
+            for index in range(2)
+        ]
+        self.assertNotEqual(loop[0]['id'], loop[1]['id'])
+        mcp = self.select('Call qa_mcp_echo with exactly this text: qa-custom:123', tools=['qa_mcp_echo'])
+        self.assertEqual(json.loads(mcp['tool_calls'][0]['function']['arguments']), {'text': 'qa-custom:123'})
+
+
+class MockFixtureHTTPTest(unittest.TestCase):
+    def setUp(self):
+        self.server = MockServer(
+            ('127.0.0.1', 0),
+            {'unused': {'steps': [{'content': 'unused'}]}},
+            fixture=json.loads(FIXTURE_PATH.read_text()),
+            model='qa-model',
+            config={'first_token_delay_ms': 0, 'chunk_delay_ms': 0},
+        )
+        thread = threading.Thread(target=self.server.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, path, body=None):
+        request = Request(
+            f'http://127.0.0.1:{self.server.server_port}{path}',
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={'Content-Type': 'application/json'},
+        )
+        with urlopen(request, timeout=5) as response:
+            return response.read().decode()
+
+    def test_aliases_config_fault_and_stream_telemetry(self):
+        self.assertTrue(json.loads(self.request('/healthz'))['ok'])
+        self.assertEqual(json.loads(self.request('/models'))['data'][0]['id'], 'qa-model')
+        config = {'fail_first_n': 1, 'fault_status': 429, 'chunk_count': 2}
+        self.request('/__qa/config', {'config': config})
+        with self.assertRaises(HTTPError) as fault:
+            self.request('/chat/completions', fixture_body('Reply "abcdef"', stream=True))
+        self.addCleanup(fault.exception.close)
+        self.assertEqual(fault.exception.code, 429)
+        stream = self.request('/v1/chat/completions', fixture_body('Reply "abcdef"', stream=True))
+        self.assertIn('"content": "abc"', stream)
+        self.assertIn('"content": "def"', stream)
+        self.assertTrue(stream.endswith('data: [DONE]\n\n'))
+        requests = json.loads(self.request('/__qa/config'))['recent_requests']
+        self.assertEqual([row['status'] for row in requests], ['http_fault', 'ok'])
+        self.assertEqual(requests[1]['content_chunk_count'], 2)
+        self.assertIsNotNone(requests[1]['first_content_chunk_epoch_ms'])
+        self.assertEqual(json.loads(self.request('/__qa/reset', {}))['request_count'], 0)
+
+    def test_midstream_error_and_disconnect_have_no_done_marker(self):
+        for mode in ('error_event', 'disconnect'):
+            with self.subTest(mode=mode):
+                self.request('/__qa/config', {'fail_after_first_chunk': True, 'fail_after_first_chunk_mode': mode})
+                body = fixture_body('Reply "abcdef"', stream=True)
+                if mode == 'disconnect':
+                    with self.assertRaises(IncompleteRead):
+                        self.request('/v1/chat/completions', body)
+                else:
+                    stream = self.request('/v1/chat/completions', body)
+                    self.assertIn('fake_provider_stream_fault', stream)
+                    self.assertNotIn('[DONE]', stream)
+                records = json.loads(self.request('/__qa/config'))['recent_requests']
+                self.assertEqual(records[0]['status'], 'mid_stream_' + mode)
 
 
 if __name__ == '__main__':

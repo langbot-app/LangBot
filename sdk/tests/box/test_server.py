@@ -275,8 +275,20 @@ async def test_ws_connection_receive_raises_on_close_types(msg_type):
         await conn.receive()
 
 
+async def test_ws_connection_receive_accepts_binary_frames():
+    msg = SimpleNamespace(type=web.WSMsgType.BINARY, data=b"\x00\x01payload")
+    ws = mock.MagicMock()
+    ws.receive = mock.AsyncMock(return_value=msg)
+    ws.send_bytes = mock.AsyncMock()
+    conn = AiohttpWSConnection(ws)
+    assert conn.supports_binary_frames is True
+    assert await conn.receive() == b"\x00\x01payload"
+    await conn.send_bytes(b"reply")
+    ws.send_bytes.assert_awaited_once_with(b"reply")
+
+
 async def test_ws_connection_receive_raises_on_unexpected_type():
-    msg = SimpleNamespace(type=web.WSMsgType.BINARY, data=b"x")
+    msg = SimpleNamespace(type=web.WSMsgType.PING, data=b"x")
     ws = mock.MagicMock()
     ws.receive = mock.AsyncMock(return_value=msg)
     conn = AiohttpWSConnection(ws)
@@ -576,35 +588,29 @@ async def test_unauthenticated_handler_rejects_init_and_exec(
 # ── PING / HEALTH / STATUS / GET_BACKEND_INFO ────────────────────────
 
 
-async def test_verify_shared_workspace_is_authenticated_host_control(
-    mock_connection, mock_runtime
-):
-    marker_name = ".langbot-box-volume-probe-" + "a" * 32
-    authenticated = _new_handler(mock_connection, mock_runtime)
+async def test_file_chunk_rejects_missing_action_context(mock_connection, mock_runtime):
+    handler = _new_handler(mock_connection, mock_runtime)
 
-    response = await _invoke(
-        authenticated,
-        LangBotToBoxAction.VERIFY_SHARED_WORKSPACE,
-        {"marker_name": marker_name},
-    )
+    with pytest.raises(PermissionError, match="trusted Workspace context"):
+        handler.validate_inbound_action_context(CommonAction.FILE_CHUNK.value, None)
 
-    assert response.code == 0
-    assert response.data["sha256"] == "b" * 64
-    mock_runtime.verify_shared_workspace.assert_called_once_with(marker_name)
-
-    unauthenticated = _new_handler(mock_connection, mock_runtime, authenticated=False)
-    with pytest.raises(PermissionError, match="authentication"):
+    with pytest.raises(ValueError, match="trusted Workspace context"):
         await _invoke(
-            unauthenticated,
-            LangBotToBoxAction.VERIFY_SHARED_WORKSPACE,
-            {"marker_name": marker_name},
+            handler,
+            CommonAction.FILE_CHUNK,
+            {
+                "file_key": "ft1_" + "a" * 64 + ".bin",
+                "chunk_base64": "QQ==",
+                "chunk_index": 0,
+                "chunk_amount": 1,
+            },
         )
 
 
 async def test_ping(handler):
     resp = await _invoke(handler, CommonAction.PING, {})
     assert resp.code == 0
-    assert resp.data == {}
+    assert resp.data == {"log_trace": True}
 
 
 async def test_health(handler, mock_runtime):

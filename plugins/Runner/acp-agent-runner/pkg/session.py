@@ -124,3 +124,134 @@ def build_session_params(
             }
         }
     return params
+
+
+THOUGHT_LEVEL_CONFIG_IDS = ("thought_level", "effort", "reasoning_effort", "thinking")
+
+
+def _config_options(result: typing.Any) -> list[dict[str, typing.Any]] | None:
+    if not isinstance(result, dict) or not isinstance(result.get("configOptions"), list):
+        return None
+    return [item for item in result["configOptions"] if isinstance(item, dict) and item.get("id")]
+
+
+def _find_config_option(
+    options: list[dict[str, typing.Any]], category: str, ids: tuple[str, ...]
+) -> dict[str, typing.Any] | None:
+    for option in options:
+        if option.get("category") == category:
+            return option
+    for option in options:
+        if str(option.get("id")) in ids:
+            return option
+    return None
+
+
+def _flat_choices(option: dict[str, typing.Any]) -> list[dict[str, typing.Any]]:
+    """Return select choices, flattening ACP option groups."""
+    choices: list[dict[str, typing.Any]] = []
+    for item in option.get("options") or []:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("options"), list):
+            choices.extend(child for child in item["options"] if isinstance(child, dict) and "value" in child)
+        elif "value" in item:
+            choices.append(item)
+    return choices
+
+
+def _match_choice(choices: list[dict[str, typing.Any]], wanted: str) -> str | None:
+    wanted_folded = wanted.casefold()
+    for key in ("value", "name"):
+        for choice in choices:
+            if str(choice.get(key) or "").casefold() == wanted_folded:
+                return str(choice["value"])
+    return None
+
+
+async def _set_config_option(
+    client: typing.Any,
+    session_id: str,
+    option: dict[str, typing.Any],
+    wanted: str,
+    *,
+    label: str,
+    timeout: float,
+) -> list[dict[str, typing.Any]] | None:
+    from pkg.acp_client import AcpError
+
+    choices = _flat_choices(option)
+    value = _match_choice(choices, wanted)
+    if value is None:
+        available = ", ".join(str(choice["value"]) for choice in choices) or "none"
+        raise AcpError(
+            f"ACP runtime does not offer {label} {wanted!r}; available: {available}",
+            code="acp.config_invalid",
+        )
+    if str(option.get("currentValue") or "") == value:
+        return None
+    result = await client.request(
+        "session/set_config_option",
+        {"sessionId": session_id, "configId": option["id"], "value": value},
+        timeout=timeout,
+    )
+    return _config_options(result)
+
+
+async def apply_session_selection(
+    client: typing.Any,
+    session_result: typing.Any,
+    session_id: str,
+    *,
+    model: str,
+    thought_level: str,
+    timeout: float,
+) -> None:
+    """Select the configured model and thought level on an ACP session.
+
+    Uses ACP session config options (categories ``model`` and
+    ``thought_level``) and falls back to ``session/set_model`` for runtimes that
+    only advertise ``models``. Runtimes accept unknown values silently, so the
+    value is validated against the advertised choices first.
+    """
+    from pkg.acp_client import AcpError
+
+    if not model and not thought_level:
+        return
+    options = _config_options(session_result)
+    if model:
+        model_option = _find_config_option(options or [], "model", ("model",))
+        if model_option is not None:
+            options = (
+                await _set_config_option(client, session_id, model_option, model, label="model", timeout=timeout)
+                or options
+            )
+        elif isinstance(session_result, dict) and isinstance(session_result.get("models"), dict):
+            models = session_result["models"]
+            choices = [
+                {"value": item.get("modelId"), "name": item.get("name")}
+                for item in models.get("availableModels") or []
+                if isinstance(item, dict) and item.get("modelId")
+            ]
+            value = _match_choice(choices, model)
+            if value is None:
+                available = ", ".join(str(choice["value"]) for choice in choices) or "none"
+                raise AcpError(
+                    f"ACP runtime does not offer model {model!r}; available: {available}",
+                    code="acp.config_invalid",
+                )
+            if value != models.get("currentModelId"):
+                await client.request("session/set_model", {"sessionId": session_id, "modelId": value}, timeout=timeout)
+        else:
+            raise AcpError("ACP runtime does not support model selection", code="acp.config_invalid")
+    if thought_level:
+        # Re-read options after a model change: the thought levels depend on the model.
+        level_option = _find_config_option(options or [], "thought_level", THOUGHT_LEVEL_CONFIG_IDS)
+        if level_option is None:
+            raise AcpError(
+                "ACP runtime does not offer a thought level option for this model",
+                code="acp.config_invalid",
+            )
+        await _set_config_option(
+            client, session_id, level_option, thought_level, label="thought level", timeout=timeout
+        )

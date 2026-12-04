@@ -99,9 +99,7 @@ async def artifact_box(replicas, tmp_path, monkeypatch):
         monkeypatch.setenv(PLUGIN_FILE_STORAGE_DIR_ENV, str(transfers))
         config = {
             'backend': _BACKEND,
-            'file_transfer_mode': 'network',
             'limits': {'max_sessions': 1, 'max_artifact_cache_bytes': 64 * 1024 * 1024, 'artifact_cache_ttl_sec': 1},
-            'local': {'host_root': str(runtime_root / 'workspaces'), 'allowed_mount_roots': [str(runtime_root)]},
         }
         connection = None
         created_e2b = []
@@ -198,15 +196,14 @@ async def artifact_box(replicas, tmp_path, monkeypatch):
                 handler_task = asyncio.create_task(handler.run())
                 client = ActionRPCBoxClient(logger)
                 client.set_handler(handler)
-                await client.init({'file_transfer_mode': 'network'})
+                await client.init({})
                 core.app.instance_config.data['box'] = {
                     'enabled': True,
-                    'file_transfer_mode': 'network',
-                    'local': {'host_root': '', 'allowed_mount_roots': []},
+                    'local': {},
                 }
                 service = BoxService(core.app, client=client)
                 await service.initialize()
-                assert service.enabled and not service.shares_filesystem_with_box
+                assert service.enabled
                 chunks = []
                 original_call = handler.call_action
 

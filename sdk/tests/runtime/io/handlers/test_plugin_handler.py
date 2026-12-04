@@ -1293,7 +1293,7 @@ async def test_plugin_connection_handler_peer_call_helpers(monkeypatch):
     }
     assert await handler.get_plugin_container() == {
         "action": RuntimeToPluginAction.GET_PLUGIN_CONTAINER.value,
-        "data": {},
+        "data": {"include_registered_events": True},
     }
     assert await handler.get_plugin_icon() == {
         "action": RuntimeToPluginAction.GET_PLUGIN_ICON.value,
@@ -1601,3 +1601,24 @@ async def test_artifact_workspace_forwarding_preserves_scoped_cancellation(run_i
     assert forwarded.get("run_id") == run_id
     assert control.call_action.call_args.kwargs["action_context"] == binding
     assert control.call_action.call_args.kwargs["cancel_peer_on_cancel"] is True
+
+
+async def test_call_webhook_reports_timeout_and_cancels_the_plugin_handler(monkeypatch):
+    from langbot_plugin.entities.io.errors import ActionCallTimeoutError
+
+    handler = PluginConnectionHandler.__new__(PluginConnectionHandler)
+    calls = []
+
+    async def fake_call_action(action, data, **kwargs):
+        calls.append((action, data, kwargs))
+        raise ActionCallTimeoutError("slow")
+
+    monkeypatch.setattr(handler, "call_action", fake_call_action)
+
+    result = await handler.call_webhook("orders", {"method": "POST"})
+
+    assert result == {"error": "webhook_timeout"}
+    action, data, kwargs = calls[0]
+    assert action == RuntimeToPluginAction.WEBHOOK_REQUEST
+    assert data == {"webhook_name": "orders", "request": {"method": "POST"}}
+    assert kwargs["cancel_peer_on_cancel"] is True

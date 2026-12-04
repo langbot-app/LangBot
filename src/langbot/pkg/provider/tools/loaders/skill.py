@@ -1,16 +1,12 @@
 from __future__ import annotations
 
-import os
 import re
 import typing
 
 from langbot_plugin.box.models import ARTIFACT_MOUNT_ROOT
 
 from ....api.http.context import ExecutionContext
-from ....utils.python_workspace import (
-    should_prepare_python_env,
-    wrap_python_command_with_env,
-)
+from ....utils.python_workspace import wrap_python_command_with_env
 
 if typing.TYPE_CHECKING:
     from ....core import app
@@ -21,6 +17,7 @@ ACTIVATED_SKILL_NAMES_STATE_KEY = 'host.activated_skills'
 PIPELINE_BOUND_SKILLS_KEY = '_pipeline_bound_skills'
 SKILL_MOUNT_PREFIX = '/workspace/.skills'
 _SKILL_MOUNT_PATTERN = re.compile(r'/workspace/\.skills/([A-Za-z0-9_-]+)')
+_ARTIFACT_MOUNT_PATTERN = re.compile(re.escape(ARTIFACT_MOUNT_ROOT) + r'/[a-f0-9]{64}')
 
 
 def get_virtual_skill_mount_path(skill_name: str, revision: str | None = None) -> str:
@@ -76,39 +73,6 @@ def register_created_skill_visibility(query: pipeline_query.Query, skill_name: s
     bound_skills = query.variables.get(PIPELINE_BOUND_SKILLS_KEY)
     if isinstance(bound_skills, list) and skill_name not in bound_skills:
         bound_skills.append(skill_name)
-
-
-def build_execution_mounts(ap: app.Application, query: pipeline_query.Query) -> list[dict]:
-    """Mount only immutable revisions pinned by this run's activations."""
-
-    if getattr(getattr(ap, 'box_service', None), 'file_transfer_mode', None) == 'network':
-        return []
-    mounts: list[dict] = []
-    for skill_name, skill_data in get_activated_skills(query).items():
-        package_root = str(skill_data.get('package_root', '') or '').strip()
-        manifest_path = str(skill_data.get('manifest_path', '') or '').strip()
-        revision = str(skill_data.get('revision', '') or '').strip()
-        if not package_root:
-            raise ValueError(f'Activated skill "{skill_name}" has no immutable package root.')
-        if not revision:
-            raise ValueError(f'Activated skill "{skill_name}" has no pinned revision.')
-        if not os.path.isdir(package_root):
-            raise ValueError(
-                f'Activated skill "{skill_name}" pinned revision {revision} is unavailable; '
-                'the run cannot be recovered safely.'
-            )
-        if not manifest_path or not os.path.isfile(manifest_path):
-            raise ValueError(f'Activated skill "{skill_name}" pinned revision {revision} has no publication manifest.')
-        mounts.append(
-            {
-                'host_path': package_root,
-                'mount_path': get_virtual_skill_mount_path(skill_name, revision),
-                'mode': 'ro',
-                'content_digest': revision,
-                'manifest_path': manifest_path,
-            }
-        )
-    return mounts
 
 
 def get_activated_skills(query: pipeline_query.Query) -> dict[str, dict]:
@@ -254,7 +218,7 @@ def find_referenced_skill_names(text: str, query=None) -> list[str]:
         if match not in seen:
             seen.append(match)
     if query is not None:
-        for path in re.findall(re.escape(ARTIFACT_MOUNT_ROOT) + r'/[a-f0-9]{64}', text):
+        for path in _ARTIFACT_MOUNT_PATTERN.findall(text):
             selected = next(
                 (
                     name
@@ -277,18 +241,16 @@ def rewrite_command_for_skill_mount(command: str, skill_name: str) -> str:
 
 
 def build_skill_session_id(skill_data: dict, query: pipeline_query.Query) -> str:
+    from ....persistence.session_summary_contract import conversation_scope
+
     skill_identifier = str(skill_data.get('name', 'unknown') or 'unknown')
     launcher_type = getattr(query, 'launcher_type', None)
     launcher_id = getattr(query, 'launcher_id', None)
     query_id = getattr(query, 'query_id', 'unknown')
 
     if launcher_type is not None and launcher_id is not None:
-        return f'skill-{launcher_type}_{launcher_id}-{skill_identifier}'
+        return f'skill-{conversation_scope(query)}-{skill_identifier}'
     return f'skill-{query_id}-{skill_identifier}'
-
-
-def should_prepare_skill_python_env(package_root: str | None) -> bool:
-    return should_prepare_python_env(package_root)
 
 
 def wrap_skill_command_with_python_env(

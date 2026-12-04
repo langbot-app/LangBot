@@ -681,6 +681,10 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
   const path = url.pathname;
   const method = request.method();
 
+  if (path === '/api/v1/workflows') {
+    return fulfillJson(route, { workflows: [] });
+  }
+
   if (path === '/api/v1/system/info') {
     return fulfillJson(route, {
       debug: false,
@@ -1534,8 +1538,11 @@ export async function installLangBotApiMocks(
   };
 
   await page.addInitScript(
-    ({ authenticated, language, storage }) => {
+    ({ authenticated, language, storage, withAssistant }) => {
       localStorage.setItem('langbot_language', language);
+      // Assistant tests start with it open, until they close it themselves.
+      if (withAssistant && !localStorage.getItem('langbot-assistant-open'))
+        localStorage.setItem('langbot-assistant-open', 'true');
       localStorage.setItem('extensions_group_by_type', 'false');
       if (!Object.hasOwn(storage, 'langbot_sidebar_guide_v1')) {
         localStorage.setItem('langbot_sidebar_guide_v1', 'completed');
@@ -1565,7 +1572,7 @@ export async function installLangBotApiMocks(
         localStorage.setItem(key, String(value));
       }
     },
-    { authenticated, language, storage },
+    { authenticated, language, storage, withAssistant },
   );
 
   await page.route('**/api/v1/**', (route) => handleBackendApi(route, state));

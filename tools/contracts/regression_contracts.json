@@ -177,13 +177,33 @@
     },
     {"id": "workspace.read_isolation",
      "area": "workspace", "kind": "blackbox", "priority": "P0",
-     "description": "One Workspace cannot read another Workspace resource",
-     "bindings": []
+     "description": "Foreign Workspace selectors cannot read another Workspace's resources or metadata",
+     "bindings": [{"profile": "scenarios", "case": "workspace_isolation", "checks": ["workspace_read_denied", "workspace_isolation_cleanup"]}],
+     "routes": ["GET /api/v1/pipelines", "GET /api/v1/pipelines/<pipeline_uuid>", "GET /api/v1/workspaces/current", "GET /api/v1/workspaces/<workspace_uuid>"]
     },
     {"id": "workspace.write_isolation",
      "area": "workspace", "kind": "blackbox", "priority": "P0",
-     "description": "One Workspace cannot change another Workspace resource",
-     "bindings": []
+     "description": "Foreign Workspace selectors cannot create, mutate, or delete another Workspace's resources",
+     "bindings": [{"profile": "scenarios", "case": "workspace_isolation", "checks": ["workspace_write_denied", "workspace_state_preserved", "workspace_isolation_cleanup"]}],
+     "routes": ["POST /api/v1/pipelines", "PUT /api/v1/pipelines/<pipeline_uuid>", "DELETE /api/v1/pipelines/<pipeline_uuid>"]
+    },
+    {"id": "workspace.config_isolation",
+     "area": "workspace", "kind": "blackbox", "priority": "P0",
+     "description": "Foreign Workspace selectors cannot read or overwrite Workspace configuration settings",
+     "bindings": [{"profile": "scenarios", "case": "workspace_isolation", "checks": ["workspace_config_read_denied", "workspace_config_write_denied", "workspace_config_preserved", "workspace_isolation_cleanup"]}],
+     "routes": ["GET /api/v1/workspaces/current/language", "PUT /api/v1/workspaces/current/language"]
+    },
+    {"id": "workspace.selector_binding",
+     "area": "workspace", "kind": "blackbox", "priority": "P0",
+     "description": "API-key credentials ignore spoofed X-Workspace-Id headers and stay pinned to their owning Workspace",
+     "bindings": [{"profile": "scenarios", "case": "workspace_isolation", "checks": ["workspace_key_pinned", "workspace_isolation_cleanup"]}],
+     "routes": ["GET /api/v1/system/context", "GET /api/v1/workspaces/current/language", "PUT /api/v1/workspaces/current/language"]
+    },
+    {"id": "workspace.artifact_isolation",
+     "area": "workspace", "kind": "blackbox", "priority": "P0",
+     "description": "Foreign Workspace selectors and other principals cannot read, download, retain, or delete owned Artifacts",
+     "bindings": [{"profile": "scenarios", "case": "workspace_isolation", "checks": ["workspace_artifact_read_denied", "workspace_artifact_write_denied", "principal_artifact_isolated", "workspace_isolation_cleanup"]}],
+     "routes": ["GET /api/v1/artifacts/<artifact_id>", "GET /api/v1/artifacts/<artifact_id>/content", "POST /api/v1/artifacts/<artifact_id>/retain", "DELETE /api/v1/artifacts/<artifact_id>"]
     },
     {"id": "execution.cancel_cleanup",
      "area": "execution", "kind": "blackbox", "priority": "P0",
@@ -205,10 +225,105 @@
      "description": "A runtime restart produces a known outcome and subsequent execution works",
      "bindings": [{"profile": "scenarios", "case": "runtime_restart_recovery", "checks": ["process_replaced", "no_false_success", "interrupted_terminal", "response_after_restart"]}]
     },
-    {"id": "storage.restart_history",
+    {"id": "runtime.restart_preserves_state",
+     "area": "runtime", "kind": "blackbox", "priority": "P0",
+     "description": "After an owned Plugin Runtime restart and reconnect, configuration, conversation history, retrieval, and monitoring readback remain intact",
+     "bindings": [{"profile": "state", "case": "durable_state_lifecycle", "checks": ["initial_runtime_process_replaced", "after_runtime_configuration", "after_runtime_chat_history", "after_runtime_monitoring_readback", "historical_after_runtime_monitoring_readback", "after_runtime_retrievable"]}]
+    },
+    {"id": "runtime.box_session_recovery",
+     "area": "runtime", "kind": "blackbox", "priority": "P0",
+     "description": "Box Runtime halts interrupted executions, returns the session to idle, and completes follow-up tool runs",
+     "bindings": [{"profile": "scenarios", "case": "execution.cancel_cleanup", "checks": ["exec_active", "exec_stopped", "session_recycled", "no_late_side_effect", "box_idle"]}, {"profile": "scenarios", "case": "execution.timeout_cleanup", "checks": ["exec_active", "exec_stopped", "session_recycled", "no_late_side_effect", "box_idle"]}],
+     "routes": ["GET /api/v1/box/sessions"]
+    },
+    {"id": "retrieval.vector_lifecycle",
+     "area": "retrieval", "kind": "blackbox", "priority": "P1",
+     "description": "Local vector search ranks indexed documents by distance, applies a file filter, and excludes deleted documents",
+     "bindings": [{"profile": "scenarios", "case": "vector_lifecycle", "checks": ["files_indexed", "vector_ranking", "lexical_and_hybrid", "vector_filter", "vector_delete"]}],
+     "routes": ["POST /api/v1/provider/models/embedding", "POST /api/v1/knowledge/bases", "POST /api/v1/knowledge/bases/<knowledge_base_uuid>/retrieve", "DELETE /api/v1/knowledge/bases/<knowledge_base_uuid>/files/<file_id>"]
+    },
+    {"id": "retrieval.pgvector_lifecycle",
+     "area": "retrieval", "kind": "blackbox", "priority": "P1",
+     "description": "PostgreSQL pgvector storage indexes documents, ranks similarity, filters by file metadata, removes deleted documents and leaves no tenant rows after the knowledge base is deleted",
+     "bindings": [{"profile": "state", "case": "durable_state_lifecycle", "database_backend": "postgresql", "checks": ["pgvector_kb_readback", "pgvector_files_indexed", "pgvector_dimension_bound", "pgvector_rows_persisted", "pgvector_vector_ranking", "pgvector_filter_exclusion", "pgvector_document_delete", "pgvector_kb_deleted", "pgvector_rows_cleared", "pgvector_teardown"]}],
+     "routes": ["POST /api/v1/provider/models/embedding", "POST /api/v1/knowledge/bases", "GET /api/v1/knowledge/bases/<knowledge_base_uuid>", "POST /api/v1/knowledge/bases/<knowledge_base_uuid>/retrieve", "DELETE /api/v1/knowledge/bases/<knowledge_base_uuid>/files/<file_id>", "DELETE /api/v1/knowledge/bases/<knowledge_base_uuid>"]
+    },
+    {"id": "skill.pinned_publication",
+     "area": "skill", "kind": "blackbox", "priority": "P1",
+     "description": "Skill updates publish new instructions and metadata while the original revision remains downloadable until cleanup",
+     "bindings": [{"profile": "scenarios", "case": "audited_skill_publication", "checks": ["skill_listed", "stale_revision_rejected", "skill_pinned_package", "skill_removed"]}],
+     "routes": ["POST /api/v1/skills", "PUT /api/v1/skills/<skill_name>", "GET /api/v1/skills/<skill_name>/package", "DELETE /api/v1/skills/<skill_name>"]
+    },
+    {"id": "skill.execution_in_pipeline",
+     "area": "skill", "kind": "blackbox", "priority": "P1",
+     "description": "A published Skill bound to a disposable Pipeline is activated by a real turn and its instructions reach the model",
+     "bindings": [{"profile": "scenarios", "case": "skill_exec_pipeline", "checks": ["skill_published", "skill_binding_persisted", "skill_run_completed", "skill_activation_observed", "pipeline_deleted_absent", "skill_deleted_absent", "cleanup_skill_execution_pipeline", "cleanup_skill_execution_skill"]}],
+     "routes": ["GET /api/v1/skills", "POST /api/v1/skills", "GET /api/v1/skills/<skill_name>", "DELETE /api/v1/skills/<skill_name>", "GET /api/v1/pipelines", "POST /api/v1/pipelines", "GET /api/v1/pipelines/<pipeline_uuid>", "POST /api/v1/pipelines/<pipeline_uuid>/run", "DELETE /api/v1/pipelines/<pipeline_uuid>", "GET /api/v1/monitoring/tool-calls"]
+    },
+    {"id": "audit.skill_updates",
+     "area": "audit", "kind": "blackbox", "priority": "P1",
+     "description": "Filtered operation log pages identify successive updates to the same Skill and preserve the corresponding field changes",
+     "bindings": [{"profile": "scenarios", "case": "audited_skill_publication", "checks": ["trace_operation", "trace_filter", "trace_pages", "trace_changes"]}],
+     "routes": ["GET /api/v1/operations", "GET /api/v1/operations/<operation_id>", "POST /api/v1/operations/<operation_id>"]
+    },
+    {"id": "runtime.connectivity_readiness",
+     "area": "runtime", "kind": "blackbox", "priority": "P0",
+     "description": "Plugin Runtime ping, Box Runtime backend status, and required plugin initialization report healthy readiness through public APIs",
+     "bindings": [{"profile": "scenarios", "case": "runtime_connectivity_readiness", "checks": ["runtime_plugin_ping", "runtime_box_ready", "runtime_plugins_initialized"]}],
+     "routes": ["GET /api/v1/system/status/plugin-system", "GET /api/v1/box/runtime-status", "GET /api/v1/box/status", "GET /api/v1/plugins"]
+    },
+    {"id": "storage.knowledge_migration",
      "area": "storage", "kind": "blackbox", "priority": "P1",
+     "description": "The knowledge migration status and both no-work rejections preserve a fresh workspace",
+     "bindings": [{"profile": "scenarios", "case": "knowledge_migration", "checks": ["before_execute", "execute_not_needed", "before_dismiss", "dismiss_not_needed", "status_preserved"]}],
+     "routes": ["GET /api/v1/knowledge/migration/status", "POST /api/v1/knowledge/migration/execute", "POST /api/v1/knowledge/migration/dismiss"]
+    },
+    {"id": "storage.pipeline_migration",
+     "area": "storage", "kind": "blackbox", "priority": "P1",
+     "description": "A confirmed legacy pipeline migration preserves its model and rejects replay of the consumed preview",
+     "bindings": [{"profile": "scenarios", "case": "pipeline_migration", "checks": ["preview_ready", "confirmation_required", "migration_completed", "migrated_config", "stale_replay", "migration_cleanup"]}],
+     "routes": ["GET /api/v1/pipelines/_/migration/preview", "POST /api/v1/pipelines/_/migration/execute"]
+    },
+    {"id": "storage.runner_state",
+     "area": "storage", "kind": "blackbox", "priority": "P1",
+     "description": "A disposable Runner reads, overwrites, lists and deletes the same state key across executions",
+     "bindings": [{"profile": "scenarios", "case": "runner_state", "checks": ["state_insert", "state_overwrite", "state_delete", "state_absent", "runner_cleanup"]}, {"profile": "state", "case": "durable_state_lifecycle", "checks": ["state_insert", "state_overwrite", "state_delete", "state_absent", "runner_cleanup"]}],
+     "routes": ["POST /api/v1/pipelines/<pipeline_uuid>/run"]
+    },
+    {"id": "storage.onebot_image_refresh",
+     "area": "storage", "kind": "blackbox", "priority": "P1",
+     "description": "Monitoring renews a discarded OneBot image through the connected peer and returns its updated URL",
+     "bindings": [{"profile": "scenarios", "case": "onebot_image_refresh", "checks": ["peer_renewal", "monitoring_image"]}],
+     "routes": ["GET /api/v1/monitoring/messages"]
+    },
+    {"id": "storage.restart_history",
+     "area": "storage", "kind": "blackbox", "priority": "P0",
      "description": "Conversation history remains usable across a Core restart",
      "bindings": [{"profile": "scenarios", "case": "core_restart_history", "checks": ["before_restart", "process_replaced", "history_after_restart"]}]
+    },
+    {"id": "storage.artifact_roundtrip",
+     "area": "storage", "kind": "blackbox", "priority": "P0",
+     "description": "Uploaded Artifact preserves exact bytes, SHA-256 digest, metadata, security headers, max_bytes guard, and auth enforcement",
+     "bindings": [{"profile": "scenarios", "case": "artifact_storage_lifecycle", "checks": ["artifact_upload", "artifact_metadata_readback", "artifact_content_roundtrip", "artifact_max_bytes_guard", "artifact_unauthenticated_denied"]}],
+     "routes": ["POST /api/v1/artifacts", "GET /api/v1/artifacts/<artifact_id>", "GET /api/v1/artifacts/<artifact_id>/content"]
+    },
+    {"id": "storage.artifact_retain_delete",
+     "area": "storage", "kind": "blackbox", "priority": "P0",
+     "description": "Retained Artifact resists premature deletion (409) until released, and deletion removes metadata and content (404)",
+     "bindings": [{"profile": "scenarios", "case": "artifact_storage_lifecycle", "checks": ["artifact_retain_persistent", "artifact_delete_blocked_while_retained", "artifact_release_temporary", "artifact_deleted_unavailable", "artifact_cleanup"]}],
+     "routes": ["POST /api/v1/artifacts/<artifact_id>/retain", "POST /api/v1/artifacts/<artifact_id>/release", "DELETE /api/v1/artifacts/<artifact_id>"]
+    },
+    {"id": "storage.file_upload_roundtrip",
+     "area": "storage", "kind": "blackbox", "priority": "P1",
+     "description": "Legacy image uploads preserve exact bytes through the public file handle and shared Artifact metadata, while missing handles remain unavailable",
+     "bindings": [{"profile": "scenarios", "case": "file_upload_roundtrip", "checks": ["file_upload", "file_metadata", "file_content_roundtrip", "file_artifact_content", "image_invalid_extension_rejected", "image_path_separator_rejected", "image_account_artifact", "image_account_metadata", "legacy_alias_delete_guarded", "file_invalid_404"]}],
+     "routes": ["POST /api/v1/files/images", "GET /api/v1/files/image/<path:image_key>", "GET /api/v1/artifacts/<artifact_id>", "GET /api/v1/artifacts/<artifact_id>/content"]
+    },
+    {"id": "storage.skill_content_cas",
+     "area": "storage", "kind": "blackbox", "priority": "P0",
+     "description": "Skill content publication preserves UTF-8 bytes and revision CAS conflict protection (409) until deleted",
+     "bindings": [{"profile": "api", "case": "fixed_api_skills", "checks": ["skill_file_published", "skill_file_readback", "skill_stale_file_after_write_status", "skill_stale_file_after_write_content_preserved", "skill_stale_file_after_write_revision_preserved", "skill_deleted"]}, {"profile": "api", "case": "shuffled_api_skills", "checks": ["skill_file_published", "skill_file_readback", "skill_stale_file_after_write_status", "skill_stale_file_after_write_content_preserved", "skill_stale_file_after_write_revision_preserved", "skill_deleted"]}],
+     "routes": ["PUT /api/v1/skills/<skill_name>/files/<path:path>", "GET /api/v1/skills/<skill_name>/files/<path:path>", "DELETE /api/v1/skills/<skill_name>"]
     },
     {"id": "model.stream_disconnect",
      "area": "model", "kind": "blackbox", "priority": "P1",
@@ -233,12 +348,12 @@
     {"id": "delivery.callback_retry",
      "area": "delivery", "kind": "blackbox", "priority": "P1",
      "description": "Failed delivery callbacks retry according to policy without duplicate effects",
-     "bindings": []
+     "bindings": [{"profile": "scenarios", "case": "callback_retry_identity", "checks": ["callback_retry", "callback_followup", "callback_ledger", "callback_cleanup"]}]
     },
     {"id": "retrieval.update_delete",
      "area": "retrieval", "kind": "blackbox", "priority": "P1",
      "description": "Updated/deleted documents change retrieval results without stale leakage",
-     "bindings": []
+     "bindings": [{"profile": "scenarios", "case": "retrieval_replaced", "checks": ["replacement_initial", "replacement_ingested", "replacement_retrievable", "replacement_obsolete_absent", "replacement_control", "document_cleanup"]}]
     },
     {"id": "plugins.command_dispatch",
      "area": "plugins", "kind": "blackbox", "priority": "P1",
@@ -254,7 +369,7 @@
     {"id": "plugins.upgrade_recovery",
      "area": "plugins", "kind": "blackbox", "priority": "P1",
      "description": "Plugin upgrade failure preserves a usable installation",
-     "bindings": []
+     "bindings": [{"profile": "plugin-lifecycle", "case": "plugin_upgrade_recovery", "checks": ["broken_upgrade_task", "broken_upgrade_error", "after_failed_upgrade_identity", "after_failed_upgrade_unique", "after_failed_upgrade_state", "after_failed_upgrade_old_workers_stopped", "plugin_cleanup"]}]
     },
     {"id": "plugins.upgrade_persistence",
      "area": "plugins", "kind": "blackbox", "priority": "P1",
@@ -275,28 +390,94 @@
     {"id": "plugins.observed_worker_cleanup",
      "area": "plugins", "kind": "graybox", "priority": "P1",
      "description": "Uninstall removes each fixture from the API and stops its observed worker process identities",
-     "bindings": [{"profile": "plugin-lifecycle", "case": "plugin_upgrade", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_rejected_package", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_failed_activation", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}],
+     "bindings": [{"profile": "plugin-lifecycle", "case": "plugin_upgrade", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_rejected_package", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_failed_activation", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}, {"profile": "plugin-lifecycle", "case": "plugin_upgrade_recovery", "checks": ["uninstall_task", "uninstalled_from_list", "uninstalled_workers_stopped"]}],
      "routes": ["DELETE /api/v1/plugins/<author>/<plugin_name>"]
     },
     {"id": "agent.direct_execution",
-     "area": "agent", "kind": "blackbox", "priority": "P1",
-     "description": "Standalone Agent entrypoint completes through the public API",
-     "bindings": [{"profile": "scenarios", "case": "agent_direct_execution", "checks": ["agent_response", "agent_terminal", "agent_events", "agent_cleanup"]}]
+     "area": "agent", "kind": "blackbox", "priority": "P0",
+     "description": "Standalone Agent entrypoint completes through the public API with terminal run status and completion event",
+     "bindings": [{"profile": "scenarios", "case": "agent_direct_execution", "checks": ["agent_response", "agent_terminal", "agent_events", "agent_cleanup"]}],
+     "routes": ["POST /api/v1/agents", "POST /api/v1/agents/<agent_uuid>/debug", "GET /api/v1/agents/<agent_uuid>/runs", "GET /api/v1/agents/<agent_uuid>/runs/<run_id>/events", "DELETE /api/v1/agents/<agent_uuid>"]
+    },
+    {"id": "agent.cancel_terminal_consistency",
+     "area": "agent", "kind": "blackbox", "priority": "P0",
+     "description": "Cancelling an active Agent debug stream reaches cancelled terminal status, stops active work, and leaves the Agent usable",
+     "bindings": [{"profile": "scenarios", "case": "execution.cancel_cleanup", "checks": ["run_status", "exec_active", "exec_stopped", "no_late_side_effect", "box_idle"]}],
+     "routes": ["POST /api/v1/agents/<agent_uuid>/debug/stream", "GET /api/v1/agents/<agent_uuid>/runs", "GET /api/v1/agents/<agent_uuid>/runs/<run_id>/events"]
+    },
+    {"id": "agent.timeout_terminal_consistency",
+     "area": "agent", "kind": "blackbox", "priority": "P0",
+     "description": "An Agent debug stream hitting its deadline terminates as timeout, halts active execution, and allows a follow-up run",
+     "bindings": [{"profile": "scenarios", "case": "execution.timeout_cleanup", "checks": ["run_status", "exec_active", "exec_stopped", "no_late_side_effect", "box_idle"]}],
+     "routes": ["POST /api/v1/agents/<agent_uuid>/debug/stream", "GET /api/v1/agents/<agent_uuid>/runs", "GET /api/v1/agents/<agent_uuid>/runs/<run_id>/events"]
+    },
+    {"id": "agent.failure_terminal_recovery",
+     "area": "agent", "kind": "blackbox", "priority": "P0",
+     "description": "An Agent run whose model stream disconnects or exhausts fallbacks terminates as failed and recovers on the next healthy run",
+     "bindings": [{"profile": "scenarios", "case": "model.stream_disconnect", "checks": ["run_status", "fault_injected", "no_fallback_after_partial", "recovered"]}, {"profile": "scenarios", "case": "model.exhausted_fallback", "checks": ["run_status", "fallback_exhausted", "recovered"]}],
+     "routes": ["POST /api/v1/agents/<agent_uuid>/debug/stream", "PUT /api/v1/agents/<agent_uuid>", "GET /api/v1/agents/<agent_uuid>/runs"]
+    },
+    {"id": "persistence.config_survives_restart",
+     "area": "persistence", "kind": "blackbox", "priority": "P0",
+     "description": "Created and updated Pipeline configuration persists intact across owned Runtime and Core restarts",
+     "bindings": [{"profile": "state", "case": "durable_state_lifecycle", "checks": ["created_configuration", "initial_runtime_process_replaced", "after_runtime_configuration", "initial_core_process_replaced", "after_core_configuration", "updated_configuration", "updated_core_process_replaced", "persisted_update_configuration"]}],
+     "routes": ["GET /api/v1/pipelines/<pipeline_uuid>", "PUT /api/v1/pipelines/<pipeline_uuid>"]
+    },
+    {"id": "persistence.run_ledger_survives_restart",
+     "area": "persistence", "kind": "blackbox", "priority": "P0",
+     "description": "Completed AgentRun ledger records and conversation linkage remain queryable via monitoring API across Runtime and Core restarts",
+     "bindings": [{"profile": "state", "case": "durable_state_lifecycle", "checks": ["created_monitoring_readback", "after_runtime_monitoring_readback", "historical_after_runtime_monitoring_readback", "after_core_monitoring_readback", "historical_after_core_monitoring_readback", "updated_monitoring_readback", "persisted_update_monitoring_readback", "historical_updated_after_core_monitoring_readback"]}],
+     "routes": ["GET /api/v1/monitoring/executions/<source>/<execution_id>"]
+    },
+    {"id": "persistence.conversation_survives_restart",
+     "area": "persistence", "kind": "blackbox", "priority": "P0",
+     "description": "Persisted conversation history survives owned Core and Runtime restarts and continues coherently across model updates",
+     "bindings": [{"profile": "scenarios", "case": "core_restart_history", "checks": ["before_restart", "process_replaced", "history_after_restart"]}, {"profile": "state", "case": "durable_state_lifecycle", "checks": ["created_chat_history", "after_runtime_chat_history", "after_core_chat_history", "updated_chat_history", "persisted_update_chat_history"]}]
+    },
+    {"id": "persistence.knowledge_index_durability",
+     "area": "persistence", "kind": "blackbox", "priority": "P0",
+     "description": "Ingested knowledge documents survive Runtime and Core restarts, and replacement/deletion persistently removes obsolete index entries",
+     "bindings": [{"profile": "state", "case": "durable_state_lifecycle", "checks": ["original_ingested", "control_ingested", "created_retrievable", "after_runtime_retrievable", "after_core_retrievable", "updated_retrievable", "updated_obsolete_absent", "persisted_update_retrievable", "persisted_update_obsolete_absent", "documents_deleted", "deleted_retrieval_empty"]}],
+     "routes": ["GET /api/v1/knowledge/bases/<knowledge_base_uuid>/files", "DELETE /api/v1/knowledge/bases/<knowledge_base_uuid>/files/<file_id>", "POST /api/v1/knowledge/bases/<knowledge_base_uuid>/retrieve"]
     },
     {"id": "persistence.postgres_parity",
      "area": "persistence", "kind": "blackbox", "priority": "P1",
      "description": "The same externally visible run contract holds on PostgreSQL",
-     "bindings": []
+     "require_all_bindings": true,
+     "bindings": [
+       {"profile": "endurance", "database_backend": "postgresql", "case": "chat", "checks": ["response"], "min_turn": 2},
+       {"profile": "endurance", "database_backend": "postgresql", "case": "box", "checks": ["response"], "min_turn": 2},
+       {"profile": "endurance", "database_backend": "postgresql", "case": "rag_chat", "checks": ["response"], "min_turn": 2},
+       {"profile": "state", "database_backend": "postgresql", "case": "durable_state_lifecycle", "checks": ["created_configuration", "initial_runtime_process_replaced", "after_runtime_configuration", "initial_core_process_replaced", "after_core_configuration", "updated_configuration", "updated_core_process_replaced", "persisted_update_configuration", "created_chat_history", "after_runtime_chat_history", "after_core_chat_history", "updated_chat_history", "persisted_update_chat_history", "created_monitoring_readback", "after_runtime_monitoring_readback", "historical_after_runtime_monitoring_readback", "after_core_monitoring_readback", "historical_after_core_monitoring_readback", "updated_monitoring_readback", "persisted_update_monitoring_readback", "historical_updated_after_core_monitoring_readback", "original_ingested", "control_ingested", "created_retrievable", "after_runtime_retrievable", "after_core_retrievable", "updated_retrievable", "updated_obsolete_absent", "persisted_update_retrievable", "persisted_update_obsolete_absent", "documents_deleted", "deleted_retrieval_empty"]}
+     ]
     },
     {"id": "platform.real_adapter",
      "area": "platform", "kind": "blackbox", "priority": "P2",
      "description": "An actual messaging-platform adapter receives and delivers the fixture",
-     "bindings": []
+     "bindings": [
+       {"profile": "live", "live_mode": "real_adapter", "case": "live_real_adapter", "checks": ["adapter_auth_rejected", "adapter_private_roundtrip", "adapter_group_roundtrip", "adapter_ledger_terminal", "adapter_cleanup"]}
+     ],
+     "routes": ["POST /api/v1/platform/bots", "GET /api/v1/platform/bots/<bot_uuid>", "DELETE /api/v1/platform/bots/<bot_uuid>"]
+    },
+    {"id": "platform.bidirectional_flow",
+     "area": "platform", "kind": "blackbox", "priority": "P1",
+     "description": "A local OneBot reverse-WebSocket peer drives private and group events through a real Pipeline and receives addressed replies with persisted conversations",
+     "bindings": [{"profile": "scenarios", "case": "platform_bidirectional_flow", "checks": ["platform_private_reply", "platform_group_reply", "platform_private_target", "platform_group_target", "platform_conversation_persistence"]}],
+     "routes": ["POST /api/v1/platform/bots", "GET /api/v1/monitoring/messages"]
+    },
+    {"id": "platform.webhook_boundary",
+     "area": "platform", "kind": "blackbox", "priority": "P1",
+     "description": "The public bot webhook boundary rejects an unknown bot without exposing a platform route",
+     "bindings": [{"profile": "scenarios", "case": "platform_bidirectional_flow", "checks": ["platform_webhook_boundary"]}],
+     "routes": ["POST /bots/<bot_uuid>"]
     },
     {"id": "retrieval.semantic_embedding",
      "area": "retrieval", "kind": "blackbox", "priority": "P2",
      "description": "A real embedding model retrieves relevant fixed documents",
-     "bindings": []
+     "bindings": [
+       {"profile": "live", "live_mode": "real_embedding", "case": "live_semantic_embedding", "checks": ["embedding_provider_verified", "semantic_documents_ingested", "semantic_recall_ranking", "distractor_filtered", "embedding_cleanup"]}
+     ],
+     "routes": ["POST /api/v1/provider/providers", "POST /api/v1/provider/models/embedding", "POST /api/v1/provider/models/embedding/<model_uuid>/test", "POST /api/v1/knowledge/bases", "POST /api/v1/knowledge/bases/<knowledge_base_uuid>/retrieve"]
     },
     {"id": "retrieval.delete_visibility", "area": "retrieval", "kind": "blackbox", "priority": "P1", "description": "Deleting one ingested document removes its retrieval results while preserving a second document", "bindings": [{"profile": "scenarios", "case": "retrieval_delete_visibility", "checks": ["retrieval_initial", "retrieval_deleted", "retrieval_control", "document_cleanup"]}]},
     {"id": "delivery.callback_retry_identity", "area": "delivery", "kind": "blackbox", "priority": "P1", "description": "A 5xx callback retry preserves body and delivery identity, completes delivery, and permits a subsequent message", "bindings": [{"profile": "scenarios", "case": "callback_retry_identity", "checks": ["callback_retry", "callback_followup", "callback_cleanup"]}]},
@@ -441,7 +622,7 @@
      "kind": "blackbox",
      "priority": "P1",
      "description": "Skill publication and UTF-8 files retain revision and content after stale writes",
-     "bindings": [{"profile": "api", "case": "fixed_api_skills", "checks": ["api_chain", "skill_created", "skill_file_published", "skill_updated", "skill_update_idempotent", "skill_stale_update_preserved", "skill_stale_file_preserved", "skill_deleted"]}, {"profile": "api", "case": "shuffled_api_skills", "checks": ["api_chain", "skill_created", "skill_file_published", "skill_updated", "skill_update_idempotent", "skill_stale_update_preserved", "skill_stale_file_preserved", "skill_deleted"]}]
+     "bindings": [{"profile": "api", "case": "fixed_api_skills", "checks": ["api_chain", "skill_created", "skill_file_published", "skill_file_readback", "skill_file_publication_readback", "skill_stale_file_after_write_status", "skill_stale_file_after_write_content_preserved", "skill_stale_file_after_write_revision_preserved", "skill_updated", "skill_update_idempotent", "skill_stale_update_preserved", "skill_stale_file_after_update_status", "skill_stale_file_after_update_content_preserved", "skill_stale_file_after_update_revision_preserved", "skill_deleted"]}, {"profile": "api", "case": "shuffled_api_skills", "checks": ["api_chain", "skill_created", "skill_file_published", "skill_file_readback", "skill_file_publication_readback", "skill_stale_file_after_write_status", "skill_stale_file_after_write_content_preserved", "skill_stale_file_after_write_revision_preserved", "skill_updated", "skill_update_idempotent", "skill_stale_update_preserved", "skill_stale_file_after_update_status", "skill_stale_file_after_update_content_preserved", "skill_stale_file_after_update_revision_preserved", "skill_deleted"]}]
     },
     {"id": "api.mcp_crud",
      "area": "api",
@@ -456,6 +637,11 @@
      "priority": "P1",
      "description": "Invalid MCP transport is rejected without changing stored configuration",
      "bindings": [{"profile": "api", "case": "fixed_api_mcp", "checks": ["api_chain", "mcp_invalid_transport_preserved"]}, {"profile": "api", "case": "shuffled_api_mcp", "checks": ["api_chain", "mcp_invalid_transport_preserved"]}]
+    },
+    {"id": "state.cloud_release_migration",
+     "area": "state", "kind": "blackbox", "priority": "P1",
+     "description": "The operator CLI rejects unsafe inputs without exposing its DSN and migrates a fresh PostgreSQL database to the exact release head with pgvector on both runs",
+     "bindings": [{"profile": "state", "database_backend": "postgresql", "case": "durable_state_lifecycle", "checks": ["sqlite_rejected", "blank_dsn_rejected", "vdb_use_rejected", "dimensions_rejected", "separate_database_rejected", "endpoint_alias_rejected", "malformed_dsn_rejected", "dsn_redacted", "migration_exit", "migration_head", "migration_pgvector", "repeat_migration_exit", "repeat_migration_head", "repeat_migration_pgvector"]}]
     },
     {"id": "state.configuration_persistence",
      "area": "state", "kind": "blackbox", "priority": "P1",
@@ -472,11 +658,31 @@
      "description": "Knowledge documents survive restarts; replacement preserves control content and deletion removes stale results",
      "bindings": [{"profile": "state", "case": "durable_state_lifecycle", "checks": ["created_retrievable", "after_runtime_retrievable", "after_core_retrievable", "updated_retrievable", "updated_obsolete_absent", "persisted_update_retrievable", "persisted_update_obsolete_absent", "documents_deleted", "deleted_retrieval_empty"]}]
     },
+    {"id": "state.monitoring_history",
+     "area": "state", "kind": "blackbox", "priority": "P1",
+     "description": "Monitoring identifies the exact completed runs for the same conversation, including historical runs after Core and Runtime restarts",
+     "bindings": [{"profile": "state", "case": "durable_state_lifecycle", "checks": ["created_monitoring_readback", "after_runtime_monitoring_readback", "historical_after_runtime_monitoring_readback", "after_core_monitoring_readback", "historical_after_core_monitoring_readback", "updated_monitoring_readback", "persisted_update_monitoring_readback", "historical_updated_after_core_monitoring_readback"]}]
+    },
+    {"id": "isolation.concurrent_same_pipeline_reply", "area": "isolation", "kind": "blackbox", "priority": "P0", "description": "Concurrent sessions in one Pipeline return only their own exact HTTP reply tokens across turns", "bindings": [{"profile": "isolation", "case": "isolation.same_pipeline", "checks": ["blackbox_reply_isolation"]}]},
+    {"id": "isolation.concurrent_cross_pipeline_reply", "area": "isolation", "kind": "blackbox", "priority": "P0", "description": "Concurrent Pipelines deliver only their own model outputs and reply tokens without cross-talk", "bindings": [{"profile": "isolation", "case": "isolation.cross_pipeline", "checks": ["blackbox_reply_isolation"]}]},
+    {"id": "isolation.cancel_preserves_neighbor_reply", "area": "isolation", "kind": "blackbox", "priority": "P0", "description": "Cancelling one active tool run preserves a concurrent neighbor's exact HTTP reply without late side effects", "bindings": [{"profile": "isolation", "case": "isolation.cancel_neighbor", "checks": ["blackbox_neighbor_reply", "no_late_side_effect", "box_idle"]}]},
+    {"id": "isolation.principal_artifact_boundary", "area": "isolation", "kind": "blackbox", "priority": "P0", "description": "A distinct API-key principal within the same Workspace cannot read, download, or delete another principal's Artifacts", "bindings": [{"profile": "scenarios", "case": "workspace_isolation", "checks": ["principal_artifact_isolated", "workspace_isolation_cleanup"]}], "routes": ["GET /api/v1/artifacts/<artifact_id>", "GET /api/v1/artifacts/<artifact_id>/content", "DELETE /api/v1/artifacts/<artifact_id>"]},
+    {"id": "isolation.readonly_key_boundary", "area": "isolation", "kind": "blackbox", "priority": "P0", "description": "A read-only Workspace API key cannot mutate resources or retrieve secret material", "bindings": [{"profile": "api", "case": "fixed_api_credentials", "checks": ["api_chain", "readonly_denial_preserves_state", "key_metadata_redacted"]}, {"profile": "api", "case": "shuffled_api_credentials", "checks": ["api_chain", "readonly_denial_preserves_state", "key_metadata_redacted"]}], "routes": ["POST /api/v1/apikeys", "GET /api/v1/apikeys/<int:key_id>", "POST /api/v1/pipelines"]},
     {"id": "isolation.same_pipeline", "area": "isolation", "kind": "graybox", "priority": "P1", "description": "Concurrent sessions in one Pipeline retain their own request identity and prior history", "bindings": [{"profile": "isolation", "case": "isolation.same_pipeline", "checks": ["conversation_isolation", "overlap_turn_1", "overlap_turn_2", "wire_identity_history_once"]}]},
     {"id": "isolation.cross_pipeline", "area": "isolation", "kind": "graybox", "priority": "P1", "description": "Concurrent Pipelines retain their own model routing, Bot identity, and conversation history", "bindings": [{"profile": "isolation", "case": "isolation.cross_pipeline", "checks": ["conversation_isolation", "overlap_turn_1", "overlap_turn_2", "wire_identity_history_once"]}]},
     {"id": "isolation.cancel_neighbor", "area": "isolation", "kind": "graybox", "priority": "P1", "description": "Cancelling an active tool run leaves a concurrent neighbor completed and no delayed tool side effect", "bindings": [{"profile": "isolation", "case": "isolation.cancel_neighbor", "checks": ["cancel_isolation", "neighbor_active_at_cancel", "cancellation_overlapped_neighbor", "neighbor_identity_once", "no_late_side_effect", "box_idle"]}]},
     {"id": "cli.identity", "area": "cli", "kind": "blackbox", "priority": "P2", "description": "CLI resolves the intended Workspace and discovers capabilities without freezing presentation", "bindings": [{"profile": "cli", "case": "cli.identity", "checks": ["cli_chain", "workspace_identity", "capability_discovery"]}]},
     {"id": "cli.pipeline_roundtrip", "area": "cli", "kind": "blackbox", "priority": "P2", "description": "CLI mutations preserve submitted and existing Pipeline state, with independent HTTP readback", "bindings": [{"profile": "cli", "case": "cli.pipeline_roundtrip", "checks": ["cli_chain", "create_identity", "cli_get", "cli_list", "create_state", "update_state"]}]},
-    {"id": "cli.invalid_credential", "area": "cli", "kind": "blackbox", "priority": "P2", "description": "CLI rejects invalid credentials with a nonzero exit and a diagnostic signal", "bindings": [{"profile": "cli", "case": "cli.invalid_credential", "checks": ["cli_chain", "credential_rejected", "error_signal"]}]}
+    {"id": "cli.invalid_credential", "area": "cli", "kind": "blackbox", "priority": "P2", "description": "CLI rejects invalid credentials with a nonzero exit and a diagnostic signal", "bindings": [{"profile": "cli", "case": "cli.invalid_credential", "checks": ["cli_chain", "credential_rejected", "error_signal"]}]},
+    {"id": "fuzz.stateful_lifecycle", "area": "input-validation", "kind": "blackbox", "priority": "P1", "description": "Seeded resource transitions preserve writes, redact provider keys, read a loopback MCP resource and remove owned fixtures", "bindings": [{"profile": "fuzz", "case": "fuzz.stateful_lifecycle", "checks": ["stateful_steps_executed", "stateful_resource_types_exercised", "mcp_loopback_exercised", "input_contract"]}], "routes": ["PUT /api/v1/provider/models/llm/_/starred", "POST /api/v1/pipelines/<pipeline_uuid>/copy", "GET /api/v1/agents/<agent_uuid>/runs", "PUT /api/v1/platform/bots/<bot_uuid>", "GET /api/v1/knowledge/bases/<knowledge_base_uuid>/files", "PUT /api/v1/apikeys/<int:key_id>", "DELETE /api/v1/webhooks/<int:webhook_id>", "GET /api/v1/skills/<skill_name>/package", "POST /api/v1/mcp/servers/<path:server_name>/resources/read"]},
+    {"id": "fuzz.monitoring_queries", "area": "input-validation", "kind": "blackbox", "priority": "P1", "description": "Seeded monitoring filters, exports, pagination and missing details return scoped data or explicit input errors", "bindings": [{"profile": "fuzz", "case": "fuzz.monitoring_queries", "checks": ["monitoring_endpoints_probed", "input_contract"]}], "routes": ["GET /api/v1/monitoring/overview", "GET /api/v1/monitoring/messages", "GET /api/v1/monitoring/sessions", "GET /api/v1/monitoring/export", "POST /api/v1/monitoring/sessions/reset-context"]},
+    {"id": "fuzz.workspace_embed_ops", "area": "input-validation", "kind": "blackbox", "priority": "P1", "description": "Workspace selection, language restoration, filtered operation discovery and owned public embed routes preserve their contracts", "bindings": [{"profile": "fuzz", "case": "fuzz.workspace_embed_ops", "checks": ["workspace_embed_probed", "input_contract"]}], "routes": ["GET /api/v1/workspaces/bootstrap", "PUT /api/v1/workspaces/current/language", "GET /api/v1/workspaces/<workspace_uuid>/invitations", "GET /api/v1/operations", "POST /api/v1/operations/<operation_id>", "GET /api/v1/embed/<bot_uuid>/widget.js", "POST /api/v1/embed/<bot_uuid>/turnstile/verify"]},
+    {"id": "fuzz.route_matrix", "area": "input-validation", "kind": "blackbox", "priority": "P1", "description": "Auto-discovered Core HTTP routes reject malformed JSON, non-object bodies, and unknown IDs without returning 5xx", "bindings": [{"profile": "fuzz", "case": "fuzz.route_matrix", "checks": ["route_matrix_discovered", "input_contract"]}]},
+    {"id": "fuzz.fields", "area": "input-validation", "kind": "blackbox", "priority": "P1", "description": "Owned provider rejects malformed edits and protects its key, and Workspace operations handle invalid field types", "bindings": [{"profile": "fuzz", "case": "fuzz.fields", "checks": ["sentinel_registered", "provider_redacted", "input_contract"]}], "routes": ["PUT /api/v1/provider/providers/<provider_uuid>", "POST /api/v1/knowledge/bases/<knowledge_base_uuid>/retrieve"]},
+    {"id": "fuzz.archives", "area": "input-validation", "kind": "blackbox", "priority": "P1", "description": "Four upload and preview entrypoints reject invalid archives and preserve the current Skill revision", "bindings": [{"profile": "fuzz", "case": "fuzz.archives", "checks": ["input_contract", "publication_unchanged"]}], "routes": ["POST /api/v1/skills/install/upload", "POST /api/v1/skills/install/upload/preview", "POST /api/v1/skills/<skill_name>/package", "POST /api/v1/skills/<skill_name>/package/preview"]},
+    {"id": "fuzz.migration", "area": "input-validation", "kind": "blackbox", "priority": "P1", "description": "LocalAgent migration runs a legacy Pipeline, rejects stale selections, and serializes concurrent executions", "bindings": [{"profile": "fuzz", "case": "fuzz.migration", "checks": ["preview_ready", "migrated_pipeline_runs", "stale_replay", "edited_preview_rejected", "deleted_preview_rejected", "concurrent_migration_winner", "input_contract"]}], "routes": ["POST /api/v1/pipelines/_/migration/execute"]},
+    {"id": "fuzz.skill_revision", "area": "input-validation", "kind": "blackbox", "priority": "P1", "description": "Concurrent publications from one Skill revision commit one edit with matching readback", "bindings": [{"profile": "fuzz", "case": "fuzz.skill_revision", "checks": ["input_contract", "one_publication", "winning_content"]}], "routes": ["POST /api/v1/skills/<skill_name>/package"]},
+    {"id": "fuzz.provider_crud", "area": "input-validation", "kind": "blackbox", "priority": "P1", "description": "Concurrent Provider reads, edits and deletion return consistent business outcomes", "bindings": [{"profile": "fuzz", "case": "fuzz.provider_crud", "checks": ["input_contract"]}], "routes": ["DELETE /api/v1/provider/providers/<provider_uuid>"]},
+    {"id": "fuzz.pipeline_crud", "area": "input-validation", "kind": "blackbox", "priority": "P1", "description": "Concurrent Pipeline reads, edits and deletion return consistent business outcomes", "bindings": [{"profile": "fuzz", "case": "fuzz.pipeline_crud", "checks": ["input_contract"]}], "routes": ["DELETE /api/v1/pipelines/<pipeline_uuid>"]}
   ]
 }

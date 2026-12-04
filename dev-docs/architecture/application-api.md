@@ -5,6 +5,21 @@ consumer supplies a trusted identity and operation arguments, then receives a
 validated result or a stable application error. HTTP, MCP, the management
 assistant and `lbctl` share this boundary through protocol adapters.
 
+## Workspace assistant
+
+The assistant reaches Workspace operations through three tools; what it builds
+workflows with and how it reads the web is described in
+`dev-docs/architecture/workflow-system.md`. `workspace_search` and `workspace_describe`
+discover the caller's granted operations. `workspace_call` invokes them through
+ApplicationAPI after the user approves any write. `present_setup_plan` collects
+choices. The assistant validates the saved batch again at approval time.
+
+Two account-only operations support this flow. `monitoring.operation_logs`
+requires `audit.view` and returns filtered audit summaries with bounded changes
+and integrity verdicts. `pipeline.configure_local_agent` requires
+`resource.manage` and sets the pipeline's LocalAgent model, prompt, knowledge
+bases and plugin binding. Both use assistant exposure.
+
 ## HTTP operation transport
 
 `OperationsRouterGroup` exposes `/api/v1/operations` with `USER_TOKEN_OR_API_KEY`
@@ -40,6 +55,10 @@ response formats, SSE handling and capability negotiation.
 
 ## Workspace operations
 
+Workspace sandbox reset is `workspace.sandbox.reset`, available to members, API keys and support administrators with `workspace.update` through `DELETE /api/v1/workspaces/current/sandbox`. It atomically removes this Workspace's backend, private E2B configuration and limit overrides. Repeated reset is supported. In-flight tasks retain their snapshots. The operation has `exposure='none'`, so MCP, Workspace assistant and plugin tools do not acquire it. The SDK proxy catalog is unchanged. `lbctl` requires `workspace.view` for its independent readback.
+
+The CLI capability response also advertises the existing `plugin.permissions.get` operation. Permission approval continues to use the existing account-only confirmation path. `lbctl` reads requested/effective permissions and directs the user to the WebUI extensions page in the selected Workspace.
+
 `ap.application_api.operation_catalog()` returns the explicit operation allowlist,
 with version, permission, principal constraints, side effects, execution mode,
 and JSON schemas for inputs and results. The catalog covers the existing
@@ -48,6 +67,8 @@ Workspace management capabilities:
 | Area | Capabilities |
 | --- | --- |
 | Pipelines and agents | CRUD, metadata, extension configuration, migration preview/execute, diagnostic runs, run history and events |
+| Workflows | CRUD, copy, options, test runs, run history, version history and restore, Workspace data tables and rows (`workflow.*`) |
+| Scheduled tasks | CRUD, preview, pause/resume/archive, trigger, runs and cancellation, chat reminders (`schedule.*`) |
 | Models and providers | LLM/embedding/rerank CRUD and tests, defaults, discovery, provider credential authorization |
 | Bots and platforms | CRUD, routes and dry runs, messages, administrators, adapter metadata and credential setup sessions |
 | Knowledge | Bases, ingestion tasks, files, retrieval, engine schemas and parser discovery |
@@ -130,6 +151,14 @@ Workspace and plugin. Arguments cannot override the run ID or fall back to the
 legacy plugin path by omitting it. Plugin-only operations remain explicit and
 cannot be called with a run-bound context. Stream isolation also prevents one
 consumer's context from escaping into another consumer's task.
+
+### Workflow runs
+
+A running workflow is the third trusted caller, next to an installation and a run: `WorkflowExecutionContext`, built by
+Core from the stored definition. `ExecutionAPI.workflow_catalog()` lists its operations. Shared ids run the same code as
+plugin actions (`capabilities.py`); scope `workflow` operations are absent from `catalog()`, so the SDK contract is
+unchanged. Storage owner `workspace` is the plugins' workspace storage; `workflow` is private to one definition. State
+operations read and write workflow memory. `call_application_operation` is limited to the operations in the saved graph.
 
 ## Scope and adoption
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import logging
 import os
 import re
 import typing
@@ -20,6 +21,7 @@ from .groups import platform as groups_platform
 from .groups import pipelines as groups_pipelines
 from .groups import knowledge as groups_knowledge
 from .groups import resources as groups_resources
+from .groups import workflows as groups_workflows
 from ...mcp.mount import MCPMount
 
 importutil.import_modules_in_pkg(groups)
@@ -28,6 +30,7 @@ importutil.import_modules_in_pkg(groups_platform)
 importutil.import_modules_in_pkg(groups_pipelines)
 importutil.import_modules_in_pkg(groups_knowledge)
 importutil.import_modules_in_pkg(groups_resources)
+importutil.import_modules_in_pkg(groups_workflows)
 
 # The traceability subsystem is self-contained and auto-registers its routes
 # through ``group.group_class``. Importing it here (instead of from within the
@@ -92,6 +95,7 @@ class HTTPController:
         # MCP server (mounted at /mcp, see ..mcp.mount). Built lazily in
         # initialize() so the service layer is ready.
         self.mcp_mount: MCPMount | None = None
+        self._routes_registered: bool = False
 
     async def initialize(self) -> None:
         # Register custom error handler for file size limit
@@ -158,18 +162,31 @@ class HTTPController:
 
         config = HyperConfig()
         config.access_log_format = '%(h)s %(r)s %(s)s %(b)s %(D)s'
-        config.accesslog = '-'
+        from langbot_plugin.utils.log import HTTPStatusFilter
+
+        config.accesslog = logging.getLogger('hypercorn.access')
+        config.accesslog.setLevel(logging.INFO)
+        config.accesslog.addFilter(HTTPStatusFilter())
         config.bind = [f'{host}:{port}']
-        config.errorlog = config.accesslog
+        config.errorlog = logging.getLogger('hypercorn.error')
         config.websocket_max_message_size = group.MAX_FILE_SIZE
 
         asgi_app = self.quart_app
         if self.mcp_mount is not None:
             asgi_app = self.mcp_mount.wrap(self.quart_app)
 
-        await hypercorn_serve(asgi_app, config, shutdown_trigger=shutdown_trigger)
+        from langbot_plugin.utils.log import log_scope
+
+        async def traced_app(scope, receive, send):
+            with log_scope():
+                return await asgi_app(scope, receive, send)
+
+        await hypercorn_serve(traced_app, config, shutdown_trigger=shutdown_trigger)
 
     async def register_routes(self) -> None:
+        if self._routes_registered:
+            return
+
         @self.quart_app.route('/healthz')
         async def healthz():
             get_resource_stats = getattr(
@@ -290,3 +307,5 @@ class HTTPController:
                 response.headers['Pragma'] = 'no-cache'
                 response.headers['Expires'] = '0'
             return response
+
+        self._routes_registered = True

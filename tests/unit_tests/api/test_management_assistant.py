@@ -1,20 +1,24 @@
 """Exercise approval and isolation with real SQLite state and a scripted model boundary."""
 
 import asyncio
+import json
 import logging
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, create_autospec
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 from langbot_plugin.api.entities.builtin.provider.message import Message
 
+from langbot.pkg.api.application.api import ApplicationAPI
 from langbot.pkg.api.http.authz import Permission
 from langbot.pkg.api.http.context import RequestContext, PrincipalContext, PrincipalType, WorkspaceContext
 from langbot.pkg.api.http.service.assistant import AssistantError, AssistantService
 from langbot.pkg.api.http.service.assistant_tools import execute_tool, validate_call
 from langbot.pkg.entity.persistence.assistant import AssistantConversation
+from langbot.pkg.provider.modelmgr.errors import RequesterError
 
 
 def context(account='alice', workspace='workspace-a', manage=True):
@@ -41,12 +45,52 @@ def proposal():
                     'id': 'call-1',
                     'type': 'function',
                     'function': {
-                        'name': 'create_pipeline',
-                        'arguments': '{"name":"Demo","description":"Test draft"}',
+                        'name': 'workspace_call',
+                        'arguments': json.dumps(
+                            {
+                                'operation_id': 'pipeline.create',
+                                'arguments': {'pipeline_data': {'name': 'Demo', 'description': 'Test draft'}},
+                            }
+                        ),
                     },
                 }
             ],
             'provider_specific_fields': {'thought_signature': 'preserved'},
+        }
+    )
+
+
+def workspace_read(call_id, operation):
+    return {
+        'id': call_id,
+        'type': 'function',
+        'function': {'name': 'workspace_call', 'arguments': json.dumps({'operation_id': operation})},
+    }
+
+
+def setup_plan():
+    return Message.model_validate(
+        {
+            'role': 'assistant',
+            'content': 'Here is the setup plan.',
+            'tool_calls': [
+                {
+                    'id': 'plan-1',
+                    'type': 'function',
+                    'function': {
+                        'name': 'present_setup_plan',
+                        'arguments': (
+                            '{"summary":"Configure a QQ bot","fields":['
+                            '{"key":"bot","label":"Bot","control":"radio",'
+                            '"options":[{"id":"reuse:bot-1","label":"Reuse qq"},'
+                            '{"id":"new","label":"Create new"}],"selected":"reuse:bot-1"},'
+                            '{"key":"model","label":"Model","control":"select",'
+                            '"options":[{"id":"model-1","label":"Model one"},'
+                            '{"id":"model-2","label":"Model two"}],"selected":"model-1"}]}'
+                        ),
+                    },
+                }
+            ],
         }
     )
 
@@ -72,14 +116,271 @@ async def assistant(tmp_path):
         provider=provider, model_entity=SimpleNamespace(name='test-model', abilities=['func_call'], extra_args={})
     )
     ap = SimpleNamespace(
-        persistence_mgr=SimpleNamespace(execute_async=execute),
+        persistence_mgr=SimpleNamespace(execute_async=execute, tenant_scope=lambda _: nullcontext()),
+        workspace_service=SimpleNamespace(
+            get_execution_binding=AsyncMock(return_value=SimpleNamespace(instance_uuid='instance'))
+        ),
         logger=logging.getLogger('assistant-test'),
         space_service=SimpleNamespace(get_recommended_assistant_model=AsyncMock(return_value={'uuid': 'model'})),
         model_mgr=SimpleNamespace(get_model_by_uuid=AsyncMock(return_value=model)),
         pipeline_service=SimpleNamespace(create_pipeline=AsyncMock(return_value='created-pipeline')),
     )
+    ap.application_api = ApplicationAPI(ap)
     yield AssistantService(ap), ap, provider
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_more_than_sixteen_reads_complete_in_one_run(assistant):
+    service, ap, provider = assistant
+    ap.llm_model_service = SimpleNamespace(get_llm_models=AsyncMock(return_value=[]))
+    ap.embedding_models_service = SimpleNamespace(get_embedding_models=AsyncMock(return_value=[]))
+    ap.pipeline_service.get_pipelines = AsyncMock(return_value=[])
+    ap.knowledge_service = SimpleNamespace(
+        get_knowledge_bases=AsyncMock(return_value=[]),
+        list_knowledge_engines=AsyncMock(return_value=[]),
+    )
+    ops = ['model.llm.list', 'model.embedding.list', 'pipeline.list', 'knowledge.base.list', 'knowledge.engine.list']
+    reads = [Message(role='assistant', tool_calls=[workspace_read(f'read-{i}', ops[i % len(ops)])]) for i in range(20)]
+    provider.invoke_llm.side_effect = [*reads, Message(role='assistant', content='Next step')]
+    ctx = context()
+    conversation = await service.create(ctx)
+
+    completed = await service.turn(ctx, conversation['uuid'], 0, text='Build a QQ bot')
+    assert completed['status'] == 'ready'
+    assert completed['messages'][-1]['content'] == 'Next step'
+    assert provider.invoke_llm.await_count == 21
+    assert ap.llm_model_service.get_llm_models.await_count == 4
+    with pytest.raises(AssistantError, match='stale_turn'):
+        await service.turn(ctx, conversation['uuid'], 1, continue_run=True)
+
+
+@pytest.mark.asyncio
+async def test_repeated_read_pauses_and_can_resume(assistant):
+    service, ap, provider = assistant
+    ap.llm_model_service = SimpleNamespace(get_llm_models=AsyncMock(return_value=[]))
+    read = Message(role='assistant', tool_calls=[workspace_read('read-models', 'model.llm.list')])
+    provider.invoke_llm.side_effect = [read, read, read, Message(role='assistant', content='Next step')]
+    ctx = context()
+    conversation = await service.create(ctx)
+    paused = await service.turn(ctx, conversation['uuid'], 0, text='Build a QQ bot')
+    assert paused['status'] == 'paused'
+    assert paused['error'] == 'no_progress'
+    assert ap.llm_model_service.get_llm_models.await_count == 3
+    resumed = await service.turn(ctx, conversation['uuid'], 1, continue_run=True)
+    assert resumed['status'] == 'ready'
+    assert resumed['messages'][-1]['content'] == 'Next step'
+
+
+@pytest.mark.asyncio
+async def test_assistant_todo_result_survives_serialization_and_is_shown(assistant):
+    service, _, provider = assistant
+    provider.invoke_llm.side_effect = [
+        Message.model_validate(
+            {
+                'role': 'assistant',
+                'tool_calls': [
+                    {
+                        'id': 'todo-1',
+                        'type': 'function',
+                        'function': {
+                            'name': 'assistant_todo',
+                            'arguments': json.dumps(
+                                {
+                                    'items': [
+                                        {'title': 'Inspect issue', 'status': 'completed'},
+                                        {'title': 'Fix the checklist tool', 'status': 'in_progress'},
+                                    ]
+                                }
+                            ),
+                        },
+                    }
+                ],
+            }
+        ),
+        Message(role='assistant', content='Checklist updated.'),
+    ]
+    ctx = context()
+    conversation = await service.create(ctx)
+
+    result = await service.turn(ctx, conversation['uuid'], 0, text='Track the work')
+
+    assert result['status'] == 'ready'
+    assert result['error'] is None
+    todo_result = next(message for message in result['messages'] if message.get('role') == 'tool')
+    assert json.loads(todo_result['content']) == {
+        'items': [
+            {'title': 'Inspect issue', 'status': 'completed'},
+            {'title': 'Fix the checklist tool', 'status': 'in_progress'},
+        ]
+    }
+    view = service.public_view(result)
+    assert any(message.get('tool', {}).get('name') == 'assistant_todo' for message in view['messages'])
+
+
+@pytest.mark.asyncio
+async def test_skill_catalog_is_compact_and_workspace_scoped(assistant):
+    _, ap, _ = assistant
+    ap.skill_service = SimpleNamespace(
+        list_skills=AsyncMock(
+            return_value=[
+                {
+                    'name': 'langbot-mcp-ops',
+                    'description': 'Manage a Workspace',
+                    'instructions': 'large private instructions',
+                    'revision': 'revision-1',
+                }
+            ]
+        )
+    )
+    ctx = context()
+    result = await execute_tool(ap, ctx, 'workspace_call', {'operation_id': 'skill.list'})
+    ap.skill_service.list_skills.assert_awaited_once_with(ctx)
+    assert result['ok'] is True
+    assert result['result'] == [
+        {
+            'name': 'langbot-mcp-ops',
+            'description': 'Manage a Workspace',
+            'revision': 'revision-1',
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_read_timeout_keeps_conversation_resumable(assistant):
+    service, _, provider = assistant
+    provider.invoke_llm.side_effect = [TimeoutError(), Message(role='assistant', content='Continued')]
+    ctx = context()
+    conversation = await service.create(ctx)
+    paused = await service.turn(ctx, conversation['uuid'], 0, text='Build a QQ bot')
+    assert paused['status'] == 'paused'
+    assert paused['error'] == 'time_budget'
+    resumed = await service.turn(ctx, conversation['uuid'], 1, continue_run=True)
+    assert resumed['status'] == 'ready'
+    assert resumed['messages'][-1]['content'] == 'Continued'
+
+
+@pytest.mark.asyncio
+async def test_setup_plan_choices_are_persisted_and_validated(assistant):
+    service, ap, provider = assistant
+    provider.invoke_llm.side_effect = [setup_plan(), Message(role='assistant', content='Continuing setup')]
+    ctx = context()
+    conversation = await service.create(ctx)
+
+    pending = await service.turn(ctx, conversation['uuid'], 0, text='Build a QQ bot')
+
+    assert pending['status'] == 'choice'
+    plan = service.public_view(await service.get(ctx, conversation['uuid']))['choice_plan']
+    assert [field['key'] for field in plan['fields']] == ['bot', 'model']
+    assert plan['fields'][0]['selected'] == 'reuse:bot-1'
+    with pytest.raises(AssistantError, match='invalid_input'):
+        await service.turn(ctx, conversation['uuid'], 1, choices={'bot': 'other', 'model': 'model-1'})
+    assert (await service.get(ctx, conversation['uuid']))['revision'] == 1
+
+    completed = await service.turn(ctx, conversation['uuid'], 1, choices={'bot': 'new', 'model': 'model-2'})
+
+    assert completed['status'] == 'ready'
+    assert completed['messages'][2]['role'] == 'tool'
+    assert '"model": "model-2"' in completed['messages'][2]['content']
+    ap.pipeline_service.create_pipeline.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_setup_plan_can_be_revised_in_text(assistant):
+    service, _, provider = assistant
+    provider.invoke_llm.side_effect = [setup_plan(), Message(role='assistant', content='Revised plan')]
+    ctx = context()
+    conversation = await service.create(ctx)
+    await service.turn(ctx, conversation['uuid'], 0, text='Build a QQ bot')
+
+    completed = await service.turn(ctx, conversation['uuid'], 1, text='Use a new bot instead')
+
+    assert completed['status'] == 'ready'
+    history = provider.invoke_llm.call_args.kwargs['messages']
+    assert [message.role for message in history[-3:]] == ['assistant', 'tool', 'user']
+    assert history[-2].content == '{"status": "revised"}'
+
+
+@pytest.mark.asyncio
+async def test_model_quota_failure_is_distinct_from_workspace_operation_failure(assistant):
+    service, _, provider = assistant
+    provider.invoke_llm.side_effect = RequesterError('Insufficient balance', code='quota_exceeded', status_code=403)
+    ctx = context()
+    conversation = await service.create(ctx)
+
+    failed = await service.turn(ctx, conversation['uuid'], 0, text='Create a QQ bot')
+
+    assert failed['status'] == 'failed'
+    assert service.public_view(failed)['error'] == 'model_quota_exceeded'
+    assert [message['role'] for message in failed['messages']] == ['user']
+
+
+@pytest.mark.asyncio
+async def test_other_model_request_failure_has_model_specific_error(assistant):
+    service, _, provider = assistant
+    provider.invoke_llm.side_effect = RequesterError('Connection failed', code='connection', retryable=True)
+    ctx = context()
+    conversation = await service.create(ctx)
+
+    failed = await service.turn(ctx, conversation['uuid'], 0, text='Create a QQ bot')
+
+    assert service.public_view(failed)['error'] == 'model_request_failed'
+
+
+@pytest.mark.asyncio
+async def test_model_auth_failure_is_identified(assistant):
+    service, _, provider = assistant
+    provider.invoke_llm.side_effect = RequesterError(
+        'Unauthorized: invalid token', code='authentication', status_code=401
+    )
+    ctx = context()
+    conversation = await service.create(ctx)
+
+    failed = await service.turn(ctx, conversation['uuid'], 0, text='Create a QQ bot')
+
+    assert failed['status'] == 'failed'
+    assert service.public_view(failed)['error'] == 'model_auth_failed'
+
+
+@pytest.mark.asyncio
+async def test_failed_model_request_can_resume_and_switch_model(assistant):
+    service, ap, provider = assistant
+    provider.invoke_llm.side_effect = RequesterError(
+        'Unauthorized: invalid token', code='authentication', status_code=401
+    )
+    ctx = context()
+    conversation = await service.create(ctx)
+
+    failed = await service.turn(ctx, conversation['uuid'], 0, text='Create a QQ bot')
+    assert failed['status'] == 'failed'
+    assert failed['error'] == 'model_auth_failed'
+
+    backup_provider = SimpleNamespace(
+        invoke_llm=AsyncMock(return_value=Message(role='assistant', content='Recovered with backup model'))
+    )
+    backup_model = SimpleNamespace(
+        provider=backup_provider,
+        model_entity=SimpleNamespace(
+            uuid='uuid-backup-model',
+            name='backup-model',
+            abilities=['func_call'],
+            extra_args={},
+        ),
+    )
+    original_get_model = ap.model_mgr.get_model_by_uuid
+
+    async def get_model(context, uuid):
+        if str(uuid) == 'uuid-backup-model':
+            return backup_model
+        return await original_get_model(context, uuid)
+
+    ap.model_mgr.get_model_by_uuid = get_model
+
+    resumed = await service.turn(ctx, conversation['uuid'], 1, continue_run=True, model_uuid='uuid-backup-model')
+    assert resumed['status'] == 'ready'
+    assert resumed['model_uuid'] == 'uuid-backup-model'
+    assert resumed['model_name'] == 'backup-model'
+    assert resumed['messages'][-1]['content'] == 'Recovered with backup model'
 
 
 @pytest.mark.asyncio
@@ -90,7 +391,7 @@ async def test_confirmation_is_exact_once_and_private(assistant):
     pending = await service.turn(ctx, conversation['uuid'], 0, text='Create a draft')
     assert pending['status'] == 'approval'
     ap.pipeline_service.create_pipeline.assert_not_awaited()
-    assert service.public_view(pending)['pending'][0]['arguments']['name'] == 'Demo'
+    assert service.public_view(pending)['pending'][0]['arguments']['arguments']['pipeline_data']['name'] == 'Demo'
     for other in (context(account='bob'), context(workspace='workspace-b')):
         with pytest.raises(AssistantError, match='conversation_not_found'):
             await service.get(other, conversation['uuid'])
@@ -101,7 +402,7 @@ async def test_confirmation_is_exact_once_and_private(assistant):
     )
     assert sum(isinstance(result, AssistantError) for result in results) == 1
     ap.pipeline_service.create_pipeline.assert_awaited_once()
-    assert ap.pipeline_service.create_pipeline.call_args.args[1]['name'] == 'Demo'
+    assert ap.pipeline_service.create_pipeline.call_args.kwargs['pipeline_data']['name'] == 'Demo'
     saved = await service.get(ctx, conversation['uuid'])
     assert saved['status'] == 'ready'
     assert saved['messages'][1]['provider_specific_fields']['thought_signature'] == 'preserved'
@@ -109,9 +410,19 @@ async def test_confirmation_is_exact_once_and_private(assistant):
     assert provider.invoke_llm.call_args.kwargs['execution_context'].workspace_uuid == ctx.workspace_uuid
     tool_message = next(message for message in service.public_view(saved)['messages'] if message['role'] == 'tool')
     assert tool_message['tool'] == {
-        'name': 'create_pipeline',
-        'arguments': {'name': 'Demo', 'description': 'Test draft'},
-        'result': {'uuid': 'created-pipeline', 'url': '/home/pipelines?id=created-pipeline', 'configured': False},
+        'name': 'workspace_call',
+        'arguments': {
+            'operation_id': 'pipeline.create',
+            'arguments': {'pipeline_data': {'name': 'Demo', 'description': 'Test draft'}},
+        },
+        'result': {
+            'ok': True,
+            'result': 'created-pipeline',
+            'operation': {'id': 'pipeline.create', 'risk': 'write', 'side_effect': True},
+            'url': '/home/pipelines?id=created-pipeline',
+        },
+        'write': True,
+        'label': {'zh_Hans': '创建聊天', 'en_US': 'Create Chat'},
     }
 
 
@@ -148,9 +459,11 @@ async def test_uncertain_write_cannot_be_replayed(assistant):
 
 def test_tool_arguments_cannot_select_identity_or_shell():
     with pytest.raises(ValueError):
-        validate_call(context(), 'create_pipeline', {'name': 'test', 'workspace_uuid': 'other'})
+        validate_call(context(), 'workspace_call', {'operation_id': 'pipeline.create', 'workspace_uuid': 'other'})
     with pytest.raises(ValueError):
-        validate_call(context(), 'exec', {'command': 'echo unsafe'})
+        validate_call(context(), 'exec', {'command': 'echo unsafe', 'env': {'A': 'b'}})
+    with pytest.raises(ValueError):
+        validate_call(context(), 'exec', {'command': 'echo unsafe', 'session_id': 'other'})
 
 
 def test_rejected_malformed_tool_call_remains_readable():
@@ -171,33 +484,28 @@ def test_rejected_malformed_tool_call_remains_readable():
 
 
 @pytest.mark.asyncio
-async def test_resource_readers_match_application_services():
-    from langbot.pkg.core.app import Application
-    from langbot.pkg.api.http.service.model import LLMModelsService, EmbeddingModelsService
-    from langbot.pkg.api.http.service.pipeline import PipelineService
-    from langbot.pkg.api.http.service.knowledge import KnowledgeService
-
-    ap = create_autospec(Application, instance=True, spec_set=True)
-    ap.llm_model_service = create_autospec(LLMModelsService, instance=True)
-    ap.embedding_models_service = create_autospec(EmbeddingModelsService, instance=True)
-    ap.pipeline_service = create_autospec(PipelineService, instance=True)
-    ap.knowledge_service = create_autospec(KnowledgeService, instance=True)
+async def test_failed_read_is_reported_to_model_without_ending_conversation(assistant):
+    service, ap, provider = assistant
+    ap.knowledge_service = SimpleNamespace(
+        get_knowledge_bases=AsyncMock(side_effect=RuntimeError('runtime unavailable'))
+    )
+    provider.invoke_llm.side_effect = [
+        Message(role='assistant', tool_calls=[workspace_read('read-kb', 'knowledge.base.list')]),
+        Message(role='assistant', content='Knowledge base discovery is unavailable.'),
+    ]
     ctx = context()
-    for kind, reader in (
-        ('models', ap.llm_model_service.get_llm_models),
-        ('embedding_models', ap.embedding_models_service.get_embedding_models),
-        ('pipelines', ap.pipeline_service.get_pipelines),
-        ('knowledge_bases', ap.knowledge_service.get_knowledge_bases),
-        ('knowledge_engines', ap.knowledge_service.list_knowledge_engines),
-    ):
-        reader.return_value = [{'name': kind}]
-        if kind != 'knowledge_engines':
-            reader.return_value[0]['config'] = {'large_or_private': 'omitted from discovery'}
-        assert await execute_tool(ap, ctx, 'list_resources', {'kind': kind}) == {
-            'total': 1,
-            'items': [{'name': kind}],
-        }
-        reader.assert_awaited_once_with(ctx)
+    conversation = await service.create(ctx)
+
+    completed = await service.turn(ctx, conversation['uuid'], 0, text='Build a QQ assistant')
+
+    assert completed['status'] == 'ready'
+    assert completed['error'] is None
+    tool_result = next(message for message in completed['messages'] if message['role'] == 'tool')
+    assert json.loads(tool_result['content']) == {
+        'ok': False,
+        'error': {'code': 'application_error', 'message': 'Application operation failed'},
+    }
+    assert provider.invoke_llm.await_count == 2
 
 
 @pytest.mark.asyncio
@@ -207,9 +515,6 @@ async def test_model_switch_preserves_history_and_rejects_invalid_selection(assi
     conversation = await service.create(ctx)
     cid = conversation['uuid']
     await service.turn(ctx, cid, 0, text='Create')
-    with pytest.raises(AssistantError, match='invalid_input'):
-        await service.turn(ctx, cid, 1, approved=True, model_uuid='other')
-    ap.pipeline_service.create_pipeline.assert_not_awaited()
     await service.turn(ctx, cid, 1, approved=True)
     for invalid in (ValueError('not in workspace'), SimpleNamespace(model_entity=SimpleNamespace(abilities=[]))):
         ap.model_mgr.get_model_by_uuid.side_effect = [invalid]
@@ -262,9 +567,11 @@ async def test_stream_selected_model_deltas_tools_and_approval(assistant):
             yield MessageChunk(role='assistant', content='Create ')
             yield MessageChunk(role='assistant', content='this?')
             call = proposal().tool_calls[0].model_dump()
-            call['function']['arguments'] = '{"name":"Demo",'
+            call['function']['arguments'] = (
+                '{"operation_id":"pipeline.create","arguments":{"pipeline_data":{"name":"Demo",'
+            )
             yield MessageChunk(role='assistant', tool_calls=[call])
-            call['function']['arguments'] = '"description":"Test draft"}'
+            call['function']['arguments'] = '"description":"Test draft"}}}'
             yield MessageChunk(
                 role='assistant', tool_calls=[call], is_final=True, provider_specific_fields={'signature': 'kept'}
             )
@@ -350,11 +657,14 @@ async def test_cancelled_stream_persists_non_replayable_state(assistant):
     assert saved['error'] == 'result_unknown'
     with pytest.raises(AssistantError, match='stale_turn'):
         await service.turn(ctx, cid, 0, text='Hello')
+    # Stopping does not end the conversation.
+    assert (await service.turn(ctx, cid, 1, text='Go on'))['status'] == 'approval'
 
 
 @pytest.mark.asyncio
 async def test_http_stream_emits_before_provider_completion_and_restores_tenant(assistant):
     import contextlib
+    import contextvars
     import json
     import quart
     from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
@@ -363,17 +673,20 @@ async def test_http_stream_emits_before_provider_completion_and_restores_tenant(
     service, ap, provider = assistant
     released = asyncio.Event()
     scoped = []
+    scope = contextvars.ContextVar('scope', default=None)
 
     @contextlib.asynccontextmanager
     async def tenant_scope(workspace):
         scoped.append(workspace)
+        token = scope.set(workspace)
         try:
             yield
         finally:
+            scope.reset(token)
             scoped.pop()
 
     async def stream(**kwargs):
-        assert scoped == ['workspace-a']
+        assert scope.get() == 'workspace-a'
         yield MessageChunk(role='assistant', content='First')
         await released.wait()
         yield MessageChunk(role='assistant', content=' second', is_final=True)
@@ -400,6 +713,10 @@ async def test_http_stream_emits_before_provider_completion_and_restores_tenant(
             chunk = await asyncio.wait_for(connection.receive(), 5)
             frames.extend(json.loads(line) for line in chunk.decode().splitlines() if line.strip())
     assert frames[-1]['data']['messages'][-1]['content'] == 'First second'
+    for _ in range(20):
+        if not scoped:
+            break
+        await asyncio.sleep(0.01)
     assert scoped == []
 
 
@@ -481,3 +798,48 @@ async def test_stop_is_private_revision_scoped_and_does_not_stop_other_chat(assi
     released.set()
     await asyncio.wait_for(tasks[1], 5)
     assert (await service.get(ctx, ids[1]))['status'] == 'ready'
+
+
+async def test_ten_parallel_tool_calls_complete_and_resumed_incomplete_turn_cleaned(assistant):
+    service, ap, provider = assistant
+    ap.llm_model_service = SimpleNamespace(get_llm_models=AsyncMock(return_value=[]))
+    ap.embedding_models_service = SimpleNamespace(get_embedding_models=AsyncMock(return_value=[]))
+    ap.pipeline_service.get_pipelines = AsyncMock(return_value=[])
+    ap.knowledge_service = SimpleNamespace(
+        get_knowledge_bases=AsyncMock(return_value=[]),
+        list_knowledge_engines=AsyncMock(return_value=[]),
+    )
+    ap.bot_service = SimpleNamespace(get_bots=AsyncMock(return_value=[]))
+    ap.skill_service = SimpleNamespace(list_skills=AsyncMock(return_value=[]))
+
+    ops = [
+        'skill.list',
+        'bot.list',
+        'pipeline.list',
+        'knowledge.base.list',
+        'knowledge.engine.list',
+        'model.llm.list',
+        'model.embedding.list',
+    ]
+    provider.invoke_llm.side_effect = [
+        Message(role='assistant', tool_calls=[workspace_read(f'call-{i}', ops[i % len(ops)]) for i in range(10)]),
+        Message(role='assistant', content='Discovery finished.'),
+    ]
+    ctx = context()
+    cid = (await service.create(ctx))['uuid']
+    conv = await service.turn(ctx, cid, 0, text='Build a bot')
+    assert conv['status'] == 'ready'
+    assert conv['error'] is None
+    assert conv['messages'][-1]['content'] == 'Discovery finished.'
+    results = [json.loads(m['content']) for m in conv['messages'] if m['role'] == 'tool']
+    assert len(results) == 10 and all(result['ok'] for result in results)
+
+
+def test_turn_input_accepts_up_to_ten_setup_plan_choices():
+    from langbot.pkg.api.http.controller.groups.assistant import TurnInput
+
+    choices = {f'field_{i}': f'option_{i}' for i in range(6)}
+    parsed = TurnInput.model_validate({'revision': 1, 'choices': choices})
+    assert parsed.choices == choices
+    ten_choices = {f'field_{i}': f'option_{i}' for i in range(10)}
+    assert TurnInput.model_validate({'revision': 1, 'choices': ten_choices}).choices == ten_choices

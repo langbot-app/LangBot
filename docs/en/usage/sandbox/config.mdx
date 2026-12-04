@@ -25,12 +25,10 @@ box:
 - `enabled`: master switch. When `false`, all Box-dependent features are disabled (sandbox tools, sandbox draft publication, stdio MCP hosting).
 - `backend`: see "Backend Selection" below.
 - `local.profile`: security profile — controls network, mounts, and resource limits.
-- `local.host_root`: shared workspace root in `legacy` mode. Network mode uses Runtime-owned roots; Core does not send host paths.
-- `local.skills_root`: legacy fallback used only when top-level `skills.root` is missing. Relative paths resolve under `host_root`; new configurations use top-level `skills.root`.
 - `docker.cpu_limit_enabled`: whether Docker sandbox containers get a CPU limit; set to `false` to omit `docker run --cpus` while keeping memory and PID limits.
 
 <Note>
-Core owns Skill management, activation and read-only resources without Box; scripts and sandbox draft publication require Box. Fresh installations default to `file_transfer_mode: network`, with no shared Skill or workspace directories between Core and Box. Existing explicit `legacy` settings remain supported. See [Skills](../skills/readme) for persistence and upgrades.
+Core owns Skill management, activation and read-only resources without Box; scripts and sandbox draft publication require Box. Core and Box transfer files over authenticated network RPC with no shared Skill or workspace directories. See [Skills](../skills/readme) for persistence and upgrades.
 </Note>
 
 ## Backend Selection
@@ -71,7 +69,7 @@ Box can run in **local containers**, in a **cloud sandbox**, or as a **process o
 
 `network_basic` is retained for compatibility and has the same settings as `default`.
 
-Prefer least privilege: skip the network unless you need it (`offline` / `offline_readonly`); only add necessary directories to `allowed_mount_roots`.
+Prefer least privilege: skip the network unless you need it (`offline` / `offline_readonly`).
 
 <Note>
 The Host backend does not enforce these isolation policies. A configured profile, CPU / memory / PID limit, read-only rootfs, or disabled network does not create a sandbox boundary around host processes.
@@ -79,16 +77,12 @@ The Host backend does not enforce these isolation policies. A configured profile
 
 ## Local Workspace Configuration (box.local.*)
 
-Docker, Nsjail, and Host share workspace path settings. Isolation and resource settings only take effect when the selected sandbox backend can enforce them:
+Box runs exclusively in network private workspace mode: Box Runtime manages its own workspace storage, Core never shares a local directory with Box, and user host mounts are not supported. Isolation and resource settings only take effect when the selected sandbox backend can enforce them:
 
 | Setting | Default | Notes |
 |---------|---------|-------|
 | `local.profile` | `default` | Docker / Nsjail security profile; Host provides no matching isolation |
 | `local.image` | empty | Docker-only custom image; empty = use profile default |
-| `local.host_root` | `./data/box` | Host workspace base, mapped to `/workspace` inside the sandbox |
-| `local.default_workspace` | empty | Default workspace name; empty = `<host_root>/default` |
-| `local.skills_root` | `skills` | Skill package directory; relative paths resolve under `host_root` |
-| `local.allowed_mount_roots` | `[host_root]` | Allowlist of host directories the Agent can mount |
 | `local.workspace_quota_mb` | `null` | Workspace disk quota (MB); `null` = use profile default; Host provides no hard quota guarantee |
 | `default_memory_mb` | `1536` | Memory limit for each MCP stdio process (MB); Host cannot enforce it through cgroups |
 
@@ -100,9 +94,6 @@ Host is the lowest-dependency local option and does not require Docker or Nsjail
 box:
   enabled: true
   backend: 'host'
-  local:
-    host_root: './data/box'
-    skills_root: 'skills'
 ```
 
 The WebUI, Agent tools, and calling conventions stay the same: session scopes, `exec/read/write/edit/glob/grep`, Skills, and stdio MCP all use the existing Box APIs. Only the execution layer changes:
@@ -158,9 +149,17 @@ Configure after setting `backend: 'e2b'`:
 
 E2B doesn't need Docker or Nsjail on the host — every execution goes through the remote sandbox.
 
+## Network-Only Transfer and Upgrades
+
+Core and Box transfer all files (attachments, explicit output exports, Skill packages and drafts) exclusively over authenticated network RPC. Shared Core/Box directories, arbitrary `host_path` mounts, MCP stdio `host_path`, and `local_mounts` are no longer supported.
+
+- **Smooth config upgrades**: Legacy keys (`file_transfer_mode`, `workspace_mode`, `local_mounts`, and `local.{host_root,default_workspace,allowed_mount_roots,skills_root}`) in config files or environment variables log a deprecation warning and are ignored without blocking startup.
+- **Legacy shared workspace files**: Existing files under `<host_root>/default/tenants/` are not deleted. If Box Runtime detects a non-empty legacy directory on startup, it logs a warning with the path so you can manually back up or re-upload any needed files.
+- **Per-server / per-runner fields**: Legacy MCP `box.host_path` or Runner `mounts` options fail only that server or acquisition with a clear error message. Remove those fields and use package-based stdio commands (such as `npx` or `uvx`) or remote HTTP/SSE MCP servers.
+
 ## Docker Compose Deployment
 
-In Docker Compose, sandbox settings live on the `langbot` service. LangBot forwards them to `langbot_box` via INIT RPC at startup.
+In Docker Compose, sandbox settings live on the `langbot` service and are forwarded to `langbot_box` via INIT RPC at startup. `langbot` does not mount a Box volume; `langbot_box` mounts only its own `LANGBOT_BOX_DATA_DIR` and `docker.sock`.
 
 ```yaml
 services:
@@ -171,6 +170,8 @@ services:
     volumes:
       - ${LANGBOT_BOX_ROOT:-${PWD}/data/box}:${LANGBOT_BOX_ROOT:-${PWD}/data/box}
       - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - LANGBOT_BOX_DATA_DIR=${LANGBOT_BOX_ROOT:-${PWD}/data/box}/runtime
     command: ["uv", "run", "--no-sync", "-m", "langbot_plugin.cli.__init__", "box"]
 
   langbot:
@@ -178,14 +179,12 @@ services:
     volumes:
       - ./data:/app/data
     environment:
-      - BOX__LOCAL__HOST_ROOT=${LANGBOT_BOX_ROOT:-${PWD}/data/box}
-      - BOX__LOCAL__SKILLS_ROOT=skills
-      - BOX__LOCAL__ALLOWED_MOUNT_ROOTS=${LANGBOT_BOX_ROOT:-${PWD}/data/box}
+      - SKILLS__ROOT=${LANGBOT_SKILLS_ROOT:-/app/data/skills}
       - BOX__DOCKER__CPU_LIMIT_ENABLED=${LANGBOT_BOX_DOCKER_CPU_LIMIT_ENABLED:-true}
 ```
 
 <Warning>
-`langbot_box` needs the Docker daemon. Only mount `docker.sock` in trusted environments, and keep the Box root path identical on the host and inside the `langbot_box` container.
+`langbot_box` needs the Docker daemon. Only mount `docker.sock` in trusted environments, and keep the `LANGBOT_BOX_DATA_DIR` path identical on the host and inside the `langbot_box` container.
 </Warning>
 
 To point LangBot at an externally-managed Box Runtime (e.g. a remote host), use `box.runtime.endpoint`:
@@ -204,10 +203,6 @@ box:
 | `BOX__BACKEND` | `box.backend` |
 | `BOX__LOCAL__PROFILE` | `box.local.profile` |
 | `BOX__LOCAL__IMAGE` | `box.local.image` |
-| `BOX__LOCAL__HOST_ROOT` | `box.local.host_root` |
-| `BOX__LOCAL__DEFAULT_WORKSPACE` | `box.local.default_workspace` |
-| `BOX__LOCAL__SKILLS_ROOT` | `box.local.skills_root` |
-| `BOX__LOCAL__ALLOWED_MOUNT_ROOTS` | `box.local.allowed_mount_roots`, comma-separated |
 | `BOX__LOCAL__WORKSPACE_QUOTA_MB` | `box.local.workspace_quota_mb` |
 | `BOX__DEFAULT_MEMORY_MB` | `box.default_memory_mb` |
 | `BOX__DOCKER__CPU_LIMIT_ENABLED` | `box.docker.cpu_limit_enabled` |
@@ -216,5 +211,5 @@ box:
 | `BOX__E2B__TEMPLATE` | `box.e2b.template` |
 
 <Note>
-Don't set `BOX__*` or `LANGBOT_BOX_*` on the `langbot_box` service — Box Runtime doesn't read them directly. Its configuration arrives over INIT RPC from LangBot.
+Don't set `BOX__*` on the `langbot_box` service — Box Runtime doesn't read them directly; its configuration arrives over INIT RPC from LangBot. `langbot_box` itself reads `LANGBOT_BOX_DATA_DIR`, `LANGBOT_BOX_INSTANCE_ID`, and `LANGBOT_BOX_CONTROL_TOKEN`.
 </Note>

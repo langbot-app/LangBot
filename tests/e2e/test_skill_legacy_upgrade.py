@@ -129,7 +129,7 @@ def test_old_core_upgrade_preserves_versions_assets_and_survives_source_removal(
         config = yaml.safe_load(path.read_text())
         config['skills'].update(persistence='database', migration={'require_source': True})
         config['storage'].update(use='persistent', migration={'require_source': True}, content={'backend': 'database'})
-        config['box']['file_transfer_mode'] = 'network'
+        config['box'].pop('file_transfer_mode', None)
         path.write_text(yaml.safe_dump(config))
         _start(SimpleNamespace(root=root, process=current))
 
@@ -219,7 +219,8 @@ def test_fresh_template_selects_database_and_network_defaults(tmp_path, monkeypa
         assert config['skills']['persistence'] == 'database'
         assert config['storage']['use'] == 'persistent'
         assert config['storage']['content']['backend'] == 'database'
-        assert config['box']['file_transfer_mode'] == 'network'
+        assert 'file_transfer_mode' not in config['box']
+        assert 'workspace_mode' not in config['box']
         with httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=30, trust_env=False) as client:
             headers = {'Authorization': 'Bearer ' + _init_and_auth(client)}
             skill = _data(

@@ -11,6 +11,13 @@ import pytest
 from langbot_plugin.box.backend import BaseSandboxBackend
 from langbot_plugin.box.models import BoxSessionInfo, BoxSpec
 from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.entities.io.context import ActionContext
+
+_CONTEXT = ActionContext(
+    instance_uuid="test-instance",
+    workspace_uuid="test-workspace",
+    placement_generation=1,
+)
 
 
 @pytest.fixture
@@ -284,23 +291,25 @@ async def test_init_config_reselects_backend_before_sessions(logger):
 
 
 @pytest.mark.anyio
-async def test_create_session_recreates_disappeared_backend_session(logger):
+async def test_create_session_recreates_disappeared_backend_session(logger, tmp_path):
     """A stale in-memory session is dropped if its backend session vanished."""
     backend = MockBackend(logger, "docker", available=True)
-    runtime = BoxRuntime(logger, backends=[backend])
+    runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / "box")
     spec = BoxSpec(
         session_id="mcp-shared", cmd="true", persistent=True, read_only_rootfs=False
     )
 
     with mock.patch("os.getenv", return_value=None):
-        first = await runtime.create_session(spec)
+        first = await runtime.create_session(spec, action_context=_CONTEXT)
         backend._alive = False
-        second = await runtime.create_session(spec)
+        runtime._sessions[spec.session_id].liveness_checked_at -= 6
+        second = await runtime.create_session(spec, action_context=_CONTEXT)
 
     assert first["backend_session_id"] == "docker-1"
     assert second["backend_session_id"] == "docker-2"
     assert backend.started_sessions == 2
     assert backend.stopped_sessions == 1
+    await runtime.shutdown()
 
 
 # ── Custom backends list ────────────────────────────────────────────────
@@ -332,7 +341,7 @@ async def test_custom_backends_with_box_backend_config(logger):
 
 
 @pytest.mark.asyncio
-async def test_sessions_keep_backend_during_concurrent_switch(logger):
+async def test_sessions_keep_backend_during_concurrent_switch(logger, tmp_path):
     import asyncio
     from langbot_plugin.box.errors import BoxSessionConflictError
     from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus
@@ -354,23 +363,36 @@ async def test_sessions_keep_backend_during_concurrent_switch(logger):
             )
 
     docker, e2b = RecordingBackend(logger, "docker"), RecordingBackend(logger, "e2b")
-    runtime = BoxRuntime(logger, backends=[docker, e2b], session_ttl_sec=0)
+    runtime = BoxRuntime(
+        logger, backends=[docker, e2b], session_ttl_sec=0, data_dir=tmp_path / "box"
+    )
     runtime._box_config = {"backend": "docker"}
     await runtime.initialize()
     try:
         old_spec = BoxSpec(session_id="old", backend="docker", cmd="wait")
-        old_task = asyncio.create_task(runtime.execute(old_spec))
+        old_task = asyncio.create_task(
+            runtime.execute(old_spec, action_context=_CONTEXT)
+        )
         await asyncio.wait_for(entered.wait(), 2)
         runtime._box_config["backend"] = "e2b"
-        new = await runtime.execute(BoxSpec(session_id="new", backend="e2b", cmd="now"))
+        new = await runtime.execute(
+            BoxSpec(session_id="new", backend="e2b", cmd="now"),
+            action_context=_CONTEXT,
+        )
         assert new.stdout == "e2b"
         assert not old_task.done()
         with pytest.raises(BoxSessionConflictError):
-            await runtime.create_session(BoxSpec(session_id="old", backend="e2b"))
+            await runtime.create_session(
+                BoxSpec(session_id="old", backend="e2b"),
+                action_context=_CONTEXT,
+            )
         release.set()
         assert (await old_task).stdout == "docker"
         assert (
-            await runtime.execute(old_spec.model_copy(update={"cmd": "again"}))
+            await runtime.execute(
+                old_spec.model_copy(update={"cmd": "again"}),
+                action_context=_CONTEXT,
+            )
         ).stdout == "docker"
         await runtime.delete_session("new")
         assert e2b.stopped_sessions == 1 and docker.stopped_sessions == 0
@@ -382,12 +404,14 @@ async def test_sessions_keep_backend_during_concurrent_switch(logger):
 
 
 @pytest.mark.asyncio
-async def test_backend_detection_refresh_and_no_fallback(logger):
+async def test_backend_detection_refresh_and_no_fallback(logger, tmp_path):
     from langbot_plugin.box.errors import BoxBackendUnavailableError
 
     docker = MockBackend(logger, "docker", available=False)
     e2b = MockBackend(logger, "e2b", available=True)
-    runtime = BoxRuntime(logger, backends=[docker, e2b], session_ttl_sec=0)
+    runtime = BoxRuntime(
+        logger, backends=[docker, e2b], session_ttl_sec=0, data_dir=tmp_path / "box"
+    )
     first = {item["name"]: item for item in await runtime.get_backends()}
     assert first["docker"]["available"] is False
     assert first["e2b"]["available"] is True
@@ -408,5 +432,8 @@ async def test_backend_detection_refresh_and_no_fallback(logger):
         is True
     )
     with pytest.raises(BoxBackendUnavailableError):
-        await runtime.create_session(BoxSpec(session_id="missing", backend="nsjail"))
+        await runtime.create_session(
+            BoxSpec(session_id="missing", backend="nsjail"),
+            action_context=_CONTEXT,
+        )
     assert e2b.started_sessions == 0

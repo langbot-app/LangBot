@@ -13,7 +13,6 @@ import datetime as dt
 import hashlib
 import json
 import logging
-import os
 from unittest import mock
 
 import pytest
@@ -26,10 +25,10 @@ from langbot_plugin.box.errors import (
     BoxManagedProcessNotFoundError,
     BoxSessionConflictError,
     BoxSessionNotFoundError,
-    BoxReadinessError,
     BoxValidationError,
 )
 from langbot_plugin.box.models import (
+    BoxArtifactMountSpec,
     BoxExecutionResult,
     BoxExecutionStatus,
     BoxManagedProcessSpec,
@@ -43,6 +42,16 @@ from langbot_plugin.box.runtime import BoxRuntime, _compute_extra_mounts_key
 from langbot_plugin.entities.io.context import ActionContext
 
 _UTC = dt.timezone.utc
+_CTX = ActionContext(
+    instance_uuid="test-instance",
+    workspace_uuid="test-workspace",
+    placement_generation=1,
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_runtime_cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
 
 
 def test_session_mount_signature_includes_content_digest():
@@ -64,8 +73,50 @@ def test_session_mount_signature_includes_content_digest():
     assert key("sha256:" + "1" * 64) != key("sha256:" + "2" * 64)
 
 
+def _make_artifact(files: dict[str, bytes]):
+    import io
+    import stat
+    import zipfile
+    from langbot_plugin.box.models import BoxArtifactDescriptor
+
+    manifest = {
+        "algorithm": "sha256-tree-v1",
+        "files": [
+            {
+                "path": path,
+                "size": len(body),
+                "sha256": hashlib.sha256(body).hexdigest(),
+                "executable": path.endswith(".sh"),
+            }
+            for path, body in sorted(files.items())
+        ],
+        "total_bytes": sum(map(len, files.values())),
+    }
+    canonical = json.dumps(
+        manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data in files.items():
+            member = zipfile.ZipInfo(name)
+            member.external_attr = (
+                stat.S_IFREG | (0o755 if name.endswith(".sh") else 0o644)
+            ) << 16
+            zf.writestr(member, data)
+    raw = buf.getvalue()
+    return (
+        BoxArtifactDescriptor(
+            content_digest="sha256:" + hashlib.sha256(canonical).hexdigest(),
+            manifest=manifest,
+            archive_size=len(raw),
+            archive_sha256=hashlib.sha256(raw).hexdigest(),
+        ),
+        raw,
+    )
+
+
 @pytest.mark.anyio
-async def test_execution_scoped_mounts_preserve_shared_session(logger):
+async def test_execution_scoped_mounts_preserve_shared_session(logger, tmp_path):
     backend = FakeBackend(logger)
     backend.execution_scoped_mounts = True
     first_started = asyncio.Event()
@@ -91,27 +142,32 @@ async def test_execution_scoped_mounts_preserve_shared_session(logger):
 
     backend.exec = controlled_exec
     with mock.patch("os.getenv", return_value=""):
-        runtime = BoxRuntime(logger, backends=[backend])
+        runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / "box")
+    await runtime.initialize()
 
-    def spec(command: str, digit: str) -> BoxSpec:
+    d1, content1 = _make_artifact({"README.md": b"v1"})
+    d2, content2 = _make_artifact({"README.md": b"v2"})
+    await runtime.prepare_artifact(d1, content1, _CTX)
+    await runtime.prepare_artifact(d2, content2, _CTX)
+
+    def spec(command: str, digest: str) -> BoxSpec:
         return _make_spec(
             "revision-session",
             cmd=command,
-            extra_mounts=[
-                BoxMountSpec(
-                    host_path=f"/tmp/revision-{digit}",
-                    mount_path="/workspace/.skills/demo",
-                    mode=BoxHostMountMode.READ_ONLY,
-                    content_digest="sha256:" + digit * 64,
-                )
-            ],
+            artifact_mounts=[BoxArtifactMountSpec(content_digest=digest)],
         )
 
-    first_task = asyncio.create_task(runtime.execute(spec("v1", "1")))
+    first_task = asyncio.create_task(
+        runtime.execute(spec("v1", d1.content_digest), _CTX)
+    )
     await asyncio.wait_for(first_started.wait(), timeout=1)
-    queued_task = asyncio.create_task(runtime.execute(spec("queued-v1", "1")))
+    queued_task = asyncio.create_task(
+        runtime.execute(spec("queued-v1", d1.content_digest), _CTX)
+    )
     await _wait_until(lambda: runtime._active_exec_counts["revision-session"] == 2)
-    second_task = asyncio.create_task(runtime.execute(spec("v2", "2")))
+    second_task = asyncio.create_task(
+        runtime.execute(spec("v2", d2.content_digest), _CTX)
+    )
     await asyncio.sleep(0.05)
 
     assert not queued_task.done()
@@ -132,6 +188,8 @@ async def test_execution_scoped_mounts_preserve_shared_session(logger):
         ("fake-1", "v2"),
     ]
     backend.stop_session.assert_not_awaited()
+    await runtime.stop_background_reaper()
+    await runtime.shutdown()
 
 
 @pytest.fixture
@@ -297,7 +355,7 @@ async def test_managed_process_stderr_capture_and_logging_are_bounded():
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
 
-    await runtime.create_session(_make_spec("stderr"))
+    await runtime.create_session(_make_spec("stderr"), action_context=_CTX)
     await runtime.start_managed_process(
         "stderr", BoxManagedProcessSpec(command="daemon")
     )
@@ -414,59 +472,63 @@ def test_runtime_config_update_is_atomic_when_limit_is_invalid(logger):
     assert runtime.max_sessions == original_max_sessions
 
 
-def test_verify_shared_workspace_reads_only_valid_nofollow_marker(logger, tmp_path):
-    runtime = BoxRuntime(logger, backends=[FakeBackend(logger)])
-    root = tmp_path / "box"
-    runtime.init(
-        {
-            "local": {
-                "host_root": str(root),
-                "default_workspace": "shared",
-                "allowed_mount_roots": [str(root)],
-            }
-        }
+def test_deprecated_box_config_keys_warn_and_are_ignored(logger, tmp_path, caplog):
+    runtime = BoxRuntime(
+        logger, backends=[FakeBackend(logger)], data_dir=tmp_path / "box"
     )
-    marker_name = ".langbot-box-volume-probe-" + "a" * 32
-    marker = root / "shared" / marker_name
-    payload = os.urandom(64)
-    marker.write_bytes(payload)
-
-    result = runtime.verify_shared_workspace(marker_name)
-
-    assert result == {
-        "marker_name": marker_name,
-        "sha256": hashlib.sha256(payload).hexdigest(),
-        "size": len(payload),
-    }
-    with pytest.raises(ValueError, match="probe basename"):
-        runtime.verify_shared_workspace("../shared/secret")
-
-
-def test_verify_shared_workspace_rejects_missing_and_symlink_markers(logger, tmp_path):
-    runtime = BoxRuntime(logger, backends=[FakeBackend(logger)])
-    root = tmp_path / "box"
-    runtime.init(
-        {
-            "local": {
-                "host_root": str(root),
-                "default_workspace": "shared",
-                "allowed_mount_roots": [str(root)],
+    with caplog.at_level(logging.WARNING, logger=logger.name):
+        runtime.init(
+            {
+                "backend": "fake",
+                "file_transfer_mode": "legacy",
+                "workspace_mode": "shared",
+                "local_mounts": {"data": str(tmp_path / "data")},
+                "local": {
+                    "host_root": str(tmp_path / "legacy-root"),
+                    "default_workspace": "shared",
+                    "allowed_mount_roots": [str(tmp_path)],
+                    "skills_root": str(tmp_path / "skills"),
+                },
             }
-        }
-    )
-    marker_name = ".langbot-box-volume-probe-" + "b" * 32
-    with pytest.raises(BoxReadinessError, match="cannot read"):
-        runtime.verify_shared_workspace(marker_name)
+        )
+    assert "file_transfer_mode" not in runtime._box_config
+    assert "workspace_mode" not in runtime._box_config
+    assert "local_mounts" not in runtime._box_config
+    assert runtime._box_config.get("local") == {}
+    for key in (
+        "box.file_transfer_mode",
+        "box.workspace_mode",
+        "box.local_mounts",
+        "box.local.host_root",
+        "box.local.default_workspace",
+        "box.local.allowed_mount_roots",
+        "box.local.skills_root",
+    ):
+        assert key in caplog.text
 
-    secret = tmp_path / "secret"
-    secret.write_bytes(b"not the shared marker")
-    marker = root / "shared" / marker_name
-    try:
-        marker.symlink_to(secret)
-    except (OSError, NotImplementedError):
-        pytest.skip("symlinks are unavailable on this platform")
-    with pytest.raises(BoxReadinessError, match="cannot read"):
-        runtime.verify_shared_workspace(marker_name)
+
+def test_legacy_shared_workspace_directory_logs_warning_without_deleting(
+    logger, tmp_path, caplog
+):
+    legacy_dir = tmp_path / "legacy-box" / "default" / "tenants" / "ws-old"
+    legacy_dir.mkdir(parents=True)
+    preserved_file = legacy_dir / "keep.txt"
+    preserved_file.write_text("important")
+
+    runtime = BoxRuntime(
+        logger, backends=[FakeBackend(logger)], data_dir=tmp_path / "box"
+    )
+    with caplog.at_level(logging.WARNING, logger=logger.name):
+        runtime.init(
+            {
+                "backend": "fake",
+                "local": {"host_root": str(tmp_path / "legacy-box")},
+            }
+        )
+
+    assert "Detected non-empty legacy shared Box workspace directory" in caplog.text
+    assert preserved_file.read_text() == "important"
+    assert not (tmp_path / "legacy-box" / "default" / ".created-by-runtime").exists()
 
 
 def test_init_method_applies_docker_cpu_limit_config(logger):
@@ -480,12 +542,12 @@ def test_init_method_applies_docker_cpu_limit_config(logger):
     assert backend.cpu_limit_enabled is False
 
 
-def test_init_method_creates_default_workspace_on_box_runtime_host(logger, tmp_path):
-    """Default workspace is initialized by the Box runtime, not LangBot."""
-    host_root = tmp_path / "box"
+def test_init_method_does_not_create_legacy_host_root_workspace(logger, tmp_path):
+    """Deprecated box.local.host_root is ignored and never created."""
+    host_root = tmp_path / "ignored-box"
     backend = FakeBackend(logger, name="fake")
     with mock.patch("os.getenv", return_value=""):
-        runtime = BoxRuntime(logger, backends=[backend])
+        runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / "box-data")
 
     runtime.init(
         {
@@ -494,7 +556,7 @@ def test_init_method_creates_default_workspace_on_box_runtime_host(logger, tmp_p
         }
     )
 
-    assert (host_root / "default").is_dir()
+    assert not (host_root / "default").exists()
 
 
 @pytest.mark.anyio
@@ -503,9 +565,10 @@ async def test_init_method_keeps_backend_when_sessions_exist(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("keep"))
+        await runtime.create_session(_make_spec("keep"), action_context=_CTX)
     runtime.init({"backend": "fake"})
     assert runtime._backend is backend
+    await runtime.shutdown()
 
 
 @pytest.mark.anyio
@@ -531,8 +594,8 @@ async def test_initialize_applies_config_selects_and_cleans_orphans(logger):
 
 
 @pytest.mark.anyio
-async def test_initialize_creates_default_workspace_from_env_config(logger, tmp_path):
-    host_root = tmp_path / "box"
+async def test_initialize_ignores_deprecated_env_local_config(logger, tmp_path):
+    host_root = tmp_path / "ignored-env-box"
     backend = FakeBackend(logger, name="fake")
     backend.cleanup_orphaned_containers = mock.AsyncMock()
     cfg = json.dumps(
@@ -543,11 +606,11 @@ async def test_initialize_creates_default_workspace_from_env_config(logger, tmp_
     )
 
     with mock.patch("os.getenv", return_value=cfg):
-        runtime = BoxRuntime(logger, backends=[backend])
+        runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / "box-data")
         await runtime.initialize()
 
     try:
-        assert (host_root / "default").is_dir()
+        assert not (host_root / "default").exists()
     finally:
         await runtime.stop_background_reaper()
 
@@ -576,7 +639,7 @@ async def test_create_session_creates_new(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        info = await runtime.create_session(_make_spec("alpha"))
+        info = await runtime.create_session(_make_spec("alpha"), action_context=_CTX)
 
     assert backend.started_sessions == 1
     assert info["session_id"] == "alpha"
@@ -586,16 +649,30 @@ async def test_create_session_creates_new(logger):
 
 @pytest.mark.anyio
 async def test_create_session_reuses_existing(logger):
-    """Same session_id + compatible spec reuses the live session."""
+    """Same session_id + compatible spec reuses a fresh session."""
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        first = await runtime.create_session(_make_spec("beta"))
-        second = await runtime.create_session(_make_spec("beta"))
+        first = await runtime.create_session(_make_spec("beta"), action_context=_CTX)
+        second = await runtime.create_session(_make_spec("beta"), action_context=_CTX)
 
     assert backend.started_sessions == 1  # not started again
     assert first["backend_session_id"] == second["backend_session_id"] == "fake-1"
-    backend.is_session_alive.assert_awaited()  # liveness checked on reuse
+    backend.is_session_alive.assert_not_awaited()
+    assert runtime._session_leases == {}
+
+
+@pytest.mark.anyio
+async def test_create_session_rechecks_liveness_after_freshness_expires(logger):
+    """A reused session is probed again after the freshness window."""
+    backend = FakeBackend(logger)
+    with mock.patch("os.getenv", return_value=""):
+        runtime = BoxRuntime(logger, backends=[backend])
+        await runtime.create_session(_make_spec("beta"), action_context=_CTX)
+        runtime._sessions["beta"].liveness_checked_at -= 6
+        await runtime.create_session(_make_spec("beta"), action_context=_CTX)
+
+    backend.is_session_alive.assert_awaited_once()
 
 
 @pytest.mark.anyio
@@ -604,9 +681,10 @@ async def test_reuse_recreates_when_backend_session_dead(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        first = await runtime.create_session(_make_spec("gamma"))
+        first = await runtime.create_session(_make_spec("gamma"), action_context=_CTX)
         backend._alive = False
-        second = await runtime.create_session(_make_spec("gamma"))
+        runtime._sessions["gamma"].liveness_checked_at -= 6
+        second = await runtime.create_session(_make_spec("gamma"), action_context=_CTX)
 
     assert first["backend_session_id"] == "fake-1"
     assert second["backend_session_id"] == "fake-2"
@@ -633,9 +711,11 @@ async def test_incompatible_reuse_raises_conflict(logger, field, changed):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("delta"))
+        await runtime.create_session(_make_spec("delta"), action_context=_CTX)
         with pytest.raises(BoxSessionConflictError) as exc_info:
-            await runtime.create_session(_make_spec("delta", **{field: changed}))
+            await runtime.create_session(
+                _make_spec("delta", **{field: changed}), action_context=_CTX
+            )
 
     assert field in str(exc_info.value)
     # Conflict means we did not start a second backend session.
@@ -648,9 +728,12 @@ async def test_compatible_reuse_does_not_raise(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("eps", cmd="echo a", timeout_sec=10))
+        await runtime.create_session(
+            _make_spec("eps", cmd="echo a", timeout_sec=10), action_context=_CTX
+        )
         info = await runtime.create_session(
-            _make_spec("eps", cmd="echo b", timeout_sec=99)
+            _make_spec("eps", cmd="echo b", timeout_sec=99),
+            action_context=_CTX,
         )
     assert info["backend_session_id"] == "fake-1"
     assert backend.started_sessions == 1
@@ -665,7 +748,7 @@ async def test_execute_empty_cmd_raises(logger):
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
         with pytest.raises(BoxValidationError):
-            await runtime.execute(_make_spec("z", cmd=""))
+            await runtime.execute(_make_spec("z", cmd=""), action_context=_CTX)
 
 
 @pytest.mark.anyio
@@ -673,7 +756,9 @@ async def test_execute_creates_session_and_runs(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        result = await runtime.execute(_make_spec("run1", cmd="echo hi"))
+        result = await runtime.execute(
+            _make_spec("run1", cmd="echo hi"), action_context=_CTX
+        )
 
     assert isinstance(result, BoxExecutionResult)
     assert result.status == BoxExecutionStatus.COMPLETED
@@ -689,9 +774,9 @@ async def test_execute_updates_last_used_at(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("run2"))
+        await runtime.create_session(_make_spec("run2"), action_context=_CTX)
         before = runtime._sessions["run2"].info.last_used_at
-        await runtime.execute(_make_spec("run2", cmd="echo hi"))
+        await runtime.execute(_make_spec("run2", cmd="echo hi"), action_context=_CTX)
         after = runtime._sessions["run2"].info.last_used_at
     assert after >= before
 
@@ -704,11 +789,28 @@ async def test_execute_timeout_drops_session(logger):
     backend.exec_exit_code = None
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        result = await runtime.execute(_make_spec("to", cmd="sleep 999"))
+        result = await runtime.execute(
+            _make_spec("to", cmd="sleep 999"), action_context=_CTX
+        )
 
     assert result.status == BoxExecutionStatus.TIMED_OUT
     assert "to" not in runtime._sessions
     backend.stop_session.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_execute_error_forces_next_liveness_probe(logger):
+    """A backend error invalidates the freshness shortcut."""
+    backend = FakeBackend(logger)
+    with mock.patch("os.getenv", return_value=""):
+        runtime = BoxRuntime(logger, backends=[backend])
+        await runtime.create_session(_make_spec("failed-exec"), action_context=_CTX)
+        session = runtime._sessions["failed-exec"]
+        backend.exec = mock.AsyncMock(side_effect=BoxError("backend unavailable"))
+        with pytest.raises(BoxError, match="backend unavailable"):
+            await runtime.execute(_make_spec("failed-exec"), action_context=_CTX)
+
+    assert session.liveness_checked_at is None
 
 
 # ── session expiry / reaping ────────────────────────────────────────────
@@ -720,13 +822,13 @@ async def test_reap_expired_sessions(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend], session_ttl_sec=60)
-        await runtime.create_session(_make_spec("old"))
+        await runtime.create_session(_make_spec("old"), action_context=_CTX)
         # Force the session to look stale.
         stale = dt.datetime.now(_UTC) - dt.timedelta(seconds=120)
         runtime._sessions["old"].info.last_used_at = stale
 
         # Touching another session triggers reaping of expired ones.
-        await runtime.create_session(_make_spec("fresh"))
+        await runtime.create_session(_make_spec("fresh"), action_context=_CTX)
         await _wait_until(lambda: backend.stop_session.await_count == 1)
 
     assert "old" not in runtime._sessions
@@ -740,7 +842,9 @@ async def test_reap_skips_persistent_sessions(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend], session_ttl_sec=60)
-        await runtime.create_session(_make_spec("keep", persistent=True))
+        await runtime.create_session(
+            _make_spec("keep", persistent=True), action_context=_CTX
+        )
         runtime._sessions["keep"].info.last_used_at = dt.datetime.now(
             _UTC
         ) - dt.timedelta(seconds=999)
@@ -774,10 +878,14 @@ async def test_persistent_cloud_sessions_do_not_trigger_global_reaper_scan(
             backends=[backend],
             session_ttl_sec=60,
         )
-        await runtime.create_session(_make_spec("first", persistent=True))
+        await runtime.create_session(
+            _make_spec("first", persistent=True), action_context=_CTX
+        )
         runtime._sessions = NoGlobalIterationDict(runtime._sessions)
 
-        second = await runtime.create_session(_make_spec("second", persistent=True))
+        second = await runtime.create_session(
+            _make_spec("second", persistent=True), action_context=_CTX
+        )
         async with runtime._lock:
             cleanup_tasks = await runtime._reap_expired_sessions_locked()
         status = await runtime.get_status()
@@ -795,7 +903,7 @@ async def test_reap_disabled_when_ttl_non_positive(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend], session_ttl_sec=0)
-        await runtime.create_session(_make_spec("immortal"))
+        await runtime.create_session(_make_spec("immortal"), action_context=_CTX)
         runtime._sessions["immortal"].info.last_used_at = dt.datetime.now(
             _UTC
         ) - dt.timedelta(days=7)
@@ -815,7 +923,7 @@ async def test_background_reaper_drops_idle_session_without_new_request(logger):
         await runtime.initialize()
 
     try:
-        await runtime.create_session(_make_spec("idle"))
+        await runtime.create_session(_make_spec("idle"), action_context=_CTX)
         runtime._sessions["idle"].info.last_used_at = dt.datetime.now(
             _UTC
         ) - dt.timedelta(seconds=1)
@@ -852,7 +960,7 @@ async def test_slow_reaper_cleanup_only_blocks_same_session_id(logger):
 
     same_id_task: asyncio.Task[dict] | None = None
     try:
-        await runtime.create_session(_make_spec("slow"))
+        await runtime.create_session(_make_spec("slow"), action_context=_CTX)
         runtime._sessions["slow"].info.last_used_at = dt.datetime.now(
             _UTC
         ) - dt.timedelta(seconds=1)
@@ -862,12 +970,16 @@ async def test_slow_reaper_cleanup_only_blocks_same_session_id(logger):
         assert "slow" in runtime._closing_session_tasks
 
         fresh = await asyncio.wait_for(
-            runtime.create_session(_make_spec("fresh", persistent=True)),
+            runtime.create_session(
+                _make_spec("fresh", persistent=True), action_context=_CTX
+            ),
             timeout=0.2,
         )
         assert fresh["session_id"] == "fresh"
 
-        same_id_task = asyncio.create_task(runtime.create_session(_make_spec("slow")))
+        same_id_task = asyncio.create_task(
+            runtime.create_session(_make_spec("slow"), action_context=_CTX)
+        )
         await asyncio.sleep(0.05)
         assert not same_id_task.done()
 
@@ -916,7 +1028,9 @@ async def test_background_reaper_skips_active_execute(logger):
         runtime = BoxRuntime(logger, backends=[backend], session_ttl_sec=0.05)
         runtime.start_background_reaper()
 
-    task = asyncio.create_task(runtime.execute(_make_spec("busy", cmd="sleep")))
+    task = asyncio.create_task(
+        runtime.execute(_make_spec("busy", cmd="sleep"), action_context=_CTX)
+    )
     try:
         await asyncio.wait_for(started.wait(), timeout=1)
         async with runtime._lock:
@@ -970,7 +1084,9 @@ async def test_execute_cancel_clears_active_counter(logger):
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
 
-    task = asyncio.create_task(runtime.execute(_make_spec("cancel", cmd="sleep")))
+    task = asyncio.create_task(
+        runtime.execute(_make_spec("cancel", cmd="sleep"), action_context=_CTX)
+    )
     await asyncio.wait_for(started.wait(), timeout=1)
     assert runtime._active_exec_counts["cancel"] == 1
 
@@ -998,10 +1114,14 @@ async def test_cancelling_queued_execute_preserves_running_session(logger):
     backend.exec = blocking_exec
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-    running = asyncio.create_task(runtime.execute(_make_spec("shared")))
+    running = asyncio.create_task(
+        runtime.execute(_make_spec("shared"), action_context=_CTX)
+    )
     await started.wait()
     old_session = runtime._sessions["shared"]
-    queued = asyncio.create_task(runtime.execute(_make_spec("shared")))
+    queued = asyncio.create_task(
+        runtime.execute(_make_spec("shared"), action_context=_CTX)
+    )
     await _wait_until(lambda: runtime._active_exec_counts["shared"] == 2)
 
     queued.cancel()
@@ -1038,11 +1158,15 @@ async def test_interrupted_execute_fences_queued_work_before_unlock(logger, inte
     backend.exec = blocking_exec
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-    other = await runtime.create_session(_make_spec("other"))
-    running = asyncio.create_task(runtime.execute(_make_spec("shared", cmd="blocked")))
+    other = await runtime.create_session(_make_spec("other"), action_context=_CTX)
+    running = asyncio.create_task(
+        runtime.execute(_make_spec("shared", cmd="blocked"), action_context=_CTX)
+    )
     await started.wait()
     old_session = runtime._sessions["shared"]
-    queued = asyncio.create_task(runtime.execute(_make_spec("shared", cmd="queued")))
+    queued = asyncio.create_task(
+        runtime.execute(_make_spec("shared", cmd="queued"), action_context=_CTX)
+    )
     await _wait_until(lambda: runtime._active_exec_counts["shared"] == 2)
 
     # Hold the global lock so retirement cannot hide a missing execution fence.
@@ -1070,7 +1194,9 @@ async def test_interrupted_execute_fences_queued_work_before_unlock(logger, inte
         == other["backend_session_id"]
     )
 
-    assert (await runtime.execute(_make_spec("shared", cmd="fresh"))).ok
+    assert (
+        await runtime.execute(_make_spec("shared", cmd="fresh"), action_context=_CTX)
+    ).ok
     assert (
         runtime._sessions["shared"].info.backend_session_id
         != old_session.info.backend_session_id
@@ -1085,7 +1211,7 @@ async def test_failed_cleanup_retains_fence_and_can_be_retried(logger, retry):
     backend.stop_session.side_effect = RuntimeError("cannot stop container")
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend], max_sessions=1)
-    await runtime.create_session(_make_spec("failed"))
+    await runtime.create_session(_make_spec("failed"), action_context=_CTX)
     old_session = runtime._sessions["failed"]
 
     with pytest.raises(BoxError, match="cannot stop container"):
@@ -1094,16 +1220,18 @@ async def test_failed_cleanup_retains_fence_and_can_be_retried(logger, retry):
     assert old_session.closing
     assert not runtime._closing_session_tasks
     with pytest.raises(BoxCapacityExceededError):
-        await runtime.create_session(_make_spec("other"))
+        await runtime.create_session(_make_spec("other"), action_context=_CTX)
     with pytest.raises(BoxError, match="cannot stop container"):
-        await asyncio.wait_for(runtime.create_session(_make_spec("failed")), timeout=1)
+        await asyncio.wait_for(
+            runtime.create_session(_make_spec("failed"), action_context=_CTX), timeout=1
+        )
     assert backend.started_sessions == 1
     assert backend.exec_calls == []
 
     backend.stop_session.side_effect = backend._stop_session
     if retry == "delete":
         await runtime.delete_session("failed")
-    fresh = await runtime.create_session(_make_spec("failed"))
+    fresh = await runtime.create_session(_make_spec("failed"), action_context=_CTX)
     assert fresh["backend_session_id"] != old_session.info.backend_session_id
     assert not runtime._sessions["failed"].closing
 
@@ -1121,7 +1249,9 @@ async def test_cancelled_execute_keeps_cancellation_when_cleanup_fails(logger):
     backend.stop_session.side_effect = RuntimeError("cannot stop container")
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-    running = asyncio.create_task(runtime.execute(_make_spec("failed")))
+    running = asyncio.create_task(
+        runtime.execute(_make_spec("failed"), action_context=_CTX)
+    )
     await started.wait()
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -1136,7 +1266,7 @@ async def test_managed_process_cleanup_failure_still_stops_backend(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-    await runtime.create_session(_make_spec("managed"))
+    await runtime.create_session(_make_spec("managed"), action_context=_CTX)
     await runtime.start_managed_process(
         "managed", BoxManagedProcessSpec(command="daemon")
     )
@@ -1163,7 +1293,7 @@ async def test_background_reaper_skips_running_managed_process(logger):
         runtime.start_background_reaper()
 
     try:
-        await runtime.create_session(_make_spec("managed"))
+        await runtime.create_session(_make_spec("managed"), action_context=_CTX)
         await runtime.start_managed_process(
             "managed", BoxManagedProcessSpec(command="daemon")
         )
@@ -1217,7 +1347,7 @@ async def test_delete_session_stops_backend(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("del"))
+        await runtime.create_session(_make_spec("del"), action_context=_CTX)
         await runtime.delete_session("del")
 
     assert "del" not in runtime._sessions
@@ -1229,8 +1359,10 @@ async def test_shutdown_drops_all_sessions_including_persistent(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("ephemeral"))
-        await runtime.create_session(_make_spec("persist", persistent=True))
+        await runtime.create_session(_make_spec("ephemeral"), action_context=_CTX)
+        await runtime.create_session(
+            _make_spec("persist", persistent=True), action_context=_CTX
+        )
         await runtime.shutdown()
 
     assert "ephemeral" not in runtime._sessions
@@ -1249,13 +1381,13 @@ async def test_shutdown_does_not_stop_background_reaper(logger):
         reaper_task = runtime._reaper_task
         assert reaper_task is not None
 
-        await runtime.create_session(_make_spec("before-shutdown"))
+        await runtime.create_session(_make_spec("before-shutdown"), action_context=_CTX)
         await runtime.shutdown()
 
         assert runtime._reaper_task is reaper_task
         assert not reaper_task.done()
 
-        await runtime.create_session(_make_spec("after-shutdown"))
+        await runtime.create_session(_make_spec("after-shutdown"), action_context=_CTX)
         runtime._sessions["after-shutdown"].info.last_used_at = dt.datetime.now(
             _UTC
         ) - dt.timedelta(seconds=1)
@@ -1279,8 +1411,8 @@ async def test_get_status_reports_sessions_and_ttl(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend], session_ttl_sec=42)
-        await runtime.create_session(_make_spec("a"))
-        await runtime.create_session(_make_spec("b"))
+        await runtime.create_session(_make_spec("a"), action_context=_CTX)
+        await runtime.create_session(_make_spec("b"), action_context=_CTX)
         status = await runtime.get_status()
 
     assert status["active_sessions"] == 2
@@ -1316,7 +1448,7 @@ async def test_get_sessions_and_get_session(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("one"))
+        await runtime.create_session(_make_spec("one"), action_context=_CTX)
         sessions = runtime.get_sessions()
         single = runtime.get_session("one")
 
@@ -1454,7 +1586,7 @@ async def test_start_managed_process_creates_and_reports_running(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("mp"))
+        await runtime.create_session(_make_spec("mp"), action_context=_CTX)
         info = await runtime.start_managed_process(
             "mp", BoxManagedProcessSpec(command="sleep", args=["1"])
         )
@@ -1502,7 +1634,7 @@ async def test_start_managed_process_replaces_running_one(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("mp2"))
+        await runtime.create_session(_make_spec("mp2"), action_context=_CTX)
         await runtime.start_managed_process(
             "mp2", BoxManagedProcessSpec(command="first")
         )
@@ -1527,7 +1659,7 @@ async def test_get_managed_process_not_found_raises(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("mp3"))
+        await runtime.create_session(_make_spec("mp3"), action_context=_CTX)
         with pytest.raises(BoxManagedProcessNotFoundError):
             runtime.get_managed_process("mp3", "default")
 
@@ -1545,7 +1677,7 @@ async def test_stop_managed_process_terminates_and_marks_exited(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("mp4"))
+        await runtime.create_session(_make_spec("mp4"), action_context=_CTX)
         await runtime.start_managed_process(
             "mp4", BoxManagedProcessSpec(command="daemon")
         )
@@ -1565,7 +1697,7 @@ async def test_stop_managed_process_unknown_raises(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("mp5"))
+        await runtime.create_session(_make_spec("mp5"), action_context=_CTX)
         with pytest.raises(BoxManagedProcessNotFoundError):
             await runtime.stop_managed_process("mp5", "default")
 
@@ -1585,7 +1717,7 @@ async def test_watch_managed_process_marks_exit_on_natural_finish(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("mp6"))
+        await runtime.create_session(_make_spec("mp6"), action_context=_CTX)
         await runtime.start_managed_process(
             "mp6", BoxManagedProcessSpec(command="quickexit")
         )
@@ -1606,7 +1738,7 @@ async def test_reap_skips_session_with_running_managed_process(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend], session_ttl_sec=60)
-        await runtime.create_session(_make_spec("mp7"))
+        await runtime.create_session(_make_spec("mp7"), action_context=_CTX)
         await runtime.start_managed_process(
             "mp7", BoxManagedProcessSpec(command="daemon")
         )
@@ -1627,16 +1759,17 @@ async def test_session_memory_change_is_a_conflict(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("memory", memory_mb=256))
+        await runtime.create_session(
+            _make_spec("memory", memory_mb=256), action_context=_CTX
+        )
         with pytest.raises(BoxSessionConflictError, match="memory_mb=256"):
-            await runtime.create_session(_make_spec("memory", memory_mb=512))
+            await runtime.create_session(
+                _make_spec("memory", memory_mb=512), action_context=_CTX
+            )
         await runtime.shutdown()
 
 
-def test_relative_allowed_mount_root_is_resolved_from_working_directory(
-    logger, tmp_path, monkeypatch
-):
-    monkeypatch.chdir(tmp_path)
+def test_runtime_workspace_root_uses_data_dir_not_legacy_local_config(logger, tmp_path):
     config = {
         "local": {
             "host_root": "./data/box",
@@ -1645,11 +1778,14 @@ def test_relative_allowed_mount_root_is_resolved_from_working_directory(
         }
     }
     with mock.patch("os.getenv", return_value=json.dumps(config)):
-        runtime = BoxRuntime(logger, backends=[FakeBackend(logger)])
-        runtime._ensure_default_workspace()
+        runtime = BoxRuntime(
+            logger, backends=[FakeBackend(logger)], data_dir=tmp_path / "box-data"
+        )
 
-    assert (tmp_path / "data/box/default").is_dir()
-    assert runtime._allowed_mount_roots()[0] == str((tmp_path / "data/box").resolve())
+    assert runtime._runtime_workspace_root() == str(
+        (tmp_path / "box-data" / "workspaces").resolve()
+    )
+    assert not (tmp_path / "data/box/default").exists()
 
 
 @pytest.mark.anyio
@@ -1657,9 +1793,9 @@ async def test_session_capacity_is_enforced(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend], max_sessions=1)
-        await runtime.create_session(_make_spec("one"))
+        await runtime.create_session(_make_spec("one"), action_context=_CTX)
         with pytest.raises(BoxCapacityExceededError, match="capacity"):
-            await runtime.create_session(_make_spec("two"))
+            await runtime.create_session(_make_spec("two"), action_context=_CTX)
         await runtime.shutdown()
 
 
@@ -1676,16 +1812,16 @@ async def test_closing_session_still_counts_toward_capacity(logger):
     backend.stop_session = mock.AsyncMock(side_effect=slow_stop_session)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend], max_sessions=1)
-        await runtime.create_session(_make_spec("one"))
+        await runtime.create_session(_make_spec("one"), action_context=_CTX)
         delete_task = asyncio.create_task(runtime.delete_session("one"))
         await stop_started.wait()
 
         with pytest.raises(BoxCapacityExceededError, match="capacity"):
-            await runtime.create_session(_make_spec("two"))
+            await runtime.create_session(_make_spec("two"), action_context=_CTX)
 
         release_stop.set()
         await delete_task
-        created = await runtime.create_session(_make_spec("two"))
+        created = await runtime.create_session(_make_spec("two"), action_context=_CTX)
         assert created["session_id"] == "two"
         await runtime.shutdown()
 
@@ -1709,8 +1845,12 @@ async def test_different_sessions_start_without_global_io_lock(logger):
     backend.start_session = mock.AsyncMock(side_effect=blocked_start)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        first = asyncio.create_task(runtime.create_session(_make_spec("first")))
-        second = asyncio.create_task(runtime.create_session(_make_spec("second")))
+        first = asyncio.create_task(
+            runtime.create_session(_make_spec("first"), action_context=_CTX)
+        )
+        second = asyncio.create_task(
+            runtime.create_session(_make_spec("second"), action_context=_CTX)
+        )
         await asyncio.wait_for(both_entered.wait(), timeout=1)
         release.set()
         await asyncio.gather(first, second)
@@ -1732,7 +1872,7 @@ async def test_delete_during_managed_process_start_leaves_no_orphan(logger):
     backend.start_managed_process = mock.AsyncMock(side_effect=blocked_start)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
-        await runtime.create_session(_make_spec("race"))
+        await runtime.create_session(_make_spec("race"), action_context=_CTX)
         starting = asyncio.create_task(
             runtime.start_managed_process(
                 "race", BoxManagedProcessSpec(command="daemon")
@@ -1766,7 +1906,7 @@ async def test_delete_waits_for_inflight_session_creation(logger):
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
         creating = asyncio.create_task(
-            runtime.create_session(_make_spec("create-race"))
+            runtime.create_session(_make_spec("create-race"), action_context=_CTX)
         )
         await entered.wait()
         deleting = asyncio.create_task(runtime.delete_session("create-race"))
@@ -1789,8 +1929,8 @@ async def test_managed_process_capacity_and_completed_retention(logger):
             max_managed_processes=1,
             completed_process_retention_sec=0,
         )
-        await runtime.create_session(_make_spec("p1"))
-        await runtime.create_session(_make_spec("p2"))
+        await runtime.create_session(_make_spec("p1"), action_context=_CTX)
+        await runtime.create_session(_make_spec("p2"), action_context=_CTX)
         await runtime.start_managed_process(
             "p1", BoxManagedProcessSpec(command="daemon")
         )
@@ -1817,7 +1957,7 @@ async def test_completed_process_diagnostics_are_globally_bounded(logger):
             max_completed_processes=1,
             completed_process_retention_sec=300,
         )
-        await runtime.create_session(_make_spec("bounded"))
+        await runtime.create_session(_make_spec("bounded"), action_context=_CTX)
         await runtime.start_managed_process(
             "bounded", BoxManagedProcessSpec(process_id="one", command="true")
         )
@@ -1873,23 +2013,27 @@ async def test_capacity_and_reuse_are_atomic_at_full_capacity(logger):
 
 
 @pytest.mark.anyio
-async def test_fixed_mount_conflict_preserves_existing_session(logger):
+async def test_fixed_mount_conflict_preserves_existing_session(logger, tmp_path):
     backend = FakeBackend(logger)
-    runtime = BoxRuntime(logger, backends=[backend])
+    runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / "box")
+    await runtime.initialize()
+    descriptor, content = _make_artifact({"README.md": b"pkg"})
+    await runtime.prepare_artifact(descriptor, content, _CTX)
     original = _make_spec("fixed", cmd="before")
-    await runtime.execute(original)
+    await runtime.execute(original, _CTX)
     changed = original.model_copy(
         update={
-            "extra_mounts": [
-                BoxMountSpec(host_path="/tmp/package", mount_path="/package", mode="ro")
+            "artifact_mounts": [
+                BoxArtifactMountSpec(content_digest=descriptor.content_digest)
             ]
         }
     )
     with pytest.raises(BoxSessionConflictError, match="existing session was preserved"):
-        await runtime.execute(changed)
-    await runtime.execute(original.model_copy(update={"cmd": "after"}))
+        await runtime.execute(changed, _CTX)
+    await runtime.execute(original.model_copy(update={"cmd": "after"}), _CTX)
     assert backend.started_sessions == 1
     backend.stop_session.assert_not_awaited()
+    await runtime.stop_background_reaper()
     await runtime.shutdown()
 
 
@@ -1961,12 +2105,20 @@ async def test_workspace_capacity_requires_trusted_identity(logger):
 async def test_idle_ttl_snapshot_expires_persistent_but_never_active_sessions(logger):
     backend = FakeBackend(logger)
     runtime = BoxRuntime(logger, backends=[backend], session_ttl_sec=0)
-    await runtime.create_session(_make_spec("idle", persistent=True, idle_ttl_sec=2))
-    await runtime.create_session(_make_spec("active", persistent=True, idle_ttl_sec=2))
-    await runtime.create_session(_make_spec("legacy", persistent=True))
+    await runtime.create_session(
+        _make_spec("idle", persistent=True, idle_ttl_sec=2), action_context=_CTX
+    )
+    await runtime.create_session(
+        _make_spec("active", persistent=True, idle_ttl_sec=2), action_context=_CTX
+    )
+    await runtime.create_session(
+        _make_spec("legacy", persistent=True), action_context=_CTX
+    )
     await runtime.stop_background_reaper()
     # Reuse must retain the original TTL snapshot.
-    await runtime.create_session(_make_spec("idle", persistent=True, idle_ttl_sec=100))
+    await runtime.create_session(
+        _make_spec("idle", persistent=True, idle_ttl_sec=100), action_context=_CTX
+    )
     for session in runtime._sessions.values():
         session.info.last_used_at -= dt.timedelta(seconds=3)
     runtime._active_exec_counts["active"] = 1
@@ -2034,26 +2186,27 @@ async def test_workspace_capacity_remains_reserved_until_backend_cleanup_finishe
         await runtime.shutdown()
 
 
-def test_limit_capabilities_do_not_claim_unsupported_resources():
-    assert BoxRuntime._limit_capabilities("e2b") == {
+def test_limit_capabilities_do_not_claim_unsupported_resources(logger):
+    runtime = BoxRuntime(logger)
+    assert runtime._limit_capabilities("e2b") == {
         "timeout_sec": True,
         "idle_ttl_sec": True,
         "max_sessions": True,
         "cpus": False,
         "memory_mb": False,
         "pids_limit": False,
-        "workspace_quota_mb": False,
+        "workspace_quota_mb": True,
     }
     from types import SimpleNamespace
 
     assert (
-        BoxRuntime._limit_capabilities(
-            "docker", SimpleNamespace(cpu_limit_enabled=False)
-        )["cpus"]
+        runtime._limit_capabilities("docker", SimpleNamespace(cpu_limit_enabled=False))[
+            "cpus"
+        ]
         is False
     )
     assert (
-        BoxRuntime._limit_capabilities(
+        runtime._limit_capabilities(
             "nsjail",
             SimpleNamespace(_cgroup_v2_available=False, _cgroup_v1_available=False),
         )["memory_mb"]
@@ -2084,13 +2237,65 @@ async def test_new_short_idle_ttl_wakes_reaper_waiting_on_long_interval(
     backend.stop_session = observe_stop
     try:
         await runtime.create_session(
-            _make_spec("long-ttl", persistent=True, idle_ttl_sec=60)
+            _make_spec("long-ttl", persistent=True, idle_ttl_sec=60),
+            action_context=_CTX,
         )
         await asyncio.wait_for(waiting.wait(), timeout=1)
         await runtime.create_session(
-            _make_spec("short-ttl", persistent=True, idle_ttl_sec=1)
+            _make_spec("short-ttl", persistent=True, idle_ttl_sec=1),
+            action_context=_CTX,
         )
         await asyncio.wait_for(short_reaped.wait(), timeout=3)
         assert set(runtime._sessions) == {"long-ttl"}
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.anyio
+async def test_bound_generation_never_creates_missing_session(logger):
+    backend = FakeBackend(logger)
+    runtime = BoxRuntime(logger, backends=[backend])
+    with pytest.raises(BoxSessionNotFoundError, match="generation"):
+        await runtime.execute(
+            _make_spec("missing", expected_session_generation="old"),
+            action_context=_CTX,
+        )
+    assert backend.started_sessions == 0
+    await runtime.shutdown()
+
+
+@pytest.mark.anyio
+async def test_bound_generation_rejects_recreated_box_with_reused_backend_name(logger):
+    backend = FakeBackend(logger)
+    runtime = BoxRuntime(logger, backends=[backend])
+    try:
+        first = await runtime.create_session(
+            _make_spec("same-key"), action_context=_CTX
+        )
+        await runtime.delete_session("same-key")
+        second = await runtime.create_session(
+            _make_spec("same-key"), action_context=_CTX
+        )
+        # Docker can reuse its deterministic container name on a new creation.
+        runtime._sessions["same-key"].info.backend_session_id = first[
+            "backend_session_id"
+        ]
+        assert first["session_generation"] != second["session_generation"]
+        with pytest.raises(BoxSessionNotFoundError, match="generation"):
+            await runtime.execute(
+                _make_spec(
+                    "same-key", expected_session_generation=first["session_generation"]
+                ),
+                action_context=_CTX,
+            )
+        assert backend.started_sessions == 2
+        result = await runtime.execute(
+            _make_spec(
+                "same-key", expected_session_generation=second["session_generation"]
+            ),
+            action_context=_CTX,
+        )
+        assert result.ok
+        assert backend.started_sessions == 2
     finally:
         await runtime.shutdown()

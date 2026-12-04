@@ -1,11 +1,16 @@
 ---
 name: langbot-testing
-description: Test LangBot WebUI and core product flows with an automated browser and backend logs. Use when validating the configured LangBot frontend, pipeline Debug Chat, model provider setup and test buttons, bot and knowledge-base UI flows, or troubleshooting failed LangBot end-to-end tests.
+description: Verify LangBot Agent and WebUI flows with browser automation, Debug Chat probes, and supporting logs. Use when validating the configured LangBot frontend, pipeline Debug Chat, model provider setup and test buttons, bot and knowledge-base UI flows, or troubleshooting failed LangBot end-to-end tests.
 ---
 
 # LangBot Testing
 
-Use this skill when an agent needs to verify LangBot behavior through the WebUI instead of only reading code.
+Use `bin/lbs` for Agent and Browser (WebUI) QA. Start with
+`bin/lbs suite plan browser-smoke` for login and basic Debug Chat checks.
+`lbs` delegates fake model responses and backend log classification to
+`mock_llm` and `log_scan`.
+For backend-only smoke, regression, load, control-plane probes, and standalone
+log scans, use the [backend regression tools](../../../tools/README.md).
 
 ## Routing
 

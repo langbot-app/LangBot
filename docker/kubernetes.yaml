@@ -248,13 +248,14 @@ spec:
 #   The bundled image ships nsjail and the Docker CLI, but no dockerd. The
 #   Docker backend creates sandbox containers through the mounted Docker daemon
 #   socket (`/var/run/docker.sock`). Because that daemon
-#   resolves bind-mount paths on the NODE filesystem, the Box workspace root
+#   resolves bind-mount paths on the NODE filesystem, the Box data directory
 #   must be the SAME absolute path inside the box container, inside every
 #   sandbox container it spawns, AND on the node. That is why this manifest uses
-#   a hostPath at a fixed absolute path (/app/data/box) and pins langbot + box
-#   to the same node via podAffinity. A normal PVC will NOT work for the box
-#   workspace, because the node's dockerd cannot see paths that exist only
-#   inside the pod's mount namespace.
+#   a hostPath at a fixed absolute path (/app/data/box) on the langbot-box pod.
+#   LangBot Core does NOT mount this hostPath and communicates with Box
+#   exclusively over authenticated network RPC. A normal PVC will NOT work for
+#   the box container's own data_dir, because the node's dockerd cannot see
+#   paths that exist only inside the pod's mount namespace.
 #
 # Security note: mounting the host Docker socket grants the Box runtime (and any
 # code executed in the sandbox) effective root on the node. Only deploy Box on
@@ -280,14 +281,6 @@ spec:
       labels:
         app: langbot-box
     spec:
-      # Pin to the same node as langbot so they share the hostPath box root.
-      affinity:
-        podAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-          - labelSelector:
-              matchLabels:
-                app: langbot
-            topologyKey: kubernetes.io/hostname
       containers:
       - name: langbot-box
         image: rockchin/langbot:latest
@@ -300,12 +293,10 @@ spec:
           name: box-rpc
           protocol: TCP
         env:
+        # Box Runtime owns its private workspaces, artifact cache, and Docker
+        # artifact projections under LANGBOT_BOX_DATA_DIR on this node-visible mount.
         - name: LANGBOT_BOX_DATA_DIR
           value: /app/data/box/runtime
-        # Network INIT does not accept Core filesystem roots. Keep Docker
-        # artifact projections on Box's node-visible mount as well.
-        - name: LANGBOT_BOX_CONFIG
-          value: '{"local":{"host_root":"/app/data/box","allowed_mount_roots":["/app/data/box"]}}'
         - name: TZ
           valueFrom:
             configMapKeyRef:
@@ -479,29 +470,13 @@ spec:
             secretKeyRef:
               name: langbot-box-control
               key: token
-        # box.local.* config — forwarded to the Box runtime via INIT RPC. The
-        # host_root MUST match the box-root hostPath mountPath below AND the box
-        # Deployment's box-root mountPath, so generic package mount paths
-        # resolve identically on both sides and on the node's Docker daemon.
-        - name: BOX__LOCAL__HOST_ROOT
-          value: "/app/data/box"
-        - name: BOX__LOCAL__DEFAULT_WORKSPACE
-          value: "default"
         - name: SKILLS__ROOT
-          # TODO(next-major): use /app/data/skills after the legacy path window.
-          value: "/app/data/box/skills"
-        - name: BOX__LOCAL__ALLOWED_MOUNT_ROOTS
-          value: "/app/data/box"
+          value: "/app/data/skills"
         volumeMounts:
         - name: data
           mountPath: /app/data
         - name: plugins
           mountPath: /app/plugins
-        # Same node-level box root as the langbot-box Deployment. Mounted over
-        # the data PVC's /app/data/box subpath so both LangBot and the Box
-        # runtime (and the node's dockerd) agree on one absolute path.
-        - name: box-root
-          mountPath: /app/data/box
         resources:
           requests:
             memory: "1Gi"
@@ -543,13 +518,6 @@ spec:
       - name: plugins
         persistentVolumeClaim:
           claimName: langbot-plugins
-      # Node-level box workspace root, shared with the langbot-box Deployment.
-      # hostPath (not PVC) because the node's Docker daemon must see the same
-      # absolute path when bind-mounting workspaces into sandbox containers.
-      - name: box-root
-        hostPath:
-          path: /app/data/box
-          type: DirectoryOrCreate
       restartPolicy: Always
 
 ---

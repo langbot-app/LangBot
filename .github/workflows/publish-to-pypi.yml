@@ -51,7 +51,7 @@ jobs:
           PY
 
       - name: Check the pinned SDK matches the in-tree SDK release
-        run: python3 scripts/check_sdk_release_pin.py
+        run: python3 scripts/build/check_sdk_release_pin.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -74,10 +74,10 @@ jobs:
 
       - name: Build package
         run: |
-          python3 scripts/stamp_build_revision.py
+          python3 scripts/build/stamp_build_revision.py
           uv build
-          python3 scripts/check_core_artifacts.py dist/*.whl
-          python3 scripts/check_core_artifacts.py --source dist/*.tar.gz
+          python3 scripts/build/check_core_artifacts.py dist/*.whl
+          python3 scripts/build/check_core_artifacts.py --source dist/*.tar.gz
 
       - name: Publish to PyPI
         run: |

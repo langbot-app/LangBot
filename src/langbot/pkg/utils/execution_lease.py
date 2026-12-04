@@ -23,15 +23,21 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import json
+from itertools import islice
 import time
 import typing
 import uuid
+from weakref import WeakKeyDictionary
 
 import sqlalchemy as sa
 
-from ..entity.persistence.agent_run import AgentRun
+from ..entity.persistence.agent_run import AgentRun, AgentRunEvent
 from ..entity.persistence.execution_lease import ExecutionLeaseScope
 from ..entity.persistence.monitoring import MonitoringMessage, MonitoringError
+from ..entity.persistence.schedule import ScheduledTask, ScheduledTaskRun, ScheduledWorkspaceCounter
+from ..persistence.dialect import run_write_transaction, upsert_insert
+from ..persistence.tenant_uow import TenantUnitOfWork
 from .inflight import inflight_hub
 
 OWNER_ID = str(uuid.uuid4())
@@ -50,6 +56,75 @@ _scope_written_at: dict[tuple[str, str], float] = {}
 _scope_used_at: dict[tuple[str, str], float] = {}
 
 
+# Only terminal writes that exhausted their foreground budget enter this process-local queue.
+_pending_outcomes = WeakKeyDictionary()
+
+
+_TERMINAL_EVENT_STATUS = {'run.completed': 'completed', 'run.cancelled': 'cancelled', 'run.failed': 'failed'}
+
+
+def terminal_run_outcome(event_type, data):
+    status = _TERMINAL_EVENT_STATUS.get(event_type)
+    data = data if isinstance(data, dict) else {}
+    if status == 'completed':
+        return status, data.get('finish_reason')
+    if status == 'cancelled':
+        return status, data.get('reason') or 'runner_cancelled'
+    if status == 'failed':
+        return ('cancelled' if data.get('code') == 'cancelled' else status), data.get('error') or data.get('code')
+    return None, None
+
+
+def defer_run_outcome(engine, workspace_uuid, run_id, status, reason, usage):
+    now = _utc_now()
+    values = {'status': status, 'finished_at': now, 'updated_at': now}
+    values['status_reason'] = (
+        reason
+        if reason is not None
+        else sa.case(
+            (sa.and_(AgentRun.status == 'failed', AgentRun.status_reason == INTERRUPTED_REASON), None),
+            else_=AgentRun.status_reason,
+        )
+    )
+    if usage is not None:
+        values['usage_json'] = json.dumps(usage)
+    _pending_outcomes.setdefault(engine, {}).setdefault(workspace_uuid, {}).setdefault(run_id, values)
+
+
+async def _finish_deferred_runs(engine, workspace_uuid, owner_id, persistence_mgr):
+    scopes = _pending_outcomes.get(engine, {})
+    pending = scopes.get(workspace_uuid)
+    if not pending or owner_id != OWNER_ID:
+        return
+    batch = list(islice(pending.items(), EXPIRED_SCOPE_BATCH))
+    async with (
+        asyncio.timeout(TICK_SECONDS),
+        _workspace_uow(engine, workspace_uuid, persistence_mgr=persistence_mgr) as uow,
+    ):
+        for run_id, values in batch:
+            await uow.execute(
+                sa.update(AgentRun)
+                .where(
+                    AgentRun.workspace_id == workspace_uuid,
+                    AgentRun.run_id == run_id,
+                    AgentRun.execution_owner_id == owner_id,
+                    AgentRun.queue_name.is_(None),
+                    AgentRun.claimed_by_runtime_id.is_(None),
+                    sa.or_(
+                        AgentRun.status == 'running',
+                        sa.and_(AgentRun.status == 'failed', AgentRun.status_reason == INTERRUPTED_REASON),
+                    ),
+                )
+                .values(**values)
+            )
+    # Drop only after commit; a failed tick keeps its work for the next pass.
+    for run_id, _ in batch:
+        pending.pop(run_id, None)
+    if not pending and scopes.get(workspace_uuid) is pending:
+        scopes.pop(workspace_uuid)
+    inflight_hub.notify(workspace_uuid)
+
+
 def _utc_now() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
@@ -61,15 +136,9 @@ def host_execution_lease():
     }
 
 
-def _upsert_scope(dialect_name: str, owner_id: str, workspace_uuid: str, expires_at: datetime.datetime):
+def _upsert_scope(engine, owner_id: str, workspace_uuid: str, expires_at: datetime.datetime):
     values = {'owner_id': owner_id, 'workspace_uuid': workspace_uuid, 'expires_at': expires_at, 'generation': 0}
-    if dialect_name == 'postgresql':
-        from sqlalchemy.dialects.postgresql import insert
-    elif dialect_name == 'sqlite':
-        from sqlalchemy.dialects.sqlite import insert
-    else:
-        return None
-    statement = insert(ExecutionLeaseScope).values(**values)
+    statement = upsert_insert(engine, ExecutionLeaseScope).values(**values)
     return statement.on_conflict_do_update(
         index_elements=[ExecutionLeaseScope.owner_id, ExecutionLeaseScope.workspace_uuid],
         set_={
@@ -96,22 +165,10 @@ async def register_execution_scope(engine, workspace_uuid: str | None, *, now=No
         return
     now = now or _utc_now()
     expires_at = now + datetime.timedelta(seconds=LEASE_SECONDS)
-    async with engine.begin() as connection:
-        statement = _upsert_scope(engine.dialect.name, owner_id, workspace_uuid, expires_at)
-        if statement is not None:
-            await connection.execute(statement)
-        else:
-            result = await connection.execute(
-                sa.update(ExecutionLeaseScope)
-                .where(ExecutionLeaseScope.owner_id == owner_id, ExecutionLeaseScope.workspace_uuid == workspace_uuid)
-                .values(expires_at=expires_at, generation=ExecutionLeaseScope.generation + 1)
-            )
-            if not result.rowcount:
-                await connection.execute(
-                    sa.insert(ExecutionLeaseScope).values(
-                        owner_id=owner_id, workspace_uuid=workspace_uuid, expires_at=expires_at, generation=0
-                    )
-                )
+    statement = _upsert_scope(engine, owner_id, workspace_uuid, expires_at)
+    await run_write_transaction(
+        engine, lambda session: session.execute(statement), operation_name='lease.register_scope', reuse_owned_slot=True
+    )
     _scope_written_at[key] = clock
 
 
@@ -120,7 +177,69 @@ def _forget_scope(key: tuple[str, str]) -> None:
     _scope_used_at.pop(key, None)
 
 
-async def _reconcile_workspace(engine, workspace_uuid, *, now, owner_id, live_owner_id=None):
+def _workspace_uow(engine, workspace_uuid: str, *, persistence_mgr=None):
+    if persistence_mgr is not None:
+        return persistence_mgr.tenant_uow(workspace_uuid)
+    return TenantUnitOfWork(engine, workspace_uuid)
+
+
+async def _reap_runs(uow, expired, run_ids, now):
+    # The expired parents are locked. Event appenders use the same parent lock.
+    first_terminal = (
+        sa.select(AgentRunEvent.id)
+        .where(
+            AgentRunEvent.run_id == AgentRun.run_id,
+            AgentRunEvent.type.in_(_TERMINAL_EVENT_STATUS),
+            sa.or_(AgentRun.started_at.is_(None), AgentRunEvent.created_at >= AgentRun.started_at),
+        )
+        .order_by(AgentRunEvent.id)
+        .limit(1)
+        .correlate(AgentRun)
+        .scalar_subquery()
+    )
+    events = await uow.execute(
+        sa.select(AgentRunEvent.run_id, AgentRunEvent.type, AgentRunEvent.data_json, AgentRunEvent.usage_json)
+        .select_from(AgentRun)
+        .join(AgentRunEvent, AgentRunEvent.id == first_terminal)
+        .where(*expired, AgentRun.run_id.in_(run_ids))
+    )
+    remaining = set(run_ids)
+    recovered = 0
+    interrupted = 0
+    for run_id, kind, payload, usage in events:
+        status, reason = terminal_run_outcome(kind, json.loads(payload) if payload else {})
+        result = await uow.execute(
+            sa.update(AgentRun)
+            .where(*expired, AgentRun.run_id == run_id)
+            .values(
+                status=status,
+                status_reason=reason,
+                usage_json=sa.func.coalesce(usage, AgentRun.usage_json),
+                finished_at=now,
+                updated_at=now,
+            )
+        )
+        recovered += result.rowcount
+        remaining.remove(run_id)
+    if remaining:
+        result = await uow.execute(
+            sa.update(AgentRun)
+            .where(*expired, AgentRun.run_id.in_(remaining))
+            .values(status='failed', status_reason=INTERRUPTED_REASON, finished_at=now, updated_at=now)
+        )
+        interrupted = result.rowcount
+    return interrupted, recovered
+
+
+async def _reconcile_workspace(
+    engine,
+    workspace_uuid,
+    *,
+    now,
+    owner_id,
+    live_owner_id=None,
+    persistence_mgr=None,
+):
     """Renew ``owner_id`` leases and reap expired rows in one Workspace.
 
     Returns ``(reaped_count, live_owned)`` where ``live_owned`` tells whether
@@ -128,22 +247,20 @@ async def _reconcile_workspace(engine, workspace_uuid, *, now, owner_id, live_ow
     Never adopt a lease that already expired: another host may be reaping it.
     Remote queued/claimed runs and pre-upgrade rows without ownership are excluded.
     """
+    await _finish_deferred_runs(engine, workspace_uuid, owner_id, persistence_mgr)
     changed = 0
+    recovered = 0
     live_owned = False
     for model, statuses, scope, identity in (
         (AgentRun, ['running'], AgentRun.workspace_id, AgentRun.run_id),
         (MonitoringMessage, ['pending'], MonitoringMessage.workspace_uuid, MonitoringMessage.id),
+        (ScheduledTaskRun, ['running'], ScheduledTaskRun.workspace_uuid, ScheduledTaskRun.uuid),
     ):
         conditions = [model.status.in_(statuses), scope == workspace_uuid]
         if model is AgentRun:
             conditions.extend([AgentRun.queue_name.is_(None), AgentRun.claimed_by_runtime_id.is_(None)])
-        async with engine.begin() as connection:
-            if engine.dialect.name == 'postgresql':
-                await connection.execute(
-                    sa.text("SELECT set_config('langbot.workspace_uuid', :workspace, true)"),
-                    {'workspace': workspace_uuid},
-                )
-            await connection.execute(
+        async with _workspace_uow(engine, workspace_uuid, persistence_mgr=persistence_mgr) as uow:
+            await uow.execute(
                 sa.update(model)
                 .where(
                     *conditions,
@@ -153,14 +270,13 @@ async def _reconcile_workspace(engine, workspace_uuid, *, now, owner_id, live_ow
                 .values(execution_lease_expires_at=now + datetime.timedelta(seconds=LEASE_SECONDS))
             )
             expired = [*conditions, model.execution_lease_expires_at <= now]
-            rows = (
-                await connection.execute(
-                    sa.select(identity).where(*expired).order_by(model.execution_lease_expires_at).limit(500)
-                )
-            ).all()
+            candidates = sa.select(identity).where(*expired).order_by(model.execution_lease_expires_at).limit(500)
+            if model is AgentRun:
+                candidates = candidates.with_for_update()
+            rows = (await uow.execute(candidates)).all()
             if live_owner_id is not None and not live_owned:
                 live_owned = (
-                    await connection.execute(
+                    await uow.execute(
                         sa.select(identity)
                         .where(
                             *conditions,
@@ -174,19 +290,19 @@ async def _reconcile_workspace(engine, workspace_uuid, *, now, owner_id, live_ow
                 continue
             if model is MonitoringMessage:
                 messages = (
-                    (await connection.execute(sa.select(model).where(model.id.in_([row[0] for row in rows]))))
+                    (await uow.execute(sa.select(model.__table__).where(model.id.in_([row[0] for row in rows]))))
                     .mappings()
                     .all()
                 )
                 for message in messages:
-                    result = await connection.execute(
+                    result = await uow.execute(
                         sa.update(model)
                         .where(*expired, model.id == message['id'])
                         .values(status='error', level='error')
                     )
                     changed += result.rowcount
                     if result.rowcount:
-                        await connection.execute(
+                        await uow.execute(
                             sa.insert(MonitoringError).values(
                                 id=str(uuid.uuid4()),
                                 timestamp=now,
@@ -206,25 +322,91 @@ async def _reconcile_workspace(engine, workspace_uuid, *, now, owner_id, live_ow
                                 },
                             )
                         )
-            else:
-                result = await connection.execute(
-                    sa.update(model)
-                    .where(*expired, identity.in_([row[0] for row in rows]))
-                    .values(status='failed', status_reason=INTERRUPTED_REASON, finished_at=now, updated_at=now)
+            elif model is ScheduledTaskRun:
+                runs = (
+                    (await uow.execute(sa.select(model.__table__).where(model.uuid.in_([row[0] for row in rows]))))
+                    .mappings()
+                    .all()
                 )
-                changed += result.rowcount
+                for run in runs:
+                    result = await uow.execute(
+                        sa.update(model)
+                        .where(*expired, model.uuid == run['uuid'])
+                        .values(
+                            status='interrupted',
+                            error_bucket='delivery_unknown',
+                            status_reason='host_lease_expired',
+                            finished_at=now,
+                        )
+                    )
+                    if not result.rowcount:
+                        continue
+                    changed += result.rowcount
+                    counter = (
+                        await uow.execute(
+                            sa.select(ScheduledWorkspaceCounter)
+                            .where(ScheduledWorkspaceCounter.workspace_uuid == workspace_uuid)
+                            .with_for_update()
+                        )
+                    ).scalar_one_or_none()
+                    if counter is not None:
+                        counter.running_count = max(counter.running_count - 1, 0)
+                        counter.updated_at = now
+                    task = (
+                        await uow.execute(
+                            sa.select(ScheduledTask)
+                            .where(
+                                ScheduledTask.workspace_uuid == workspace_uuid,
+                                ScheduledTask.uuid == run['task_uuid'],
+                            )
+                            .with_for_update()
+                        )
+                    ).scalar_one_or_none()
+                    if task is not None:
+                        history = [
+                            item for item in (task.recent_runs_json or []) if item.get('run_uuid') != run['uuid']
+                        ]
+                        history.append(
+                            {
+                                'run_uuid': run['uuid'],
+                                'status': 'interrupted',
+                                'scheduled_for': run['scheduled_for'].isoformat(),
+                                'finished_at': now.isoformat(),
+                            }
+                        )
+                        task.recent_runs_json = history[-5:]
+                        task.last_run_at = run['scheduled_for']
+                        task.last_run_status = 'interrupted'
+                        task.updated_at = now
+            else:
+                interrupted, recovered = await _reap_runs(uow, expired, [row[0] for row in rows], now)
+                changed += interrupted
             if len(rows) == 500:
                 # More expired rows remain; keep the scope so the next tick continues.
                 live_owned = True
-    if changed:
+    if changed or recovered:
         inflight_hub.notify(workspace_uuid)
-    return changed, live_owned
+    pending = _pending_outcomes.get(engine, {}).get(workspace_uuid)
+    return changed, live_owned or bool(pending)
 
 
-async def reconcile_execution_leases(engine, workspace_uuid, *, now=None, owner_id=OWNER_ID):
+async def reconcile_execution_leases(
+    engine,
+    workspace_uuid,
+    *,
+    now=None,
+    owner_id=OWNER_ID,
+    persistence_mgr=None,
+):
     """Renew our live leases, then conditionally finish bounded expired batches."""
     now = now or _utc_now()
-    changed, _ = await _reconcile_workspace(engine, workspace_uuid, now=now, owner_id=owner_id)
+    changed, _ = await _reconcile_workspace(
+        engine,
+        workspace_uuid,
+        now=now,
+        owner_id=owner_id,
+        persistence_mgr=persistence_mgr,
+    )
     return changed
 
 
@@ -250,6 +432,7 @@ async def run_execution_lease_tick(
     now=None,
     owner_id: str = OWNER_ID,
     check_workspace: WorkspaceCheck | None = None,
+    persistence_mgr=None,
 ) -> int:
     """Run one maintenance pass; returns the number of executions marked interrupted."""
     now = now or _utc_now()
@@ -282,7 +465,12 @@ async def run_execution_lease_tick(
     async def renew_own(workspace_uuid, generation):
         async with semaphore:
             changed, live = await _reconcile_workspace(
-                engine, workspace_uuid, now=now, owner_id=owner_id, live_owner_id=owner_id
+                engine,
+                workspace_uuid,
+                now=now,
+                owner_id=owner_id,
+                live_owner_id=owner_id,
+                persistence_mgr=persistence_mgr,
             )
             key = (owner_id, workspace_uuid)
             used_at = _scope_used_at.get(key)
@@ -323,7 +511,12 @@ async def run_execution_lease_tick(
         live = False
         if state == 'ok':
             changed, live = await _reconcile_workspace(
-                engine, workspace_uuid, now=now, owner_id=owner_id, live_owner_id=dead_owner
+                engine,
+                workspace_uuid,
+                now=now,
+                owner_id=owner_id,
+                live_owner_id=dead_owner,
+                persistence_mgr=persistence_mgr,
             )
             total += changed
         if not live:
@@ -353,7 +546,9 @@ async def maintain_execution_leases(ap):
         started = time.monotonic()
         try:
             count = await run_execution_lease_tick(
-                engine, check_workspace=lambda workspace_uuid: _check_workspace(ap, workspace_uuid)
+                engine,
+                check_workspace=lambda workspace_uuid: _check_workspace(ap, workspace_uuid),
+                persistence_mgr=ap.persistence_mgr,
             )
             if count:
                 ap.logger.info(f'Marked {count} interrupted executions as failed after host lease expiry')

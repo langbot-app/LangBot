@@ -10,12 +10,13 @@ import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 import langbot_plugin.api.entities.builtin.platform.events as platform_events
 from ...pipeline.pool import get_query_execution_context
 
-from ...agent.runner.descriptor import RunnerDescriptor
+from ...agent.runner.descriptor import RunnerDescriptor, is_local_agent
 from ...agent.runner.config_resolver import RunnerConfigResolver
 from ...agent.runner import config_schema, input_media
 from ...agent.runner.resource_policy import ResourcePolicyProjector
 from ...provider.tools.toolmgr import ToolManager
 from ..extension_preferences import normalize_extension_preferences
+from .prompt_context import PREPROCESSED_SYSTEM_CONTEXT, added_system_context, system_messages
 
 
 DEFAULT_PROMPT_CONFIG = [
@@ -266,6 +267,15 @@ class PreProcessor(stage.PipelineStage):
         llm_model = None
         if uses_host_models:
             primary_uuid, fallback_uuids = config_schema.extract_model_selection(descriptor, runner_config)
+            override = getattr(session, '_command_model_uuid', None)
+            if override and is_local_agent(descriptor):
+                primary_uuid = override
+                ai = query.pipeline_config['ai']
+                runner_config = {**runner_config, 'model': {'primary': override, 'fallbacks': fallback_uuids}}
+                query.pipeline_config = {
+                    **query.pipeline_config,
+                    'ai': {**ai, 'runner_config': {**ai.get('runner_config', {}), runner_id: runner_config}},
+                }
             llm_model = await self._resolve_llm_model(query, primary_uuid)
             valid_fallbacks = await self._resolve_fallback_models(query, fallback_uuids)
             if valid_fallbacks:
@@ -311,7 +321,7 @@ class PreProcessor(stage.PipelineStage):
         # Keep per-request identity separate from cached conversation state.
         query.session = session.model_copy(update={'sender_id': query.sender_id, 'bot_uuid': query.bot_uuid})
         query.session.inherit_execution_scope(get_query_execution_context(query))
-        query.prompt = conversation.prompt.copy()
+        query.prompt = conversation.prompt.copy(deep=True)
         query.messages = await self._resolve_history_messages(
             runner_id,
             conversation,
@@ -403,10 +413,11 @@ class PreProcessor(stage.PipelineStage):
 
         # Extract configured KB UUIDs into query variables so PromptPreProcessing
         # plugins can still adjust the authorized retrieval set before run_runner.
-        query.variables['_knowledge_base_uuids'] = config_schema.extract_knowledge_base_uuids(
-            descriptor,
-            runner_config,
-        )
+        configured_kb_uuids = config_schema.extract_knowledge_base_uuids(descriptor, runner_config)
+        query.variables['_knowledge_base_uuids'] = configured_kb_uuids
+        # Management commands need the Pipeline binding even when a prompt
+        # hook narrows the effective retrieval list. Plugins cannot set _host_ vars.
+        query.variables['_host_configured_knowledge_base_uuids'] = configured_kb_uuids.copy()
         # Telemetry: the knowledge bases this lane may retrieve from, plus the
         # schema-declared selector fields that selected them.
         try:
@@ -422,6 +433,7 @@ class PreProcessor(stage.PipelineStage):
 
         # Emit PromptPreProcessing before the runner receives the query.
 
+        original_system_messages = system_messages(query.messages)
         event = events.PromptPreProcessing(
             session_name=f'{query.session.launcher_type.value}_{query.session.launcher_id}',
             default_prompt=query.prompt.messages,
@@ -430,11 +442,12 @@ class PreProcessor(stage.PipelineStage):
         )
 
         # Get bound plugins for filtering
-        bound_plugins = query.variables.get('_pipeline_bound_plugins', None)
+        bound_plugins = getattr(query, '_listener_plugins', None)
         event_ctx = await self.ap.plugin_connector.emit_event(event, bound_plugins)
 
         query.prompt.messages = event_ctx.event.default_prompt
         query.messages = event_ctx.event.prompt
+        query.variables[PREPROCESSED_SYSTEM_CONTEXT] = added_system_context(original_system_messages, query.messages)
 
         if getattr(self.ap, 'skill_mgr', None) is not None:
             skill_execution_context = get_query_execution_context(query)

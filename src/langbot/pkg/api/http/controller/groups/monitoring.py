@@ -14,9 +14,11 @@ def parse_iso_datetime(datetime_str: str | None) -> datetime.datetime | None:
     if not datetime_str:
         return None
     # Replace 'Z' with '+00:00' for Python 3.10 compatibility
-    if datetime_str.endswith('Z'):
-        datetime_str = datetime_str[:-1] + '+00:00'
-    dt = datetime.datetime.fromisoformat(datetime_str)
+    normalized = datetime_str[:-1] + '+00:00' if datetime_str.endswith('Z') else datetime_str
+    try:
+        dt = datetime.datetime.fromisoformat(normalized)
+    except ValueError:
+        quart.abort(400, description=f'Invalid ISO 8601 datetime: {datetime_str}')
     # Convert to UTC and remove timezone info to match database storage (which stores UTC as naive datetime)
     if dt.tzinfo is not None:
         # Convert to UTC and remove timezone info
@@ -122,6 +124,7 @@ class MonitoringRouterGroup(group.RouterGroup):
                 # ``summary=false`` skips the dashboard aggregates for callers
                 # that only need ``total`` (e.g. the WebUI milestone prompt).
                 include_summary=quart.request.args.get('summary', 'true').strip().lower() not in {'false', '0'},
+                handling=quart.request.args.get('handling', 'all'),
             )
 
             return self.success(data=result)
@@ -356,6 +359,7 @@ class MonitoringRouterGroup(group.RouterGroup):
             start_time_str = quart.request.args.get('startTime')
             end_time_str = quart.request.args.get('endTime')
             user_query = quart.request.args.get('userQuery')
+            launcher_id = quart.request.args.get('launcherId') or quart.request.args.get('groupId')
             is_active_str = quart.request.args.get('isActive')
             limit, offset = self.ap.monitoring_service.normalize_page_window(
                 quart.request.args.get('limit', 100), quart.request.args.get('offset', 0)
@@ -378,6 +382,7 @@ class MonitoringRouterGroup(group.RouterGroup):
                 start_time=start_time,
                 end_time=end_time,
                 user_query=user_query,
+                launcher_id=launcher_id,
                 is_active=is_active,
                 limit=limit,
                 offset=offset,
@@ -759,6 +764,7 @@ class MonitoringRouterGroup(group.RouterGroup):
                     'is_active',
                     'platform',
                     'user_id',
+                    'user_name',
                 ]
             elif export_type == 'feedback':
                 data = await self.ap.monitoring_service.export_feedback(

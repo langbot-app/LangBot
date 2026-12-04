@@ -6,6 +6,8 @@ from ...authz import Permission
 from ...context import RequestContext
 from .....operation_trace import service as settings_service
 from .....skill.repository import SkillRevisionConflictError, SkillRevisionNotFoundError
+from .....workspace.errors import WorkspaceNotFoundError
+from .....i18n import t
 from .. import group
 
 
@@ -14,6 +16,43 @@ class SkillsRouterGroup(group.RouterGroup):
     """Skills management API endpoints."""
 
     async def initialize(self) -> None:
+        @self.route(
+            '/<skill_name>/package/preview',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        @self.route(
+            '/<skill_name>/package',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def publish_package(skill_name: str, request_context: RequestContext) -> quart.Response:
+            upload = (await quart.request.files).get('file')
+            form = await quart.request.form
+            base_revision = str(form.get('base_revision', '')).strip()
+            if upload is None or not base_revision:
+                return self.http_status(400, -1, t('file and base_revision are required'))
+            # Bound bytes before decompression; the shared SDK bounds the tree.
+            content = upload.read(10 * 1024 * 1024 + 1)
+            if len(content) > 10 * 1024 * 1024:
+                return self.http_status(413, -1, t('Skill package exceeds the 10MB upload limit'))
+            method = (
+                self.ap.skill_service.preview_skill_package
+                if quart.request.path.endswith('/preview')
+                else self.ap.skill_service.publish_skill_package
+            )
+            try:
+                result = await method(request_context, skill_name, content, base_revision)
+                return self.success(data=result)
+            except SkillRevisionConflictError as exc:
+                return self.http_status(409, -1, str(exc))
+            except WorkspaceNotFoundError as exc:
+                return self.http_status(404, -1, str(exc))
+            except ValueError as exc:
+                return self.http_status(400, -1, str(exc))
+
         @self.route(
             '',
             methods=['GET'],
@@ -35,6 +74,8 @@ class SkillsRouterGroup(group.RouterGroup):
         )
         async def create_skill(request_context: RequestContext) -> quart.Response:
             data = await quart.request.json
+            if not isinstance(data, dict):
+                return self.http_status(400, -1, 'JSON object required')
             if 'name' not in data or not data['name']:
                 return self.http_status(400, -1, 'Missing required field: name')
 
@@ -99,6 +140,8 @@ class SkillsRouterGroup(group.RouterGroup):
             quart.g.operation_log_resource_id = skill_name
             if quart.request.method == 'PUT':
                 data = await quart.request.json
+                if not isinstance(data, dict):
+                    return self.http_status(400, -1, 'JSON object required')
                 try:
                     previous = await self.ap.skill_service.get_skill(request_context, skill_name)
                 except ValueError:
@@ -171,7 +214,7 @@ class SkillsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def write_skill_file(skill_name: str, path: str, request_context: RequestContext) -> quart.Response:
-            data = await quart.request.json
+            data = await group.require_json_object()
             content = data.get('content', '')
             base_revision = str(data.get('base_revision', '') or '').strip() or None
             if content is None:
@@ -186,6 +229,8 @@ class SkillsRouterGroup(group.RouterGroup):
                     base_revision=base_revision,
                 )
                 return self.success(data=result)
+            except SkillRevisionConflictError as exc:
+                return self.http_status(409, -1, str(exc))
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
 
@@ -208,7 +253,7 @@ class SkillsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def install_skill_from_github(request_context: RequestContext) -> quart.Response:
-            data = await quart.request.json
+            data = await group.require_json_object()
             required_fields = ['asset_url', 'owner', 'repo']
             for field in required_fields:
                 if field not in data or not data[field]:
@@ -235,7 +280,7 @@ class SkillsRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def preview_skill_from_github(request_context: RequestContext) -> quart.Response:
-            data = await quart.request.json
+            data = await group.require_json_object()
             required_fields = ['asset_url', 'owner', 'repo']
             for field in required_fields:
                 if field not in data or not data[field]:

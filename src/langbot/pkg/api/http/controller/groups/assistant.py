@@ -10,7 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .. import group
 from ...authz import Permission
 from ...context import RequestContext
-from ...service.assistant import AssistantError, AssistantService
+from ...service.assistant import AssistantError, shared_service
+from ...service.assistant_records import RecordsError, shared_records
+from ...service.assistant_pages import CurrentPage
+
+
+#: Seconds between frames that only show how far something got.
+STATE_FRAMES = {'text': 0.04, 'draft': 0.2}
 
 
 class StopInput(BaseModel):
@@ -23,13 +29,49 @@ class TurnInput(BaseModel):
     revision: int = Field(ge=0, strict=True)
     text: str | None = Field(default=None, min_length=1, max_length=8000)
     approved: bool | None = Field(default=None, strict=True)
+    choices: dict[str, str] | None = Field(default=None, max_length=10)
+    continue_run: bool | None = Field(default=None, strict=True)
     model_uuid: UUID | None = None
+    #: The tab that asked, so pages open there when several show the conversation.
+    viewer: str | None = Field(default=None, min_length=1, max_length=64)
+    page: CurrentPage | None = None
+
+
+class SteerInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    text: str = Field(min_length=1, max_length=8000)
+    page: CurrentPage | None = None
+
+
+class OpenedPage(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(max_length=64)
+    opened: bool = Field(strict=True)
+    reason: str | None = Field(default=None, pattern=r'^[a-z_]{1,32}$')
+
+
+class FeedbackInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    turn: str = Field(min_length=1, max_length=36)
+    #: Null takes a rating back.
+    rating: str | None = Field(default=None, pattern=r'^(up|down)$')
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class ViewInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    viewer: str = Field(min_length=1, max_length=64)
+    active: bool = Field(strict=True)
+    focused: bool = Field(default=False, strict=True)
+    done: list[OpenedPage] = Field(default_factory=list, max_length=10)
 
 
 @group.group_class('assistant', '/api/v1/assistant')
 class AssistantRouterGroup(group.RouterGroup):
     async def initialize(self):
-        service = AssistantService(self.ap)
+        # One registry of runs, whichever way they were started.
+        service = shared_service(self.ap)
+        records = shared_records(self.ap)
 
         @self.route('/conversations', methods=['GET'], permission=Permission.RESOURCE_VIEW)
         async def list_conversations(request_context: RequestContext):
@@ -44,6 +86,56 @@ class AssistantRouterGroup(group.RouterGroup):
                 return self.http_status(400, 'invalid_input', 'Invalid stop request')
             except AssistantError as exc:
                 return self.http_status(exc.status, exc.code, exc.code)
+
+        @self.route('/conversations/<conversation_id>/steer', methods=['POST'], permission=Permission.RUNTIME_OPERATE)
+        async def steer(conversation_id: str, request_context: RequestContext):
+            try:
+                body = SteerInput.model_validate(await quart.request.get_json())
+                if not body.text.strip():
+                    return self.http_status(400, 'invalid_input', 'Provide a message')
+                return self.success(data=await service.steer(request_context, conversation_id, body.text, body.page))
+            except ValidationError:
+                return self.http_status(400, 'invalid_input', 'Invalid message')
+            except AssistantError as exc:
+                return self.http_status(exc.status, exc.code, exc.code)
+
+        @self.route('/conversations/<conversation_id>/view', methods=['POST'], permission=Permission.RESOURCE_VIEW)
+        async def view(conversation_id: str, request_context: RequestContext):
+            try:
+                body = ViewInput.model_validate(await quart.request.get_json())
+                commands = await service.view(
+                    request_context,
+                    conversation_id,
+                    body.viewer,
+                    active=body.active,
+                    focused=body.focused,
+                    done=[item.model_dump() for item in body.done],
+                )
+                return self.success(data={'commands': commands})
+            except ValidationError:
+                return self.http_status(400, 'invalid_input', 'Invalid view report')
+            except AssistantError as exc:
+                return self.http_status(exc.status, exc.code, exc.code)
+
+        @self.route('/sandbox', methods=['GET'], permission=Permission.RUNTIME_OPERATE)
+        async def sandbox(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute('assistant.sandbox.get', request_context, {})
+            )
+
+        @self.route('/sandbox', methods=['PUT'], permission=Permission.WORKSPACE_UPDATE)
+        async def update_sandbox(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute(
+                    'assistant.sandbox.update', request_context, await quart.request.get_json() or {}
+                )
+            )
+
+        @self.route('/sandbox/reset', methods=['POST'], permission=Permission.WORKSPACE_UPDATE)
+        async def reset_sandbox(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute('assistant.sandbox.reset', request_context, {})
+            )
 
         @self.route('/recommended-model', methods=['GET'], permission=Permission.RUNTIME_OPERATE)
         async def recommended_model(request_context: RequestContext):
@@ -62,25 +154,85 @@ class AssistantRouterGroup(group.RouterGroup):
         @self.route('/conversations/<conversation_id>', methods=['GET'], permission=Permission.RESOURCE_VIEW)
         async def get(conversation_id: str, request_context: RequestContext):
             try:
-                return self.success(data=await service.progress(request_context, conversation_id))
+                data = await service.progress(request_context, conversation_id)
+                return self.success(
+                    data={**data, 'feedback': await records.feedback_for(request_context, data['uuid'])}
+                )
             except AssistantError as exc:
                 return self.http_status(exc.status, exc.code, exc.code)
+
+        @self.route(
+            '/conversations/<conversation_id>/feedback', methods=['POST'], permission=Permission.RUNTIME_OPERATE
+        )
+        async def feedback(conversation_id: str, request_context: RequestContext):
+            try:
+                body = FeedbackInput.model_validate(await quart.request.get_json())
+                return self.success(
+                    data=await records.give_feedback(
+                        request_context, conversation_id, body.turn, body.rating, body.note
+                    )
+                )
+            except ValidationError:
+                return self.http_status(400, 'invalid_input', 'Invalid feedback')
+            except RecordsError as exc:
+                return self.http_status(exc.status, exc.code, exc.code)
+
+        @self.route('/records/settings', methods=['GET'], permission=Permission.RESOURCE_VIEW)
+        async def record_settings(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute('assistant.records.settings.get', request_context, {})
+            )
+
+        @self.route('/records/settings', methods=['PUT'], permission=Permission.WORKSPACE_UPDATE)
+        async def update_record_settings(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute(
+                    'assistant.records.settings.update', request_context, await quart.request.get_json() or {}
+                )
+            )
+
+        @self.route('/records/export', methods=['GET'], permission=Permission.WORKSPACE_UPDATE)
+        async def export_records(request_context: RequestContext):
+            """Every turn record in the range as JSON Lines, read a page at a time."""
+            query = {key: quart.request.args[key] for key in ('since', 'until') if quart.request.args.get(key)}
+            # The first page answers permission and input errors before the download starts.
+            first = await self.ap.application_api.execute(
+                'assistant.records.export', request_context, {**query, 'limit': 200}
+            )
+
+            async def lines():
+                page = first
+                while True:
+                    for record in page['records']:
+                        yield json.dumps(record, ensure_ascii=False) + '\n'
+                    if not page['next']:
+                        return
+                    async with records.tenant_scope(request_context.workspace_uuid):
+                        page = await self.ap.application_api.execute(
+                            'assistant.records.export',
+                            request_context,
+                            {**query, 'after': page['next'], 'limit': 200},
+                        )
+
+            response = quart.Response(lines(), content_type='application/x-ndjson; charset=utf-8')
+            response.timeout = None
+            response.headers['Cache-Control'] = 'no-store'
+            response.headers['Content-Disposition'] = 'attachment; filename="assistant-records.jsonl"'
+            return response
 
         @self.route('/conversations/<conversation_id>/turn', methods=['POST'], permission=Permission.RUNTIME_OPERATE)
         async def turn(conversation_id: str, request_context: RequestContext):
             try:
                 body = TurnInput.model_validate(await quart.request.get_json())
-                if (body.text is None) == (body.approved is None) or (body.text is not None and not body.text.strip()):
-                    return self.http_status(400, 'invalid_input', 'Provide text or an approval decision')
-                conversation = await service.turn(
-                    request_context,
-                    conversation_id,
-                    body.revision,
-                    body.text,
-                    body.approved,
-                    str(body.model_uuid) if body.model_uuid else None,
-                )
-                return self.success(data=service.public_view(conversation))
+                if (
+                    sum(value is not None for value in (body.text, body.approved, body.choices, body.continue_run)) != 1
+                    or (body.text is not None and not body.text.strip())
+                    or body.continue_run is False
+                ):
+                    return self.http_status(
+                        400, 'invalid_input', 'Provide text, approval, setup choices or continuation'
+                    )
+                return self.success(data=await service.run_to_end(request_context, conversation_id, body))
             except ValidationError:
                 return self.http_status(400, 'invalid_input', 'Invalid assistant request')
             except AssistantError as exc:
@@ -92,8 +244,14 @@ class AssistantRouterGroup(group.RouterGroup):
         async def stream_turn(conversation_id: str, request_context: RequestContext):
             try:
                 body = TurnInput.model_validate(await quart.request.get_json())
-                if (body.text is None) == (body.approved is None) or (body.text is not None and not body.text.strip()):
-                    return self.http_status(400, 'invalid_input', 'Provide text or an approval decision')
+                if (
+                    sum(value is not None for value in (body.text, body.approved, body.choices, body.continue_run)) != 1
+                    or (body.text is not None and not body.text.strip())
+                    or body.continue_run is False
+                ):
+                    return self.http_status(
+                        400, 'invalid_input', 'Provide text, approval, setup choices or continuation'
+                    )
                 await service.get(request_context, conversation_id)
             except ValidationError:
                 return self.http_status(400, 'invalid_input', 'Invalid assistant request')
@@ -119,6 +277,9 @@ def assistant_stream_response(service, context, conversation_id, body):
             yield json.dumps(frame, ensure_ascii=False) + '\n'
             if frame['kind'] in {'completed', 'error'}:
                 break
+            if frame['kind'] in STATE_FRAMES:
+                # What arrives meanwhile is sent as one.
+                await asyncio.sleep(STATE_FRAMES[frame['kind']])
 
     response = quart.Response(stream(), content_type='application/x-ndjson; charset=utf-8')
     response.timeout = None

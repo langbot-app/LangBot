@@ -7,6 +7,16 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'tools/**'
+      - 'sdk/src/langbot_plugin/**'
+      - 'scripts/gates/*check_traceback_logging.py'
+      - 'scripts/gates/*check_storage_boundaries.py'
+      - 'scripts/gates/storage_boundaries_baseline.json'
+      - 'scripts/gates/storage_boundaries_readiness.json'
+      - 'scripts/gates/*check_module_graph.py'
+      - 'scripts/gates/check_tools_boundaries.py'
+      - 'scripts/gates/test_check_tools_boundaries.py'
+      - 'scripts/gates/module_graph.json'
+      - 'scripts/gates/*check_refactor_readiness.py'
       - 'pyproject.toml'
       - '.github/workflows/lint.yml'
   workflow_dispatch:
@@ -27,6 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -39,3 +50,29 @@ jobs:
       - name: Run ruff format
         if: ${{ !cancelled() }}
         run: uvx ruff@0.14.14 format src tools --check
+      - name: Reject new raw traceback calls
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        # Pull request checkout uses GitHub's test merge commit, whose first parent is the base.
+        run: |
+          python scripts/gates/test_check_traceback_logging.py uvx ruff@0.14.14
+          python scripts/gates/check_traceback_logging.py HEAD^1 uvx ruff@0.14.14
+      - name: Check storage and layer boundaries
+        if: ${{ !cancelled() }}
+        run: |
+          python scripts/gates/test_check_storage_boundaries.py
+          python scripts/gates/check_storage_boundaries.py --strict-baseline
+      - name: Check module dependency graph
+        if: ${{ !cancelled() }}
+        run: |
+          python scripts/gates/test_check_module_graph.py
+          python scripts/gates/check_module_graph.py
+      - name: Check tools import boundaries
+        if: ${{ !cancelled() }}
+        run: |
+          python scripts/gates/test_check_tools_boundaries.py
+          python scripts/gates/check_tools_boundaries.py
+      - name: Check refactor readiness manifests
+        if: ${{ !cancelled() }}
+        run: |
+          python scripts/gates/test_check_refactor_readiness.py
+          python scripts/gates/check_refactor_readiness.py --summary

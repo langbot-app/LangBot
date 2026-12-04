@@ -179,20 +179,6 @@ class TestSkillPathHelpers:
         assert with_launcher == 'skill-person_123-writer'
         assert fallback == 'skill-99-writer'
 
-    def test_should_prepare_skill_python_env_detects_manifests_and_venv(self):
-        from langbot.pkg.provider.tools.loaders.skill import should_prepare_skill_python_env
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            assert should_prepare_skill_python_env(tmpdir) is False
-
-            with open(os.path.join(tmpdir, 'requirements.txt'), 'w', encoding='utf-8') as f:
-                f.write('requests==2.32.0\n')
-            assert should_prepare_skill_python_env(tmpdir) is True
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            os.makedirs(os.path.join(tmpdir, '.venv'))
-            assert should_prepare_skill_python_env(tmpdir) is True
-
     def test_wrap_skill_command_with_python_env_bootstraps_then_runs_command(self):
         from langbot.pkg.provider.tools.loaders.skill import wrap_skill_command_with_python_env
 
@@ -240,7 +226,10 @@ class TestSkillToolLoader:
             get_skill=AsyncMock(return_value=skill),
             list_skill_resources=AsyncMock(return_value={'entries': [], 'truncated': False}),
         )
-        ap.box_service = SimpleNamespace(is_workspace_sandbox_available=AsyncMock(return_value=False))
+        ap.box_service = SimpleNamespace(
+            is_workspace_sandbox_available=AsyncMock(return_value=False),
+            export_skill_draft=AsyncMock(),
+        )
         manager = ToolManager(ap)
         manager.skill_tool_loader = SkillToolLoader(ap)
         query = _make_query(_execution_context=_CONTEXT)
@@ -281,7 +270,10 @@ class TestSkillToolLoader:
                 }
             ),
         )
-        ap.box_service = SimpleNamespace(is_workspace_sandbox_available=AsyncMock(return_value=False))
+        ap.box_service = SimpleNamespace(
+            is_workspace_sandbox_available=AsyncMock(return_value=False),
+            export_skill_draft=AsyncMock(),
+        )
 
         loader = SkillToolLoader(ap)
         query = _make_query()
@@ -327,7 +319,10 @@ class TestSkillToolLoader:
             get_skill=AsyncMock(side_effect=[v1, v2]),
             list_skill_resources=AsyncMock(return_value={'entries': [], 'truncated': False}),
         )
-        ap.box_service = SimpleNamespace(is_workspace_sandbox_available=AsyncMock(return_value=False))
+        ap.box_service = SimpleNamespace(
+            is_workspace_sandbox_available=AsyncMock(return_value=False),
+            export_skill_draft=AsyncMock(),
+        )
         loader = SkillToolLoader(ap)
         query = _make_query()
 
@@ -392,52 +387,39 @@ class TestSkillToolLoader:
         ap.skill_repository.list_skills.assert_awaited_once_with(_CONTEXT)
 
     @pytest.mark.asyncio
-    async def test_register_skill_scans_directory_and_creates_skill(self):
+    async def test_register_skill_exports_network_archive_and_imports_zip(self):
         from langbot.pkg.provider.tools.loaders.skill_authoring import (
             REGISTER_SKILL_TOOL_NAME,
             SkillToolLoader,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            repo_dir = os.path.join(tmpdir, 'repo')
-            os.makedirs(repo_dir)
+        ap = _make_ap()
+        ap.box_service = SimpleNamespace(
+            available=True,
+            require_workspace_sandbox=AsyncMock(return_value=_CONTEXT),
+            export_skill_draft=AsyncMock(return_value=b'PK\x03\x04demo-archive'),
+        )
+        ap.skill_service = SimpleNamespace(
+            import_skill_zip=AsyncMock(return_value=_make_skill_data(name='cloned-skill')),
+        )
 
-            ap = _make_ap()
-            ap.box_service = SimpleNamespace(
-                default_workspace=tmpdir,
-                available=True,
-                require_workspace_sandbox=AsyncMock(return_value=_CONTEXT),
-            )
-            ap.skill_service = SimpleNamespace(
-                scan_directory_async=AsyncMock(
-                    return_value={
-                        'name': 'cloned-skill',
-                        'display_name': 'Cloned Skill',
-                        'description': 'Imported from clone',
-                        'instructions': 'Do work',
-                    }
-                ),
-                import_skill_directory=AsyncMock(
-                    return_value=_make_skill_data(name='cloned-skill', package_root=os.path.realpath(repo_dir))
-                ),
-            )
+        query = _make_bound_query()
+        loader = SkillToolLoader(ap)
+        result = await loader.invoke_tool(
+            REGISTER_SKILL_TOOL_NAME,
+            {'path': '/workspace/repo', 'display_name': 'Cloned Skill'},
+            query,
+        )
 
-            loader = SkillToolLoader(ap)
-            result = await loader.invoke_tool(
-                REGISTER_SKILL_TOOL_NAME,
-                {'path': '/workspace/repo'},
-                _make_query(),
-            )
-
-        ap.skill_service.scan_directory_async.assert_awaited_once_with(_CONTEXT, os.path.realpath(repo_dir))
-        ap.skill_service.import_skill_directory.assert_awaited_once_with(
+        ap.box_service.export_skill_draft.assert_awaited_once_with(query, '/workspace/repo')
+        ap.skill_service.import_skill_zip.assert_awaited_once_with(
             _CONTEXT,
-            os.path.realpath(repo_dir),
-            {
-                'name': 'cloned-skill',
+            file_bytes=b'PK\x03\x04demo-archive',
+            data={
+                'name': '',
                 'display_name': 'Cloned Skill',
-                'description': 'Imported from clone',
-                'instructions': 'Do work',
+                'description': '',
+                'instructions': '',
             },
             base_revision=None,
         )
@@ -452,41 +434,28 @@ class TestSkillToolLoader:
             SkillToolLoader,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            draft = os.path.join(tmpdir, 'skill-drafts', 'demo')
-            os.makedirs(draft)
-            revision = 'sha256:' + '3' * 64
-            ap = _make_ap()
-            ap.box_service = SimpleNamespace(
-                default_workspace=tmpdir,
-                available=True,
-                require_workspace_sandbox=AsyncMock(return_value=_CONTEXT),
-            )
-            ap.skill_service = SimpleNamespace(
-                scan_directory_async=AsyncMock(
-                    return_value={
-                        'name': 'demo',
-                        'display_name': 'Demo',
-                        'description': 'Updated',
-                        'instructions': 'v2',
-                    }
-                ),
-                import_skill_directory=AsyncMock(
-                    return_value=_make_skill_data(name='demo', revision='sha256:' + '4' * 64)
-                ),
-            )
+        revision = 'sha256:' + '3' * 64
+        ap = _make_ap()
+        ap.box_service = SimpleNamespace(
+            available=True,
+            require_workspace_sandbox=AsyncMock(return_value=_CONTEXT),
+            export_skill_draft=AsyncMock(return_value=b'PK\x03\x04v2'),
+        )
+        ap.skill_service = SimpleNamespace(
+            import_skill_zip=AsyncMock(return_value=_make_skill_data(name='demo', revision='sha256:' + '4' * 64)),
+        )
 
-            result = await SkillToolLoader(ap).invoke_tool(
-                REGISTER_SKILL_TOOL_NAME,
-                {
-                    'path': '/workspace/skill-drafts/demo',
-                    'base_revision': revision,
-                },
-                _make_query(),
-            )
+        result = await SkillToolLoader(ap).invoke_tool(
+            REGISTER_SKILL_TOOL_NAME,
+            {
+                'path': '/workspace/skill-drafts/demo',
+                'base_revision': revision,
+            },
+            _make_bound_query(),
+        )
 
         assert result['revision'] == 'sha256:' + '4' * 64
-        assert ap.skill_service.import_skill_directory.await_args.kwargs['base_revision'] == revision
+        assert ap.skill_service.import_skill_zip.await_args.kwargs['base_revision'] == revision
 
     @pytest.mark.asyncio
     async def test_register_skill_rejects_workspace_escape(self):
@@ -495,26 +464,25 @@ class TestSkillToolLoader:
             SkillToolLoader,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ap = _make_ap()
-            ap.box_service = SimpleNamespace(
-                default_workspace=tmpdir,
-                available=True,
-                require_workspace_sandbox=AsyncMock(return_value=_CONTEXT),
-            )
-            ap.skill_service = SimpleNamespace(
-                scan_directory_async=AsyncMock(),
-                import_skill_directory=AsyncMock(),
-            )
+        ap = _make_ap()
+        ap.box_service = SimpleNamespace(
+            available=True,
+            require_workspace_sandbox=AsyncMock(return_value=_CONTEXT),
+            export_skill_draft=AsyncMock(),
+        )
+        ap.skill_service = SimpleNamespace(
+            import_skill_zip=AsyncMock(),
+        )
 
-            loader = SkillToolLoader(ap)
+        loader = SkillToolLoader(ap)
 
-            with pytest.raises(ValueError, match='escapes the workspace boundary'):
-                await loader.invoke_tool(
-                    REGISTER_SKILL_TOOL_NAME,
-                    {'path': '/workspace/../../etc'},
-                    _make_query(),
-                )
+        with pytest.raises(ValueError, match='escapes the workspace boundary'):
+            await loader.invoke_tool(
+                REGISTER_SKILL_TOOL_NAME,
+                {'path': '/workspace/../../etc'},
+                _make_bound_query(),
+            )
+        ap.box_service.export_skill_draft.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_register_skill_requires_skill_service(self):
@@ -523,22 +491,21 @@ class TestSkillToolLoader:
             SkillToolLoader,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ap = _make_ap()  # no skill_service attribute
-            ap.box_service = SimpleNamespace(
-                default_workspace=tmpdir,
-                available=True,
-                require_workspace_sandbox=AsyncMock(return_value=_CONTEXT),
+        ap = _make_ap()  # no skill_service attribute
+        ap.box_service = SimpleNamespace(
+            available=True,
+            require_workspace_sandbox=AsyncMock(return_value=_CONTEXT),
+            export_skill_draft=AsyncMock(),
+        )
+
+        loader = SkillToolLoader(ap)
+
+        with pytest.raises(ValueError, match='Skill service not available'):
+            await loader.invoke_tool(
+                REGISTER_SKILL_TOOL_NAME,
+                {'path': '/workspace/foo'},
+                _make_bound_query(),
             )
-
-            loader = SkillToolLoader(ap)
-
-            with pytest.raises(ValueError, match='Skill service not available'):
-                await loader.invoke_tool(
-                    REGISTER_SKILL_TOOL_NAME,
-                    {'path': '/workspace/foo'},
-                    _make_query(),
-                )
 
     @pytest.mark.asyncio
     async def test_read_only_tools_remain_when_sandbox_unavailable(self):
@@ -567,6 +534,7 @@ class TestSkillToolLoader:
         ap = _make_ap()
         ap.skill_mgr = _make_skill_manager({'demo': _make_skill_data(name='demo')})
         ap.skill_repository = SimpleNamespace()
+        ap.box_service = SimpleNamespace(export_skill_draft=AsyncMock())
 
         loader = SkillToolLoader(ap)
         await loader.initialize()
@@ -590,6 +558,7 @@ class TestSkillToolLoader:
         ap = _make_ap()
         ap.skill_mgr = SimpleNamespace(skills={'demo': _make_skill_data(name='demo')})
         ap.skill_repository = SimpleNamespace()
+        ap.box_service = SimpleNamespace(export_skill_draft=AsyncMock())
 
         loader = SkillToolLoader(ap)
         await loader.initialize()
@@ -649,53 +618,40 @@ class TestSkillToolLoader:
             'demo',
             'references/a.md',
             expected_revision='sha256:demo',
+            max_bytes=256 * 1024,
         )
+
+    @pytest.mark.asyncio
+    async def test_activate_reports_windows_host_unsupported_without_legacy_hint(self):
+        from langbot.pkg.provider.tools.loaders.skill_authoring import (
+            ACTIVATE_SKILL_TOOL_NAME,
+            SkillToolLoader,
+        )
+
+        skill = _make_skill_data(name='demo', instructions='Step 1')
+        ap = _make_ap()
+        ap.skill_mgr = _make_skill_manager({'demo': skill})
+        ap.skill_repository = SimpleNamespace(
+            get_skill=AsyncMock(return_value=skill),
+            list_skill_resources=AsyncMock(return_value={'entries': [], 'truncated': False}),
+        )
+        ap.box_service = SimpleNamespace(
+            is_workspace_sandbox_available=AsyncMock(return_value=True),
+            get_backend_status=AsyncMock(
+                return_value={'backend': {'name': 'host', 'shell': 'powershell', 'available': True}}
+            ),
+        )
+        result = await SkillToolLoader(ap).invoke_tool(ACTIVATE_SKILL_TOOL_NAME, {'skill_name': 'demo'}, _make_query())
+
+        assert result['capabilities']['execution_available'] is False
+        assert result['mount_path'] is None
+        assert 'not supported on the local Windows host backend' in result['content']
+        assert 'legacy' not in result['content'].lower()
 
 
 class TestNativeToolLoaderSkillPaths:
     @pytest.mark.asyncio
-    async def test_read_visible_skill_file(self):
-        from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
-        from langbot.pkg.provider.tools.loaders.skill import PIPELINE_BOUND_SKILLS_KEY, register_activated_skill
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            skill_md = os.path.join(tmpdir, 'SKILL.md')
-            with open(skill_md, 'w', encoding='utf-8') as f:
-                f.write('demo instructions')
-
-            ap = _make_ap()
-            ap.box_service = SimpleNamespace(
-                available=True,
-                default_workspace=tmpdir,
-                shares_filesystem_with_box=True,
-            )
-            ap.skill_mgr = _make_skill_manager({'demo': _make_skill_data(name='demo', package_root=tmpdir)})
-            loader = NativeToolLoader(ap)
-
-            query = _make_bound_query(query_id='q1', variables={PIPELINE_BOUND_SKILLS_KEY: ['demo']})
-            register_activated_skill(query, ap.skill_mgr.skills['demo'])
-            if not loader._can_interpret_skill_host_paths():
-                # Windows lacks the secure descriptor-relative host file operations.
-                with pytest.raises(ValueError, match='Secure Core host file operations'):
-                    await loader.invoke_tool(
-                        'read',
-                        {'path': '/workspace/.skills/demo/SKILL.md'},
-                        query,
-                    )
-                return
-
-            result = await loader.invoke_tool(
-                'read',
-                {'path': '/workspace/.skills/demo/SKILL.md'},
-                query,
-            )
-
-            assert result['ok'] is True
-            assert result['content'] == 'demo instructions'
-            assert result['truncated'] is False
-
-    @pytest.mark.asyncio
-    async def test_external_runtime_read_uses_core_skill_repository(self):
+    async def test_read_activated_skill_file_uses_core_skill_repository(self):
         from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
         from langbot.pkg.provider.tools.loaders.skill import PIPELINE_BOUND_SKILLS_KEY, register_activated_skill
 
@@ -706,7 +662,7 @@ class TestNativeToolLoaderSkillPaths:
             ap = _make_ap()
             ap.box_service = SimpleNamespace(
                 available=True,
-                shares_filesystem_with_box=False,
+                execute_tool=AsyncMock(side_effect=AssertionError('must read via skill_repository')),
             )
             ap.skill_repository = SimpleNamespace(
                 read_skill_resource=AsyncMock(return_value={'content': 'repository-content'})
@@ -736,38 +692,44 @@ class TestNativeToolLoaderSkillPaths:
             )
 
     @pytest.mark.asyncio
-    async def test_core_owned_skill_path_does_not_depend_on_runtime_topology(self):
+    async def test_grep_in_activated_skill_runs_inside_box_artifact_mount(self):
         from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
         from langbot.pkg.provider.tools.loaders.skill import PIPELINE_BOUND_SKILLS_KEY, register_activated_skill
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with open(os.path.join(tmpdir, 'secret.txt'), 'w', encoding='utf-8') as file_obj:
-                file_obj.write('core-host-secret')
+        ap = _make_ap()
+        ap.box_service = SimpleNamespace(
+            available=True,
+            execute_tool=AsyncMock(
+                return_value={
+                    'ok': True,
+                    'stdout': '{"ok": true, "matches": [{"file": "/opt/langbot-artifacts/'
+                    + '1' * 64
+                    + '/secret.txt", "line": 1, "content": "needle"}], "total": 1, "truncated": false, "truncated_by": null}',
+                    'stderr': '',
+                }
+            ),
+        )
+        ap.skill_mgr = _make_skill_manager({'demo': _make_skill_data(name='demo')})
+        loader = NativeToolLoader(ap)
+        query = _make_bound_query(
+            query_id='q-skill-grep',
+            variables={PIPELINE_BOUND_SKILLS_KEY: ['demo']},
+        )
+        register_activated_skill(query, ap.skill_mgr.skills['demo'])
 
-            ap = _make_ap()
-            ap.box_service = SimpleNamespace(
-                available=True,
-                shares_filesystem_with_box=False,
-            )
-            ap.skill_mgr = _make_skill_manager({'demo': _make_skill_data(name='demo', package_root=tmpdir)})
-            loader = NativeToolLoader(ap)
-            query = _make_bound_query(
-                query_id='q-external-no-protocol',
-                variables={PIPELINE_BOUND_SKILLS_KEY: ['demo']},
-            )
-            register_activated_skill(query, ap.skill_mgr.skills['demo'])
+        result = await loader.invoke_tool(
+            'grep',
+            {
+                'path': '/workspace/.skills/demo',
+                'pattern': 'needle',
+            },
+            query,
+        )
 
-            result = await loader.invoke_tool(
-                'grep',
-                {
-                    'path': '/workspace/.skills/demo',
-                    'pattern': 'core-host-secret',
-                },
-                query,
-            )
-
-            assert result['ok'] is True
-            assert result['total'] == 1
+        assert result['ok'] is True
+        assert result['total'] == 1
+        command = ap.box_service.execute_tool.await_args.args[0]['command']
+        assert f'allowed_root = "/opt/langbot-artifacts/{"1" * 64}"' in command
 
     @pytest.mark.asyncio
     async def test_exec_in_activated_skill_mount_rewrites_command_without_mutating_skill(self):
@@ -781,7 +743,6 @@ class TestNativeToolLoaderSkillPaths:
             ap = _make_ap()
             ap.box_service = SimpleNamespace(
                 available=True,
-                default_workspace=tmpdir,
                 execute_tool=AsyncMock(return_value={'ok': True}),
             )
             skill_data = _make_skill_data(
@@ -815,7 +776,7 @@ class TestNativeToolLoaderSkillPaths:
             ap.skill_mgr.refresh_skill_from_disk.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_external_runtime_python_skill_uses_trusted_metadata_and_writable_env(self):
+    async def test_python_skill_uses_trusted_metadata_and_writable_env(self):
         from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
         from langbot.pkg.provider.tools.loaders.skill import register_activated_skill
 
@@ -826,7 +787,6 @@ class TestNativeToolLoaderSkillPaths:
             ap = _make_ap()
             ap.box_service = SimpleNamespace(
                 available=True,
-                shares_filesystem_with_box=False,
                 execute_tool=AsyncMock(return_value={'ok': True}),
             )
             skill_data = _make_skill_data(
@@ -865,20 +825,19 @@ class TestNativeToolLoaderSkillPaths:
         from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
         from langbot.pkg.provider.tools.loaders.skill import PIPELINE_BOUND_SKILLS_KEY
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ap = _make_ap()
-            ap.box_service = SimpleNamespace(available=True, default_workspace=tmpdir)
-            ap.skill_mgr = _make_skill_manager({'demo': _make_skill_data(name='demo', package_root=tmpdir)})
-            loader = NativeToolLoader(ap)
+        ap = _make_ap()
+        ap.box_service = SimpleNamespace(available=True)
+        ap.skill_mgr = _make_skill_manager({'demo': _make_skill_data(name='demo')})
+        loader = NativeToolLoader(ap)
 
-            query = _make_bound_query(query_id='q1', variables={PIPELINE_BOUND_SKILLS_KEY: ['demo']})
+        query = _make_bound_query(query_id='q1', variables={PIPELINE_BOUND_SKILLS_KEY: ['demo']})
 
-            with pytest.raises(ValueError, match='Skill "demo" is not available at this path'):
-                await loader.invoke_tool(
-                    'write',
-                    {'path': '/workspace/.skills/demo/notes.txt', 'content': 'hi'},
-                    query,
-                )
+        with pytest.raises(ValueError, match='Skill "demo" is not available at this path'):
+            await loader.invoke_tool(
+                'write',
+                {'path': '/workspace/.skills/demo/notes.txt', 'content': 'hi'},
+                query,
+            )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize('tool_name', ['write', 'edit'])
@@ -886,29 +845,62 @@ class TestNativeToolLoaderSkillPaths:
         from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
         from langbot.pkg.provider.tools.loaders.skill import register_activated_skill
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ap = _make_ap()
-            ap.box_service = SimpleNamespace(available=True, default_workspace=tmpdir)
-            skill = _make_skill_data(name='demo', package_root=tmpdir)
-            ap.skill_mgr = _make_skill_manager({'demo': skill})
-            loader = NativeToolLoader(ap)
-            query = _make_bound_query(query_id='immutable')
-            register_activated_skill(query, skill)
-            parameters = (
-                {'path': '/workspace/.skills/demo/notes.txt', 'content': 'hi'}
-                if tool_name == 'write'
-                else {
-                    'path': '/workspace/.skills/demo/notes.txt',
-                    'old_string': 'old',
-                    'new_string': 'new',
-                }
-            )
+        ap = _make_ap()
+        ap.box_service = SimpleNamespace(available=True)
+        skill = _make_skill_data(name='demo')
+        ap.skill_mgr = _make_skill_manager({'demo': skill})
+        loader = NativeToolLoader(ap)
+        query = _make_bound_query(query_id='immutable')
+        register_activated_skill(query, skill)
+        parameters = (
+            {'path': '/workspace/.skills/demo/notes.txt', 'content': 'hi'}
+            if tool_name == 'write'
+            else {
+                'path': '/workspace/.skills/demo/notes.txt',
+                'old_string': 'old',
+                'new_string': 'new',
+            }
+        )
 
-            result = await loader.invoke_tool(tool_name, parameters, query)
+        result = await loader.invoke_tool(tool_name, parameters, query)
 
-            assert result['ok'] is False
-            assert 'immutable' in result['error']
-            assert '/workspace/skill-drafts' in result['error']
+        assert result['ok'] is False
+        assert 'immutable' in result['error']
+        assert '/workspace/skill-drafts' in result['error']
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ('encoding', 'mode'),
+        [('text', 'overwrite'), ('text', 'append'), ('base64', 'overwrite'), ('base64', 'append')],
+    )
+    async def test_skill_write_rejection_names_the_ignored_options(self, encoding, mode):
+        """Activated skill writes are rejected and report the options that did not apply."""
+        from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
+        from langbot.pkg.provider.tools.loaders.skill import register_activated_skill
+
+        ap = _make_ap()
+        ap.box_service = SimpleNamespace(available=True)
+        skill = _make_skill_data(name='demo')
+        ap.skill_mgr = _make_skill_manager({'demo': skill})
+        loader = NativeToolLoader(ap)
+        query = _make_bound_query(query_id='immutable-options')
+        register_activated_skill(query, skill)
+
+        result = await loader.invoke_tool(
+            'write',
+            {
+                'path': '/workspace/.skills/demo/notes.txt',
+                'content': 'hi',
+                'encoding': encoding,
+                'mode': mode,
+            },
+            query,
+        )
+
+        assert result['ok'] is False
+        assert f'"{encoding}" encoding' in result['error']
+        assert f'"{mode}" mode' in result['error']
+        assert '/workspace/skill-drafts' in result['error']
 
 
 @pytest.mark.asyncio

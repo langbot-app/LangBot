@@ -9,11 +9,15 @@ files. Compare the PR base's merge base to `HEAD` (`git diff --name-status <base
 then include staged, unstaged and relevant untracked files
 (`git status --short`). Use the actual PR base in place of `<base>`.
 
+See [LangBot quality tools](../tools/README.md) for the repository test layout
+and local commands. Use this guide to select the acceptance paths for the
+product boundaries you changed.
+
 | What changed | Existing asset to use |
 | --- | --- |
 | A local calculation, policy boundary or state transition | Focused pytest node(s) for rapid iteration; `make test-quick` for broader local feedback |
-| Core/SDK/API/Runtime across a process boundary | A named `pytest --required-suite` from this guide, or a real-stack [regression profile](../tools/README.md) |
-| A visible WebUI or Debug Chat flow | From `skills/`, [bootstrap `lbs` if needed](../skills/README.md); run `bin/lbs suite list` and `bin/lbs test plan <case-id>`; supply the intended test instance and collect UI plus backend evidence. Treat `test recommend` as a hint, not proof the risk is covered. |
+| Core/SDK/API/Runtime across a process boundary | Use the [required suite for the affected boundary](#choose-the-real-acceptance-path). For standalone regression runs, see [regression profiles](../tools/docs/regression.md#configured-regression-suites). |
+| A visible WebUI or Debug Chat flow | From `skills/`, run `bin/lbs suite list` and `bin/lbs test plan <case-id>`. Collect UI plus backend evidence from the intended instance. [Browser QA setup](../skills/README.md) |
 | A user-visible regression already supported by the regression harness | Look up the stable behavior ID and its evidence binding in [the contract catalog](../tools/contracts/regression_contracts.json) before adding a new scenario |
 
 In the handoff, list the behavior, test command, candidate SHA or dirty state,
@@ -47,7 +51,7 @@ green selector or coverage summary is not a substitute.
 | Fast integration, SQLAlchemy, Core Browser and Box | Scoped integration in the main Python job; keep independent broad integration, DB, browser, security, Runner and Box lanes when selected | Full integration, SQLAlchemy variants, PostgreSQL, browser startup and LocalAgent/Box |
 | Dependency Contracts | Route compiled CLI/HTTP, released plugin identity and SeekDB independently by affected boundary | All three; separate environments and mandatory results |
 | SQLite and PostgreSQL migrations | Select storage/schema/Core-shared or CI/dependency changes; run the original migration paths with strict JUnit evidence | Both database engines, no skipped mandatory cases |
-| SDK matrix and independent checks | Select SDK and shared compatibility inputs; combine lint/format/type/protocol/package preparation without dropping diagnostics | SDK 3.10 / 3.11 / 3.12, package and Docker Box acceptance |
+| SDK matrix and independent checks | Select SDK and shared compatibility inputs; combine lint/format/type/protocol/package preparation without dropping diagnostics | SDK 3.10 / 3.11 / 3.12 / 3.13 / 3.14, package and Docker Box acceptance |
 | Frontend lint, i18n and browser | One install for lint, key parity, type checks, units and dev-browser scenarios; actual Core/Chromium wiring is a separate Core boundary test | Adds the production bundle; raw dev-only test fixtures cannot use that bundle |
 | Official plugins | Route by consumer; Runner and KnowledgeEngine preserve separate released/candidate environments, including LocalAgent/LangRAG; keep standalone repro entries | Released/candidate checks for both groups plus misc and catalog |
 | Core packaging | Tar/wheel/source/Docker exclusions on packaging changes; production-image builds on image dependency, SDK, deployment and build-configuration changes. Plugin/tool changes keep lightweight exclusions | Full production-image build, SHA, image, checksum and installed SDK metadata |
@@ -88,8 +92,9 @@ that baseline; include its selection and runtime in new ordinary-PR measurements
 
 ## P0 pull-request acceptance
 
-`core-smoke.yml` calls the reusable `p0-acceptance.yml` before its existing required
-`Core smoke (60s)` job. Backend/SDK/dependency/workflow changes select all P0 paths;
+`core-smoke.yml` runs `p0-acceptance.yml` and `Core runtime smoke` in parallel.
+The required `Core smoke (60s)` check waits for both to succeed.
+Backend/SDK/dependency/workflow changes select all P0 paths;
 test-only changes select their affected boundary. Documentation and WebUI-only
 changes do not select backend acceptance. Selected jobs must succeed; a missing
 environment, failed job, cancellation or skipped required case blocks the existing
@@ -160,7 +165,7 @@ LANGBOT_NETWORK_PLUGIN_E2E=1 LANGBOT_CORE_NETWORK_BACKEND=host \
 export LANGBOT_PERSISTENCE_POSTGRES_URL='postgresql+asyncpg://postgres@127.0.0.1:5432/langbot_test'
 export LANGBOT_PERSISTENCE_CORE_POSTGRES_URL='postgresql+asyncpg://postgres@127.0.0.1:5432/langbot_core'
 export LANGBOT_PERSISTENCE_MINIO_ENDPOINT='http://127.0.0.1:9000'
-# Supply ACCESS_KEY/SECRET_KEY through the environment for the disposable MinIO.
+# Supply LANGBOT_PERSISTENCE_MINIO_ACCESS_KEY and LANGBOT_PERSISTENCE_MINIO_SECRET_KEY.
 export LANGBOT_PERSISTENCE_CORE_E2E=1
 uv run --no-sync pytest tests/integration/skill/test_persistent_skill_replicas.py \
   tests/integration/skill/test_legacy_skill_migration.py tests/integration/storage/test_legacy_storage_migration.py \

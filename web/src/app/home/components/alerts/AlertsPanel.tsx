@@ -19,12 +19,17 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import langbotIcon from '@/app/assets/langbot-logo.webp';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { rememberSpaceBindReturnPath } from '@/app/infra/space-bind-return';
-import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
+import {
+  backendClient,
+  systemInfo,
+  useCurrentWorkspace,
+} from '@/app/infra/http';
 import type {
   AlertDelivery,
   AlertEmailChannel,
@@ -36,6 +41,7 @@ import type {
 import {
   PanelBody,
   PanelToolbar,
+  SettingsGroup,
 } from '@/app/home/components/settings-dialog/panel-layout';
 
 interface AlertsPanelProps {
@@ -44,6 +50,8 @@ interface AlertsPanelProps {
 
 const RULE_ORDER: AlertRuleName[] = [
   'pipeline_failures',
+  'agent_failures',
+  'workflow_failures',
   'model_failures',
   'bot_offline',
 ];
@@ -60,20 +68,17 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-lg border bg-background">
-      <div className="flex items-start gap-2.5 border-b px-4 py-3">
-        {icon && <div className="mt-0.5 text-muted-foreground">{icon}</div>}
-        <div className="min-w-0">
-          <h3 className="text-sm font-medium">{title}</h3>
-          {description && (
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {description}
-            </p>
-          )}
-        </div>
-      </div>
-      <div className="px-4 py-3">{children}</div>
-    </section>
+    <SettingsGroup
+      title={
+        <span className="flex items-center gap-2">
+          {icon && <span className="text-muted-foreground">{icon}</span>}
+          {title}
+        </span>
+      }
+      description={description}
+    >
+      <div className="px-4 py-3.5">{children}</div>
+    </SettingsGroup>
   );
 }
 
@@ -289,7 +294,14 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
   }
 
   const { channels } = data;
-  const channelOptions: {
+  // Multi-tenant Cloud sends every alert through the platform mail service;
+  // the Space channel is not offered there (space.supported === false), so
+  // the "sign in with LangBot Space" option must not be shown at all.
+  const isCloud = systemInfo.deployment_mode === 'cloud';
+  const instanceLabel = isCloud
+    ? t('alerts.channel.cloud')
+    : t('alerts.channel.instance');
+  const allChannelOptions: {
     value: AlertEmailChannel;
     label: string;
     description: string;
@@ -298,18 +310,26 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
     {
       value: 'auto',
       label: t('alerts.channel.auto'),
-      description: t('alerts.channel.autoDescription'),
+      description: channels.space.supported
+        ? t('alerts.channel.autoDescription')
+        : isCloud
+          ? t('alerts.channel.autoDescriptionCloud')
+          : t('alerts.channel.autoDescriptionNoSpace'),
       available: true,
     },
     {
       value: 'instance',
-      label: t('alerts.channel.instance'),
-      description: channels.instance.configured
-        ? t('alerts.channel.instanceConfigured', {
-            provider:
-              channels.instance.provider === 'resend' ? 'Resend' : 'SMTP',
-          })
-        : t('alerts.channel.instanceMissing'),
+      label: instanceLabel,
+      description: isCloud
+        ? channels.instance.configured
+          ? t('alerts.channel.cloudConfigured')
+          : t('alerts.channel.cloudMissing')
+        : channels.instance.configured
+          ? t('alerts.channel.instanceConfigured', {
+              provider:
+                channels.instance.provider === 'resend' ? 'Resend' : 'SMTP',
+            })
+          : t('alerts.channel.instanceMissing'),
       available: channels.instance.configured,
     },
     {
@@ -329,9 +349,15 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
       available: true,
     },
   ];
+  const channelOptions = allChannelOptions.filter(
+    (option) =>
+      option.value !== 'space' ||
+      channels.space.supported ||
+      draft.email_channel === 'space',
+  );
   const effectiveLabel =
     data.channels.effective_email_channel === 'instance'
-      ? t('alerts.channel.instance')
+      ? instanceLabel
       : data.channels.effective_email_channel === 'space'
         ? t('alerts.channel.space')
         : t('alerts.channel.none');
@@ -401,7 +427,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
           )}
         </div>
       </PanelToolbar>
-      <PanelBody className="space-y-4">
+      <PanelBody className="space-y-6">
         {!data.enabled_instance_wide && (
           <div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground">
             <CircleAlert className="size-4 text-amber-500" />
@@ -419,46 +445,64 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
           {!channels.instance.configured &&
             !channels.space.available &&
             channels.space.supported && <SignInCta />}
-          <div className="grid gap-2 sm:grid-cols-2">
+          <RadioGroup
+            value={draft.email_channel}
+            onValueChange={(value) =>
+              update({ email_channel: value as AlertEmailChannel })
+            }
+            aria-label={t('alerts.emailTitle')}
+            className="gap-0 divide-y overflow-hidden rounded-md border"
+          >
             {channelOptions.map((option) => {
               const selected = draft.email_channel === option.value;
               const disabled =
                 !canEdit ||
                 (!option.available && option.value !== draft.email_channel);
               return (
-                <button
+                <div
                   key={option.value}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => update({ email_channel: option.value })}
                   className={cn(
-                    'rounded-md border px-3 py-2.5 text-left transition-colors',
-                    selected
-                      ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                      : 'hover:bg-muted/50',
-                    disabled && 'cursor-not-allowed opacity-50',
+                    'flex items-start gap-3 px-3 py-2.5',
+                    selected && 'bg-muted/40',
                   )}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium">{option.label}</span>
-                    {option.value !== 'auto' && option.value !== 'off' && (
-                      <Badge
-                        variant={option.available ? 'secondary' : 'outline'}
-                        className="text-[10px]"
-                      >
-                        {option.available
-                          ? t('alerts.channel.ready')
-                          : t('alerts.channel.unavailable')}
-                      </Badge>
+                  <RadioGroupItem
+                    id={`alerts-channel-${option.value}`}
+                    value={option.value}
+                    disabled={disabled}
+                    className="mt-0.5"
+                    aria-label={option.label}
+                  />
+                  <Label
+                    htmlFor={`alerts-channel-${option.value}`}
+                    className={cn(
+                      'min-w-0 flex-1 flex-col items-start gap-0.5 font-normal',
+                      disabled
+                        ? 'cursor-not-allowed opacity-60'
+                        : 'cursor-pointer',
                     )}
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {option.description}
-                  </p>
-                </button>
+                  >
+                    <span className="flex items-center gap-2 text-sm font-medium">
+                      {option.label}
+                      {option.value !== 'auto' && option.value !== 'off' && (
+                        <Badge
+                          variant={option.available ? 'secondary' : 'outline'}
+                          className="text-[10px] font-normal"
+                        >
+                          {option.available
+                            ? t('alerts.channel.ready')
+                            : t('alerts.channel.unavailable')}
+                        </Badge>
+                      )}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {option.description}
+                    </span>
+                  </Label>
+                </div>
               );
             })}
-          </div>
+          </RadioGroup>
 
           <div className="mt-4 space-y-2">
             <p className="text-xs font-medium text-muted-foreground">
@@ -509,7 +553,9 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
             {usesInstance && (
               <div className="pt-2">
                 <Label htmlFor="alerts-extra" className="text-xs">
-                  {t('alerts.extraRecipients')}
+                  {isCloud
+                    ? t('alerts.extraRecipientsCloud')
+                    : t('alerts.extraRecipients')}
                 </Label>
                 <Input
                   id="alerts-extra"

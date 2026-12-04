@@ -298,6 +298,7 @@ class WorkspaceCollaborationService:
                     )
 
         async def operation(active_session: AsyncSession) -> list[WorkspaceMemberView]:
+            await self._require_active_workspace(active_session, workspace_uuid)
             await self._load_actor(active_session, workspace_uuid, actor)
             statement = (
                 sqlalchemy.select(WorkspaceMembership, User.user, User.normalized_email)
@@ -446,7 +447,11 @@ class WorkspaceCollaborationService:
             invitation = await self._get_invitation_by_token(active_session, token, for_update=True)
             self._validate_invitation_state(invitation)
             workspace = await active_session.get(Workspace, invitation.workspace_uuid)
-            if workspace is None or workspace.status != WorkspaceStatus.ACTIVE.value:
+            if (
+                workspace is None
+                or workspace.instance_uuid != self.workspace_service.instance_uuid
+                or workspace.status != WorkspaceStatus.ACTIVE.value
+            ):
                 raise InvitationError('The invitation Workspace is unavailable')
             return invitation, workspace
 

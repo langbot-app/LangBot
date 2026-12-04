@@ -48,6 +48,7 @@ Set once per installation on the plugin's settings page.
 | agent-id | string | no | '' | **Deprecated** since 0.2.0. Agent UUID used as-is, only when `agent` is empty; existing 0.1.x pipelines keep working |
 | allow-agent-switch | boolean | no | true | Allow `<prefix> use` to pick an agent per conversation |
 | command-prefix | string | no | /multica | Prefix of the runner's chat commands |
+| expand-issues | boolean | no | false | Show the title and overview of issues mentioned in a message (see below) |
 | timeout | integer | no | 600 | Seconds to wait for a reply |
 | poll-interval | number | no | 2 | Seconds between reply checks |
 | progress-mode | select | no | messages | `messages`: each progress update is its own message, the answer comes last; `stream`: one message updated in place; `off`: only the answer (0.1.x behavior) |
@@ -108,10 +109,47 @@ langbot-app/LangBot#2954; earlier Core versions deliver just the answer.
 at its end. Platforms without streamed replies receive that message once, when the
 run ends; use `messages` there.
 
+## Mentioned issues
+
+With `expand-issues` on, a message containing an issue identifier such as `LANG-123`
+gets a card before the agent's answer:
+
+```
+📌 LANG-123 Fix login timeout
+Status: In progress · Priority: High
+Users are logged out after five minutes...
+https://multica.ai/langbot-app/issues/LANG-123
+```
+
+- It uses the runner's own server URL, token and workspace. The identifier prefix is read
+  from that workspace, so `GPT-5` or another workspace's `OPS-7` is ignored.
+- A message with nothing but identifiers gets only the card; no agent task is started.
+- It follows the normal message path: in groups, only messages that match a bot route and
+  pass the group response rules reach the runner. To react without a mention, remove the
+  "bot is @mentioned" filter from the group route and add the regular expression
+  `.*LANG-\d+` to the group response rules. Messages with other text then also run the agent.
+- At most 3 issues per message. Unknown issues are skipped, and a failed lookup (10 seconds
+  at most) is only logged. In `messages` mode the card takes one `progress-max-messages` slot.
+- The link is included for Multica Cloud only.
+- Everyone who can talk to the bot can read any issue the token can see.
+
 ## Behavior notes
 
 - Agent runs can take minutes; when `timeout` expires the run fails but the task
   keeps running in Multica and its reply stays visible there.
+- Transient Multica errors are retried. Reads (agent list, reply checks) are retried
+  on network errors, timeouts, 429 and 5xx, and a failed reply check never ends the
+  run: polling continues until `timeout`. Creating a session or sending a message is
+  resent only when the request provably never reached Multica (connection refused or
+  503), so an agent task is never submitted twice.
+- A reply that was not delivered is not lost. The runner records each submitted task
+  in the conversation state, so if a run ends early (LangBot or the Plugin Runtime
+  restarts, a network outage outlasts `timeout`), the next message in that
+  conversation first delivers the late reply, marked `↩️`, then handles the new
+  message. If the earlier task is still running, its reply follows once the new
+  message's turn is done. Late replies older than 24 hours are dropped; `/multica new`
+  discards a pending one. In `messages` mode a late reply uses one of the
+  `progress-max-messages` slots, keeping the per-message reply cap.
 - If the stored Multica session was deleted or archived, a new one is created and
   the message is resent once.
 - An agent run that fails in Multica is reported as a failed LangBot run with the

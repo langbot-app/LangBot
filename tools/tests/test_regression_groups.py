@@ -14,7 +14,7 @@ import threading
 import time
 import unittest
 
-from tools.entrypoints.regression_suite import Suite, validate
+from tools.runners.suite_engine import Suite, validate
 
 
 class GroupTests(unittest.TestCase):
@@ -179,7 +179,7 @@ class GroupTests(unittest.TestCase):
                 command = [
                     sys.executable,
                     '-m',
-                    'tools.entrypoints.regression_traffic',
+                    'tools.runners.regression_traffic',
                     '--lbctl',
                     'unused',
                     '--config',

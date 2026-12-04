@@ -6,13 +6,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.regression.regression_api_cases import run_case
-from tools.regression.regression_api_checks import owned_resource, request
-from tools.regression.regression_api_resources import _expect_rejection
-from tools.entrypoints.regression_ci import suite_profile
-from tools.regression.regression_local_cases import DEFAULT_GROUPS
-from tools.regression.regression_scenarios import expanded_profile
-from tools.entrypoints.regression_suite import Suite, validate
+from tools.cases.api import run_case
+from tools.capabilities.api_checks import owned_resource, request
+from tools.capabilities.api_resources import _expect_rejection
+from tools.runners.ci_scenarios import suite_profile
+from tools.cases.local import DEFAULT_GROUPS
+from tools.runners.scenarios import expanded_profile
+from tools.runners.suite_engine import Suite, validate
 
 
 class ApiContractTests(unittest.TestCase):
@@ -27,6 +27,9 @@ class ApiContractTests(unittest.TestCase):
         fixed, shuffled = first['cases'][:half], first['cases'][half:]
         self.assertEqual(Counter(c['scenario'] for c in fixed), Counter(c['scenario'] for c in shuffled))
         self.assertEqual(set(Counter(c['scenario'] for c in fixed).values()), {1})
+        pr, _ = suite_profile('api', 'pr', api_fixed_only=True)
+        validate(pr)
+        self.assertEqual(pr['cases'], fixed)
         self.assertEqual(first['resources'], [])
         self.assertNotIn('api', DEFAULT_GROUPS)
         daily = expanded_profile(DEFAULT_GROUPS)
@@ -37,7 +40,7 @@ class ApiContractTests(unittest.TestCase):
     def test_http_success_cannot_hide_business_failure_or_wrong_status(self):
         for actual in ((200, {'code': -1}), (201, {'code': 0}), (400, {'code': 0}), (400, {})):
             row = {}
-            with self.subTest(actual=actual), patch('tools.regression.regression_api_checks.api', return_value=actual):
+            with self.subTest(actual=actual), patch('tools.capabilities.api_checks.api', return_value=actual):
                 with self.assertRaises(ValueError):
                     request(None, row, 'GET', '/api/test', expected=400 if actual[0] == 400 else 200)
                 self.assertEqual(row['assertions']['http_1'], 'failed')
@@ -48,11 +51,9 @@ class ApiContractTests(unittest.TestCase):
 
         suite = SimpleNamespace(profile={'vars': {'api_seed': 1}})
         row = {}
-        with patch(
-            'tools.regression.regression_api_cases.credentials_case', side_effect=ValueError('Revoked key still works')
-        ):
+        with patch('tools.cases.api.credentials_case', side_effect=ValueError('Revoked key still works')):
             with self.assertRaisesRegex(ValueError, 'Revoked key'):
-                run_case(suite, {'scenario': 'api_credentials', 'expect': 'OK'}, row)
+                run_case(suite, {'name': 'fixed_api_credentials', 'scenario': 'api_credentials', 'expect': 'OK'}, row)
         self.assertEqual(row['assertions']['api_chain'], 'failed')
 
     def test_rejection_keeps_http_failure_when_state_check_also_fails(self):
@@ -62,9 +63,7 @@ class ApiContractTests(unittest.TestCase):
             row['state_checked'] = True
             raise ValueError('Stored state changed')
 
-        with patch(
-            'tools.regression.regression_api_resources.request', side_effect=ValueError('Expected 400, got 200')
-        ):
+        with patch('tools.capabilities.api_resources.request', side_effect=ValueError('Expected 400, got 200')):
             with self.assertRaisesRegex(ValueError, 'Expected 400, got 200'):
                 _expect_rejection(None, row, 'PUT', '/api/test', {}, expected=400, headers={}, verify=verify)
         self.assertTrue(row['state_checked'])
@@ -99,7 +98,7 @@ class ApiContractTests(unittest.TestCase):
                         }
                     return 200, {'code': 0}
 
-                with patch('tools.regression.regression_api_checks.api', side_effect=api):
+                with patch('tools.capabilities.api_checks.api', side_effect=api):
                     with self.assertRaisesRegex(TimeoutError, 'Lost response'):
                         with owned_resource(
                             suite, row, '/collection', {'name': 'qa-owned'}, item_key='item', list_key='items'
@@ -150,11 +149,13 @@ class ApiContractTests(unittest.TestCase):
 
                 error = 'expected HTTP 400' if status == 200 else 'Invalid key request changed key list'
                 with (
-                    patch('tools.regression.regression_api_checks.api', side_effect=api),
-                    patch('tools.regression.regression_api_cases.unique_name', return_value='qa-api-owned-key'),
+                    patch('tools.capabilities.api_checks.api', side_effect=api),
+                    patch('tools.cases.api.unique_name', return_value='qa-api-owned-key'),
                     self.assertRaisesRegex(ValueError, error),
                 ):
-                    run_case(suite, {'scenario': 'api_credentials', 'expect': 'OK'}, row)
+                    run_case(
+                        suite, {'name': 'fixed_api_credentials', 'scenario': 'api_credentials', 'expect': 'OK'}, row
+                    )
                 self.assertEqual(row['assertions']['api_chain'], 'failed')
                 self.assertEqual(row['assertions']['key_cleanup'], 'passed')
                 self.assertFalse(row.get('cleanup_errors'))
@@ -223,11 +224,13 @@ class ApiContractTests(unittest.TestCase):
 
                 error = 'expected HTTP 403' if status == 200 else 'Read-only key changed resources'
                 with (
-                    patch('tools.regression.regression_api_checks.api', side_effect=api),
-                    patch('tools.regression.regression_api_cases.unique_name', return_value='qa-api-owned-key'),
+                    patch('tools.capabilities.api_checks.api', side_effect=api),
+                    patch('tools.cases.api.unique_name', return_value='qa-api-owned-key'),
                     self.assertRaisesRegex(ValueError, error),
                 ):
-                    run_case(suite, {'scenario': 'api_credentials', 'expect': 'OK'}, row)
+                    run_case(
+                        suite, {'name': 'fixed_api_credentials', 'scenario': 'api_credentials', 'expect': 'OK'}, row
+                    )
                 self.assertEqual(row['assertions']['api_chain'], 'failed')
                 self.assertEqual(row['assertions']['key_cleanup'], 'passed')
                 self.assertEqual(row['assertions']['cleanup_pipeline_qa-api-owned-key'], 'passed')

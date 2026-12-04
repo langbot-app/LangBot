@@ -534,6 +534,7 @@
                 "pages": [
                   "en/deploy/langbot/one-line",
                   "en/deploy/lbctl",
+                  "en/deploy/mcp-server",
                   "en/deploy/langbot/package",
                   "en/deploy/langbot/docker",
                   "en/deploy/langbot/kubernetes",
@@ -543,13 +544,15 @@
                   "en/deploy/settings",
                   "en/deploy/alerts",
                   "en/deploy/update",
-                  "en/deploy/command"
+                  "en/deploy/command",
+                  "en/deploy/system-commands"
                 ]
               },
               {
                 "group": "Configure Bots",
                 "pages": [
                   "en/usage/platforms/readme",
+                  "en/usage/platforms/proactive-messages",
                   "en/usage/platforms/discord",
                   "en/usage/platforms/telegram",
                   "en/usage/platforms/slack",
@@ -607,6 +610,7 @@
                 "pages": [
                   "en/usage/models/readme",
                   "en/usage/pipelines/readme",
+                  "en/usage/workflows",
                   {
                     "group": "Agent Platforms",
                     "pages": [
@@ -882,7 +886,8 @@
                       "en/plugin/dev/components/tool",
                       "en/plugin/dev/components/knowledge-engine",
                       "en/plugin/dev/components/parser",
-                      "en/plugin/dev/components/page"
+                      "en/plugin/dev/components/page",
+                      "en/plugin/dev/components/webhook"
                     ]
                   },
                   "en/plugin/dev/style",
@@ -1027,6 +1032,7 @@
                 "pages": [
                   "zh/deploy/langbot/one-line",
                   "zh/deploy/lbctl",
+                  "zh/deploy/mcp-server",
                   "zh/deploy/langbot/package",
                   "zh/deploy/langbot/docker",
                   "zh/deploy/langbot/kubernetes",
@@ -1036,13 +1042,15 @@
                   "zh/deploy/settings",
                   "zh/deploy/alerts",
                   "zh/deploy/update",
-                  "zh/deploy/command"
+                  "zh/deploy/command",
+                  "zh/deploy/system-commands"
                 ]
               },
               {
                 "group": "配置机器人",
                 "pages": [
                   "zh/usage/platforms/readme",
+                  "zh/usage/platforms/proactive-messages",
                   {
                     "group": "企业微信",
                     "icon": "/images/platforms/wecom.svg",
@@ -1102,6 +1110,7 @@
                 "pages": [
                   "zh/usage/models/readme",
                   "zh/usage/pipelines/readme",
+                  "zh/usage/workflows",
                   {
                     "group": "Agent 平台",
                     "pages": [
@@ -1390,7 +1399,8 @@
                       "zh/plugin/dev/components/tool",
                       "zh/plugin/dev/components/knowledge-engine",
                       "zh/plugin/dev/components/parser",
-                      "zh/plugin/dev/components/page"
+                      "zh/plugin/dev/components/page",
+                      "zh/plugin/dev/components/webhook"
                     ]
                   },
                   "zh/plugin/dev/style",
@@ -1548,6 +1558,7 @@
                 "pages": [
                   "ja/deploy/langbot/one-line",
                   "ja/deploy/lbctl",
+                  "ja/deploy/mcp-server",
                   "ja/deploy/langbot/package",
                   "ja/deploy/langbot/docker",
                   "ja/deploy/langbot/kubernetes",
@@ -1557,13 +1568,15 @@
                   "ja/deploy/settings",
                   "ja/deploy/alerts",
                   "ja/deploy/update",
-                  "ja/deploy/command"
+                  "ja/deploy/command",
+                  "ja/deploy/system-commands"
                 ]
               },
               {
                 "group": "ボットを設定",
                 "pages": [
                   "ja/usage/platforms/readme",
+                  "ja/usage/platforms/proactive-messages",
                   "ja/usage/platforms/discord",
                   "ja/usage/platforms/telegram",
                   "ja/usage/platforms/slack",
@@ -1621,6 +1634,7 @@
                 "pages": [
                   "ja/usage/models/readme",
                   "ja/usage/pipelines/readme",
+                  "ja/usage/workflows",
                   {
                     "group": "Agent プラットフォーム",
                     "pages": [
@@ -1896,7 +1910,8 @@
                       "ja/plugin/dev/components/tool",
                       "ja/plugin/dev/components/knowledge-engine",
                       "ja/plugin/dev/components/parser",
-                      "ja/plugin/dev/components/page"
+                      "ja/plugin/dev/components/page",
+                      "ja/plugin/dev/components/webhook"
                     ]
                   },
                   "ja/plugin/dev/style",

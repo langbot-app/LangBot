@@ -6,6 +6,7 @@ import importlib
 import inspect
 import typing
 from functools import lru_cache
+from uuid import UUID
 
 from pydantic import Field, create_model
 
@@ -16,6 +17,115 @@ from .contracts import Input, Operation
 
 # Only these service methods are public. Adding a service method never exposes it.
 _BINDINGS = (
+    (
+        'schedule.self.upsert',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'upsert_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.schedule_once',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'schedule_once_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.list',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'list_self_schedules',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    (
+        'schedule.self.get',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'get_self_schedule',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    (
+        'schedule.self.pause',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'pause_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.resume',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'resume_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.delete',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'delete_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.trigger',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'trigger_self_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'schedule.self.preview',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'preview_self_schedule',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    ('schedule.list', 'schedule_service', 'schedule', 'ScheduleService', 'list_schedules', 'RESOURCE_VIEW', False),
+    ('schedule.get', 'schedule_service', 'schedule', 'ScheduleService', 'get_schedule', 'RESOURCE_VIEW', False),
+    ('schedule.preview', 'schedule_service', 'schedule', 'ScheduleService', 'preview_schedule', 'RESOURCE_VIEW', False),
+    ('schedule.create', 'schedule_service', 'schedule', 'ScheduleService', 'create_schedule', 'RESOURCE_MANAGE', True),
+    ('schedule.update', 'schedule_service', 'schedule', 'ScheduleService', 'update_schedule', 'RESOURCE_MANAGE', True),
+    ('schedule.pause', 'schedule_service', 'schedule', 'ScheduleService', 'pause_schedule', 'RESOURCE_MANAGE', True),
+    ('schedule.resume', 'schedule_service', 'schedule', 'ScheduleService', 'resume_schedule', 'RESOURCE_MANAGE', True),
+    (
+        'schedule.archive',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'archive_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    ('schedule.delete', 'schedule_service', 'schedule', 'ScheduleService', 'delete_schedule', 'RESOURCE_MANAGE', True),
+    (
+        'schedule.trigger',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'trigger_schedule',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    ('schedule.runs', 'schedule_service', 'schedule', 'ScheduleService', 'list_runs', 'RESOURCE_VIEW', False),
+    ('schedule.run_cancel', 'schedule_service', 'schedule', 'ScheduleService', 'cancel_run', 'RESOURCE_MANAGE', True),
     (
         'monitoring.session.reset',
         'monitoring_service',
@@ -320,6 +430,11 @@ _BINDINGS = (
     ('bot.runtime.get', 'bot_service', 'bot', 'BotService', 'get_runtime_bot_info', 'RESOURCE_VIEW', False),
     ('bot.create', 'bot_service', 'bot', 'BotService', 'create_bot', 'RESOURCE_MANAGE', True),
     ('bot.update', 'bot_service', 'bot', 'BotService', 'update_bot', 'RESOURCE_MANAGE', True),
+    ('bot.routes.bind', 'bot_service', 'bot', 'BotService', 'bind_event_route', 'RESOURCE_MANAGE', True),
+    ('bot.upgrade.checks', 'bot_service', 'bot', 'BotService', 'list_upgrade_checks', 'RESOURCE_VIEW', False),
+    ('bot.upgrade.confirm', 'bot_service', 'bot', 'BotService', 'confirm_upgrade_checks', 'RESOURCE_MANAGE', True),
+    ('bot.upgrade.action', 'bot_service', 'bot', 'BotService', 'apply_upgrade_action', 'RESOURCE_MANAGE', True),
+    ('bot.upgrade.promote', 'bot_service', 'bot', 'BotService', 'promote_route_policy', 'RESOURCE_MANAGE', True),
     ('bot.delete', 'bot_service', 'bot', 'BotService', 'delete_bot', 'RESOURCE_MANAGE', True),
     ('bot.logs', 'bot_service', 'bot', 'BotService', 'list_event_logs', 'RESOURCE_VIEW', False),
     ('bot.routes.status', 'bot_service', 'bot', 'BotService', 'list_event_route_statuses', 'RESOURCE_VIEW', False),
@@ -343,6 +458,7 @@ _BINDINGS = (
     ),
     ('bot.message.send', 'bot_service', 'bot', 'BotService', 'send_message', 'RUNTIME_OPERATE', True),
     ('bot.message.test', 'bot_service', 'bot', 'BotService', 'send_http_bot_test_message', 'RESOURCE_MANAGE', True),
+    ('bot.platform_api.call', 'bot_service', 'bot', 'BotService', 'call_platform_api', 'RESOURCE_MANAGE', True),
     ('bot.admins.list', 'bot_service', 'bot', 'BotService', 'get_bot_admins', 'RESOURCE_VIEW', False),
     ('bot.admins.add', 'bot_service', 'bot', 'BotService', 'add_bot_admin', 'RESOURCE_MANAGE', True),
     ('bot.admins.delete', 'bot_service', 'bot', 'BotService', 'delete_bot_admin', 'RESOURCE_MANAGE', True),
@@ -502,6 +618,24 @@ _BINDINGS = (
     ('skill.list', 'skill_service', 'skill', 'SkillService', 'list_skills', 'RESOURCE_VIEW', False),
     ('skill.get', 'skill_service', 'skill', 'SkillService', 'get_skill', 'RESOURCE_VIEW', False),
     ('skill.package.get', 'skill_service', 'skill', 'SkillService', 'get_skill_package', 'RESOURCE_VIEW', False),
+    (
+        'skill.package.preview',
+        'skill_service',
+        'skill',
+        'SkillService',
+        'preview_skill_package',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    (
+        'skill.package.publish',
+        'skill_service',
+        'skill',
+        'SkillService',
+        'publish_skill_package',
+        'RESOURCE_MANAGE',
+        True,
+    ),
     ('skill.create', 'skill_service', 'skill', 'SkillService', 'create_skill', 'RESOURCE_MANAGE', True),
     ('skill.update', 'skill_service', 'skill', 'SkillService', 'update_skill', 'RESOURCE_MANAGE', True),
     ('skill.delete', 'skill_service', 'skill', 'SkillService', 'delete_skill', 'RESOURCE_MANAGE', True),
@@ -766,7 +900,7 @@ _OUTPUT_TYPES = {
     'get_engine_creation_schema': dict | list[dict],
     'get_engine_retrieval_schema': dict | list[dict],
 }
-_INTERNAL_PARAMETERS = {'preserve_uuid', 'default', 'on_result', 'for_inflight'}
+_INTERNAL_PARAMETERS = {'preserve_uuid', 'default', 'on_result', 'for_inflight', 'handling'}
 
 
 _LIST_OPS_BY_ENTITY = {
@@ -788,6 +922,8 @@ _LIST_OPS_BY_ENTITY = {
 
 
 def _field_description(name: str, operation_id: str) -> str | None:
+    if name == 'run_uuid' and operation_id == 'schedule.run_cancel':
+        return 'UUID of the scheduled run; get it from schedule.runs'
     if name == 'include_secret':
         return 'Whether to include secret values (e.g. API keys or tokens) in the response'
     if name in {'limit', 'max_count', 'max_entries'}:
@@ -812,6 +948,8 @@ def _field_description(name: str, operation_id: str) -> str | None:
         return f'UUID of the model; get it from {list_op}'
     if name == 'server_uuid':
         return 'UUID of the MCP server; get it from mcp.server.list'
+    if name == 'target_uuid' and operation_id == 'bot.routes.bind':
+        return 'For an Agent, get it from agent.list. For a Pipeline, get it from pipeline.list.'
     if name.endswith('_uuid'):
         entity = name[:-5]
         list_op = _LIST_OPS_BY_ENTITY.get(entity, f'{entity}.list')
@@ -873,6 +1011,9 @@ def _contract(operation_id, method):
 
 def _operation(operation_id, service_name, method, permission, side_effect):
     input_type, output_type = _contract(operation_id, method)
+    reports_ignored_keys = operation_id in {'pipeline.create', 'pipeline.update'}
+    if reports_ignored_keys:
+        output_type = output_type | dict
 
     async def invoke(ap, context, payload):
         arguments = payload.model_dump()
@@ -885,6 +1026,16 @@ def _operation(operation_id, service_name, method, permission, side_effect):
             require_permission(context, secret_permission)
         service = getattr(ap, service_name)
         result = await getattr(service, method.__name__)(context, **arguments)
+        if reports_ignored_keys:
+            from ...message_policy.schema import ignored_config_keys
+
+            ignored = ignored_config_keys(arguments['pipeline_data'].get('config'))
+            if ignored:
+                return (
+                    {'uuid': result, 'ignored_keys': ignored}
+                    if operation_id == 'pipeline.create'
+                    else {'ignored_keys': ignored}
+                )
         if result is None and operation_id.endswith('.get') and output_type != type(None):
             # Optional defaults (e.g. starred model) are intentionally nullable.
             if operation_id not in {'model.llm.starred.get', 'model.llm.default.get'}:
@@ -892,8 +1043,17 @@ def _operation(operation_id, service_name, method, permission, side_effect):
         return result
 
     principals = (
-        frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY})
-        if operation_id == 'knowledge.file.store_artifact'
+        frozenset({PrincipalType.PLUGIN})
+        if operation_id.startswith('schedule.self.')
+        else frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY})
+        if operation_id
+        in {
+            'bot.routes.bind',
+            'bot.platform_api.call',
+            'knowledge.file.store_artifact',
+            'skill.package.preview',
+            'skill.package.publish',
+        }
         else None
     )
     return Operation(
@@ -918,6 +1078,326 @@ class PipelineRunInput(Input):
         min_length=1, max_length=100_000, description='Input message or query text to trigger the pipeline execution'
     )
     timeout: float = Field(default=60.0, gt=0, le=300, description='Maximum execution time in seconds')
+
+
+class WorkflowListInput(Input):
+    sort_by: typing.Literal['created_at', 'updated_at', 'name'] = 'created_at'
+    sort_order: typing.Literal['ASC', 'DESC'] = 'DESC'
+
+
+class WorkflowInput(Input):
+    workflow_uuid: str = Field(min_length=1, description='UUID of the workflow; get it from workflow.list')
+
+
+class WorkflowGetInput(WorkflowInput):
+    include_secret: bool = False
+
+
+class WorkflowCreateInput(Input):
+    workflow_data: dict = Field(description='name, description, emoji, graph, timezone and is_enabled; all optional')
+    include_secret: bool = False
+
+
+class WorkflowUpdateInput(WorkflowGetInput):
+    workflow_data: dict = Field(description='Fields to change; a supplied graph replaces the whole graph')
+
+
+class WorkflowRunsInput(WorkflowInput):
+    limit: int = Field(default=50, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    status: str | None = None
+
+
+class WorkflowRunGetInput(WorkflowGetInput):
+    execution_uuid: str = Field(min_length=1, description='UUID of the run; get it from workflow.execution.list')
+
+
+class WorkflowTestInput(WorkflowGetInput):
+    text: str = Field(default='', max_length=100_000, description='The message to test with')
+    session_type: typing.Literal['person', 'group'] = 'person'
+    graph: dict | None = Field(default=None, description='An unsaved graph to test; requires resource.manage')
+    triggers: list | None = None
+    event: dict | None = Field(default=None, description='A simulated platform event: type and data')
+    start: str | None = Field(default=None, description='Id of the start step to run')
+    payload: dict | None = Field(default=None, description='Webhook payload')
+    memory: dict | None = None
+    history: list | None = None
+    session_id: str | None = None
+    simulate: bool = Field(default=True, description='Simulate tools, writes and requests other than GET')
+
+
+def _workflow_result(context, payload, data):
+    """Secret settings never leave; other secrets only for members who may edit and ask for them."""
+    from ..http.service.workflow import public_workflow
+    from ..secrets import redact_secrets
+
+    data = public_workflow(data)
+    if not payload.include_secret:
+        return redact_secrets(data)
+    require_permission(context, Permission.RESOURCE_MANAGE)
+    return data
+
+
+async def _workflow_response(ap, context, workflow_uuid):
+    from ..http.service.workflow import public_workflow
+
+    if await ap.workflow_service.get_workflow(context, workflow_uuid) is None:
+        raise WorkspaceNotFoundError('Workflow not found')
+    return public_workflow(await ap.workflow_service.workflow_response(context, workflow_uuid))
+
+
+async def _workflow_get(ap, context, payload):
+    return _workflow_result(context, payload, await _workflow_response(ap, context, payload.workflow_uuid))
+
+
+async def _workflow_list(ap, context, payload):
+    return {'workflows': await ap.workflow_service.get_workflows(context, payload.sort_by, payload.sort_order)}
+
+
+async def _workflow_create(ap, context, payload):
+    workflow_uuid = await ap.workflow_service.create_workflow(context, payload.workflow_data)
+    return _workflow_result(context, payload, await _workflow_response(ap, context, workflow_uuid))
+
+
+async def _workflow_update(ap, context, payload):
+    if await ap.workflow_service.get_workflow(context, payload.workflow_uuid) is None:
+        raise WorkspaceNotFoundError('Workflow not found')
+    await ap.workflow_service.update_workflow(context, payload.workflow_uuid, payload.workflow_data)
+    return _workflow_result(context, payload, await _workflow_response(ap, context, payload.workflow_uuid))
+
+
+async def _workflow_copy(ap, context, payload):
+    if await ap.workflow_service.get_workflow(context, payload.workflow_uuid) is None:
+        raise WorkspaceNotFoundError('Workflow not found')
+    workflow_uuid = await ap.workflow_service.copy_workflow(context, payload.workflow_uuid)
+    return _workflow_result(context, payload, await _workflow_response(ap, context, workflow_uuid))
+
+
+class WorkflowVersionInput(WorkflowInput):
+    version: int = Field(ge=1, description='Version number; get it from workflow.version.list')
+
+
+async def _workflow_versions(ap, context, payload):
+    if await ap.workflow_service.get_workflow(context, payload.workflow_uuid) is None:
+        raise WorkspaceNotFoundError('Workflow not found')
+    return {'versions': await ap.workflow_service.list_versions(context, payload.workflow_uuid)}
+
+
+async def _workflow_version_get(ap, context, payload):
+    from ..http.service.workflow import public_graph
+    from ..secrets import redact_secrets
+
+    found = await ap.workflow_service.get_version(context, payload.workflow_uuid, payload.version)
+    if found is None:
+        raise WorkspaceNotFoundError('Version not found')
+    return {'version': redact_secrets({**found, 'graph': public_graph(found['graph'])})}
+
+
+async def _workflow_version_restore(ap, context, payload):
+    if await ap.workflow_service.get_version(context, payload.workflow_uuid, payload.version) is None:
+        raise WorkspaceNotFoundError('Version not found')
+    await ap.workflow_service.restore_version(context, payload.workflow_uuid, payload.version)
+    return _workflow_result(
+        context,
+        WorkflowGetInput(workflow_uuid=payload.workflow_uuid),
+        await _workflow_response(ap, context, payload.workflow_uuid),
+    )
+
+
+class TableInput(Input):
+    table_uuid: str = Field(min_length=1, description='UUID of the table; get it from workflow.table.list')
+
+
+class TableColumn(Input):
+    key: str = Field(min_length=1, max_length=64, description='Identifier used in steps, e.g. phone')
+    label: str = Field(default='', max_length=100)
+    type: typing.Literal['text', 'number', 'boolean', 'date'] = 'text'
+
+
+class TableCreateInput(Input):
+    name: str = Field(min_length=1, max_length=255)
+    description: str = Field(default='', max_length=2000)
+    columns: list[TableColumn] = Field(min_length=1, max_length=50)
+
+
+class TableUpdateInput(TableInput):
+    name: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+    columns: list[TableColumn] | None = Field(
+        default=None, max_length=50, description='Replaces all columns; values of removed columns are hidden'
+    )
+
+
+class TableFilter(Input):
+    column: str = Field(min_length=1, description='Column key, or id')
+    op: typing.Literal[
+        'equals', 'not_equals', 'contains', 'not_contains', 'gt', 'gte', 'lt', 'lte', 'is_empty', 'not_empty'
+    ] = 'equals'
+    value: typing.Any = None
+
+
+class TableRowsInput(TableInput):
+    filters: list[TableFilter] = Field(default_factory=list, description='Rows must match every filter')
+    order_by: str | None = Field(default=None, description='Column key or created_at')
+    descending: bool = False
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+class TableRowAddInput(TableInput):
+    values: dict = Field(description='Column key to value')
+
+
+class TableRowChangeInput(TableInput):
+    row_id: str | None = Field(default=None, description='One row by id; otherwise the rows matching filters')
+    filters: list[TableFilter] = Field(default_factory=list)
+
+
+class TableRowUpdateInput(TableRowChangeInput):
+    values: dict = Field(description='Column key to new value; other columns keep theirs')
+
+
+def _tables(ap):
+    from ..http.service.workflow_tables import shared_tables
+
+    return shared_tables(ap)
+
+
+def _filters(payload):
+    return [item.model_dump() for item in payload.filters]
+
+
+async def _table_list(ap, context, payload):
+    return {'tables': await _tables(ap).list_tables(context)}
+
+
+async def _table_get(ap, context, payload):
+    return {'table': await _tables(ap).get_table(context, payload.table_uuid)}
+
+
+async def _table_create(ap, context, payload):
+    columns = [item.model_dump() for item in payload.columns]
+    return {'table': await _tables(ap).create_table(context, payload.name, columns, payload.description)}
+
+
+async def _table_update(ap, context, payload):
+    columns = None if payload.columns is None else [item.model_dump() for item in payload.columns]
+    table = await _tables(ap).update_table(
+        context, payload.table_uuid, name=payload.name, description=payload.description, columns=columns
+    )
+    return {'table': table}
+
+
+async def _table_delete(ap, context, payload):
+    await _tables(ap).delete_table(context, payload.table_uuid)
+
+
+async def _table_rows(ap, context, payload):
+    return await _tables(ap).list_rows(
+        context,
+        payload.table_uuid,
+        filters=_filters(payload),
+        order_by=payload.order_by,
+        descending=payload.descending,
+        offset=payload.offset,
+        limit=payload.limit,
+    )
+
+
+async def _table_row_add(ap, context, payload):
+    return {'row': await _tables(ap).add_row(context, payload.table_uuid, payload.values)}
+
+
+async def _table_row_update(ap, context, payload):
+    rows = await _tables(ap).update_rows(
+        context, payload.table_uuid, payload.values, filters=_filters(payload), row_id=payload.row_id
+    )
+    return {'rows': rows, 'count': len(rows)}
+
+
+async def _table_row_delete(ap, context, payload):
+    count = await _tables(ap).delete_rows(context, payload.table_uuid, filters=_filters(payload), row_id=payload.row_id)
+    return {'count': count}
+
+
+async def _workflow_delete(ap, context, payload):
+    await ap.workflow_service.delete_workflow(context, payload.workflow_uuid)
+
+
+async def _workflow_options(ap, context, payload):
+    from ...agent.runner.platform_tools import platform_tool_catalog
+
+    return {
+        'node_types': await ap.workflow_service.get_node_types(),
+        'platform_tools': platform_tool_catalog(),
+        'operations': ap.workflow_service.get_operations(context),
+    }
+
+
+async def _workflow_runs(ap, context, payload):
+    return await ap.workflow_service.get_executions(
+        context, payload.workflow_uuid, payload.limit, payload.offset, payload.status
+    )
+
+
+async def _workflow_run_get(ap, context, payload):
+    execution = await ap.workflow_service.get_execution(context, payload.workflow_uuid, payload.execution_uuid)
+    if execution is None:
+        raise WorkspaceNotFoundError('Execution not found')
+    return _workflow_result(context, payload, {'execution': execution})
+
+
+async def _workflow_test(ap, context, payload):
+    from ..http.service.workflow_run import run_workflow
+
+    arguments = payload.model_dump(exclude={'workflow_uuid', 'text', 'include_secret'})
+    if payload.include_secret:
+        require_permission(context, Permission.RESOURCE_MANAGE)
+    return _workflow_result(
+        context, payload, await run_workflow(ap, context, payload.workflow_uuid, payload.text, **arguments)
+    )
+
+
+class ModelListInput(Input):
+    include_secret: bool = False
+
+
+class BotUUIDInput(Input):
+    bot_uuid: str = Field(min_length=1, description='UUID of the bot; get it from bot.list')
+
+
+class BotPluginRegistrationsInput(BotUUIDInput):
+    route_id: str | None = None
+    include_disabled: bool = False
+
+
+async def _list_media_models(ap, context, payload, service_name: str, method_name: str):
+    if payload.include_secret:
+        require_permission(context, Permission.PROVIDER_SECRET_MANAGE)
+    service = getattr(ap, service_name)
+    return await getattr(service, method_name)(context, include_secret=payload.include_secret)
+
+
+async def _sync_platform_commands(ap, context, payload):
+    return await ap.bot_service.sync_platform_commands(context, payload.bot_uuid)
+
+
+async def _list_plugin_commands(ap, context, payload):
+    await ap.plugin_connector.require_workspace_context(context)
+    commands = await ap.plugin_connector.list_commands()
+    return {'commands': [command.model_dump() for command in commands]}
+
+
+async def _list_bot_plugin_registrations(ap, context, payload):
+    result = await ap.bot_service.get_plugin_registrations(
+        context,
+        payload.bot_uuid,
+        payload.route_id,
+        include_disabled=payload.include_disabled,
+    )
+    if result is None:
+        raise WorkspaceNotFoundError('Bot not found')
+    return result
 
 
 async def _pipeline_run(ap, context, payload):
@@ -949,12 +1429,9 @@ class TurnInput(StopInput):
 
 
 def _assistant_service(ap):
-    from ..http.service.assistant import AssistantService
+    from ..http.service.assistant import shared_service
 
-    service = getattr(ap, '_application_assistant_service', None)
-    if service is None:
-        service = ap._application_assistant_service = AssistantService(ap)
-    return service
+    return shared_service(ap)
 
 
 def _validate_turn(payload):
@@ -990,6 +1467,32 @@ async def _route_preview(ap, context, payload):
     )
 
 
+class OperationLogInput(Input):
+    search: str | None = Field(default=None, max_length=100)
+    action: str | None = Field(default=None, max_length=64)
+    resource_type: str | None = Field(default=None, max_length=64)
+    actor: str | None = Field(default=None, max_length=64, description='Exact actor account UUID')
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+async def _operation_logs(ap, context, payload):
+    return await ap.workspace_settings_service.list_operation_summaries(context.workspace_uuid, **payload.model_dump())
+
+
+ResourceUUID = typing.Annotated[UUID, Field(strict=False)]
+
+
+class ConfigureLocalAgentInput(Input):
+    pipeline_uuid: ResourceUUID
+    model_uuid: ResourceUUID
+    system_prompt: str = Field(min_length=1, max_length=8000)
+    knowledge_base_uuids: list[ResourceUUID] = Field(max_length=8)
+
+
+async def _configure_local_agent(ap, context, payload):
+    return await ap.pipeline_service.configure_local_agent(context, **payload.model_dump(mode='json'))
+
+
 class MigrationInput(Input):
     body: dict
 
@@ -1022,7 +1525,91 @@ async def _assistant_start(ap, context, payload):
 def _special_operations():
     account = frozenset({PrincipalType.ACCOUNT})
     result = [
+        Operation(
+            'model.asr.list',
+            Permission.RESOURCE_VIEW,
+            lambda ap, context, payload: _list_media_models(
+                ap, context, payload, 'asr_models_service', 'get_asr_models'
+            ),
+            ModelListInput,
+            list[dict],
+        ),
+        Operation(
+            'model.tts.list',
+            Permission.RESOURCE_VIEW,
+            lambda ap, context, payload: _list_media_models(
+                ap, context, payload, 'tts_models_service', 'get_tts_models'
+            ),
+            ModelListInput,
+            list[dict],
+        ),
+        Operation(
+            'bot.platform_commands.sync',
+            Permission.RESOURCE_MANAGE,
+            _sync_platform_commands,
+            BotUUIDInput,
+            dict,
+            True,
+        ),
+        Operation('plugin.commands.list', Permission.RESOURCE_VIEW, _list_plugin_commands, Input, dict),
+        Operation(
+            'bot.plugin.registrations.list',
+            Permission.RESOURCE_VIEW,
+            _list_bot_plugin_registrations,
+            BotPluginRegistrationsInput,
+            dict,
+        ),
+        Operation(
+            'monitoring.operation_logs',
+            Permission.AUDIT_VIEW,
+            _operation_logs,
+            OperationLogInput,
+            dict,
+            principals=account,
+        ),
+        Operation(
+            'pipeline.configure_local_agent',
+            Permission.RESOURCE_MANAGE,
+            _configure_local_agent,
+            ConfigureLocalAgentInput,
+            str,
+            True,
+            principals=account,
+        ),
         Operation('pipeline.run', Permission.RUNTIME_OPERATE, _pipeline_run, PipelineRunInput, dict, True),
+        Operation('workflow.test', Permission.RUNTIME_OPERATE, _workflow_test, WorkflowTestInput, dict, True),
+        Operation('workflow.get', Permission.RESOURCE_VIEW, _workflow_get, WorkflowGetInput, dict),
+        Operation('workflow.list', Permission.RESOURCE_VIEW, _workflow_list, WorkflowListInput, dict),
+        Operation('workflow.options', Permission.RESOURCE_VIEW, _workflow_options, Input, dict),
+        Operation('workflow.create', Permission.RESOURCE_MANAGE, _workflow_create, WorkflowCreateInput, dict, True),
+        Operation('workflow.update', Permission.RESOURCE_MANAGE, _workflow_update, WorkflowUpdateInput, dict, True),
+        Operation('workflow.copy', Permission.RESOURCE_MANAGE, _workflow_copy, WorkflowGetInput, dict, True),
+        Operation('workflow.delete', Permission.RESOURCE_MANAGE, _workflow_delete, WorkflowInput, type(None), True),
+        Operation('workflow.execution.list', Permission.RESOURCE_VIEW, _workflow_runs, WorkflowRunsInput, dict),
+        Operation('workflow.execution.get', Permission.RESOURCE_VIEW, _workflow_run_get, WorkflowRunGetInput, dict),
+        Operation('workflow.version.list', Permission.RESOURCE_VIEW, _workflow_versions, WorkflowInput, dict),
+        Operation('workflow.version.get', Permission.RESOURCE_VIEW, _workflow_version_get, WorkflowVersionInput, dict),
+        Operation(
+            'workflow.version.restore',
+            Permission.RESOURCE_MANAGE,
+            _workflow_version_restore,
+            WorkflowVersionInput,
+            dict,
+            True,
+        ),
+        Operation('workflow.table.list', Permission.RESOURCE_VIEW, _table_list, Input, dict),
+        Operation('workflow.table.get', Permission.RESOURCE_VIEW, _table_get, TableInput, dict),
+        Operation('workflow.table.create', Permission.RESOURCE_MANAGE, _table_create, TableCreateInput, dict, True),
+        Operation('workflow.table.update', Permission.RESOURCE_MANAGE, _table_update, TableUpdateInput, dict, True),
+        Operation('workflow.table.delete', Permission.RESOURCE_MANAGE, _table_delete, TableInput, type(None), True),
+        Operation('workflow.table.row.list', Permission.RESOURCE_VIEW, _table_rows, TableRowsInput, dict),
+        Operation('workflow.table.row.add', Permission.RESOURCE_MANAGE, _table_row_add, TableRowAddInput, dict, True),
+        Operation(
+            'workflow.table.row.update', Permission.RESOURCE_MANAGE, _table_row_update, TableRowUpdateInput, dict, True
+        ),
+        Operation(
+            'workflow.table.row.delete', Permission.RESOURCE_MANAGE, _table_row_delete, TableRowChangeInput, dict, True
+        ),
         Operation('bot.routes.preview', Permission.RESOURCE_MANAGE, _route_preview, RoutePreviewInput, dict),
         Operation(
             'pipeline.migration.preview', Permission.RESOURCE_VIEW, _migration_preview, Input, dict, principals=account

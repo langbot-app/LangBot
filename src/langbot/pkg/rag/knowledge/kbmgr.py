@@ -4,7 +4,6 @@ import io
 import inspect
 import mimetypes
 import os.path
-import traceback
 import uuid
 import zipfile
 from typing import Any
@@ -19,6 +18,7 @@ from langbot.pkg.core import app, taskmgr
 from langbot.pkg.core.task_boundary import run_in_workspace_uow
 from langbot.pkg.entity.persistence import rag as persistence_rag
 from langbot.pkg.i18n import t
+from langbot.pkg.plugin.errors import PluginNotInstalledError
 from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFoundError
 from langbot.pkg.telemetry import usage
 
@@ -208,6 +208,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 await self._require_plugin_runtime_context(execution_context)
                 dispatched = True
                 parsed_content = await self.ap.plugin_connector.call_parser(parser_plugin_id, parse_context, file_bytes)
+                del file_bytes  # Ingestion only needs the parser result and the storage handle.
                 dispatched = False
 
             # From dispatch until a valid response, failure is an unknown outcome.
@@ -258,7 +259,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             # failure. Preserve any returned ID and never downgrade a committed
             # completion after an ambiguous commit acknowledgement.
             try:
-                if status_visible or cancelled:
+                if status_visible:
                     changed = await self._set_file_status(
                         execution_context,
                         file.uuid,
@@ -569,8 +570,6 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
                 for file_info in supported_files:
                     try:
-                        file_content = await asyncio.to_thread(zip_ref.read, file_info)
-
                         base_name = file_info.filename.replace('/', '_').replace('\\', '_')
                         file_stem, file_ext = os.path.splitext(base_name)
                         extension = file_ext.lstrip('.')
@@ -581,7 +580,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                             owner_type='upload_document',
                             owner=f'knowledge-base:{self.knowledge_base_entity.uuid}',
                             key=extracted_file_id,
-                            value=file_content,
+                            value=await asyncio.to_thread(zip_ref.read, file_info),
                         )
 
                         try:
@@ -606,7 +605,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     except taskmgr.TaskCapacityError:
                         raise
                     except Exception as e:
-                        self.ap.logger.warning(f'Failed to extract file {file_info.filename} from ZIP: {e}')
+                        self.ap.logger.warning(
+                            'Failed to extract file %s from ZIP (%s)', file_info.filename, type(e).__name__
+                        )
                         continue
 
             if not stored_file_tasks:
@@ -629,7 +630,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             except (WorkspaceRequiredError, WorkspaceNotFoundError):
                 self.ap.logger.warning(f'Skipping stale RAG ZIP cleanup for upload {zip_file_id}')
             except Exception as e:
-                self.ap.logger.warning(f'Failed to cleanup ZIP file {zip_file_id}: {e}')
+                self.ap.logger.warning('Failed to cleanup ZIP file %s (%s)', zip_file_id, type(e).__name__)
 
     @usage.observe_runtime('kb.retrieve')
     async def retrieve(
@@ -740,7 +741,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             await self._require_plugin_runtime_context(execution_context)
             await self.ap.plugin_connector.rag_on_kb_create(plugin_id, self.knowledge_base_entity.uuid, config)
         except Exception as e:
-            self.ap.logger.error(f'Failed to notify plugin {plugin_id} on KB create: {e}')
+            self.ap.logger.error('Failed to notify plugin %s on KB create (%s)', plugin_id, type(e).__name__)
             raise
 
     async def _on_kb_delete(self, execution_context: ExecutionContext) -> None:
@@ -756,8 +757,19 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 f'Calling RAG plugin {plugin_id}: on_knowledge_base_delete(kb_id={self.knowledge_base_entity.uuid})'
             )
             await self.ap.plugin_connector.rag_on_kb_delete(plugin_id, self.knowledge_base_entity.uuid)
+        except PluginNotInstalledError:
+            # The engine was uninstalled after the KB was created, so no plugin can
+            # clean up anymore. Purge the Host-owned vectors ourselves so the user
+            # can still delete the KB instead of being stuck with a permanent 500.
+            self.ap.logger.warning(
+                f'RAG plugin {plugin_id} is not installed; purging Host vectors for KB '
+                f'{self.knowledge_base_entity.uuid} without plugin cleanup'
+            )
+            vector_db_mgr = getattr(self.ap, 'vector_db_mgr', None)
+            if vector_db_mgr is not None:
+                await vector_db_mgr.delete_collection(execution_context, self.knowledge_base_entity.uuid)
         except Exception as e:
-            self.ap.logger.error(f'Failed to notify plugin {plugin_id} on KB delete: {e}')
+            self.ap.logger.error('Failed to notify plugin %s on KB delete (%s)', plugin_id, type(e).__name__)
             raise
 
     async def _ingest_document(
@@ -796,7 +808,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             result = await self.ap.plugin_connector.call_rag_ingest(plugin_id, context_data)
             return result
         except Exception as e:
-            self.ap.logger.error(f'Plugin ingestion failed: {e}')
+            self.ap.logger.error('Plugin ingestion failed (%s)', type(e).__name__)
             raise
 
     async def _retrieve(
@@ -854,7 +866,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         try:
             return await self.ap.plugin_connector.call_rag_delete_document(plugin_id, document_id, kb.uuid)
         except Exception as e:
-            self.ap.logger.error(f'Plugin document deletion failed: {e}')
+            self.ap.logger.error('Plugin document deletion failed (%s)', type(e).__name__)
             return False
 
 
@@ -954,7 +966,7 @@ class RAGManager:
                 engines = await connector.list_knowledge_engines()
                 engine_map = {engine['plugin_id']: engine for engine in engines}
             except Exception as e:
-                self.ap.logger.warning(f'Failed to list Knowledge Engines: {e}')
+                self.ap.logger.warning('Failed to list Knowledge Engines (%s)', type(e).__name__)
         return engine_map
 
     async def get_all_knowledge_base_details(self, context: TenantContext) -> list[dict]:
@@ -1061,7 +1073,7 @@ class RAGManager:
             except ValueError:
                 raise
             except Exception as e:
-                self.ap.logger.warning(f'Failed to validate Knowledge Engine plugin existence: {e}')
+                self.ap.logger.warning('Failed to validate Knowledge Engine plugin existence (%s)', type(e).__name__)
 
         kb_uuid = str(uuid.uuid4())
         # Use UUID as collection ID by default for isolation
@@ -1140,7 +1152,7 @@ class RAGManager:
                             )
                         except Exception as e:
                             self.ap.logger.error(
-                                f'Error loading knowledge base {knowledge_base.uuid}: {e}\n{traceback.format_exc()}'
+                                'Error loading knowledge base %s (%s)', knowledge_base.uuid, type(e).__name__
                             )
             return
 
@@ -1160,9 +1172,7 @@ class RAGManager:
                 )
                 await self.load_knowledge_base(execution_context, knowledge_base)
             except Exception as e:
-                self.ap.logger.error(
-                    f'Error loading knowledge base {knowledge_base.uuid}: {e}\n{traceback.format_exc()}'
-                )
+                self.ap.logger.error('Error loading knowledge base %s (%s)', knowledge_base.uuid, type(e).__name__)
 
     async def load_knowledge_base(
         self,

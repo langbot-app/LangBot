@@ -23,7 +23,7 @@ LangBot 支持调用来自 MCP 服务器的工具。添加 MCP 后，启用了�
 </Note>
 
 <Note>
-MCP 工具需要流水线使用**内置 Agent**，并选择**已开启工具使用能力**的模型——见[模型](../models/readme)。Dify、n8n、Langflow、Coze 等外部运行器使用各自平台的工具机制。
+MCP 工具需要聊天使用**内置 Agent**，并选择**已开启工具使用能力**的模型——见[模型](../models/readme)。Dify、n8n、Langflow、Coze 等外部运行器使用各自平台的工具机制。
 </Note>
 
 ## 安装 MCP 服务器
@@ -48,37 +48,34 @@ MCP 工具需要流水线使用**内置 Agent**，并选择**已开启工具使�
 
 <img width="400px" src="/images/zh/deploy/mcp/mcp05.png" alt="MCP 服务器详情" />
 
-## 在流水线启用
+## 在聊天中启用
 
-MCP 服务器添加后，还要在流水线扩展配置里决定 Agent 能看到哪些：
+MCP 服务器添加后，还要在聊天的扩展配置里决定 Agent 能看到哪些：
 
 - 开启"启用所有 MCP Server"，或
 - 只绑定指定 MCP Server
 
-未绑定的 MCP 工具不会进入该流水线的工具列表。
+未绑定的 MCP 工具不会进入该聊天的工具列表。
 
 ## stdio MCP 高级配置
 
 stdio MCP 由 Box Runtime 托管，连接前 LangBot 会：
 
 1. 创建或复用共享的 MCP Box session
-2. 如果能从命令推断本地项目路径，把项目 staging 到工作区
-3. 项目含 `requirements.txt` / `pyproject.toml` / `setup.py` / `setup.cfg` 时先安装依赖
-4. 通过 WebSocket relay 接 MCP 进程的 stdin/stdout
+2. 在 Box 工作区（`/workspace`）内启动基于包管理器的 stdio 命令（如 `npx` 或 `uvx`）
+3. 通过认证的 WebSocket relay 连接 MCP 进程的 stdin/stdout
 
-需要细化挂载、网络、超时等行为时，可在 MCP 配置的 `extra_args` 里加 `box` 覆盖项：
+需要细化网络、镜像、资源限制或超时等行为时，可在 MCP 配置的 `extra_args` 里加 `box` 覆盖项：
 
 ```json
 {
   "mode": "stdio",
   "extra_args": {
-    "command": "python",
-    "args": ["server.py"],
+    "command": "uvx",
+    "args": ["mcp-server-time"],
     "env": {},
     "box": {
-      "host_path": "/path/to/mcp-project",
       "network": "on",
-      "host_path_mode": "ro",
       "startup_timeout_sec": 120,
       "image": "python:3.11-slim"
     }
@@ -90,15 +87,13 @@ stdio MCP 由 Box Runtime 托管，连接前 LangBot 会：
 
 | 字段 | 说明 |
 |------|------|
-| `host_path` | MCP 项目在宿主机上的目录。需在 `box.local.allowed_mount_roots` 允许范围内 |
-| `network` | 是否允许网络（依赖安装常用） |
-| `host_path_mode` | 准备 `host_path` 时的访问模式，默认 `ro`；stdio MCP 通常会先 staging 到工作区 |
-| `startup_timeout_sec` | Box 准备和依赖安装超时，默认 120 秒；连接等待会额外预留约 30 秒 |
+| `network` | 是否允许网络（包下载与外部 API 访问常用） |
+| `startup_timeout_sec` | Box 准备和命令启动超时，默认 300 秒 |
 | `image` | Docker 后端使用的运行镜像 |
 | `memory_mb` | 覆盖该服务的内存上限（MB）；优先级高于全局 `box.default_memory_mb` |
 
 <Warning>
-stdio MCP 在 Box 中运行，依赖安装和进程启动受 sandbox profile、网络权限、资源限制和挂载白名单影响。
+stdio MCP 运行在纯网络 Box 模式下，不再支持通过 `box.host_path` 挂载宿主机项目目录；配置了 `box.host_path` 的服务会在启动时明确报错。请改用 `npx` / `uvx` 等包命令，或改用远程 HTTP/SSE MCP 服务。
 </Warning>
 
 ## 分享到 LangBot Space
@@ -110,12 +105,14 @@ stdio MCP 在 Box 中运行，依赖安装和进程启动受 sandbox profile、�
 - 其他用户从市场安装后，该 MCP 默认处于停用状态，详情页会提示需要填写的占位符，替换为自己的值并保存后再启用。
 - 投稿经过审核后才会公开。
 
+投稿时可以附上图标（PNG、JPEG、WebP 或 GIF，不超过 2 MB），审核通过后生效。发布后也可以在 LangBot Space「个人中心 → 我的投稿」中更换，立即生效。
+
 ## 常见问题
 
 | 现象 | 检查项 |
 |------|--------|
 | MCP 连接失败 | URL、命令、参数、环境变量是否正确 |
 | stdio MCP 一直连接中 | Box Runtime 是否可用，`startup_timeout_sec` 是否过短 |
-| 依赖安装失败 | sandbox 是否允许网络，依赖文件是否正确 |
-| 本地文件无法访问 | `host_path` 是否存在，是否在 `allowed_mount_roots` 内 |
-| Agent 看不到 MCP 工具 | 流水线是否使用内置 Agent、模型是否启用工具使用能力、MCP 是否在流水线中绑定 |
+| 依赖安装失败 | sandbox 是否允许网络，包名和参数是否正确 |
+| 旧 `box.host_path` 报错 | 移除 `box.host_path`，改用 `npx` / `uvx` 或远程 HTTP/SSE MCP 服务 |
+| Agent 看不到 MCP 工具 | 聊天是否使用内置 Agent、模型是否启用工具使用能力、MCP 是否在聊天中绑定 |

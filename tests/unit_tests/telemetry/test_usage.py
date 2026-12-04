@@ -76,9 +76,9 @@ def test_nack_retries_same_id_then_merges(ap):
 
 
 def test_limits(ap, monkeypatch):
-    for index in range(257):
+    for index in range(usage.MAX_KEYS + 1):
         usage.inc(ap, 'ws', 'kb.create', engine=f'author/engine{index}')
-    assert len(usage.take_batch('ws')['c']) == 256
+    assert len(usage.take_batch('ws')['c']) == usage.MAX_KEYS == 512
     usage.inc(ap, 'ws', 'kb.create', engine='author/engine0')
     assert usage.take_batch('ws')['c'][0][2] == 2
     monkeypatch.setattr(usage, 'MAX_WORKSPACES', 2)
@@ -125,7 +125,7 @@ def test_alert_outcome_is_metric_specific(ap):
     assert usage.ALERT_ENUMS == {
         'enabled': ('yes', 'no'),
         'channel': ('auto', 'instance', 'space', 'off'),
-        'rule': ('pipeline_failures', 'model_failures', 'bot_offline', 'other'),
+        'rule': ('pipeline_failures', 'model_failures', 'agent_failures', 'workflow_failures', 'bot_offline', 'other'),
         'event': ('opened', 'resolved'),
         'notice': ('fired', 'reminder', 'resolved', 'test'),
         'via': ('email', 'space', 'webhook'),
@@ -401,7 +401,6 @@ async def test_mcp_tool_boundary(ap, monkeypatch, denied):
     server.ap = ap
     server.mcp = SimpleNamespace(tool=lambda **options: lambda function: function)
     monkeypatch.setattr(mcp_server, 'get_request_context', lambda: SimpleNamespace(workspace_uuid='ws'))
-    monkeypatch.setattr(mcp_server, 'get_workspace_language', AsyncMock(return_value='en_US'))
 
     @server.tool()
     async def list_knowledge_bases():

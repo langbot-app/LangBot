@@ -1807,6 +1807,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/lbctl" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/deploy/mcp-server</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/mcp-server" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/deploy/mcp-server</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/mcp-server" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/deploy/mcp-server</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/mcp-server" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/mcp-server" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/deploy/settings</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/settings" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/settings" />
@@ -1826,6 +1847,27 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/settings" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/settings" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/settings" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/deploy/system-commands</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/system-commands" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/system-commands" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/system-commands" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/system-commands" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/deploy/system-commands</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/system-commands" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/system-commands" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/system-commands" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/system-commands" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/deploy/system-commands</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/system-commands" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/system-commands" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/system-commands" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/system-commands" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/deploy/update</loc>
@@ -2582,6 +2624,27 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/plugin/dev/components/tool" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/plugin/dev/components/tool" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/plugin/dev/components/tool" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/plugin/dev/components/webhook</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/plugin/dev/components/webhook" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/plugin/dev/components/webhook" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/plugin/dev/components/webhook" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/plugin/dev/components/webhook" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/plugin/dev/components/webhook</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/plugin/dev/components/webhook" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/plugin/dev/components/webhook" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/plugin/dev/components/webhook" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/plugin/dev/components/webhook" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/plugin/dev/components/webhook</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/plugin/dev/components/webhook" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/plugin/dev/components/webhook" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/plugin/dev/components/webhook" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/plugin/dev/components/webhook" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/plugin/dev/directory-structure</loc>
@@ -6112,6 +6175,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/mattermost" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/usage/platforms/proactive-messages</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/usage/platforms/proactive-messages</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/usage/platforms/proactive-messages</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/proactive-messages" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/usage/platforms/qq/aiocqhttp/lagrange</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/qq/aiocqhttp/lagrange" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/qq/aiocqhttp/lagrange" />
@@ -6488,6 +6572,27 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/skills/readme" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/skills/readme" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/skills/readme" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/usage/workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/workflows" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/usage/workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/workflows" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/usage/workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/workflows" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/workshop/302ai-integration</loc>

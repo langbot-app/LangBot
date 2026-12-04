@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from ..request_policy import current_call, RequestPolicy, error_metadata
 
 import litellm
+import litellm.exceptions as litellm_exceptions
 from litellm import acompletion, aembedding, arerank, atranscription, aspeech
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from litellm.secret_managers.main import get_secret, get_secret_bool
@@ -1365,6 +1366,25 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return True
         return bool(cls._QUOTA_MESSAGE_PATTERN.search(text or ''))
 
+    @staticmethod
+    def _is_stream_eof_without_finish(e: Exception) -> bool:
+        """True when LiteLLM gave up only because no finish_reason arrived.
+
+        Newer LiteLLM raises ``MidStreamFallbackError`` when a stream closes
+        after content without a finish_reason. Those bytes are already
+        delivered, so a caller that does not need the marker has a complete
+        answer and must not see it as a failed request.
+        """
+        cls = getattr(litellm_exceptions, 'MidStreamFallbackError', None)
+        if cls is None or not isinstance(e, cls) or e.is_pre_first_chunk:
+            return False
+        # LiteLLM synthesizes this error while handling iterator exhaustion.
+        # It also wraps transport failures, but those are not raised from
+        # iterator exhaustion and must not finalize a partial answer.
+        return isinstance(e.__context__, (StopAsyncIteration, StopIteration)) and str(e.original_exception).endswith(
+            'Stream ended before a finish_reason was received'
+        )
+
     def _handle_litellm_error(self, e: Exception) -> None:
         """Convert LiteLLM exceptions to RequesterError. Never returns, always raises."""
         if isinstance(e, errors.RequesterError):
@@ -1640,6 +1660,9 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         """Count input tokens with LiteLLM's model-aware tokenizer."""
         # Counting only needs the input representation, not generation policy,
         # credentials, or transport parameters.
+        count_started = time.perf_counter()
+        conversion_started = count_started
+        logger = getattr(self.ap, 'logger', None)
         reasoning_config = reasoning.resolve_reasoning_config(model, extra_args)
         req_messages = self._convert_messages(
             messages,
@@ -1650,6 +1673,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         )
         chat_provider = 'openrouter' if self._uses_openrouter_protocol() else self._get_custom_llm_provider()
         self._adapt_messages_for_provider(req_messages, chat_provider)
+        conversion_ms = (time.perf_counter() - conversion_started) * 1000
         count_args: dict[str, typing.Any] = {
             'model': self._build_litellm_model_name(model.model_entity.name, chat_provider),
             'messages': req_messages,
@@ -1659,23 +1683,62 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 for key in ('model', 'messages', 'tools', 'tool_choice'):
                     if key in args:
                         count_args[key] = args[key]
+        tools_started = time.perf_counter()
         if funcs:
             tools = await self.ap.tool_mgr.generate_tools_for_openai(funcs)
             if tools:
                 count_args['tools'] = tools
                 count_args.setdefault('tool_choice', 'auto')
+        tools_ms = (time.perf_counter() - tools_started) * 1000
 
         # Concurrent counts are normal (one per conversation). Only a count
         # that outlived its caller blocks new ones: its thread cannot be
         # stopped, and repeated stalled downloads would fill the executor.
         if self._stalled_count_task is not None and not self._stalled_count_task.done():
+            if logger is not None:
+                logger.warning(
+                    'count_tokens_timing outcome=stalled model=%s messages=%d tools=%d '
+                    'conversion_ms=%.3f tools_ms=%.3f total_ms=%.3f',
+                    count_args['model'],
+                    len(req_messages),
+                    len(count_args.get('tools', [])),
+                    conversion_ms,
+                    tools_ms,
+                    (time.perf_counter() - count_started) * 1000,
+                )
             raise errors.RequesterError('Token counter is still busy loading tokenizer resources')
-        task = asyncio.create_task(asyncio.to_thread(litellm.token_counter, **count_args))
+        counter_timing: dict[str, float] = {}
+
+        def run_token_counter() -> tuple[int, float]:
+            tokenizer_started = time.perf_counter()
+            counter_timing['queue_ms'] = (tokenizer_started - counter_started) * 1000
+            tokens = litellm.token_counter(**count_args)
+            return tokens, (time.perf_counter() - tokenizer_started) * 1000
+
+        counter_started = time.perf_counter()
+        task = asyncio.create_task(asyncio.to_thread(run_token_counter))
         task.add_done_callback(lambda completed: None if completed.cancelled() else completed.exception())
         try:
-            tokens = await asyncio.wait_for(asyncio.shield(task), timeout=self.TOKEN_COUNT_TIMEOUT)
+            tokens, tokenizer_ms = await asyncio.wait_for(asyncio.shield(task), timeout=self.TOKEN_COUNT_TIMEOUT)
         except TimeoutError as exc:
             self._stalled_count_task = task
+            counter_ms = (time.perf_counter() - counter_started) * 1000
+            if logger is not None:
+                logger.warning(
+                    'count_tokens_timing outcome=timeout model=%s messages=%d tools=%d '
+                    'conversion_ms=%.3f tools_ms=%.3f counter_ms=%.3f queue_ms=%s tokenizer_ms=%s '
+                    'total_ms=%.3f task_done=%s',
+                    count_args['model'],
+                    len(req_messages),
+                    len(count_args.get('tools', [])),
+                    conversion_ms,
+                    tools_ms,
+                    counter_ms,
+                    counter_timing.get('queue_ms'),
+                    None,
+                    (time.perf_counter() - count_started) * 1000,
+                    task.done(),
+                )
             raise errors.RequesterError('Token counting exceeded its time limit') from exc
         except asyncio.CancelledError:
             if not task.done():
@@ -1686,6 +1749,21 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
         if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
             raise errors.RequesterError(f'token counter returned invalid value: {tokens!r}')
+        counter_ms = (time.perf_counter() - counter_started) * 1000
+        if logger is not None:
+            logger.info(
+                'count_tokens_timing outcome=ok model=%s messages=%d tools=%d '
+                'conversion_ms=%.3f tools_ms=%.3f counter_ms=%.3f queue_ms=%.3f tokenizer_ms=%.3f total_ms=%.3f',
+                count_args['model'],
+                len(req_messages),
+                len(count_args.get('tools', [])),
+                conversion_ms,
+                tools_ms,
+                counter_ms,
+                counter_timing.get('queue_ms', 0),
+                tokenizer_ms,
+                (time.perf_counter() - count_started) * 1000,
+            )
         return tokens
 
     async def invoke_llm(
@@ -1760,6 +1838,31 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         keep_minimax_content = self._reasoning_family(model.model_entity.name, model) == 'minimax'
         raw_content_parts: list[str] = []
         response = None
+
+        async def _finish():
+            """Emit the chunks that close a stream, in the order callers expect."""
+            if raw_content_parts:
+                yield provider_message.MessageChunk(
+                    role=role,
+                    is_final=True,
+                    provider_specific_fields={minimax.RAW_CONTENT_FIELD: ''.join(raw_content_parts)},
+                )
+
+            if reasoning_started and not reasoning_closed:
+                yield provider_message.MessageChunk(
+                    role=role,
+                    content='\n</think>\n',
+                    is_final=True,
+                )
+
+            if think_state is not None:
+                pending_content = think_state.flush()
+                if pending_content:
+                    yield provider_message.MessageChunk(
+                        role=role,
+                        content=pending_content,
+                        is_final=True,
+                    )
 
         async with self._client_args(args) as args:
             try:
@@ -1882,31 +1985,17 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     yield provider_message.MessageChunk(**chunk_data)
                     chunk_idx += 1
 
-                if raw_content_parts:
-                    yield provider_message.MessageChunk(
-                        role=role,
-                        is_final=True,
-                        provider_specific_fields={minimax.RAW_CONTENT_FIELD: ''.join(raw_content_parts)},
-                    )
-
-                if reasoning_started and not reasoning_closed:
-                    yield provider_message.MessageChunk(
-                        role=role,
-                        content='\n</think>\n',
-                        is_final=True,
-                    )
-
-                if think_state is not None:
-                    pending_content = think_state.flush()
-                    if pending_content:
-                        yield provider_message.MessageChunk(
-                            role=role,
-                            content=pending_content,
-                            is_final=True,
-                        )
+                async for chunk in _finish():
+                    yield chunk
 
             except Exception as e:
-                self._handle_litellm_error(e)
+                # Some providers end the stream cleanly without a finish_reason.
+                # Flush those answers without treating transport failures as EOF.
+                if chunk_idx and self._is_stream_eof_without_finish(e):
+                    async for chunk in _finish():
+                        yield chunk
+                else:
+                    self._handle_litellm_error(e)
 
             finally:
                 # Closing a downstream async generator must release the provider's

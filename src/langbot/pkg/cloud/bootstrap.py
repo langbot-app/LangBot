@@ -4,12 +4,13 @@ import asyncio
 import dataclasses
 import importlib.metadata
 import inspect
-import os
+import logging
 import threading
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, runtime_checkable
 
+from ..persistence.pgvector import SUPPORTED_PGVECTOR_DIMENSIONS
 from ..workspace.policy import CloudWorkspacePolicy, SingleWorkspacePolicy
 from .directory import DirectoryProjectionProvider, directory_projection_limits_from_config
 from .entitlements import EntitlementProvider, OpenSourceEntitlementProvider
@@ -18,7 +19,6 @@ from .model_catalog import CloudModelCatalogProvider
 
 CLOUD_BOOTSTRAP_ENTRY_POINT = 'langbot.cloud_bootstrap'
 REQUIRED_TENANT_ISOLATION_VERSION = 2
-SUPPORTED_PGVECTOR_DIMENSIONS = frozenset({384, 512, 768, 1024, 1536, 3072})
 
 
 class CloudBootstrapError(RuntimeError):
@@ -174,27 +174,23 @@ class VerifiedCloudDeployment:
         workspace_quota_mb = admission.get('workspace_quota_mb')
         if isinstance(workspace_quota_mb, bool) or not isinstance(workspace_quota_mb, int) or workspace_quota_mb <= 0:
             raise CloudBootstrapError('Cloud Box admission workspace_quota_mb must be a positive integer')
-        local_config = box_config.get('local', {})
-        host_root = str(local_config.get('host_root', '') or '').strip()
-        default_workspace = str(local_config.get('default_workspace', '') or '').strip()
-        allowed_mount_roots = local_config.get('allowed_mount_roots')
-        if not host_root or not os.path.isabs(host_root):
-            raise CloudBootstrapError('Cloud Box local.host_root must be an absolute shared-volume path')
-        if not default_workspace or not os.path.isabs(default_workspace):
-            raise CloudBootstrapError('Cloud Box local.default_workspace must be an absolute shared-volume path')
-        if (
-            not isinstance(allowed_mount_roots, list)
-            or not allowed_mount_roots
-            or any(not isinstance(root, str) or not os.path.isabs(root) for root in allowed_mount_roots)
-        ):
-            raise CloudBootstrapError('Cloud Box local.allowed_mount_roots must contain absolute shared-volume paths')
-        resolved_workspace = os.path.realpath(default_workspace)
-        if not any(
-            resolved_workspace == os.path.realpath(root)
-            or resolved_workspace.startswith(f'{os.path.realpath(root)}{os.sep}')
-            for root in allowed_mount_roots
-        ):
-            raise CloudBootstrapError('Cloud Box local.default_workspace must be under allowed_mount_roots')
+        logger = logging.getLogger(__name__)
+        for deprecated_key in ('file_transfer_mode', 'workspace_mode', 'local_mounts'):
+            if deprecated_key in box_config:
+                logger.warning(
+                    "Cloud Box config key 'box.%s' is deprecated and ignored; "
+                    'Box runs exclusively in network private workspace mode.',
+                    deprecated_key,
+                )
+        local_config = box_config.get('local')
+        if isinstance(local_config, dict):
+            for deprecated_key in ('host_root', 'default_workspace', 'allowed_mount_roots', 'skills_root'):
+                if deprecated_key in local_config:
+                    logger.warning(
+                        "Cloud Box config key 'box.local.%s' is deprecated and ignored; "
+                        'Cloud Core no longer requires a shared Box volume.',
+                        deprecated_key,
+                    )
 
 
 class CloudBootstrapProvider(Protocol):

@@ -213,7 +213,6 @@ async def live_network_box(tmp_path, monkeypatch):
         session_id="files",
         backend="e2b" if _BACKEND == "e2b" else None,
         e2b_config=e2b_connection,
-        host_path=None if _BACKEND == "e2b" else str(workspace),
         image="python:3.12-alpine"
         if _BACKEND == "docker"
         else "rockchin/langbot-sandbox:latest",

@@ -148,6 +148,7 @@ jobs:
           mapfile -d '' -t targets < <(python -c 'import json,os,sys; sys.stdout.write("".join(p + chr(0) for p in json.loads(os.environ["INTEGRATION_TARGETS"])))')
           test "${#targets[@]}" -gt 0
           uv run --no-sync pytest "${targets[@]}" -m 'not slow and not sdk_core' \
+            --ignore=tests/integration/box \
             --ignore=tests/integration/skill/test_runtime_artifact_cache.py \
             -q --tb=short -rs --junitxml=focused-integration-results.xml
 
@@ -218,6 +219,7 @@ jobs:
     if: fromJSON(needs.plan.outputs.selection)['sqlalchemy-compat']
     name: SQLAlchemy ${{ matrix.sqlalchemy-version }} compatibility
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -232,6 +234,8 @@ jobs:
         with:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
       - name: Install dependencies
         run: |
           uv sync --dev --frozen
@@ -249,6 +253,7 @@ jobs:
     if: fromJSON(needs.plan.outputs.selection)['integration']
     name: Fast Integration Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout code
@@ -263,6 +268,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --dev --frozen
@@ -270,6 +277,7 @@ jobs:
       - name: Run fast integration tests
         run: >-
           uv run --no-sync pytest tests/integration/ -m "not slow and not sdk_core"
+          --ignore=tests/integration/box
           --ignore=tests/integration/skill/test_runtime_artifact_cache.py
           -q --tb=short -rs --junitxml=integration-results.xml
 
@@ -287,6 +295,20 @@ jobs:
           echo "## Integration Tests Results" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Test Status: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
+
+  api-contracts:
+    name: PR API contracts
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.selection)['api-contracts'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/run-api-contracts
+        with:
+          fixed-only: 'true'
 
   postgres-contracts:
     needs: plan
@@ -328,6 +350,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --dev --frozen
@@ -369,6 +393,7 @@ jobs:
     if: fromJSON(needs.plan.outputs.selection)['e2e']
     name: E2E Startup Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
@@ -383,19 +408,23 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --dev --frozen
-
-      - name: Set up Node.js for real-stack browser tests
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 8.9.2
+
+      - name: Set up Node.js for real-stack browser tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
 
       - name: Install frontend dependencies and Chromium
         working-directory: web
@@ -416,6 +445,9 @@ jobs:
           uv run --no-sync pytest tests/e2e -m "not local_agent and not p0_image" \
             --ignore=tests/e2e/test_artifact_mixed_acceptance.py \
             --ignore=tests/e2e/test_artifact_lifecycle_soak.py \
+            --ignore=tests/e2e/test_scheduled_tasks_e2e.py \
+            --ignore=tests/e2e/test_scheduled_tasks_soak.py \
+            --ignore=tests/e2e/test_workflow_e2e.py \
             --ignore=tests/e2e/test_artifact_persistence.py \
             --ignore=tests/e2e/test_deployed_content.py \
             --ignore=tests/e2e/test_network_file_plugin_runtime.py \
@@ -434,26 +466,12 @@ jobs:
             -o xfail_strict=true -q --tb=short -rs --junitxml=e2e-results.xml
           python tools/verify_junit.py e2e-results.xml
 
-      - name: Check Docker for the required LocalAgent Box contract
-        if: needs.plan.outputs.full_e2e == 'true'
-        run: docker info
-
-      - name: Run required LocalAgent contracts
-        if: needs.plan.outputs.full_e2e == 'true'
-        env:
-          LANGBOT_LEGACY_PLUGIN_ROOT: ${{ github.workspace }}/plugins
-        run: |
-          uv run --no-sync pytest --required-suite local_agent \
-            -q --tb=short -rs --junitxml=local-agent-results.xml
-
-      - name: Upload browser, startup and LocalAgent results
+      - name: Upload browser and startup results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: local-agent-contract-results
-          path: |
-            e2e-results.xml
-            local-agent-results.xml
+          name: e2e-startup-results
+          path: e2e-results.xml
           if-no-files-found: ignore
 
       - name: E2E Test Summary
@@ -463,11 +481,12 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Test Status: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
 
-  box-integration:
+  local-agent-contracts:
     needs: plan
-    if: fromJSON(needs.plan.outputs.selection)['box-integration']
-    name: Box Integration Tests
+    if: fromJSON(needs.plan.outputs.selection)['local-agent-contracts']
+    name: LocalAgent Contract Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout code
@@ -482,6 +501,59 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --dev --frozen
+
+      - name: Check Docker for the required LocalAgent Box contract
+        run: docker info
+
+      - name: Run required LocalAgent contracts
+        env:
+          LANGBOT_LEGACY_PLUGIN_ROOT: ${{ github.workspace }}/plugins
+        run: |
+          uv run --no-sync pytest --required-suite local_agent \
+            -q --tb=short -rs --junitxml=local-agent-results.xml
+
+      - name: Upload LocalAgent contract results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-agent-contract-results
+          path: local-agent-results.xml
+          if-no-files-found: ignore
+
+      - name: LocalAgent Contract Summary
+        if: always()
+        run: |
+          echo "## LocalAgent Contract Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Test Status: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
+
+  box-integration:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.selection)['box-integration']
+    name: Box Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --dev --frozen
@@ -492,8 +564,8 @@ jobs:
       - name: Run Box integration tests
         # The live model test needs a separate model credential and an explicit opt-in.
         run: |
-          uv run --no-sync pytest tests/integration_tests \
-            --ignore=tests/integration_tests/box/test_live_explicit_export.py \
+          uv run --no-sync pytest tests/integration/box \
+            --ignore=tests/integration/box/test_live_explicit_export.py \
             -o xfail_strict=true -q --tb=short -rs --junitxml=box-results.xml
           python tools/verify_junit.py box-results.xml
 
@@ -512,11 +584,77 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Test Status: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
 
+  scheduled-tasks-contracts:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.selection)['scheduled-tasks-contracts']
+    name: Scheduled Tasks Contract Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TEST_POSTGRES_URL: postgresql+asyncpg://postgres@localhost:5432/langbot_test
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: langbot_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd="pg_isready -U postgres -d langbot_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --dev --frozen
+
+      - name: Run Scheduled Tasks contract suite (SQLite + PostgreSQL RLS + SDK)
+        run: |
+          uv run --no-sync pytest \
+            tests/unit_tests/schedule \
+            tests/unit_tests/persistence/test_schedule_repository.py \
+            sdk/tests/api/test_scheduled_tasks.py \
+            -o xfail_strict=true -q --tb=short -rs --durations=10 --junitxml=scheduled-tasks-results.xml
+          python tools/verify_junit.py scheduled-tasks-results.xml
+
+      - name: Upload Scheduled Tasks test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheduled-tasks-results
+          path: scheduled-tasks-results.xml
+          if-no-files-found: warn
+
+      - name: Scheduled Tasks Test Summary
+        if: always()
+        run: |
+          echo "## Scheduled Tasks Contract Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Test Status: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
+
   coverage:
     name: Coverage Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [plan, test, integration, postgres-contracts, sqlalchemy-compat, e2e, box-integration]
+    needs: [plan, test, integration, api-contracts, postgres-contracts, scheduled-tasks-contracts, sqlalchemy-compat, e2e, local-agent-contracts, box-integration]
     if: always()
 
     steps:

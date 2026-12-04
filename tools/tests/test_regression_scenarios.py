@@ -3,14 +3,15 @@
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.regression.regression_scenarios import ExecutionWindow, expanded_profile
-from tools.regression.regression_smoke import run_smoke
-from tools.entrypoints.regression_suite import Suite, validate
+from tools.runners.scenarios import ExecutionWindow, expanded_profile
+from tools.cases.smoke import run_smoke
+from tools.runners.suite_engine import Suite, validate
 
 
 class ScenarioExecutionTests(unittest.TestCase):
@@ -18,7 +19,7 @@ class ScenarioExecutionTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        with sqlite3.connect(self.root / 'ledger.db') as connection:
+        with closing(sqlite3.connect(self.root / 'ledger.db')) as connection, connection:
             connection.executescript("""
                 CREATE TABLE agent_run (id INTEGER, run_id TEXT, workspace_id TEXT,
                     conversation_id TEXT, status TEXT, status_reason TEXT, finished_at TEXT);
@@ -52,7 +53,7 @@ class ScenarioExecutionTests(unittest.TestCase):
             return value
 
         self.suite.call = call
-        with patch('tools.regression.regression_smoke.read_endpoint_snapshot', return_value={'http.ok': 1}):
+        with patch('tools.cases.smoke.read_endpoint_snapshot', return_value={'http.ok': 1}):
             result = run_smoke(self.suite)
         return result, calls
 
@@ -94,9 +95,7 @@ class ScenarioExecutionTests(unittest.TestCase):
             'http_probe': {'url': 'http://unused.invalid', 'auth': 'missing'},
             'expect': '401',
         }
-        with patch(
-            'tools.regression.regression_smoke.api_probe', side_effect=ConnectionResetError('peer reset')
-        ) as probe:
+        with patch('tools.cases.smoke.api_probe', side_effect=ConnectionResetError('peer reset')) as probe:
             result, calls = self.execute(iter(['OK'] * 4))
         self.assertEqual(probe.call_count, 1)
         self.assertEqual(len(calls), 2)
@@ -112,7 +111,7 @@ class ScenarioExecutionTests(unittest.TestCase):
 
         def call(args, body=None):
             self.now = 30
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute("INSERT INTO agent_run VALUES (1,'expected','test','session','completed','','now')")
                 connection.execute("INSERT INTO agent_run_event VALUES ('expected',1,'run.completed','{}')")
             return {'session_id': 'session', 'reply': 'OK'}
@@ -121,18 +120,18 @@ class ScenarioExecutionTests(unittest.TestCase):
         for late_status in (None, 'completed', 'running'):
             with self.subTest(late_status=late_status):
                 self.now = 0
-                with sqlite3.connect(path) as connection:
+                with closing(sqlite3.connect(path)) as connection, connection:
                     connection.execute('DELETE FROM agent_run')
                     connection.execute('DELETE FROM agent_run_event')
                 window = self.suite.execution = ExecutionWindow(self.suite)
-                with patch('tools.regression.regression_smoke.read_endpoint_snapshot', return_value={'http.ok': 1}):
+                with patch('tools.cases.smoke.read_endpoint_snapshot', return_value={'http.ok': 1}):
                     result = run_smoke(self.suite)
                 self.assertTrue(result['ledger']['matched'])
                 self.assertEqual(result['errors'], [])
 
                 def cooldown(_seconds):
                     self.assertEqual(window.stage, 'cooldown')
-                    with sqlite3.connect(path) as connection:
+                    with closing(sqlite3.connect(path)) as connection, connection:
                         connection.execute(
                             "INSERT INTO agent_run VALUES (2,'other-ws','other','session','running','',NULL)"
                         )
@@ -188,7 +187,7 @@ class ScenarioExecutionTests(unittest.TestCase):
     def test_cli_timeout_shrinks_to_shared_deadline_and_cleanup_reuses_it(self):
         self.now = 87
         value = subprocess.CompletedProcess([], 0, '{"data": {}}', '')
-        with patch('tools.entrypoints.regression_suite.subprocess.run', return_value=value) as run:
+        with patch('tools.runners.suite_engine.subprocess.run', return_value=value) as run:
             self.suite.call(['provider', 'list'])
             self.assertEqual(run.call_args.kwargs['timeout'], 3)
             self.now = 90
@@ -207,7 +206,7 @@ class ScenarioExecutionTests(unittest.TestCase):
         self.profile['observe']['pids'] = {'missing': 999999999}
         window = ExecutionWindow(self.suite)
         result = {'errors': []}
-        with patch('tools.entrypoints.regression_traffic.read_endpoint_snapshot', return_value={'http.ok': 1}):
+        with patch('tools.runners.scenarios.read_endpoint_snapshot', return_value={'http.ok': 1}):
             window.start()
             window.finish(result)
         self.assertTrue(any('process sample failed' in error for error in result['errors']))

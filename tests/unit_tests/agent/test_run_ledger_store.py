@@ -12,9 +12,10 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import sessionmaker
 
-from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore, _epoch_to_datetime
+from langbot.pkg.agent.runner.run_ledger_store import INTERRUPTED_REASON, RunLedgerStore, _epoch_to_datetime
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.persistence.write_admission import enable_sqlite_write_queue
 
 
 UTC = datetime.timezone.utc
@@ -32,11 +33,13 @@ def test_epoch_to_datetime_ignores_invalid_timestamp(value):
     assert _epoch_to_datetime(value) is None
 
 
-@pytest.fixture
-async def db_engine(tmp_path):
+@pytest.fixture(params=[False, True], ids=['unqueued', 'queued'])
+async def db_engine(tmp_path, request):
     db_path = tmp_path / 'run_ledger_store.db'
     engine = create_async_engine(f'sqlite+aiosqlite:///{db_path}', echo=False)
 
+    if request.param:
+        enable_sqlite_write_queue(engine)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
@@ -498,6 +501,135 @@ async def test_retry_resume_and_cancel_ack_persist_lifecycle_metadata(store):
 
 
 @pytest.mark.asyncio
+async def test_cancel_ack_is_monotonic_and_concurrent_across_stores(store, db_engine):
+    run_id = 'cancel-ack'
+    await store.create_run(run_id=run_id, event_id=None, binding_id=None, runner_id='runner', queue_name='external')
+    other_engine = create_async_engine(db_engine.url)
+    try:
+        other = RunLedgerStore(other_engine)
+        pending = await store.acknowledge_cancel(run_id=run_id, reason='working', cleanup_confirmed=False)
+        repeated = await other.acknowledge_cancel(run_id=run_id, reason='retry', cleanup_confirmed=False)
+        assert repeated['metadata'] == pending['metadata']
+        confirmed, concurrent = await asyncio.gather(
+            store.acknowledge_cancel(run_id=run_id, reason='complete'),
+            other.acknowledge_cancel(run_id=run_id, reason='complete'),
+        )
+        assert confirmed['metadata'] == concurrent['metadata']
+        stale = await other.acknowledge_cancel(run_id=run_id, reason='working', cleanup_confirmed=False)
+        assert stale['metadata'] == confirmed['metadata']
+        assert confirmed['metadata']['cancel_ack']['reason'] == 'complete'
+        assert confirmed['metadata']['cancel_ack']['cleanup_confirmed'] is True
+        events, *_ = await store.page_run_events(run_id=run_id)
+        assert [(e['type'], e['data']['reason']) for e in events] == [
+            ('run.cancel_ack', 'working'),
+            ('run.cancel_ack', 'complete'),
+        ]
+        await store.finalize_run(run_id=run_id, status='cancelled')
+        next_attempt = await store.retry_run(run_id=run_id)
+        assert 'cancel_ack' not in next_attempt['metadata']
+        await store.finalize_run(
+            run_id=run_id,
+            status='queued',
+            metadata={'retry_count': 0, 'cancel_ack': pending['metadata']['cancel_ack'], 'user_note': 'keep'},
+        )
+        current = await store.get_run(run_id)
+        assert current['metadata']['retry_count'] == 1 and current['metadata']['user_note'] == 'keep'
+        assert 'cancel_ack' not in current['metadata']
+        with pytest.raises(ValueError, match='does not match'):
+            await other.acknowledge_cancel(run_id=run_id, expected_retry_count=0)
+        await store.acknowledge_cancel(run_id=run_id, reason='second attempt', expected_retry_count=1)
+        events, *_ = await store.page_run_events(run_id=run_id)
+        assert [e['sequence'] for e in events] == [1, 2, 3]
+    finally:
+        await other_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_ordinary_run_finalizer_cannot_restore_stale_cleanup_state(store):
+    await store.create_run(run_id='ordinary', event_id=None, binding_id=None, runner_id='runner')
+    pending = await store.acknowledge_cancel(run_id='ordinary', reason='in progress', cleanup_confirmed=False)
+    confirmed = await store.acknowledge_cancel(run_id='ordinary', reason='done')
+    metadata = {**pending['metadata'], 'result': 'delivered', 'retry_count': 12}
+    final = await store.finalize_run(run_id='ordinary', status='cancelled', metadata=metadata)
+    assert final['metadata'] == {
+        'cancel_ack': confirmed['metadata']['cancel_ack'],
+        'result': 'delivered',
+        'retry_count': 12,
+    }
+    await store.acknowledge_cancel(run_id='ordinary', reason='done')
+    history, *_ = await store.page_run_events(run_id='ordinary')
+    assert [(row['type'], row['data']['cleanup_confirmed']) for row in history] == [
+        ('run.cancel_ack', False),
+        ('run.cancel_ack', True),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cancel_ack_replay_preserves_legacy_metadata_and_records_missing_audit(store):
+    legacy = {'acknowledged_at': 12345, 'reason': 'original', 'cleanup_confirmed': True}
+    await store.create_run(
+        run_id='old', event_id=None, binding_id=None, runner_id='runner', metadata={'cancel_ack': legacy}
+    )
+    for _ in range(2):
+        got = await store.acknowledge_cancel(run_id='old', reason='current retry')
+        assert got['metadata']['cancel_ack'] == legacy
+    events, *_ = await store.page_run_events(run_id='old')
+    assert [(e['source'], e['type'], e['data']['reason']) for e in events] == [
+        ('host', 'run.cancel_ack', 'current retry')
+    ]
+    assert events[0]['created_at'] > legacy['acknowledged_at']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('first_state', [False, True])
+async def test_legacy_external_ack_has_no_claim_on_new_attempt(store, first_state):
+    original = {'acknowledged_at': 12345, 'reason': 'old cleanup', 'cleanup_confirmed': True}
+    await store.create_run(
+        run_id='upgraded',
+        runner_id='runner',
+        binding_id=None,
+        event_id=None,
+        queue_name='ext',
+        metadata={'retry_count': 1, 'retry_requested_at': 12345, 'cancel_ack': original},
+    )
+    assert 'cancel_ack' not in (await store.get_run('upgraded'))['metadata']
+    old_event = await store.append_audit_event(
+        run_id='upgraded', event_type='run.cancel_ack', data={'reason': 'old cleanup', 'cleanup_confirmed': True}
+    )
+    for state in (first_state, first_state, True, True):
+        got = await store.acknowledge_cancel(
+            run_id='upgraded', cleanup_confirmed=state, expected_retry_count=1, reason='new cleanup'
+        )
+        receipt = got['metadata']['cancel_ack']
+        assert (receipt['retry_count'], receipt['reason'], receipt['cleanup_confirmed']) == (1, 'new cleanup', state)
+    events, *_ = await store.page_run_events(run_id='upgraded')
+    assert events[0] == old_event
+    assert [(e['data']['retry_count'], e['data']['cleanup_confirmed']) for e in events[1:]] == (
+        [(1, True)] if first_state else [(1, False), (1, True)]
+    )
+
+
+@pytest.mark.asyncio
+async def test_cancel_ack_audit_failure_rolls_back_metadata(store, db_engine):
+    await store.create_run(run_id='failure', event_id=None, binding_id=None, runner_id='runner')
+
+    def refuse_event(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith('INSERT INTO agent_run_event'):
+            raise RuntimeError('injected audit write failure')
+
+    sqlalchemy.event.listen(db_engine.sync_engine, 'before_cursor_execute', refuse_event)
+    try:
+        with pytest.raises(RuntimeError, match='injected audit write failure'):
+            await store.acknowledge_cancel(run_id='failure')
+    finally:
+        sqlalchemy.event.remove(db_engine.sync_engine, 'before_cursor_execute', refuse_event)
+    assert 'cancel_ack' not in (await store.get_run('failure'))['metadata']
+    assert (await store.page_run_events(run_id='failure'))[0] == []
+    await store.acknowledge_cancel(run_id='failure')
+    assert len((await store.page_run_events(run_id='failure'))[0]) == 1
+
+
+@pytest.mark.asyncio
 async def test_host_events_allocate_sequences_across_stores(store, db_engine):
     await store.create_run(run_id='concurrent-host', event_id=None, binding_id=None, runner_id='runner')
     other = RunLedgerStore(db_engine)
@@ -761,3 +893,138 @@ async def test_activation_uses_new_revision_only_for_new_run(store, db_engine, t
     revoked.variables['_pipeline_bound_skills'] = []
     with pytest.raises(ValueError, match='not authorized'):
         await loader._invoke_activate_skill({'skill_name': 'demo'}, revoked)
+
+
+async def _queued_run(store, run_id: str, queue_name: str | None = 'default') -> dict:
+    return await store.create_run(
+        run_id=run_id,
+        event_id=f'event-{run_id}',
+        binding_id='binding-1',
+        runner_id='runner-a',
+        status='queued',
+        queue_name=queue_name,
+    )
+
+
+async def test_claim_ownership_is_bound_to_the_claiming_runtime(store) -> None:
+    await _queued_run(store, 'run-runtime-bound')
+    claim = await store.claim_next_run(runtime_id='runtime-a', queue_name='default')
+    token = claim['claim_token']
+
+    assert (
+        await store.validate_active_claim(run_id='run-runtime-bound', runtime_id='runtime-b', claim_token=token)
+        is False
+    )
+    assert await store.renew_claim(run_id='run-runtime-bound', claim_token=token, runtime_id='runtime-b') is None
+    assert (
+        await store.release_claim(
+            run_id='run-runtime-bound',
+            claim_token=token,
+            runtime_id='runtime-b',
+            status='queued',
+        )
+        is None
+    )
+
+    current = await store.get_run('run-runtime-bound')
+    assert current['status'] == 'claimed'
+    assert current['claimed_by_runtime_id'] == 'runtime-a'
+    assert await store.renew_claim(run_id='run-runtime-bound', claim_token=token, runtime_id='runtime-a') is not None
+
+
+async def test_claim_without_queue_name_accepts_a_run_from_any_queue(store) -> None:
+    await _queued_run(store, 'run-any-queue', queue_name='background')
+
+    claim = await store.claim_next_run(runtime_id='runtime-a')
+
+    assert claim is not None
+    assert claim['run_id'] == 'run-any-queue'
+
+
+async def test_terminal_claim_release_records_finished_at(store) -> None:
+    await _queued_run(store, 'run-release-terminal')
+    claim = await store.claim_next_run(runtime_id='runtime-a', queue_name='default')
+    released = await store.release_claim(
+        run_id='run-release-terminal',
+        claim_token=claim['claim_token'],
+        runtime_id='runtime-a',
+        status='cancelled',
+    )
+    assert released['finished_at'] is not None
+
+    await _queued_run(store, 'run-release-active')
+    claim = await store.claim_next_run(runtime_id='runtime-a', queue_name='default')
+    released = await store.release_claim(
+        run_id='run-release-active',
+        claim_token=claim['claim_token'],
+        runtime_id='runtime-a',
+        status='queued',
+    )
+    assert released['finished_at'] is None
+
+
+@pytest.mark.parametrize(('offset_us', 'status'), [(-1, 'queued'), (0, 'failed'), (1, 'queued')])
+async def test_claim_validity_and_release_at_expiry(store, monkeypatch, offset_us, status) -> None:
+    started = datetime.datetime(2025, 1, 1, tzinfo=UTC)
+    now = started
+    monkeypatch.setattr('langbot.pkg.agent.runner.run_ledger_store._utc_now', lambda: now)
+    run_id = 'run-expiry'
+    await _queued_run(store, run_id)
+    claim = await store.claim_next_run(runtime_id='runtime-a', queue_name='default', lease_seconds=1)
+    now = started + datetime.timedelta(seconds=1, microseconds=offset_us)
+
+    active = await store.validate_active_claim(run_id=run_id, runtime_id='runtime-a', claim_token=claim['claim_token'])
+    assert active is (offset_us < 0)
+    released = await store.release_expired_claims(now=now, status=status)
+    current = await store.get_run(run_id)
+    if offset_us < 0:
+        assert released == []
+        assert current['status'] == 'claimed'
+        assert current['claimed_by_runtime_id'] == 'runtime-a'
+    else:
+        assert [item['run_id'] for item in released] == [run_id]
+        assert current['status'] == status
+        assert current['claimed_by_runtime_id'] is None
+        assert current['claim_lease_expires_at'] is None
+        assert current['finished_at'] == (int(now.timestamp()) if status == 'failed' else None)
+
+
+async def test_finalize_run_persists_cost_and_usage(store) -> None:
+    await store.create_run(
+        run_id='run-cost',
+        event_id='event-cost',
+        binding_id='binding-1',
+        runner_id='runner-a',
+    )
+
+    finalized = await store.finalize_run(
+        run_id='run-cost',
+        status='completed',
+        usage={'tokens': 12},
+        cost={'total': 0.25},
+    )
+
+    assert finalized['usage'] == {'tokens': 12}
+    assert finalized['cost'] == {'total': 0.25}
+
+
+async def test_host_reclaims_an_interrupted_run_with_its_real_outcome(store) -> None:
+    await store.create_run(
+        run_id='run-interrupted',
+        event_id='event-interrupted',
+        binding_id='binding-1',
+        runner_id='runner-a',
+    )
+    interrupted = await store.finalize_run(
+        run_id='run-interrupted',
+        status='failed',
+        status_reason=INTERRUPTED_REASON,
+    )
+    assert interrupted['status'] == 'failed'
+    assert interrupted['finished_at'] is not None
+
+    recovered = await store.finalize_run(run_id='run-interrupted', status='completed')
+
+    assert recovered['status'] == 'completed'
+    assert recovered['status_reason'] is None
+    assert recovered['finished_at'] is not None

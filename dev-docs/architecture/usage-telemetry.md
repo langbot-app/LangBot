@@ -22,11 +22,14 @@
   "kb_file_count": 123,                 // 无法得到时为 -1（Cloud runtime 和其他资源计数一样给 -1）
   "deploy_source": "lbctl",             // 取环境变量 LANGBOT_DEPLOY_SOURCE，只接受 ^[a-z0-9_-]{1,32}$，否则省略
   "deploy_tool_version": "0.4.1",       // 取 LANGBOT_DEPLOY_TOOL_VERSION，只接受 ^[0-9A-Za-z.+_-]{1,32}$，否则省略
-  "lbctl_versions": ["0.4.1"]           // 本批次内见过的 lbctl UA 版本，最多 5 个
+  "lbctl_versions": ["0.4.1"],          // 本批次内见过的 lbctl UA 版本，最多 5 个
+  "workflow_count": 3,                  // 工作流数量；无法得到时为 -1（2026-12 起）
+  "workflow_enabled_count": 2,          // 其中已启用的数量；无法得到时为 -1
+  "workflow_table_count": 1             // 工作流数据表数量；无法得到时为 -1
 }
 ```
 
-- `c` 是 `[metric, dims, count]` 三元组列表。每个 Workspace 每批最多 256 条。
+- `c` 是 `[metric, dims, count]` 三元组列表。每个 Workspace 每批最多 512 条（2026-12 前为 256）。
 - dims 的 key 和 value 都只能取下表白名单。value 是不超过 64 字符的字符串，空值用 `""`。
 - count 是 1..1000000 的整数。
 - 只有一个周期内没有任何计数时才省略 `usage`。
@@ -42,7 +45,7 @@
 | `kb.file.upload` | engine, ext, size | ext = pdf/docx/doc/md/txt/html/xlsx/csv/pptx/json/zip/other；size = <1M / <10M / <50M / >=50M |
 | `kb.file.ingest` | engine, parser, outcome, err, dur | parser = builtin/plugin；outcome = ok/failed/cancelled；err = 异常类名（匹配 `^[A-Za-z0-9_.]{0,64}$`，成功时为 ""）；dur = <10s / <60s / <5m / >=5m |
 | `kb.file.delete` | engine | |
-| `kb.retrieve` | engine, origin, outcome, hit, dur | origin = pipeline/agent/plugin/webui_test/api；outcome = ok/failed；hit = empty/nonempty；dur = <500ms / <2s / <10s / >=10s |
+| `kb.retrieve` | engine, origin, outcome, hit, dur | origin = pipeline/agent/workflow/plugin/webui_test/api；outcome = ok/failed；hit = empty/nonempty；dur = <500ms / <2s / <10s / >=10s |
 | `kb.migration.run` | outcome | ok/failed |
 | `ugc.share.preview` | type | prompt/skill/mcp/plugin |
 | `ugc.share.submit` | type, mode, outcome, err | mode = new/update；outcome = ok/failed；err 同上 |
@@ -53,12 +56,33 @@
 | `alert.settings.update` | enabled, channel | 同上 |
 | `alert.incident` | rule, event | rule = pipeline_failures/model_failures/bot_offline/other；event = opened/resolved |
 | `alert.delivery` | notice, via, outcome | notice = fired/reminder/resolved/test；via = email/space/webhook；outcome = ok/failed/rate_limited |
+| `workflow.run` | trigger, outcome | 工作流的一次运行（试运行不计）。trigger = message/command/event/schedule/webhook/workflow（被其他处理器调用）；outcome = ok/failed |
+| `workflow.step` | step, outcome | 一次运行里走过的每个步骤。step = `telemetry/usage.py` 的 `WORKFLOW_STEPS`（与 `workflow/graph.py` 的 CATALOG 一致）之一，否则 `other`；outcome = ok/failed |
+| `workflow.step.detail` | step, detail, outcome | 有细分的步骤用了什么：start 的触发方式、operation 的操作 id、platform 的动作、tool 的来源、call/handoff 的目标类型、table 的动作。只取 LangBot 自己定义的值，否则 `other` |
+| `workflow.step.error` | step, err | 失败步骤的异常类名（没有异常的失败记 `StepError`） |
+| `workflow.size` | steps, dur | steps = <=3/<=10/<=30/<=100/>100；dur = <1s/<10s/<60s/<5m/>=5m |
+| `workflow.test` | outcome | 试运行；试运行不计入其它 workflow 运行指标 |
+| `workflow.save` | action, by | action = create/copy/update/restore/enable/disable/delete；by = webui/assistant/api |
+| `workflow.design` | step, change, by | 保存时按步骤类型统计的增减（change = added/removed），by=assistant 即助手搭建的节点 |
+| `assistant.conversation` | action | create |
+| `assistant.turn` | kind, end, outcome, err | kind = message/approval/choice/continue；end = ready/approval/choice/paused/failed/stopped；outcome = ok/failed/cancelled；err = 会话错误代码 |
+| `assistant.size` | rounds, tools, dur | rounds = 0/1/<=5/<=15/>15；tools = 0/1/<=5/<=20/>20；dur 同 workflow.size |
+| `assistant.ktokens` | dir | input/output，单位为千 token，每轮向上取整 |
+| `assistant.model` | source, outcome, err | source = official/own，不报模型名 |
+| `assistant.tool` | tool, outcome | 助手内置工具名；outcome = ok/failed/denied |
+| `assistant.operation` | operation, outcome | workspace_call 调用的操作 id |
+| `assistant.skill` | skill | 读取的内置技能 |
+| `assistant.output` | type, action | 产出或改动：资源类别（操作 id 去掉动词，如 `workflow.table`；导出文件为 `artifact`）+ create/update/delete |
+| `assistant.approval` | decision | approved/declined/superseded |
+| `assistant.feedback` | rating | up/down，不含备注 |
+
+以上新增指标（LANG-811）的观测点在 `api/http/service/workflow_usage.py` 和 `assistant_usage.py`，取值范围见 `telemetry/usage.py` 的 `METRIC_ENUMS`。名称、文本、参数、结果、资源 id 和错误消息一律不进入这些函数的输出，未知值归一为 `other`。**Space 必须先上线对应白名单，再发布 Core。**
 
 告警扩展（LANG-508）：`alert.state` 在每个 Workspace 的 heartbeat 构建时、取 usage 批次前计一次；只有实例和工作区同时启用时 enabled=yes，无设置行时采用 `default_enabled()`（默认关闭），channel 为保存的 email_channel。设置读取使用缓存，最多等待一秒；不可用时跳过，不影响心跳。`alert.settings.update` 在成功保存后使用工作区保存值计一次。
 
 `alert.incident` 只计成功 INSERT 的 opened，以及 UPDATE 实际从 firing 转为 resolved 的行数（包括静默自动恢复）；重复触达、唯一约束冲突、0 行更新不计。多副本各自只计本副本成功的数据库变更。`alert.delivery` 按 dispatch（含测试发送）保存的每条投递记录计一次，sent 映射为 ok，失败和限流保留对应值。
 
-告警维度非法值仅 rule 归一化为 other，其余丢弃整个计数；rate_limited 只允许用于 alert.delivery。批量增量必须是正整数，单次最多 1000000，仍遵守 256 个 key 上限和原有确认语义。关闭遥测时不记录任何告警计数，也不为心跳读取告警设置。仅上报上述枚举，不包含收件人、目标、错误文本或事件详情。
+告警维度非法值仅 rule 归一化为 other，其余丢弃整个计数；rate_limited 只允许用于 alert.delivery。批量增量必须是正整数，单次最多 1000000，仍遵守每 Workspace 的 key 上限和原有确认语义。关闭遥测时不记录任何告警计数，也不为心跳读取告警设置。仅上报上述枚举，不包含收件人、目标、错误文本或事件详情。
 
 ### 3. Core → Space 的确认语义
 
@@ -83,3 +107,14 @@
 ### 5. 测试钩子
 
 Core 新增一个未在文档中公开的环境变量 `LANGBOT_TELEMETRY_HEARTBEAT_SECONDS`（最小 30），用于覆盖 heartbeat 周期，方便 E2E 测试。不设置时行为不变。
+# Message policy measurements
+
+`command.run` counts `builtin`, `plugin` and `processor` outcomes (`ok`, `denied`, `failed`, `intercepted`). Only built-in command names are reported; other names collapse to `plugin`. The corresponding execution-node family is `command` with operation `builtin:<name>`, `plugin` or `processor`.
+
+`policy.drop` and `message_policy` execution nodes record the rule, `bot|route` layer and `discarded` outcome. Rules: `access-control`, `group-respond-rules`, `rate-limit`, `ignore-rules`, `content-filter`, `outbound-content-filter`. `hook.intercept` identifies the lifecycle event and `output.transform` the action kind. Suppressed branches and telemetry-disabled instances send none of these observations.
+
+### 6. 工作流（2026-12，LANG-746）
+
+- `api.call` 的 MCP group 增加 `mcp:workflow`、`mcp:schedule`。
+- 执行链：每次工作流运行都属于一条执行链。机器人事件触发的运行沿用该事件的链；定时、Webhook 和试运行没有平台事件，由 `WorkflowService._execute_traced` 自建一条链，根节点是模拟的 `platform_event`（`schedule.triggered` / `webhook.received` / `message.received`，`synthetic=true`），试运行标记 `debug=true`、`origin=webui|api`。运行在链上记一个 `family=runner, operation=execute, mode=workflow, runner=workflow` 节点（outcome success/failed/cancelled，步骤里的 Agent、工具和平台 API 节点都挂在它下面，error 已脱敏）；机器人路由投递时还有 `event_route` 节点 `mode=workflow`。Space 的节点 mode 白名单必须包含 `workflow`。
+- 执行链 `resources.workflow`（LANG-811）：`run_count`，以及最多 8 次运行的 `runs[]`，每项为 `trigger`、`step_count`、`nodes`（各步骤类型的次数，始终完整）和 `steps[]`（`type`、`detail`、`outcome`、`ms`、`err`，按经过顺序，整条链合计最多 64 个）。由 `telemetry/resources.py` 的 `note_workflow_run` 写入，不新增节点行。

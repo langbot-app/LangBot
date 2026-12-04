@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import json
 import logging
 from types import SimpleNamespace
+from uuid import uuid4
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -21,6 +23,7 @@ from langbot.pkg.api.http.context import (
     WorkspaceContext,
 )
 from langbot.pkg.api.http.service.assistant import AssistantService
+from langbot.pkg.api.http.service import assistant_disclosure
 from langbot.pkg.api.http.service.assistant_disclosure import (
     build_system_prompt,
     format_domains_overview,
@@ -30,9 +33,12 @@ from langbot.pkg.api.http.service.assistant_disclosure import (
     workspace_search,
 )
 from langbot.pkg.api.http.service.assistant_tools import (
+    SANDBOX_TOOLS,
     TOOLS,
     tool_definitions,
 )
+from langbot.pkg.operation_trace.service import WorkspaceSettingsService
+from langbot.pkg.api.http.service.pipeline import PipelineService
 from langbot.pkg.entity.persistence.assistant import AssistantConversation
 
 
@@ -70,6 +76,7 @@ def mock_app():
         ]
     )
     get_bots_mock = AsyncMock(return_value=[{'uuid': 'bot-1', 'name': 'Bot 1', 'pipeline_uuid': 'pipe-1'}])
+    create_bot_mock = AsyncMock(return_value='created-bot-uuid')
 
     host = SimpleNamespace(
         persistence_mgr=SimpleNamespace(tenant_scope=tenant_scope),
@@ -90,6 +97,7 @@ def mock_app():
         ),
         bot_service=SimpleNamespace(
             get_bots=get_bots_mock,
+            create_bot=create_bot_mock,
         ),
     )
     api = ApplicationAPI(host)
@@ -100,27 +108,36 @@ def mock_app():
 # 1. 工具名不重复
 def test_tool_names_not_duplicated():
     ctx = make_context(manage=True, audit=True)
-    defs = tool_definitions(ctx)
+    defs = tool_definitions(ctx, sandbox=True)
     names = [tool.name for tool in defs]
 
     assert len(names) == len(set(names)), f'Tool names contain duplicates: {names}'
-    assert len(names) == 10
-
-    original_tools = {
-        'list_resources',
-        'get_pipeline',
-        'get_knowledge_schema',
-        'list_operation_logs',
-        'create_pipeline',
-        'configure_pipeline',
-        'create_knowledge_base',
+    assert set(names) == set(TOOLS)
+    assert set(TOOLS) == {
+        'workspace_search',
+        'workspace_describe',
+        'workspace_call',
+        'present_setup_plan',
+        'workflow_guide',
+        'get_workflow',
+        'start_workflow',
+        'check_workflow',
+        'save_workflow',
+        'open_page',
+        'web_search',
+        'web_fetch',
+        'repository_files',
+        'assistant_skill_list',
+        'assistant_skill_read',
+        'assistant_todo',
+        *SANDBOX_TOOLS,
     }
-    meta_tools = {'workspace_search', 'workspace_describe', 'workspace_call'}
+    assert SANDBOX_TOOLS.isdisjoint(tool.name for tool in tool_definitions(ctx))
 
-    assert original_tools.issubset(set(names))
-    assert meta_tools.issubset(set(names))
-    assert original_tools.isdisjoint(meta_tools)
-    assert set(TOOLS.keys()) == (original_tools | meta_tools)
+
+def test_saving_a_workflow_is_always_confirmed():
+    assert is_write('save_workflow', {}) is True
+    assert not any(is_write(name, {}) for name in TOOLS if name != 'save_workflow')
 
 
 # 2. 只有 view 权限的成员搜不到写操作
@@ -143,6 +160,27 @@ def test_view_only_member_cannot_search_write_operations(mock_app):
     assert any(op['id'] == 'pipeline.copy' for op in copy_manage)
     copy_op = next(op for op in copy_manage if op['id'] == 'pipeline.copy')
     assert copy_op['risk'] == 'write'
+
+
+def test_plugin_permission_operations_require_management_access(mock_app):
+    view_ops = workspace_search(mock_app, make_context(manage=False), query='plugin.permissions')
+    assert [op['id'] for op in view_ops] == ['plugin.permissions.get']
+    manage_ops = workspace_search(mock_app, make_context(), query='plugin.permissions')
+    assert {op['id'] for op in manage_ops} == {'plugin.permissions.get', 'plugin.permissions.update'}
+    assert is_write('workspace_call', {'operation_id': 'plugin.permissions.update'})
+
+
+@pytest.mark.asyncio
+async def test_created_bot_result_has_local_editor_link(mock_app):
+    result = await workspace_call(
+        mock_app,
+        make_context(),
+        operation_id='bot.create',
+        arguments={'bot_data': {'name': 'Support', 'adapter': 'slack', 'adapter_config': {}}},
+    )
+    assert result['ok'] is True
+    assert result['url'] == '/home/bots?id=created-bot-uuid'
+    mock_app.bot_service.create_bot.assert_awaited_once()
 
 
 # 3. 调用 exposure == 'none' 的操作返回 not_found
@@ -176,8 +214,116 @@ async def test_workspace_call_truncation(mock_app):
     res = await workspace_call(mock_app, ctx, operation_id='pipeline.list')
     assert res.get('truncated') is True
     assert 'preview' in res
-    assert len(res['preview']) == 16000
+    assert len(res['preview']) == 6000
     assert 'hint' in res
+    conversation = {'messages': []}
+    AssistantService._append_result(conversation, {'id': 'call-1'}, res)
+    assert json.loads(conversation['messages'][0]['content']) == res
+
+
+@pytest.mark.asyncio
+async def test_large_discovery_catalogs_keep_structured_results(mock_app, monkeypatch):
+    catalogs = {
+        'adapter.list': [
+            {
+                'name': 'qqofficial-omni',
+                'label': {'zh_Hans': 'QQ 官方 API', 'en_US': 'QQ Official API'},
+                'description': {'zh_Hans': 'QQ' * 200},
+                'config': [{'secret': 'x' * 20000}],
+            }
+        ],
+        'plugin.list': {
+            'plugins': [
+                {
+                    'manifest': {'manifest': {'metadata': {'author': 'team', 'name': 'RunnerDemo'}}},
+                    'enabled': True,
+                    'status': 'initialized',
+                    'install_info': {'large': 'x' * 20000},
+                    'components': [
+                        {
+                            'manifest': {
+                                'manifest': {
+                                    'kind': 'Runner',
+                                    'metadata': {'name': 'default'},
+                                    'spec': {'supported_event_patterns': ['group.member_joined']},
+                                }
+                            }
+                        }
+                    ],
+                }
+            ]
+        },
+        'agent.metadata': {
+            'event_processors': [
+                {'id': 'processor-1', 'supported_event_patterns': ['group.member_joined'], 'raw_manifest': 'x' * 20000}
+            ],
+            'runner_config': {
+                'name': 'ai',
+                'stages': [{'name': 'runner', 'config': [{'name': 'model', 'type': 'select', 'default': 'local'}]}],
+            },
+            'host_tools': [{'large': 'x' * 20000}],
+            'kinds': [],
+        },
+    }
+    for operation_id, catalog in catalogs.items():
+        monkeypatch.setattr(
+            assistant_disclosure,
+            'granted_call',
+            AsyncMock(return_value={'ok': True, 'result': catalog}),
+        )
+        result = await workspace_call(mock_app, make_context(), operation_id=operation_id)
+        assert result['ok'] is True
+        assert 'truncated' not in result
+        assert len(json.dumps(result)) < 16000
+        if operation_id == 'adapter.list':
+            assert result['result'][0]['name'] == 'qqofficial-omni'
+            assert 'config' not in result['result'][0]
+        elif operation_id == 'plugin.list':
+            assert result['result']['plugins'][0]['components'][0]['supported_event_patterns'] == [
+                'group.member_joined'
+            ]
+        else:
+            assert result['result']['event_processors'][0]['id'] == 'processor-1'
+            assert result['result']['runner_config']['stages'][0]['config'][0]['name'] == 'model'
+
+
+@pytest.mark.asyncio
+async def test_marketplace_search_keeps_candidates_without_nested_truncation(mock_app, monkeypatch):
+    languages = ('en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN')
+    plugins = [
+        {
+            'plugin_id': f'author/plugin-{index}',
+            'author': 'author',
+            'name': f'plugin-{index}',
+            'label': {language: f'Plugin {index}' for language in languages},
+            'description': {language: 'A' * 500 for language in languages},
+            'latest_version': '1.0.0',
+            'components': {'KnowledgeEngine': 1},
+            'runner_usages': [],
+            'install_count': 100,
+            'certification_status': 'issued',
+            'repository': 'https://example.com/repo',
+        }
+        for index in range(10)
+    ]
+    monkeypatch.setattr(
+        assistant_disclosure,
+        'granted_call',
+        AsyncMock(return_value={'ok': True, 'result': {'plugins': plugins, 'total': 10, 'page': 1}}),
+    )
+
+    result = await workspace_call(mock_app, make_context(), operation_id='plugin.marketplace.search')
+
+    assert result['ok'] is True
+    assert [item['plugin_id'] for item in result['result']['plugins']] == [plugin['plugin_id'] for plugin in plugins]
+    assert result['result']['plugins'][0]['description'] == {'zh_Hans': 'A' * 240, 'en_US': 'A' * 240}
+    assert 'repository' not in result['result']['plugins'][0]
+    conversation = {'messages': []}
+    AssistantService._append_result(conversation, {'id': 'call-1'}, result)
+    stored = json.loads(conversation['messages'][0]['content'])
+    assert stored['result']['total'] == 10
+    assert len(stored['result']['plugins']) == 10
+    assert 'truncated' not in stored
 
 
 # 5. workspace_describe 功能测试
@@ -197,11 +343,9 @@ def test_workspace_describe(mock_app):
 
 # 6. is_write 逻辑测试
 def test_is_write_logic():
-    # Original tools
-    assert is_write('create_pipeline') is True
-    assert is_write('configure_pipeline') is True
-    assert is_write('get_pipeline') is False
-    assert is_write('list_resources') is False
+    assert not is_write('present_setup_plan')
+    assert is_write('workspace_call', {'operation_id': 'pipeline.configure_local_agent'})
+    assert not is_write('workspace_call', {'operation_id': 'monitoring.operation_logs'})
 
     # Meta search / describe
     assert is_write('workspace_search', {'query': 'test'}) is False
@@ -225,8 +369,14 @@ def test_domains_overview_and_system_prompt(mock_app):
 
     # Progressive disclosure and dedicated tool guidance present
     assert '先 search，再 describe，最后 call' in prompt
-    assert 'configure_pipeline' in prompt
-    assert 'list_operation_logs' in prompt
+    assert 'pipeline.configure_local_agent' in prompt
+    assert 'list_resources' not in prompt
+    assert 'monitoring.operation_logs' in prompt
+    assert 'Built-in Workspace Assistant Skills' in prompt
+    assert 'langbot-mcp-ops' in prompt
+    assert 'assistant_skill_read' in prompt
+    assert 'assistant_todo' in prompt
+    assert 'src/langbot/pkg/api/http/service/assistant_skill_catalog/<skill-name>/SKILL.md' in prompt
 
     # Overview length constraint
     from langbot.pkg.api.application.granted_operations import (
@@ -312,7 +462,7 @@ async def test_workspace_call_write_approval_and_read_direct(assistant_env):
     assert pending_item['arguments']['operation_id'] == 'pipeline.copy'
     assert pending_item['operation']['id'] == 'pipeline.copy'
     assert pending_item['operation']['risk'] == 'write'
-    assert pending_item['operation']['label']['zh_Hans'] == '复制流水线'
+    assert pending_item['operation']['label']['zh_Hans'] == '复制聊天'
 
     # 2. User approves -> executes
     res_approve = await service.turn(ctx, conv['uuid'], 1, approved=True)
@@ -385,3 +535,107 @@ async def test_workspace_call_user_decline_does_not_execute(assistant_env):
     # Tool message reflects denial
     tool_msg = next(m for m in service.public_view(res_decline)['messages'] if m['role'] == 'tool')
     assert tool_msg['tool']['result']['status'] == 'denied'
+
+
+async def test_plugin_list_requires_matching_workspace_before_read(mock_app):
+    ctx = make_context()
+    mock_app.plugin_connector = SimpleNamespace(
+        require_workspace_context=AsyncMock(side_effect=ValueError('wrong workspace')), list_plugins=AsyncMock()
+    )
+    result = await workspace_call(mock_app, ctx, operation_id='plugin.list')
+    assert not result['ok']
+    mock_app.plugin_connector.require_workspace_context.assert_awaited_once_with(ctx)
+    mock_app.plugin_connector.list_plugins.assert_not_awaited()
+
+
+async def test_audit_log_filters_and_bounded_changes(mock_app):
+    ctx = make_context(audit=True)
+    op = 'monitoring.operation_logs'
+    service = WorkspaceSettingsService(mock_app)
+    row = {
+        'actor_name': 'Sam',
+        'action': 'update',
+        'resource_id': 'pipeline-1',
+        'integrity_ok': True,
+        'detail': 'private forensics',
+        'changes': [{'field': 'name', 'before': 'x' * 300, 'after': 'new'}] * 8,
+    }
+    service.query_logs = AsyncMock(
+        return_value={
+            'records': [row],
+            'total': 5,
+            'integrity_failed_count': 0,
+            'chain_failed_count': 0,
+            'tampered_count': 0,
+        }
+    )
+    mock_app.workspace_settings_service = service
+    filters = {'actor': 'user-1', 'action': 'update', 'resource_type': 'pipeline', 'search': 'rename'}
+    denied = await workspace_call(mock_app, make_context(), operation_id=op)
+    assert not denied['ok'] and denied['error']['code'] == 'not_found'
+    service.query_logs.assert_not_awaited()
+    result = await workspace_call(mock_app, ctx, operation_id=op, arguments={**filters, 'limit': 2})
+    service.query_logs.assert_awaited_once_with(
+        ctx.workspace_uuid,
+        limit=2,
+        search='rename',
+        action='update',
+        resource_type='pipeline',
+        actor_account_uuid='user-1',
+    )
+    page = result['result']
+    assert page['query'] == filters and page['returned'] == 1 and page['total'] == 5
+    record = page['records'][0]
+    assert (record['actor'], record['action'], record['resource_id'], record['integrity_ok']) == (
+        'Sam',
+        'update',
+        'pipeline-1',
+        True,
+    )
+    assert 'detail' not in record and len(record['changes']) == 6 and len(record['changes'][0]['before']) == 160
+
+
+async def test_configure_local_agent_preserves_runner_settings_and_validates_bindings(mock_app):
+    ctx = make_context()
+    service = mock_app.pipeline_service = PipelineService(mock_app)
+    runner = 'plugin:langbot-team/LocalAgent/default'
+    ai = {
+        'runner': {'id': runner, 'expire-time': 4},
+        'runner_config': {
+            runner: {'model': {'fallbacks': ['backup'], 'reasoning': {'level': 'low'}}},
+            'other': {'keep': True},
+        },
+    }
+    prefs = {'enable_all_plugins': False, 'plugins': []}
+    service.get_pipeline = AsyncMock(return_value={'config': {'ai': ai}, 'extensions_preferences': prefs})
+    service.update_pipeline = AsyncMock()
+    mock_app.model_mgr = SimpleNamespace(get_model_by_uuid=AsyncMock())
+    mock_app.knowledge_service = SimpleNamespace(get_knowledge_base=AsyncMock(return_value=None))
+    args = {
+        'pipeline_uuid': str(uuid4()),
+        'model_uuid': str(uuid4()),
+        'knowledge_base_uuids': [str(uuid4())],
+        'system_prompt': 'Help.',
+    }
+    op = 'pipeline.configure_local_agent'
+    missing = await workspace_call(mock_app, ctx, operation_id=op, arguments=args)
+    assert missing['error']['code'] == 'resource_not_found'
+    service.update_pipeline.assert_not_awaited()
+    mock_app.knowledge_service.get_knowledge_base.return_value = {}
+    result = await workspace_call(mock_app, ctx, operation_id=op, arguments=args)
+    assert result['url'] == f'/home/pipelines?id={args["pipeline_uuid"]}'
+    mock_app.model_mgr.get_model_by_uuid.assert_awaited_with(ctx, args['model_uuid'])
+    mock_app.knowledge_service.get_knowledge_base.assert_awaited_with(ctx, args['knowledge_base_uuids'][0])
+    update = service.update_pipeline.await_args.args[2]
+    assert update['extensions_preferences']['plugins'] == [{'author': 'langbot-team', 'name': 'LocalAgent'}]
+    assert update['config']['ai'] == {
+        'runner': {'id': runner, 'expire-time': 4},
+        'runner_config': {
+            'other': {'keep': True},
+            runner: {
+                'model': {'primary': args['model_uuid'], 'fallbacks': ['backup'], 'reasoning': {'level': 'low'}},
+                'prompt': [{'role': 'system', 'content': 'Help.'}],
+                'knowledge-bases': args['knowledge_base_uuids'],
+            },
+        },
+    }

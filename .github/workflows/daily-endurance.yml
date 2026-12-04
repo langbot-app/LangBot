@@ -16,20 +16,20 @@ on:
         type: boolean
         default: false
       workload:
-        description: 'Mixed business load or the finite fault/lifecycle contract pass'
+        description: 'Run all three lanes (mixed, contracts, faults), or a single lane (both aliases all)'
         type: choice
-        options: [mixed, contracts]
-        default: mixed
+        options: [all, both, mixed, contracts, faults]
+        default: all
       scenario_groups:
-        description: 'Contracts mode only: local groups, space separated; empty runs base cases'
+        description: 'Contracts lane: clean local groups (excludes faults), space separated; empty runs base cases'
         type: string
-        default: 'faults resources lifecycle plugins'
+        default: 'resources lifecycle plugins'
       extra_plugins:
-        description: 'Contracts mode only: additional source plugin paths'
+        description: 'Contracts lane: additional source plugin paths'
         type: string
         default: 'misc/EssentialCommands misc/FAQManager'
       restart_services:
-        description: 'Contracts mode only: check owned Core and Runtime restarts once'
+        description: 'Faults lane: check owned Core and Runtime restarts once'
         type: boolean
         default: true
 
@@ -73,6 +73,11 @@ jobs:
     if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
     uses: ./.github/workflows/test-migrations.yml
 
+  scheduled-tasks:
+    name: Scheduled tasks E2E and soak
+    if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
+    uses: ./.github/workflows/scheduled-tasks-e2e-soak.yml
+
   frontend:
     name: Full WebUI and browser regression
     if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
@@ -104,9 +109,16 @@ jobs:
     uses: ./.github/workflows/plugins-plugin-catalog.yml
 
   endurance:
-    name: Daily mixed load / weekly contracts
+    name: Daily mixed load, contracts, and fault drills
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      WORKLOAD: ${{ github.event_name == 'schedule' && 'all' || inputs.workload }}
+      SCENARIO_GROUPS: ${{ github.event_name == 'schedule' && 'resources lifecycle plugins' || inputs.scenario_groups }}
+      EXTRA_PLUGINS: ${{ github.event_name == 'schedule' && 'misc/EssentialCommands misc/FAQManager' || inputs.extra_plugins }}
+      RESTART_SERVICES: ${{ github.event_name == 'schedule' || inputs.restart_services }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,127 +131,217 @@ jobs:
           enable-cache: true
       - name: Install locked dependencies
         run: uv sync --dev --frozen
-      - name: Prepare CLI and sandbox image
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Prepare sandbox image
+        run: docker pull python:3.12-alpine
+      - name: Run daily mixed load, contracts, and fault drills
+        id: execute
         env:
-          GH_TOKEN: ${{ github.token }}
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
         run: |
-          mkdir -p .endurance-bin
-          gh release download v0.3.0 --repo langbot-app/langbot-cli --dir .endurance-bin \
-            --pattern lbctl_linux_amd64 --pattern checksums.txt
-          cd .endurance-bin
-          sha256sum --check --ignore-missing checksums.txt
-          chmod +x lbctl_linux_amd64
-          docker pull python:3.12-alpine
-      - name: Run mixed load or weekly contracts
-        env:
-          WORKLOAD: ${{ inputs.workload }}
-          SCENARIO_GROUPS: ${{ github.event_name == 'schedule' && 'faults resources lifecycle plugins' || inputs.scenario_groups }}
-          EXTRA_PLUGINS: ${{ github.event_name == 'schedule' && 'misc/EssentialCommands misc/FAQManager' || inputs.extra_plugins }}
-          RESTART_SERVICES: ${{ github.event_name == 'schedule' || inputs.restart_services }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            WORKLOAD=mixed
-            if [[ "$(TZ=Asia/Shanghai date +%u)" == 7 ]]; then WORKLOAD=contracts; fi
-          fi
-          args=()
           case "$WORKLOAD" in
-            mixed)
-              args+=(--suite endurance)
-              ;;
-            contracts)
-              read -r -a groups <<< "$SCENARIO_GROUPS"
-              read -r -a extras <<< "$EXTRA_PLUGINS"
-              args+=(--suite scenarios --scenario-groups "${groups[@]}" --extra-plugins "${extras[@]}")
-              if [[ "$RESTART_SERVICES" == true ]]; then args+=(--restart-services); fi
-              ;;
+            all|both|mixed|contracts|faults) ;;
             *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
           esac
-          mkdir -p .qa
+          mkdir -p .qa/daily
           printf '%s\n' "$WORKLOAD" > .qa/daily-workload.txt
-          uv run --no-sync python -m tools.entrypoints.regression_ci \
-            "${args[@]}" --lbctl .endurance-bin/lbctl_linux_amd64 --plugins plugins --output .qa/daily
+          rc=0
+          if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then
+            mkdir -p .qa/daily/mixed
+            printf 'mixed\n' > .qa/daily/mixed/daily-workload.txt
+            set +e
+            uv run --no-sync python -m tools.runners.regression_ci \
+              --suite endurance --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/mixed/run
+            mixed_rc=$?
+            set -e
+            if (( mixed_rc == 0 )); then
+              printf 'success\n' > .qa/daily/mixed/step-outcome.txt
+            else
+              printf 'failure\n' > .qa/daily/mixed/step-outcome.txt
+              rc=$mixed_rc
+            fi
+          fi
+          if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == contracts ]]; then
+            read -r -a groups <<< "$SCENARIO_GROUPS"
+            for group in "${groups[@]}"; do
+              if [[ "$group" == faults ]]; then
+                echo "The contracts lane excludes faults; use workload=faults or workload=all." >&2
+                exit 2
+              fi
+            done
+            read -r -a extras <<< "$EXTRA_PLUGINS"
+            args=(--suite scenarios --scenario-groups "${groups[@]}")
+            if (( ${#extras[@]} > 0 )); then args+=(--extra-plugins "${extras[@]}"); fi
+            mkdir -p .qa/daily/contracts
+            printf 'contracts\n' > .qa/daily/contracts/daily-workload.txt
+            set +e
+            uv run --no-sync python -m tools.runners.regression_ci \
+              "${args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/contracts/run \
+              --collect-coverage
+            contracts_rc=$?
+            set -e
+            if (( contracts_rc == 0 )); then
+              printf 'success\n' > .qa/daily/contracts/step-outcome.txt
+            else
+              printf 'failure\n' > .qa/daily/contracts/step-outcome.txt
+              rc=$contracts_rc
+            fi
+          fi
+          if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == faults ]]; then
+            fault_args=(--suite scenarios --scenario-groups faults)
+            if [[ "$RESTART_SERVICES" == true ]]; then fault_args+=(--restart-services); fi
+            mkdir -p .qa/daily/faults
+            printf 'faults\n' > .qa/daily/faults/daily-workload.txt
+            set +e
+            uv run --no-sync python -m tools.runners.regression_ci \
+              "${fault_args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/faults/run
+            faults_rc=$?
+            set -e
+            if (( faults_rc == 0 )); then
+              printf 'success\n' > .qa/daily/faults/step-outcome.txt
+            else
+              printf 'failure\n' > .qa/daily/faults/step-outcome.txt
+              rc=$faults_rc
+            fi
+          fi
+          exit "$rc"
       - name: Publish observations
         if: always()
+        env:
+          RUN_OUTCOME: ${{ steps.execute.outcome }}
         run: |
-          python - <<'PY_SUMMARY'
-          import json, os
-          from pathlib import Path
-
-          root = Path('.qa/daily')
-          def read(path):
-              source = root / path
-              return json.loads(source.read_text()) if source.exists() else {}
-
-          gate = read('gate/gate.json')
-          suite = read('gate/suite/summary.json')
-          manifest = read('plugins/manifest.json')
-          coverage = read('gate/suite/coverage.json')
-          mixed = read('gate/mixed.json')
-          profile = read('gate/suite/profile.json')
-          mode_path = root.parent / 'daily-workload.txt'
-          mode = mode_path.read_text().strip() if mode_path.exists() else 'legacy'
-          budget = 900 if mode == 'mixed' else 300 if mode == 'contracts' else 1860
-          passed = gate.get('passed') is True and suite.get('passed') is True and (mode != 'mixed' or mixed.get('passed') is True)
-          outer_failed = any(gate.get(key) for key in ('infrastructure_error', 'timed_out', 'resource_errors', 'coverage_errors'))
-          outcome = 'PASS' if passed else 'INCOMPLETE' if suite.get('outcome') == 'INCOMPLETE' and not outer_failed else 'FAIL / incomplete'
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
-              out.write(f"Daily regression: {outcome}\n\nCore: `{os.environ['GITHUB_SHA']}`.\n\n")
-              out.write(f"Workload: `{mode}`. One owned deployment per run; preparation precedes the execution guard.\n\n")
-              if mode == 'mixed':
-                  out.write(f"Configured mixed-load phases: `{profile.get('phases', 'not reported')}`. Execution guard: 900 seconds.\n\n")
-                  out.write(f"Mixed evidence: {mixed.get('outcome', 'missing')}; counts: `{mixed.get('counts', {})}`; Provider requests: `{mixed.get('provider_requests', {})}`; Box tool-event overlap: `{mixed.get('box_tool_event_overlap', 'not reported')}`.\n\n")
-                  for phase in suite.get('phases', []):
-                      out.write(f"Phase `{phase.get('name')}`: ledger closeout `{phase.get('ledger_closeout', {}).get('matched', 'not reported')}`; HTTP concurrency `{phase.get('http_concurrency', {})}`; resource/queue observations `{phase.get('resource_observations', {})}`.\n\n")
-              elif mode == 'contracts':
-                  out.write('One finite base/fault/resource/lifecycle/plugin contract pass under the 300-second guard, including selected owned-service restart checks. This pass does not establish sustained mixed-load behavior.\n\n')
-              else:
-                  out.write('One 1800-second scenario/resource budget, including 120 seconds reserved for drain/cleanup and 60 seconds for cooldown. The outer process guard is 1860 seconds; deployment and plugin installation precede the scenario clock.\n\n')
-              out.write('Real Core/Runtime/source plugins/Box; mock generation and embedding. Throughput/P95 are observations; business, health and resource failures still fail this non-required job.\n\n')
-              out.write(f"Enabled local groups: {gate.get('scenario_groups', 'not reported')}.\n\n")
-              restart = gate.get('restart_checks')
-              if restart:
-                  out.write(f"Owned-service restart checks: {restart.get('outcome', 'not reported')}; {restart.get('elapsed_seconds', 0):.2f}s, deducted from the shared budget. Resource baselines begin after restarts.\n\n")
-                  for error in restart.get('errors', []):
-                      out.write(f"Restart check error: {error}\n")
-              out.write(f"Plugin selection: `{manifest.get('selection', 'not reported')}`.\n\n")
-              for plugin in manifest.get('plugins', []):
-                  out.write(f"Plugin: `{plugin['id']}@{plugin['version']}`; installation readback: `{plugin.get('installed', 'not confirmed')}`.\n\n")
-              if mode != 'mixed':
-                  out.write(f"Required first pass complete: {suite.get('first_pass_complete', 'not reported')}; cycles: {len(suite.get('cycles', []))}; requests: {suite.get('requests', 'not reported')}.\n\n")
-                  out.write(f"Final ledger reconciliation: {suite.get('ledger_closeout', {}).get('matched', 'not reported')}.\n\n")
-                  data = suite.get('test_data', {})
-                  out.write(f"Observed conversations: {data.get('observed_conversations', 'not reported')}; AgentRuns: {data.get('observed_agent_runs', 'not reported')}; group sessions: {data.get('group_sessions', 'not reported')}; owned API resources: {data.get('owned_api_resources', 'not reported')}.\n\n")
-              if mode == 'mixed':
-                  out.write('One Workspace, three HTTP Bots and independent generation endpoints. Group-scoped Boxes must report distinct execution hostnames and observed tool-event overlap. This does not establish cross-Workspace isolation or real-provider capacity.\n\n')
-              elif mode == 'legacy':
-                  out.write('One Workspace; each pipeline reuses one Box per CI run. This does not test cross-group Box file isolation or tenant isolation.\n\n')
-              out.write('Upgrade/migration, credentialed providers, Skill persistence and other dedicated acceptance retain their separate execution requirements.\n\n')
-              observations = suite.get('observations', {})
-              if 'successful_requests_per_second' in observations:
-                  out.write(f"Successful throughput: {observations['successful_requests_per_second']:.3f} RPS.\n\n")
-              if observations.get('step_p95_seconds'):
-                  out.write('| Case | Full-step P95 (s) |\n|---|---:|\n')
-                  for name, p95 in observations['step_p95_seconds'].items():
-                      out.write(f"| {name} | {p95} |\n")
-              for kind, values in coverage.get('kinds', {}).items():
-                  out.write(f"\n{kind} behavior evidence: {values['decided']} / {values['total']}; statuses: {values['status']}.\n")
-              if suite.get('resources', {}).get('targets'):
-                  out.write('\n| Resource | Metric | Retained growth | Allowance |\n|---|---|---:|---:|\n')
-                  for target, metrics in suite['resources']['targets'].items():
-                      for metric, values in metrics.items():
-                          out.write(f"| {target} | {metric} | {values.get('growth', 'unavailable')} | {values.get('allowance', 'unavailable')} |\n")
-              errors = list(suite.get('errors', [])) + list(gate.get('resource_errors', [])) + list(gate.get('coverage_errors', [])) + list(mixed.get('errors', []))
-              if gate.get('timed_out'):
-                  errors.append(f'Suite exceeded its {budget}-second outer process guard.')
-              if gate.get('infrastructure_error'):
-                  errors.append(gate['infrastructure_error'])
-              if not gate or not suite:
-                  errors.append('Missing verdict; inspect preparation and service logs.')
-              for error in errors:
-                  out.write(f"\n- {error}\n")
-          if not passed:
-              raise SystemExit('Daily regression failed or its required verdict is missing')
-          PY_SUMMARY
+          lanes=()
+          case "$WORKLOAD" in
+            all|both) lanes=(mixed contracts faults) ;;
+            mixed|contracts|faults) lanes=("$WORKLOAD") ;;
+            *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
+          esac
+          status=0
+          for lane in "${lanes[@]}"; do
+            outcome="$RUN_OUTCOME"
+            if [ -f ".qa/daily/$lane/step-outcome.txt" ]; then
+              outcome="$(tr -d '\r\n' < ".qa/daily/$lane/step-outcome.txt")"
+            fi
+            printf '\n### Daily %s workload\n\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
+            set +e
+            python -m tools.runners.regression_report daily ".qa/daily/$lane/run" \
+              --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
+            lane_rc=$?
+            set -e
+            if (( lane_rc != 0 )); then status=$lane_rc; fi
+          done
+          exit "$status"
+      - name: Publish blackbox contract coverage dashboard
+        if: always()
+        run: |
+          lanes=()
+          case "$WORKLOAD" in
+            all|both) lanes=(mixed contracts faults) ;;
+            mixed|contracts|faults) lanes=("$WORKLOAD") ;;
+            *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
+          esac
+          run_args=()
+          http_log_args=()
+          missing_lanes=()
+          for lane in "${lanes[@]}"; do
+            suite_dir=".qa/daily/$lane/run/gate/suite"
+            if [ -f "$suite_dir/profile.json" ]; then
+              run_args+=(--run "$suite_dir")
+            else
+              missing_lanes+=("$lane")
+            fi
+            if [ -f ".qa/daily/$lane/run/restart-checks/profile.json" ]; then
+              run_args+=(--run ".qa/daily/$lane/run/restart-checks")
+            fi
+            if [ -f ".qa/daily/$lane/run/core.log" ]; then
+              http_log_args+=(--http-log ".qa/daily/$lane/run/core.log")
+            fi
+          done
+          if (( ${#run_args[@]} == 0 )); then
+            echo "No suite coverage evidence produced for workload=$WORKLOAD" >&2
+            exit 1
+          fi
+          set +e
+          python -m tools.runners.regression_coverage \
+            "${run_args[@]}" "${http_log_args[@]}" --output .qa/daily/coverage
+          status=$?
+          set -e
+          if [ -f .qa/daily/coverage/coverage.md ]; then
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+            cat .qa/daily/coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if (( ${#missing_lanes[@]} > 0 )); then
+            echo "Missing suite coverage evidence for lane(s): ${missing_lanes[*]}" >&2
+            exit 1
+          fi
+          exit "$status"
+      - name: Publish E2E Core coverage report
+        if: always() && (github.event_name == 'schedule' || inputs.workload == 'all' || inputs.workload == 'both' || inputs.workload == 'contracts')
+        run: |
+          coverage_json=.qa/daily/contracts/run/gate/e2e-coverage.json
+          if [ ! -f "$coverage_json" ]; then
+            echo "E2E coverage JSON is missing: $coverage_json" >&2
+            exit 1
+          fi
+          uv run --no-sync python -m tools.runners.e2e_coverage_report \
+            --coverage-json "$coverage_json" \
+            --module-graph scripts/gates/module_graph.json \
+            --storage-boundaries scripts/gates/storage_boundaries_readiness.json \
+            --output .qa/daily/e2e-coverage
+          printf '\n' >> "$GITHUB_STEP_SUMMARY"
+          cat .qa/daily/e2e-coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Scan service logs
+        if: always()
+        run: |
+          shopt -s nullglob
+          lanes=()
+          case "$WORKLOAD" in
+            all|both) lanes=(mixed contracts faults) ;;
+            mixed|contracts|faults) lanes=("$WORKLOAD") ;;
+            *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
+          esac
+          status=0
+          for lane in "${lanes[@]}"; do
+            run_dir=".qa/daily/$lane/run"
+            for file in "$run_dir/.private/data/logs/"*.log.wf*; do cp "$file" "$run_dir/"; done
+            logs=("$run_dir/core.log" "$run_dir/runtime.log" "$run_dir/box.log")
+            present_logs=()
+            lane_missing=0
+            for log in "${logs[@]}"; do
+              if [ -s "$log" ]; then
+                present_logs+=("$log")
+              else
+                echo "Expected non-empty service log missing for $lane: $log" >&2
+                lane_missing=1
+              fi
+            done
+            if (( ${#present_logs[@]} == 0 )); then
+              status=1
+              continue
+            fi
+            allowlist="tools/log_scan_allowlist.yaml"
+            if [[ "$lane" == faults ]]; then
+              allowlist="tools/log_scan_fault_allowlist.yaml"
+            fi
+            set +e
+            uv run --no-sync python -m tools.runners.log_scan \
+              --input "${present_logs[@]}" \
+              --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+              --output "$run_dir"
+            lane_rc=$?
+            set -e
+            if [ -f "$run_dir/log-anomalies.md" ]; then
+              printf '\n### Service logs (%s)\n\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
+              cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if (( lane_rc != 0 )); then
+              status=$lane_rc
+            elif (( lane_missing != 0 )); then
+              status=1
+            fi
+          done
+          exit "$status"
       - name: Preserve verdicts and observations
         if: always()
         uses: actions/upload-artifact@v4
@@ -247,35 +349,51 @@ jobs:
           name: daily-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             .qa/daily-workload.txt
-            .qa/daily/gate/mixed.json
-            .qa/daily/gate/gate.json
-            .qa/daily/gate/resources.jsonl
-            .qa/daily/gate/suite.log
-            .qa/daily/gate/suite/summary.json
-            .qa/daily/gate/suite/cases.json
-            .qa/daily/gate/suite/health.json
-            .qa/daily/gate/suite/cleanup-checks.json
-            .qa/daily/gate/suite/resources.jsonl
-            .qa/daily/gate/suite/*/summary.json
-            .qa/daily/gate/suite/*/requests.jsonl
-            .qa/daily/gate/suite/*/resources.jsonl
-            .qa/daily/gate/suite/profile.json
-            .qa/daily/gate/suite/workload.json
-            .qa/daily/gate/suite/cycles.json
-            .qa/daily/gate/suite/execution.json
-            .qa/daily/gate/suite/coverage.json
-            .qa/daily/gate/suite/coverage.md
-            .qa/daily/plugins/manifest.json
-            .qa/daily/plugins/*-build.log
-            .qa/daily/restart-checks/profile.json
-            .qa/daily/restart-checks/cases.json
-            .qa/daily/restart-checks/summary.json
-            .qa/daily/restart-checks/coverage.json
-            .qa/daily/restart-checks/coverage.md
-            .qa/daily/restart-checks/cleanup-checks.json
-            .qa/daily/restart-checks/owned.json
-            .qa/daily/*.log
-            .qa/daily/*-requests.jsonl
+            .qa/daily/*/daily-workload.txt
+            .qa/daily/*/step-outcome.txt
+            .qa/daily/coverage/coverage.json
+            .qa/daily/coverage/coverage.md
+            .qa/daily/e2e-coverage/e2e-coverage-report.json
+            .qa/daily/e2e-coverage/e2e-coverage-report.md
+            .qa/daily/contracts/run/gate/e2e-coverage.json
+            .qa/daily/contracts/run/gate/e2e-coverage-errors.json
+            .qa/daily/*/run/gate/mixed.json
+            .qa/daily/*/run/gate/gate.json
+            .qa/daily/*/run/gate/run-manifest.json
+            .qa/daily/*/run/gate/trace-index.json
+            .qa/daily/*/run/gate/observations.jsonl
+            .qa/daily/*/run/gate/actions.jsonl
+            .qa/daily/*/run/gate/**/actions.jsonl
+            .qa/daily/*/run/gate/resources.jsonl
+            .qa/daily/*/run/gate/suite.log
+            .qa/daily/*/run/gate/suite/summary.json
+            .qa/daily/*/run/gate/suite/cases.json
+            .qa/daily/*/run/gate/suite/expected-log-anomalies.json
+            .qa/daily/*/run/gate/suite/health.json
+            .qa/daily/*/run/gate/suite/cleanup-checks.json
+            .qa/daily/*/run/gate/suite/resources.jsonl
+            .qa/daily/*/run/gate/suite/*/summary.json
+            .qa/daily/*/run/gate/suite/*/requests.jsonl
+            .qa/daily/*/run/gate/suite/*/resources.jsonl
+            .qa/daily/*/run/gate/suite/profile.json
+            .qa/daily/*/run/gate/suite/workload.json
+            .qa/daily/*/run/gate/suite/cycles.json
+            .qa/daily/*/run/gate/suite/execution.json
+            .qa/daily/*/run/gate/suite/coverage.json
+            .qa/daily/*/run/gate/suite/coverage.md
+            .qa/daily/*/run/plugins/manifest.json
+            .qa/daily/*/run/plugins/*-build.log
+            .qa/daily/*/run/restart-checks/profile.json
+            .qa/daily/*/run/restart-checks/cases.json
+            .qa/daily/*/run/restart-checks/summary.json
+            .qa/daily/*/run/restart-checks/coverage.json
+            .qa/daily/*/run/restart-checks/coverage.md
+            .qa/daily/*/run/restart-checks/cleanup-checks.json
+            .qa/daily/*/run/restart-checks/owned.json
+            .qa/daily/*/run/*.log
+            .qa/daily/*/run/*.log.wf*
+            .qa/daily/*/run/log-anomalies.*
+            .qa/daily/*/run/*-requests.jsonl
           if-no-files-found: warn
           retention-days: 30
 
@@ -287,6 +405,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: ./.github/actions/run-api-contracts
+        with:
+          collect-coverage: 'true'
+
+  state-isolation-contracts:
+    name: Daily state, isolation, CLI, and plugin-lifecycle contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -295,80 +428,651 @@ jobs:
           enable-cache: true
       - name: Install locked dependencies
         run: uv sync --dev --frozen
-      - name: Prepare CLI and sandbox image
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Prepare sandbox image
+        run: docker pull python:3.12-alpine
+      - name: Run daily state, isolation, CLI, and plugin-lifecycle suites
+        id: execute
         env:
-          GH_TOKEN: ${{ github.token }}
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
         run: |
-          mkdir -p .api-bin
-          gh release download v0.3.0 --repo langbot-app/langbot-cli --dir .api-bin \
-            --pattern lbctl_linux_amd64 --pattern checksums.txt
-          cd .api-bin
-          sha256sum --check --ignore-missing checksums.txt
-          chmod +x lbctl_linux_amd64
-          docker pull python:3.12-alpine
-      - name: Run API contracts
+          suites=(state isolation cli plugin-lifecycle)
+          mkdir -p .qa/daily-state-isolation
+          printf '%s\n' "${suites[@]}" > .qa/daily-state-isolation/suites.txt
+          rc=0
+          for suite in "${suites[@]}"; do
+            mkdir -p ".qa/daily-state-isolation/$suite"
+            printf '%s\n' "$suite" > ".qa/daily-state-isolation/$suite/daily-workload.txt"
+            set +e
+            uv run --no-sync python -m tools.runners.regression_ci \
+              --suite "$suite" --collect-coverage --lbctl "$LBCTL_BIN" --plugins plugins \
+              --output ".qa/daily-state-isolation/$suite/run"
+            suite_rc=$?
+            set -e
+            if (( suite_rc == 0 )); then
+              printf 'success\n' > ".qa/daily-state-isolation/$suite/step-outcome.txt"
+            else
+              printf 'failure\n' > ".qa/daily-state-isolation/$suite/step-outcome.txt"
+              rc=$suite_rc
+            fi
+          done
+          exit "$rc"
+      - name: Publish observations
+        if: always()
+        env:
+          RUN_OUTCOME: ${{ steps.execute.outcome }}
         run: |
-          uv run --no-sync python -m tools.entrypoints.regression_ci \
-            --suite api --api-seed "$GITHUB_RUN_ID" \
-            --lbctl .api-bin/lbctl_linux_amd64 --plugins plugins --output .qa/api
-      - name: Publish API result
+          suites=(state isolation cli plugin-lifecycle)
+          status=0
+          for suite in "${suites[@]}"; do
+            outcome="$RUN_OUTCOME"
+            if [ -f ".qa/daily-state-isolation/$suite/step-outcome.txt" ]; then
+              outcome="$(tr -d '\r\n' < ".qa/daily-state-isolation/$suite/step-outcome.txt")"
+            fi
+            printf '\n### Daily %s workload\n\n' "$suite" >> "$GITHUB_STEP_SUMMARY"
+            set +e
+            python -m tools.runners.regression_report daily ".qa/daily-state-isolation/$suite/run" \
+              --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
+            suite_rc=$?
+            set -e
+            if (( suite_rc != 0 )); then status=$suite_rc; fi
+          done
+          exit "$status"
+      - name: Scan service logs
         if: always()
         run: |
-          python - <<'PY_SUMMARY'
-          import json, os
-          from pathlib import Path
-
-          root = Path('.qa/api')
-          def read(path):
-              source = root / path
-              return json.loads(source.read_text()) if source.exists() else {}
-
-          gate = read('gate/gate.json')
-          suite = read('gate/suite/summary.json')
-          coverage = read('gate/suite/coverage.json')
-          manifest = read('plugins/manifest.json')
-          passed = gate.get('passed') is True and suite.get('passed') is True
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
-              out.write(f"Daily API contracts: {'PASS' if passed else 'FAIL / incomplete'}\n\n")
-              out.write(f"Core: `{os.environ['GITHUB_SHA']}`; shuffle seed: `{gate.get('api_seed', os.environ['GITHUB_RUN_ID'])}`.\n\n")
-              out.write('Fixed order followed by a seeded chain shuffle, with sequential operations inside each chain. The execution guard is 600 seconds; dependency and service preparation is separate. This job is not a required PR check.\n\n')
-              out.write(f"Cases: {suite.get('requests', 'not reported')}; statuses: {suite.get('status', 'not reported')}; suite execution: {suite.get('elapsed_seconds', 'not reported')}s.\n\n")
-              out.write(f"API behavior contracts: {coverage.get('areas', {}).get('api', 'not reported')}.\n\n")
-              out.write(f"Observed HTTP route templates (including preparation): {len(coverage['http_observations']['routes']) if 'http_observations' in coverage else 'not reported'}. A route hit does not establish all behavior behind it.\n\n")
-              for plugin in manifest.get('plugins', []):
-                  out.write(f"Plugin: `{plugin['id']}@{plugin['version']}`; installation readback: `{plugin.get('installed', 'not confirmed')}`.\n\n")
-              errors = list(suite.get('errors', [])) + list(gate.get('resource_errors', [])) + list(gate.get('coverage_errors', []))
-              if gate.get('timed_out'):
-                  errors.append('API suite exceeded its 600-second outer process guard.')
-              if gate.get('infrastructure_error'):
-                  errors.append(gate['infrastructure_error'])
-              if not gate or not suite:
-                  errors.append('Missing verdict; inspect preparation and service logs.')
-              for error in errors:
-                  out.write(f"- {error}\n")
-          if not passed:
-              raise SystemExit('Daily API regression failed or its required verdict is missing')
-          PY_SUMMARY
-      - name: Preserve API verdicts and evidence
+          shopt -s nullglob
+          suites=(state isolation cli plugin-lifecycle)
+          status=0
+          for suite in "${suites[@]}"; do
+            run_dir=".qa/daily-state-isolation/$suite/run"
+            for file in "$run_dir/.private/data/logs/"*.log.wf*; do cp "$file" "$run_dir/"; done
+            logs=("$run_dir/core.log" "$run_dir/runtime.log" "$run_dir/box.log")
+            present_logs=()
+            suite_missing=0
+            for log in "${logs[@]}"; do
+              if [ -s "$log" ]; then
+                present_logs+=("$log")
+              else
+                echo "Expected non-empty service log missing for $suite: $log" >&2
+                suite_missing=1
+              fi
+            done
+            if (( ${#present_logs[@]} == 0 )); then
+              status=1
+              continue
+            fi
+            allowlist="tools/log_scan_allowlist.yaml"
+            if [[ "$suite" == state ]]; then
+              allowlist="tools/log_scan_fault_allowlist.yaml"
+            fi
+            set +e
+            uv run --no-sync python -m tools.runners.log_scan \
+              --input "${present_logs[@]}" \
+              --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+              --output "$run_dir"
+            suite_rc=$?
+            set -e
+            if [ -f "$run_dir/log-anomalies.md" ]; then
+              printf '\n### Service logs (%s)\n\n' "$suite" >> "$GITHUB_STEP_SUMMARY"
+              cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if (( suite_rc != 0 )); then
+              status=$suite_rc
+            elif (( suite_missing != 0 )); then
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Preserve state, isolation, CLI, and plugin-lifecycle evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: daily-api-${{ github.run_id }}-${{ github.run_attempt }}
+          name: daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            .qa/api/gate/gate.json
-            .qa/api/gate/resources.jsonl
-            .qa/api/gate/suite.log
-            .qa/api/gate/suite/summary.json
-            .qa/api/gate/suite/profile.json
-            .qa/api/gate/suite/cases.json
-            .qa/api/gate/suite/health.json
-            .qa/api/gate/suite/cleanup-checks.json
-            .qa/api/gate/suite/resource-case-*.json
-            .qa/api/gate/suite/coverage.json
-            .qa/api/gate/suite/coverage.md
-            .qa/api/plugins/manifest.json
-            .qa/api/plugins/*-build.log
-            .qa/api/*.log
+            .qa/daily-state-isolation/suites.txt
+            .qa/daily-state-isolation/*/daily-workload.txt
+            .qa/daily-state-isolation/*/step-outcome.txt
+            .qa/daily-state-isolation/*/run/gate/gate.json
+            .qa/daily-state-isolation/*/run/gate/e2e-coverage.json
+            .qa/daily-state-isolation/*/run/gate/e2e-coverage-errors.json
+            .qa/daily-state-isolation/*/run/gate/run-manifest.json
+            .qa/daily-state-isolation/*/run/gate/trace-index.json
+            .qa/daily-state-isolation/*/run/gate/observations.jsonl
+            .qa/daily-state-isolation/*/run/gate/actions.jsonl
+            .qa/daily-state-isolation/*/run/gate/**/actions.jsonl
+            .qa/daily-state-isolation/*/run/gate/resources.jsonl
+            .qa/daily-state-isolation/*/run/gate/suite.log
+            .qa/daily-state-isolation/*/run/gate/suite/summary.json
+            .qa/daily-state-isolation/*/run/gate/suite/cases.json
+            .qa/daily-state-isolation/*/run/gate/suite/expected-log-anomalies.json
+            .qa/daily-state-isolation/*/run/gate/suite/health.json
+            .qa/daily-state-isolation/*/run/gate/suite/cleanup-checks.json
+            .qa/daily-state-isolation/*/run/gate/suite/resources.jsonl
+            .qa/daily-state-isolation/*/run/gate/suite/profile.json
+            .qa/daily-state-isolation/*/run/gate/suite/coverage.json
+            .qa/daily-state-isolation/*/run/gate/suite/coverage.md
+            .qa/daily-state-isolation/*/run/plugins/manifest.json
+            .qa/daily-state-isolation/*/run/plugins/*-build.log
+            .qa/daily-state-isolation/*/run/*.log
+            .qa/daily-state-isolation/*/run/*.log.wf*
+            .qa/daily-state-isolation/*/run/log-anomalies.*
+            .qa/daily-state-isolation/*/run/*-requests.jsonl
+          if-no-files-found: warn
+          retention-days: 30
+
+  fuzz-contracts:
+    name: Daily stateful and negative API fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Prepare sandbox image
+        run: docker pull python:3.12-alpine
+      - name: Run daily stateful and negative API fuzzing
+        id: execute
+        env:
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+        run: |
+          mkdir -p .qa/daily-fuzz
+          printf 'fuzz\n' > .qa/daily-fuzz/daily-workload.txt
+          rc=0
+          uv run --no-sync python -m tools.runners.regression_ci \
+            --suite fuzz --fuzz-seed "$GITHUB_RUN_ID" --collect-coverage --lbctl "$LBCTL_BIN" \
+            --plugins plugins --output .qa/daily-fuzz/run || rc=$?
+          outcome=success
+          if (( rc != 0 )); then outcome=failure; fi
+          echo "$outcome" > .qa/daily-fuzz/step-outcome.txt
+          exit "$rc"
+      - name: Publish observations
+        if: always()
+        env:
+          RUN_OUTCOME: ${{ steps.execute.outcome }}
+        run: |
+          outcome="$RUN_OUTCOME"
+          if [[ -f .qa/daily-fuzz/step-outcome.txt ]]; then outcome=$(<.qa/daily-fuzz/step-outcome.txt); fi
+          printf '\n### Daily fuzz workload\n\n' >> "$GITHUB_STEP_SUMMARY"
+          python -m tools.runners.regression_report daily .qa/daily-fuzz/run \
+            --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish blackbox contract coverage dashboard
+        if: always()
+        run: |
+          rc=0
+          python -m tools.runners.regression_coverage --run .qa/daily-fuzz/run/gate/suite \
+            --http-log .qa/daily-fuzz/run/core.log --output .qa/daily-fuzz/coverage || rc=$?
+          cat .qa/daily-fuzz/coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Publish E2E Core coverage report
+        if: always()
+        run: |
+          gate=.qa/daily-fuzz/run/gate
+          if [[ -f "$gate/e2e-coverage-errors.json" || ! -s "$gate/e2e-coverage.json" ]]; then
+            echo "Missing or incomplete fuzz Core coverage in $gate" >&2
+            exit 1
+          fi
+          python -m tools.runners.e2e_coverage_report --coverage-json "$gate/e2e-coverage.json" \
+            --output .qa/daily-fuzz/coverage
+          cat .qa/daily-fuzz/coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Scan service logs
+        if: always()
+        run: |
+          shopt -s nullglob
+          run_dir=.qa/daily-fuzz/run
+          for file in "$run_dir/.private/data/logs/"*.log.wf*; do cp "$file" "$run_dir/"; done
+          logs=()
+          rc=0
+          for log in core runtime box; do
+            if [[ -s "$run_dir/$log.log" ]]; then
+              logs+=("$run_dir/$log.log")
+            else
+              echo "Expected non-empty service log missing: $run_dir/$log.log" >&2
+              rc=1
+            fi
+          done
+          if (( ${#logs[@]} == 0 )); then exit 1; fi
+          uv run --no-sync python -m tools.runners.log_scan --input "${logs[@]}" \
+            --allowlist tools/log_scan_allowlist.yaml --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+            --output "$run_dir" || rc=$?
+          cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Preserve fuzz verdicts, observations, and coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-fuzz-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: |
+            .qa/daily-fuzz/daily-workload.txt
+            .qa/daily-fuzz/step-outcome.txt
+            .qa/daily-fuzz/coverage/*
+            .qa/daily-fuzz/run/gate/e2e-coverage.json
+            .qa/daily-fuzz/run/gate/e2e-coverage-errors.json
+            .qa/daily-fuzz/run/gate/gate.json
+            .qa/daily-fuzz/run/gate/suite/*
+            !.qa/daily-fuzz/run/gate/suite/**/.private/**
+            .qa/daily-fuzz/run/gate/suite.log
+            .qa/daily-fuzz/run/gate/*.jsonl
+            .qa/daily-fuzz/run/gate/run-manifest.json
+            .qa/daily-fuzz/run/gate/trace-index.json
+            .qa/daily-fuzz/run/plugins/manifest.json
+            .qa/daily-fuzz/run/plugins/*-build.log
+            .qa/daily-fuzz/run/*.log
+            .qa/daily-fuzz/run/*.log.wf*
+            .qa/daily-fuzz/run/log-anomalies.*
+            .qa/daily-fuzz/run/*-requests.jsonl
+          if-no-files-found: warn
+          retention-days: 30
+
+  postgres-endurance:
+    name: Daily PostgreSQL mixed load and durable state
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      # Disposable loopback-only CI service credentials, never external accounts.
+      PG_USER: postgres
+      PG_PASSWORD: langbot_daily_pg
+      PG_MIXED_DB: langbot_daily_pg_mixed
+      PG_STATE_DB: langbot_daily_pg_state
+    services:
+      postgres:
+        # Release migration 0013 installs the pgvector extension in the shared
+        # business database; Daily PG endurance exercises the same image.
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: langbot_daily_pg
+          POSTGRES_DB: langbot_daily_pg_mixed
+          TZ: UTC
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd="pg_isready -U postgres -d langbot_daily_pg_mixed"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Prepare sandbox image
+        run: docker pull python:3.12-alpine
+      - name: Prepare isolated PostgreSQL databases
+        run: |
+          docker exec -e PGPASSWORD="$PG_PASSWORD" "${{ job.services.postgres.id }}" \
+            psql -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE ${PG_STATE_DB};"
+          max_conns="$(docker exec -e PGPASSWORD="$PG_PASSWORD" "${{ job.services.postgres.id }}" \
+            psql -U "$PG_USER" -d postgres -At -c 'SHOW max_connections;')"
+          echo "PostgreSQL max_connections=${max_conns}"
+          if (( max_conns < 100 )); then
+            echo "PostgreSQL max_connections (${max_conns}) is below the 100-connection safety floor" >&2
+            exit 1
+          fi
+      - name: Run daily PostgreSQL mixed load and durable state suites
+        id: execute
+        env:
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+        run: |
+          lanes=(mixed state)
+          mkdir -p .qa/daily-pg
+          printf '%s\n' "${lanes[@]}" > .qa/daily-pg/suites.txt
+          rc=0
+
+          mkdir -p .qa/daily-pg/mixed
+          printf 'mixed\n' > .qa/daily-pg/mixed/daily-workload.txt
+          set +e
+          uv run --no-sync python -m tools.runners.regression_ci \
+            --suite endurance \
+            --database-url "postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_MIXED_DB}" \
+            --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily-pg/mixed/run
+          mixed_rc=$?
+          set -e
+          if (( mixed_rc == 0 )); then
+            printf 'success\n' > .qa/daily-pg/mixed/step-outcome.txt
+          else
+            printf 'failure\n' > .qa/daily-pg/mixed/step-outcome.txt
+            rc=$mixed_rc
+          fi
+
+          mkdir -p .qa/daily-pg/state
+          printf 'state\n' > .qa/daily-pg/state/daily-workload.txt
+          set +e
+          uv run --no-sync python -m tools.runners.regression_ci \
+            --suite state --collect-coverage \
+            --database-url "postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_STATE_DB}" \
+            --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily-pg/state/run
+          state_rc=$?
+          set -e
+          if (( state_rc == 0 )); then
+            printf 'success\n' > .qa/daily-pg/state/step-outcome.txt
+          else
+            printf 'failure\n' > .qa/daily-pg/state/step-outcome.txt
+            rc=$state_rc
+          fi
+
+          exit "$rc"
+      - name: Publish observations
+        if: always()
+        env:
+          RUN_OUTCOME: ${{ steps.execute.outcome }}
+        run: |
+          lanes=(mixed state)
+          status=0
+          for lane in "${lanes[@]}"; do
+            outcome="$RUN_OUTCOME"
+            if [ -f ".qa/daily-pg/$lane/step-outcome.txt" ]; then
+              outcome="$(tr -d '\r\n' < ".qa/daily-pg/$lane/step-outcome.txt")"
+            fi
+            printf '\n### Daily PostgreSQL %s workload\n\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
+            set +e
+            python -m tools.runners.regression_report daily ".qa/daily-pg/$lane/run" \
+              --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
+            lane_rc=$?
+            set -e
+            if (( lane_rc != 0 )); then status=$lane_rc; fi
+          done
+          exit "$status"
+      - name: Scan service logs
+        if: always()
+        run: |
+          shopt -s nullglob
+          lanes=(mixed state)
+          status=0
+          for lane in "${lanes[@]}"; do
+            run_dir=".qa/daily-pg/$lane/run"
+            for file in "$run_dir/.private/data/logs/"*.log.wf*; do cp "$file" "$run_dir/"; done
+            logs=("$run_dir/core.log" "$run_dir/runtime.log" "$run_dir/box.log")
+            present_logs=()
+            lane_missing=0
+            for log in "${logs[@]}"; do
+              if [ -s "$log" ]; then
+                present_logs+=("$log")
+              else
+                echo "Expected non-empty service log missing for pg-$lane: $log" >&2
+                lane_missing=1
+              fi
+            done
+            if (( ${#present_logs[@]} == 0 )); then
+              status=1
+              continue
+            fi
+            allowlist="tools/log_scan_allowlist.yaml"
+            if [[ "$lane" == state ]]; then
+              allowlist="tools/log_scan_fault_allowlist.yaml"
+            fi
+            set +e
+            uv run --no-sync python -m tools.runners.log_scan \
+              --input "${present_logs[@]}" \
+              --allowlist "$allowlist" --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" \
+              --output "$run_dir"
+            lane_rc=$?
+            set -e
+            if [ -f "$run_dir/log-anomalies.md" ]; then
+              printf '\n### Service logs (pg-%s)\n\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
+              cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if (( lane_rc != 0 )); then
+              status=$lane_rc
+            elif (( lane_missing != 0 )); then
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Preserve PostgreSQL endurance and durable state evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-pg-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/daily-pg/suites.txt
+            .qa/daily-pg/*/daily-workload.txt
+            .qa/daily-pg/*/step-outcome.txt
+            .qa/daily-pg/*/run/gate/mixed.json
+            .qa/daily-pg/*/run/gate/gate.json
+            .qa/daily-pg/state/run/gate/e2e-coverage.json
+            .qa/daily-pg/state/run/gate/e2e-coverage-errors.json
+            .qa/daily-pg/*/run/gate/run-manifest.json
+            .qa/daily-pg/*/run/gate/trace-index.json
+            .qa/daily-pg/*/run/gate/observations.jsonl
+            .qa/daily-pg/*/run/gate/actions.jsonl
+            .qa/daily-pg/*/run/gate/**/actions.jsonl
+            .qa/daily-pg/*/run/gate/resources.jsonl
+            .qa/daily-pg/*/run/gate/suite.log
+            .qa/daily-pg/*/run/gate/suite/summary.json
+            .qa/daily-pg/*/run/gate/suite/cases.json
+            .qa/daily-pg/*/run/gate/suite/expected-log-anomalies.json
+            .qa/daily-pg/*/run/gate/suite/health.json
+            .qa/daily-pg/*/run/gate/suite/cleanup-checks.json
+            .qa/daily-pg/*/run/gate/suite/resources.jsonl
+            .qa/daily-pg/*/run/gate/suite/*/summary.json
+            .qa/daily-pg/*/run/gate/suite/*/requests.jsonl
+            .qa/daily-pg/*/run/gate/suite/*/resources.jsonl
+            .qa/daily-pg/*/run/gate/suite/profile.json
+            .qa/daily-pg/*/run/gate/suite/workload.json
+            .qa/daily-pg/*/run/gate/suite/cycles.json
+            .qa/daily-pg/*/run/gate/suite/execution.json
+            .qa/daily-pg/*/run/gate/suite/coverage.json
+            .qa/daily-pg/*/run/gate/suite/coverage.md
+            .qa/daily-pg/*/run/plugins/manifest.json
+            .qa/daily-pg/*/run/plugins/*-build.log
+            .qa/daily-pg/*/run/*.log
+            .qa/daily-pg/*/run/*.log.wf*
+            .qa/daily-pg/*/run/log-anomalies.*
+            .qa/daily-pg/*/run/*-requests.jsonl
+          if-no-files-found: warn
+          retention-days: 30
+
+  coverage:
+    name: Daily blackbox contract coverage dashboard
+    if: always()
+    needs:
+      - endurance
+      - api-contracts
+      - state-isolation-contracts
+      - fuzz-contracts
+      - postgres-endurance
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WORKLOAD: ${{ github.event_name == 'schedule' && 'all' || inputs.workload }}
+      RESTART_SERVICES: ${{ github.event_name == 'schedule' || inputs.restart_services }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download daily endurance artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/daily
+      - name: Download daily API artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-api-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/api
+      - name: Download daily state and isolation artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-state-isolation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/state-isolation
+      - name: Download daily fuzz artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-fuzz-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/fuzz
+      - name: Download daily PostgreSQL artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-pg-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/pg
+      - name: Aggregate unified daily blackbox coverage dashboard
+        run: |
+          run_args=()
+          http_log_args=()
+          missing_suites=()
+          cov_files=()
+          coverage_errors=()
+
+          resolve_suite_root() {
+            for candidate in "$@"; do
+              if [ -d "$candidate/gate" ]; then
+                printf '%s\n' "$candidate"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          add_suite() {
+            local label=$1 collect=$2 run_dir
+            shift 2
+            if ! run_dir="$(resolve_suite_root "$@")"; then
+              missing_suites+=("$label")
+              if [[ "$collect" == true ]]; then coverage_errors+=("$label: missing artifact"); fi
+              return
+            fi
+            if [[ "$collect" == true ]]; then
+              if [[ -f "$run_dir/gate/e2e-coverage-errors.json" ]]; then
+                coverage_errors+=("$label: $run_dir/gate/e2e-coverage-errors.json")
+              elif [[ ! -s "$run_dir/gate/e2e-coverage.json" ]]; then
+                coverage_errors+=("$label: missing $run_dir/gate/e2e-coverage.json")
+              else
+                cov_files+=("$run_dir/gate/e2e-coverage.json")
+              fi
+            fi
+            if [[ ! -f "$run_dir/gate/suite/profile.json" ]]; then
+              missing_suites+=("$label")
+              return
+            fi
+            run_args+=(--run "$run_dir/gate/suite")
+            if [[ -f "$run_dir/core.log" ]]; then
+              http_log_args+=(--http-log "$run_dir/core.log")
+            fi
+            if [[ -f "$run_dir/restart-checks/profile.json" ]]; then
+              run_args+=(--run "$run_dir/restart-checks")
+            elif [[ "$label" == faults && "$RESTART_SERVICES" == true ]]; then
+              missing_suites+=("faults/restart-checks")
+            fi
+          }
+
+          case "$WORKLOAD" in
+            all|both) endurance_lanes=(mixed contracts faults) ;;
+            mixed|contracts|faults) endurance_lanes=("$WORKLOAD") ;;
+            *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
+          esac
+          for lane in "${endurance_lanes[@]}"; do
+            collect=false
+            if [[ "$lane" == contracts ]]; then collect=true; fi
+            add_suite "$lane" "$collect" \
+              ".qa/artifacts/daily/daily/$lane/run" \
+              ".qa/artifacts/daily/$lane/run" \
+              ".qa/artifacts/daily/.qa/daily/$lane/run"
+          done
+          add_suite api true \
+            ".qa/artifacts/api" \
+            ".qa/artifacts/api/api" \
+            ".qa/artifacts/api/.qa/api"
+          add_suite fuzz true \
+            ".qa/artifacts/fuzz/run" \
+            ".qa/artifacts/fuzz/daily-fuzz/run" \
+            ".qa/artifacts/fuzz/.qa/daily-fuzz/run"
+          for suite in state isolation cli plugin-lifecycle; do
+            add_suite "$suite" true \
+              ".qa/artifacts/state-isolation/$suite/run" \
+              ".qa/artifacts/state-isolation/daily-state-isolation/$suite/run" \
+              ".qa/artifacts/state-isolation/.qa/daily-state-isolation/$suite/run"
+          done
+          for lane in mixed state; do
+            collect=false
+            if [[ "$lane" == state ]]; then collect=true; fi
+            add_suite "pg-$lane" "$collect" \
+              ".qa/artifacts/pg/$lane/run" \
+              ".qa/artifacts/pg/daily-pg/$lane/run" \
+              ".qa/artifacts/pg/.qa/daily-pg/$lane/run"
+          done
+
+          priority_args=()
+          if [[ ( "$WORKLOAD" == all || "$WORKLOAD" == both ) && "$RESTART_SERVICES" == true ]]; then
+            priority_args=(--require-priority P0)
+          fi
+
+          status=0
+          if (( ${#run_args[@]} == 0 )); then
+            echo "No suite coverage evidence produced for workload=$WORKLOAD" >&2
+            status=1
+          else
+            python -m tools.runners.regression_coverage \
+              "${run_args[@]}" "${http_log_args[@]}" "${priority_args[@]}" \
+              --output .qa/daily-coverage || status=$?
+          fi
+
+          if [ -f .qa/daily-coverage/coverage.md ]; then
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+            cat .qa/daily-coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if (( ${#coverage_errors[@]} )); then
+            printf 'E2E Core coverage unavailable for %s\n' "${coverage_errors[@]}" >&2
+            status=1
+          elif python -m tools.runners.e2e_coverage_report \
+            --coverage-json "${cov_files[@]}" --output .qa/daily-coverage; then
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+            cat .qa/daily-coverage/e2e-coverage-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            status=1
+          fi
+
+          if (( ${#missing_suites[@]} > 0 )); then
+            echo "Missing suite coverage evidence for suite(s): ${missing_suites[*]}" >&2
+            exit 1
+          fi
+          exit "$status"
+      - name: Preserve unified blackbox coverage dashboard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/daily-coverage/coverage.json
+            .qa/daily-coverage/coverage.md
+            .qa/daily-coverage/e2e-coverage-report.json
+            .qa/daily-coverage/e2e-coverage-report.md
           if-no-files-found: warn
           retention-days: 30
 
@@ -540,6 +1244,7 @@ jobs:
       - lint
       - dependency-contracts
       - migrations
+      - scheduled-tasks
       - frontend
       - packaging
       - plugin-runner
@@ -548,6 +1253,10 @@ jobs:
       - plugin-catalog
       - endurance
       - api-contracts
+      - state-isolation-contracts
+      - fuzz-contracts
+      - postgres-endurance
+      - coverage
       - dify-cloud
       - n8n-latest
       - persistence-runtime
@@ -565,9 +1274,18 @@ jobs:
           full_matrix = os.environ['FULL_MATRIX'] == 'true'
           live_dify = os.environ['LIVE_DIFY'] == 'true'
           matrix = {'core-matrix', 'sdk-matrix', 'sdk-box', 'lint', 'dependency-contracts',
-                    'migrations', 'frontend', 'packaging', 'plugin-runner',
+                    'migrations', 'scheduled-tasks', 'frontend', 'packaging', 'plugin-runner',
                     'plugin-knowledgeengine', 'plugin-misc', 'plugin-catalog'}
-          required = {'endurance', 'api-contracts', 'persistence-runtime', 'n8n-latest'}
+          required = {
+              'endurance',
+              'api-contracts',
+              'state-isolation-contracts',
+              'fuzz-contracts',
+              'postgres-endurance',
+              'coverage',
+              'persistence-runtime',
+              'n8n-latest',
+          }
           if full_matrix:
               required |= matrix
           if live_dify:

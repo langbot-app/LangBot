@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import abc
+from typing import TYPE_CHECKING
 
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 
-from ..core import app
+if TYPE_CHECKING:
+    from ..core import app
+    from .mgr import PersistenceManager
 
 
 preregistered_managers: list[type[BaseDatabaseManager]] = []
@@ -47,3 +50,21 @@ class BaseDatabaseManager(abc.ABC):
 
     def get_engine(self) -> sqlalchemy_asyncio.AsyncEngine:
         return self.engine
+
+    async def upgrade_schema(self, manager: PersistenceManager, *, release_bootstrap: bool) -> None:
+        raise NotImplementedError
+
+    async def prepare_migration(self, current_rev: str, target_revision: str) -> None:
+        """Apply dialect-specific steps before the ordinary Alembic upgrade."""
+
+    async def checkpoint_after_migration(self) -> None:
+        pass
+
+    def enable_foreign_keys(self) -> None:
+        pass
+
+    async def enable_foreign_keys_after_migration(self) -> None:
+        pass
+
+    async def reclaim_storage(self) -> None:
+        pass

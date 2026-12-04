@@ -9,9 +9,9 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy
-from sqlalchemy.dialects import postgresql, sqlite
 
 from ..entity.persistence.cloud_directory import DirectoryProjectionInbox, DirectoryProjectionState
+from ..persistence.dialect import upsert_insert
 from ..entity.persistence.user import AccountSource, AccountStatus, User
 from ..entity.persistence.workspace import (
     MembershipRole,
@@ -176,9 +176,22 @@ class DirectoryProjectionService:
     async def reconcile_workspaces(self, workspace_uuids: Iterable[str]) -> None:
         """Synchronously project an exact Workspace set without moving the event cursor."""
 
-        requested = tuple(sorted({str(value).strip() for value in workspace_uuids if str(value).strip()}))
+        if isinstance(workspace_uuids, str):
+            values = (workspace_uuids,)
+        else:
+            try:
+                values = tuple(workspace_uuids)
+            except TypeError as exc:
+                raise DirectoryProjectionUnavailableError(
+                    'Targeted directory reconciliation requires Workspace IDs'
+                ) from exc
+        if any(not isinstance(value, str) for value in values):
+            raise DirectoryProjectionUnavailableError('Targeted directory reconciliation requires string Workspaces')
+        requested = tuple(sorted({value.strip() for value in values if value.strip()}))
         if not requested:
             raise DirectoryProjectionUnavailableError('Targeted directory reconciliation requires a Workspace')
+        if any(len(value) > 36 for value in requested):
+            raise DirectoryProjectionUnavailableError('Targeted directory reconciliation contains an invalid Workspace')
         if len(requested) > self.event_limit:
             raise DirectoryProjectionUnavailableError('Targeted directory reconciliation exceeds the batch limit')
         async with self._sync_lock:
@@ -400,13 +413,10 @@ class DirectoryProjectionService:
                 'last_applied_at': now,
                 'lease_expires_at': lease_expires_at,
             }
-            dialect_name = self.ap.persistence_mgr.get_db_engine().dialect.name
-            if dialect_name == 'postgresql':
-                insert_state = postgresql.insert(DirectoryProjectionState)
-            elif dialect_name == 'sqlite':
-                insert_state = sqlite.insert(DirectoryProjectionState)
-            else:  # pragma: no cover - Cloud supports PostgreSQL; tests use SQLite.
-                raise DirectoryProjectionUnavailableError('Directory projection database is unsupported')
+            try:
+                insert_state = upsert_insert(self.ap.persistence_mgr, DirectoryProjectionState)
+            except ValueError as exc:  # pragma: no cover - Cloud supports PostgreSQL; tests use SQLite.
+                raise DirectoryProjectionUnavailableError('Directory projection database is unsupported') from exc
             await session.execute(
                 insert_state.values(**state_values).on_conflict_do_nothing(
                     index_elements=[DirectoryProjectionState.instance_uuid]

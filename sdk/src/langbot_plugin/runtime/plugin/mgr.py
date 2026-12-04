@@ -48,6 +48,7 @@ from langbot_plugin.api.definition.components.knowledge_engine.engine import (
     KnowledgeEngine,
 )
 from langbot_plugin.api.definition.components.parser.parser import Parser
+from langbot_plugin.api.definition.components.webhook import Webhook
 from langbot_plugin.entities.io.actions.enums import (
     RuntimeToLangBotAction,
 )
@@ -92,11 +93,28 @@ logger = logging.getLogger(__name__)
 
 _PLUGIN_RESTART_INITIAL_DELAY_SEC = 1.0
 _PLUGIN_RESTART_MAX_DELAY_SEC = 60.0
+# Workers that keep dying before they stabilise (e.g. a plugin whose
+# initialize() always raises) would otherwise respawn every ~60s forever.
+# After this many consecutive unstable exits the backoff cap is raised so a
+# permanently broken plugin costs a few launches per hour instead of ~1440/day.
+_PLUGIN_PERSISTENT_FAILURE_THRESHOLD = 10
+_PLUGIN_PERSISTENT_FAILURE_MAX_DELAY_SEC = 900.0
 _PLUGIN_STABLE_WINDOW_SEC = 60.0
 _PLUGIN_READY_TIMEOUT_SEC = 30.0
 _SHARED_TRANSPORT_READY_TIMEOUT_SEC = 120.0
 _SHARED_SLOT_ATTACH_TIMEOUT_SEC = 120.0
 _PLUGIN_WORKER_STOP_TIMEOUT_SEC = 5.0
+
+
+def _next_restart_delay(delay: float, consecutive_failures: int) -> float:
+    """Return the next supervisor backoff after one more unstable exit."""
+
+    cap = (
+        _PLUGIN_PERSISTENT_FAILURE_MAX_DELAY_SEC
+        if consecutive_failures >= _PLUGIN_PERSISTENT_FAILURE_THRESHOLD
+        else _PLUGIN_RESTART_MAX_DELAY_SEC
+    )
+    return min(delay * 2, cap)
 
 
 class PluginInstallSource(enum.Enum):
@@ -252,6 +270,7 @@ class PluginManager:
         self._pending_registrations: dict[str, _PendingPluginRegistration] = {}
         self._installations: dict[InstallationBinding, PluginInstallationRuntime] = {}
         self._shared_workers: dict[str, SharedPluginWorkerRuntime] = {}
+        self._active_worker_controllers: set[Controller] = set()
         self._active_binding_by_uuid: dict[str, InstallationBinding] = {}
         self._binding_by_container_id: dict[int, InstallationBinding] = {}
         # Desired-state lock order:
@@ -890,8 +909,9 @@ class PluginManager:
 
     async def _supervise_plugin(self, plugin_path: str) -> None:
         delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
+        consecutive_failures = 0
         while (
-            not self._shutting_down
+            not self._is_closing()
             and plugin_path in self._desired_plugin_paths
             and os.path.isdir(plugin_path)
         ):
@@ -904,7 +924,7 @@ class PluginManager:
                 logger.exception("Plugin process failed: %s", plugin_path)
 
             if (
-                self._shutting_down
+                self._is_closing()
                 or plugin_path not in self._desired_plugin_paths
                 or not os.path.isdir(plugin_path)
             ):
@@ -913,6 +933,8 @@ class PluginManager:
             uptime = asyncio.get_running_loop().time() - started_at
             if uptime >= _PLUGIN_STABLE_WINDOW_SEC:
                 delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
+                consecutive_failures = 0
+            consecutive_failures += 1
             restart_delay = delay * random.uniform(0.8, 1.2)
             logger.warning(
                 "Plugin process exited unexpectedly; restarting %s in %.1fs",
@@ -920,7 +942,7 @@ class PluginManager:
                 restart_delay,
             )
             await asyncio.sleep(restart_delay)
-            delay = min(delay * 2, _PLUGIN_RESTART_MAX_DELAY_SEC)
+            delay = _next_restart_delay(delay, consecutive_failures)
 
     async def stop_plugin_supervisor(self, plugin_path: str) -> None:
         self._desired_plugin_paths.discard(plugin_path)
@@ -933,6 +955,49 @@ class PluginManager:
 
     def mark_control_connection_ready(self) -> None:
         self._control_connection_ready.set()
+
+    @staticmethod
+    def _mark_connection_expecting_eof(connection: object) -> None:
+        from langbot_plugin.runtime.io.connections.stdio import StdioConnection
+
+        if isinstance(connection, StdioConnection):
+            connection.expecting_eof = True
+
+    def mark_stdio_connections_expecting_eof(self) -> None:
+        """Fence every active stdio transport before orderly shutdown."""
+
+        connections: list[object] = []
+
+        def add_handler(handler: object | None) -> None:
+            connection = getattr(handler, "conn", None)
+            if connection is not None:
+                connections.append(connection)
+
+        for handler in self.plugin_handlers:
+            add_handler(handler)
+        for runtime in self._installations.values():
+            add_handler(runtime.plugin_handler)
+            worker = runtime.shared_worker
+            if worker is not None:
+                add_handler(worker.plugin_handler)
+                add_handler(worker.pending_plugin_handler)
+        for worker in self._shared_workers.values():
+            add_handler(worker.plugin_handler)
+            add_handler(worker.pending_plugin_handler)
+        for controller in self._active_worker_controllers:
+            connection = getattr(controller, "connection", None)
+            if connection is not None:
+                connections.append(connection)
+
+        seen: set[int] = set()
+        for connection in connections:
+            if id(connection) in seen:
+                continue
+            seen.add(id(connection))
+            self._mark_connection_expecting_eof(connection)
+
+    def _is_closing(self) -> bool:
+        return self._shutting_down or bool(getattr(self.context, "closing", False))
 
     async def launch_plugin(self, plugin_path: str):
         plugin_author, plugin_name = self._installed_plugin_identity(plugin_path)
@@ -1012,10 +1077,17 @@ class PluginManager:
                     # handler's log buffer can serve the plugin logs page.
                     capture_stderr=True,
                 )
+                self._active_worker_controllers.add(ctrl)
 
                 async def new_plugin_connection_callback(connection: Connection):
+                    if self._is_closing():
+                        await connection.close()
+                        return
                     handler = runtime_plugin_handler_cls.PluginConnectionHandler(
-                        connection, self.context, stdio_process=ctrl.process
+                        connection,
+                        self.context,
+                        stdio_process=ctrl.process,
+                        log_plugin=f"{plugin_author}/{plugin_name}",
                     )
                     await self.add_plugin_handler(handler)
 
@@ -1024,6 +1096,8 @@ class PluginManager:
                 except asyncio.CancelledError:
                     logger.info(f"plugin process cancelled: {plugin_path}")
                     return
+                finally:
+                    self._active_worker_controllers.discard(ctrl)
         finally:
             # A successfully registered capability has already been consumed;
             # this only removes launch failures or processes that never register.
@@ -1457,13 +1531,17 @@ class PluginManager:
 
         digest = worker.artifact.digest
         delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
+        consecutive_failures = 0
         while (
-            not self._shutting_down
+            not self._is_closing()
             and self._shared_workers.get(digest) is worker
             and worker.slots
         ):
             permit: RestartPermit | None = None
             permit = await self.restart_coordinator.acquire(f"shared:{digest}")
+            if self._is_closing():
+                await permit.abandon()
+                return
             started_at = asyncio.get_running_loop().time()
             try:
                 for runtime in worker.slots.values():
@@ -1481,7 +1559,7 @@ class PluginManager:
                 self._record_shared_worker_failure(worker, exc)
                 logger.exception("Shared plugin worker failed: %s", digest)
             if (
-                self._shutting_down
+                self._is_closing()
                 or self._shared_workers.get(digest) is not worker
                 or not worker.slots
             ):
@@ -1489,15 +1567,19 @@ class PluginManager:
                     await permit.abandon()
                 return
             await permit.record_failure()
+            if self._is_closing():
+                return
             uptime = asyncio.get_running_loop().time() - started_at
             if uptime >= _PLUGIN_STABLE_WINDOW_SEC:
                 delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
+                consecutive_failures = 0
+            consecutive_failures += 1
             worker.ready_event.clear()
             restart_delay = delay * random.uniform(0.8, 1.2)
             self.ops_metrics.record_shared_backoff(restart_delay)
             await asyncio.sleep(restart_delay)
             self.ops_metrics.clear_shared_backoff()
-            delay = min(delay * 2, _PLUGIN_RESTART_MAX_DELAY_SEC)
+            delay = _next_restart_delay(delay, consecutive_failures)
 
     async def _watch_worker(self, runtime):
         monitor = WorkerWatchdog()
@@ -1584,7 +1666,7 @@ class PluginManager:
             )
             if not worker_task.done():
                 worker_task.cancel()
-                await asyncio.gather(worker_task, return_exceptions=True)
+            await asyncio.gather(worker_task, return_exceptions=True)
 
     @staticmethod
     def _record_shared_worker_failure(
@@ -1820,6 +1902,7 @@ class PluginManager:
         handler = worker.plugin_handler
         if handler is not None:
             handler.cancel_inflight_messages()
+            self._mark_connection_expecting_eof(handler.conn)
             with contextlib.suppress(Exception):
                 await handler.shutdown_plugin()
             with contextlib.suppress(Exception):
@@ -1904,15 +1987,19 @@ class PluginManager:
 
         binding = runtime.binding
         delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
+        consecutive_failures = 0
         attempt_number = 0
         while (
-            not self._shutting_down
+            not self._is_closing()
             and runtime.enabled
             and self._installations.get(binding) is runtime
             and self.context.is_current_installation_binding(binding)
         ):
             permit: RestartPermit | None = None
             permit = await self.restart_coordinator.acquire(binding.installation_uuid)
+            if self._is_closing():
+                await permit.abandon()
+                return
             started_at = asyncio.get_running_loop().time()
             try:
                 runtime.state = "starting"
@@ -1928,7 +2015,7 @@ class PluginManager:
                 )
 
             if (
-                self._shutting_down
+                self._is_closing()
                 or not runtime.enabled
                 or self._installations.get(binding) is not runtime
                 or not self.context.is_current_installation_binding(binding)
@@ -1938,9 +2025,13 @@ class PluginManager:
                 return
 
             await permit.record_failure()
+            if self._is_closing():
+                return
             uptime = asyncio.get_running_loop().time() - started_at
             if uptime >= _PLUGIN_STABLE_WINDOW_SEC:
                 delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
+                consecutive_failures = 0
+            consecutive_failures += 1
             restart_delay = delay * random.uniform(0.8, 1.2)
             logger.warning(
                 "Plugin installation worker exited unexpectedly; restarting %s "
@@ -1951,7 +2042,7 @@ class PluginManager:
             self.ops_metrics.record_dedicated_backoff(restart_delay)
             await asyncio.sleep(restart_delay)
             self.ops_metrics.clear_dedicated_backoff()
-            delay = min(delay * 2, _PLUGIN_RESTART_MAX_DELAY_SEC)
+            delay = _next_restart_delay(delay, consecutive_failures)
             attempt_number += 1
 
     async def _run_installation_worker_attempt(
@@ -2044,7 +2135,7 @@ class PluginManager:
             )
             if not worker_task.done():
                 worker_task.cancel()
-                await asyncio.gather(worker_task, return_exceptions=True)
+            await asyncio.gather(worker_task, return_exceptions=True)
 
     @staticmethod
     def _record_installation_launch_failure(
@@ -2087,12 +2178,14 @@ class PluginManager:
                     dependency_environment=worker.dependency_environment,
                 )
             )
+            self._active_worker_controllers.add(controller)
             self.ops_metrics.shared_processes_started_total += 1
             worker.controller = controller
 
             async def new_plugin_connection_callback(connection: Connection):
                 if (
-                    worker.draining
+                    self._is_closing()
+                    or worker.draining
                     or worker.registration_generation != launch_generation
                     or not worker.slots
                     or self._shared_workers.get(worker.artifact.digest) is not worker
@@ -2125,6 +2218,7 @@ class PluginManager:
                         self.context.worker_policy.max_file_size_mb * 1024 * 1024
                     ),
                     certified_shared_stdio=True,
+                    log_plugin=f"{worker.artifact.plugin_author}/{worker.artifact.plugin_name}",
                 )
                 plugin_handler.shared_registration_generation = launch_generation
                 worker.pending_plugin_handler = plugin_handler
@@ -2137,6 +2231,7 @@ class PluginManager:
             try:
                 await controller.run(new_plugin_connection_callback)
             finally:
+                self._active_worker_controllers.discard(controller)
                 close = getattr(controller, "close", None)
                 if close is not None:
                     with contextlib.suppress(Exception):
@@ -2184,9 +2279,13 @@ class PluginManager:
                     ),
                 )
             )
+            self._active_worker_controllers.add(controller)
 
             async def new_plugin_connection_callback(connection: Connection):
-                if not self.context.is_current_installation_binding(binding):
+                if (
+                    self._is_closing()
+                    or not self.context.is_current_installation_binding(binding)
+                ):
                     await connection.close()
                     return
                 plugin_handler = runtime_plugin_handler_cls.PluginConnectionHandler(
@@ -2194,6 +2293,7 @@ class PluginManager:
                     self.context,
                     stdio_process=getattr(controller, "process", None),
                     file_storage_dir=str(runtime.paths.root_path / "rpc-transfer"),
+                    log_plugin=f"{runtime.artifact.plugin_author}/{runtime.artifact.plugin_name}",
                     max_file_bytes=(
                         self.context.worker_policy.max_file_size_mb * 1024 * 1024
                     ),
@@ -2201,7 +2301,10 @@ class PluginManager:
                 runtime.plugin_handler = plugin_handler
                 await self.add_plugin_handler(plugin_handler)
 
-            await controller.run(new_plugin_connection_callback)
+            try:
+                await controller.run(new_plugin_connection_callback)
+            finally:
+                self._active_worker_controllers.discard(controller)
         except asyncio.CancelledError:
             logger.info(
                 "plugin installation worker cancelled: %s",
@@ -2234,6 +2337,7 @@ class PluginManager:
         handler = runtime.plugin_handler
         if handler is not None:
             handler.cancel_inflight_messages()
+            self._mark_connection_expecting_eof(handler.conn)
             try:
                 await handler.shutdown_plugin()
             except Exception as exc:
@@ -2904,6 +3008,8 @@ class PluginManager:
                     "Plugin changed its manifest identity after registration"
                 )
             plugin_container.components = refreshed.components
+            plugin_container.registered_events = refreshed.registered_events
+            plugin_container.handler_keys = refreshed.handler_keys
             plugin_container.manifest = refreshed.manifest
             plugin_container.status = refreshed.status
             if installation_runtime is not None:
@@ -3115,6 +3221,8 @@ class PluginManager:
             raise ValueError(f"Plugin {plugin_author}/{plugin_name} not found")
 
     async def shutdown_all_plugins(self):
+        self.context.closing = True
+        self.mark_stdio_connections_expecting_eof()
         if self._shutting_down:
             return
         self._shutting_down = True
@@ -3146,6 +3254,7 @@ class PluginManager:
         if handler is None:
             await self.remove_plugin_container(plugin_container)
             return
+        self._mark_connection_expecting_eof(handler.conn)
         try:
             await handler.shutdown_plugin()
         except Exception as e:
@@ -3171,6 +3280,32 @@ class PluginManager:
                 f"plugin process is none: {plugin_container.manifest.metadata.author}/{plugin_container.manifest.metadata.name}:{plugin_container.manifest.metadata.version}"
             )
 
+    def _ordered_event_plugins(self, include_plugins):
+        plugins = self._plugins_for_current_scope()
+        if include_plugins is None:
+            return plugins
+        by_id = {
+            f"{plugin.manifest.metadata.author}/{plugin.manifest.metadata.name}": plugin
+            for plugin in plugins
+        }
+        return [by_id[name] for name in dict.fromkeys(include_plugins) if name in by_id]
+
+    def plugin_registrations(self, include_plugins):
+        return {
+            f"{plugin.manifest.metadata.author}/{plugin.manifest.metadata.name}": {
+                "events": plugin.registered_events,
+                "commands": [
+                    component.manifest.metadata.name
+                    for component in plugin.components
+                    if component.manifest.kind == Command.__kind__
+                ],
+            }
+            for plugin in self._ordered_event_plugins(include_plugins)
+            if plugin.enabled
+            and plugin.status
+            == runtime_plugin_container.RuntimeContainerStatus.INITIALIZED
+        }
+
     async def emit_event(
         self, event_context: EventContext, include_plugins: list[str] | None = None
     ) -> tuple[
@@ -3181,7 +3316,7 @@ class PluginManager:
         emitted_plugins: list[runtime_plugin_container.PluginContainer] = []
         response_sources: list[dict[str, typing.Any]] = []
 
-        for plugin in self._plugins_for_current_scope():
+        for plugin in self._ordered_event_plugins(include_plugins):
             if (
                 plugin.status
                 != runtime_plugin_container.RuntimeContainerStatus.INITIALIZED
@@ -3194,13 +3329,9 @@ class PluginManager:
             if plugin._runtime_plugin_handler is None:
                 continue
 
-            # Filter by include_plugins if specified (pipeline-specific filtering)
-            if include_plugins is not None:
-                plugin_id = (
-                    f"{plugin.manifest.metadata.author}/{plugin.manifest.metadata.name}"
-                )
-                if plugin_id not in include_plugins:
-                    continue
+            registered = getattr(plugin, "registered_events", None)
+            if registered is not None and event_context.event_name not in registered:
+                continue
 
             if not any(
                 component.manifest.kind == EventListener.__kind__
@@ -3433,6 +3564,60 @@ class PluginManager:
             body=body,
         )
 
+    async def trigger_scheduled_task(
+        self,
+        data: dict[str, typing.Any],
+    ) -> dict[str, typing.Any]:
+        """Deliver one Core-owned scheduled task callback to the bound installation."""
+        handler_key = str(data.get("handler_key") or "").strip()
+        scoped = self._plugins_for_current_scope()
+        target = None
+        if len(scoped) == 1:
+            target = scoped[0]
+        elif handler_key:
+            for plugin in scoped:
+                if handler_key in (plugin.handler_keys or []):
+                    target = plugin
+                    break
+        if target is None:
+            raise ValueError("scheduled handler not found")
+        if target._runtime_plugin_handler is None:
+            raise RuntimeError("Plugin is not connected")
+        return await target._runtime_plugin_handler.trigger_scheduled_task(data)
+
+    async def handle_webhook_request(
+        self,
+        plugin_author: str,
+        plugin_name: str,
+        webhook_name: str,
+        request: dict[str, typing.Any],
+    ) -> dict[str, typing.Any]:
+        """Deliver one public webhook request to the bound installation.
+
+        The plugin is resolved inside the current control binding, so a shared
+        Runtime only ever routes to the installation Core resolved from the
+        opaque webhook URL.
+        """
+        for plugin in self._plugins_for_current_scope():
+            if (
+                plugin.manifest.metadata.author != plugin_author
+                or plugin.manifest.metadata.name != plugin_name
+            ):
+                continue
+            if not any(
+                component.manifest.kind == Webhook.__kind__
+                and component.manifest.metadata.name == webhook_name
+                for component in plugin.components
+            ):
+                return {"error": "webhook_not_found"}
+            if plugin._runtime_plugin_handler is None:
+                return {"error": "plugin_not_connected"}
+            return await plugin._runtime_plugin_handler.call_webhook(
+                webhook_name=webhook_name,
+                request=request,
+            )
+        return {"error": "plugin_not_found"}
+
     async def list_tools(
         self,
         include_plugins: list[str] | None = None,
@@ -3470,6 +3655,7 @@ class PluginManager:
         include_plugins: list[str] | None = None,
         query_uuid: str | None = None,
         binding: InstallationBinding | None = None,
+        timeout: float | None = None,
     ) -> dict[str, typing.Any]:
         plugins = (
             self.plugins_for_binding(binding)
@@ -3493,21 +3679,18 @@ class PluginManager:
                     if plugin._runtime_plugin_handler is None:
                         continue
 
-                    if query_uuid is None:
-                        resp = await plugin._runtime_plugin_handler.call_tool(
-                            tool_name,
-                            tool_parameters,
-                            session,
-                            query_id,
-                        )
-                    else:
-                        resp = await plugin._runtime_plugin_handler.call_tool(
-                            tool_name,
-                            tool_parameters,
-                            session,
-                            query_id,
-                            query_uuid,
-                        )
+                    call_kwargs: dict[str, typing.Any] = {}
+                    if query_uuid is not None:
+                        call_kwargs["query_uuid"] = query_uuid
+                    if timeout is not None:
+                        call_kwargs["timeout"] = timeout
+                    resp = await plugin._runtime_plugin_handler.call_tool(
+                        tool_name,
+                        tool_parameters,
+                        session,
+                        query_id,
+                        **call_kwargs,
+                    )
 
                     return resp["tool_response"]
 

@@ -9,6 +9,12 @@ LangBot 的运行配置位于 `data/config.yaml`。首次启动会从默认模�
 大多数自部署用户只需要关注公网地址、数据库/向量库、对象存储与 Box Runtime。未理解用途的容量和 Cloud 安全上限建议保持默认值。
 </Info>
 
+## 工作区沙箱覆盖
+
+工作区沙箱设置覆盖部署默认配置。使用配套的 Core 和 `lbctl`，先运行 `lbctl sandbox config reset --dry-run` 检查前置条件，再运行 `lbctl sandbox config reset --yes` 清除工作区保存的后端、E2B 连接及凭据和资源限制。后续任务继承部署默认配置，已有任务保留配置快照。
+
+接口为 `DELETE /api/v1/workspaces/current/sandbox`，操作标识为 `workspace.sandbox.reset`，需要 `workspace.update` 权限。响应以 `{reset: true}` 确认重置提交，通过 GET 独立回读继承的配置，支持重复重置。CLI 写后回读还需要 `workspace.view` 权限。
+
 ## 完整默认配置
 
 ```yaml
@@ -187,7 +193,7 @@ vdb:
     pgvector:
         use_business_database: false
         # 发布迁移只为这些向量维度创建 ANN 索引。
-        allowed_dimensions: [384, 512, 768, 1024, 1536]
+        allowed_dimensions: [384, 512, 768, 1024, 1536, 2048, 3072]
         host: '127.0.0.1'
         port: 5433
         database: 'langbot'
@@ -228,6 +234,8 @@ storage:
 # 插件 Worker 的实例级硬资源上限与准入预算。
 plugin:
     enable: true
+    # 单次插件工具调用的最长时间（Core -> Runtime -> 插件）。
+    tool_call_timeout_seconds: 180.0
     runtime_ws_url: 'ws://langbot_plugin_runtime:5400/control/ws'
     enable_marketplace: true
     display_plugin_debug_url: 'ws://localhost:5401/plugin/debug/ws'
@@ -305,17 +313,10 @@ box:
         read_only_rootfs: true
         workspace_quota_mb: 0
         readiness_cache_sec: 15
-    # 本地工作目录、Skill 目录、挂载根目录与可选磁盘配额。
+    # 本地沙箱安全预设、自定义镜像与可选磁盘配额。
     local:
         profile: 'default'
         image: ''
-        # Docker 部署应改为容器可挂载的绝对宿主机路径。
-        host_root: './data/box'
-        default_workspace: ''
-        skills_root: 'skills'
-        allowed_mount_roots:
-            - './data/box'
-            - '/tmp'
         workspace_quota_mb: null
     # 每个 MCP stdio 进程的默认 nsjail cgroup 内存上限（MiB）。
     default_memory_mb: 1536
@@ -356,7 +357,7 @@ space:
 ### 命令、并发与 Webhook 限制
 
 - `command`：控制命令系统是否启用、命令前缀以及权限映射。
-- `concurrency.pipeline`：实例同时处理的流水线请求数量；`concurrency.session`：同一会话允许的并发数量。
+- `concurrency.pipeline`：实例同时处理的聊天请求数量；`concurrency.session`：同一会话允许的并发数量。
 - `concurrency.pending_queries` 与 `pending_queries_per_workspace`：限制“排队中 + 执行中”的请求总量，防止突发流量形成无限队列。
 - `webhooks.max_per_workspace`：每个 Workspace 最多调度的启用 Webhook 数量，硬上限为 `64`。
 - `webhooks.max_inflight_requests`：全实例同时发送的 Webhook 请求数，硬上限为 `128`；槽位占满时会快速失败，不会无限积压任务。
@@ -365,7 +366,7 @@ space:
 
 `cloud.directory` 是单个 LangBot Cloud 逻辑实例的**运行安全上限**，不是套餐权益：
 
-- `max_active_workspaces`：允许加载的活跃 Workspace 数量，Core 绝对上限为 `5000`。
+- `max_active_workspaces`：允许加载的活跃 Workspace 数量，Core 绝对上限为 `10000`。
 - `max_snapshot_workspaces` / `max_snapshot_memberships`：一次签名目录快照允许携带的 Workspace 与成员关系数量。
 - `max_response_bytes`：签名控制面响应在验证前允许缓冲的最大字节数，默认 `32 MiB`、绝对上限 `64 MiB`。
 
@@ -376,7 +377,7 @@ space:
 - `system.instance_id`、`edition`、`recovery_key`：实例身份、发行版与恢复信息；除非部署流程明确要求，否则保持默认。
 - `system.disabled_adapters`：禁用的消息平台适配器列表。
 - `system.blocking_executor`：限制所有 `asyncio.to_thread` 工作共享的线程池、排队任务和单 Workspace 占用，防止阻塞调用拖垮进程。
-- `system.limitation`：实例级机器人、流水线、扩展、知识库数量限制；`-1` 表示不限制。`force_box_session_id_template` 用于 SaaS 强制统一沙箱作用域，普通自部署应保持空字符串。
+- `system.limitation`：实例级机器人、聊天、扩展、知识库数量限制；`-1` 表示不限制。`force_box_session_id_template` 用于 SaaS 强制统一沙箱作用域，普通自部署应保持空字符串。
 - `task_retention`：异步任务记录、日志字符数和用户主动任务并发上限。
 - `session_retention`：进程内会话缓存上限与空闲 TTL；它不是持久聊天记录。
 - `websocket_retention`：浏览器连接数、Workspace 代理缓存、对话缓存与发送队列上限。
@@ -400,6 +401,7 @@ space:
 - `storage.use` 选择本地或 S3 存储；`max_object_read_bytes` 限制一次读入 Core 内存的对象大小，内置 Local/S3 实现的硬上限为 `64 MiB`。
 - `storage.cleanup` 控制上传文件与日志的周期清理。`max_files_per_run` 限制一次扫描的文件数，硬上限 `10000`。
 - `storage.s3.max_concurrency` 限制委托给工作线程的同步 boto3 操作数量。
+- `plugin.tool_call_timeout_seconds`（默认 `180`，环境变量 `PLUGIN__TOOL_CALL_TIMEOUT_SECONDS`）是单次插件工具调用的最长时间，长耗时工具可调大；支持该字段的插件运行时会将其应用到对插件的调用（旧版运行时仍为 180 秒）。Agent 运行还受 Runner 自身执行超时的限制。
 - `plugin.worker` 定义所有插件安装都不能突破的 CPU、内存、PID、打开文件、文件大小与全局 Worker 预算；插件清单不能抬高这些上限。重启参数用于抑制 Runtime 重启风暴。
 - `plugin.binary_storage.max_value_bytes` 限制单个插件二进制存储值，默认 `10 MiB`。
 - `mcp.lifecycle_concurrency` 限制 MCP 启停并发，硬上限 `128`；`mcp.stdio.enabled` 可独立禁用本地 stdio MCP，而不影响 HTTP/SSE MCP。
@@ -411,8 +413,8 @@ space:
 - `box.enabled` 是总开关。关闭后不会连接或启动 Box Runtime，并禁用原生沙箱工具、Skill 添加/编辑和 stdio MCP；只读 Skill 列表以及 HTTP/SSE MCP 仍可使用。
 - `box.backend` 可选 `local`、`docker`、`nsjail`、`e2b`；`box.runtime.endpoint` 用于连接外部 WebSocket Runtime，留空时使用本地自动管理 Runtime。
 - `box.limits` 限制会话、托管进程、已完成进程、Workspace 扫描条目、准入记录和 RPC 文件大小。
-- `box.admission` 是 Cloud v2 的强制准入与硬资源配额。普通 OSS 默认 `required: false`；流水线、Workspace 权益或工具调用都不能放宽 Runtime 拥有的限制。
-- `box.local` 配置本地工作目录、Skill 根目录、允许挂载根目录和可选磁盘配额。Docker 部署时，`host_root` 应使用 Box 容器可挂载的绝对宿主机路径。
+- `box.admission` 是 Cloud v2 的强制准入与硬资源配额。普通 OSS 默认 `required: false`；聊天、Workspace 权益或工具调用都不能放宽 Runtime 拥有的限制。
+- `box.local` 配置安全预设、自定义镜像和可选磁盘配额。Box Runtime 自行管理会话私有工作区，并通过认证 RPC 与 Core 传输文件。
 - `box.default_memory_mb` 是每个 MCP stdio 进程的默认 nsjail cgroup 内存上限。Node.js MCP 通常比 Python MCP 占用更多内存；过低时常见 `return_code=137`。
 - `box.docker.cpu_limit_enabled: false` 只取消 Docker 的 CPU 参数，内存与 PID 限制仍然生效。
 - `box.e2b` 用于 E2B 或自托管兼容服务。
@@ -461,9 +463,9 @@ space:
 
 ### 单事件执行链路
 
-4.11 当前默认对符合上报条件的执行全量记录，包括平台事件、路由、Pipeline / Agent / 插件事件处理器，以及由此触发的平台 API 和工具调用。每个完成的节点生成一条记录，执行结束再生成一条结束记录，由 Space 重组链路。以下为同一 `space` 节点下的默认配置，修改后重启生效：
+4.11 当前默认对符合上报条件的执行全量记录，包括平台事件、路由、聊天 / Agent / 插件事件处理器，以及由此触发的平台 API 和工具调用。每个完成的节点生成一条记录，执行结束再生成一条结束记录，由 Space 重组链路。以下为同一 `space` 节点下的默认配置，修改后重启生效：
 
-平台事件未命中业务路由，或被 `discard` 规则忽略且没有匹配的插件订阅时，整条事件不上报。本地日志和监控保留原有行为。插件订阅匹配、有效交互恢复及独立 WebUI/API/Pipeline 调用仍可上报；命中后的目标不可用、运行失败或 Pipeline 内部过滤也保留。该过滤在采样之前执行，Cloud 的 `all` 和失败兜底都不能绕过它，需要升级 Core 才能生效。
+平台事件未命中业务路由，或被 `discard` 规则忽略且没有匹配的插件订阅时，整条事件不上报。本地日志和监控保留原有行为。插件订阅匹配、有效交互恢复及独立 WebUI/API/聊天调用仍可上报；命中后的目标不可用、运行失败或聊天内部过滤也保留。该过滤在采样之前执行，Cloud 的 `all` 和失败兜底都不能绕过它，需要升级 Core 才能生效。
 
 ```yaml
 space:

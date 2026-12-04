@@ -83,6 +83,14 @@ class BaseSandboxBackend(abc.ABC):
     async def stop_session(self, session: BoxSessionInfo):
         pass
 
+    async def start_durable_session(self, spec: BoxSpec, owner: str) -> BoxSessionInfo:
+        """Start a session whose files outlive it.
+
+        Local backends mount the directory the Runtime keeps; a remote one resumes
+        what it kept for ``owner``.
+        """
+        return await self.start_session(spec)
+
     def _file_workspace_root(self, session: BoxSessionInfo) -> str:
         if not session.host_path or session.host_path_mode == BoxHostMountMode.NONE:
             raise BoxError(f"{self.name} file transfer requires a mapped workspace")
@@ -320,8 +328,9 @@ class CLISandboxBackend(BaseSandboxBackend):
             )
             args.extend(["-v", mount_spec])
 
-        # Bind sources are resolved by the daemon, not this process. When a
-        # shared host root is configured, the cache must live there as well.
+        # Bind sources are resolved by the daemon, not this process. Anchor the
+        # cache under the Runtime's data directory so Docker-socket deployments
+        # can mount it from the host daemon.
         if self.artifact_cache_parent is not None:
             os.makedirs(self.artifact_cache_parent, exist_ok=True)
         artifact_root = tempfile.mkdtemp(
@@ -333,7 +342,10 @@ class CLISandboxBackend(BaseSandboxBackend):
         for mount in spec.extra_mounts:
             if mount.mode != BoxHostMountMode.NONE and not mount.is_content_addressed:
                 args.extend(
-                    ["-v", f"{mount.host_path}:{mount.mount_path}:{mount.mode.value}"]
+                    [
+                        "-v",
+                        f"{mount.host_path}:{mount.mount_path}:{mount.mode.value}",
+                    ]
                 )
 
         args.extend([spec.image, "sh", "-lc", "while true; do sleep 3600; done"])

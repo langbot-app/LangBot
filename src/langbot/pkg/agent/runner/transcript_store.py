@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
+from ...persistence.dialect import reserve_write_lock, run_write_transaction
 
 from ...entity.persistence.transcript import Transcript
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
@@ -96,7 +97,7 @@ class TranscriptStore:
         if content and len(content) > self.MAX_CONTENT_LENGTH:
             content = content[: self.MAX_CONTENT_LENGTH - 3] + '...'
 
-        async with self._session_factory() as session:
+        async def write(session):
             item = Transcript(
                 transcript_id=transcript_id,
                 event_id=event_id,
@@ -117,9 +118,11 @@ class TranscriptStore:
             )
             session.add(item)
             await session.flush()
-            item.seq = item.id or await self._get_next_seq(conversation_id)
-            await session.commit()
+            item.seq = item.id or await self._get_next_seq(session, conversation_id)
 
+        await run_write_transaction(
+            self.engine, write, session_factory=self._session_factory, operation_name='transcript.append_transcript'
+        )
         return transcript_id
 
     async def page_transcript(
@@ -298,6 +301,49 @@ class TranscriptStore:
                 messages.append(message)
         return messages
 
+    async def pop_last_turn(self, conversation_id, bot_id, workspace_id, thread_id, require_text=False):
+        scoped = self._apply_scope_filters(
+            sqlalchemy.select(Transcript).where(Transcript.conversation_id == conversation_id),
+            bot_id,
+            workspace_id,
+            thread_id,
+            True,
+        )
+
+        async def write(session):
+            # Select the turn after admission to prevent two writers consuming the same snapshot.
+            await reserve_write_lock(session, self.engine, Transcript, sqlalchemy.false())
+            user = (
+                await session.scalars(scoped.where(Transcript.role == 'user').order_by(Transcript.seq.desc()).limit(1))
+            ).first()
+            if user is None:
+                return None
+            rows = (await session.scalars(scoped.where(Transcript.seq >= user.seq))).all()
+            if any(row.role == 'user' and row.id != user.id for row in rows):
+                return None
+            if not any(row.role == 'assistant' and row.item_type == 'message' for row in rows):
+                return None
+            message = self._transcript_item_to_provider_message(self._row_to_dict(user))
+            if message is None:
+                return None
+            if require_text and not isinstance(message.content, str):
+                parts = message.content
+                if not parts or any(part.type != 'text' or part.text is None for part in parts):
+                    return None
+                message = message.model_copy(update={'content': ''.join(part.text for part in parts)})
+            # The user row fences the turn even if another transaction read the same messages.
+            deleted = await session.execute(sqlalchemy.delete(Transcript).where(Transcript.id == user.id))
+            if deleted.rowcount != 1:
+                return None
+            for row in rows:
+                if row.id != user.id:
+                    await session.delete(row)
+            return message
+
+        return await run_write_transaction(
+            self.engine, write, session_factory=self._session_factory, operation_name='transcript.pop_last_turn'
+        )
+
     async def has_history_before(
         self,
         conversation_id: str,
@@ -354,23 +400,27 @@ class TranscriptStore:
         before: datetime.datetime,
     ) -> int:
         """Delete Transcript rows created before the supplied timestamp."""
-        async with self._session_factory() as session:
+
+        async def write(session):
             result = await session.execute(
                 sqlalchemy.delete(Transcript).where(Transcript.created_at < as_naive_utc(before))
             )
-            await session.commit()
             return result.rowcount or 0
 
-    async def _get_next_seq(self, conversation_id: str) -> int:
+        return await run_write_transaction(
+            self.engine,
+            write,
+            session_factory=self._session_factory,
+            operation_name='transcript.cleanup_transcripts_older_than',
+        )
+
+    async def _get_next_seq(self, session, conversation_id: str) -> int:
         """Fallback next sequence number for stores that cannot expose autoincrement IDs."""
-        async with self._session_factory() as session:
-            result = await session.execute(
-                sqlalchemy.select(sqlalchemy.func.max(Transcript.seq)).where(
-                    Transcript.conversation_id == conversation_id
-                )
-            )
-            max_seq = result.scalar()
-            return (max_seq or 0) + 1
+        result = await session.execute(
+            sqlalchemy.select(sqlalchemy.func.max(Transcript.seq)).where(Transcript.conversation_id == conversation_id)
+        )
+        max_seq = result.scalar()
+        return (max_seq or 0) + 1
 
     def _row_to_dict(
         self,

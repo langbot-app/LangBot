@@ -6,13 +6,19 @@ import inspect
 import os
 import posixpath
 import stat
+import tempfile
 import zipfile
 from typing import Optional
 from urllib.parse import quote, unquote, urlparse
 
 import httpx
+from langbot_plugin.skill_store import SkillStore
 
+from ...authz import Permission, has_permission, require_permission
+from ...context import RequestContext
+from ....workspace.errors import WorkspaceNotFoundError
 from ....core import app
+from ....i18n import t
 from ....telemetry import usage
 from ....skill.utils import parse_frontmatter
 from ....utils import httpclient
@@ -109,6 +115,8 @@ class SkillService:
         return await self._repository().get_skill_package(execution_context, skill_name, revision)
 
     async def create_skill(self, context: TenantContext, data: dict) -> dict:
+        if not isinstance(data, dict):
+            raise ValueError('JSON object required')
         execution_context = await self._execution_context(context)
         created = await self._repository().create_skill(execution_context, data)
         await self._reload_skills(execution_context)
@@ -133,6 +141,8 @@ class SkillService:
         return self._serialize_skill(created)
 
     async def update_skill(self, context: TenantContext, skill_name: str, data: dict) -> dict:
+        if not isinstance(data, dict):
+            raise ValueError('JSON object required')
         execution_context = await self._execution_context(context)
         payload = dict(data)
         base_revision = str(payload.pop('base_revision', '') or '').strip() or None
@@ -166,6 +176,60 @@ class SkillService:
         await self._repository().delete_skill(execution_context, skill_name)
         await self._reload_skills(execution_context)
         return True
+
+    async def preview_skill_package(
+        self, context: RequestContext, skill_name: str, file_bytes: bytes, base_revision: str
+    ) -> dict:
+        """Validate a complete replacement in isolated staging without publishing it."""
+        require_permission(context, Permission.RESOURCE_VIEW)
+        execution_context = await self._execution_context(context)
+        repository = self._repository()
+        current = await repository.get_skill(execution_context, skill_name)
+        if current is None:
+            raise WorkspaceNotFoundError(t('Skill not found'))
+        SkillStore._require_base_revision(skill_name, {'current_revision': current['revision']}, base_revision)
+        proposed, manifest = await asyncio.to_thread(self._inspect_skill_package, skill_name, file_bytes)
+        previous = await repository.get_skill_package(
+            execution_context, skill_name, current['revision'], metadata_only=True
+        )
+        before = {entry['path']: entry for entry in previous['manifest']['files']}
+        after = {entry['path']: entry for entry in manifest['files']}
+        return {
+            'skill_name': skill_name,
+            'base_revision': current['revision'],
+            'proposed_revision': proposed['revision'],
+            'dry_run': True,
+            'required_permissions': ['resource.view', 'resource.manage'],
+            'can_publish': has_permission(context, Permission.RESOURCE_MANAGE),
+            'changes': {
+                'added': sorted(after.keys() - before.keys()),
+                'modified': sorted(path for path in before.keys() & after.keys() if before[path] != after[path]),
+                'deleted': sorted(before.keys() - after.keys()),
+            },
+        }
+
+    @staticmethod
+    def _inspect_skill_package(skill_name: str, file_bytes: bytes) -> tuple[dict, dict]:
+        # Reuse the publication validator and canonical SKILL.md formatting in
+        # disposable storage isolated from Workspace registries, content stores and caches.
+        with tempfile.TemporaryDirectory(prefix='langbot-skill-preview-') as temporary:
+            store = SkillStore(temporary)
+            proposed = store.import_skill_zip(file_bytes, {})
+            if proposed['name'] != skill_name:
+                raise ValueError(t('Skill package name must match the requested Skill'))
+            _, manifest = store._package_manifest(proposed['package_root'])
+            return proposed, manifest
+
+    async def publish_skill_package(
+        self, context: RequestContext, skill_name: str, file_bytes: bytes, base_revision: str
+    ) -> dict:
+        """Atomically replace an existing Skill using the explicit base revision."""
+        require_permission(context, Permission.RESOURCE_MANAGE)
+        plan = await self.preview_skill_package(context, skill_name, file_bytes, base_revision)
+        published = await self.import_skill_zip(
+            context, file_bytes=file_bytes, data={'name': skill_name}, base_revision=base_revision
+        )
+        return {**plan, 'dry_run': False, 'skill': published}
 
     async def list_skill_files(
         self,

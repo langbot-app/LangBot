@@ -56,6 +56,8 @@ LangBot/
 │   │   ├── pipeline/               # Message routing and pipeline stages
 │   │   ├── provider/               # Model providers and Host-owned tools
 │   │   ├── agent/                  # Agent/Runner orchestration and run state
+│   │   ├── workflow/               # Workflow processor engine (graph, flow walker, steps)
+│   │   ├── schedule/               # Scheduled tasks and chat reminders
 │   │   ├── plugin/                 # LangBot-side Plugin Runtime connector/handler
 │   │   ├── box/                    # LangBot-side Box service/connector
 │   │   ├── skill/                  # Skill metadata/activation integration
@@ -106,7 +108,7 @@ MCP client
 Inbound platform messages enter through adapter-specific SDK callbacks. The common path is:
 
 1. A platform adapter under `pkg/platform/sources/` converts platform-specific events into SDK message/event entities.
-2. `RuntimeBot` in `pkg/platform/botmgr.py` applies pipeline routing rules and either discards the message, pushes it to webhooks, or sends it to the message aggregator.
+2. `RuntimeBot` in `pkg/platform/botmgr.py` selects the route, creates the entry `Query`, binds the bot message policy and fires `*MessageReceived`. Plugin commands match next and run directly; other messages are discarded, pushed to webhooks, handed to an Agent or a workflow, or sent to the message aggregator for a Chat (pipeline). See [Bot message policy and message lifecycle](dev-docs/architecture/message-policy.md).
 3. `MessageAggregator` batches/normalizes messages before adding a `Query` to `QueryPool`.
 4. `Controller` in `pkg/pipeline/controller.py` selects queries subject to global pipeline concurrency and per-session concurrency.
 5. `RuntimePipeline` in `pkg/pipeline/pipelinemgr.py` runs configured pipeline stages using a responsibility-chain style executor that supports generator stages.
@@ -115,12 +117,26 @@ Inbound platform messages enter through adapter-specific SDK callbacks. The comm
 
 Pipeline components are registered by decorators and package import side effects. When adding a new stage, loader, runner, or adapter, check the corresponding preregistration mechanism instead of inventing a second registry.
 
+## Workflows
+
+Workflows are a processor kind alongside Chats (Pipelines), Agents and plugin event
+processors. A graph holds one start step per trigger (message, command, platform
+event, schedule, webhook); `Bot.event_bindings` route message and platform events to
+a Workspace-owned workflow (`target_type: workflow`), and commands, schedules and
+webhooks start it directly. `WorkflowService` (`api/http/service/workflow.py`) runs
+`workflow/flow.py`, which walks one path (branches, loops, delays) and reaches
+LangBot only through the Execution API (`api/application/workflow_operations.py`).
+Runs, steps, versions and data tables are persisted; runs appear in monitoring as
+source `workflow`, in the in-flight bar, in logs and in telemetry. Manual HTTP/MCP
+test runs require runtime-operation permission and collect replies without sending
+through a bot. See `dev-docs/architecture/workflow-system.md`.
+
 ## Platform Layer
 
 Platform code lives under `pkg/platform/`.
 
 - `botmgr.py` owns runtime bots, routing rules, event logging, webhook pushing, and adapter lifecycle.
-- Bots store exclusive Agent/Pipeline routes in `event_bindings` and independent plugin subscriptions in `plugin_processors` (`processor_uuid`, `enabled`). Subscriptions resolve event patterns from the installed Runner and fan out alongside the primary route. Configuration, state, debug and run logs belong to the reusable processor instance.
+- Bots store `message_policy` (trigger, safety, general output and plugin enablement; routes may override it) and exclusive Agent/Pipeline/Workflow routes in `event_bindings` and independent plugin subscriptions in `plugin_processors` (`processor_uuid`, `enabled`). Subscriptions resolve event patterns from the installed Runner and fan out alongside the primary route. Configuration, state, debug and run logs belong to the reusable processor instance.
 - `sources/` contains adapter implementations. Each adapter subclasses `langbot_plugin.api.definition.abstract.platform.adapter.AbstractMessagePlatformAdapter` from the SDK.
 - Platform entities such as `MessageChain`, `Image`, `At`, `Voice`, and events come from the SDK (`sdk/`, `langbot_plugin`), not from Core.
 - `pkg/platform/image_urls.py` renews image references in authorized monitoring/history responses and before Host model attempts without downloading. The shared resource URL catalog persists renewed URLs behind stable references. OneBot connection-local state in `adapters/aiocqhttp/image_urls.py` identifies the implementation lazily and reuses NapCat credentials until their returned TTL expires. Other implementations use standard `get_msg` when the URL's creation or last successful check is at least 30 minutes old. URLs can be shared across Workspaces; bot ownership checks, credentials and original message identities remain scoped to their connection.
@@ -137,7 +153,8 @@ Important pieces:
 - `controller.py::Controller` schedules query processing and enforces concurrency.
 - `pipelinemgr.py::RuntimePipeline` materializes database pipeline config into a runtime stage chain.
 - `process/handlers/chat.py::ChatMessageHandler` is the main LLM conversation handler.
-- Stage families include response rules, banned sessions, content filters, preprocessors, rate limits, message truncation, long text handling, response-back, command handling, and wrappers.
+- Stage families include response rules, banned sessions, content filters, preprocessors, rate limits, message truncation, long text handling, response-back, and wrappers. Response rules, access control, filters, rate limits, long text and response-back delegate to the shared `pkg/message_policy/` runtime so Agent and command delivery apply the same bot policy.
+- The pipeline is called **Chat** in user-facing text; identifiers keep `pipeline`.
 
 Pipelines are configuration-driven. Prefer adding a stage or extending an existing stage family over hard-coding behavior in platform adapters.
 
@@ -162,7 +179,8 @@ In this repo:
 - `pkg/plugin/connector.py` connects LangBot to the Plugin Runtime over stdio or WebSocket.
 - `pkg/plugin/handler.py` exposes LangBot actions to the runtime and calls runtime actions for plugin operations.
 - `pkg/provider/tools/loaders/plugin.py` exposes plugin Tool components to LLM runners.
-- Pipeline handlers emit SDK events such as normal-message events and prompt-processing events.
+- EventListener hooks are bot message lifecycle hooks: `RuntimeBot` emits `*MessageReceived` / `*CommandSent` and platform notifications, Chat stages and Agent delivery emit normal-message and response events, and only Chat emits prompt-processing events. Plugins are enabled per bot through `message_policy.plugins`.
+- Webhook components are public ingress: `api/http/controller/groups/plugin_webhooks.py` serves `/plugins/webhooks/<installation_uuid>/<name>[/<path>]` without authentication, resolves the Workspace from the connector's desired-state projection (never request headers, like `/bots/<bot_uuid>`), and forwards the raw request (≤1 MiB, no `Cookie`) through `webhook_request` under that installation's binding and tenant scope. `pkg/plugin/webhook_ingress.py` owns per-installation admission and the response header policy: plugin responses share the WebUI origin, so they always carry a sandbox CSP. The plugin verifies the caller. URLs are listed by the `plugin.webhooks` operation (HTTP, MCP, assistant, plugins, lbctl).
 - [Certified plugin policy](dev-docs/architecture/certified-plugins.md) defines Core's archive-fact, admission, and tenant-log-visibility boundary; the SDK remains responsible for certificate verification.
 
 In `sdk/`:
@@ -197,42 +215,44 @@ The Pipeline wrapper never scans a Box. Binding ends with the run; the reusable 
 remains subject to Runtime idle expiry. Legacy shared workspace files survive expiry.
 In explicit network mode Runtime owns the workspace and removes it after the backend
 has stopped; reusable session files last only for that session.
-
-Box is the optional sandbox subsystem used by native execution tools, stdio MCP servers, agent-side skill authoring, and managed processes. Skill storage and read-only access are Core responsibilities and remain available without Box.
+Network runs bind a Runtime session generation. Bound execution and transfer
+cannot use a replacement with the same Box ID; stale cleanup leaves that
+replacement intact. A new run must acquire and bind explicitly.
+Box is the optional sandbox subsystem used by native execution tools, stdio MCP servers, agent-side skill authoring, and managed processes. Skill storage and read-only access are Core responsibilities and remain available without Box. Core and Box communicate exclusively over authenticated RPC; Core never shares a filesystem with Box and user host mounts are not supported.
 
 In this repo:
 
-- `pkg/box/service.py` is the application-facing facade for exec, sessions, managed processes, status, reconnects, quotas, generic mounts, and sandbox profiles.
-- Its internal `prepare_skill_artifact` seam checks a pinned repository publication and prepares the Runtime's own verified cache over authenticated RPC. In explicit network mode each execution composes artifact references from authorized run pins; user execution payloads cannot choose cache digests or host mounts. See [Runtime artifact cache](dev-docs/BOX_ARTIFACT_CACHE.md).
+- `pkg/box/service.py` is the application-facing facade for exec, sessions, managed processes, status, reconnects, and sandbox profiles.
+- Its internal `prepare_skill_artifact` seam checks a pinned repository publication and prepares the Runtime's own verified cache over authenticated RPC. Each execution composes artifact references from authorized run pins; user execution payloads cannot choose cache digests or host mounts. See [Runtime artifact cache](dev-docs/BOX_ARTIFACT_CACHE.md).
 - [Outbox export failures](dev-docs/BOX_OUTBOX_EXPORT.md) documents bounded reads, permission fallback, and cleanup after Runner acceptance.
 - `pkg/box/connector.py` connects to the Box Runtime over stdio when Core launches it (Windows, Linux and macOS alike), or over WebSocket for Docker, `--standalone-box`, or an explicit `box.runtime.endpoint`. The rule is shared with the Plugin Runtime connector through `ManagedRuntimeConnector.select_runtime_transport()`.
 - Core-launched Box subprocesses receive a stable `LANGBOT_BOX_INSTANCE_ID`:
   explicit `box.instance_id`, then the environment override, then Core's instance
   UUID. Standalone Box identity is fixed before RPC initialization; configure it
   at launch with `--instance-id` or `LANGBOT_BOX_INSTANCE_ID`, or persist its
-  generated identity with `LANGBOT_BOX_DATA_DIR`. Compose and Kubernetes keep
-  this directory under the shared Box root. Each deployment needs its own root
-  and identity. The runtime holds an identity lock, so Kubernetes uses Recreate
+  generated identity with `LANGBOT_BOX_DATA_DIR`. Box Runtime owns its private
+  workspaces, artifact cache, and Docker artifact projections under
+  `LANGBOT_BOX_DATA_DIR`. Each deployment needs its own data directory and
+  identity. The runtime holds an identity lock, so Kubernetes uses Recreate
   rather than overlapping two owners during rollout. INIT cannot reassign Box
-  ownership. The SDK implementation requires the instance-scoped cleanup change;
-  the pinned SDK version is unchanged here.
+  ownership.
 - `pkg/provider/tools/loaders/native.py` is the Core orchestration seam: the
-  Skill loader supplies generic read-only mounts in legacy mode and pinned artifact
-  references in network mode. `mcp_stdio.py`
-  and execution-backed tools depend on Box availability.
-- `pkg/skill/repository.py` is the fenced Workspace boundary for filesystem or database persistence. Database catalogs and retained versions live in `skill_registry`/`skill_versions`; package bytes use the shared database/named-S3 `pkg/storage/content.py` store. Metadata reads do not touch local packages. Legacy resource reads and execution snapshots rebuild a verified cache under `skills.root/.database-cache`. Network mode reads verified publication resources without restoring a tree and sends exact publications to Box without that cache. Updates use a database `base_revision` CAS in the same tenant transaction as version/content writes. The filesystem backend retains the SDK `SkillStore` behavior. See [Skill persistence](dev-docs/SKILL_PERSISTENCE.md).
+  Skill loader supplies pinned artifact references for execution, and all native
+  workspace file tools (`read`/`write`/`edit`/`glob`/`grep`) execute inside Box.
+  `mcp_stdio.py` and execution-backed tools depend on Box availability.
+- `pkg/skill/repository.py` is the fenced Workspace boundary for filesystem or database persistence. Database catalogs and retained versions live in `skill_registry`/`skill_versions`; package bytes use the shared database/named-S3 `pkg/storage/content.py` store. Metadata and resource reads do not materialize a persistent local cache and send exact publications to Box over RPC. Updates use a database `base_revision` CAS in the same tenant transaction as version/content writes. The filesystem backend retains the SDK `SkillStore` behavior. See [Skill persistence](dev-docs/SKILL_PERSISTENCE.md).
 - `pkg/skill/manager.py` caches the Core repository catalog for progressive disclosure. Activation and read-only resource tools do not require Box; script execution and Workspace mutation still do.
 
-Legacy durable Box Workspace storage is shared across placement generations, but
-sandbox sessions and managed processes are generation-scoped. LangBot validates
-the current execution binding before an MCP stdio relay attach and sends the
-Workspace/generation binding in authenticated headers, so a placement cutover
-retires stale processes and closes already-attached relays.
+Sandbox sessions, Runtime-owned private workspaces, and managed processes are
+generation-scoped. LangBot validates the current execution binding before an MCP
+stdio relay attach and sends the Workspace/generation binding in authenticated
+headers, so a placement cutover retires stale processes and closes
+already-attached relays.
 
 In `sdk/`:
 
 - `src/langbot_plugin/box/server.py` implements `lbp box` and the WebSocket endpoints on `:5410`.
-- `src/langbot_plugin/box/runtime.py` owns sandbox sessions, generic read-only mounts, and managed processes.
+- `src/langbot_plugin/box/runtime.py` owns sandbox sessions, Runtime-private workspaces, artifact cache mounts, quotas, and managed processes.
 - `backend.py`, `nsjail_backend.py`, and `e2b_backend.py` implement sandbox backends.
 - `src/langbot_plugin/skill_store.py` is consumed by Core, not Box. Activation
   pins the first revision for a run in Host-owned run ledger metadata; instructions,
@@ -244,16 +264,15 @@ In `sdk/`:
   rather than silently resolving a new version. This does not add automatic run resumption. Core mounts only activated and authorized Skills. Published
   trees are never agent write targets: authoring happens in Workspace drafts and
   an explicit registration/update atomically publishes the next revision. Core
-  turns those package roots or authorized content digests into generic read-only mounts;
+  turns authorized content digests into generic read-only artifact references;
   Box does not understand Skill names, metadata, revisions, files, or CRUD.
 
 Skill execution paths include the publication digest (`/opt/langbot-artifacts/<digest>`).
-Docker/Podman mount a read-only cache when creating the Box and atomically add
+Docker mounts a read-only cache when creating the Box and atomically adds
 verified packages before execution; E2B seals and verifies a private staging copy
 before publishing a stable projection. nsjail applies the requested mounts in a
 separate namespace for each execution. Activating a Skill after acquiring a Box
-therefore does not recreate the session or stop its managed processes. Ordinary
-host mount changes still fail explicitly on fixed-mount backends.
+therefore does not recreate the session or stop its managed processes.
 
 A shared Box remains a Workspace filesystem sharing boundary: its commands can
 see previously materialized packages. Run pins prevent revision switching; they
@@ -264,19 +283,21 @@ path, but do not rewrite paths embedded inside scripts. Published packages remai
 read-only; use writable drafts and the existing per-run outbox for output.
 
 Skill storage uses `skills.root`. Box execution config lives under `box:`:
-`box.enabled`, `box.backend`, `box.runtime.endpoint`, and `box.local.*`. The old
-`box.local.skills_root` key is read only as an online-upgrade fallback and is
-marked for removal in the next major version. Start LangBot with
-`--standalone-box` when connecting to an externally launched Box runtime.
+`box.enabled`, `box.backend`, `box.runtime.endpoint`, and `box.local.*`. Start
+LangBot with `--standalone-box` when connecting to an externally launched Box
+runtime.
 
-`box.file_transfer_mode: network` removes Core's shared workspace/root
-requirement. Runtime must acknowledge network workspace support during INIT and
-keeps its own independently configured local roots. Draft registration archives a
-bounded, link-free directory inside Box, downloads it through the authenticated
-file protocol, then validates and publishes once with the existing revision CAS.
-Run completion removes only that run's inbox, outbox and snapshots through Runtime;
-drafts and other runs remain. Fresh-install defaults and offline legacy import are
-selected during startup as described in the persistence contract.
+Box operates exclusively in network private workspace mode without requiring any
+shared Core/Box filesystem or user host mounts. Deprecated keys
+(`file_transfer_mode`, `workspace_mode`, `local_mounts`, and
+`local.{host_root,default_workspace,allowed_mount_roots,skills_root}`) are logged
+as warnings and ignored on upgrade. Runtime must acknowledge network workspace
+support during INIT. Draft registration archives a bounded, link-free directory
+inside Box, downloads it through the authenticated file protocol, then validates
+and publishes once with the existing revision CAS. Run completion removes only
+that run's inbox, outbox and snapshots through Runtime; drafts and other runs
+remain. Fresh-install defaults and offline legacy import are selected during
+startup as described in the persistence contract.
 
 ## HTTP API, Web UI, and MCP Server
 

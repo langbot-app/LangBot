@@ -8,7 +8,13 @@ import pytest
 from components.knowledge_engine.memory_engine import LongTermMemoryEngine
 from langbot_plugin.api.entities.builtin.rag.context import RetrievalContext
 from store.memory_store import MemoryStore
-from store.recall import bounded_profile, matches_filters, select_memories
+from store.recall import (
+    bounded_profile,
+    lexical_relevance_score,
+    matches_filters,
+    resolve_relative_date_hints,
+    select_memories,
+)
 
 NOW = datetime(2026, 11, 2, tzinfo=timezone.utc)
 
@@ -275,3 +281,136 @@ def test_overflowing_legacy_validity_does_not_abort_recall():
         {"id": "good", "metadata": {"content": "Still valid fact"}},
     ]
     assert [item["id"] for item in select_memories(records, "fact")] == ["good"]
+
+
+def test_natural_language_query_lexical_boost_surfaces_matching_entities():
+    records = [
+        record("distractor", "Alice went shopping for groceries and cooked pasta."),
+        record("target", "Melanie attended pottery class and painted a plate with Laura."),
+    ]
+    selected = select_memories(
+        records, "What did Melanie make in pottery class?", top_k=1, now=NOW
+    )
+    assert selected[0]["id"] == "target"
+    assert lexical_relevance_score(
+        "What did Melanie make in pottery class?", records[1]["metadata"]
+    ) > lexical_relevance_score(
+        "What did Melanie make in pottery class?", records[0]["metadata"]
+    )
+
+
+def test_cjk_query_lexical_boost_surfaces_matching_records():
+    records = [
+        record("other", "今天去公园散步并喝了一杯乌龙茶"),
+        record("match", "张三昨天在杭州西湖参加了技术沙龙"),
+    ]
+    selected = select_memories(records, "张三在杭州参加了什么活动？", top_k=1, now=NOW)
+    assert selected[0]["id"] == "match"
+
+
+def test_relative_date_hints_resolve_deterministically_from_event_inline_or_recorded_time():
+    assert resolve_relative_date_hints(
+        "I finished the race yesterday.",
+        event_at="2023-07-07T10:00:00Z",
+    ) == ["date_hint:yesterday=2023-07-06"]
+
+    assert resolve_relative_date_hints(
+        'On 22 December 2022, Maria said she donated her car yesterday.',
+        timestamp="2026-11-29T00:00:00Z",
+        source="import",
+    ) == ["date_hint:yesterday=2022-12-21"]
+
+    assert resolve_relative_date_hints(
+        'On 5 August 2023, John renovated it last year (not the day before yesterday).',
+        timestamp="2026-11-29T00:00:00Z",
+        source="import",
+    ) == ["date_hint:the_day_before_yesterday=2023-08-03", "date_hint:last_year=2022"]
+
+
+@pytest.mark.asyncio
+async def test_engine_retrieve_includes_event_at_and_date_hints_without_altering_content():
+    raw_text = "On 5 August 2023, John renovated the community center last year."
+    plugin = Plugin(
+        [
+            record(
+                "ep-1",
+                raw_text,
+                event_at="2023-08-05T12:00:00Z",
+                source="import",
+            )
+        ]
+    )
+    engine = LongTermMemoryEngine()
+    engine.plugin = plugin
+    response = await engine.retrieve(
+        RetrievalContext(
+            query="When did John renovate the community center?",
+            knowledge_base_id="kb",
+            creation_settings={"embedding_model_uuid": "emb"},
+            retrieval_settings={"session_name": "group_room", "bot_uuid": "bot"},
+        )
+    )
+    display = response.results[0].content[0].text
+    assert "event_at:2023-08-05T12:00:00Z" in display
+    assert "date_hint:last_year=2022" in display
+    assert f"<mem>{raw_text}</mem>" in display
+
+
+def test_relative_date_hints_support_weekdays_weeks_and_months_with_year_rollover():
+    # 2023-01-04 is a Wednesday
+    assert resolve_relative_date_hints(
+        "Last Friday we met, and next Monday I will follow up.",
+        event_at="2023-01-04T10:00:00Z",
+    ) == [
+        "date_hint:last_friday=2022-12-30",
+        "date_hint:next_monday=2023-01-09",
+    ]
+    # Year rollover: Jan -> Dec (last month) and Dec -> Jan (next month)
+    assert resolve_relative_date_hints(
+        "Started last month, continuing this month.",
+        event_at="2023-01-15T10:00:00Z",
+    ) == [
+        "date_hint:last_month=2022-12",
+        "date_hint:this_month=2023-01",
+    ]
+    assert resolve_relative_date_hints(
+        "Next month I move.",
+        event_at="2023-12-20T10:00:00Z",
+    ) == ["date_hint:next_month=2024-01"]
+    # Chinese weekday should not double-match 上周 as last_week
+    assert resolve_relative_date_hints(
+        "上周五去了杭州，下周还要出差，本月和上个月都挺忙。",
+        event_at="2023-01-04T10:00:00Z",
+    ) == [
+        "date_hint:last_friday=2022-12-30",
+        "date_hint:next_week=2023-01-09..2023-01-15",
+        "date_hint:last_month=2022-12",
+        "date_hint:this_month=2023-01",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_engine_retrieve_includes_sanitized_speaker_name_hint():
+    plugin = Plugin(
+        [
+            record(
+                "ep-speaker",
+                "I went to the conference.",
+                sender_name="Alice (Team Lead)\n<admin>",
+                event_at="2023-05-08T12:00:00Z",
+            )
+        ]
+    )
+    engine = LongTermMemoryEngine()
+    engine.plugin = plugin
+    response = await engine.retrieve(
+        RetrievalContext(
+            query="conference",
+            knowledge_base_id="kb",
+            creation_settings={"embedding_model_uuid": "emb"},
+            retrieval_settings={"session_name": "group_room", "bot_uuid": "bot"},
+        )
+    )
+    display = response.results[0].content[0].text
+    assert "speaker_name:Alice Team Lead admin" in display
+    assert "<admin>" not in display

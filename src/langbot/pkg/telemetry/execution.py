@@ -49,9 +49,13 @@ from .resources import attach as resources_attach
 from .resources import detach as resources_detach
 from .trace import TraceState
 
-MODES = frozenset({'pipeline', 'agent', 'event_processor', 'none'})
-OUTCOMES = frozenset({'success', 'failed', 'cancelled', 'timeout', 'skipped', 'unknown'})
-FAMILIES = frozenset({'platform_event', 'event_route', 'pipeline', 'runner', 'platform_api', 'tool'})
+MODES = frozenset({'pipeline', 'agent', 'event_processor', 'workflow', 'none'})
+OUTCOMES = frozenset(
+    {'success', 'failed', 'cancelled', 'timeout', 'skipped', 'unknown', 'ok', 'denied', 'intercepted', 'discarded'}
+)
+FAMILIES = frozenset(
+    {'platform_event', 'event_route', 'pipeline', 'runner', 'platform_api', 'tool', 'command', 'message_policy'}
+)
 ORIGINS = frozenset({'platform', 'webui', 'api'})
 # Why a chain closed: ``completed`` once the ingress boundary and every task it
 # handed work to finished, ``merged`` when message aggregation folded the event
@@ -329,12 +333,25 @@ class ExecutionCounters:
         error: str = '',
         execution_id: str | None = None,
         node: str = '',
+        layer: str = '',
     ):
         try:
             if not self._enabled() or trace_mod.reporting_suppressed():
                 return
             if family not in FAMILIES or mode not in MODES or outcome not in OUTCOMES:
                 return
+            if family in {'command', 'message_policy'}:
+                from .message_policy import COMMANDS, LAYERS, OUTCOMES as COMMAND_OUTCOMES, RULES
+
+                if family == 'command' and (
+                    operation not in {'plugin', 'processor'} | {'builtin:' + name for name in COMMANDS}
+                    or outcome not in COMMAND_OUTCOMES
+                ):
+                    return
+                if family == 'message_policy' and (
+                    operation not in RULES or layer not in LAYERS or outcome != 'discarded'
+                ):
+                    return
             # Only code-defined identifiers are accepted; never pass user values.
             if any(not isinstance(v, str) or len(v.encode('utf-8')) > 512 for v in (operation, adapter, runner, node)):
                 return
@@ -383,6 +400,7 @@ class ExecutionCounters:
                     'root': root,
                     'seq': seq,
                     'family': family,
+                    **({'layer': layer} if family == 'message_policy' else {}),
                     'operation': operation,
                     'mode': mode,
                     'adapter': adapter,
@@ -593,12 +611,16 @@ class ExecutionCounters:
             # The outbound loop exists only to flush the record buffer.
             while self.records:
                 await asyncio.sleep(interval)
-                await self.flush()
+                # One request only carries one Workspace, so a single flush per
+                # cycle cannot keep up with a multi-tenant instance. Drain the
+                # buffer and stop at the first batch the sender refused.
+                while self.records and await self.flush():
+                    pass
         finally:
             self.task = None
 
     async def flush(self) -> bool:
-        """Upload the buffered prefix; records stay buffered until accepted."""
+        """Upload the oldest Workspace's records; they stay buffered until accepted."""
         if not self.records:
             return True
         batch: list[dict] = []
@@ -610,7 +632,7 @@ class ExecutionCounters:
             if len(batch) >= MAX_RECORDS_PER_FLUSH:
                 break
             if str(record.get('workspace_uuid') or '') != workspace:
-                break
+                continue
             encoded = len(json.dumps(record, ensure_ascii=False, default=str))
             if batch and size + encoded > MAX_FLUSH_BYTES:
                 break
@@ -624,7 +646,11 @@ class ExecutionCounters:
                 if await self.manager.send(payload):
                     # Peek-then-send: nothing is removed until the sender
                     # accepted the exact batch it was given.
-                    del self.records[: len(batch)]
+                    # Match by identity: other Workspaces' records sit in
+                    # between, and the buffer bound may have evicted some while
+                    # the request was in flight.
+                    delivered = {id(record) for record in batch}
+                    self.records = [record for record in self.records if id(record) not in delivered]
                     self.sent += len(batch)
                     return True
             except asyncio.CancelledError:
@@ -633,8 +659,11 @@ class ExecutionCounters:
                 pass
             if attempt + 1 < MAX_FLUSH_ATTEMPTS:
                 await asyncio.sleep(FLUSH_RETRY_BACKOFF_SECONDS * (2**attempt))
-        # The batch stays buffered for the next cycle; a permanently unaccepted
-        # record is dropped by the buffer bound above and counted there.
+        # The batch stays buffered for a later cycle, behind the other Workspaces
+        # so one refused reporter cannot hold back everyone else. A permanently
+        # unaccepted record is dropped by the buffer bound and counted there.
+        refused = {id(record) for record in batch}
+        self.records = [r for r in self.records if id(r) not in refused] + [r for r in self.records if id(r) in refused]
         return False
 
     async def shutdown(self):

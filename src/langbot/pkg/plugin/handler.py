@@ -4,20 +4,20 @@ from contextlib import aclosing
 
 import asyncio
 import inspect
+import math
 import typing
 from typing import Any, Union
 import base64
 import contextlib
 import contextvars
 import copy
-import traceback
 import uuid
 from dataclasses import dataclass
 
 import pydantic
 import sqlalchemy
-import sqlalchemy.dialects.postgresql
-import sqlalchemy.dialects.sqlite
+from langbot_plugin.box.errors import BoxValidationError
+
 
 from langbot_plugin.runtime.io import handler
 from langbot_plugin.runtime.io.connection import Connection
@@ -45,12 +45,12 @@ import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 
 from ..api.http.context import ExecutionContext
+from ..api.application import capabilities
 from ..telemetry import features as telemetry_features
 from ..entity.persistence import plugin as persistence_plugin
 from ..entity.persistence import bstorage as persistence_bstorage
 from ..provider.modelmgr import requester as model_requester
 from ..entity.persistence import bot as persistence_bot
-from ..entity.persistence import model as persistence_model
 
 from ..core import app
 from ..utils import constants
@@ -58,7 +58,7 @@ from ..agent.runner.session_registry import get_session_registry
 from ..provider.modelmgr.reasoning import model_with_reasoning_level
 from ..agent.runner.config_resolver import RunnerConfigResolver
 from ..agent.runner import config_schema
-from ..agent.runner.platform_tools import execute_platform_tool, get_platform_tool_detail, resolve_platform_api_call
+from ..agent.runner.platform_tools import execute_platform_tool, resolve_platform_api_call
 from ..pipeline.pool import get_query_execution_context
 
 
@@ -89,8 +89,10 @@ _HOST_RESERVED_QUERY_VAR_PREFIXES = (
 _HOST_RESERVED_QUERY_VAR_KEYS = frozenset(
     {
         '_activated_skills',
+        '_bot_command_settings',
         '_fallback_model_uuids',
         '_routed_by_rule',
+        '_message_route_id',
     }
 )
 
@@ -98,25 +100,6 @@ _HOST_RESERVED_QUERY_VAR_KEYS = frozenset(
 def _is_host_reserved_query_var(key: str) -> bool:
     """Return whether a Query variable controls Host authorization or runtime state."""
     return key in _HOST_RESERVED_QUERY_VAR_KEYS or key.startswith(_HOST_RESERVED_QUERY_VAR_PREFIXES)
-
-
-_DEFAULT_BINARY_STORAGE_VALUE_BYTES = 10 * 1024 * 1024
-_HARD_MAX_BINARY_STORAGE_VALUE_BYTES = 64 * 1024 * 1024
-
-
-def _binary_storage_value_limit(ap: Any) -> int:
-    configured = (
-        ap.instance_config.data.get('plugin', {})
-        .get('binary_storage', {})
-        .get('max_value_bytes', _DEFAULT_BINARY_STORAGE_VALUE_BYTES)
-    )
-    try:
-        configured = int(configured)
-    except (TypeError, ValueError):
-        configured = _DEFAULT_BINARY_STORAGE_VALUE_BYTES
-    if configured < 0:
-        configured = _DEFAULT_BINARY_STORAGE_VALUE_BYTES
-    return min(configured, _HARD_MAX_BINARY_STORAGE_VALUE_BYTES)
 
 
 class _RawAction:
@@ -128,18 +111,24 @@ def _langbot_to_runtime_action(enum_name: str, fallback_value: str) -> Any:
     return getattr(LangBotToRuntimeAction, enum_name, _RawAction(fallback_value))
 
 
-def _serialize_plugin_api_result(value: Any) -> Any:
-    if isinstance(value, pydantic.BaseModel):
-        return value.model_dump(mode='json', serialize_as_any=True, exclude={'source_platform_object'})
-    if isinstance(value, list):
-        return [_serialize_plugin_api_result(item) for item in value]
-    if isinstance(value, tuple):
-        return [_serialize_plugin_api_result(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _serialize_plugin_api_result(item) for key, item in value.items()}
-    if isinstance(value, bytes):
-        return base64.b64encode(value).decode('utf-8')
-    return value
+_serialize_plugin_api_result = capabilities.plain
+
+
+DEFAULT_TOOL_CALL_TIMEOUT_SECONDS = 180.0
+# Core waits slightly longer than the Runtime so that the Runtime's own timeout
+# (and its error message) surfaces first instead of a bare Core-side timeout.
+TOOL_CALL_TIMEOUT_MARGIN_SECONDS = 10.0
+
+
+def _tool_call_timeout_seconds(ap: Any) -> float:
+    """Resolve ``plugin.tool_call_timeout_seconds`` with a safe fallback."""
+    instance_config = getattr(ap, 'instance_config', None)
+    config_data = getattr(instance_config, 'data', None)
+    plugin_config = config_data.get('plugin') if isinstance(config_data, dict) else None
+    value = (plugin_config or {}).get('tool_call_timeout_seconds', DEFAULT_TOOL_CALL_TIMEOUT_SECONDS)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        return DEFAULT_TOOL_CALL_TIMEOUT_SECONDS
+    return float(value)
 
 
 def _make_rag_error_response(error: Exception, error_type: str, **extra_context) -> handler.ActionResponse:
@@ -481,23 +470,7 @@ def _resolve_remove_think(data: dict[str, Any], query: Any | None) -> bool:
     return False
 
 
-def _merge_model_extra_args(model: Any, call_extra_args: Any, *, llm_policy: bool = False) -> dict[str, Any]:
-    """Merge persisted model extra_args with action-level overrides."""
-    merged: dict[str, Any] = {}
-
-    model_extra_args = getattr(getattr(model, 'model_entity', None), 'extra_args', None)
-    if isinstance(model_extra_args, dict):
-        merged.update(model_extra_args)
-    if llm_policy:
-        # RuntimeProvider resolves model and call policy layers independently.
-        # Flattening them here makes a model request_policy.retries override a
-        # caller's legacy num_retries=0 (and similarly hides timeout overrides).
-        for key in ('request_policy', 'num_retries', 'max_retries', 'timeout'):
-            merged.pop(key, None)
-    if isinstance(call_extra_args, dict):
-        merged.update(call_extra_args)
-
-    return merged
+_merge_model_extra_args = capabilities.merge_model_extra_args
 
 
 @dataclass(frozen=True, slots=True)
@@ -1158,41 +1131,6 @@ class RuntimeConnectionHandler(handler.Handler):
             return f'{identity.plugin_author}/{identity.plugin_name}'
         raise ValueError(f'Unsupported binary storage owner_type {owner_type!r}')
 
-    @staticmethod
-    def _legacy_binary_storage_key(
-        action_context: ActionContext,
-        *,
-        owner_type: str,
-        owner: str,
-        key: str,
-    ) -> str:
-        """Return the pre-tenancy key shape for a row already scoped to this Workspace."""
-
-        legacy_owner = action_context.workspace_uuid if owner_type == 'workspace' else owner
-        return f'{owner_type}:{legacy_owner}:{key}'
-
-    @classmethod
-    def _binary_storage_key(
-        cls,
-        action_context: ActionContext,
-        *,
-        owner_type: str,
-        owner: str,
-        key: str,
-    ) -> str:
-        """Use Core's canonical key across every persistent owner dimension."""
-
-        # Import lazily: StorageMgr references the Application type, whose
-        # module wires the plugin connector during startup.
-        from ..storage.mgr import StorageMgr
-
-        return StorageMgr.canonical_binary_storage_key(
-            cls._execution_context(action_context),
-            owner_type=owner_type,
-            owner=owner,
-            key=key,
-        )
-
     def __init__(
         self,
         connection: Connection,
@@ -1269,7 +1207,11 @@ class RuntimeConnectionHandler(handler.Handler):
                     data={},
                 )
             except Exception as e:
-                traceback.print_exc()
+                self.ap.logger.exception(
+                    'Failed to initialize plugin settings for %s/%s',
+                    plugin_author,
+                    plugin_name,
+                )
                 return handler.ActionResponse.error(
                     message=f'Failed to initialize plugin settings: {e}',
                 )
@@ -1360,11 +1302,11 @@ class RuntimeConnectionHandler(handler.Handler):
 
             plugin = _plugin_handler_ref(plugin_identity)
             try:
-                await query.adapter.reply_message(
-                    query.message_event,
-                    message_chain_obj,
-                    quote_origin,
-                )
+                policy = getattr(query, '_message_policy', None)
+                if policy is not None and hasattr(query, '_listener_plugins'):
+                    await policy.send_command_reply(query, message_chain_obj, quote_origin)
+                else:
+                    await query.adapter.reply_message(query.message_event, message_chain_obj, quote_origin)
             except Exception as exc:
                 await MonitoringHelper.record_plugin_reply(self.ap, query, plugin, message_chain_obj, error=exc)
                 raise
@@ -1467,15 +1409,9 @@ class RuntimeConnectionHandler(handler.Handler):
                     message=f'Query with query_id {query_id} not found',
                 )
 
-            from ..agent.runner.context_reset import reset_runner_context
-            from ..agent.runner.query_entry_adapter import QueryEntryAdapter
+            from ..agent.runner.context_reset import reset_conversation
 
-            conversation_id = QueryEntryAdapter._build_conversation_context(query).conversation_id
-            async with self.ap.persistence_mgr.tenant_uow(action_context.workspace_uuid):
-                await reset_runner_context(
-                    self.ap.persistence_mgr, action_context.workspace_uuid, query.bot_uuid, conversation_id
-                )
-            query.session.using_conversation = None
+            await reset_conversation(self.ap, query)
 
             return handler.ActionResponse.success(
                 data={},
@@ -1495,19 +1431,7 @@ class RuntimeConnectionHandler(handler.Handler):
         async def get_bots(data: dict[str, Any]) -> handler.ActionResponse:
             """Get bots"""
             action_context, _ = await self._require_plugin_action_context()
-            result = await self.ap.persistence_mgr.execute_async(
-                sqlalchemy.select(persistence_bot.Bot).where(
-                    persistence_bot.Bot.workspace_uuid == action_context.workspace_uuid
-                )
-            )
-            bots = [
-                self.ap.persistence_mgr.serialize_model(
-                    persistence_bot.Bot,
-                    bot,
-                    ['adapter_config'],
-                )
-                for bot in result.all()
-            ]
+            bots = await capabilities.list_bots(self.ap, self._execution_context(action_context))
             return handler.ActionResponse.success(
                 data={
                     'bots': bots,
@@ -1665,32 +1589,11 @@ class RuntimeConnectionHandler(handler.Handler):
             action = data['action']
             params = data.get('params') or {}
 
-            bot = await self.ap.platform_mgr.get_bot_by_uuid(self._execution_context(action_context), bot_uuid)
-            if bot is None:
-                return handler.ActionResponse.error(
-                    message=f'Bot with bot_uuid {bot_uuid} not found',
-                )
-
-            supported_apis = bot.adapter.get_supported_apis()
-            if action not in supported_apis:
-                return handler.ActionResponse.error(
-                    message=f'Platform API {action} is not supported by bot {bot_uuid}',
-                )
-
+            execution_context = self._execution_context(action_context)
             try:
-                if action == 'call_platform_api':
-                    platform_action = params['action']
-                    platform_params = params.get('params') or {}
-                    result = await bot.adapter.call_platform_api(platform_action, platform_params)
-                else:
-                    api_func = getattr(bot.adapter, action, None)
-                    if api_func is None:
-                        return handler.ActionResponse.error(
-                            message=f'Platform API {action} is declared but not implemented by bot {bot_uuid}',
-                        )
-                    result = await api_func(**params)
-                if isinstance(result, pydantic.BaseModel) and hasattr(result, 'bot_uuid') and not result.bot_uuid:
-                    result.bot_uuid = bot_uuid
+                result = await capabilities.call_platform_api(self.ap, execution_context, bot_uuid, action, params)
+            except capabilities.CapabilityError as exc:
+                return handler.ActionResponse.error(message=str(exc))
             except Exception as e:
                 return handler.ActionResponse.error(
                     message=f'Platform API {action} failed: {type(e).__name__}: {e}',
@@ -1741,16 +1644,8 @@ class RuntimeConnectionHandler(handler.Handler):
         async def get_llm_models(data: dict[str, Any]) -> handler.ActionResponse:
             """Get llm models, returns list of UUID strings"""
             action_context, _ = await self._require_plugin_action_context()
-            result = await self.ap.persistence_mgr.execute_async(
-                sqlalchemy.select(persistence_model.LLMModel.uuid).where(
-                    persistence_model.LLMModel.workspace_uuid == action_context.workspace_uuid
-                )
-            )
-            return handler.ActionResponse.success(
-                data={
-                    'llm_models': list(result.scalars().all()),
-                },
-            )
+            models = await capabilities.list_llm_models(self.ap, self._execution_context(action_context))
+            return handler.ActionResponse.success(data={'llm_models': models})
 
         @self.action(PluginToRuntimeAction.COUNT_TOKENS)
         async def count_tokens(data: dict[str, Any]) -> handler.ActionResponse:
@@ -1781,15 +1676,6 @@ class RuntimeConnectionHandler(handler.Handler):
                 if error:
                     return error
 
-            if not await self._resource_exists(
-                persistence_model.LLMModel,
-                persistence_model.LLMModel.uuid,
-                llm_model_uuid,
-                action_context.workspace_uuid,
-            ):
-                return handler.ActionResponse.error(
-                    message=f'LLM model with llm_model_uuid {llm_model_uuid} not found',
-                )
             try:
                 llm_model = await self.ap.model_mgr.get_model_by_uuid(
                     self._execution_context(action_context),
@@ -1865,37 +1751,13 @@ class RuntimeConnectionHandler(handler.Handler):
                 if error:
                     return error
 
-            if not await self._resource_exists(
-                persistence_model.LLMModel,
-                persistence_model.LLMModel.uuid,
-                llm_model_uuid,
-                action_context.workspace_uuid,
-            ):
-                return handler.ActionResponse.error(
-                    message=f'LLM model with llm_model_uuid {llm_model_uuid} not found',
-                )
+            execution_context = self._execution_context(action_context)
             try:
-                execution_context = self._execution_context(action_context)
-                llm_model = await self.ap.model_mgr.get_model_by_uuid(
-                    execution_context,
-                    llm_model_uuid,
-                )
-            except ValueError:
-                return handler.ActionResponse.error(
-                    message=f'LLM model with llm_model_uuid {llm_model_uuid} not found',
-                )
-            runtime_workspace_uuid = getattr(
-                getattr(llm_model, 'model_entity', None),
-                'workspace_uuid',
-                None,
-            )
-            if runtime_workspace_uuid not in (None, action_context.workspace_uuid):
-                return handler.ActionResponse.error(
-                    message=f'LLM model with llm_model_uuid {llm_model_uuid} not found',
-                )
+                llm_model = await capabilities.llm_model(self.ap, execution_context, llm_model_uuid)
+            except ValueError as exc:
+                return handler.ActionResponse.error(message=str(exc))
 
             llm_model = model_with_reasoning_level(llm_model, data.get('reasoning_level'))
-            messages_obj = [provider_message.Message.model_validate(message) for message in messages]
 
             # The func field is excluded during model_dump() in plugin side (marked as exclude=True),
             # but it's a required field for LLMTool validation. We need to provide a placeholder
@@ -1908,18 +1770,18 @@ class RuntimeConnectionHandler(handler.Handler):
             if query is None:
                 query = _build_plugin_action_query(action_context, plugin_identity)
                 await self._attribute_plugin_query_to_origin(query, data, action_context)
-            effective_extra_args = _merge_model_extra_args(llm_model, extra_args, llm_policy=True)
             remove_think = _resolve_remove_think(data, query)
             effective_funcs = funcs_obj if 'func_call' in (llm_model.model_entity.abilities or []) else []
 
-            result = await llm_model.provider.invoke_llm(
+            result = await capabilities.invoke_llm(
+                self.ap,
+                execution_context,
+                llm_model,
+                messages,
                 query=query,
-                model=llm_model,
-                messages=messages_obj,
                 funcs=effective_funcs,
-                extra_args=effective_extra_args,
+                extra_args=extra_args,
                 remove_think=remove_think,
-                execution_context=execution_context,
             )
 
             usage = None
@@ -1969,16 +1831,6 @@ class RuntimeConnectionHandler(handler.Handler):
                     yield error
                     return
 
-            if not await self._resource_exists(
-                persistence_model.LLMModel,
-                persistence_model.LLMModel.uuid,
-                llm_model_uuid,
-                action_context.workspace_uuid,
-            ):
-                yield handler.ActionResponse.error(
-                    message=f'LLM model with llm_model_uuid {llm_model_uuid} not found',
-                )
-                return
             try:
                 execution_context = self._execution_context(action_context)
                 llm_model = await self.ap.model_mgr.get_model_by_uuid(
@@ -2126,15 +1978,6 @@ class RuntimeConnectionHandler(handler.Handler):
             # In real implementation, you would reconstruct the full session
             # For now, we'll call the tool manager's execute method
             try:
-                if source_ref is not None and source_ref['source'] == 'platform':
-                    result = await execute_platform_tool(
-                        self.ap,
-                        self._execution_context(action_context),
-                        session,
-                        tool_name,
-                        parameters,
-                    )
-                    return handler.ActionResponse.success(data={'result': _serialize_plugin_api_result(result)})
                 query = _resolve_action_query(
                     data,
                     session,
@@ -2159,8 +2002,13 @@ class RuntimeConnectionHandler(handler.Handler):
                 if is_runner_call:
                     return handler.ActionResponse.success(data={'result': result})
                 return handler.ActionResponse.success(data={'tool_response': result})
+            except (ValueError, PermissionError, FileNotFoundError, NotADirectoryError, BoxValidationError) as e:
+                self.ap.logger.warning('Tool %s rejected: %s', tool_name, e)
+                return handler.ActionResponse.error(
+                    message=f'Failed to execute tool {tool_name}: {e}',
+                )
             except Exception as e:
-                traceback.print_exc()
+                self.ap.logger.exception('Failed to execute tool %s', tool_name)
                 return handler.ActionResponse.error(
                     message=f'Failed to execute tool {tool_name}: {e}',
                 )
@@ -2194,27 +2042,16 @@ class RuntimeConnectionHandler(handler.Handler):
                     return error
 
             try:
-                if source_ref is not None and source_ref['source'] == 'platform':
-                    tool_detail = get_platform_tool_detail(session, tool_name)
-                    if tool_detail is None:
-                        from ..agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME
-
-                        definition = PLATFORM_TOOLS_BY_NAME[tool_name]
-                        tool_detail = {
-                            'name': tool_name,
-                            'description': definition.description.get('en_US', ''),
-                            'parameters': definition.parameters,
-                        }
-                    if tool_detail is None:
-                        return handler.ActionResponse.error(
-                            message=f'Tool {tool_name} not found',
-                        )
-                    return handler.ActionResponse.success(data={'tool': tool_detail})
                 detail_kwargs: dict[str, Any] = {}
                 if source_ref is not None:
                     detail_kwargs['source_ref'] = source_ref
+                from ..provider.tools.loader import ToolExecutionContext
+
                 tool_detail = await self.ap.tool_mgr.get_tool_detail(
-                    self._execution_context(action_context),
+                    ToolExecutionContext(
+                        execution_context=self._execution_context(action_context),
+                        run_session=session,
+                    ),
                     tool_name,
                     **detail_kwargs,
                 )
@@ -2225,7 +2062,7 @@ class RuntimeConnectionHandler(handler.Handler):
 
                 return handler.ActionResponse.success(data={'tool': tool_detail})
             except Exception as e:
-                traceback.print_exc()
+                self.ap.logger.exception('Failed to get tool detail for %s', tool_name)
                 return handler.ActionResponse.error(
                     message=f'Failed to get tool detail for {tool_name}: {e}',
                 )
@@ -2241,290 +2078,79 @@ class RuntimeConnectionHandler(handler.Handler):
         async def set_binary_storage(data: dict[str, Any]) -> handler.ActionResponse:
             """Set binary storage with installation and run authorization."""
             action_context, identity = await self._require_plugin_action_context()
-            key = data['key']
-            owner_type = data['owner_type']
-            run_id = data.get('run_id')
-            if run_id:
+            if data.get('run_id'):
                 _, error = await _validate_run_authorization(
-                    run_id,
-                    'storage',
-                    owner_type,
-                    self.ap,
-                    data.get('caller_plugin_identity'),
+                    data['run_id'], 'storage', data['owner_type'], self.ap, data.get('caller_plugin_identity')
                 )
                 if error:
                     return error
+            context = self._execution_context(action_context)
             try:
-                owner = self._binary_storage_owner(action_context, identity, owner_type)
-                unique_key = self._binary_storage_key(
-                    action_context,
-                    owner_type=owner_type,
-                    owner=owner,
-                    key=key,
+                owner = self._binary_storage_owner(action_context, identity, data['owner_type'])
+                await capabilities.storage_set(
+                    self.ap, context, data['owner_type'], owner, data['key'], data['value_base64']
                 )
-            except ValueError as e:
-                return handler.ActionResponse.error(
-                    message=str(e),
-                )
-            max_value_bytes = _binary_storage_value_limit(self.ap)
-            encoded_value = data['value_base64']
-            max_encoded_chars = 4 * ((max_value_bytes + 2) // 3) + 4
-            if len(encoded_value) > max_encoded_chars:
-                return handler.ActionResponse.error(
-                    message=f'Binary storage value exceeds the {max_value_bytes}-byte limit',
-                )
-            value = await asyncio.to_thread(base64.b64decode, encoded_value)
-            if len(value) > max_value_bytes:
-                return handler.ActionResponse.error(
-                    message=f'Binary storage value exceeds limit ({len(value)} > {max_value_bytes} bytes)',
-                )
-
-            result = await self.ap.persistence_mgr.execute_async(
-                sqlalchemy.select(persistence_bstorage.BinaryStorage)
-                .where(persistence_bstorage.BinaryStorage.workspace_uuid == action_context.workspace_uuid)
-                .where(persistence_bstorage.BinaryStorage.unique_key == unique_key)
-            )
-            storage = result.first()
-            if storage is None:
-                legacy_key = self._legacy_binary_storage_key(
-                    action_context,
-                    owner_type=owner_type,
-                    owner=owner,
-                    key=key,
-                )
-                result = await self.ap.persistence_mgr.execute_async(
-                    sqlalchemy.select(persistence_bstorage.BinaryStorage)
-                    .where(persistence_bstorage.BinaryStorage.workspace_uuid == action_context.workspace_uuid)
-                    .where(persistence_bstorage.BinaryStorage.unique_key == legacy_key)
-                    .where(persistence_bstorage.BinaryStorage.key == key)
-                    .where(persistence_bstorage.BinaryStorage.owner_type == owner_type)
-                    .where(persistence_bstorage.BinaryStorage.owner == owner)
-                )
-                storage = result.first()
-                if storage is not None:
-                    update_result = await self.ap.persistence_mgr.execute_async(
-                        sqlalchemy.update(persistence_bstorage.BinaryStorage)
-                        .where(persistence_bstorage.BinaryStorage.workspace_uuid == action_context.workspace_uuid)
-                        .where(persistence_bstorage.BinaryStorage.unique_key == legacy_key)
-                        .where(persistence_bstorage.BinaryStorage.key == key)
-                        .where(persistence_bstorage.BinaryStorage.owner_type == owner_type)
-                        .where(persistence_bstorage.BinaryStorage.owner == owner)
-                        .values(unique_key=unique_key, value=value)
-                    )
-                    if update_result.rowcount:
-                        return handler.ActionResponse.success(data={})
-                    canonical_update = await self.ap.persistence_mgr.execute_async(
-                        sqlalchemy.update(persistence_bstorage.BinaryStorage)
-                        .where(persistence_bstorage.BinaryStorage.workspace_uuid == action_context.workspace_uuid)
-                        .where(persistence_bstorage.BinaryStorage.unique_key == unique_key)
-                        .where(persistence_bstorage.BinaryStorage.key == key)
-                        .where(persistence_bstorage.BinaryStorage.owner_type == owner_type)
-                        .where(persistence_bstorage.BinaryStorage.owner == owner)
-                        .values(value=value)
-                    )
-                    if canonical_update.rowcount:
-                        return handler.ActionResponse.success(data={})
-                    storage = None
-
-            if storage is not None:
-                await self.ap.persistence_mgr.execute_async(
-                    sqlalchemy.update(persistence_bstorage.BinaryStorage)
-                    .where(persistence_bstorage.BinaryStorage.workspace_uuid == action_context.workspace_uuid)
-                    .where(persistence_bstorage.BinaryStorage.unique_key == unique_key)
-                    .where(persistence_bstorage.BinaryStorage.key == key)
-                    .where(persistence_bstorage.BinaryStorage.owner_type == owner_type)
-                    .where(persistence_bstorage.BinaryStorage.owner == owner)
-                    .values(value=value)
-                )
-                return handler.ActionResponse.success(data={})
-
-            dialect_name = self.ap.persistence_mgr.get_db_engine().dialect.name
-            insert = {
-                'postgresql': sqlalchemy.dialects.postgresql.insert,
-                'sqlite': sqlalchemy.dialects.sqlite.insert,
-            }.get(dialect_name)
-            if insert is None:
-                return handler.ActionResponse.error(message=f'Unsupported storage database dialect: {dialect_name}')
-            await self.ap.persistence_mgr.execute_async(
-                insert(persistence_bstorage.BinaryStorage)
-                .values(
-                    workspace_uuid=action_context.workspace_uuid,
-                    unique_key=unique_key,
-                    key=key,
-                    owner_type=owner_type,
-                    owner=owner,
-                    value=value,
-                )
-                .on_conflict_do_update(
-                    index_elements=['workspace_uuid', 'unique_key'],
-                    set_={'value': value},
-                )
-            )
-
-            return handler.ActionResponse.success(
-                data={},
-            )
+            except ValueError as exc:
+                return handler.ActionResponse.error(message=str(exc))
+            return handler.ActionResponse.success(data={})
 
         @self.action(RuntimeToLangBotAction.GET_BINARY_STORAGE)
         async def get_binary_storage(data: dict[str, Any]) -> handler.ActionResponse:
             """Get binary storage with installation and run authorization."""
             action_context, identity = await self._require_plugin_action_context()
-            key = data['key']
-            owner_type = data['owner_type']
-            run_id = data.get('run_id')
-            if run_id:
+            if data.get('run_id'):
                 _, error = await _validate_run_authorization(
-                    run_id,
-                    'storage',
-                    owner_type,
-                    self.ap,
-                    data.get('caller_plugin_identity'),
+                    data['run_id'], 'storage', data['owner_type'], self.ap, data.get('caller_plugin_identity')
                 )
                 if error:
                     return error
+            context = self._execution_context(action_context)
             try:
-                owner = self._binary_storage_owner(action_context, identity, owner_type)
-                unique_key = self._binary_storage_key(
-                    action_context,
-                    owner_type=owner_type,
-                    owner=owner,
-                    key=key,
-                )
-            except ValueError as e:
-                return handler.ActionResponse.error(
-                    message=str(e),
-                )
-
-            result = await self.ap.persistence_mgr.execute_async(
-                sqlalchemy.select(persistence_bstorage.BinaryStorage)
-                .where(persistence_bstorage.BinaryStorage.workspace_uuid == action_context.workspace_uuid)
-                .where(persistence_bstorage.BinaryStorage.unique_key == unique_key)
-            )
-
-            storage = result.first()
-            if storage is None:
-                legacy_key = self._legacy_binary_storage_key(
-                    action_context,
-                    owner_type=owner_type,
-                    owner=owner,
-                    key=key,
-                )
-                result = await self.ap.persistence_mgr.execute_async(
-                    sqlalchemy.select(persistence_bstorage.BinaryStorage)
-                    .where(persistence_bstorage.BinaryStorage.workspace_uuid == action_context.workspace_uuid)
-                    .where(persistence_bstorage.BinaryStorage.unique_key == legacy_key)
-                    .where(persistence_bstorage.BinaryStorage.key == key)
-                    .where(persistence_bstorage.BinaryStorage.owner_type == owner_type)
-                    .where(persistence_bstorage.BinaryStorage.owner == owner)
-                )
-                storage = result.first()
-                if storage is None:
-                    retry_result = await self.ap.persistence_mgr.execute_async(
-                        sqlalchemy.select(persistence_bstorage.BinaryStorage)
-                        .where(persistence_bstorage.BinaryStorage.workspace_uuid == action_context.workspace_uuid)
-                        .where(persistence_bstorage.BinaryStorage.unique_key == unique_key)
-                    )
-                    storage = retry_result.first()
-            if storage is None:
-                return handler.ActionResponse.error(
-                    message=f'Storage with key {key} not found',
-                )
-            max_value_bytes = _binary_storage_value_limit(self.ap)
-            if len(storage.value) > max_value_bytes:
-                return handler.ActionResponse.error(
-                    message=f'Binary storage value exceeds the {max_value_bytes}-byte limit',
-                )
-
+                owner = self._binary_storage_owner(action_context, identity, data['owner_type'])
+                value = await capabilities.storage_get(self.ap, context, data['owner_type'], owner, data['key'])
+            except ValueError as exc:
+                return handler.ActionResponse.error(message=str(exc))
+            if value is None:
+                return handler.ActionResponse.error(message=f'Storage with key {data["key"]} not found')
             return handler.ActionResponse.success(
-                data={
-                    'value_base64': (await asyncio.to_thread(base64.b64encode, storage.value)).decode('utf-8'),
-                },
+                data={'value_base64': (await asyncio.to_thread(base64.b64encode, value)).decode('utf-8')},
             )
 
         @self.action(RuntimeToLangBotAction.DELETE_BINARY_STORAGE)
         async def delete_binary_storage(data: dict[str, Any]) -> handler.ActionResponse:
             """Delete binary storage with installation and run authorization."""
             action_context, identity = await self._require_plugin_action_context()
-            key = data['key']
-            owner_type = data['owner_type']
-            run_id = data.get('run_id')
-            if run_id:
+            if data.get('run_id'):
                 _, error = await _validate_run_authorization(
-                    run_id,
-                    'storage',
-                    owner_type,
-                    self.ap,
-                    data.get('caller_plugin_identity'),
+                    data['run_id'], 'storage', data['owner_type'], self.ap, data.get('caller_plugin_identity')
                 )
                 if error:
                     return error
+            context = self._execution_context(action_context)
             try:
-                owner = self._binary_storage_owner(action_context, identity, owner_type)
-                unique_key = self._binary_storage_key(
-                    action_context,
-                    owner_type=owner_type,
-                    owner=owner,
-                    key=key,
-                )
-            except ValueError as e:
-                return handler.ActionResponse.error(
-                    message=str(e),
-                )
-
-            legacy_key = self._legacy_binary_storage_key(
-                action_context,
-                owner_type=owner_type,
-                owner=owner,
-                key=key,
-            )
-            await self.ap.persistence_mgr.execute_async(
-                sqlalchemy.delete(persistence_bstorage.BinaryStorage)
-                .where(persistence_bstorage.BinaryStorage.workspace_uuid == action_context.workspace_uuid)
-                .where(persistence_bstorage.BinaryStorage.unique_key.in_((unique_key, legacy_key)))
-                .where(persistence_bstorage.BinaryStorage.key == key)
-                .where(persistence_bstorage.BinaryStorage.owner_type == owner_type)
-                .where(persistence_bstorage.BinaryStorage.owner == owner)
-            )
-
-            return handler.ActionResponse.success(
-                data={},
-            )
+                owner = self._binary_storage_owner(action_context, identity, data['owner_type'])
+                await capabilities.storage_delete(self.ap, context, data['owner_type'], owner, data['key'])
+            except ValueError as exc:
+                return handler.ActionResponse.error(message=str(exc))
+            return handler.ActionResponse.success(data={})
 
         @self.action(RuntimeToLangBotAction.GET_BINARY_STORAGE_KEYS)
         async def get_binary_storage_keys(data: dict[str, Any]) -> handler.ActionResponse:
             """Get binary storage keys with installation and run authorization."""
             action_context, identity = await self._require_plugin_action_context()
-            owner_type = data['owner_type']
-            run_id = data.get('run_id')
-            if run_id:
+            if data.get('run_id'):
                 _, error = await _validate_run_authorization(
-                    run_id,
-                    'storage',
-                    owner_type,
-                    self.ap,
-                    data.get('caller_plugin_identity'),
+                    data['run_id'], 'storage', data['owner_type'], self.ap, data.get('caller_plugin_identity')
                 )
                 if error:
                     return error
+            context = self._execution_context(action_context)
             try:
-                owner = self._binary_storage_owner(action_context, identity, owner_type)
-            except ValueError as e:
-                return handler.ActionResponse.error(
-                    message=str(e),
-                )
-
-            result = await self.ap.persistence_mgr.execute_async(
-                sqlalchemy.select(persistence_bstorage.BinaryStorage.key)
-                .where(persistence_bstorage.BinaryStorage.workspace_uuid == action_context.workspace_uuid)
-                .where(persistence_bstorage.BinaryStorage.owner_type == owner_type)
-                .where(persistence_bstorage.BinaryStorage.owner == owner)
-            )
-
-            return handler.ActionResponse.success(
-                data={
-                    'keys': list(dict.fromkeys(result.scalars().all())),
-                },
-            )
+                owner = self._binary_storage_owner(action_context, identity, data['owner_type'])
+                keys = await capabilities.storage_list(self.ap, context, data['owner_type'], owner)
+            except ValueError as exc:
+                return handler.ActionResponse.error(message=str(exc))
+            return handler.ActionResponse.success(data={'keys': keys})
 
         @self.action(PluginToRuntimeAction.GET_CONFIG_FILE)
         async def get_config_file(data: dict[str, Any]) -> handler.ActionResponse:
@@ -2575,41 +2201,13 @@ class RuntimeConnectionHandler(handler.Handler):
                 if error:
                     return error
 
-            if not await self._resource_exists(
-                persistence_model.EmbeddingModel,
-                persistence_model.EmbeddingModel.uuid,
-                embedding_model_uuid,
-                action_context.workspace_uuid,
-            ):
-                return handler.ActionResponse.error(
-                    message=f'Embedding model with embedding_model_uuid {embedding_model_uuid} not found',
-                )
+            execution_context = self._execution_context(action_context)
             try:
-                execution_context = self._execution_context(action_context)
-                embedding_model = await self.ap.model_mgr.get_embedding_model_by_uuid(
-                    execution_context,
-                    embedding_model_uuid,
-                )
-            except ValueError:
-                return handler.ActionResponse.error(
-                    message=f'Embedding model with embedding_model_uuid {embedding_model_uuid} not found',
-                )
-            runtime_workspace_uuid = getattr(
-                getattr(embedding_model, 'model_entity', None),
-                'workspace_uuid',
-                None,
-            )
-            if runtime_workspace_uuid not in (None, action_context.workspace_uuid):
-                return handler.ActionResponse.error(
-                    message=f'Embedding model with embedding_model_uuid {embedding_model_uuid} not found',
-                )
-
+                embedding_model = await capabilities.embedding_model(self.ap, execution_context, embedding_model_uuid)
+            except ValueError as exc:
+                return handler.ActionResponse.error(message=str(exc))
             try:
-                vectors = await embedding_model.provider.invoke_embedding(
-                    embedding_model,
-                    texts,
-                    execution_context=execution_context,
-                )
+                vectors = await capabilities.invoke_embedding(execution_context, embedding_model, texts)
                 return handler.ActionResponse.success(data={'vectors': vectors})
             except Exception as e:
                 return _make_rag_error_response(e, 'EmbeddingError', embedding_model_uuid=embedding_model_uuid)
@@ -2632,47 +2230,20 @@ class RuntimeConnectionHandler(handler.Handler):
                 if error:
                     return error
 
-            if not await self._resource_exists(
-                persistence_model.RerankModel,
-                persistence_model.RerankModel.uuid,
-                rerank_model_uuid,
-                action_context.workspace_uuid,
-            ):
-                return handler.ActionResponse.error(
-                    message=f'Rerank model with rerank_model_uuid {rerank_model_uuid} not found',
-                )
+            execution_context = self._execution_context(action_context)
             try:
-                execution_context = self._execution_context(action_context)
-                rerank_model = await self.ap.model_mgr.get_rerank_model_by_uuid(
+                rerank_model = await capabilities.rerank_model(self.ap, execution_context, rerank_model_uuid)
+            except ValueError as exc:
+                return handler.ActionResponse.error(message=str(exc))
+            try:
+                scored = await capabilities.invoke_rerank(
                     execution_context,
-                    rerank_model_uuid,
+                    rerank_model,
+                    query,
+                    documents,
+                    top_k=top_k,
+                    extra_args=data.get('extra_args', {}),
                 )
-            except ValueError:
-                return handler.ActionResponse.error(
-                    message=f'Rerank model with rerank_model_uuid {rerank_model_uuid} not found',
-                )
-            runtime_workspace_uuid = getattr(
-                getattr(rerank_model, 'model_entity', None),
-                'workspace_uuid',
-                None,
-            )
-            if runtime_workspace_uuid not in (None, action_context.workspace_uuid):
-                return handler.ActionResponse.error(
-                    message=f'Rerank model with rerank_model_uuid {rerank_model_uuid} not found',
-                )
-
-            try:
-                documents_capped = documents[:64]
-                scores = await rerank_model.provider.invoke_rerank(
-                    model=rerank_model,
-                    query=query,
-                    documents=documents_capped,
-                    extra_args=_merge_model_extra_args(rerank_model, data.get('extra_args', {})),
-                    execution_context=execution_context,
-                )
-                scored = sorted(scores, key=lambda x: x.get('relevance_score', 0), reverse=True)
-                if top_k is not None:
-                    scored = scored[: int(top_k)]
                 return handler.ActionResponse.success(data={'results': scored})
             except Exception as e:
                 return _make_rag_error_response(e, 'RerankError', rerank_model_uuid=rerank_model_uuid)
@@ -2873,16 +2444,7 @@ class RuntimeConnectionHandler(handler.Handler):
         async def list_knowledge_bases(data: dict[str, Any]) -> handler.ActionResponse:
             """List knowledge bases visible to the bound Workspace."""
             action_context, _ = await self._require_plugin_action_context()
-            execution_context = self._execution_context(action_context)
-            details = await self.ap.rag_mgr.get_all_knowledge_base_details(execution_context)
-            knowledge_bases = [
-                {
-                    'uuid': kb['uuid'],
-                    'name': kb['name'],
-                    'description': kb.get('description') or '',
-                }
-                for kb in details
-            ]
+            knowledge_bases = await capabilities.list_knowledge_bases(self.ap, self._execution_context(action_context))
             return handler.ActionResponse.success(data={'knowledge_bases': knowledge_bases})
 
         @self.action(PluginToRuntimeAction.RETRIEVE_KNOWLEDGE)
@@ -2933,6 +2495,13 @@ class RuntimeConnectionHandler(handler.Handler):
                 results = [entry.model_dump(mode='json') for entry in entries]
                 return handler.ActionResponse.success(data={'results': results})
             except Exception as e:
+                # The error only travels back to the calling plugin; log it so
+                # operators can see why retrievals fail (kb.retrieve telemetry
+                # carries no error text).
+                self.ap.logger.warning(
+                    f'Knowledge base retrieval failed: kb={kb_id} '
+                    f'engine={kb.get_knowledge_engine_plugin_id()} {type(e).__name__}: {e}'
+                )
                 return _make_rag_error_response(e, 'RetrievalError', kb_id=kb_id)
 
         @self.action(PluginToRuntimeAction.LIST_PIPELINE_KNOWLEDGE_BASES)
@@ -3051,6 +2620,13 @@ class RuntimeConnectionHandler(handler.Handler):
                 results = [entry.model_dump(mode='json') for entry in entries]
                 return handler.ActionResponse.success(data={'results': results})
             except Exception as e:
+                # The error only travels back to the calling plugin; log it so
+                # operators can see why retrievals fail (kb.retrieve telemetry
+                # carries no error text).
+                self.ap.logger.warning(
+                    f'Knowledge base retrieval failed: kb={kb_id} '
+                    f'engine={kb.get_knowledge_engine_plugin_id()} {type(e).__name__}: {e}'
+                )
                 return _make_rag_error_response(e, 'RetrievalError', kb_id=kb_id)
 
         # ================= Agent History/Event APIs =================
@@ -3087,12 +2663,16 @@ class RuntimeConnectionHandler(handler.Handler):
 
             prompt = getattr(query, 'prompt', None)
             messages = getattr(prompt, 'messages', []) or []
+            from ..pipeline.preproc.prompt_context import PREPROCESSED_SYSTEM_CONTEXT
+
+            system_context = (getattr(query, 'variables', None) or {}).get(PREPROCESSED_SYSTEM_CONTEXT, [])
             return handler.ActionResponse.success(
                 data={
                     'prompt': [
                         message.model_dump(mode='json') if hasattr(message, 'model_dump') else message
                         for message in messages
-                    ],
+                    ]
+                    + system_context,
                 }
             )
 
@@ -3185,6 +2765,32 @@ class RuntimeConnectionHandler(handler.Handler):
                         'Workspace operation has not been granted',
                         denied_operations=[operation_id],
                     )
+            if operation_id.startswith('schedule.') and data.get('run_id'):
+                session, error = await _validate_agent_run_session(
+                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Scheduled task'
+                )
+                if error:
+                    return error
+                frozen = {item['id'] for item in session['authorization'].get('workspace_operations', [])}
+                if operation_id not in frozen:
+                    fail(
+                        'permission_denied',
+                        'Workspace operation has not been granted for this agent run',
+                        denied_operations=[operation_id],
+                    )
+                origin = data.get('origin_schedule_task_uuid')
+                if origin:
+                    from importlib import import_module
+
+                    guard = import_module('langbot.pkg.schedule.spi').RecursionGuard(max_depth=2)
+                    arguments = data.get('arguments') or {}
+                    target = arguments.get('schedule_uuid') or arguments.get('task_uuid')
+                    guard.check(
+                        origin_schedule_task_uuid=str(origin),
+                        target_task_uuid=str(target) if target is not None else None,
+                        trigger_depth=int(data.get('trigger_depth', 0) or 0),
+                        explicit_allow=bool(data.get('allow_schedule_recursion')),
+                    ) or fail('permission_denied', 'Recursive scheduled task operation is not allowed')
             result = await call(self.ap, context, operation_id, data.get('arguments', {}), consumer='processor')
             return handler.ActionResponse.success(data=result)
 
@@ -3254,6 +2860,18 @@ class RuntimeConnectionHandler(handler.Handler):
             return inbound_context
         return None
 
+    def resolve_effective_action_context(
+        self,
+        action_context: InstallationBinding | ActionContext | dict[str, Any] | None = None,
+    ) -> InstallationBinding | ActionContext | None:
+        """Apply the installation scope to file-transfer operations too."""
+        if action_context is not None:
+            return super().resolve_effective_action_context(action_context)
+        scoped_context = self._outbound_installation_context.get()
+        if scoped_context is not _OUTBOUND_INSTALLATION_CONTEXT_UNSET:
+            return typing.cast(InstallationBinding | None, scoped_context)
+        return super().resolve_effective_action_context()
+
     def require_outbound_installation_context(self) -> InstallationBinding:
         binding = self._outbound_installation_context.get(None)
         if not isinstance(binding, InstallationBinding):
@@ -3293,6 +2911,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 timeout=10,
             )
         self.supports_event_batch = result.get('event_batch') is True
+        self.supports_log_trace = result.get('log_trace') is True
         return result
 
     async def get_storage_analysis(self) -> dict[str, Any]:
@@ -3366,8 +2985,9 @@ class RuntimeConnectionHandler(handler.Handler):
             timeout=600,  # dependency install can be slow
         )
 
-        async for ret in gen:
-            yield ret
+        async with contextlib.aclosing(gen):
+            async for ret in gen:
+                yield ret
 
     async def upgrade_plugin(self, plugin_author: str, plugin_name: str) -> typing.AsyncGenerator[dict[str, Any], None]:
         """Upgrade plugin"""
@@ -3380,8 +3000,9 @@ class RuntimeConnectionHandler(handler.Handler):
             timeout=600,  # dependency install can be slow
         )
 
-        async for ret in gen:
-            yield ret
+        async with contextlib.aclosing(gen):
+            async for ret in gen:
+                yield ret
 
     async def delete_plugin(self, plugin_author: str, plugin_name: str) -> typing.AsyncGenerator[dict[str, Any], None]:
         """Delete plugin"""
@@ -3393,8 +3014,9 @@ class RuntimeConnectionHandler(handler.Handler):
             },
         )
 
-        async for ret in gen:
-            yield ret
+        async with contextlib.aclosing(gen):
+            async for ret in gen:
+                yield ret
 
     async def list_plugins(self) -> list[dict[str, Any]]:
         """List plugins"""
@@ -3438,8 +3060,9 @@ class RuntimeConnectionHandler(handler.Handler):
                 'plugin_name': plugin_name,
             },
         )
-        async for ret in gen:
-            pass
+        async with contextlib.aclosing(gen):
+            async for _ in gen:
+                pass
 
         return {}
 
@@ -3543,9 +3166,7 @@ class RuntimeConnectionHandler(handler.Handler):
         plugin_icon_file_key = result['plugin_icon_file_key']
         mime_type = result['mime_type']
 
-        plugin_icon_bytes = await self.read_local_file(plugin_icon_file_key)
-
-        await self.delete_local_file(plugin_icon_file_key)
+        plugin_icon_bytes = await self._read_and_delete_local_file(plugin_icon_file_key)
 
         return {
             'plugin_icon_base64': (await asyncio.to_thread(base64.b64encode, plugin_icon_bytes)).decode('utf-8'),
@@ -3565,15 +3186,14 @@ class RuntimeConnectionHandler(handler.Handler):
                 timeout=20,
             )
         except Exception:
-            traceback.print_exc()
+            self.ap.logger.exception('Failed to read plugin README for %s/%s', plugin_author, plugin_name)
             return ''
 
         readme_file_key = result.get('readme_file_key')
         if not readme_file_key:
             return ''
 
-        readme_bytes = await self.read_local_file(readme_file_key)
-        await self.delete_local_file(readme_file_key)
+        readme_bytes = await self._read_and_delete_local_file(readme_file_key)
 
         return readme_bytes.decode('utf-8')
 
@@ -3597,7 +3217,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 timeout=20,
             )
         except Exception:
-            traceback.print_exc()
+            self.ap.logger.exception('Failed to read plugin logs for %s/%s', plugin_author, plugin_name)
             return []
 
         return result.get('logs', [])
@@ -3620,8 +3240,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 'mime_type': '',
             }
         mime_type = result['mime_type']
-        asset_bytes = await self.read_local_file(asset_file_key)
-        await self.delete_local_file(asset_file_key)
+        asset_bytes = await self._read_and_delete_local_file(asset_file_key)
         return {
             'asset_base64': (await asyncio.to_thread(base64.b64encode, asset_bytes)).decode('utf-8'),
             'mime_type': mime_type,
@@ -3650,6 +3269,25 @@ class RuntimeConnectionHandler(handler.Handler):
             timeout=30,
         )
         return result
+
+    async def handle_webhook_request(
+        self,
+        plugin_author: str,
+        plugin_name: str,
+        webhook_name: str,
+        request: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Forward one public webhook request to the plugin via runtime."""
+        return await self.call_action(
+            LangBotToRuntimeAction.WEBHOOK_REQUEST,
+            {
+                'plugin_author': plugin_author,
+                'plugin_name': plugin_name,
+                'webhook_name': webhook_name,
+                'request': request,
+            },
+            timeout=35,
+        )
 
     async def cleanup_plugin_data(self, plugin_author: str, plugin_name: str) -> None:
         """Cleanup plugin settings and binary storage"""
@@ -3693,6 +3331,9 @@ class RuntimeConnectionHandler(handler.Handler):
             if isinstance(binding, InstallationBinding)
             else contextlib.nullcontext(None)
         )
+        # Older Runtimes ignore ``timeout_seconds`` and keep their built-in
+        # 180s limit; newer Runtimes apply it to the Runtime -> plugin call.
+        tool_timeout = _tool_call_timeout_seconds(self.ap)
         with scope as correlation:
             result = await self.call_action(
                 LangBotToRuntimeAction.CALL_TOOL,
@@ -3702,12 +3343,27 @@ class RuntimeConnectionHandler(handler.Handler):
                     'session': session,
                     **query_ref,
                     'include_plugins': include_plugins,
+                    'timeout_seconds': tool_timeout,
                     **({AUDIT_CORRELATION_FIELD: correlation} if correlation is not None else {}),
                 },
-                timeout=180,
+                timeout=tool_timeout + TOOL_CALL_TIMEOUT_MARGIN_SECONDS,
             )
 
         return result['tool_response']
+
+    async def list_plugin_registrations(self, include_plugins):
+        from langbot_plugin.entities.io.errors import ActionCallError
+
+        action = getattr(LangBotToRuntimeAction, 'LIST_PLUGIN_REGISTRATIONS', None)
+        if action is None:
+            return None
+        try:
+            result = await self.call_action(action, {'include_plugins': include_plugins}, timeout=10)
+        except ActionCallError as exc:
+            if f'Action {action.value} not found' in str(exc):
+                return None
+            raise
+        return result['plugins']
 
     async def list_commands(self, include_plugins: list[str] | None = None) -> list[dict[str, Any]]:
         """List commands"""
@@ -3796,8 +3452,7 @@ class RuntimeConnectionHandler(handler.Handler):
         package_file_key = result.get('package_file_key')
         package_bytes = b''
         if package_file_key:
-            package_bytes = await self.read_local_file(package_file_key)
-            await self.delete_local_file(package_file_key)
+            package_bytes = await self._read_and_delete_local_file(package_file_key)
         return {
             'package': package_bytes,
             'filename': result.get('filename', ''),
@@ -3918,3 +3573,32 @@ class RuntimeConnectionHandler(handler.Handler):
             timeout=300,
         )
         return result
+
+    async def _read_and_delete_local_file(self, file_key: str) -> bytes:
+        """Consume a Runtime file and clean it up when reading fails or is cancelled."""
+        try:
+            content = await self.read_local_file(file_key)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await self._delete_local_file_after_read(file_key)
+            raise
+        await self._delete_local_file_after_read(file_key)
+        return content
+
+    async def _delete_local_file_after_read(self, file_key: str) -> None:
+        cleanup = asyncio.create_task(self.delete_local_file(file_key))
+        cancelled = False
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                cancelled = True
+            except Exception:
+                if cancelled:
+                    break
+                raise
+        if cancelled:
+            if not cleanup.cancelled():
+                with contextlib.suppress(Exception):
+                    cleanup.result()
+            raise asyncio.CancelledError

@@ -9,6 +9,12 @@ LangBot の実行設定は `data/config.yaml` にあります。初回起動時�
 通常のセルフホストで変更が必要なのは主に公開 URL、DB/ベクトルストア、オブジェクトストレージ、Box Runtime です。用途を理解していない容量・Cloud 安全上限は既定値を維持してください。
 </Info>
 
+## Workspace のサンドボックス設定
+
+Workspace のサンドボックス設定はデプロイの既定値を上書きします。対応する Core と `lbctl` で `lbctl sandbox config reset --dry-run` を実行して前提条件を確認し、`lbctl sandbox config reset --yes` で Workspace のバックエンド、E2B 接続情報・認証情報、リソース制限を削除します。新しいタスクはデプロイの既定値を継承し、既存タスクは設定スナップショットを保持します。
+
+API は `DELETE /api/v1/workspaces/current/sandbox`、操作 ID は `workspace.sandbox.reset`、必要な権限は `workspace.update` です。応答は `{reset: true}` で保存完了を示します。継承した設定は GET で別途確認でき、繰り返し実行できます。CLI の保存後確認には `workspace.view` も必要です。
+
 ## 完全なデフォルト設定
 
 ```yaml
@@ -187,7 +193,7 @@ vdb:
     pgvector:
         use_business_database: false
         # リリース移行では、ここに指定した次元だけに ANN インデックスを作成します。
-        allowed_dimensions: [384, 512, 768, 1024, 1536]
+        allowed_dimensions: [384, 512, 768, 1024, 1536, 2048, 3072]
         host: '127.0.0.1'
         port: 5433
         database: 'langbot'
@@ -228,6 +234,8 @@ storage:
 # プラグイン Worker のインスタンス全体のハード上限と受け入れ予算です。
 plugin:
     enable: true
+    # プラグインツール呼び出し 1 回あたりの最大時間（Core -> Runtime -> プラグイン）。
+    tool_call_timeout_seconds: 180.0
     runtime_ws_url: 'ws://langbot_plugin_runtime:5400/control/ws'
     enable_marketplace: true
     display_plugin_debug_url: 'ws://localhost:5401/plugin/debug/ws'
@@ -305,17 +313,10 @@ box:
         read_only_rootfs: true
         workspace_quota_mb: 0
         readiness_cache_sec: 15
-    # ローカル作業領域、Skill ディレクトリ、マウントルート、任意のディスククォータです。
+    # ローカルサンドボックスのセキュリティプロファイル、カスタムイメージ、任意のディスククォータです。
     local:
         profile: 'default'
         image: ''
-        # Docker 配置では、コンテナからマウントできるホストの絶対パスに変更します。
-        host_root: './data/box'
-        default_workspace: ''
-        skills_root: 'skills'
-        allowed_mount_roots:
-            - './data/box'
-            - '/tmp'
         workspace_quota_mb: null
     # 各 MCP stdio プロセスに対する nsjail cgroup の既定メモリ上限（MiB）です。
     default_memory_mb: 1536
@@ -353,7 +354,7 @@ space:
 
 ### 受付・容量制限
 
-- `concurrency` は実行中・待機中のパイプライン処理をインスタンス全体および Workspace 単位で制限します。
+- `concurrency` は実行中・待機中のチャット処理をインスタンス全体および Workspace 単位で制限します。
 - `webhooks` は Workspace ごとの有効な宛先数とインスタンス全体の送信中リクエスト数を制限します。
 - `cloud.directory` は 1 つの Cloud 論理インスタンスに対する運用上の安全上限であり、サブスクリプション権限ではありません。上限超過の権威ディレクトリ更新は切り捨てず、全体を拒否します。通常のセルフホストでは既定値を維持してください。
 - `system.blocking_executor`、各 `*_retention`、`response_limits` はスレッド、キャッシュ、ソケット、上流レスポンスのメモリ使用を有界にします。
@@ -371,6 +372,7 @@ space:
 ### ストレージ、プラグイン、MCP、監視
 
 - `storage.max_object_read_bytes` は Core のメモリへ読み込む 1 オブジェクトの上限です。クリーンアップ項目は 1 回のファイル走査量を、`s3.max_concurrency` はワーカースレッドへ委譲する boto3 操作数を制限します。
+- `plugin.tool_call_timeout_seconds`（既定 `180`、環境変数 `PLUGIN__TOOL_CALL_TIMEOUT_SECONDS`）はプラグインツール呼び出し 1 回あたりの最大時間です。長時間かかるツールでは引き上げてください。対応する Plugin Runtime はこの値をプラグイン呼び出しに適用します（旧 Runtime は 180 秒のまま）。Agent の実行は Runner 自身の実行タイムアウトにも制限されます。
 - `plugin.worker` は各インストールとインスタンス全体のハード上限です。プラグイン manifest から緩和できません。再起動関連項目は Runtime の再起動ストームを抑制します。
 - `mcp.lifecycle_concurrency` は MCP の起動・停止バーストを制限します。`mcp.stdio.enabled` は HTTP/SSE MCP を維持したままローカル stdio MCP だけを無効化できます。
 - `monitoring.query_limits` と `auto_cleanup` は大きなページ、CSV、offset、古いレコードがメモリや PostgreSQL を独占しないようにします。
@@ -380,8 +382,8 @@ space:
 - `box.enabled` は総合スイッチです。無効にするとネイティブサンドボックスツール、Skill の追加/編集、stdio MCP も無効になりますが、読み取り専用 Skill 一覧と HTTP/SSE MCP は利用できます。
 - `box.backend` は `local`、`docker`、`nsjail`、`e2b` から選び、`runtime.endpoint` は外部 WebSocket Runtime への接続に使います。
 - `box.limits` はセッション、プロセス、Workspace 走査、保持する受付フェンス、RPC ファイルサイズを制限します。
-- `box.admission` は Cloud v2 の強制受付ポリシーです。OSS の既定値は `required: false` で、パイプラインや Workspace 権限、ツール呼び出しから Runtime 所有の上限を緩和できません。
-- Docker では `box.local.host_root` に Box コンテナからマウント可能な絶対ホストパスを指定します。
+- `box.admission` は Cloud v2 の強制受付ポリシーです。OSS の既定値は `required: false` で、チャットや Workspace 権限、ツール呼び出しから Runtime 所有の上限を緩和できません。
+- `box.local` はセキュリティプロファイル、カスタムイメージ、任意のディスククォータを制御します。Box Runtime はセッション専用の非公開ワークスペースを内部管理し、認証済み RPC で Core とファイルを送受信します。
 - `box.default_memory_mb` は各 stdio MCP プロセスの nsjail cgroup メモリ既定値です。Node.js MCP は Python MCP より多く必要になりやすく、低すぎる場合は終了コード `137` がよく発生します。
 
 ### LangBot Space
@@ -425,9 +427,9 @@ space:
 
 ### イベント単位の実行チェーン
 
-現在の 4.11 は、送信条件を満たす実行について、プラットフォームイベント、ルーティング、Pipeline / Agent / プラグインのイベントプロセッサー、およびそこから生じるプラットフォーム API とツール呼び出しを、既定で全件記録します。ノード完了ごとに記録を生成し、実行終了時に終了記録を生成します。Space がチェーンを再構成します。同じ `space` セクションでの既定値は以下のとおりです。変更後は再起動してください。
+現在の 4.11 は、送信条件を満たす実行について、プラットフォームイベント、ルーティング、チャット / Agent / プラグインのイベントプロセッサー、およびそこから生じるプラットフォーム API とツール呼び出しを、既定で全件記録します。ノード完了ごとに記録を生成し、実行終了時に終了記録を生成します。Space がチェーンを再構成します。同じ `space` セクションでの既定値は以下のとおりです。変更後は再起動してください。
 
-業務ルートに一致しない、または `discard` ルールで無視され、一致するプラグイン購読もないプラットフォームイベントは、実行記録を送信しません。ローカルのログと監視は従来どおりです。一致する購読、有効な対話の再開、独立した WebUI/API/Pipeline 呼び出しは送信対象です。ルート一致後の対象利用不可、実行失敗、Pipeline 内部のフィルタリングも対象です。この判定はサンプリングより優先し、Cloud の `all` や失敗時の送信でも迂回できません。Core の更新が必要です。
+業務ルートに一致しない、または `discard` ルールで無視され、一致するプラグイン購読もないプラットフォームイベントは、実行記録を送信しません。ローカルのログと監視は従来どおりです。一致する購読、有効な対話の再開、独立した WebUI/API/チャット呼び出しは送信対象です。ルート一致後の対象利用不可、実行失敗、チャット内部のフィルタリングも対象です。この判定はサンプリングより優先し、Cloud の `all` や失敗時の送信でも迂回できません。Core の更新が必要です。
 
 ```yaml
 space:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 import json
-import os
+import posixpath
 import typing
 
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
@@ -82,11 +82,9 @@ class SkillToolLoader(loader.ToolLoader):
         return None
 
     def _skill_registration_available(self) -> bool:
-        """Managed sandboxes publish drafts only through the network protocol."""
+        """Skill drafts are published exclusively through the Box network RPC protocol."""
         box = getattr(self.ap, 'box_service', None)
-        if getattr(box, 'file_transfer_mode', None) == 'network':
-            return callable(getattr(box, 'export_skill_draft', None))
-        return not bool(getattr(box, 'managed_admission_required', False))
+        return callable(getattr(box, 'export_skill_draft', None))
 
     async def has_tool(self, name: str, *, sandbox_available: bool | None = None) -> bool:
         if not self._is_available() or name not in SKILL_TOOL_NAMES:
@@ -214,12 +212,11 @@ class SkillToolLoader(loader.ToolLoader):
             )
             if skill_data is None:
                 raise ValueError('The run-pinned Skill revision is unavailable')
-        if getattr(getattr(self.ap, 'box_service', None), 'file_transfer_mode', None) == 'network':
-            skill_data = {
-                key: value
-                for key, value in skill_data.items()
-                if key not in {'package_root', 'manifest_path', 'source_path'}
-            }
+        skill_data = {
+            key: value
+            for key, value in skill_data.items()
+            if key not in {'package_root', 'manifest_path', 'source_path'}
+        }
         skill_data = skill_loader.register_activated_skill(query, skill_data)
         telemetry_features.increment(self.ap, 'activated_skills', query=query)
 
@@ -236,6 +233,13 @@ class SkillToolLoader(loader.ToolLoader):
             'truncated': bool(resource_listing.get('truncated', False)),
         }
         execution_available = await self._execution_available(query)
+        box = getattr(self.ap, 'box_service', None)
+        windows_host = False
+        if execution_available and callable(getattr(box, 'get_backend_status', None)):
+            backend = (await box.get_backend_status()).get('backend') or {}
+            windows_host = backend.get('name') == 'host' and backend.get('shell') in ('git-bash', 'powershell')
+            if windows_host:
+                execution_available = False
         mount_path = skill_loader.get_virtual_skill_mount_path(skill_name, revision) if execution_available else None
 
         result_content = f'<command-message>The "{skill_name}" skill is activated</command-message>\n'
@@ -247,6 +251,8 @@ class SkillToolLoader(loader.ToolLoader):
         result_content += f'\n## Instructions\n{instructions}\n'
         result_content += '\n## Runtime Context\n'
         result_content += '- Use `list_skill_resources` and `read_skill_resource` for read-only package resources.\n'
+        if windows_host:
+            result_content += '- Skill script execution is not supported on the local Windows host backend; use WSL, Docker, or E2B.\n'
         if execution_available:
             result_content += f'- Package files will be prepared read-only at {mount_path} before execution.\n'
         else:
@@ -312,9 +318,13 @@ class SkillToolLoader(loader.ToolLoader):
             skill_data['name'],
             path,
             expected_revision=skill_data.get('revision'),
+            max_bytes=_MAX_SKILL_RESOURCE_FILE_BYTES,
         )
-        content = str(result.get('content', ''))
-        size = len(content.encode('utf-8'))
+        binary = str(result.get('encoding') or '') == 'base64'
+        if binary:
+            size = int(result.get('size') or 0)
+        else:
+            size = len(str(result.get('content', '')).encode('utf-8'))
         if size > _MAX_SKILL_RESOURCE_FILE_BYTES:
             raise ValueError('Skill resource exceeds the per-file read limit')
         variables = getattr(query, 'variables', None)
@@ -326,7 +336,26 @@ class SkillToolLoader(loader.ToolLoader):
             raise ValueError('Skill resource reads exceed the per-run limit')
         variables[_SKILL_RESOURCE_BYTES_READ_KEY] = total
         result['size'] = size
+        if binary:
+            result['attachment'] = self._binary_resource_attachment(result)
         return result
+
+    @staticmethod
+    def _binary_resource_attachment(result: dict) -> dict:
+        """Describe the base64 payload to the attachment consumer.
+
+        The reference is the pinned package path plus revision; the descriptor
+        carries the exact bytes so an image/PDF reaches the model without a Box
+        session and without switching to a later revision.
+        """
+        return {
+            'type': 'file',
+            'source': 'base64',
+            'name': f'{result["skill"]["name"]}/{result["path"]}',
+            'mime_type': str(result.get('mime_type') or 'application/octet-stream'),
+            'content': result.get('content'),
+            'revision': result.get('revision'),
+        }
 
     async def _read_run_skill_artifact(self, parameters, query, skill_data, path, run_id):
         """Use the host-pinned run source, never a Runner-supplied artifact ID."""
@@ -423,6 +452,13 @@ class SkillToolLoader(loader.ToolLoader):
         sandbox_path = str(parameters.get('path', '') or '').strip()
         if not sandbox_path:
             raise ValueError('path is required')
+        normalized = posixpath.normpath(sandbox_path)
+        if (
+            '\\' in sandbox_path
+            or '\x00' in sandbox_path
+            or (normalized != '/workspace' and not normalized.startswith('/workspace/'))
+        ):
+            raise ValueError('Path escapes the workspace boundary')
 
         execution_context = self._execution_context(query)
         skill_service = getattr(self.ap, 'skill_service', None)
@@ -430,40 +466,17 @@ class SkillToolLoader(loader.ToolLoader):
             raise ValueError('Skill service not available')
 
         base_revision = str(parameters.get('base_revision', '') or '').strip() or None
-        if getattr(getattr(self.ap, 'box_service', None), 'file_transfer_mode', None) == 'network':
-            from ....box.runner import binding_for
-
-            binding_for(query)
-            archive = await self.ap.box_service.export_skill_draft(query, sandbox_path)
-            published = await skill_service.import_skill_zip(
-                execution_context,
-                file_bytes=archive,
-                data={
-                    key: str(parameters.get(key) or '').strip()
-                    if key != 'instructions'
-                    else str(parameters.get(key) or '')
-                    for key in ('name', 'display_name', 'description', 'instructions')
-                },
-                base_revision=base_revision,
-            )
-            skill_name = published['name']
-        else:
-            host_path = self._resolve_workspace_directory(sandbox_path, execution_context)
-            scanned = await skill_service.scan_directory_async(execution_context, host_path)
-            skill_name = str(parameters.get('name') or scanned['name']).strip()
-            if not skill_name:
-                raise ValueError('skill name is required')
-            published = await skill_service.import_skill_directory(
-                execution_context,
-                host_path,
-                {
-                    'name': skill_name,
-                    'display_name': str(parameters.get('display_name') or scanned.get('display_name', '')).strip(),
-                    'description': str(parameters.get('description') or scanned.get('description', '')).strip(),
-                    'instructions': str(parameters.get('instructions') or scanned.get('instructions', '')),
-                },
-                base_revision=base_revision,
-            )
+        archive = await self.ap.box_service.export_skill_draft(query, sandbox_path)
+        published = await skill_service.import_skill_zip(
+            execution_context,
+            file_bytes=archive,
+            data={
+                key: str(parameters.get(key) or '').strip() if key != 'instructions' else str(parameters.get(key) or '')
+                for key in ('name', 'display_name', 'description', 'instructions')
+            },
+            base_revision=base_revision,
+        )
+        skill_name = published['name']
         skill_loader.register_created_skill_visibility(query, skill_name)
 
         return {
@@ -473,42 +486,6 @@ class SkillToolLoader(loader.ToolLoader):
             'revision': published.get('revision'),
             'skill': published,
         }
-
-    def _resolve_workspace_directory(
-        self,
-        sandbox_path: str,
-        execution_context: ExecutionContext,
-    ) -> str:
-        """Resolve sandbox path to host filesystem path."""
-        box_service = getattr(self.ap, 'box_service', None)
-        tenant_workspace = getattr(box_service, '_tenant_workspace', None)
-        workspace_root = (
-            tenant_workspace(execution_context)
-            if callable(tenant_workspace)
-            else getattr(box_service, 'default_workspace', None)
-        )
-        if not workspace_root:
-            raise ValueError('No default workspace configured')
-
-        normalized_path = str(sandbox_path).strip() or '/workspace'
-        if not normalized_path.startswith('/workspace'):
-            raise ValueError('path must be under /workspace')
-
-        relative = normalized_path[len('/workspace') :].lstrip('/')
-        host_root = os.path.realpath(workspace_root)
-        host_path = os.path.realpath(os.path.join(host_root, relative))
-
-        # Security check: ensure path doesn't escape workspace
-        if not (host_path == host_root or host_path.startswith(host_root + os.sep)):
-            raise ValueError('path escapes the workspace boundary')
-
-        if getattr(box_service, 'available', False):
-            return host_path
-
-        if not os.path.isdir(host_path):
-            raise ValueError(f'Directory does not exist: {sandbox_path}')
-
-        return host_path
 
     def _build_list_skills_tool(self) -> resource_tool.LLMTool:
         return resource_tool.LLMTool(
@@ -563,7 +540,8 @@ class SkillToolLoader(loader.ToolLoader):
             description=(
                 'Read a pinned resource from an activated skill without a sandbox. '
                 'Text is bounded with continuation offsets; images and native PDF use structured model content. '
-                'Use mode=text for PDF text extraction or mode=native with a PDF-capable model.'
+                'Use mode=text for PDF text extraction or mode=native with a PDF-capable model. '
+                'Legacy package reads return binary bytes as base64 with mime type and pinned revision.'
             ),
             parameters={
                 'type': 'object',

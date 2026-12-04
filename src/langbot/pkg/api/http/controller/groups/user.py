@@ -309,10 +309,12 @@ class UserRouterGroup(group.RouterGroup):
             if not allow_modify_login_info:
                 return self.http_status(403, -1, 'Modifying login info is disabled')
 
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
 
-            current_password = json_data['current_password']
-            new_password = json_data['new_password']
+            current_password = json_data.get('current_password')
+            new_password = json_data.get('new_password')
+            if not isinstance(current_password, str) or not isinstance(new_password, str) or not new_password:
+                return self.http_status(400, -1, 'Invalid request parameters')
 
             try:
                 await self.ap.user_service.change_password(account.normalized_email, current_password, new_password)
@@ -378,7 +380,7 @@ class UserRouterGroup(group.RouterGroup):
         @self.route('/space/callback', methods=['POST'], auth_type=group.AuthType.NONE)
         async def _() -> str:
             """Handle OAuth callback - exchange code for tokens and authenticate"""
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             code = json_data.get('code')
             state = json_data.get('state')
             redirect_uri = json_data.get('redirect_uri') or (
@@ -556,7 +558,7 @@ class UserRouterGroup(group.RouterGroup):
             if not allow_modify_login_info:
                 return self.http_status(403, -1, 'Modifying login info is disabled')
 
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             new_password = json_data.get('new_password')
             current_password = json_data.get('current_password')
 
@@ -581,7 +583,7 @@ class UserRouterGroup(group.RouterGroup):
             if not allow_modify_login_info:
                 return self.http_status(403, -1, 'Modifying login info is disabled')
 
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             code = json_data.get('code')
             state = json_data.get('state')
             redirect_uri = json_data.get('redirect_uri') or (
@@ -673,7 +675,7 @@ class UserRouterGroup(group.RouterGroup):
             if not allow_modify_login_info:
                 return self.http_status(403, -1, 'Modifying login info is disabled')
 
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             challenge_token = json_data.get('challenge_token')
             credential = json_data.get('credential') or json_data.get('response')
             name = json_data.get('name')
@@ -725,7 +727,7 @@ class UserRouterGroup(group.RouterGroup):
             if denied is not None:
                 return denied
 
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             challenge_token = json_data.get('challenge_token')
             credential = json_data.get('credential') or json_data.get('response')
 
@@ -782,7 +784,7 @@ class UserRouterGroup(group.RouterGroup):
             if not allow_modify_login_info:
                 return self.http_status(403, -1, 'Modifying login info is disabled')
 
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             name = (json_data.get('name') or '').strip()
             if not name:
                 return self.fail(1, 'Passkey name cannot be empty')

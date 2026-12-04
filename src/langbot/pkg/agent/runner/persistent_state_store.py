@@ -13,8 +13,6 @@ from datetime import datetime
 import sqlalchemy
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy import select, delete, update
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
 from .descriptor import RunnerDescriptor
@@ -26,6 +24,7 @@ from .state_scope import (
     normalize_state_key,
 )
 from ...entity.persistence.runner_state import RunnerState
+from ...persistence.dialect import is_supported_dialect, run_write_transaction, upsert_insert
 
 
 # Maximum value_json size (256KB)
@@ -102,20 +101,8 @@ class PersistentStateStore:
             'updated_at': values['updated_at'],
         }
         constraint_columns = ['scope_key', 'state_key']
-        dialect_name = self._db_engine.dialect.name
-
-        if dialect_name == 'sqlite':
-            stmt = sqlite_insert(RunnerState).values(**values)
-            await conn.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=constraint_columns,
-                    set_=update_values,
-                )
-            )
-            return
-
-        if dialect_name == 'postgresql':
-            stmt = postgresql_insert(RunnerState).values(**values)
+        if is_supported_dialect(self._db_engine):
+            stmt = upsert_insert(self._db_engine, RunnerState).values(**values)
             await conn.execute(
                 stmt.on_conflict_do_update(
                     index_elements=constraint_columns,
@@ -194,7 +181,10 @@ class PersistentStateStore:
                 from .context_reset import get_reset_generation
 
                 generation = await get_reset_generation(
-                    self._db_engine, event.workspace_id, event.bot_id, event.conversation_id
+                    self._db_engine,
+                    event.workspace_id,
+                    event.bot_id,
+                    getattr(getattr(event, 'legacy_identity', None), 'session_id', None) or event.conversation_id,
                 )
                 if generation is None:
                     snapshot['conversation']['external.conversation_id'] = event.conversation_id
@@ -248,7 +238,9 @@ class PersistentStateStore:
         binding_identity = get_binding_identity(binding)
 
         now = datetime.utcnow()
-        async with self._db_engine.begin() as conn:
+
+        async def write(session):
+            conn = await session.connection()
             await self._upsert_state_row(
                 conn,
                 {
@@ -271,6 +263,7 @@ class PersistentStateStore:
                 },
             )
 
+        await run_write_transaction(self._db_engine, write, operation_name='runner_state.apply_update_from_event')
         return True, None
 
     async def state_get(
@@ -326,7 +319,9 @@ class PersistentStateStore:
         context = context or {}
 
         now = datetime.utcnow()
-        async with self._db_engine.begin() as conn:
+
+        async def write(session):
+            conn = await session.connection()
             await self._upsert_state_row(
                 conn,
                 {
@@ -349,6 +344,7 @@ class PersistentStateStore:
                 },
             )
 
+        await run_write_transaction(self._db_engine, write, operation_name='runner_state.state_set')
         return True, None
 
     async def state_delete(
@@ -362,11 +358,13 @@ class PersistentStateStore:
         """
         state_key = normalize_state_key(state_key)
 
-        async with self._db_engine.begin() as conn:
-            result = await conn.execute(
+        async def write(session):
+            result = await session.execute(
                 delete(RunnerState).where(RunnerState.scope_key == scope_key).where(RunnerState.state_key == state_key)
             )
             return (result.rowcount or 0) > 0
+
+        return await run_write_transaction(self._db_engine, write, operation_name='runner_state.state_delete')
 
     async def state_list(
         self,

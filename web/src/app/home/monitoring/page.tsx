@@ -23,7 +23,6 @@ import {
   ChevronDown,
   ExternalLink,
   RefreshCw,
-  RotateCcw,
   Sparkles,
   CheckCircle2,
   Activity,
@@ -63,8 +62,10 @@ function MonitoringPageContent() {
     setCustomDateRange,
     setExecutionMode,
     setExecutionStatus,
+    setExecutionHandling,
     resetFilters,
   } = useMonitoringFilters();
+  const executionHandling = filterState.handling ?? 'all';
   const executionMode = filterState.mode ?? 'all';
   const executionStatus = filterState.statusGroup ?? 'all';
   const {
@@ -93,6 +94,7 @@ function MonitoringPageContent() {
     selectedAgents: [],
     source: 'all',
     mode: executionMode,
+    handling: executionHandling,
     statusGroup: executionStatus,
     timeRange: filterState.timeRange,
     customDateRange: filterState.customDateRange,
@@ -105,6 +107,7 @@ function MonitoringPageContent() {
     setExecutionOffset(0);
   }, [
     executionMode,
+    executionHandling,
     executionStatus,
     filterState.selectedBots,
     filterState.selectedPipelines,
@@ -220,106 +223,104 @@ function MonitoringPageContent() {
   };
 
   return (
-    <div className="w-full h-full overflow-y-auto overflow-x-hidden">
-      {/* Filters and Refresh Button - Sticky */}
+    <div className="@container/monitoring h-full w-full overflow-x-hidden overflow-y-auto">
+      {/* One row: what is shown comes first, how to narrow it down stays small. */}
       {!error && (
-        <div className="relative z-10 -mt-1 pb-3 pt-1 bg-background lg:sticky lg:top-0 lg:pb-5">
-          <div>
-            <Card className="flex flex-col gap-4 p-4 xl:flex-row xl:items-end">
-              <MonitoringFilters
-                selectedBots={filterState.selectedBots}
-                selectedPipelines={filterState.selectedPipelines}
-                timeRange={filterState.timeRange}
-                onBotsChange={setSelectedBots}
-                onPipelinesChange={setSelectedPipelines}
-                onTimeRangeChange={setTimeRange}
-                customDateRange={filterState.customDateRange}
-                onCustomDateRangeChange={setCustomDateRange}
-                mode={executionMode}
-                onModeChange={setExecutionMode}
-                statusGroup={executionStatus}
-                onStatusGroupChange={setExecutionStatus}
-              />
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-3 xl:border-l xl:border-t-0 xl:pl-4 xl:pt-0 [&_button]:h-9">
-                <Button variant="outline" size="sm" onClick={resetFilters}>
-                  <RotateCcw className="mr-2 h-4 w-4" />
-                  {t('monitoring.filters.reset')}
-                </Button>
-                {canExport && <ExportDropdown filterState={filterState} />}
-                <div className="relative flex items-center overflow-hidden rounded-lg border bg-background shadow-xs">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleRefresh}
-                    disabled={refreshing}
-                    className="gap-2 rounded-none px-3"
-                  >
-                    <RefreshCw
-                      className={cn('size-3.5', refreshing && 'animate-spin')}
-                    />
-                    {t('monitoring.refreshData')}
-                    {refreshInterval > 0 && (
-                      <span className="min-w-8 text-right text-xs tabular-nums text-muted-foreground">
-                        {remainingSeconds}s
-                      </span>
-                    )}
-                  </Button>
-                  <Select
-                    value={String(refreshInterval)}
-                    onValueChange={(value) => {
-                      setRefreshInterval(Number(value));
-                      try {
-                        localStorage.setItem(
-                          'langbot-dashboard-refresh-interval',
-                          value,
-                        );
-                      } catch {
-                        /* Storage may be unavailable. */
-                      }
+        <div className="sticky top-0 z-10 flex flex-wrap items-start gap-2 bg-background pb-3">
+          <MonitoringFilters
+            selectedBots={filterState.selectedBots}
+            selectedPipelines={filterState.selectedPipelines}
+            timeRange={filterState.timeRange}
+            onBotsChange={setSelectedBots}
+            onPipelinesChange={setSelectedPipelines}
+            onTimeRangeChange={setTimeRange}
+            customDateRange={filterState.customDateRange}
+            onCustomDateRangeChange={setCustomDateRange}
+            mode={executionMode}
+            onModeChange={setExecutionMode}
+            statusGroup={executionStatus}
+            onStatusGroupChange={setExecutionStatus}
+            handling={executionHandling}
+            onHandlingChange={setExecutionHandling}
+            onReset={resetFilters}
+          />
+          <div className="ml-auto flex shrink-0 items-center gap-2 [&_button]:h-9">
+            {canExport && <ExportDropdown filterState={filterState} />}
+            <div className="relative flex items-center overflow-hidden rounded-lg border bg-background shadow-xs">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleRefresh}
+                disabled={refreshing}
+                aria-label={t('monitoring.refreshData')}
+                className="gap-2 rounded-none px-3"
+              >
+                <RefreshCw
+                  className={cn('size-3.5', refreshing && 'animate-spin')}
+                />
+                <span className="@max-3xl/monitoring:hidden">
+                  {t('monitoring.refreshData')}
+                </span>
+                {refreshInterval > 0 && (
+                  <span className="min-w-8 text-right text-xs tabular-nums text-muted-foreground">
+                    {remainingSeconds}s
+                  </span>
+                )}
+              </Button>
+              <Select
+                value={String(refreshInterval)}
+                onValueChange={(value) => {
+                  setRefreshInterval(Number(value));
+                  try {
+                    localStorage.setItem(
+                      'langbot-dashboard-refresh-interval',
+                      value,
+                    );
+                  } catch {
+                    /* Storage may be unavailable. */
+                  }
+                }}
+              >
+                <SelectTrigger
+                  className="w-11 justify-center rounded-l-none border-0 border-l px-2 shadow-none [&>svg:last-child]:hidden"
+                  aria-label={t('monitoring.autoRefreshLabel')}
+                  title={
+                    refreshInterval
+                      ? t('monitoring.autoRefreshEvery', {
+                          seconds: refreshInterval,
+                        })
+                      : t('monitoring.autoRefreshOff')
+                  }
+                >
+                  <span aria-hidden="true">
+                    <ChevronDown className="size-3.5" />
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="0">
+                    {t('monitoring.autoRefreshOff')}
+                  </SelectItem>
+                  {[5, 15, 30, 60, 300].map((seconds) => (
+                    <SelectItem key={seconds} value={String(seconds)}>
+                      {t('monitoring.autoRefreshEvery', { seconds })}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {refreshInterval > 0 && (
+                <div
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-blue-500/10"
+                  aria-hidden="true"
+                >
+                  <div
+                    className="h-full origin-left bg-blue-500/70 transition-transform duration-700 ease-linear motion-reduce:transition-none"
+                    style={{
+                      transform: `scaleX(${remainingSeconds / refreshInterval})`,
                     }}
-                  >
-                    <SelectTrigger
-                      className="w-11 justify-center rounded-l-none border-0 border-l px-2 shadow-none [&>svg:last-child]:hidden"
-                      aria-label={t('monitoring.autoRefreshLabel')}
-                      title={
-                        refreshInterval
-                          ? t('monitoring.autoRefreshEvery', {
-                              seconds: refreshInterval,
-                            })
-                          : t('monitoring.autoRefreshOff')
-                      }
-                    >
-                      <span aria-hidden="true">
-                        <ChevronDown className="size-3.5" />
-                      </span>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="0">
-                        {t('monitoring.autoRefreshOff')}
-                      </SelectItem>
-                      {[5, 15, 30, 60, 300].map((seconds) => (
-                        <SelectItem key={seconds} value={String(seconds)}>
-                          {t('monitoring.autoRefreshEvery', { seconds })}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {refreshInterval > 0 && (
-                    <div
-                      className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-blue-500/10"
-                      aria-hidden="true"
-                    >
-                      <div
-                        className="h-full origin-left bg-blue-500/70 transition-transform duration-700 ease-linear motion-reduce:transition-none"
-                        style={{
-                          transform: `scaleX(${remainingSeconds / refreshInterval})`,
-                        }}
-                      />
-                    </div>
-                  )}
+                  />
                 </div>
-              </div>
-            </Card>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -332,11 +333,11 @@ function MonitoringPageContent() {
           busy={refreshing}
         />
       ) : (
-        <div className="relative z-0 flex flex-col gap-6 pb-4 pt-3">
+        <div className="relative z-0 flex flex-col gap-6 pb-4">
           {/* Overview Section: the execution metrics and the runtime status share
               one grid, so a card always lands in the same row regardless of how
               many metrics reported. */}
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 @md/monitoring:grid-cols-2 @4xl/monitoring:grid-cols-4">
             <ExecutionOverviewCards
               summary={executionResult?.summary ?? null}
               loading={executionLoading}

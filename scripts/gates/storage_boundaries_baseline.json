@@ -1,0 +1,23 @@
+{
+  "src/langbot/pkg/agent/runner/run_ledger_store.py": {
+    "LAYER_IMPORT_VIOLATION": 1
+  },
+  "src/langbot/pkg/api/http/controller/groups/knowledge/migration.py": {
+    "LAYER_IMPORT_VIOLATION": 1
+  },
+  "src/langbot/pkg/api/http/controller/groups/plugins.py": {
+    "LAYER_IMPORT_VIOLATION": 1
+  },
+  "src/langbot/pkg/api/http/controller/groups/system.py": {
+    "LAYER_IMPORT_VIOLATION": 1
+  },
+  "src/langbot/pkg/persistence/legacy_migration.py": {
+    "LAYER_IMPORT_VIOLATION": 1
+  },
+  "src/langbot/pkg/persistence/mgr.py": {
+    "LAYER_IMPORT_VIOLATION": 1
+  },
+  "src/langbot/pkg/persistence/resource_urls.py": {
+    "LAYER_IMPORT_VIOLATION": 1
+  }
+}

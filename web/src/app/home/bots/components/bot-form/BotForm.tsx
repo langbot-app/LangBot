@@ -1,7 +1,9 @@
+import ProactiveNotice from '@/app/home/components/proactive/ProactiveNotice';
 import EntityLoadState from '@/components/EntityLoadState';
 import { showBotError } from '../../bot-error';
 import React, {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -24,7 +26,12 @@ import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicForm
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { systemInfo } from '@/app/infra/http';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
-import { Agent, Bot } from '@/app/infra/entities/api';
+import {
+  Agent,
+  Bot,
+  EventBinding,
+  MessagePolicy,
+} from '@/app/infra/entities/api';
 import { getAdapterDocUrl } from '@/app/infra/entities/adapter-docs';
 import {
   Cable,
@@ -35,12 +42,26 @@ import {
   ChevronRight,
   Webhook,
   Search,
+  Route,
+  Puzzle,
+  Waypoints,
+  ShieldCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import EventBindingsEditor from './EventBindingsEditor';
+import { MENU_CONFIG_KEY } from '@/app/home/bots/components/bot-menu/wxoa-menu-model';
+import EventBindingsEditor, { type RouteDraft } from './EventBindingsEditor';
+import { useSearchParams } from 'react-router-dom';
 import EventRoutingHelp from './EventRoutingHelp';
 import LegacyAdapterHelp from './LegacyAdapterHelp';
 import PluginProcessorBindings from './PluginProcessorBindings';
+import WorkflowListeners, { isListener } from './WorkflowListeners';
+import RoutingLayer from './RoutingLayer';
+import BotPluginsPanel from './BotPluginsPanel';
+import BotMessagePolicyPanel from './BotMessagePolicyPanel';
+import { BOT_SCOPE } from './PolicyScopeSelect';
+import { normalizeRouteOverride } from './message-policy';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Button } from '@/components/ui/button';
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';
@@ -172,8 +193,30 @@ const getFormSchema = (t: (key: string) => string) =>
     adapter_config: z.record(z.string(), z.any()),
     enable: z.boolean().optional(),
     plugin_processors: z
-      .array(z.object({ processor_uuid: z.string(), enabled: z.boolean() }))
+      .array(
+        z.object({
+          processor_uuid: z.string(),
+          enabled: z.boolean(),
+          kind: z.literal('workflow').optional(),
+        }),
+      )
       .optional(),
+    command_settings: z
+      .object({
+        enabled: z.boolean(),
+        prefixes: z.array(z.string()),
+        platform_commands: z
+          .object({ enabled: z.boolean(), selected: z.array(z.string()) })
+          .optional(),
+        processors: z.array(
+          z.object({
+            processor_uuid: z.string(),
+            enabled: z.boolean(),
+          }),
+        ),
+      })
+      .optional(),
+    message_policy: z.any().optional(),
     event_bindings: z
       .array(
         z.object({
@@ -183,6 +226,7 @@ const getFormSchema = (t: (key: string) => string) =>
             'agent',
             'pipeline',
             'event_processor',
+            'workflow',
             'discard',
           ]),
           target_uuid: z.string(),
@@ -191,10 +235,27 @@ const getFormSchema = (t: (key: string) => string) =>
           enabled: z.boolean(),
           description: z.string().optional(),
           order: z.number().optional(),
+          policy: z.any().optional(),
         }),
       )
       .optional(),
   });
+
+// Adapter config keys edited outside the dynamic form (e.g. the WeChat
+// Official Account menu tab). The dynamic form only emits declared fields, so
+// keep these when it reports changes.
+const EDITOR_MANAGED_CONFIG_KEYS = [MENU_CONFIG_KEY];
+
+function preserveEditorManagedConfig(
+  current: Record<string, unknown> | undefined,
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = { ...values };
+  for (const key of EDITOR_MANAGED_CONFIG_KEYS) {
+    if (current && key in current && !(key in next)) next[key] = current[key];
+  }
+  return next;
+}
 
 export interface BotFormHandle {
   syncBasicInfo: (values: { name: string; description: string }) => void;
@@ -234,6 +295,11 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       enable: true,
       event_bindings: [],
       plugin_processors: [],
+      command_settings: {
+        enabled: true,
+        prefixes: ['/'],
+        processors: [],
+      },
     },
   });
 
@@ -261,6 +327,47 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   >({});
 
   const [agentNameList, setAgentNameList] = useState<Agent[]>([]);
+  const [policyScope, setPolicyScope] = useState(BOT_SCOPE);
+
+  // `routeChat=group:<id>` (from Sessions or an execution trace) asks the
+  // routing editor to pre-create a rule for that chat once the bot is loaded.
+  const [searchParams, setSearchParams] = useSearchParams();
+  // `section=routes|plugins|policy` opens a routing page (upgrade checks).
+  const requestedSection = searchParams.get('section');
+  const [routingTab, setRoutingTab] = useState(
+    ['routes', 'plugins', 'policy'].includes(requestedSection ?? '')
+      ? requestedSection!
+      : 'routes',
+  );
+  useEffect(() => {
+    if (['routes', 'plugins', 'policy'].includes(requestedSection ?? ''))
+      setRoutingTab(requestedSection!);
+  }, [requestedSection]);
+  const routeChat = searchParams.get('routeChat');
+  const routeTarget = searchParams.get('routeTarget');
+  const routeDraft = useMemo<RouteDraft | null>(() => {
+    const match = /^(group|person):(.+)$/.exec(routeChat ?? '');
+    return match
+      ? {
+          chatType: match[1] as RouteDraft['chatType'],
+          chatId: match[2],
+          targetUuid: routeTarget ?? undefined,
+        }
+      : null;
+  }, [routeChat, routeTarget]);
+  const clearRouteDraft = useCallback(
+    () =>
+      setSearchParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          next.delete('routeChat');
+          next.delete('routeTarget');
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
 
   const [dynamicFormConfigList, setDynamicFormConfigList] = useState<
     IDynamicFormItemSchema[]
@@ -317,6 +424,12 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     [activeAdapters],
   );
   const [adapterSearch, setAdapterSearch] = useState('');
+  const [commandCapabilities, setCommandCapabilities] = useState<
+    Record<
+      string,
+      import('@/app/infra/entities/api').PlatformCommandCapability | undefined
+    >
+  >({});
   const adapterQuery = adapterSearch.trim().toLocaleLowerCase();
   const matchesAdapterSearch = (adapter: IChooseAdapterEntity) =>
     `${adapter.label} ${adapter.value} ${adapterDescriptionList[adapter.value] ?? ''}`
@@ -382,7 +495,13 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                 adapter_config: val.adapter_config,
                 enable: val.enable,
                 event_bindings: val.event_bindings || [],
+                message_policy: val.message_policy,
                 plugin_processors: val.plugin_processors || [],
+                command_settings: val.command_settings || {
+                  enabled: true,
+                  prefixes: ['/'],
+                  processors: [],
+                },
               });
               handleAdapterSelect(val.adapter, true);
 
@@ -414,10 +533,31 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   }
 
   async function initBotFormComponent() {
-    const agentsRes = await httpClient.getAgents();
-    setAgentNameList(agentsRes.agents);
+    const [agentsRes, workflowsRes] = await Promise.all([
+      httpClient.getAgents(),
+      httpClient.getWorkflows().catch(() => ({ workflows: [] })),
+    ]);
+    // Workflows are listed with the other processors so route cards can name them.
+    setAgentNameList([
+      ...agentsRes.agents,
+      ...workflowsRes.workflows.map((workflow) => ({
+        uuid: workflow.uuid,
+        name: workflow.name,
+        description: workflow.description ?? '',
+        emoji: workflow.emoji ?? undefined,
+        kind: 'workflow' as const,
+      })),
+    ]);
 
     const adaptersRes = await httpClient.getAdapters();
+    setCommandCapabilities(
+      Object.fromEntries(
+        adaptersRes.adapters.map((item) => [
+          item.name,
+          item.spec.command_registration,
+        ]),
+      ),
+    );
     setAdapterNameList(
       adaptersRes.adapters.map((item) => {
         return {
@@ -508,7 +648,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
             adapter_config: bot.adapter_config,
             enable: bot.enable ?? true,
             event_bindings: bot.event_bindings ?? [],
+            message_policy: bot.message_policy,
             plugin_processors: bot.plugin_processors ?? [],
+            command_settings: bot.command_settings,
             webhook_full_url: runtimeValues?.webhook_full_url as
               string | undefined,
             extra_webhook_full_url: runtimeValues?.extra_webhook_full_url as
@@ -667,6 +809,11 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       enable: false,
       event_bindings: [],
       plugin_processors: [],
+      command_settings: form.getValues('command_settings') || {
+        enabled: true,
+        prefixes: ['/'],
+        processors: [],
+      },
     };
 
     try {
@@ -724,8 +871,16 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       adapter: form.getValues().adapter,
       adapter_config: form.getValues().adapter_config,
       enable: true,
-      event_bindings: form.getValues().event_bindings ?? [],
+      event_bindings: (form.getValues().event_bindings ?? []).map((binding) =>
+        binding.target_type === 'discard'
+          ? binding
+          : { ...binding, policy: normalizeRouteOverride(binding.policy) },
+      ),
       plugin_processors: form.getValues().plugin_processors ?? [],
+      command_settings: form.getValues().command_settings,
+      ...(form.getValues().message_policy
+        ? { message_policy: form.getValues().message_policy }
+        : {}),
     };
     httpClient
       .updateBot(initBotId, updateBot)
@@ -754,6 +909,19 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     (form.watch('plugin_processors') ?? []).some(
       (processor) => processor.enabled !== false && !!processor.processor_uuid,
     );
+
+  const routeCount = (form.watch('event_bindings') ?? []).length;
+  const watchedBindings = (form.watch('event_bindings') ??
+    []) as EventBinding[];
+  const watchedPolicy = form.watch('message_policy') as
+    MessagePolicy | undefined;
+  const setBindings = (bindings: EventBinding[]) =>
+    form.setValue('event_bindings', bindings, { shouldDirty: true });
+  const setBotPolicy = (policy: MessagePolicy) =>
+    form.setValue('message_policy', policy, { shouldDirty: true });
+  const subscriptions = form.watch('plugin_processors') ?? [];
+  const listenerCount = subscriptions.filter(isListener).length;
+  const pluginProcessorCount = subscriptions.length - listenerCount;
 
   if (loadFailed)
     return (
@@ -1187,6 +1355,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                               {adapterDescriptionList[currentAdapter]}
                             </FormDescription>
                           )}
+                        <ProactiveNotice adapter={currentAdapter} />
                         <FormMessage />
                       </FormItem>
                     )}
@@ -1261,9 +1430,14 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                       hiddenItemNames={connectionModeControllerNames}
                       initialValues={currentAdapterConfig}
                       onSubmit={(values) => {
-                        form.setValue('adapter_config', values, {
-                          shouldDirty: !isInitializing.current,
-                        });
+                        form.setValue(
+                          'adapter_config',
+                          preserveEditorManagedConfig(
+                            form.getValues('adapter_config'),
+                            values as Record<string, unknown>,
+                          ),
+                          { shouldDirty: !isInitializing.current },
+                        );
                       }}
                       systemContext={dynamicFormSystemContext}
                     />
@@ -1310,33 +1484,172 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                   initBotId && 'lg:min-h-0 lg:flex-1 lg:overflow-y-auto',
                 )}
               >
-                <EventBindingsEditor
-                  form={form}
-                  onAgentCreated={(agent) =>
-                    setAgentNameList((items) => [
-                      ...items.filter((item) => item.uuid !== agent.uuid),
-                      agent,
-                    ])
-                  }
-                  botId={initBotId}
-                  supportedEvents={adapterSupportedEvents[currentAdapter] || []}
-                  agentOptions={agentNameList.filter(
-                    (agent) => agent.kind !== 'event_processor',
-                  )}
-                />
-                <PluginProcessorBindings
-                  supportedEvents={adapterSupportedEvents[currentAdapter] || []}
-                  value={form.watch('plugin_processors') ?? []}
-                  onChange={(value) =>
-                    form.setValue('plugin_processors', value, {
-                      shouldDirty: true,
-                    })
-                  }
-                  agents={agentNameList}
-                  onCreated={(agent) =>
-                    setAgentNameList((items) => [...items, agent])
-                  }
-                />
+                <Tabs
+                  value={routingTab}
+                  onValueChange={setRoutingTab}
+                  className="gap-4"
+                >
+                  <TabsList>
+                    <TabsTrigger value="routes" className="gap-1.5">
+                      <Route className="size-4" />
+                      {t('bots.routingTabs.routes')}
+                      {routeCount > 0 && (
+                        <span className="rounded-full bg-muted-foreground/15 px-1.5 text-[11px] leading-4 tabular-nums">
+                          {routeCount}
+                        </span>
+                      )}
+                    </TabsTrigger>
+                    <TabsTrigger value="plugins" className="gap-1.5">
+                      <Puzzle className="size-4" />
+                      {t('bots.routingTabs.plugins')}
+                    </TabsTrigger>
+                    <TabsTrigger value="policy" className="gap-1.5">
+                      <ShieldCheck className="size-4" />
+                      {t('bots.routingTabs.policy')}
+                    </TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="routes" className="min-w-0">
+                    <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
+                      {t('bots.routingLayers.rulesDescription')}
+                    </p>
+                    <EventBindingsEditor
+                      form={form}
+                      onAgentCreated={(agent) =>
+                        setAgentNameList((items) => [
+                          ...items.filter((item) => item.uuid !== agent.uuid),
+                          agent,
+                        ])
+                      }
+                      botId={initBotId}
+                      routeDraft={initBotId ? routeDraft : null}
+                      onRouteDraftApplied={clearRouteDraft}
+                      supportedEvents={
+                        adapterSupportedEvents[currentAdapter] || []
+                      }
+                      agentOptions={agentNameList.filter(
+                        (agent) =>
+                          agent.kind !== 'event_processor' &&
+                          agent.kind !== 'command_processor',
+                      )}
+                    />
+                  </TabsContent>
+                  <TabsContent value="plugins" className="min-w-0">
+                    <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
+                      {t('bots.pluginHooks.tabDescription')}{' '}
+                      {t('bots.pluginHooks.devDocsHint')}{' '}
+                      <Button
+                        asChild
+                        variant="link"
+                        className="h-auto p-0 text-xs font-medium text-foreground underline underline-offset-4"
+                      >
+                        <a
+                          href={t('bots.pluginHooks.devDocsUrl')}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {t('bots.pluginHooks.devDocs')} ↗
+                        </a>
+                      </Button>
+                    </p>
+                    <BotPluginsPanel
+                      botId={initBotId}
+                      botPolicy={watchedPolicy}
+                      onBotPolicyChange={setBotPolicy}
+                      bindings={watchedBindings}
+                      onBindingsChange={setBindings}
+                      agents={agentNameList}
+                      scope={policyScope}
+                      onScopeChange={setPolicyScope}
+                      commandSettings={form.watch('command_settings')}
+                      onCommandSettingsChange={(value) =>
+                        form.setValue('command_settings', value, {
+                          shouldDirty: true,
+                        })
+                      }
+                      onAgentCreated={(agent) =>
+                        setAgentNameList((items) => [
+                          ...items.filter((item) => item.uuid !== agent.uuid),
+                          agent,
+                        ])
+                      }
+                      registrationCapability={
+                        commandCapabilities[currentAdapter]
+                      }
+                      dirty={form.formState.isDirty}
+                    >
+                      <RoutingLayer
+                        icon={Puzzle}
+                        title={t('bots.routingLayers.processors')}
+                        description={
+                          <>
+                            {t('bots.pluginSubscriptions.description')}{' '}
+                            <Button
+                              asChild
+                              variant="link"
+                              className="h-auto p-0 text-xs font-medium text-foreground underline underline-offset-4"
+                            >
+                              <a
+                                href={t('bots.pluginSubscriptions.docsUrl')}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                {t('bots.pluginSubscriptions.docs')} ↗
+                              </a>
+                            </Button>
+                          </>
+                        }
+                        count={pluginProcessorCount}
+                      >
+                        <PluginProcessorBindings
+                          supportedEvents={
+                            adapterSupportedEvents[currentAdapter] || []
+                          }
+                          value={subscriptions.filter(
+                            (item) => !isListener(item),
+                          )}
+                          onChange={(value) =>
+                            form.setValue(
+                              'plugin_processors',
+                              [...value, ...subscriptions.filter(isListener)],
+                              { shouldDirty: true },
+                            )
+                          }
+                          agents={agentNameList}
+                          onCreated={(agent) =>
+                            setAgentNameList((items) => [...items, agent])
+                          }
+                        />
+                      </RoutingLayer>
+                      <RoutingLayer
+                        icon={Waypoints}
+                        title={t('workflows.listeners.title')}
+                        description={t('workflows.listeners.description')}
+                        count={listenerCount}
+                      >
+                        <WorkflowListeners
+                          value={subscriptions}
+                          onChange={(value) =>
+                            form.setValue('plugin_processors', value, {
+                              shouldDirty: true,
+                            })
+                          }
+                        />
+                      </RoutingLayer>
+                    </BotPluginsPanel>
+                  </TabsContent>
+                  <TabsContent value="policy" className="min-w-0">
+                    <BotMessagePolicyPanel
+                      botPolicy={watchedPolicy}
+                      onBotPolicyChange={setBotPolicy}
+                      bindings={watchedBindings}
+                      onBindingsChange={setBindings}
+                      agents={agentNameList}
+                      scope={policyScope}
+                      onScopeChange={setPolicyScope}
+                      adapter={currentAdapter}
+                    />
+                  </TabsContent>
+                </Tabs>
               </CardContent>
             </Card>
           )}

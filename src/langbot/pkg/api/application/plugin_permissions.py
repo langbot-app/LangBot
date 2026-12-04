@@ -79,7 +79,10 @@ def expand_declaration(ap, declaration: dict | None) -> dict:
             operation is None
             or operation.streaming
             or (operation.principals is not None and PrincipalType.PLUGIN not in operation.principals)
-            or get_operation_doc(name, side_effect=operation.side_effect).exposure != 'all'
+            or (
+                get_operation_doc(name, side_effect=operation.side_effect).exposure != 'all'
+                and operation.principals != frozenset({PrincipalType.PLUGIN})
+            )
         ):
             fail('invalid_input', 'Invalid plugin workspace operation', invalid_operations=[name])
     return {'workspace_operations': sorted(expanded), 'capabilities': sorted(set(parsed.capabilities))}

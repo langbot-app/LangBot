@@ -8,9 +8,10 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from .message_policy import DIMENSIONS
 
 
-MAX_KEYS = 256
+MAX_KEYS = 512
 MAX_WORKSPACES = 10000
 MAX_COUNT = 1000000
 VERSION = re.compile(r'[0-9A-Za-z.+_-]{1,32}')
@@ -18,6 +19,7 @@ COMMAND = re.compile(r'[a-z0-9-]+(?:\.[a-z0-9-]+){0,5}')
 ERROR = re.compile(r'[A-Za-z0-9_.]{0,64}')
 GROUPS: set[str] = set()
 SCHEMA = {
+    **{name: tuple(dims) for name, dims in DIMENSIONS.items()},
     'alert.state': ('enabled', 'channel'),
     'alert.settings.update': ('enabled', 'channel'),
     'alert.incident': ('rule', 'event'),
@@ -38,11 +40,38 @@ SCHEMA = {
     'ugc.library.browse': ('kind',),
     'ugc.prompt.apply': ('kind',),
     'ugc.install': ('type', 'source', 'outcome', 'unfilled'),
+    'workflow.run': ('trigger', 'outcome'),
+    'workflow.step': ('step', 'outcome'),
+    'workflow.step.detail': ('step', 'detail', 'outcome'),
+    'workflow.step.error': ('step', 'err'),
+    'workflow.size': ('steps', 'dur'),
+    'workflow.test': ('outcome',),
+    'workflow.save': ('action', 'by'),
+    'workflow.design': ('step', 'change', 'by'),
+    'assistant.conversation': ('action',),
+    'assistant.turn': ('kind', 'end', 'outcome', 'err'),
+    'assistant.size': ('rounds', 'tools', 'dur'),
+    'assistant.ktokens': ('dir',),
+    'assistant.model': ('source', 'outcome', 'err'),
+    'assistant.tool': ('tool', 'outcome'),
+    'assistant.operation': ('operation', 'outcome'),
+    'assistant.skill': ('skill',),
+    'assistant.output': ('type', 'action'),
+    'assistant.approval': ('decision',),
+    'assistant.feedback': ('rating',),
 }
+# How a workflow run started: a message, command, platform event, schedule, webhook, or another processor.
+WORKFLOW_TRIGGERS = ('message', 'command', 'event', 'schedule', 'webhook', 'workflow')
+WORKFLOW_TRIGGERS_OR_TEST = {name: name for name in (*WORKFLOW_TRIGGERS, 'test')}
+# Step types of the workflow catalog (workflow/graph.py CATALOG).
+WORKFLOW_STEPS = (
+    'start agent tool operation call llm classify extract knowledge random code history tts asr platform '
+    'condition remember set transform reply ask send http handoff loop delay table'
+).split()
 ALERT_ENUMS = {
     'enabled': ('yes', 'no'),
     'channel': ('auto', 'instance', 'space', 'off'),
-    'rule': ('pipeline_failures', 'model_failures', 'bot_offline', 'other'),
+    'rule': ('pipeline_failures', 'model_failures', 'agent_failures', 'workflow_failures', 'bot_offline', 'other'),
     'event': ('opened', 'resolved'),
     'notice': ('fired', 'reminder', 'resolved', 'test'),
     'via': ('email', 'space', 'webhook'),
@@ -57,14 +86,47 @@ ENUMS = {
     'size': ('<1M', '<10M', '<50M', '>=50M'),
     'parser': ('builtin', 'plugin'),
     'outcome': ('ok', 'failed', 'cancelled'),
-    'origin': ('pipeline', 'agent', 'plugin', 'webui_test', 'api'),
+    'origin': ('pipeline', 'agent', 'workflow', 'plugin', 'webui_test', 'api'),
+    'trigger': WORKFLOW_TRIGGERS,
+    'step': WORKFLOW_STEPS,
     'hit': ('empty', 'nonempty'),
-    'type': ('prompt', 'skill', 'mcp', 'plugin'),
+    'type': ('prompt', 'skill', 'mcp', 'plugin', 'workflow'),
     'mode': ('new', 'update'),
-    'kind': ('messaging', 'agent', 'other'),
+    'kind': ('messaging', 'agent', 'workflow', 'other'),
     'source': ('market', 'community', 'local', 'github', 'other'),
     'unfilled': ('yes', 'no'),
 }
+SPAN = ('<1s', '<10s', '<60s', '<5m', '>=5m')
+# Values of the workflow and assistant metrics; anything else becomes 'other'.
+METRIC_ENUMS = {
+    'workflow.size': {'steps': ('<=3', '<=10', '<=30', '<=100', '>100'), 'dur': SPAN},
+    'workflow.save': {
+        'action': ('create', 'copy', 'update', 'restore', 'enable', 'disable', 'delete'),
+        'by': ('webui', 'assistant', 'api'),
+    },
+    'workflow.design': {'change': ('added', 'removed'), 'by': ('webui', 'assistant', 'api')},
+    'assistant.conversation': {'action': ('create',)},
+    'assistant.turn': {
+        'kind': ('message', 'approval', 'choice', 'continue'),
+        'end': ('ready', 'approval', 'choice', 'paused', 'failed', 'stopped'),
+        'outcome': ('ok', 'failed', 'cancelled'),
+    },
+    'assistant.size': {
+        'rounds': ('0', '1', '<=5', '<=15', '>15'),
+        'tools': ('0', '1', '<=5', '<=20', '>20'),
+        'dur': SPAN,
+    },
+    'assistant.ktokens': {'dir': ('input', 'output')},
+    'assistant.model': {'source': ('official', 'own'), 'outcome': ('ok', 'failed', 'cancelled')},
+    'assistant.tool': {'outcome': ('ok', 'failed', 'denied')},
+    'assistant.operation': {'outcome': ('ok', 'failed', 'denied')},
+    'assistant.output': {'action': ('create', 'update', 'delete')},
+    'assistant.approval': {'decision': ('approved', 'declined', 'superseded')},
+    'assistant.feedback': {'rating': ('up', 'down')},
+}
+# Ids LangBot defines itself; callers check them against their catalog.
+CODES = {'detail', 'tool', 'operation', 'skill'}
+CODE = re.compile(r'[a-z][a-z0-9_.-]{0,63}')
 MCP_DOMAINS = (
     'plugin',
     'workspace',
@@ -81,6 +143,8 @@ MCP_DOMAINS = (
     'model',
     'mcp',
     'skill',
+    'workflow',
+    'schedule',
 )
 MCP_GROUPS = frozenset(f'mcp:{domain}' for domain in MCP_DOMAINS)
 
@@ -94,6 +158,8 @@ class Counters:
 
 _workspaces: dict[str, Counters] = {}
 origin = contextvars.ContextVar('usage_retrieval_origin', default=None)
+# Who works on behalf of the user right now: 'assistant' or nobody.
+actor = contextvars.ContextVar('usage_actor', default=None)
 install_source = contextvars.ContextVar('usage_install_source', default=None)
 
 
@@ -109,12 +175,19 @@ def normalize(metric: str, dims: dict) -> tuple:
     for name in SCHEMA[metric]:
         value = dims.get(name, '')
         value = value if isinstance(value, str) else ''
-        if metric.startswith('alert.'):
+        if metric in DIMENSIONS:
+            if value not in DIMENSIONS[metric][name]:
+                raise ValueError('Invalid message telemetry dimension')
+        elif metric.startswith('alert.'):
             allowed = ALERT_ENUMS[name]
             if value not in allowed:
                 if 'other' not in allowed:
                     raise ValueError('Invalid alert dimension')
                 value = 'other'
+        elif name in METRIC_ENUMS.get(metric, ()):
+            value = value if value in METRIC_ENUMS[metric][name] else 'other'
+        elif name in CODES or (metric == 'assistant.output' and name == 'type'):
+            value = value if CODE.fullmatch(value) else 'other'
         elif name == 'engine':
             value = value[:64]
         elif name == 'group':
@@ -135,7 +208,7 @@ def normalize(metric: str, dims: dict) -> tuple:
             if name == 'outcome' and metric != 'kb.file.ingest':
                 allowed = ('ok', 'failed')
             if name == 'type' and metric == 'ugc.install':
-                allowed = ('plugin', 'mcp', 'skill')
+                allowed = ('plugin', 'mcp', 'skill', 'workflow')
             value = value if value in allowed else 'other'
         values.append(value)
     return tuple(values)
@@ -237,6 +310,8 @@ def retrieval_origin(context) -> str:
         return 'pipeline'
     if getattr(principal, 'processor_kind', None) == 'agent':
         return 'agent'
+    if getattr(principal, 'processor_kind', None) == 'workflow':
+        return 'workflow'
     if getattr(principal, 'principal_type', None) == 'account':
         return 'webui_test'
     return 'api'

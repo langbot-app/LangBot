@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
 import EntityLoadState from '@/components/EntityLoadState';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -62,6 +63,7 @@ export default function KBDetailContent({ id }: { id: string }) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [kbInfo, setKbInfo] = useState<KnowledgeBase | null>(null);
   const [formDirty, setFormDirty] = useState(false);
+  useUnsavedChanges(formDirty);
   const [formVersion, setFormVersion] = useState(0);
 
   const loadKbInfo = useCallback(

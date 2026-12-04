@@ -1,11 +1,14 @@
-from types import SimpleNamespace
+import base64
 import hashlib
-from unittest.mock import Mock
+import io
+import zipfile
+from types import SimpleNamespace
 
 import pytest
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.skill.repository import SkillRepository, SkillRevisionConflictError
+from langbot_plugin.skill_store import SkillRevisionMismatchError
 
 
 _CONTEXT = ExecutionContext(
@@ -94,7 +97,8 @@ async def test_filesystem_metadata_keeps_one_export_for_archive_reuse(tmp_path, 
     assert package['sha256'] == hashlib.sha256(package['content']).hexdigest()
 
 
-def test_repository_keeps_old_box_root_only_for_online_upgrade(tmp_path):
+def test_repository_defaults_to_data_skills_and_ignores_deprecated_box_local(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     app = SimpleNamespace(
         workspace_service=SimpleNamespace(get_execution_binding=_binding),
         instance_config=SimpleNamespace(
@@ -111,7 +115,7 @@ def test_repository_keeps_old_box_root_only_for_online_upgrade(tmp_path):
 
     repository = SkillRepository(app)
 
-    assert repository._store.root == str((tmp_path / 'box' / 'legacy-skills').resolve())
+    assert repository._store.root == str((tmp_path / 'data' / 'skills').resolve())
 
 
 @pytest.mark.asyncio
@@ -235,10 +239,11 @@ async def test_repository_rejects_stale_workspace_placement(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_repository_imports_only_from_the_fenced_workspace(tmp_path):
+async def test_repository_imports_only_from_the_fenced_workspace(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     repository = _repository(tmp_path)
     namespace = repository._namespace(_CONTEXT)
-    source = tmp_path / 'box' / 'default' / 'tenants' / namespace / 'draft'
+    source = tmp_path / 'data' / 'box' / 'default' / 'tenants' / namespace / 'draft'
     source.mkdir(parents=True)
     (source / 'SKILL.md').write_text(
         '---\nname: draft\ndescription: Draft skill\n---\n\nFollow the guide.',
@@ -312,16 +317,14 @@ async def test_existing_run_keeps_v1_while_new_run_resolves_v2(tmp_path):
         'scripts/main.py',
         expected_revision=v2['revision'],
     )
-    app = SimpleNamespace(logger=Mock())
-    old_mount = skill_loader.build_execution_mounts(app, old_run)[0]
-    new_mount = skill_loader.build_execution_mounts(app, new_run)[0]
+    old_activated = skill_loader.get_activated_skills(old_run)['runner']
+    new_activated = skill_loader.get_activated_skills(new_run)['runner']
 
     assert old_resource['content'] == "print('v1')"
     assert new_resource['content'] == "print('v2')"
-    assert old_mount['host_path'] == v1['package_root']
-    assert new_mount['host_path'] == v2['package_root']
-    assert old_mount['content_digest'] == v1['revision']
-    assert new_mount['content_digest'] == v2['revision']
+    assert old_activated['revision'] == v1['revision']
+    assert new_activated['revision'] == v2['revision']
+    assert old_activated['revision'] != new_activated['revision']
 
 
 @pytest.mark.asyncio
@@ -335,3 +338,256 @@ async def test_deleted_skill_can_restore_exact_recoverable_run_revision(tmp_path
     restored = await repository.get_skill(_CONTEXT, 'recoverable', snapshot=True, revision=published['revision'])
     assert restored['revision'] == published['revision']
     assert restored['instructions'] == 'Pinned instructions'
+
+
+_PNG = (
+    b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89'
+    b'\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82'
+)
+
+
+def _zip_files(files: dict[str, bytes | str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data in files.items():
+            zf.writestr(name, data.encode('utf-8') if isinstance(data, str) else data)
+    return buf.getvalue()
+
+
+async def _package_with_binary(repository, tmp_path) -> tuple[str, str]:
+    """Publish a skill holding a real PNG and a PDF, return (revision, skill)."""
+
+    archive = _zip_files(
+        {
+            'SKILL.md': '---\nname: media\ndescription: d\n---\n\nUse the assets.\n',
+            'assets/diagram.png': _PNG,
+            'assets/spec.pdf': b'%PDF-1.4\n%%EOF\n',
+        }
+    )
+    skill = await repository.import_skill_zip(
+        _CONTEXT,
+        archive,
+        {'name': 'media', 'description': 'd'},
+    )
+    return skill['revision'], skill
+
+
+@pytest.mark.asyncio
+async def test_binary_resources_are_read_only_when_generated(tmp_path):
+    """The UTF-8 gap from #2775: reading a PNG must not be a UTF-8 error."""
+
+    repository = _repository(tmp_path)
+    revision, _ = await _package_with_binary(repository, tmp_path)
+
+    with pytest.raises(ValueError, match='not valid UTF-8'):
+        await repository._call(_CONTEXT, 'read_skill_resource', 'media', 'assets/diagram.png')
+
+    resource = await repository.read_skill_resource(
+        _CONTEXT,
+        'media',
+        'assets/diagram.png',
+        expected_revision=revision,
+    )
+
+    assert resource['encoding'] == 'base64'
+    assert base64.b64decode(resource['content']) == _PNG
+    assert resource['size'] == len(_PNG)
+    assert resource['mime_type'] == 'image/png'
+    assert resource['revision'] == revision
+    assert resource['sha256'] == hashlib.sha256(_PNG).hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_binary_resource_requires_activation_and_pins_revision(tmp_path):
+    repository = _repository(tmp_path)
+    first_revision, _ = await _package_with_binary(repository, tmp_path)
+
+    with pytest.raises(SkillRevisionMismatchError):
+        await repository.read_skill_resource(
+            _CONTEXT,
+            'media',
+            'assets/diagram.png',
+            expected_revision='sha256:not-a-revision',
+        )
+
+    # A later publication must not change the bytes an existing run resolves.
+    updated_archive = _zip_files(
+        {
+            'SKILL.md': '---\nname: media\ndescription: d\n---\n\nUse the assets.\n',
+            'assets/diagram.png': _PNG + b'tail',
+        }
+    )
+    updated = await repository.import_skill_zip(
+        _CONTEXT,
+        updated_archive,
+        {'name': 'media', 'description': 'd'},
+        base_revision=first_revision,
+    )
+
+    pinned = await repository.read_skill_resource(
+        _CONTEXT,
+        'media',
+        'assets/diagram.png',
+        expected_revision=first_revision,
+    )
+    current = await repository.read_skill_resource(
+        _CONTEXT,
+        'media',
+        'assets/diagram.png',
+        expected_revision=updated['revision'],
+    )
+
+    assert base64.b64decode(pinned['content']) == _PNG
+    assert base64.b64decode(current['content']) == _PNG + b'tail'
+
+
+@pytest.mark.asyncio
+async def test_binary_resource_rejects_escape_missing_and_oversized(tmp_path):
+    repository = _repository(tmp_path)
+    revision, _ = await _package_with_binary(repository, tmp_path)
+
+    with pytest.raises(ValueError, match='stay within'):
+        await repository.read_skill_resource(
+            _CONTEXT,
+            'media',
+            '../secret.png',
+            expected_revision=revision,
+        )
+    with pytest.raises(ValueError, match='not found'):
+        await repository.read_skill_resource(
+            _CONTEXT,
+            'media',
+            'assets/missing.png',
+            expected_revision=revision,
+        )
+    with pytest.raises(ValueError, match='read limit'):
+        await repository.read_skill_resource_bytes(
+            _CONTEXT,
+            'media',
+            'assets/diagram.png',
+            expected_revision=revision,
+            max_bytes=4,
+        )
+
+
+@pytest.mark.asyncio
+async def test_text_resources_keep_the_string_contract(tmp_path):
+    repository = _repository(tmp_path)
+    revision, _ = await _package_with_binary(repository, tmp_path)
+
+    text = await repository.read_skill_resource(
+        _CONTEXT,
+        'media',
+        'SKILL.md',
+        expected_revision=revision,
+    )
+
+    assert text['content'].startswith('---')
+    assert 'encoding' not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('resource_path', 'body'),
+    [
+        ('assets/cfg.yaml', 'name: cfg\nport: 8080\n'),
+        # Python 3.12 reports "application/yaml" for .yaml while the classifier
+        # listed only the older "application/x-yaml".
+        ('LICENSE', 'Apache License\nVersion 2.0\n'),
+        # No extension and no mime type at all.
+        ('Makefile', 'test:\n\tpytest -q\n'),
+        ('Dockerfile', 'FROM python:3.12\n'),
+        # An extension that lies: text bytes under a binary-ish name.
+        ('assets/data.png', 'just text, not a png\n'),
+    ],
+)
+async def test_text_with_unknown_or_wrong_mime_stays_text(tmp_path, resource_path, body):
+    """Decode as text first; only fall back to base64 when the bytes are not UTF-8.
+
+    Guessing from the extension alone mis-delivered YAML on 3.12 and anything
+    without a known mime type, handing back base64 for plain text.
+    """
+
+    repository = _repository(tmp_path)
+    archive = _zip_files(
+        {
+            'SKILL.md': '---\nname: mixed\ndescription: d\n---\n',
+            resource_path: body,
+        }
+    )
+    skill = await repository.import_skill_zip(_CONTEXT, archive, {'name': 'mixed', 'description': 'd'})
+
+    resource = await repository.read_skill_resource(
+        _CONTEXT,
+        'mixed',
+        resource_path,
+        expected_revision=skill['revision'],
+    )
+
+    assert 'encoding' not in resource
+    assert resource['content'] == body
+
+
+@pytest.mark.asyncio
+async def test_real_binary_still_falls_back_to_base64(tmp_path):
+    """The text-first attempt must not turn a real PNG into mojibake."""
+
+    repository = _repository(tmp_path)
+    revision, _ = await _package_with_binary(repository, tmp_path)
+
+    resource = await repository.read_skill_resource(
+        _CONTEXT,
+        'media',
+        'assets/diagram.png',
+        expected_revision=revision,
+    )
+
+    assert resource['encoding'] == 'base64'
+    assert base64.b64decode(resource['content']) == _PNG
+
+
+@pytest.mark.asyncio
+async def test_binary_read_holds_the_placement_fence(tmp_path):
+    """A stale placement must not serve bytes the text path would refuse."""
+
+    repository = _repository(tmp_path)
+    revision, _ = await _package_with_binary(repository, tmp_path)
+
+    async def stale_binding(workspace_uuid, *, expected_generation):
+        return SimpleNamespace(
+            instance_uuid=_CONTEXT.instance_uuid,
+            workspace_uuid=workspace_uuid,
+            placement_generation=expected_generation + 1,
+        )
+
+    repository.ap.workspace_service.get_execution_binding = stale_binding
+
+    with pytest.raises(ValueError, match='stale Workspace placement'):
+        await repository.read_skill_resource(_CONTEXT, 'media', 'assets/diagram.png', expected_revision=revision)
+    with pytest.raises(ValueError, match='stale Workspace placement'):
+        await repository.read_skill_resource_bytes(_CONTEXT, 'media', 'assets/diagram.png', expected_revision=revision)
+
+
+@pytest.mark.asyncio
+async def test_extensionless_and_yaml_files_stay_text(tmp_path):
+    """Formatting by extension alone misclassifies real text (#2775 review).
+
+    `LICENSE` has no mime type at all and Python answers `application/yaml`
+    where the code's table says `application/x-yaml`; both must still reach the
+    UTF-8 path instead of becoming base64.
+    """
+
+    repository = _repository(tmp_path)
+    archive = _zip_files(
+        {
+            'SKILL.md': '---\nname: txt\ndescription: d\n---\n',
+            'LICENSE': 'MIT License\n',
+            'assets/cfg.yaml': 'a: 1\n',
+        }
+    )
+    skill = await repository.import_skill_zip(_CONTEXT, archive, {'name': 'txt', 'description': 'd'})
+
+    for path, expected in (('LICENSE', 'MIT License\n'), ('assets/cfg.yaml', 'a: 1\n')):
+        resource = await repository.read_skill_resource(_CONTEXT, 'txt', path, expected_revision=skill['revision'])
+        assert 'encoding' not in resource, path
+        assert resource['content'] == expected, path

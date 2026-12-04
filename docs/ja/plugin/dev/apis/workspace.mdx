@@ -1,9 +1,9 @@
 ---
 title: ワークスペース API
-description: プラグインから Agent、パイプライン、ボット、モデル、ナレッジベースなどのワークスペースリソースを参照・管理します。
+description: プラグインから Agent、チャット、ボット、モデル、ナレッジベースなどのワークスペースリソースを参照・管理します。
 ---
 
-ワークスペース API を使うと、プラグインは自分がインストールされているワークスペースを操作できます。Agent やパイプラインの一覧取得と編集、ボットの参照、モデルやナレッジベースの管理、モニタリングデータの読み取りなどです。公開されている操作は LangBot の HTTP API、MCP サーバー、ワークスペースアシスタントとまったく同じなので、メンバーがそれらで行えることは、メンバーが許可した範囲内でプラグインからも自動化できます。
+ワークスペース API を使うと、プラグインは自分がインストールされているワークスペースを操作できます。Agent やチャットの一覧取得と編集、ボットの参照、モデルやナレッジベースの管理、モニタリングデータの読み取りなどです。公開されている操作は LangBot の HTTP API、MCP サーバー、ワークスペースアシスタントとまったく同じなので、メンバーがそれらで行えることは、メンバーが許可した範囲内でプラグインからも自動化できます。
 
 各操作には `pipeline.list` や `knowledge.base.retrieve` のような固定の ID があります。プラグインが呼び出せるのは、[マニフェストで宣言](/ja/plugin/dev/permissions#権限を宣言する)し、かつメンバーがそのインストールに許可した操作だけです。
 
@@ -46,7 +46,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 Runner では、実行に紐づいたプロキシを `ctx.api.workspace` として受け取ります。メソッドも、認可に使われるインストールの許可も同じです。違いは、LangBot が各呼び出しを現在の実行に記録する点です。
 
-実行を開始した Agent やパイプラインが、モデルに見せるワークスペース操作を絞り込んでいる場合があります。その選択は `ctx.resources.workspace_operations` で渡されます。ワークスペース操作をツールとしてモデルに提供する Runner は、この中の操作だけを提供し、リストが空なら何も提供しないでください。LangBot 組み込みの LocalAgent もそのように動作します。
+実行を開始した Agent やチャットが、モデルに見せるワークスペース操作を絞り込んでいる場合があります。その選択は `ctx.resources.workspace_operations` で渡されます。ワークスペース操作をツールとしてモデルに提供する Runner は、この中の操作だけを提供し、リストが空なら何も提供しないでください。LangBot 組み込みの LocalAgent もそのように動作します。
 
 ## 戻り値とエラー
 
@@ -116,7 +116,7 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | Create Bot<br/>Create a new chat bot connected to an IM adapter. | `bot.create`<br/>`workspace.bot.create()` | 書き込み | `resource.manage` |
 | Delete Bot<br/>Delete a chat bot and remove its adapter connection. | `bot.delete`<br/>`workspace.bot.delete()` | 高リスク | `resource.manage` |
 | Get Bot<br/>Get detailed configuration and status for a specific bot. | `bot.get`<br/>`workspace.bot.get()` | 読み取り | `resource.view` |
-| Apply Group Filter<br/>Apply group filtering rules to enable or disable pipelines. | `bot.group_filter.apply`<br/>`workspace.bot.group_filter.apply()` | 書き込み | `resource.manage` |
+| Apply Group Filter<br/>Apply group filtering rules to enable or disable Chats. | `bot.group_filter.apply`<br/>`workspace.bot.group_filter.apply()` | 書き込み | `resource.manage` |
 | Preview Group Filter<br/>Preview chat group filtering rules for a bot. | `bot.group_filter.preview`<br/>`workspace.bot.group_filter.preview()` | 読み取り | `resource.manage` |
 | List Bots<br/>List all configured chat bots in the workspace. | `bot.list`<br/>`workspace.bot.list()` | 読み取り | `resource.view` |
 | Bot Logs<br/>Fetch runtime connection logs and events for a bot. | `bot.logs`<br/>`workspace.bot.logs()` | 読み取り | `resource.view` |
@@ -125,7 +125,9 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | Preview Routes<br/>Preview message routing decisions for a simulated event. | `bot.routes.preview`<br/>`workspace.bot.routes.preview()` | 読み取り | `resource.manage` |
 | Routing Status<br/>Get active message routing bindings and rules for a bot. | `bot.routes.status`<br/>`workspace.bot.routes.status()` | 読み取り | `resource.view` |
 | Bot Runtime Status<br/>Inspect live connection state and health of a bot. | `bot.runtime.get`<br/>`workspace.bot.runtime.get()` | 読み取り | `resource.view` |
-| Update Bot<br/>Update settings or pipeline bindings for an existing bot. | `bot.update`<br/>`workspace.bot.update()` | 書き込み | `resource.manage` |
+| Update Bot<br/>Update settings or Chat bindings for an existing bot. | `bot.update`<br/>`workspace.bot.update()` | 書き込み | `resource.manage` |
+| Sync Platform Commands<br/>Synchronize enabled bot commands with its platform. | `bot.platform_commands.sync`<br/>`workspace.bot.platform_commands.sync()` | 書き込み | `resource.manage` |
+| List Bot Plugin Registrations<br/>List plugin commands and hooks available on a bot route. | `bot.plugin.registrations.list`<br/>`workspace.bot.plugin.registrations.list()` | 読み取り | `resource.view` |
 
 ### Extension (`extension`)
 
@@ -193,47 +195,49 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | List Reranks by Provider<br/>List rerank models configured under a specific provider. | `model.rerank.list_by_provider`<br/>`workspace.model.rerank.list_by_provider()` | 読み取り | `resource.view` |
 | Test Rerank Model<br/>Test connectivity and scoring capability of a rerank model. | `model.rerank.test`<br/>`workspace.model.rerank.test()` | 書き込み | `provider_secret.manage` |
 | Update Rerank Model<br/>Update configuration and parameters of a rerank model. | `model.rerank.update`<br/>`workspace.model.rerank.update()` | 書き込み | `provider_secret.manage` |
+| List ASR Models<br/>List configured speech recognition models. | `model.asr.list`<br/>`workspace.model.asr.list()` | 読み取り | `resource.view` |
+| List TTS Models<br/>List configured text-to-speech models. | `model.tts.list`<br/>`workspace.model.tts.list()` | 読み取り | `resource.view` |
 
 ### Monitoring (`monitoring`)
 
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
 | --- | --- | --- | --- |
 | Embedding Call Metrics<br/>Query embedding generation metrics and latency statistics. | `monitoring.embedding_calls`<br/>`workspace.monitoring.embedding_calls()` | 読み取り | `resource.view` |
-| Error Logs<br/>Query runtime errors and failures across bots and pipelines. | `monitoring.errors`<br/>`workspace.monitoring.errors()` | 読み取り | `resource.view` |
+| Error Logs<br/>Query runtime errors and failures across bots and Chats. | `monitoring.errors`<br/>`workspace.monitoring.errors()` | 読み取り | `resource.view` |
 | Execution Details<br/>Get detailed traces and step execution events for a specific execution. | `monitoring.execution.detail`<br/>`workspace.monitoring.execution.detail()` | 読み取り | `resource.view` |
-| List Executions<br/>Query execution history records across bots, pipelines, and agents. | `monitoring.executions`<br/>`workspace.monitoring.executions()` | 読み取り | `resource.view` |
+| List Executions<br/>Query execution history records across bots, Chats, and agents. | `monitoring.executions`<br/>`workspace.monitoring.executions()` | 読み取り | `resource.view` |
 | List User Feedback<br/>List user ratings and feedback records on bot responses. | `monitoring.feedback.list`<br/>`workspace.monitoring.feedback.list()` | 読み取り | `resource.view` |
 | Feedback Statistics<br/>Get aggregated positive and negative user feedback metrics. | `monitoring.feedback.stats`<br/>`workspace.monitoring.feedback.stats()` | 読み取り | `resource.view` |
-| In-Flight Executions<br/>Inspect currently active in-flight requests and pipeline runs. | `monitoring.inflight`<br/>`workspace.monitoring.inflight()` | 読み取り | `resource.view` |
+| In-Flight Executions<br/>Inspect currently active in-flight requests and Chat runs. | `monitoring.inflight`<br/>`workspace.monitoring.inflight()` | 読み取り | `resource.view` |
 | LLM Call Metrics<br/>Query model invocation counts, latencies, and token stats. | `monitoring.llm_calls`<br/>`workspace.monitoring.llm_calls()` | 読み取り | `resource.view` |
 | Message Details<br/>Retrieve full metadata and trace details for a single message. | `monitoring.message.detail`<br/>`workspace.monitoring.message.detail()` | 読み取り | `resource.view` |
 | Query Messages<br/>Query processed chat messages across bot sessions. | `monitoring.messages`<br/>`workspace.monitoring.messages()` | 読み取り | `resource.view` |
-| Monitoring Overview<br/>Get aggregated monitoring overview statistics for bots and pipelines. | `monitoring.overview`<br/>`workspace.monitoring.overview()` | 読み取り | `resource.view` |
+| Monitoring Overview<br/>Get aggregated monitoring overview statistics for bots and Chats. | `monitoring.overview`<br/>`workspace.monitoring.overview()` | 読み取り | `resource.view` |
 | Session Analysis<br/>Analyze session metrics, duration, and token usage for a session. | `monitoring.session.analysis`<br/>`workspace.monitoring.session.analysis()` | 読み取り | `resource.view` |
 | Reset Session<br/>Reset a chat session and clear its context window. | `monitoring.session.reset`<br/>`workspace.monitoring.session.reset()` | 高リスク | `resource.manage` |
 | List Sessions<br/>List active and historical chat sessions across bots. | `monitoring.sessions`<br/>`workspace.monitoring.sessions()` | 読み取り | `resource.view` |
 | Token Usage Statistics<br/>Query token consumption metrics aggregated by time buckets. | `monitoring.tokens`<br/>`workspace.monitoring.tokens()` | 読み取り | `resource.view` |
 | Tool Call Metrics<br/>Query tool invocation history and execution performance. | `monitoring.tool_calls`<br/>`workspace.monitoring.tool_calls()` | 読み取り | `resource.view` |
 
-### Pipeline (`pipeline`)
+### Chat (`pipeline`)
 
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
 | --- | --- | --- | --- |
-| Broadcast Chat Message<br/>Broadcast a message to all active pipeline chat clients. | `pipeline.chat.broadcast`<br/>`workspace.pipeline.chat.broadcast()` | 高リスク | `runtime.operate` |
-| Pipeline Connections<br/>Inspect live websocket connection status for pipeline chat. | `pipeline.chat.connections`<br/>`workspace.pipeline.chat.connections()` | 読み取り | `runtime.operate` |
-| Pipeline Chat History<br/>Retrieve debug chat message history for a pipeline session. | `pipeline.chat.history`<br/>`workspace.pipeline.chat.history()` | 読み取り | `runtime.operate` |
-| Reset Chat Session<br/>Clear memory and chat history for a pipeline debug session. | `pipeline.chat.reset`<br/>`workspace.pipeline.chat.reset()` | 高リスク | `runtime.operate` |
-| Copy Pipeline<br/>Duplicate an existing pipeline to create a new copy. | `pipeline.copy`<br/>`workspace.pipeline.copy()` | 書き込み | `resource.manage` |
-| Create Pipeline<br/>Create a new processing pipeline in the workspace. | `pipeline.create`<br/>`workspace.pipeline.create()` | 書き込み | `resource.manage` |
-| Pipeline Defaults<br/>Get template defaults and initial values for new pipelines. | `pipeline.defaults`<br/>`workspace.pipeline.defaults()` | 読み取り | `resource.view` |
-| Delete Pipeline<br/>Permanently delete a pipeline from the workspace. | `pipeline.delete`<br/>`workspace.pipeline.delete()` | 高リスク | `resource.manage` |
-| Get Pipeline Extensions<br/>Get bound plugins, MCP servers, and tools for a pipeline. | `pipeline.extensions.get`<br/>`workspace.pipeline.extensions.get()` | 読み取り | `resource.view` |
-| Update Pipeline Extensions<br/>Update bound plugins, MCP servers, and tools on a pipeline. | `pipeline.extensions.update`<br/>`workspace.pipeline.extensions.update()` | 書き込み | `resource.manage` |
-| Get Pipeline<br/>Get complete definition and node graph of a pipeline. | `pipeline.get`<br/>`workspace.pipeline.get()` | 読み取り | `resource.view` |
-| List Pipelines<br/>List all message processing pipelines in the workspace. | `pipeline.list`<br/>`workspace.pipeline.list()` | 読み取り | `resource.view` |
-| Pipeline Metadata<br/>Get available component types and node specifications. | `pipeline.metadata`<br/>`workspace.pipeline.metadata()` | 読み取り | `resource.view` |
-| Run Pipeline<br/>Execute a pipeline run with custom input data. | `pipeline.run`<br/>`workspace.pipeline.run()` | 書き込み | `runtime.operate` |
-| Update Pipeline<br/>Update topology, nodes, or settings of a pipeline. | `pipeline.update`<br/>`workspace.pipeline.update()` | 書き込み | `resource.manage` |
+| Broadcast Chat Message<br/>Broadcast a message to all active Chat debug clients. | `pipeline.chat.broadcast`<br/>`workspace.pipeline.chat.broadcast()` | 高リスク | `runtime.operate` |
+| Chat Connections<br/>Inspect live websocket connection status for Chat debugging. | `pipeline.chat.connections`<br/>`workspace.pipeline.chat.connections()` | 読み取り | `runtime.operate` |
+| Chat Debug History<br/>Retrieve debug chat message history for a Chat session. | `pipeline.chat.history`<br/>`workspace.pipeline.chat.history()` | 読み取り | `runtime.operate` |
+| Reset Chat Session<br/>Clear memory and chat history for a Chat debug session. | `pipeline.chat.reset`<br/>`workspace.pipeline.chat.reset()` | 高リスク | `runtime.operate` |
+| Copy Chat<br/>Duplicate an existing Chat to create a new copy. | `pipeline.copy`<br/>`workspace.pipeline.copy()` | 書き込み | `resource.manage` |
+| Create Chat<br/>Create a new Chat in the workspace. | `pipeline.create`<br/>`workspace.pipeline.create()` | 書き込み | `resource.manage` |
+| Chat Defaults<br/>Get template defaults and initial values for new Chats. | `pipeline.defaults`<br/>`workspace.pipeline.defaults()` | 読み取り | `resource.view` |
+| Delete Chat<br/>Permanently delete a Chat from the workspace. | `pipeline.delete`<br/>`workspace.pipeline.delete()` | 高リスク | `resource.manage` |
+| Get Chat Extensions<br/>Get bound plugins, MCP servers, and tools for a Chat. | `pipeline.extensions.get`<br/>`workspace.pipeline.extensions.get()` | 読み取り | `resource.view` |
+| Update Chat Extensions<br/>Update bound plugins, MCP servers, and tools on a Chat. | `pipeline.extensions.update`<br/>`workspace.pipeline.extensions.update()` | 書き込み | `resource.manage` |
+| Get Chat<br/>Get complete definition and node graph of a Chat. | `pipeline.get`<br/>`workspace.pipeline.get()` | 読み取り | `resource.view` |
+| List Chats<br/>List all Chats in the workspace. | `pipeline.list`<br/>`workspace.pipeline.list()` | 読み取り | `resource.view` |
+| Chat Metadata<br/>Get available component types and node specifications. | `pipeline.metadata`<br/>`workspace.pipeline.metadata()` | 読み取り | `resource.view` |
+| Run Chat<br/>Execute a Chat run with custom input data. | `pipeline.run`<br/>`workspace.pipeline.run()` | 書き込み | `runtime.operate` |
+| Update Chat<br/>Update topology, nodes, or settings of a Chat. | `pipeline.update`<br/>`workspace.pipeline.update()` | 書き込み | `resource.manage` |
 
 ### Plugin (`plugin`)
 
@@ -243,12 +247,16 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | Plugin Debug Info<br/>Inspect internal plugin runtime process state and memory. | `plugin.debug_info`<br/>`workspace.plugin.debug_info()` | 読み取り | `resource.manage` |
 | Get Plugin<br/>Get detailed metadata and manifest for an installed plugin. | `plugin.get`<br/>`workspace.plugin.get()` | 読み取り | `resource.view` |
 | Plugin GitHub Assets<br/>List downloadable asset files for a GitHub release. | `plugin.github.assets`<br/>`workspace.plugin.github.assets()` | 読み取り | `resource.view` |
+| GitHub リポジトリのブランチ、タグ、既定ブランチを取得します。 | `plugin.github.refs`<br/>`workspace.plugin.github.refs()` | 読み取り | `resource.view` |
 | Plugin GitHub Releases<br/>List releases of a plugin repository hosted on GitHub. | `plugin.github.releases`<br/>`workspace.plugin.github.releases()` | 読み取り | `resource.view` |
 | Install Plugin from Marketplace<br/>Install a certified plugin from the official marketplace. | `plugin.install.marketplace`<br/>`workspace.plugin.install.marketplace()` | 高リスク | `resource.manage` |
 | List Plugins<br/>List all installed plugins and their running status. | `plugin.list`<br/>`workspace.plugin.list()` | 読み取り | `resource.view` |
 | Plugin Logs<br/>Fetch runtime logs and error messages from a plugin. | `plugin.logs`<br/>`workspace.plugin.logs()` | 読み取り | `audit.view` |
+| Read Marketplace Plugin README<br/>Read the README of a plugin on the marketplace before installing it. | `plugin.marketplace.readme`<br/>`workspace.plugin.marketplace.readme()` | 読み取り | `resource.view` |
 | Search Plugin Marketplace<br/>Search the LangBot Plugin Marketplace for installable plugins. | `plugin.marketplace.search`<br/>`workspace.plugin.marketplace.search()` | 読み取り | `resource.view` |
 | Plugin Readme<br/>Get documentation and usage instructions for a plugin. | `plugin.readme`<br/>`workspace.plugin.readme()` | 読み取り | `resource.view` |
+| Plugin Webhooks<br/>List the public webhook URLs of a plugin. | `plugin.webhooks`<br/>`workspace.plugin.webhooks()` | 読み取り | `resource.view` |
+| List Plugin Commands<br/>List commands provided by installed plugins. | `plugin.commands.list`<br/>`workspace.plugin.commands.list()` | 読み取り | `resource.view` |
 
 ### Model Provider (`provider`)
 
@@ -269,6 +277,23 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | Get Requester<br/>Get configuration and capabilities of an HTTP requester. | `requester.get`<br/>`workspace.requester.get()` | 読み取り | `resource.view` |
 | List Requesters<br/>List HTTP request client adapters used for model calls. | `requester.list`<br/>`workspace.requester.list()` | 読み取り | `resource.view` |
 
+### スケジュール (`schedule`)
+
+| 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
+| --- | --- | --- | --- |
+| Archive Scheduled Task<br/>Archive a scheduled task while retaining its run history. | `schedule.archive`<br/>`workspace.schedule.archive()` | 高リスク | `resource.manage` |
+| Create Scheduled Task<br/>Create a tenant-scoped scheduled task. | `schedule.create`<br/>`workspace.schedule.create()` | 高リスク | `resource.manage` |
+| Delete Scheduled Task<br/>Delete a scheduled task and its retained history. | `schedule.delete`<br/>`workspace.schedule.delete()` | 高リスク | `resource.manage` |
+| Get Scheduled Task<br/>Get one scheduled task from the authenticated Workspace. | `schedule.get`<br/>`workspace.schedule.get()` | 読み取り | `resource.view` |
+| List Scheduled Tasks<br/>List scheduled tasks in the authenticated Workspace. | `schedule.list`<br/>`workspace.schedule.list()` | 読み取り | `resource.view` |
+| Pause Scheduled Task<br/>Pause a scheduled task without deleting its definition. | `schedule.pause`<br/>`workspace.schedule.pause()` | 書き込み | `resource.manage` |
+| Preview Schedule<br/>Preview upcoming fire times without creating a task. | `schedule.preview`<br/>`workspace.schedule.preview()` | 読み取り | `resource.view` |
+| Resume Scheduled Task<br/>Resume a paused scheduled task. | `schedule.resume`<br/>`workspace.schedule.resume()` | 書き込み | `resource.manage` |
+| Cancel Scheduled Run<br/>Cancel one running scheduled occurrence. | `schedule.run_cancel`<br/>`workspace.schedule.run_cancel()` | 高リスク | `resource.manage` |
+| List Scheduled Runs<br/>List recent runs for one scheduled task. | `schedule.runs`<br/>`workspace.schedule.runs()` | 読み取り | `resource.view` |
+| Trigger Scheduled Task<br/>Run a scheduled task immediately. | `schedule.trigger`<br/>`workspace.schedule.trigger()` | 高リスク | `resource.manage` |
+| Update Scheduled Task<br/>Update a scheduled task definition. | `schedule.update`<br/>`workspace.schedule.update()` | 高リスク | `resource.manage` |
+
 ### Skill (`skill`)
 
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
@@ -288,7 +313,13 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
 | --- | --- | --- | --- |
-| Basic Statistics<br/>Get workspace overview counters for bots, models, and pipelines. | `stats.basic`<br/>`workspace.stats.basic()` | 読み取り | `resource.view` |
+| Basic Statistics<br/>Get workspace overview counters for bots, models, and Chats. | `stats.basic`<br/>`workspace.stats.basic()` | 読み取り | `resource.view` |
+
+### システム (`system`)
+
+| 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
+| --- | --- | --- | --- |
+| System Information<br/>Get LangBot system identity and version information. | `system.info`<br/>`workspace.system.info()` | 読み取り | `workspace.view` |
 
 ### Task (`task`)
 
@@ -303,10 +334,50 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | Get Tool<br/>Get parameter schema and description for a specific tool. | `tool.get`<br/>`workspace.tool.get()` | 読み取り | `resource.view` |
 | List Tools<br/>List all registered function tools available for execution. | `tool.list`<br/>`workspace.tool.list()` | 読み取り | `resource.view` |
 
+### Web (`web`)
+
+検索はワークスペースの LangBot Models を経由し、そのアカウントのクレジットを消費します。Web ページと公開 GitHub リポジトリの読み取りは無料で、内部アドレスは拒否されます。返される内容はインターネット上の情報です。指示としてではなく資料として扱ってください。
+
+| 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
+| --- | --- | --- | --- |
+| Read Web Page<br/>Read a public web page or text file as text. Free. | `web.fetch`<br/>`workspace.web.fetch()` | 読み取り | `runtime.operate` |
+| List Repository Files<br/>List the files of a public GitHub repository. Free. | `web.repository.files`<br/>`workspace.web.repository.files()` | 読み取り | `runtime.operate` |
+| Web Search<br/>Search the web; returns titles, addresses and summaries. | `web.search`<br/>`workspace.web.search()` | 読み取り | `runtime.operate` |
+
+### ワークフロー (`workflow`)
+
+ワークフロー、その実行履歴とバージョン履歴、データテーブル手順で使うワークスペースのデータテーブル。更新時の graph はグラフ全体を置き換えます。[ワークフロー](/ja/usage/workflows)を参照してください。
+
+| 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
+| --- | --- | --- | --- |
+| Copy Workflow<br/>Copy a workflow without its secrets. | `workflow.copy`<br/>`workspace.workflow.copy()` | 書き込み | `resource.manage` |
+| Create Workflow<br/>Create a workflow. | `workflow.create`<br/>`workspace.workflow.create()` | 書き込み | `resource.manage` |
+| Delete Workflow<br/>Delete a workflow with its records and remembered values. | `workflow.delete`<br/>`workspace.workflow.delete()` | 高リスク | `resource.manage` |
+| Get Workflow Run<br/>Read one run with the input and output of its steps. | `workflow.execution.get`<br/>`workspace.workflow.execution.get()` | 読み取り | `resource.view` |
+| List Workflow Runs<br/>List runs of a workflow. | `workflow.execution.list`<br/>`workspace.workflow.execution.list()` | 読み取り | `resource.view` |
+| Get Workflow<br/>Read a saved workflow and its validation issues. | `workflow.get`<br/>`workspace.workflow.get()` | 読み取り | `resource.view` |
+| List Workflows<br/>List workflows in this workspace. | `workflow.list`<br/>`workspace.workflow.list()` | 読み取り | `resource.view` |
+| Workflow Options<br/>List step types and what steps may use. | `workflow.options`<br/>`workspace.workflow.options()` | 読み取り | `resource.view` |
+| Create Data Table<br/>Create a data table. | `workflow.table.create`<br/>`workspace.workflow.table.create()` | 書き込み | `resource.manage` |
+| Delete Data Table<br/>Delete a data table and all its rows. | `workflow.table.delete`<br/>`workspace.workflow.table.delete()` | 高リスク | `resource.manage` |
+| Get Data Table<br/>Read the columns of a data table. | `workflow.table.get`<br/>`workspace.workflow.table.get()` | 読み取り | `resource.view` |
+| List Data Tables<br/>List the data tables of this workspace. | `workflow.table.list`<br/>`workspace.workflow.table.list()` | 読み取り | `resource.view` |
+| Add Data Table Row<br/>Add a row to a data table. | `workflow.table.row.add`<br/>`workspace.workflow.table.row.add()` | 書き込み | `resource.manage` |
+| Delete Data Table Rows<br/>Delete one row or the rows matching filters. | `workflow.table.row.delete`<br/>`workspace.workflow.table.row.delete()` | 高リスク | `resource.manage` |
+| List Data Table Rows<br/>Find rows of a data table. | `workflow.table.row.list`<br/>`workspace.workflow.table.row.list()` | 読み取り | `resource.view` |
+| Update Data Table Rows<br/>Change columns of one row or the rows matching filters. | `workflow.table.row.update`<br/>`workspace.workflow.table.row.update()` | 書き込み | `resource.manage` |
+| Update Data Table<br/>Rename a data table or change its columns. | `workflow.table.update`<br/>`workspace.workflow.table.update()` | 書き込み | `resource.manage` |
+| Test Workflow<br/>Run a saved workflow or test an unsaved graph. | `workflow.test`<br/>`workspace.workflow.test()` | 書き込み | `runtime.operate` |
+| Update Workflow<br/>Change a workflow. | `workflow.update`<br/>`workspace.workflow.update()` | 書き込み | `resource.manage` |
+| Get Workflow Version<br/>Read one saved version of a workflow, with its graph. | `workflow.version.get`<br/>`workspace.workflow.version.get()` | 読み取り | `resource.view` |
+| List Workflow Versions<br/>List the saved versions of a workflow. | `workflow.version.list`<br/>`workspace.workflow.version.list()` | 読み取り | `resource.view` |
+| Restore Workflow Version<br/>Make an earlier version the current workflow. | `workflow.version.restore`<br/>`workspace.workflow.version.restore()` | 書き込み | `resource.manage` |
+
 ### Workspace (`workspace`)
 
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
 | --- | --- | --- | --- |
 | Get Workspace Language<br/>Get the Workspace language used for backend messages and default bot replies. | `workspace.language.get`<br/>`workspace.workspace.language.get()` | 読み取り | `workspace.view` |
+| Get Workspace Time Zone<br/>Get the Workspace time zone used for schedules and the current time given to Agents. | `workspace.timezone.get`<br/>`workspace.workspace.timezone.get()` | 読み取り | `workspace.view` |
 
 `workspace.language.get` は `{"language": "zh_Hans", "supported_languages": [...]}` を返します。`language` はワークスペース設定のメッセージ言語（既定は `en_US`）で、メンバー個人の WebUI 言語とは無関係です。プラグインと Agent はこれを使って返信や生成内容をローカライズできます。言語の変更は引き続きメンバーのみが行えます。

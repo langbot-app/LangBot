@@ -6,12 +6,20 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from tools.entrypoints.regression_ci import suite_profile
-from tools.regression.regression_isolation_cases import CASE_NAMES, check_reply, overlapping, verify_wire
-from tools.regression.regression_local_cases import DEFAULT_GROUPS
-from tools.regression.regression_scenarios import expanded_profile
-from tools.entrypoints.regression_suite import validate
+from tools.runners.ci_scenarios import suite_profile
+from tools.cases.isolation import (
+    CASE_NAMES,
+    cancel_neighbor,
+    check_reply,
+    overlapping,
+    verify_blackbox_replies,
+    verify_wire,
+)
+from tools.cases.local import DEFAULT_GROUPS
+from tools.runners.scenarios import expanded_profile
+from tools.runners.suite_engine import validate
 
 
 class IsolationTests(unittest.TestCase):
@@ -22,9 +30,29 @@ class IsolationTests(unittest.TestCase):
             return [{'type': 'Plain', 'text': text} for text in texts]
 
         check_reply(parts(['LANGBOT_', expected, expected]), expected)
+        check_reply(
+            [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}] + parts(['LANGBOT_', expected]),
+            expected,
+        )
         for texts in ([], ['LANGBOT_'], [expected, 'LANGBOT_'], [expected, expected + ' GROUP_ACK=bbbb']):
             with self.subTest(texts=texts), self.assertRaises(ValueError):
                 check_reply(parts(texts), expected)
+        invalid_replies = (
+            [{'type': 'At', 'target': 'other-member', 'display': ''}] + parts([expected]),
+            [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}],
+            [
+                {'type': 'At', 'target': 'qa-isolation-member', 'display': ''},
+                {'type': 'At', 'target': 'qa-isolation-member', 'display': ''},
+            ]
+            + parts([expected]),
+            [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}]
+            + parts([expected])
+            + [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}],
+            [{'type': 'At', 'target': 'qa-isolation-member', 'display': ''}, {'type': 'Image', 'url': 'image'}],
+        )
+        for reply in invalid_replies:
+            with self.subTest(reply=reply), self.assertRaises(ValueError):
+                check_reply(reply, expected)
 
     def test_dedicated_finite_profile_does_not_expand_daily(self):
         profile, _ = suite_profile('isolation', 'test')
@@ -80,6 +108,69 @@ class IsolationTests(unittest.TestCase):
             for rows in ([], [record, record], [crossed], [wrong_model], [wrong_reply], [incomplete]):
                 with self.subTest(rows=rows), self.assertRaises(ValueError):
                     check(rows)
+
+    def test_verify_blackbox_replies_rejects_missing_or_failed_receipts(self):
+        good = {'assertions': {'response_identity': 'passed', 'exact_reply': 'passed'}}
+        self.assertEqual(verify_blackbox_replies([good, good], 2), {'receipts': 2, 'isolated': True})
+        for bad in (
+            [good],
+            [good, {'assertions': {'response_identity': 'passed'}}],
+            [good, {'assertions': {'response_identity': 'passed', 'exact_reply': 'failed'}}],
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify_blackbox_replies(bad, 2)
+
+    def test_cancel_neighbor_marks_blackbox_reply_failed_instead_of_incomplete(self):
+        cases = (
+            (
+                'exact_reply',
+                {'response_identity': 'passed', 'exact_reply': 'failed'},
+                ValueError('foreign output'),
+                True,
+            ),
+            ('response_identity', {'response_identity': 'failed'}, ValueError('missing reply'), True),
+            (
+                'transport_only',
+                {'response_identity': 'passed', 'exact_reply': 'passed'},
+                RuntimeError('db busy'),
+                False,
+            ),
+        )
+        for label, receipt_assertions, error, expect_failed in cases:
+            with self.subTest(case=label):
+                suite = SimpleNamespace(
+                    variables={'core_base_url': 'http://127.0.0.1:5300', 'workspace_uuid': 'ws-1'},
+                    timeout=lambda seconds: seconds,
+                )
+                row = {'after_id': 1, 'box_session_id': 'sess-1'}
+
+                def fake_turn(suite_arg, item, number, barrier, receipt):
+                    receipt['assertions'] = dict(receipt_assertions)
+                    raise error
+
+                def fake_run_case(suite_arg, case, row_arg, *, before_cancel=None):
+                    before_cancel()
+
+                with (
+                    patch('tools.cases.isolation.turn', side_effect=fake_turn),
+                    patch('tools.cases.isolation.execution.run_case', side_effect=fake_run_case),
+                    patch(
+                        'tools.cases.isolation.execution._poll',
+                        return_value={'run_id': 'run-peer', 'started_at': '2026-11-29 00:00:00'},
+                    ),
+                    patch(
+                        'tools.cases.isolation.execution._sessions',
+                        return_value={'sess-1': {'status': 'running'}},
+                    ),
+                    self.assertRaises(type(error)) as ctx,
+                ):
+                    cancel_neighbor(suite, row, ('bot-1', 'LANGBOT_SLOW_OK', 'mock-slow'))
+                self.assertEqual(str(ctx.exception), str(error))
+                self.assertEqual(len(row.get('requests', [])), 1)
+                if expect_failed:
+                    self.assertEqual(row['assertions'].get('blackbox_neighbor_reply'), 'failed')
+                else:
+                    self.assertNotIn('blackbox_neighbor_reply', row.get('assertions', {}))
 
 
 if __name__ == '__main__':

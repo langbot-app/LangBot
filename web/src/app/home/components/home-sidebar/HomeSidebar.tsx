@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, lazy, Suspense } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  lazy,
+  Suspense,
+} from 'react';
 import { SidebarChildVO } from '@/app/home/components/home-sidebar/HomeSidebarChild';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { sidebarConfigList } from '@/app/home/components/home-sidebar/sidbarConfigList';
@@ -20,7 +27,6 @@ import {
   Lightbulb,
   LogOut,
   KeyRound,
-  Settings,
   Star,
   Ellipsis,
   ArrowUp,
@@ -32,7 +38,6 @@ import {
   Github,
   Zap,
   FilePlus2,
-  History,
   Sparkles,
   Server,
   Puzzle,
@@ -40,8 +45,6 @@ import {
   Bot,
   Workflow,
   ListTree,
-  UsersRound,
-  HardDrive,
 } from 'lucide-react';
 import { useTheme } from '@/components/providers/theme-provider';
 
@@ -66,6 +69,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { LanguageSelector } from '@/components/ui/language-selector';
 import { Badge } from '@/components/ui/badge';
+import BetaBadge from '@/app/home/components/beta/BetaBadge';
 import { Button } from '@/components/ui/button';
 import WorkspaceSwitcher, {
   OPEN_WORKSPACE_SETTINGS_EVENT,
@@ -78,6 +82,7 @@ import SettingsDialog, {
   SettingsSection,
   SETTINGS_ACTION_BY_SECTION,
   SETTINGS_SECTION_BY_ACTION,
+  useSettingsNavItems,
 } from '@/app/home/components/settings-dialog/SettingsDialog';
 import { GitHubRelease } from '@/app/infra/http/CloudServiceClient';
 import {
@@ -109,6 +114,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { RiTerminalBoxLine } from '@remixicon/react';
 import {
   Tooltip,
   TooltipContent,
@@ -131,6 +137,8 @@ import {
   useWorkspaceQuotaStatus,
 } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
 import { WorkspaceQuotaTooltip } from '@/app/home/components/workspace-quota/WorkspaceQuotaTooltip';
+import { SidebarDailyMessageQuota } from '@/app/home/components/workspace-quota/DailyMessageQuotaMeter';
+import { useOpenCloudPlansListener } from '@/app/home/components/workspace-quota/useDailyMessageQuota';
 import { SidebarGuide } from './SidebarGuide';
 import { isCoreUpdate } from '@/app/utils/coreVersion';
 
@@ -589,6 +597,9 @@ function NavItems({
                 <span className="cursor-pointer select-none">
                   {config.name}
                 </span>
+                {config.id === 'schedules' && (
+                  <BetaBadge className="ml-auto group-data-[collapsible=icon]:hidden" />
+                )}
               </SidebarMenuButton>
             </SidebarMenuItem>
           );
@@ -638,6 +649,8 @@ function NavItems({
                   : UNLIMITED_QUOTA;
 
         const resolveItemRoute = (item: SidebarEntityItem): string => {
+          if (item.kind === 'workflow')
+            return `/home/workflows?id=${encodeURIComponent(item.id)}`;
           if (item.extensionType === 'mcp') {
             return `/home/mcp?id=${encodeURIComponent(item.id)}`;
           }
@@ -705,6 +718,11 @@ function NavItems({
           }
 
           const itemActiveCheck = (item: SidebarEntityItem): boolean => {
+            if (item.kind === 'workflow')
+              return (
+                pathname === '/home/workflows' &&
+                searchParams.get('id') === item.id
+              );
             if (item.extensionType === 'mcp') {
               return (
                 pathname === '/home/mcp' && searchParams.get('id') === item.id
@@ -735,15 +753,31 @@ function NavItems({
             isAgents && !inPopover && sidebarData.agentsGroupByKind;
 
           const agentGroupOrder: Array<
-            'agent' | 'pipeline' | 'event_processor'
-          > = ['agent', 'pipeline', 'event_processor'];
+            | 'agent'
+            | 'pipeline'
+            | 'event_processor'
+            | 'command_processor'
+            | 'workflow'
+          > = [
+            'agent',
+            'pipeline',
+            'event_processor',
+            'command_processor',
+            'workflow',
+          ];
           const agentGroupLabelKey: Record<
-            'agent' | 'pipeline' | 'event_processor',
+            | 'agent'
+            | 'pipeline'
+            | 'event_processor'
+            | 'command_processor'
+            | 'workflow',
             string
           > = {
             agent: 'agents.kindBadgeAgent',
             pipeline: 'agents.kindBadgePipeline',
             event_processor: 'agents.eventProcessor.configurations',
+            command_processor: 'agents.commandProcessor.type',
+            workflow: 'workflows.title',
           };
 
           const groupOrder: Array<'plugin' | 'mcp' | 'skill'> = [
@@ -758,7 +792,10 @@ function NavItems({
           };
 
           const renderItem = (item: SidebarEntityItem) => {
-            const itemRoute = resolveItemRoute(item);
+            const itemRoute =
+              item.kind === 'workflow'
+                ? `/home/workflows?id=${encodeURIComponent(item.id)}`
+                : resolveItemRoute(item);
             const isItemActive = itemActiveCheck(item);
             const itemIsPluginType = itemIsPlugin(item);
             if (inPopover) {
@@ -899,14 +936,18 @@ function NavItems({
                           <span
                             className="ml-auto flex shrink-0 items-center text-muted-foreground"
                             title={
-                              item.kind === 'event_processor'
-                                ? t('agents.eventProcessor.configurations')
-                                : item.kind === 'pipeline'
-                                  ? t('agents.kindBadgePipeline')
-                                  : t('agents.kindBadgeAgent')
+                              item.kind === 'command_processor'
+                                ? t('agents.commandProcessor.type')
+                                : item.kind === 'event_processor'
+                                  ? t('agents.eventProcessor.configurations')
+                                  : item.kind === 'pipeline'
+                                    ? t('agents.kindBadgePipeline')
+                                    : t('agents.kindBadgeAgent')
                             }
                           >
-                            {item.kind === 'event_processor' ? (
+                            {item.kind === 'command_processor' ? (
+                              <RiTerminalBoxLine className="size-3.5" />
+                            ) : item.kind === 'event_processor' ? (
                               <Puzzle className="size-3.5" />
                             ) : item.kind === 'pipeline' ? (
                               <Workflow className="size-3.5" />
@@ -978,8 +1019,9 @@ function NavItems({
                           key={kind}
                           className="flex flex-col gap-0.5 mt-0.5"
                         >
-                          <div className="px-2 pt-1 pb-0.5 text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
+                          <div className="flex items-center gap-1.5 px-2 pt-1 pb-0.5 text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
                             {t(agentGroupLabelKey[kind])}
+                            {kind === 'workflow' && <BetaBadge />}
                           </div>
                           {groupItems.map((item) => renderItem(item))}
                         </div>
@@ -1806,9 +1848,13 @@ function findSidebarChildForPath(pathname: string): SidebarChildVO | undefined {
 
   // Keep the legacy Pipeline URL usable after Pipelines and Agents were
   // unified under the Processors section.
+  // The "use this prompt" page applies a prompt to a Pipeline / Agent.
   if (
+    pathname === '/home/workflows' ||
     pathname === '/home/pipelines' ||
-    pathname.startsWith('/home/pipelines/')
+    pathname.startsWith('/home/pipelines/') ||
+    pathname === '/home/use-prompt' ||
+    pathname === '/home/use-workflow'
   ) {
     return sidebarConfigList.find(
       (childConfig) => childConfig.id === 'pipelines',
@@ -1873,12 +1919,8 @@ export default function HomeSidebar({
   const showWorkspaceSwitcher =
     workspaces.length > 1 ||
     currentWorkspace?.workspace.source === 'cloud_projection';
-  const canViewStorageAnalysis =
-    currentWorkspace?.workspace.source !== 'cloud_projection' &&
-    currentWorkspace?.permissions.includes('audit.view');
-  // The operation log is an audit surface: owner / admin only.
-  const canViewOperationTrace =
-    currentWorkspace?.permissions.includes('audit.view') ?? false;
+  // The account menu lists every settings section the dialog shows, in its order.
+  const { navItems: settingsNavItems } = useSettingsNavItems();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>('models');
@@ -1892,6 +1934,22 @@ export default function HomeSidebar({
   const [versionDialogOpen, setVersionDialogOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [cloudPlansOpen, setCloudPlansOpen] = useState(false);
+  const openCloudPlansDialog = useCallback(() => setCloudPlansOpen(true), []);
+  // Quota views elsewhere (Debug Chat, settings) open the plans dialog here.
+  useOpenCloudPlansListener(openCloudPlansDialog);
+  // Quota emails link to /home/monitoring?open=plans.
+  useEffect(() => {
+    if (searchParams.get('open') !== 'plans' || !currentWorkspace) return;
+    if (currentWorkspace.workspace.source === 'cloud_projection') {
+      setCloudPlansOpen(true);
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('open');
+    const query = next.toString();
+    navigate(`${location.pathname}${query ? `?${query}` : ''}`, {
+      replace: true,
+    });
+  }, [searchParams, currentWorkspace, location.pathname, navigate]);
   const [userEmail, setUserEmail] = useState<string>('');
   const [starCount, setStarCount] = useState<number | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -2128,7 +2186,7 @@ export default function HomeSidebar({
 
   return (
     <>
-      <Sidebar variant="inset" collapsible="icon">
+      <Sidebar collapsible="icon">
         {/* Header: Logo using sidebar-07 team-switcher pattern */}
         <SidebarHeader>
           <SidebarMenu>
@@ -2280,6 +2338,7 @@ export default function HomeSidebar({
 
         {/* Footer */}
         <SidebarFooter>
+          <SidebarDailyMessageQuota />
           {/* Models entry */}
           <SidebarMenu>
             <SidebarMenuItem data-sidebar-guide="models">
@@ -2334,7 +2393,8 @@ export default function HomeSidebar({
                   </SidebarMenuButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
-                  className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg"
+                  // Scrolls on short screens without a scrollbar gutter beside the entries.
+                  className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                   side={isMobile ? 'bottom' : 'right'}
                   align="end"
                   sideOffset={4}
@@ -2386,48 +2446,32 @@ export default function HomeSidebar({
                   </div>
                   <DropdownMenuSeparator />
 
-                  {/* Account actions */}
+                  {/* Every settings section, in the order of the settings dialog. */}
+                  {(['workspace', 'personal'] as const).map((group) => (
+                    <DropdownMenuGroup key={group}>
+                      <DropdownMenuLabel className="py-1 text-xs font-normal text-muted-foreground">
+                        {t(`settingsDialog.groups.${group}`)}
+                      </DropdownMenuLabel>
+                      {settingsNavItems
+                        .filter((item) => item.group === group)
+                        .map((item) => (
+                          <DropdownMenuItem
+                            key={item.id}
+                            data-settings-entry={item.id}
+                            className="py-1"
+                            onClick={() => {
+                              setUserMenuOpen(false);
+                              openSettings(item.id);
+                            }}
+                          >
+                            {item.icon}
+                            {item.label}
+                          </DropdownMenuItem>
+                        ))}
+                    </DropdownMenuGroup>
+                  ))}
+                  <DropdownMenuSeparator />
                   <DropdownMenuGroup>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        openSettings('account');
-                      }}
-                    >
-                      <Settings />
-                      {t('account.settings')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        openSettings('workspace');
-                      }}
-                    >
-                      <UsersRound />
-                      {t('workspace.settings')}
-                    </DropdownMenuItem>
-                    {canViewStorageAnalysis && (
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          openSettings('storageAnalysis');
-                        }}
-                      >
-                        <HardDrive />
-                        {t('storageAnalysis.title')}
-                      </DropdownMenuItem>
-                    )}
-                    {canViewOperationTrace && (
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          openSettings('operationTrace');
-                        }}
-                      >
-                        <History />
-                        {t('operationTrace.title')}
-                      </DropdownMenuItem>
-                    )}
                     <DropdownMenuItem
                       onClick={() => {
                         setUserMenuOpen(false);

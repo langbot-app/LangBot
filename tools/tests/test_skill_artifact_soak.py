@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from tools.entrypoints.skill_artifact_soak import main, report_counts, run_scenario
+from tools.runners.skill_artifact_soak import main
+from tools.runners.skill_artifact_soak_engine import report_counts, run_scenario
 
 
 class ReportCountsTests(unittest.TestCase):
@@ -37,24 +38,65 @@ class ReportCountsTests(unittest.TestCase):
         self.assertEqual(self.count('<testsuites/>')['tests'], 0)
 
 
-def _wait_for(path):
-    deadline = time.monotonic() + 10
+def _wait_for(path, *, timeout=10):
+    deadline = time.monotonic() + timeout
+    last_error = None
     while time.monotonic() < deadline:
         if path.exists():
-            return json.loads(path.read_text())
+            try:
+                return json.loads(path.read_text(encoding='utf-8'))
+            except (FileNotFoundError, json.JSONDecodeError) as exc:
+                last_error = exc
         time.sleep(0.02)
-    raise AssertionError('Scenario never started its detached child')
+    detail = f' (last error: {last_error})' if last_error is not None else ''
+    raise AssertionError(f'Scenario never started its detached child{detail}')
 
 
 def _tree_command(pid_file, *, exit_parent=False):
+    pid_path = Path(pid_file)
+    tmp_path = pid_path.with_name(pid_path.name + '.tmp')
     child = 'import os,signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(60)'
-    script = (
-        'import json,os,subprocess,sys,time; '
-        f'child=subprocess.Popen([sys.executable,"-c",{child!r}],start_new_session=True); '
-        f'open({str(pid_file)!r},"w").write(json.dumps([os.getpid(),child.pid])); '
-        + ('time.sleep(0.15)' if exit_parent else 'time.sleep(60)')
+    script = '\n'.join(
+        [
+            'import json, os, subprocess, sys, time',
+            f'child = subprocess.Popen([sys.executable, "-c", {child!r}], start_new_session=True)',
+            f'tmp = {str(tmp_path)!r}',
+            'with open(tmp, "w", encoding="utf-8") as handle:',
+            '    json.dump([os.getpid(), child.pid], handle)',
+            f'os.replace(tmp, {str(pid_path)!r})',
+            'time.sleep(0.15)' if exit_parent else 'time.sleep(60)',
+        ]
     )
     return [sys.executable, '-c', script]
+
+
+class PidFileAtomicWriteTests(unittest.TestCase):
+    def test_tree_command_atomically_replaces_pid_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / 'pids.json'
+            command = _tree_command(pid_file)
+            self.assertEqual(command[:2], [sys.executable, '-c'])
+            self.assertIn(f'os.replace(tmp, {str(pid_file)!r})', command[2])
+            self.assertIn(f'tmp = {str(pid_file.with_name("pids.json.tmp"))!r}', command[2])
+
+    def test_wait_for_retries_transient_partial_json_and_reads_atomic_replace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / 'pids.json'
+            pid_file.write_text('', encoding='utf-8')
+            tmp_file = pid_file.with_name('pids.json.tmp')
+            original_sleep = time.sleep
+            calls = {'count': 0}
+
+            def publish_on_retry(seconds):
+                calls['count'] += 1
+                if calls['count'] == 1:
+                    tmp_file.write_text('[101, 202]', encoding='utf-8')
+                    tmp_file.replace(pid_file)
+                original_sleep(0)
+
+            with patch('tools.tests.test_skill_artifact_soak.time.sleep', side_effect=publish_on_retry):
+                self.assertEqual(_wait_for(pid_file, timeout=1), [101, 202])
+            self.assertGreaterEqual(calls['count'], 1)
 
 
 def _assert_gone(pids):
@@ -103,7 +145,7 @@ class ProcessCleanupTests(unittest.TestCase):
         result_file = tmp_path / 'result.json'
         command = _tree_command(pid_file)
         script = (
-            'import json; from tools.entrypoints.skill_artifact_soak import run_scenario; '
+            'import json; from tools.runners.skill_artifact_soak_engine import run_scenario; '
             f'output=open({str(tmp_path / "scenario.log")!r},"w"); '
             f'result=run_scenario({command!r},output,30); '
             f'open({str(result_file)!r},"w").write(json.dumps(result))'
@@ -132,7 +174,7 @@ class ProcessCleanupTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform == 'linux', 'Linux pidfd contract')
 class CleanupRaceTests(unittest.TestCase):
     def test_missing_pidfd_fails_before_spawning_scenario(self):
-        from tools.entrypoints import skill_artifact_soak as harness
+        from tools.runners import skill_artifact_soak_engine as harness
 
         with (
             patch.object(harness.os, 'pidfd_open', side_effect=OSError('unavailable')),
@@ -143,7 +185,7 @@ class CleanupRaceTests(unittest.TestCase):
         spawn.assert_not_called()
 
     def test_empty_proc_snapshot_does_not_override_live_waitpid_child(self):
-        from tools.entrypoints import skill_artifact_soak as harness
+        from tools.runners import skill_artifact_soak_engine as harness
 
         with (
             patch.object(harness, '_reap_children', side_effect=[False, False, True]) as reap,
@@ -155,7 +197,7 @@ class CleanupRaceTests(unittest.TestCase):
         self.assertEqual(reap.call_count, 3)
 
     def test_pidfd_identity_mismatch_is_not_signaled(self):
-        from tools.entrypoints import skill_artifact_soak as harness
+        from tools.runners import skill_artifact_soak_engine as harness
 
         fields = ['S', '1'] + ['0'] * 17 + ['new-start']
         with (
@@ -175,7 +217,7 @@ class ManifestTests(unittest.TestCase):
             output = Path(directory) / 'evidence'
             with (
                 patch('subprocess.check_output', side_effect=['candidate\n', '']),
-                patch('tools.entrypoints.skill_artifact_soak.run_scenario', return_value=(124, 'scenario timeout')),
+                patch('tools.runners.skill_artifact_soak_engine.run_scenario', return_value=(124, 'scenario timeout')),
             ):
                 self.assertEqual(main(['--output', str(output), '--duration', '1', 'test_case.py']), 1)
             row = json.loads((output / 'rounds.ndjson').read_text())
@@ -189,7 +231,9 @@ class ManifestTests(unittest.TestCase):
             output = Path(directory) / 'evidence'
             with (
                 patch('subprocess.check_output', side_effect=['candidate\n', '']),
-                patch('tools.entrypoints.skill_artifact_soak.run_scenario', side_effect=RuntimeError('cleanup failed')),
+                patch(
+                    'tools.runners.skill_artifact_soak_engine.run_scenario', side_effect=RuntimeError('cleanup failed')
+                ),
             ):
                 self.assertEqual(main(['--output', str(output), '--duration', '1', 'test_case.py']), 1)
             row = json.loads((output / 'rounds.ndjson').read_text())

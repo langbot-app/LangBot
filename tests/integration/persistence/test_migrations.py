@@ -526,3 +526,12 @@ class TestSQLiteMigrationGetCurrent:
         # No stamp - should return None
         rev = await get_alembic_current(sqlite_engine)
         assert rev is None, f'Expected None for unstamped DB, got {rev}'
+
+
+from .test_migrations_populated_roundtrip import run_populated_roundtrip  # noqa: E402
+
+
+@pytest.mark.asyncio
+@pytest.mark.contract('migration_populated_round_trip')
+async def test_populated_historical_data_upgrade_downgrade_upgrade(sqlite_engine):
+    await run_populated_roundtrip(sqlite_engine)

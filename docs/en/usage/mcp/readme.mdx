@@ -23,7 +23,7 @@ Earlier versions split the remote mode into separate `http` (Streamable HTTP) an
 </Note>
 
 <Note>
-MCP tools require the pipeline to use the **built-in Agent**, with a model that has **tool use enabled** — see [Models](../models/readme). External runners (Dify, n8n, Langflow, Coze, etc.) use their own tool mechanisms.
+MCP tools require the Chat to use the **built-in Agent**, with a model that has **tool use enabled** — see [Models](../models/readme). External runners (Dify, n8n, Langflow, Coze, etc.) use their own tool mechanisms.
 </Note>
 
 ## Installing an MCP Server
@@ -48,37 +48,34 @@ After saving, toggle the switch on the card to connect. Click the card to see de
 
 <img width="400px" src="/images/zh/deploy/mcp/mcp05.png" alt="MCP server detail" />
 
-## Enabling in a Pipeline
+## Enabling in a Chat
 
-Once an MCP server is added, the pipeline extension config decides which servers the Agent can see:
+Once an MCP server is added, the Chat's extension config decides which servers the Agent can see:
 
 - Enable "all MCP servers", or
 - Bind only specific MCP servers
 
-Tools from unbound servers won't appear in that pipeline's tool list.
+Tools from unbound servers won't appear in that Chat's tool list.
 
 ## Advanced: stdio MCP
 
 stdio MCP is hosted by Box Runtime. Before the connection is ready, LangBot:
 
 1. Creates or reuses a shared MCP Box session
-2. If a local project path can be inferred from the command, stages the project into the workspace
-3. Installs dependencies if the project has `requirements.txt`, `pyproject.toml`, `setup.py`, or `setup.cfg`
-4. Connects the MCP process's stdin/stdout through a WebSocket relay
+2. Starts the package-based stdio command (such as `npx` or `uvx`) inside the Box workspace (`/workspace`)
+3. Connects the MCP process's stdin/stdout through an authenticated WebSocket relay
 
-To fine-tune mount, network, or timeout behavior, add a `box` override under the MCP `extra_args`:
+To fine-tune network, image, resource limits, or timeout behavior, add a `box` override under the MCP `extra_args`:
 
 ```json
 {
   "mode": "stdio",
   "extra_args": {
-    "command": "python",
-    "args": ["server.py"],
+    "command": "uvx",
+    "args": ["mcp-server-time"],
     "env": {},
     "box": {
-      "host_path": "/path/to/mcp-project",
       "network": "on",
-      "host_path_mode": "ro",
       "startup_timeout_sec": 120,
       "image": "python:3.11-slim"
     }
@@ -90,15 +87,13 @@ Common fields:
 
 | Field | Notes |
 |-------|-------|
-| `host_path` | MCP project directory on the host. Must be within `box.local.allowed_mount_roots` |
-| `network` | Whether network is allowed (typically for dependency install) |
-| `host_path_mode` | Access mode when staging `host_path`; defaults to `ro`. stdio MCP usually stages into the workspace |
-| `startup_timeout_sec` | Box prep + dependency install timeout, default 120s. Connection wait gets about 30s extra |
+| `network` | Whether network is allowed (typically for package downloads and API access) |
+| `startup_timeout_sec` | Box prep + command startup timeout, default 300s |
 | `image` | Runtime image when the Docker backend is used |
 | `memory_mb` | Per-server memory cap (MB); overrides global `box.default_memory_mb` for this server |
 
 <Warning>
-stdio MCP runs inside Box. Dependency install and process startup are subject to the sandbox profile, network permission, resource limits, and the mount allowlist.
+stdio MCP runs inside Box in network-only mode. Mounting a local host project via `box.host_path` is no longer supported; servers configured with `box.host_path` fail explicitly on startup. Use a package-based stdio command (`npx` / `uvx`) or a remote HTTP/SSE MCP server instead.
 </Warning>
 
 ## Share to LangBot Space
@@ -110,12 +105,14 @@ A remote MCP server can be submitted to the marketplace with **Share to Space** 
 - When someone installs it from the marketplace, the server stays disabled and its detail page lists the placeholders to fill. Replace them with your own values, save, then enable it.
 - Submissions become public after review.
 
+You can attach an icon (PNG, JPEG, WebP or GIF, up to 2 MB), which appears once the submission is approved. After publishing, change it any time under **My Submissions** in your LangBot Space profile; that takes effect immediately.
+
 ## Common Issues
 
 | Symptom | What to check |
 |---------|---------------|
 | MCP connection fails | URL, command, arguments, env vars are correct |
 | stdio MCP stuck connecting | Box Runtime status; `startup_timeout_sec` may be too short |
-| Dependency install fails | Sandbox network permission; dependency files are correct |
-| Local files inaccessible | `host_path` exists; it's inside `allowed_mount_roots` |
-| Agent doesn't see MCP tools | Pipeline uses built-in Agent; model has tool use enabled; MCP is bound on the pipeline |
+| Dependency install fails | Sandbox network permission; package name and arguments are correct |
+| Legacy `box.host_path` error | Remove `box.host_path` and switch to `npx` / `uvx` or a remote HTTP/SSE MCP server |
+| Agent doesn't see MCP tools | Chat uses built-in Agent; model has tool use enabled; MCP is bound on the Chat |

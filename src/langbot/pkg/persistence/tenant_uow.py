@@ -13,12 +13,12 @@ import typing
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 import sqlalchemy.orm as sqlalchemy_orm
-from pgvector.sqlalchemy import HALFVEC, Vector
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoNothing as PostgreSQLOnConflictDoNothing
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoUpdate as PostgreSQLOnConflictDoUpdate
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoNothing as SQLiteOnConflictDoNothing
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoUpdate as SQLiteOnConflictDoUpdate
 
+from .write_admission import commit_write, is_independent_write_connection
 from .media import MediaReferenceText, MediaReferenceJSON
 
 
@@ -50,6 +50,7 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'support_admin_temporary_sessions': 'workspace_uuid',
     'workspace_metadata': 'workspace_uuid',
     'assistant_conversations': 'workspace_uuid',
+    'assistant_turns': 'workspace_uuid',
     'api_keys': 'workspace_uuid',
     'agents': 'workspace_uuid',
     'bots': 'workspace_uuid',
@@ -72,6 +73,13 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'tts_models': 'workspace_uuid',
     'legacy_pipelines': 'workspace_uuid',
     'pipeline_run_records': 'workspace_uuid',
+    'workflows': 'workspace_uuid',
+    'workflow_memory': 'workspace_uuid',
+    'workflow_versions': 'workspace_uuid',
+    'workflow_tables': 'workspace_uuid',
+    'workflow_table_rows': 'workspace_uuid',
+    'workflow_executions': 'workspace_uuid',
+    'workflow_execution_steps': 'workspace_uuid',
     'pipeline_migration_snapshots': 'workspace_uuid',
     'plugin_settings': 'workspace_uuid',
     'knowledge_bases': 'workspace_uuid',
@@ -93,9 +101,14 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'alert_settings': 'workspace_uuid',
     'alert_incidents': 'workspace_uuid',
     'alert_deliveries': 'workspace_uuid',
+    'workspace_message_usage_daily': 'workspace_uuid',
     # Created by 0013 rather than ORM metadata; it is still part of the same
     # business-database RLS contract and permits no discovery policies.
     'langbot_vectors': 'workspace_uuid',
+    'scheduled_tasks': 'workspace_uuid',
+    'scheduled_task_runs': 'workspace_uuid',
+    'scheduled_task_run_targets': 'workspace_uuid',
+    'scheduled_workspace_counters': 'workspace_uuid',
 }
 
 DIRECTORY_PROJECTION_TABLE_COLUMNS: dict[str, str] = {
@@ -245,7 +258,9 @@ _ALLOWED_SCOPED_BUILTIN_FUNCTION_TYPES = {
     'now': sqlalchemy.sql.functions.now,
     'sum': sqlalchemy.sql.functions.sum,
 }
-_ALLOWED_SCOPED_GENERIC_FUNCTIONS = frozenset({'date_trunc', 'length', 'nullif', 'row_number', 'strftime'})
+_ALLOWED_SCOPED_GENERIC_FUNCTIONS = frozenset(
+    {'date_trunc', 'length', 'nullif', 'row_number', 'strftime', 'substr', 'trim'}
+)
 _ALLOWED_SCOPED_CUSTOM_OPERATORS = frozenset({'<=>'})
 _ALLOWED_SCOPED_STATEMENT_TYPES = (
     sqlalchemy.sql.dml.UpdateBase,
@@ -334,9 +349,13 @@ def _validate_scoped_sql_type(
         return
     seen.add(identity)
 
-    if type(sql_type) in {Vector, HALFVEC}:
-        return
-    if type(sql_type) not in {MediaReferenceText, MediaReferenceJSON} and not type(sql_type).__module__.startswith(
+    sql_type_class = type(sql_type)
+    if sql_type_class.__module__.startswith('pgvector.'):
+        from pgvector.sqlalchemy import HALFVEC, Vector
+
+        if sql_type_class in {Vector, HALFVEC}:
+            return
+    if sql_type_class not in {MediaReferenceText, MediaReferenceJSON} and not sql_type_class.__module__.startswith(
         'sqlalchemy.'
     ):
         raise ScopedSessionTransactionError('TenantUnitOfWork does not allow custom SQL types in public statements')
@@ -527,17 +546,28 @@ def _validate_scoped_statement_call(args: tuple[typing.Any, ...], kwargs: dict[s
         if isinstance(element, sqlalchemy.sql.elements.BindParameter) and element.literal_execute:
             raise ScopedSessionTransactionError('TenantUnitOfWork does not allow literal-execute SQL parameters')
 
-        if isinstance(element, sqlalchemy.sql.elements.Cast) and type(element.type) not in {Vector, HALFVEC}:
-            # Manual Pipeline migration compares DB-native JSON text, because
+        cast_type = type(element.type) if isinstance(element, sqlalchemy.sql.elements.Cast) else None
+        is_pgvector_cast = False
+        if cast_type is not None and cast_type.__module__.startswith('pgvector.'):
+            from pgvector.sqlalchemy import HALFVEC, Vector
+
+            is_pgvector_cast = cast_type in {Vector, HALFVEC}
+        if isinstance(element, sqlalchemy.sql.elements.Cast) and not is_pgvector_cast:
+            # Conditional configuration updates compare DB-native JSON text, because
             # PostgreSQL JSON has no equality operator. Permit only these fixed
             # mapped columns and a built-in Text target, never arbitrary casts.
             source = element.clause
-            pipeline_json_cas = (
+            json_cas = (
                 type(element.type) is sqlalchemy.Text
                 and isinstance(source, sqlalchemy.Column)
                 and type(source.type) is sqlalchemy.JSON
-                and getattr(getattr(source, 'table', None), 'name', None) == 'legacy_pipelines'
-                and source.name in {'config', 'stages', 'extensions_preferences'}
+                and (getattr(getattr(source, 'table', None), 'name', None), source.name)
+                in {
+                    ('legacy_pipelines', 'config'),
+                    ('legacy_pipelines', 'stages'),
+                    ('legacy_pipelines', 'extensions_preferences'),
+                    ('bots', 'event_bindings'),
+                }
             )
             monitoring_metadata = (
                 type(element.type) is sqlalchemy.JSON
@@ -548,9 +578,9 @@ def _validate_scoped_statement_call(args: tuple[typing.Any, ...], kwargs: dict[s
                     source.name == 'metadata_json' or (source.table.name == 'event_log' and source.name == 'input_json')
                 )
             )
-            if not (pipeline_json_cas or monitoring_metadata):
+            if not (json_cas or monitoring_metadata):
                 raise ScopedSessionTransactionError(
-                    'TenantUnitOfWork only allows trusted pgvector, Pipeline JSON CAS and monitoring metadata casts'
+                    'TenantUnitOfWork only allows trusted pgvector, JSON CAS and monitoring metadata casts'
                 )
 
         if isinstance(element, sqlalchemy.sql.functions.FunctionElement):
@@ -946,7 +976,7 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
             # alone can then return that poisoned connection to the pool.
             connection = await super().connection()
             try:
-                await transaction.commit()
+                await commit_write(transaction)
             except BaseException as exc:
                 cleanup = asyncio.create_task(connection.invalidate())
                 # Invalidation does not access the task-owned Session. Shield
@@ -1204,6 +1234,8 @@ def _mark_current_transaction_rollback_only(exception_context: typing.Any) -> No
         return
     if state.owner_task is not current_task or exception_context.engine is not state.engine.sync_engine:
         return
+    if is_independent_write_connection(getattr(exception_context, 'connection', None)):
+        return
     cause = exception_context.sqlalchemy_exception or exception_context.original_exception
     state.mark_rollback_only(cause)
 
@@ -1414,11 +1446,9 @@ class TenantUnitOfWork:
             expire_on_commit=False,
             close_resets_only=False,
         )
-        self._session = session
         transaction: sqlalchemy_asyncio.AsyncSessionTransaction | None = None
         try:
             transaction = await session._start_owned_transaction(_UOW_SESSION_CONTROL_CAPABILITY)
-            self._transaction = transaction
             if self._engine.dialect.name == 'postgresql':
                 for setting_name, setting_value in self.scope.settings:
                     await session._apply_owned_scope_setting(
@@ -1433,26 +1463,31 @@ class TenantUnitOfWork:
                 owner_task=owner_task,
             )
             session._bind_transaction_state(_UOW_SESSION_CONTROL_CAPABILITY, state)
-            self._active_state = state
-            if self._active_transaction is not None:
-                self._context_token = self._active_transaction.set(state)
-            self._database_operation_token = _DATABASE_OPERATION_TRANSACTION.set(state)
-            self._owns_transaction = True
         except BaseException as exc:
+            try:
+                if transaction is not None and transaction.sync_transaction is not None:
+                    await session._rollback_owned_transaction(_UOW_SESSION_CONTROL_CAPABILITY, transaction)
+            except Exception as rollback_error:
+                exc.add_note(f'Failed to roll back transaction: {rollback_error!r}')
+            finally:
+                try:
+                    await session._close_owned_session(_UOW_SESSION_CONTROL_CAPABILITY)
+                except Exception as close_error:
+                    exc.add_note(f'Failed to close transaction Session: {close_error!r}')
             if isinstance(exc, sqlalchemy.exc.TimeoutError) and self._on_pool_timeout is not None:
-                self._on_pool_timeout()
-            if self._database_operation_token is not None:
-                _DATABASE_OPERATION_TRANSACTION.reset(self._database_operation_token)
-                self._database_operation_token = None
-            if self._active_transaction is not None and self._context_token is not None:
-                self._active_transaction.reset(self._context_token)
-                self._context_token = None
-            if transaction is not None and transaction.sync_transaction is not None:
-                await session._rollback_owned_transaction(_UOW_SESSION_CONTROL_CAPABILITY, transaction)
-            await session._close_owned_session(_UOW_SESSION_CONTROL_CAPABILITY)
-            self._session = None
-            self._transaction = None
+                try:
+                    self._on_pool_timeout()
+                except Exception as callback_error:
+                    exc.add_note(f'Failed to record pool timeout: {callback_error!r}')
             raise
+
+        self._session = session
+        self._transaction = transaction
+        self._active_state = state
+        if self._active_transaction is not None:
+            self._context_token = self._active_transaction.set(state)
+        self._database_operation_token = _DATABASE_OPERATION_TRANSACTION.set(state)
+        self._owns_transaction = True
         return self
 
     async def __aexit__(
@@ -1482,7 +1517,7 @@ class TenantUnitOfWork:
             state.mark_rollback_only(exc_value)
         rollback_only = state.rollback_only
         committed = False
-        transaction_error: BaseException | None = None
+        transaction_error = exc_value
         try:
             if exc_type is None and not rollback_only:
                 await typing.cast(TenantScopedAsyncSession, session)._commit_owned_transaction(
@@ -1496,17 +1531,17 @@ class TenantUnitOfWork:
                     transaction,
                 )
         except BaseException as exc:
-            transaction_error = exc
-            raise
+            if transaction_error is None or not isinstance(exc, Exception):
+                transaction_error = exc
+                raise
+            transaction_error.add_note(f'Failed to roll back transaction: {exc!r}')
         finally:
             try:
-                if self._active_transaction is not None and self._context_token is not None:
-                    self._active_transaction.reset(self._context_token)
                 await typing.cast(TenantScopedAsyncSession, session)._close_owned_session(
                     _UOW_SESSION_CONTROL_CAPABILITY
                 )
             except BaseException as cleanup_error:
-                if transaction_error is None:
+                if transaction_error is None or (exc_value is not None and not isinstance(cleanup_error, Exception)):
                     raise
                 transaction_error.add_note(f'Failed to close transaction Session: {cleanup_error!r}')
             finally:
@@ -1518,6 +1553,9 @@ class TenantUnitOfWork:
                 self._active_state = None
                 state.depth = 0
                 self._complete_after_commit_waiters(state, committed=committed)
+                if self._active_transaction is not None and self._context_token is not None:
+                    self._active_transaction.reset(self._context_token)
+                    self._context_token = None
 
         if exc_type is None and rollback_only:
             raise TransactionRollbackOnlyError(
@@ -1527,15 +1565,17 @@ class TenantUnitOfWork:
         return False
 
     async def execute(self, *args: typing.Any, **kwargs: typing.Any) -> sqlalchemy.engine.Result[typing.Any]:
+        session = self.session
         try:
-            return await self.session.execute(*args, **kwargs)
+            return await session.execute(*args, **kwargs)
         except BaseException as exc:
             self._mark_rollback_only(exc)
             raise
 
     async def flush(self) -> None:
+        session = self.session
         try:
-            await self.session.flush()
+            await session.flush()
         except BaseException as exc:
             self._mark_rollback_only(exc)
             raise

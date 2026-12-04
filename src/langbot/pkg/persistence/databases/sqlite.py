@@ -3,8 +3,21 @@ from __future__ import annotations
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 
-from .. import database
+from .. import alembic_runner, database, sqlite_migration_backup, sqlite_reclamation, sqlite_startup
+from ..write_admission import enable_sqlite_write_queue, enable_sqlite_write_timing
 
+
+_PRE_WORKSPACE_ALEMBIC_REVISIONS = {
+    '0001_baseline',
+    '0002_sample',
+    '0003_add_rerank_models',
+    '0004_add_mcp_readme',
+    '0005_add_llm_context_length',
+    '0006_normalize_mcp_remote_mode',
+    '0007_add_bot_admins',
+    '0008_mcp_resource_prefs',
+}
+_WORKSPACE_ALEMBIC_REVISION = '0009_workspace_tenancy'
 
 WAL_RETAIN_BYTES = 64 * 1024 * 1024
 BUSY_TIMEOUT_MS = 30_000
@@ -21,14 +34,28 @@ def _configure_connection(dbapi_connection, _connection_record):
         cursor.close()
 
 
+def _enable_foreign_keys(dbapi_connection, _connection_record):
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute('PRAGMA foreign_keys=ON')
+    finally:
+        cursor.close()
+
+
 @database.manager_class('sqlite')
 class SQLiteDatabaseManager(database.BaseDatabaseManager):
     """SQLite database manager"""
 
     async def initialize(self) -> None:
-        db_file_path = self.ap.instance_config.data.get('database', {}).get('sqlite', {}).get('path', 'data/langbot.db')
+        config = self.ap.instance_config.data.get('database', {}).get('sqlite', {})
+        db_file_path = config.get('path', 'data/langbot.db')
         engine_url = f'sqlite+aiosqlite:///{db_file_path}'
         self.engine = sqlalchemy_asyncio.create_async_engine(engine_url)
+        mode = config.get('experimental_write_queue', False)
+        if mode is True or mode == 'artifact_ledger':
+            enable_sqlite_write_queue(self.engine, monitoring=mode is True)
+        if config.get('experimental_write_timing') is True:
+            enable_sqlite_write_timing(self.engine)
         sqlalchemy.event.listen(self.engine.sync_engine, 'connect', _configure_connection)
         # Reader transactions must not block independent plugin callback commits.
         # Configure the persistent journal before serving requests, not per write.
@@ -37,3 +64,103 @@ class SQLiteDatabaseManager(database.BaseDatabaseManager):
             await connection.execute(sqlalchemy.text('PRAGMA auto_vacuum=INCREMENTAL'))
             await connection.execute(sqlalchemy.text('PRAGMA journal_mode=WAL'))
             await connection.commit()
+
+    async def upgrade_schema(self, manager, *, release_bootstrap: bool) -> None:
+        current_revision = await alembic_runner.get_alembic_current(self.engine)
+        if (
+            current_revision is None
+            or current_revision in _PRE_WORKSPACE_ALEMBIC_REVISIONS
+            or current_revision == _WORKSPACE_ALEMBIC_REVISION
+        ):
+            await manager._run_alembic_migrations(alembic_runner.RESOURCE_SCOPE_ALEMBIC_REVISION)
+            # Deferred parent tables must exist before later migrations
+            # create dependent tables such as session summary receipts.
+            await manager.create_tables()
+        await manager._run_alembic_migrations()
+
+        # SQLite keeps the historical post-migration create_all pass. New
+        # tenant tables are deferred until the Workspace/account schema is
+        # compatible with their foreign keys.
+        await manager.create_tables()
+
+    async def checkpoint_after_migration(self) -> None:
+        self.ap.logger.info('Completing SQLite startup WAL checkpoint before starting producers...')
+        await sqlite_startup.checkpoint_after_migration(self.engine)
+        self.ap.logger.info('SQLite startup WAL checkpoint completed.')
+
+    def enable_foreign_keys(self) -> None:
+        engine = self.engine.sync_engine
+        if not sqlalchemy.event.contains(engine, 'connect', _enable_foreign_keys):
+            sqlalchemy.event.listen(engine, 'connect', _enable_foreign_keys)
+
+    async def enable_foreign_keys_after_migration(self) -> None:
+        await self.engine.dispose()
+        self.enable_foreign_keys()
+        await self.engine.dispose()
+
+    async def reclaim_storage(self) -> None:
+        await sqlite_reclamation.reclaim_free_pages(self.engine)
+
+    async def prepare_migration(self, current_rev: str, target_revision: str) -> None:
+        engine = self.engine
+        if current_rev in _PRE_WORKSPACE_ALEMBIC_REVISIONS:
+            await self.run_verified_migration(
+                source_revision=current_rev,
+                target_revision=_WORKSPACE_ALEMBIC_REVISION,
+            )
+            current_rev = await alembic_runner.get_alembic_current(engine)
+        if current_rev == _WORKSPACE_ALEMBIC_REVISION:
+            await self.run_verified_migration(
+                source_revision=current_rev,
+                target_revision=alembic_runner.RESOURCE_SCOPE_ALEMBIC_REVISION,
+            )
+
+        current_rev = await alembic_runner.get_alembic_current(engine)
+        conversion = '0042_sqlite_incremental_vacuum'
+        if conversion in alembic_runner.pending_revisions(current_rev, target_revision):
+            await alembic_runner.run_alembic_upgrade(engine, '0041_resource_urls')
+            async with engine.connect() as connection:
+                vacuum_mode = (await connection.exec_driver_sql('PRAGMA auto_vacuum')).scalar_one()
+            if vacuum_mode == 0:
+                await self.run_verified_migration(
+                    source_revision='0041_resource_urls',
+                    target_revision=conversion,
+                )
+            else:
+                await alembic_runner.run_alembic_upgrade(engine, conversion)
+
+    async def run_verified_migration(
+        self,
+        *,
+        source_revision: str,
+        target_revision: str,
+    ) -> None:
+        engine = self.engine
+
+        backup = await sqlite_migration_backup.create_verified_backup(
+            engine,
+            source_revision=source_revision,
+            target_revision=target_revision,
+        )
+        self.ap.logger.info(f'Created verified SQLite migration backup {backup.backup_path} before {target_revision}.')
+        try:
+            await alembic_runner.run_alembic_upgrade(engine, target_revision)
+            completed_revision = await alembic_runner.get_alembic_current(engine)
+            if completed_revision != target_revision:
+                raise RuntimeError(f'Alembic stopped at {completed_revision!r}, expected {target_revision!r}')
+            await sqlite_migration_backup.mark_migration_succeeded(
+                backup,
+                completed_revision=completed_revision,
+            )
+        except BaseException:
+            await sqlite_migration_backup.restore_verified_backup(engine, backup)
+            restored_revision = await alembic_runner.get_alembic_current(engine)
+            if restored_revision != source_revision:
+                raise RuntimeError(
+                    f'SQLite migration recovery restored revision {restored_revision!r}, expected {source_revision!r}'
+                )
+            self.ap.logger.error(
+                f'SQLite migration to {target_revision} failed; restored verified backup '
+                f'{backup.backup_path} at revision {source_revision}.'
+            )
+            raise

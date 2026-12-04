@@ -25,6 +25,11 @@ RULES: dict[str, RuleSpec] = {
     'pipeline_failures': RuleSpec('pipeline_failures', 5, 3, 100, 10, 1, 60, 15),
     # Failed model calls, per model.
     'model_failures': RuleSpec('model_failures', 10, 3, 200, 10, 1, 60, 15),
+    # Failed Agent runs (not debug runs), per Agent.
+    'agent_failures': RuleSpec('agent_failures', 5, 3, 100, 10, 1, 60, 15),
+    # Failed workflow runs (not test runs), per workflow. Runs are fewer than
+    # messages, so a lower default threshold.
+    'workflow_failures': RuleSpec('workflow_failures', 3, 1, 100, 10, 1, 60, 15),
     # A platform adapter that exited with an error, per bot. A crash is a hard
     # stop, so a single event opens the incident.
     'bot_offline': RuleSpec('bot_offline', 1, 1, 1, 1, 1, 1, None),

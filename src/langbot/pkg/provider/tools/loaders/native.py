@@ -1,19 +1,8 @@
 from __future__ import annotations
 
-import asyncio
-import base64
 import fnmatch
-import contextlib
-import errno
-import heapq
 import json
-import os
 import posixpath
-import stat
-import time
-from collections.abc import Iterator
-from dataclasses import dataclass
-from pathlib import PurePosixPath
 
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 from langbot_plugin.api.entities.events import pipeline_query
@@ -24,7 +13,6 @@ from ..errors import ToolNotFoundError
 from .availability import is_box_backend_available
 from . import skill as skill_loader
 from ....api.http.context import ExecutionContext
-from ....utils.bounded_executor import run_blocking_atomic
 
 EXEC_TOOL_NAME = 'exec'
 READ_TOOL_NAME = 'read'
@@ -55,34 +43,6 @@ _GREP_MAX_TOTAL_SCAN_CHARS = 50 * 1024 * 1024
 _GREP_MAX_PATTERN_CHARS = 1024
 _GREP_REGEX_TIMEOUT_SECONDS = 0.25
 
-_DIRECTORY_OPEN_FLAGS = (
-    os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0)
-)
-_FILE_OPEN_FLAGS = getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NONBLOCK', 0)
-_SECURE_HOST_FILE_OPS_AVAILABLE = bool(
-    getattr(os, 'O_NOFOLLOW', 0)
-    and os.open in os.supports_dir_fd
-    and os.stat in os.supports_dir_fd
-    and os.mkdir in os.supports_dir_fd
-    and os.listdir in os.supports_fd
-    and os.scandir in os.supports_fd
-)
-
-
-@dataclass(frozen=True)
-class _HostLocation:
-    root: str
-    relative_parts: tuple[str, ...]
-    selected_skill: dict | None
-    workspace_anchor: str | None = None
-
-
-def _unsafe_host_path(path: str, exc: BaseException | None = None) -> ValueError:
-    error = ValueError(f'Path escapes the workspace boundary or contains a symbolic link: {path}')
-    if exc is not None:
-        error.__cause__ = exc
-    return error
-
 
 def _relative_workspace_parts(path: str) -> tuple[str, ...]:
     normalized = posixpath.normpath(str(path or '/workspace').strip() or '/workspace')
@@ -95,117 +55,6 @@ def _relative_workspace_parts(path: str) -> tuple[str, ...]:
     if any(part in {'.', '..'} or '\x00' in part for part in parts):
         raise ValueError('Path escapes the workspace boundary.')
     return parts
-
-
-def _is_symlink_at(parent_fd: int, name: str) -> bool:
-    try:
-        return stat.S_ISLNK(os.stat(name, dir_fd=parent_fd, follow_symlinks=False).st_mode)
-    except FileNotFoundError:
-        return False
-
-
-def _open_directory_at(parent_fd: int, name: str, *, create: bool) -> int:
-    if create:
-        try:
-            os.mkdir(name, mode=0o777, dir_fd=parent_fd)
-        except FileExistsError:
-            pass
-
-    try:
-        directory_fd = os.open(name, _DIRECTORY_OPEN_FLAGS, dir_fd=parent_fd)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP or _is_symlink_at(parent_fd, name):
-            raise _unsafe_host_path(name, exc)
-        raise
-    if not stat.S_ISDIR(os.fstat(directory_fd).st_mode):
-        os.close(directory_fd)
-        raise NotADirectoryError(name)
-    return directory_fd
-
-
-def _open_directory_parts(root_fd: int, parts: tuple[str, ...], *, create: bool) -> int:
-    current_fd = os.dup(root_fd)
-    try:
-        for part in parts:
-            next_fd = _open_directory_at(current_fd, part, create=create)
-            os.close(current_fd)
-            current_fd = next_fd
-        return current_fd
-    except BaseException:
-        os.close(current_fd)
-        raise
-
-
-@contextlib.contextmanager
-def _open_host_root(location: _HostLocation, *, create: bool) -> Iterator[int]:
-    """Open and pin the tenant root before resolving tenant-controlled names."""
-
-    if location.workspace_anchor is None:
-        root_path = os.path.realpath(location.root)
-        try:
-            root_fd = os.open(root_path, _DIRECTORY_OPEN_FLAGS)
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                raise _unsafe_host_path(location.root, exc)
-            raise
-    else:
-        anchor_path = os.path.abspath(location.workspace_anchor)
-        root_path = os.path.abspath(location.root)
-        try:
-            if os.path.commonpath((anchor_path, root_path)) != anchor_path:
-                raise _unsafe_host_path(location.root)
-        except ValueError as exc:
-            raise _unsafe_host_path(location.root, exc)
-
-        anchor_real_path = os.path.realpath(anchor_path)
-        try:
-            anchor_fd = os.open(anchor_real_path, _DIRECTORY_OPEN_FLAGS)
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                raise _unsafe_host_path(location.workspace_anchor, exc)
-            raise
-        try:
-            root_relative = os.path.relpath(root_path, anchor_path)
-            root_parts = () if root_relative == '.' else tuple(root_relative.split(os.sep))
-            root_fd = _open_directory_parts(anchor_fd, root_parts, create=create)
-        finally:
-            os.close(anchor_fd)
-
-    try:
-        if not stat.S_ISDIR(os.fstat(root_fd).st_mode):
-            raise _unsafe_host_path(location.root)
-        yield root_fd
-    finally:
-        os.close(root_fd)
-
-
-@contextlib.contextmanager
-def _open_location_fd(
-    root_fd: int,
-    relative_parts: tuple[str, ...],
-    flags: int,
-    *,
-    create_parents: bool = False,
-    mode: int = 0o666,
-) -> Iterator[int]:
-    if not relative_parts:
-        target_fd = os.dup(root_fd)
-    else:
-        parent_fd = _open_directory_parts(root_fd, relative_parts[:-1], create=create_parents)
-        try:
-            try:
-                target_fd = os.open(relative_parts[-1], flags | _FILE_OPEN_FLAGS, mode, dir_fd=parent_fd)
-            except OSError as exc:
-                if exc.errno == errno.ELOOP or _is_symlink_at(parent_fd, relative_parts[-1]):
-                    raise _unsafe_host_path(relative_parts[-1], exc)
-                raise
-        finally:
-            os.close(parent_fd)
-
-    try:
-        yield target_fd
-    finally:
-        os.close(target_fd)
 
 
 class NativeToolLoader(loader.ToolLoader):
@@ -329,11 +178,6 @@ class NativeToolLoader(loader.ToolLoader):
             if referenced_skill_names and any(name != selected_skill_name for name in referenced_skill_names):
                 raise ValueError('exec can reference files from only one activated skill package per call.')
 
-            package_root = str(selected_skill.get('package_root', '') or '').strip()
-            network_packages = getattr(self.ap.box_service, 'file_transfer_mode', None) == 'network'
-            if not package_root and not network_packages:
-                raise ValueError(f'Activated skill "{selected_skill_name}" has no package_root.')
-
             # Wrap command with Python venv bootstrap if the skill has a Python project.
             # Dependency state stays writable and separate from the published package.
             skill_mount = skill_loader.get_virtual_skill_mount_path(selected_skill_name, selected_skill['revision'])
@@ -342,10 +186,7 @@ class NativeToolLoader(loader.ToolLoader):
             if workdir == legacy_mount or workdir.startswith(legacy_mount + '/'):
                 workdir = skill_mount + workdir[len(legacy_mount) :]
             parameters = {**parameters, 'command': command, 'workdir': workdir}
-            python_project = selected_skill.get('python_project') is True
-            if 'python_project' not in selected_skill and not network_packages:
-                python_project = skill_loader.should_prepare_skill_python_env(package_root)
-            if python_project:
+            if selected_skill.get('python_project') is True:
                 revision_key = str(selected_skill.get('revision', '') or '').removeprefix('sha256:')
                 if not revision_key:
                     raise ValueError(f'Activated skill "{selected_skill_name}" has no pinned revision.')
@@ -357,52 +198,26 @@ class NativeToolLoader(loader.ToolLoader):
                 )
 
         # Package paths contain the pinned digest, so no shared alias changes underneath another run.
-        result = await self.ap.box_service.execute_tool(
-            parameters,
-            query,
-            read_only_mounts=skill_loader.build_execution_mounts(self.ap, query),
-        )
+        result = await self.ap.box_service.execute_tool(parameters, query)
         result = self._normalize_exec_result(result)
         return result
 
-    def _resolve_host_location(
+    def _validate_workspace_path(
         self,
         query: pipeline_query.Query,
         sandbox_path: str,
         *,
         include_visible: bool,
         include_activated: bool,
-    ) -> _HostLocation | None:
-        selected_skill, rewritten_path = skill_loader.resolve_virtual_skill_path(
+    ) -> None:
+        _, rewritten_path = skill_loader.resolve_virtual_skill_path(
             self.ap,
             query,
             sandbox_path,
             include_visible=include_visible,
             include_activated=include_activated,
         )
-
-        # Validate the virtual path before choosing remote or local file operations.
-        relative_parts = _relative_workspace_parts(rewritten_path)
-        if self._should_use_box_workspace_files(selected_skill):
-            return None
-        box_service = self.ap.box_service
-        if selected_skill is not None:
-            if not self._can_interpret_skill_host_paths():
-                raise ValueError('Secure Core host file operations are unavailable on this platform.')
-            host_root = selected_skill.get('package_root')
-            workspace_anchor = None
-        else:
-            host_root = box_service._tenant_workspace(self._execution_context(query))
-            workspace_anchor = getattr(box_service, 'default_workspace', None)
-        if not host_root:
-            raise ValueError('No host workspace configured for file operations.')
-
-        return _HostLocation(
-            root=str(host_root),
-            relative_parts=relative_parts,
-            selected_skill=selected_skill,
-            workspace_anchor=str(workspace_anchor) if workspace_anchor else None,
-        )
+        _relative_workspace_parts(rewritten_path)
 
     def _resolve_skill_relative_path(
         self,
@@ -424,328 +239,6 @@ class NativeToolLoader(loader.ToolLoader):
 
         relative = '/'.join(_relative_workspace_parts(rewritten_path)) or '.'
         return selected_skill, relative
-
-    def _can_interpret_skill_host_paths(self) -> bool:
-        """Return whether Core can use its no-follow host file primitives."""
-
-        return _SECURE_HOST_FILE_OPS_AVAILABLE
-
-    def _should_use_box_workspace_files(self, selected_skill: dict | None) -> bool:
-        if selected_skill is not None:
-            return getattr(self.ap.box_service, 'file_transfer_mode', None) == 'network'
-        box_service = getattr(self.ap, 'box_service', None)
-        if box_service is None or not hasattr(box_service, 'execute_tool'):
-            return False
-        if not _SECURE_HOST_FILE_OPS_AVAILABLE:
-            # Preserve the OSS API on platforms without openat/O_NOFOLLOW by
-            # running inside the tenant-scoped Box mount, never via a racy
-            # host-path fallback.
-            return True
-        default_workspace = getattr(box_service, 'default_workspace', None)
-        return (
-            not default_workspace
-            or getattr(box_service, 'shares_filesystem_with_box', True) is False
-            or not os.path.isdir(os.path.realpath(default_workspace))
-        )
-
-    def _read_host_location(self, location: _HostLocation, parameters: dict) -> dict:
-        with _open_host_root(location, create=False) as root_fd:
-            with _open_location_fd(root_fd, location.relative_parts, os.O_RDONLY) as target_fd:
-                metadata = os.fstat(target_fd)
-                if stat.S_ISDIR(metadata.st_mode):
-                    entries: list[str] = []
-                    truncated = False
-                    with os.scandir(target_fd) as iterator:
-                        for entry in iterator:
-                            if len(entries) >= _DIRECTORY_MAX_ENTRIES:
-                                truncated = True
-                                break
-                            entries.append(entry.name)
-                    return self._build_directory_result(
-                        entries,
-                        total=len(entries) + int(truncated),
-                        force_truncated_by='entries' if truncated else None,
-                    )
-                if not stat.S_ISREG(metadata.st_mode):
-                    raise ValueError('Path must reference a regular file or directory.')
-                return self._read_text_file_preview(target_fd, parameters, metadata=metadata)
-
-    def _write_host_location(self, location: _HostLocation, content: str, parameters: dict) -> None:
-        if not location.relative_parts:
-            raise ValueError('Path must reference a file under /workspace.')
-
-        encoding, mode = self._write_options(parameters)
-        if encoding == 'base64':
-            try:
-                payload = base64.b64decode(content, validate=True)
-            except Exception as exc:
-                raise ValueError(f'invalid base64 content: {exc}') from exc
-        else:
-            payload = content.encode('utf-8')
-
-        flags = os.O_WRONLY | os.O_CREAT
-        if mode == 'append':
-            flags |= os.O_APPEND
-        with _open_host_root(location, create=True) as root_fd:
-            with _open_location_fd(
-                root_fd,
-                location.relative_parts,
-                flags,
-                create_parents=True,
-            ) as target_fd:
-                if not stat.S_ISREG(os.fstat(target_fd).st_mode):
-                    raise ValueError('Path must reference a regular file.')
-                if mode != 'append':
-                    os.ftruncate(target_fd, 0)
-                    os.lseek(target_fd, 0, os.SEEK_SET)
-                self._write_all(target_fd, payload)
-
-    def _edit_host_location(
-        self,
-        location: _HostLocation,
-        old_string: str,
-        new_string: str,
-    ) -> tuple[bool, str | None]:
-        if not location.relative_parts:
-            raise ValueError('Path must reference a file under /workspace.')
-
-        with _open_host_root(location, create=False) as root_fd:
-            with _open_location_fd(root_fd, location.relative_parts, os.O_RDWR) as target_fd:
-                metadata = os.fstat(target_fd)
-                if not stat.S_ISREG(metadata.st_mode):
-                    return False, 'File not found.'
-                if metadata.st_size > _MAX_HOST_EDIT_FILE_BYTES:
-                    return False, f'File exceeds the {_MAX_HOST_EDIT_FILE_BYTES}-byte edit limit.'
-                with os.fdopen(os.dup(target_fd), 'rb') as file_obj:
-                    raw_content = file_obj.read(_MAX_HOST_EDIT_FILE_BYTES + 1)
-                if len(raw_content) > _MAX_HOST_EDIT_FILE_BYTES:
-                    return False, f'File exceeds the {_MAX_HOST_EDIT_FILE_BYTES}-byte edit limit.'
-                content = raw_content.decode('utf-8', errors='replace')
-                count = content.count(old_string)
-                if count == 0:
-                    return False, 'old_string not found in file.'
-                if count > 1:
-                    return False, f'old_string matches {count} locations; provide a more unique string.'
-
-                payload = content.replace(old_string, new_string, 1).encode('utf-8')
-                if len(payload) > _MAX_HOST_EDIT_FILE_BYTES:
-                    return False, f'Edited file exceeds the {_MAX_HOST_EDIT_FILE_BYTES}-byte limit.'
-                os.ftruncate(target_fd, 0)
-                os.lseek(target_fd, 0, os.SEEK_SET)
-                self._write_all(target_fd, payload)
-                return True, None
-
-    @staticmethod
-    def _write_all(file_fd: int, payload: bytes) -> None:
-        view = memoryview(payload)
-        while view:
-            written = os.write(file_fd, view)
-            if written <= 0:
-                raise OSError('Could not write the complete workspace file.')
-            view = view[written:]
-
-    @staticmethod
-    def _rglob_matches(relative_path: str, pattern: str) -> bool:
-        candidates = {pattern}
-        pending = [pattern]
-        while pending:
-            candidate = pending.pop()
-            marker = candidate.find('**/')
-            while marker >= 0:
-                without_recursive_segment = candidate[:marker] + candidate[marker + 3 :]
-                if without_recursive_segment not in candidates:
-                    candidates.add(without_recursive_segment)
-                    pending.append(without_recursive_segment)
-                marker = candidate.find('**/', marker + 3)
-        return any(candidate and PurePosixPath(relative_path).match(candidate) for candidate in candidates)
-
-    def _glob_host_location(self, location: _HostLocation, pattern: str, sandbox_base: str) -> dict:
-        newest_hits: list[tuple[float, str]] = []
-        total = 0
-        entries_seen = 0
-        scan_truncated = False
-
-        def walk(directory_fd: int, prefix: str) -> bool:
-            nonlocal entries_seen, scan_truncated, total
-            with os.scandir(directory_fd) as entries:
-                for entry in entries:
-                    entries_seen += 1
-                    if entries_seen > _FILE_WALK_MAX_ENTRIES:
-                        scan_truncated = True
-                        return True
-                    name = entry.name
-                    if name in _SKIP_DIRS:
-                        continue
-                    try:
-                        child_fd = os.open(name, os.O_RDONLY | _FILE_OPEN_FLAGS, dir_fd=directory_fd)
-                    except OSError:
-                        continue
-                    try:
-                        metadata = os.fstat(child_fd)
-                        relative = f'{prefix}/{name}' if prefix else name
-                        if self._rglob_matches(relative, pattern):
-                            total += 1
-                            candidate = (metadata.st_mtime, relative)
-                            if len(newest_hits) < _GLOB_MAX_MATCHES:
-                                heapq.heappush(newest_hits, candidate)
-                            elif candidate > newest_hits[0]:
-                                heapq.heapreplace(newest_hits, candidate)
-                        if stat.S_ISDIR(metadata.st_mode) and walk(child_fd, relative):
-                            return True
-                    finally:
-                        os.close(child_fd)
-            return False
-
-        with _open_host_root(location, create=False) as root_fd:
-            with _open_location_fd(root_fd, location.relative_parts, os.O_RDONLY) as target_fd:
-                if not stat.S_ISDIR(os.fstat(target_fd).st_mode):
-                    return {'ok': False, 'error': f'Path is not a directory: {sandbox_base}'}
-                walk(target_fd, '')
-
-        hits = sorted(newest_hits, reverse=True)
-        sandbox_paths: list[str] = []
-        output_bytes = 0
-        truncated_by_bytes = False
-        for _mtime, relative in hits:
-            sandbox_path = self._sandbox_child_path(sandbox_base, relative)
-            entry_bytes = len(sandbox_path.encode('utf-8')) + (1 if sandbox_paths else 0)
-            if output_bytes + entry_bytes > _DEFAULT_TOOL_RESULT_MAX_BYTES:
-                truncated_by_bytes = True
-                break
-            sandbox_paths.append(sandbox_path)
-            output_bytes += entry_bytes
-
-        return {
-            'ok': True,
-            'matches': sandbox_paths,
-            'preview': '\n'.join(sandbox_paths),
-            'total': total,
-            'truncated': scan_truncated or total > len(sandbox_paths) or truncated_by_bytes,
-            'truncated_by': (
-                'scan'
-                if scan_truncated
-                else ('bytes' if truncated_by_bytes else ('matches' if total > len(sandbox_paths) else None))
-            ),
-        }
-
-    def _grep_host_location(
-        self,
-        location: _HostLocation,
-        pattern: str,
-        include: str | None,
-        sandbox_base: str,
-    ) -> dict:
-        try:
-            compiled = regex.compile(pattern)
-        except regex.error as exc:
-            return {'ok': False, 'error': f'Invalid regex: {exc}'}
-
-        matches: list[dict] = []
-        output_bytes = 0
-        truncated_by: str | None = None
-        files_seen = 0
-        entries_seen = 0
-        total_chars_seen = 0
-        deadline = time.monotonic() + _GREP_REGEX_TIMEOUT_SECONDS
-
-        def grep_file(file_fd: int, sandbox_path: str) -> bool:
-            nonlocal output_bytes, total_chars_seen, truncated_by
-            file_chars_seen = 0
-            with os.fdopen(os.dup(file_fd), 'r', encoding='utf-8', errors='ignore') as handle:
-                lineno = 0
-                while True:
-                    line = handle.readline(_GREP_MAX_SCAN_LINE_CHARS + 1)
-                    if not line:
-                        break
-                    lineno += 1
-                    line_chars = len(line)
-                    file_chars_seen += line_chars
-                    total_chars_seen += line_chars
-                    if file_chars_seen > _GREP_MAX_FILE_SCAN_CHARS or total_chars_seen > _GREP_MAX_TOTAL_SCAN_CHARS:
-                        truncated_by = 'scan'
-                        return True
-                    if line_chars > _GREP_MAX_SCAN_LINE_CHARS and not line.endswith('\n'):
-                        truncated_by = truncated_by or 'line'
-                        return False
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise TimeoutError
-                    if not compiled.search(line, timeout=remaining, concurrent=True):
-                        continue
-                    content, line_truncated = self._truncate_grep_line(line.rstrip())
-                    entry = {'file': sandbox_path, 'line': lineno, 'content': content}
-                    entry_bytes = len(json.dumps(entry, ensure_ascii=False).encode('utf-8')) + 1
-                    if output_bytes + entry_bytes > _DEFAULT_TOOL_RESULT_MAX_BYTES:
-                        truncated_by = 'bytes'
-                        return True
-                    if line_truncated and truncated_by is None:
-                        truncated_by = 'line'
-                    matches.append(entry)
-                    output_bytes += entry_bytes
-                    if len(matches) >= _GREP_MAX_MATCHES:
-                        truncated_by = truncated_by or 'matches'
-                        return True
-            return False
-
-        def walk(directory_fd: int, prefix: str) -> bool:
-            nonlocal entries_seen, files_seen, truncated_by
-            with os.scandir(directory_fd) as entries:
-                for entry in entries:
-                    entries_seen += 1
-                    if entries_seen > _FILE_WALK_MAX_ENTRIES:
-                        truncated_by = 'scan'
-                        return True
-                    name = entry.name
-                    if name in _SKIP_DIRS:
-                        continue
-                    try:
-                        child_fd = os.open(name, os.O_RDONLY | _FILE_OPEN_FLAGS, dir_fd=directory_fd)
-                    except OSError:
-                        continue
-                    try:
-                        metadata = os.fstat(child_fd)
-                        relative = f'{prefix}/{name}' if prefix else name
-                        if stat.S_ISDIR(metadata.st_mode):
-                            if walk(child_fd, relative):
-                                return True
-                            continue
-                        if not stat.S_ISREG(metadata.st_mode):
-                            continue
-                        if include and not self._rglob_matches(relative, include):
-                            continue
-                        files_seen += 1
-                        if grep_file(child_fd, self._sandbox_child_path(sandbox_base, relative)):
-                            return True
-                        if files_seen >= _GREP_MAX_FILES:
-                            return True
-                    finally:
-                        os.close(child_fd)
-            return False
-
-        with _open_host_root(location, create=False) as root_fd:
-            with _open_location_fd(root_fd, location.relative_parts, os.O_RDONLY) as target_fd:
-                try:
-                    metadata = os.fstat(target_fd)
-                    if stat.S_ISREG(metadata.st_mode):
-                        grep_file(target_fd, sandbox_base)
-                    elif stat.S_ISDIR(metadata.st_mode):
-                        walk(target_fd, '')
-                    else:
-                        return {'ok': False, 'error': f'Path not found: {sandbox_base}'}
-                except TimeoutError:
-                    return {'ok': False, 'error': 'Regex search timed out'}
-
-        return {
-            'ok': True,
-            'matches': matches,
-            'total': len(matches),
-            'truncated': truncated_by is not None,
-            'truncated_by': truncated_by,
-        }
-
-    @staticmethod
-    def _sandbox_child_path(base: str, relative: str) -> str:
-        return f'{str(base).rstrip("/")}/{relative}'
 
     def _box_file_path(self, path: str, query: pipeline_query.Query) -> tuple[str, str]:
         request = self._resolve_skill_relative_path(query, path, include_visible=False, include_activated=True)
@@ -784,6 +277,7 @@ class NativeToolLoader(loader.ToolLoader):
             return {'ok': False, 'error': stdout or 'Box file operation returned no result'}
 
     async def _read_workspace_via_box(self, path: str, parameters: dict, query: pipeline_query.Query) -> dict:
+        path, allowed_root = self._box_file_path(path, query)
         offset = self._positive_int(parameters.get('offset'), default=1)
         byte_offset = self._non_negative_int(parameters.get('byte_offset'), default=0)
         max_lines = self._positive_int(
@@ -801,13 +295,14 @@ class NativeToolLoader(loader.ToolLoader):
         script = f"""
 import base64, json, os
 path = {json.dumps(path)}
+allowed_root = {json.dumps(allowed_root)}
 offset = {offset}
 byte_offset = {byte_offset}
 max_lines = {max_lines}
 max_bytes = {max_bytes}
 encoding = {json.dumps(encoding)}
-if not path.startswith('/workspace'):
-    print(json.dumps({{'ok': False, 'error': 'Path must be under /workspace.'}}))
+if path != allowed_root and not path.startswith(allowed_root + '/'):
+    print(json.dumps({{'ok': False, 'error': 'Path is outside the authorized package or Workspace.'}}))
 elif not os.path.exists(path):
     print(json.dumps({{'ok': False, 'error': f'File not found: {{path}}'}}))
 elif os.path.isdir(path):
@@ -852,6 +347,7 @@ else:
     output_bytes = 0
     end_line = offset - 1
     truncated = False
+    truncated_by = None
     next_offset = None
     with open(path, 'r', encoding='utf-8', errors='replace') as f:
         for line_number, line in enumerate(f, 1):
@@ -859,20 +355,26 @@ else:
                 continue
             if len(lines) >= max_lines:
                 truncated = True
+                truncated_by = 'lines'
                 next_offset = line_number
                 break
-            line_bytes = len(line.encode('utf-8'))
+            text_line = line.rstrip('\\n')
+            line_bytes = len(text_line.encode('utf-8')) + (1 if lines else 0)
             if output_bytes + line_bytes > max_bytes:
                 truncated = True
+                truncated_by = 'bytes'
                 next_offset = line_number
+                if not lines:
+                    lines.append(f'[Line {{line_number}} exceeds the {{max_bytes}}B read limit]')
                 break
-            lines.append(line.rstrip('\\n'))
+            lines.append(text_line)
             output_bytes += line_bytes
             end_line = line_number
     print(json.dumps({{
         'ok': True,
         'content': '\\n'.join(lines),
         'truncated': truncated,
+        'truncated_by': truncated_by,
         'start_line': offset,
         'end_line': end_line,
         'next_offset': next_offset,
@@ -1038,7 +540,9 @@ skip_dirs = {json.dumps(sorted(_SKIP_DIRS))}
 allowed_root = {json.dumps(allowed_root)}
 def regex_timeout(_signum, _frame):
     raise TimeoutError
-signal.signal(signal.SIGALRM, regex_timeout)
+has_timer = hasattr(signal, 'setitimer')
+if has_timer:
+    signal.signal(signal.SIGALRM, regex_timeout)
 try:
     regex = re.compile(pattern)
 except re.error as exc:
@@ -1051,6 +555,8 @@ else:
     else:
         regex_deadline = time.monotonic() + {_GREP_REGEX_TIMEOUT_SECONDS}
         def bounded_search(value):
+            if not has_timer:
+                return regex.search(value)
             remaining = regex_deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError
@@ -1177,24 +683,18 @@ else:
                 except Exception as exc:
                     return {'ok': False, 'error': str(exc)}
 
-        host_location = self._resolve_host_location(
+        self._validate_workspace_path(
             query,
             path,
             include_visible=False,
             include_activated=True,
         )
-        if host_location is None:
-            return await self._read_workspace_via_box(path, parameters, query)
-        try:
-            return await asyncio.to_thread(self._read_host_location, host_location, parameters)
-        except (FileNotFoundError, NotADirectoryError):
-            return {'ok': False, 'error': f'File not found: {path}'}
+        return await self._read_workspace_via_box(path, parameters, query)
 
     async def _invoke_write(self, parameters: dict, query: pipeline_query.Query) -> dict:
         path = parameters['path']
         content = parameters['content']
         self.ap.logger.info(f'write tool invoked: query_id={query.query_id} path={path} length={len(content)}')
-        self._write_options(parameters)
         skill_request = self._resolve_skill_relative_path(
             query,
             path,
@@ -1202,29 +702,26 @@ else:
             include_activated=True,
         )
         if skill_request is not None:
+            selected_skill, relative = skill_request
+            encoding, mode = self._write_options(parameters)
             return {
                 'ok': False,
                 'error': (
-                    'Published Skill revisions are immutable. Copy the package to a writable '
-                    'directory under /workspace/skill-drafts, edit it there, then call register_skill '
-                    'with the activated revision as base_revision.'
+                    f'"{path}" resolves to activated skill "{selected_skill.get("name", "")}" '
+                    f'(package path "{relative}"). Activated skills are immutable published revisions, '
+                    f'so "{encoding}" encoding and "{mode}" mode do not apply: copy the package to a '
+                    'writable directory under /workspace/skill-drafts, edit it there, then call '
+                    'register_skill with the activated revision as base_revision.'
                 ),
             }
 
-        host_location = self._resolve_host_location(
+        self._validate_workspace_path(
             query,
             path,
             include_visible=False,
             include_activated=True,
         )
-        if host_location is None:
-            return await self._write_workspace_via_box(path, content, parameters, query)
-        try:
-            await run_blocking_atomic(self._write_host_location, host_location, content, parameters)
-        except ValueError as exc:
-            return {'ok': False, 'error': str(exc)}
-        self._refresh_skill_from_disk(query, host_location.selected_skill)
-        return {'ok': True, 'path': path}
+        return await self._write_workspace_via_box(path, content, parameters, query)
 
     async def _invoke_edit(self, parameters: dict, query: pipeline_query.Query) -> dict:
         path = parameters['path']
@@ -1250,39 +747,13 @@ else:
                 ),
             }
 
-        host_location = self._resolve_host_location(
+        self._validate_workspace_path(
             query,
             path,
             include_visible=False,
             include_activated=True,
         )
-        if host_location is None:
-            return await self._edit_workspace_via_box(path, old_string, new_string, query)
-        try:
-            changed, error = await run_blocking_atomic(
-                self._edit_host_location,
-                host_location,
-                old_string,
-                new_string,
-            )
-        except (FileNotFoundError, NotADirectoryError):
-            return {'ok': False, 'error': f'File not found: {path}'}
-        if not changed:
-            return {'ok': False, 'error': error or f'File not found: {path}'}
-        self._refresh_skill_from_disk(query, host_location.selected_skill)
-        return {'ok': True, 'path': path}
-
-    def _refresh_skill_from_disk(self, query: pipeline_query.Query, selected_skill: dict | None) -> None:
-        if selected_skill is None:
-            return
-
-        skill_mgr = getattr(self.ap, 'skill_mgr', None)
-        if skill_mgr is None:
-            return
-
-        refresh_skill = getattr(skill_mgr, 'refresh_skill_from_disk', None)
-        if callable(refresh_skill):
-            refresh_skill(self._execution_context(query), selected_skill.get('name', ''))
+        return await self._edit_workspace_via_box(path, old_string, new_string, query)
 
     async def _is_sandbox_available(self) -> bool:
         """Refresh backend availability so Box reconnects restore tool exposure."""
@@ -1397,8 +868,10 @@ else:
             human_desc='Write a file to the workspace',
             description=(
                 'Create or overwrite a file at the given path under /workspace with the provided content. '
-                'Activated skill packages can be modified through /workspace/.skills/<skill-name>/... . '
-                'For new skills, write files under /workspace and then call register_skill.'
+                'Paths under /workspace/.skills/<skill-name>/... resolve to an activated skill package, '
+                'which is an immutable published revision: writes there are rejected, so copy the package '
+                'to /workspace/skill-drafts instead, edit it there, and call register_skill with the activated '
+                'revision as base_revision. For new skills, write files under /workspace and then call register_skill.'
             ),
             parameters={
                 'type': 'object',
@@ -1413,13 +886,19 @@ else:
                     },
                     'encoding': {
                         'type': 'string',
-                        'description': 'Write content as text by default, or decode it from base64 for binary files.',
+                        'description': (
+                            'Write content as text by default, or decode it from base64 for binary files. '
+                            'Only applies outside /workspace/.skills/<skill-name>/... .'
+                        ),
                         'enum': ['text', 'base64'],
                         'default': 'text',
                     },
                     'mode': {
                         'type': 'string',
-                        'description': 'Overwrite the file by default, or append to it.',
+                        'description': (
+                            'Overwrite the file by default, or append to it. '
+                            'Only applies outside /workspace/.skills/<skill-name>/... .'
+                        ),
                         'enum': ['overwrite', 'append'],
                         'default': 'overwrite',
                     },
@@ -1436,8 +915,9 @@ else:
             human_desc='Edit a file in the workspace',
             description=(
                 'Perform an exact string replacement in a file under /workspace. '
-                'The old_string must appear exactly once in the file. Activated skill packages '
-                'can be edited through /workspace/.skills/<skill-name>/... . '
+                'The old_string must appear exactly once in the file. Paths under '
+                '/workspace/.skills/<skill-name>/... resolve to an immutable published skill revision, '
+                'so edit the copy under /workspace/skill-drafts instead and call register_skill. '
                 'For new skills, edit files under /workspace and then call register_skill.'
             ),
             parameters={
@@ -1545,18 +1025,13 @@ else:
                 'truncated_by': None,
             }
 
-        host_location = self._resolve_host_location(
+        self._validate_workspace_path(
             query,
             path,
             include_visible=False,
             include_activated=True,
         )
-        if host_location is None:
-            return await self._glob_workspace_via_box(path, pattern, query)
-        try:
-            return await asyncio.to_thread(self._glob_host_location, host_location, pattern, path)
-        except (FileNotFoundError, NotADirectoryError):
-            return {'ok': False, 'error': f'Path is not a directory: {path}'}
+        return await self._glob_workspace_via_box(path, pattern, query)
 
     async def _invoke_grep(self, parameters: dict, query: pipeline_query.Query) -> dict:
         pattern = parameters['pattern']
@@ -1567,36 +1042,13 @@ else:
         if not isinstance(pattern, str) or len(pattern) > _GREP_MAX_PATTERN_CHARS:
             return {'ok': False, 'error': f'Regex patterns may contain at most {_GREP_MAX_PATTERN_CHARS} characters'}
 
-        host_location = self._resolve_host_location(
+        self._validate_workspace_path(
             query,
             path,
             include_visible=False,
             include_activated=True,
         )
-        if host_location is None:
-            return await self._grep_workspace_via_box(path, pattern, include, query)
-        try:
-            return await asyncio.to_thread(
-                self._grep_host_location,
-                host_location,
-                pattern,
-                include,
-                path,
-            )
-        except (FileNotFoundError, NotADirectoryError):
-            return {'ok': False, 'error': f'Path not found: {path}'}
-
-    @staticmethod
-    def _resolve_skill_host_location(selected_skill: dict, relative: str) -> _HostLocation | None:
-        package_root = str(selected_skill.get('package_root', '') or '').strip()
-        if not package_root:
-            return None
-        relative_path = '/workspace' if relative in {'', '.'} else f'/workspace/{relative}'
-        return _HostLocation(
-            root=package_root,
-            relative_parts=_relative_workspace_parts(relative_path),
-            selected_skill=selected_skill,
-        )
+        return await self._grep_workspace_via_box(path, pattern, include, query)
 
     def _normalize_exec_result(self, result: dict) -> dict:
         normalized = dict(result)
@@ -1640,94 +1092,6 @@ else:
             'total': len(sorted_entries) if total is None else total,
             'truncated': truncated_by is not None,
             'truncated_by': truncated_by,
-        }
-
-    def _read_text_file_preview(self, file_fd: int, parameters: dict, *, metadata: os.stat_result) -> dict:
-        if self._read_encoding(parameters) == 'base64':
-            return self._read_binary_file_chunk(file_fd, parameters, metadata=metadata)
-
-        offset = self._positive_int(parameters.get('offset'), default=1)
-        max_lines = self._positive_int(
-            parameters.get('limit'),
-            default=_DEFAULT_READ_MAX_LINES,
-            max_value=_MAX_READ_MAX_LINES,
-        )
-        max_bytes = self._positive_int(
-            parameters.get('max_bytes'),
-            default=_DEFAULT_TOOL_RESULT_MAX_BYTES,
-            max_value=_DEFAULT_TOOL_RESULT_MAX_BYTES,
-        )
-        lines: list[str] = []
-        output_bytes = 0
-        end_line = offset - 1
-        truncated = False
-        truncated_by: str | None = None
-        next_offset: int | None = None
-
-        with os.fdopen(os.dup(file_fd), 'r', encoding='utf-8', errors='replace') as f:
-            for line_number, line in enumerate(f, 1):
-                if line_number < offset:
-                    continue
-                if len(lines) >= max_lines:
-                    truncated = True
-                    truncated_by = 'lines'
-                    next_offset = line_number
-                    break
-
-                line_bytes = len(line.encode('utf-8'))
-                if output_bytes + line_bytes > max_bytes:
-                    truncated = True
-                    truncated_by = 'bytes'
-                    next_offset = line_number
-                    break
-
-                lines.append(line.rstrip('\n'))
-                output_bytes += line_bytes
-                end_line = line_number
-
-        if not lines and truncated_by == 'bytes':
-            content = (
-                f'[Line {next_offset or offset} exceeds the {self._format_size(max_bytes)} read limit. '
-                'Use exec with a byte-range command for this line, or read a different offset.]'
-            )
-        else:
-            content = '\n'.join(lines)
-
-        return {
-            'ok': True,
-            'content': content,
-            'truncated': truncated,
-            'truncated_by': truncated_by,
-            'start_line': offset,
-            'end_line': end_line,
-            'next_offset': next_offset,
-            'max_lines': max_lines,
-            'max_bytes': max_bytes,
-        }
-
-    def _read_binary_file_chunk(self, file_fd: int, parameters: dict, *, metadata: os.stat_result) -> dict:
-        byte_offset = self._non_negative_int(parameters.get('byte_offset'), default=0)
-        max_bytes = self._positive_int(
-            parameters.get('max_bytes'),
-            default=_DEFAULT_TOOL_RESULT_MAX_BYTES,
-            max_value=_DEFAULT_TOOL_RESULT_MAX_BYTES,
-        )
-        size_bytes = metadata.st_size
-        with os.fdopen(os.dup(file_fd), 'rb') as f:
-            f.seek(byte_offset)
-            data = f.read(max_bytes + 1)
-        chunk = data[:max_bytes]
-        has_more = len(data) > max_bytes
-        return {
-            'ok': True,
-            'content': base64.b64encode(chunk).decode('ascii'),
-            'encoding': 'base64',
-            'byte_offset': byte_offset,
-            'length': len(chunk),
-            'size_bytes': size_bytes,
-            'has_more': has_more,
-            'next_byte_offset': byte_offset + len(chunk) if has_more else None,
-            'max_bytes': max_bytes,
         }
 
     @staticmethod
@@ -1810,12 +1174,6 @@ else:
         return parsed if parsed >= 0 else default
 
     @staticmethod
-    def _truncate_grep_line(line: str) -> tuple[str, bool]:
-        if len(line) <= _GREP_MAX_LINE_CHARS:
-            return line, False
-        return f'{line[:_GREP_MAX_LINE_CHARS]}... [truncated]', True
-
-    @staticmethod
     def _truncate_text_to_bytes(text: str, max_bytes: int) -> str:
         return NativeToolLoader._truncate_text_to_bytes_with_flag(text, max_bytes)[0]
 
@@ -1828,12 +1186,6 @@ else:
         while truncated and (truncated[-1] & 0xC0) == 0x80:
             truncated = truncated[:-1]
         return truncated.decode('utf-8', errors='ignore'), True
-
-    @staticmethod
-    def _format_size(bytes_count: int) -> str:
-        if bytes_count < 1024:
-            return f'{bytes_count}B'
-        return f'{bytes_count / 1024:.1f}KB'
 
     def _summarize_parameters(self, parameters: dict) -> dict:
         summary = dict(parameters)

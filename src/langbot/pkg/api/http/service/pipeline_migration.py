@@ -37,6 +37,7 @@ from ....core.taskmgr import TaskContext
 from ....entity.persistence.pipeline import LegacyPipeline
 from ....entity.persistence.agent_interaction import AgentInteraction
 from ....persistence.pipeline_admission import lock_pipeline_admission
+from ....persistence.dialect import is_supported_dialect
 from ....entity.persistence.pipeline_migration import PipelineMigrationSnapshot
 from ....entity.persistence.plugin import PluginSetting
 from ....entity.persistence.user import User
@@ -319,7 +320,7 @@ class PipelineMigrationService:
         the globally unique pipeline UUID. NULL ownership on that exact UUID
         is uncertainty, not permission to query other Workspaces.
         """
-        if self.pm.get_db_engine().dialect.name not in {'sqlite', 'postgresql'}:
+        if not is_supported_dialect(self.pm.get_db_engine()):
             return {'boundary': 'unavailable'}, True
         t = AgentInteraction.__table__
         try:
@@ -888,7 +889,7 @@ class PipelineMigrationService:
     async def _lock(self, ctx, pipeline_uuid, session):
         # Every pending producer shares this row and revalidates its captured
         # configuration/conversation authority after acquiring admission.
-        if self.pm.get_db_engine().dialect.name not in {'sqlite', 'postgresql'}:
+        if not is_supported_dialect(self.pm.get_db_engine()):
             raise MigrationError('runtime.pending_interaction')
         await lock_pipeline_admission(session, ctx.workspace_uuid, pipeline_uuid)
         # Hold revocable directory rows through commit (no network in this UoW).

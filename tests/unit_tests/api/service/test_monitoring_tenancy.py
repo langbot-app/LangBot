@@ -34,14 +34,18 @@ def _context(workspace_uuid: str) -> ExecutionContext:
 
 
 class _PersistenceManager:
+    reclaim_storage = PersistenceManager.reclaim_storage
+
     def __init__(self, engine):
         self.engine = engine
         self.active_transaction = contextvars.ContextVar('monitoring-test-transaction', default=None)
 
-    def tenant_uow(self, workspace):
+    def tenant_uow(self, workspace, *, operation=None):
         from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
 
         return TenantUnitOfWork(self.engine, workspace, active_transaction=self.active_transaction)
+
+    tenant_write_uow = tenant_uow
 
     async def execute_async(self, *args, **kwargs):
         async with self.engine.connect() as connection:
@@ -414,6 +418,7 @@ async def test_cleanup_deletes_bounded_batches_without_exclusive_sqlite_maintena
                 sqlalchemy.select(sqlalchemy.func.count()).select_from(MonitoringMessage)
             )
         assert remaining == 3
+        assert 'PRAGMA FREELIST_COUNT' in statements
         assert not any(statement.startswith(('VACUUM', 'PRAGMA WAL_CHECKPOINT')) for statement in statements)
     finally:
         await engine.dispose()

@@ -1,5 +1,9 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { toolsPython } from "./python-tools.mjs";
 import type { StructuredItem } from "./types.ts";
 import { listValue, loadEnv, loadStructuredItems, scalar } from "./fs.ts";
 
@@ -131,12 +135,11 @@ const secretAssignmentRe = /\b(api[_-]?key|authorization|credential|jwt|oauth|pa
 const bearerSecretRe = /\bbearer\s+[A-Za-z0-9._~+/=-]{8,}/i;
 const openAiStyleSecretRe = /\bsk-[A-Za-z0-9_-]{6,}\b/i;
 
-const unexpectedPatterns: Array<{
+const browserUnexpectedPatterns: Array<{
   kind: string;
   pattern: string;
   regex: RegExp;
   severity: FindingSeverity;
-  sources?: LogSourceName[];
 }> = [
   { kind: "python_traceback", pattern: "Traceback", regex: /\bTraceback(?: \(most recent call last\))?/i, severity: "fail" },
   {
@@ -171,7 +174,6 @@ const unexpectedPatterns: Array<{
     pattern: "Uncaught frontend error",
     regex: /\bUncaught (?:[A-Za-z]*Error|Exception)|Unhandled(?: promise rejection|Rejection)/i,
     severity: "fail",
-    sources: ["console", "frontend"],
   },
   {
     kind: "http_5xx",
@@ -303,7 +305,9 @@ function scanLogTextIntoState(
   baseLineNumber = 0,
 ): void {
   const allLines = text.split(/\r?\n/).map((line, index) => ({ number: baseLineNumber + index + 1, text: line }));
-  const selected = selectLinesForScan(allLines, scan);
+  const selected = source === "backend"
+    ? scanBackendLog(root, path, text, allLines, scan, context, state, baseLineNumber)
+    : selectLinesForScan(allLines, scan);
   sources.push({
     source,
     path,
@@ -315,7 +319,9 @@ function scanLogTextIntoState(
     timestamped_line_count: selected.timestampedLineCount,
   });
 
-  scanUnexpectedPatterns(state, source, path, selected.lines, context.expectedFailures ?? []);
+  if (source !== "backend") {
+    scanBrowserUnexpectedPatterns(state, source, path, selected.lines, context.expectedFailures ?? []);
+  }
   scanCaseDeclaredPatterns(
     state,
     source,
@@ -470,7 +476,76 @@ function withExpectedSeverity(finding: LogFinding, expectedFailures: string[]): 
   return { ...finding, severity: "ignored_expected_issue" };
 }
 
-function scanUnexpectedPatterns(
+type BackendFindings = {
+  findings: Array<Omit<LogFinding, "source" | "path"> & { line: number }>;
+  ranges: [number, number][];
+  timestamped_line_count: number;
+};
+
+function scanBackendLog(
+  root: string,
+  path: string,
+  text: string,
+  lines: LogLine[],
+  scan: LogScanConfig,
+  context: LogGuardPatternContext,
+  state: MutableScanState,
+  baseLineNumber: number,
+): { lines: LogLine[]; timestampedLineCount: number } {
+  const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+  const exchange = mkdtempSync(join(tmpdir(), "lbs-log-scan-"));
+  const inputPath = join(exchange, "input.log");
+  const stdoutPath = join(exchange, "findings.json");
+  const stderrPath = join(exchange, "scanner.err");
+  const args = ["-m", "tools.runners.log_scan", "--input", inputPath, "--findings-json"];
+  const isoBound = (value: string, epoch: number) =>
+    /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/.test(value) ? value : new Date(epoch).toISOString();
+  if (scan.since) args.push("--since", isoBound(scan.since, scan.since_epoch_ms!));
+  if (scan.until) args.push("--until", isoBound(scan.until, scan.until_epoch_ms!));
+  if (scan.tail_lines !== undefined) args.push("--tail-lines", String(scan.tail_lines));
+  let report: BackendFindings;
+  const files: number[] = [];
+  try {
+    writeFileSync(inputPath, text, { mode: 0o600 });
+    files.push(openSync(stdoutPath, "w", 0o600));
+    files.push(openSync(stderrPath, "w", 0o600));
+    const child = spawnSync(toolsPython(repoRoot, { ...loadEnv(root), ...process.env }), args, {
+      cwd: repoRoot,
+      stdio: ["ignore", ...files],
+    });
+    if (child.error || child.status !== 0) {
+      throw child.error ?? new Error(readFileSync(stderrPath, "utf8").trim() || String(child.signal));
+    }
+    report = JSON.parse(readFileSync(stdoutPath, "utf8"));
+  } catch (error) {
+    addFinding(state, {
+      source: "backend",
+      path,
+      kind: "backend_scanner_failed",
+      pattern: "Python log_scan could not scan the backend log",
+      severity: "missing_input",
+      excerpt: redactSecrets(String(error)),
+    });
+    return { lines: [], timestampedLineCount: 0 };
+  } finally {
+    for (const fd of files) closeSync(fd);
+    rmSync(exchange, { recursive: true, force: true });
+  }
+  for (const finding of report.findings) {
+    addFinding(state, withExpectedSeverity({
+      ...finding,
+      source: "backend",
+      path,
+      line: finding.line + baseLineNumber,
+    }, context.expectedFailures ?? []));
+  }
+  return {
+    lines: report.ranges.flatMap(([first, last]) => lines.slice(first - 1, last)),
+    timestampedLineCount: report.timestamped_line_count,
+  };
+}
+
+function scanBrowserUnexpectedPatterns(
   state: MutableScanState,
   source: LogSourceName,
   path: string,
@@ -478,8 +553,7 @@ function scanUnexpectedPatterns(
   expectedFailures: string[],
 ): void {
   for (const line of lines) {
-    for (const pattern of unexpectedPatterns) {
-      if (pattern.sources && !pattern.sources.includes(source)) continue;
+    for (const pattern of browserUnexpectedPatterns) {
       if (!pattern.regex.test(line.text)) continue;
       addFinding(state, withExpectedSeverity({
         source,

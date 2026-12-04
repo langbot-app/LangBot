@@ -90,6 +90,34 @@ def test_generate_page_component_skips_python_package_init_files(tmp_path, monke
     assert (tmp_path / "components" / "pages" / "settings.html").is_file()
 
 
+def test_generate_webhook_component_is_discoverable(tmp_path, monkeypatch):
+    from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine
+
+    _write_plugin_manifest(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gencomponent, "cli_print", lambda *args: None)
+    monkeypatch.setattr(
+        gencomponent,
+        "input_form_values",
+        lambda fields: {
+            "webhook_name": "order_paid",
+            "webhook_description": "Order events",
+        },
+    )
+
+    gencomponent.generate_component_process("Webhook")
+
+    manifest = yaml.safe_load((tmp_path / "manifest.yaml").read_text())
+    [component] = ComponentDiscoveryEngine().load_blueprint_comp_group(
+        manifest["spec"]["components"]["Webhook"]
+    )
+    assert component.kind == "Webhook"
+    assert component.metadata.name == "order_paid"
+    source = (tmp_path / "components" / "webhooks" / "order_paid.py").read_text()
+    compile(source, "order_paid.py", "exec")
+    assert "class OrderPaidWebhook(Webhook):" in source
+
+
 def test_generate_runner_declares_usage_and_builds(tmp_path, monkeypatch):
     from langbot_plugin.cli.commands.buildplugin import build_plugin_process
     from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine

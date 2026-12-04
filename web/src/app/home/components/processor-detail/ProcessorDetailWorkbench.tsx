@@ -1,4 +1,7 @@
-import { ReactNode } from 'react';
+import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
+import { ReactNode, useContext } from 'react';
+import { createPortal } from 'react-dom';
+import { PageHeaderContext } from '@/app/home/components/app-shell/shell-bar';
 import { useSearchParams } from 'react-router-dom';
 import { BarChart3, Bug, Info, Settings } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -32,6 +35,8 @@ interface ProcessorDetailWorkbenchProps {
   headerActions?: ReactNode;
   /** Hint badges shown right after the workbench/monitoring tabs. */
   hints?: ReactNode;
+  /** Full-width notice between the header and the content. */
+  banner?: ReactNode;
   status?: ProcessorDetailStatus | null;
   saveLabel: string;
   saveFormId: string;
@@ -41,6 +46,12 @@ interface ProcessorDetailWorkbenchProps {
   configTitle: string;
   configIcon?: ReactNode;
   configContent?: ReactNode;
+  /** The config is a canvas: it fills the page and the controls go to the top bar. */
+  canvas?: boolean;
+  /** Somebody else is changing it: its controls cannot be used. */
+  locked?: boolean;
+  /** Controls shown at the right end of the config card header. */
+  configActions?: ReactNode;
   configTabs?: {
     value: string;
     onValueChange: (value: string) => void;
@@ -70,6 +81,7 @@ export default function ProcessorDetailWorkbench({
   titleControls,
   headerActions,
   hints,
+  banner,
   status,
   saveLabel,
   saveFormId,
@@ -79,6 +91,9 @@ export default function ProcessorDetailWorkbench({
   configTitle,
   configIcon,
   configContent,
+  canvas = false,
+  locked = false,
+  configActions,
   configTabs,
   debugTitle,
   debugDescription,
@@ -94,9 +109,109 @@ export default function ProcessorDetailWorkbench({
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView =
     searchParams.get('tab') === 'logs' ? 'monitoring' : 'workbench';
+  useUnsavedChanges(isDirty);
   const hasDebug = Boolean(debugTitle && debugContent);
 
-  const configPanel = (
+  const header = useContext(PageHeaderContext);
+  const group = cn(
+    'flex items-center gap-1.5 transition-opacity empty:hidden @max-3xl/header:gap-1',
+    locked && 'opacity-40',
+  );
+  const views = monitoring && (
+    <TabsList
+      aria-label={`${monitoring.workbenchLabel} / ${monitoring.label}`}
+      className={cn('ml-1', canvas && 'ml-0 h-8 shrink-0')}
+    >
+      <TabsTrigger
+        value="workbench"
+        className={cn('gap-1.5 px-3', canvas && 'px-2.5')}
+      >
+        <Settings className="size-4" />
+        <span className={cn(canvas && '@max-4xl/header:sr-only')}>
+          {monitoring.workbenchLabel}
+        </span>
+        {isDirty && (
+          <span className="size-1.5 rounded-full bg-amber-500">
+            <span className="sr-only">{unsavedLabel}</span>
+          </span>
+        )}
+      </TabsTrigger>
+      <TabsTrigger
+        value="monitoring"
+        className={cn('gap-1.5 px-3', canvas && 'px-2.5')}
+        data-guide={`${saveFormId}-monitoring`}
+      >
+        <BarChart3 className="size-4" />
+        <span className={cn(canvas && '@max-4xl/header:sr-only')}>
+          {monitoring.label}
+        </span>
+      </TabsTrigger>
+    </TabsList>
+  );
+  const statusBadge = status && (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge
+          variant="outline"
+          role="status"
+          aria-label={status.label}
+          tabIndex={0}
+          className={cn(
+            'rounded-full',
+            status.tone === 'success' &&
+              'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+            status.tone === 'warning' &&
+              'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+            status.tone === 'error' &&
+              'border-destructive/30 bg-destructive/10 text-destructive',
+            status.tone === 'neutral' &&
+              'border-border bg-muted/50 text-muted-foreground',
+          )}
+        >
+          <span
+            className={cn(
+              'size-1.5 rounded-full',
+              status.tone === 'success' && 'bg-emerald-500',
+              status.tone === 'warning' && 'bg-amber-500',
+              status.tone === 'error' && 'bg-destructive',
+              status.tone === 'neutral' && 'animate-pulse bg-muted-foreground',
+            )}
+          />
+          <span className={cn(canvas && '@max-3xl/header:sr-only')}>
+            {status.label}
+          </span>
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="max-w-72">
+        <p className="font-medium">{status.label}</p>
+        {status.description && (
+          <p className="mt-1 font-normal opacity-80">{status.description}</p>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  );
+  const saveButton = canSave && (view ?? activeView) === 'workbench' && (
+    <Button
+      type="submit"
+      size={canvas ? 'sm' : 'default'}
+      form={saveFormId}
+      data-guide={`${saveFormId}-save`}
+      disabled={!isDirty || isSaving || locked}
+    >
+      {saveLabel}
+    </Button>
+  );
+
+  const configPanel = canvas ? (
+    <div
+      role="region"
+      aria-label={configTitle}
+      data-guide={`${saveFormId}-config`}
+      className="h-full min-h-0 min-w-0"
+    >
+      {configContent}
+    </div>
+  ) : (
     <Card
       role="region"
       aria-label={configTitle}
@@ -128,6 +243,16 @@ export default function ProcessorDetailWorkbench({
             <span className="size-1.5 rounded-full bg-amber-500" />
             {unsavedLabel}
           </span>
+        )}
+        {configActions && (
+          <div
+            className={cn(
+              'flex shrink-0 items-center gap-2',
+              !isDirty && 'ml-auto',
+            )}
+          >
+            {configActions}
+          </div>
         )}
       </CardHeader>
       <CardContent className="min-h-0 min-w-0 flex-1 overflow-hidden p-4">
@@ -164,100 +289,57 @@ export default function ProcessorDetailWorkbench({
       }}
       className="flex h-full min-h-0 min-w-0 flex-col gap-0"
     >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h1 className="truncate text-xl font-semibold">{title}</h1>
-          {titleBadge}
-          {titleAction}
-          {titleControls}
-          {monitoring && (
-            <TabsList
-              aria-label={`${monitoring.workbenchLabel} / ${monitoring.label}`}
-              className="ml-1"
+      {canvas ? (
+        header &&
+        createPortal(
+          <>
+            <h1 className="sr-only">{title}</h1>
+            <div
+              inert={locked}
+              className={cn('contents', locked && '[&>*]:opacity-40')}
             >
-              <TabsTrigger value="workbench" className="gap-1.5 px-3">
-                <Settings className="size-4" />
-                {monitoring.workbenchLabel}
-                {isDirty && (
-                  <span className="size-1.5 rounded-full bg-amber-500">
-                    <span className="sr-only">{unsavedLabel}</span>
-                  </span>
-                )}
-              </TabsTrigger>
-              <TabsTrigger
-                value="monitoring"
-                className="gap-1.5 px-3"
-                data-guide={`${saveFormId}-monitoring`}
-              >
-                <BarChart3 className="size-4" />
-                {monitoring.label}
-              </TabsTrigger>
-            </TabsList>
-          )}
-          {hints}
-          {status && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge
-                  variant="outline"
-                  role="status"
-                  aria-label={status.label}
-                  tabIndex={0}
-                  className={cn(
-                    'rounded-full',
-                    status.tone === 'success' &&
-                      'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-                    status.tone === 'warning' &&
-                      'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-                    status.tone === 'error' &&
-                      'border-destructive/30 bg-destructive/10 text-destructive',
-                    status.tone === 'neutral' &&
-                      'border-border bg-muted/50 text-muted-foreground',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'size-1.5 rounded-full',
-                      status.tone === 'success' && 'bg-emerald-500',
-                      status.tone === 'warning' && 'bg-amber-500',
-                      status.tone === 'error' && 'bg-destructive',
-                      status.tone === 'neutral' &&
-                        'animate-pulse bg-muted-foreground',
-                    )}
-                  />
-                  {status.label}
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" className="max-w-72">
-                <p className="font-medium">{status.label}</p>
-                {status.description && (
-                  <p className="mt-1 font-normal opacity-80">
-                    {status.description}
-                  </p>
-                )}
-              </TooltipContent>
-            </Tooltip>
-          )}
+              {titleAction}
+            </div>
+            {views}
+            {hints}
+            {statusBadge}
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 @max-3xl/header:gap-1">
+              <div inert={locked} className={group}>
+                {(view ?? activeView) === 'workbench' && configActions}
+              </div>
+              {saveButton}
+              <div inert={locked} className={group}>
+                {(view ?? activeView) === 'workbench' && headerActions}
+              </div>
+            </div>
+          </>,
+          header,
+        )
+      ) : (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h1 className="truncate text-xl font-semibold">{title}</h1>
+            {titleBadge}
+            {titleAction}
+            {titleControls}
+            {views}
+            {hints}
+            {statusBadge}
+          </div>
+          <div className="flex items-center gap-2">
+            {saveButton}
+            {(view ?? activeView) === 'workbench' && headerActions}
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          {canSave && (view ?? activeView) === 'workbench' && (
-            <Button
-              type="submit"
-              form={saveFormId}
-              data-guide={`${saveFormId}-save`}
-              disabled={!isDirty || isSaving}
-            >
-              {saveLabel}
-            </Button>
-          )}
-          {(view ?? activeView) === 'workbench' && headerActions}
-        </div>
-      </div>
+      )}
+      {banner && (
+        <div className="shrink-0 empty:hidden [&:has(>*)]:pb-3">{banner}</div>
+      )}
 
       {monitoring && (
         <TabsContent
           value="monitoring"
-          className="mt-0 min-h-0 flex-1 overflow-hidden"
+          className={cn('mt-0 min-h-0 flex-1 overflow-hidden', canvas && 'p-4')}
         >
           <Card
             role="region"
@@ -272,11 +354,16 @@ export default function ProcessorDetailWorkbench({
       <TabsContent
         value="workbench"
         forceMount
-        className="mt-0 min-h-0 flex-1 overflow-y-auto lg:overflow-hidden data-[state=inactive]:hidden"
+        className={cn(
+          'mt-0 min-h-0 flex-1 overflow-y-auto lg:overflow-hidden data-[state=inactive]:hidden',
+          // A lone canvas fills the width; nothing scrolls here on desktop.
+          canvas && '[scrollbar-gutter:auto]!',
+        )}
       >
         <div
           className={cn(
-            'grid min-h-0 gap-3 lg:h-full',
+            'grid min-h-0 lg:h-full',
+            canvas ? 'h-full' : 'gap-3',
             hasDebug
               ? 'lg:grid-cols-[minmax(20rem,0.72fr)_minmax(0,1.28fr)]'
               : 'grid-cols-1',

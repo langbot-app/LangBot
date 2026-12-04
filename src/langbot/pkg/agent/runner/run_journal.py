@@ -128,7 +128,7 @@ class AgentRunJournal:
             binding_id=binding.binding_id,
             agent_id=binding.agent_id,
             runner_id=descriptor.id,
-            conversation_id=event.conversation_id,
+            conversation_id=event.ledger_conversation_id,
             thread_id=event.thread_id,
             workspace_id=event.workspace_id,
             bot_id=event.bot_id,
@@ -205,13 +205,14 @@ class AgentRunJournal:
         metadata: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any] | None:
         """Finalize or update the Host-owned run ledger record."""
-        return await self._get_run_ledger_store().finalize_run(
+        updated = await self._get_run_ledger_store().finalize_run(
             run_id=run_id,
             status=status,
             status_reason=status_reason,
             usage=usage,
             metadata=metadata,
         )
+        return updated
 
     async def get_run(self, run_id: str) -> dict[str, typing.Any] | None:
         """Return the persisted run ledger record."""
@@ -299,7 +300,7 @@ class AgentRunJournal:
             source=event.source,
             bot_id=event.bot_id,
             workspace_id=event.workspace_id,
-            conversation_id=event.conversation_id,
+            conversation_id=event.ledger_conversation_id,
             thread_id=event.thread_id,
             actor_type=event.actor.actor_type if event.actor else None,
             actor_id=event.actor.actor_id if event.actor else None,

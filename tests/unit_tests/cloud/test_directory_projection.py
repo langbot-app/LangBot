@@ -1372,3 +1372,43 @@ async def test_directory_does_not_adopt_local_membership_with_different_uuid_for
     assert membership.role == 'developer'
     assert membership.status == 'active'
     assert membership.projection_revision == 0
+
+
+def test_directory_accepts_ten_thousand_workspaces_within_the_default_response_limit():
+    limits = DirectoryProjectionLimits(max_active_workspaces=10_000, max_snapshot_workspaces=10_000)
+    with pytest.raises(ValueError):
+        DirectoryProjectionLimits(max_active_workspaces=10_001, max_snapshot_workspaces=10_001)
+
+    def workspace(index: int) -> DirectoryWorkspace:
+        account_uuid = f'20000000-0000-0000-0000-{index:012d}'
+        return DirectoryWorkspace(
+            uuid=f'10000000-0000-0000-0000-{index:012d}',
+            name=f'Workspace {index} ' + 'x' * 40,
+            slug=f'workspace-{index}',
+            type='personal',
+            status='active',
+            created_by_account_uuid=account_uuid,
+            projection_revision=1,
+            execution_generation=1,
+            members=[
+                DirectoryMember(
+                    membership_uuid=f'30000000-0000-0000-0000-{index:012d}',
+                    account_uuid=account_uuid,
+                    normalized_email=f'member-{index}@example.com',
+                    display_name=f'Member {index}',
+                    account_status='active',
+                    role='owner',
+                    membership_status='active',
+                    projection_revision=1,
+                )
+            ],
+        )
+
+    snapshot = DirectorySnapshot(
+        instance_uuid=INSTANCE_UUID,
+        cursor=1,
+        generated_at=datetime.datetime.now(datetime.timezone.utc),
+        workspaces=[workspace(index) for index in range(limits.max_snapshot_workspaces)],
+    )
+    # base64 in the signed envelope grows the payload by a third.
+    assert len(snapshot.model_dump_json()) * 4 / 3 < limits.max_response_bytes

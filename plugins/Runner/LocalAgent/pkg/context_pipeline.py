@@ -11,7 +11,6 @@ import time
 import typing
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement, FunctionCall, Message, ToolCall
 from langbot_plugin.api.entities.builtin.runner import RunnerContext
@@ -19,15 +18,18 @@ from langbot_plugin.api.proxies.runner.common import PermissionDeniedError
 
 from pkg.config import get_knowledge_base_ids, get_rerank_config, get_retrieval_top_k
 from pkg.messages import (
+    REMINDER_RULE,
+    build_date_guidance,
     build_event_context_message,
     build_platform_tools_system_message,
     build_prompt_messages,
     build_rag_context_message,
+    build_schedule_instruction,
     build_skills_system_message,
     build_user_message,
     get_effective_prompt_config,
 )
-from pkg.rag import RagChunk, format_rag_chunks, retrieve_rag_chunks
+from pkg.rag import RagChunk, format_rag_chunks, prune_redundant_memory_records, retrieve_rag_chunks
 
 DEFAULT_HISTORY_FETCH_LIMIT = 50
 DEFAULT_CONTEXT_WINDOW_TOKENS = 200_000
@@ -494,19 +496,15 @@ class ContextAssembler:
         history_messages, history_cursors = await self._get_history_messages(checkpoint)
 
         prompt_messages = build_prompt_messages(await self._get_prompt_config())
+        prompt_messages = prune_redundant_memory_records(prompt_messages, rag_chunks)
         system_instructions = []
         if self.ctx.config.get("date-grounding", True) is not False:
             # Runtime clock, not the event timestamp: replayed events may be old.
-            # UTC is explicit so a separate plugin process cannot imply Host/user time.
-            date_guidance = (
-                f"Current date: {datetime.now(timezone.utc).strftime('%Y-%m-%d (%A)')} UTC. "
-                'Resolve relative time references (e.g. "today", "this quarter", "latest", '
-                '"currently") based on this date, not your training cutoff. For anything '
-                "time-sensitive that may have changed since training — stock prices, "
-                "financial results, news, current events, exchange rates, or similar — "
-                "verify with a search tool if one is available rather than answering from memory."
-            )
-            system_instructions.append(date_guidance)
+            # The Workspace time zone comes from the Host; UTC without it.
+            system_instructions.append(build_date_guidance(self.ctx) + "\n" + REMINDER_RULE)
+        schedule_instruction = build_schedule_instruction(self.ctx)
+        if schedule_instruction is not None:
+            system_instructions.append(schedule_instruction)
         skills_message = build_skills_system_message(self.ctx)
         if skills_message is not None:
             system_instructions.append(skills_message.content)

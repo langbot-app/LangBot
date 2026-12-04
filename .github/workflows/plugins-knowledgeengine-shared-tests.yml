@@ -9,7 +9,7 @@ on:
       - "src/langbot/pkg/entity/**"
       - "src/langbot/pkg/plugin/**"
       - "src/langbot/pkg/workspace/**"
-      - "scripts/generate_plugin_workspace_api.py"
+      - "scripts/build/generate_plugin_workspace_api.py"
       - "pyproject.toml"
       - "uv.lock"
       - "src/langbot/pkg/rag/**"

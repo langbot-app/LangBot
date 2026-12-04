@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from pathlib import Path
 from typing import Any, AsyncGenerator
 
@@ -58,6 +59,7 @@ TENANT_SCOPED_CONTROL_ACTIONS = frozenset(
         LangBotToRuntimeAction.LIST_TOOLS.value,
         LangBotToRuntimeAction.CALL_TOOL.value,
         LangBotToRuntimeAction.LIST_COMMANDS.value,
+        LangBotToRuntimeAction.LIST_PLUGIN_REGISTRATIONS.value,
         LangBotToRuntimeAction.EXECUTE_COMMAND.value,
         LangBotToRuntimeAction.RETRIEVE_KNOWLEDGE.value,
         LangBotToRuntimeAction.LIST_KNOWLEDGE_ENGINES.value,
@@ -70,12 +72,14 @@ TENANT_SCOPED_CONTROL_ACTIONS = frozenset(
         LangBotToRuntimeAction.LIST_PARSERS.value,
         LangBotToRuntimeAction.PARSE_DOCUMENT.value,
         LangBotToRuntimeAction.PAGE_API.value,
+        LangBotToRuntimeAction.WEBHOOK_REQUEST.value,
         LangBotToRuntimeAction.BUILD_PLUGIN_PACKAGE.value,
         LangBotToRuntimeAction.GIT_SYNC_PLUGIN.value,
         LangBotToRuntimeAction.LIST_RUNNERS.value,
         LangBotToRuntimeAction.RUN_RUNNER.value,
         LangBotToRuntimeAction.APPLY_PLUGIN_INSTALLATION.value,
         LangBotToRuntimeAction.REMOVE_PLUGIN_INSTALLATION.value,
+        LangBotToRuntimeAction.TRIGGER_SCHEDULED_TASK.value,
     }
 )
 
@@ -90,6 +94,20 @@ LEGACY_OSS_PLUGIN_LIFECYCLE_ACTIONS = frozenset(
         LangBotToRuntimeAction.UPGRADE_PLUGIN.value,
     }
 )
+
+
+def _optional_tool_call_timeout(value: Any) -> float | None:
+    """Return the host-requested tool call timeout, or ``None`` for the default.
+
+    ``timeout_seconds`` is an optional ``call_tool`` field sent by newer
+    LangBot Core releases (``plugin.tool_call_timeout_seconds``). Older Core
+    releases omit it and keep the Runtime's built-in default.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return float(value)
 
 
 class ControlConnectionHandler(handler.Handler):
@@ -113,7 +131,9 @@ class ControlConnectionHandler(handler.Handler):
         @self.action(LangBotToRuntimeAction.SET_RUNTIME_CONFIG)
         async def set_runtime_config(data: dict[str, Any]) -> handler.ActionResponse:
             self.configure_runtime(RuntimeConfig.model_validate(data))
-            return handler.ActionResponse.success({"event_batch": True})
+            return handler.ActionResponse.success(
+                {"event_batch": True, "log_trace": True}
+            )
 
         @self.action(LangBotToRuntimeAction.RECONCILE_PLUGIN_INSTALLATIONS)
         async def reconcile_plugin_installations(
@@ -315,6 +335,30 @@ class ControlConnectionHandler(handler.Handler):
             )
             return handler.ActionResponse.success(result)
 
+        @self.action(LangBotToRuntimeAction.TRIGGER_SCHEDULED_TASK)
+        async def trigger_scheduled_task(
+            data: dict[str, Any],
+        ) -> handler.ActionResponse:
+            result = await self.context.plugin_mgr.trigger_scheduled_task(data)
+            return handler.ActionResponse.success(result)
+
+        @self.action(LangBotToRuntimeAction.WEBHOOK_REQUEST)
+        async def webhook_request(
+            data: dict[str, Any],
+        ) -> handler.ActionResponse:
+            for field in ("plugin_author", "plugin_name", "webhook_name", "request"):
+                if field not in data:
+                    return handler.ActionResponse.error(
+                        f"Missing required field: {field}"
+                    )
+            result = await self.context.plugin_mgr.handle_webhook_request(
+                data["plugin_author"],
+                data["plugin_name"],
+                data["webhook_name"],
+                data["request"],
+            )
+            return handler.ActionResponse.success(result)
+
         @self.action(LangBotToRuntimeAction.INSTALL_PLUGIN)
         async def install_plugin(
             data: dict[str, Any],
@@ -493,27 +537,36 @@ class ControlConnectionHandler(handler.Handler):
                         )
                     session_payload[field_name] = trusted_value
 
-            if query_uuid is None:
-                resp = await self.context.plugin_mgr.call_tool(
-                    tool_name,
-                    tool_parameters,
-                    session_payload,
-                    query_id,
-                    include_plugins,
-                )
-            else:
-                resp = await self.context.plugin_mgr.call_tool(
-                    tool_name,
-                    tool_parameters,
-                    session_payload,
-                    query_id,
-                    include_plugins,
-                    query_uuid=query_uuid,
-                )
+            call_kwargs: dict[str, Any] = {}
+            if query_uuid is not None:
+                call_kwargs["query_uuid"] = query_uuid
+            timeout = _optional_tool_call_timeout(data.get("timeout_seconds"))
+            if timeout is not None:
+                call_kwargs["timeout"] = timeout
+            resp = await self.context.plugin_mgr.call_tool(
+                tool_name,
+                tool_parameters,
+                session_payload,
+                query_id,
+                include_plugins,
+                **call_kwargs,
+            )
 
             return handler.ActionResponse.success(
                 {
                     "tool_response": resp,
+                }
+            )
+
+        @self.action(LangBotToRuntimeAction.LIST_PLUGIN_REGISTRATIONS)
+        async def list_plugin_registrations(
+            data: dict[str, Any],
+        ) -> handler.ActionResponse:
+            return handler.ActionResponse.success(
+                {
+                    "plugins": self.context.plugin_mgr.plugin_registrations(
+                        data.get("include_plugins")
+                    )
                 }
             )
 

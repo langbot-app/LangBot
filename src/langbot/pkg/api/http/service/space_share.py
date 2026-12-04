@@ -1,6 +1,6 @@
 """Share Workspace content to LangBot Space for review (LANG-439).
 
-Skills, remote MCP servers and prompts are packaged here, credentials are
+Skills, remote MCP servers, prompts and workflows are packaged here, credentials are
 removed before anything leaves the instance, and the submission is sent with
 the LangBot Account bound to the requesting member or the Workspace owner.
 Space re-validates everything; this module is the first line, not the only
@@ -9,12 +9,16 @@ one.
 
 from __future__ import annotations
 
+import base64
 import io
 import math
 import re
 import typing
 import zipfile
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from ...graph_secrets import credential_literals
+from ...secrets import is_sensitive_key
 
 if typing.TYPE_CHECKING:
     from ....core import app
@@ -28,6 +32,7 @@ SENSITIVE_KEY = re.compile(r'(auth|token|key|secret|password|passwd|cookie|sessi
 MAX_PROMPT_BYTES = 32 * 1024
 MAX_PROMPT_MESSAGES = 20
 MAX_SKILL_BYTES = 10 * 1024 * 1024
+MAX_ICON_BYTES = 2 * 1024 * 1024
 
 # High-confidence credential formats. A match blocks sharing until removed.
 _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -43,7 +48,7 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 # Personal data: a warning the user must acknowledge, not a block.
 _PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ('email', re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')),
+    ('email', re.compile(r'\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}\b')),
     ('phone', re.compile(r'(?<!\d)(?:\+?86[- ]?)?1[3-9]\d{9}(?!\d)')),
     ('private_url', re.compile(r'https?://(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)[^\s"\']*')),
 ]
@@ -90,7 +95,12 @@ def scan_text(text: str, *, where: str = '') -> list[dict]:
     for kind, pattern in _PII_PATTERNS:
         for m in pattern.finditer(text):
             findings.append({'kind': kind, 'severity': 'warn', 'where': where, 'excerpt': _mask(m.group(0))})
-    return findings[:50]
+    return _shown(findings)
+
+
+def _shown(findings: list[dict]) -> list[dict]:
+    """The findings to show. What blocks comes first, so the limit never hides it."""
+    return sorted(findings, key=lambda finding: finding['severity'] != 'block')[:50]
 
 
 def _mask(value: str) -> str:
@@ -354,7 +364,244 @@ def inspect_skill_zip(package: bytes) -> dict:
                 except (UnicodeDecodeError, KeyError):
                     continue
                 findings.extend(scan_text(text, where=info.filename))
-    return {'files': files, 'findings': findings[:50]}
+    return {'files': files, 'findings': _shown(findings)}
+
+
+WORKFLOW_SCHEMA = 'langbot-workflow-v1'
+MAX_WORKFLOW_BYTES = 256 * 1024
+MAX_WORKFLOW_NODES = 300
+MAX_WORKFLOW_EDGES = 600
+MAX_WORKFLOW_SETTINGS = 64
+_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
+# Config fields that point at something only this Workspace has.
+_BINDING_FIELDS = ('model_uuid', 'kb_uuid', 'bot_uuid', 'target_uuid', 'source_id')
+
+
+def _unbind(value: typing.Any) -> typing.Any:
+    """Drop Workspace ids (models, knowledge bases …) from an Agent definition."""
+    if isinstance(value, str):
+        return '' if _UUID.match(value.strip()) else value
+    if isinstance(value, list):
+        return [_unbind(item) for item in value if not (isinstance(item, str) and _UUID.match(item.strip()))]
+    if isinstance(value, dict):
+        return {key: _unbind(item) for key, item in value.items()}
+    return value
+
+
+_ID_KEY = re.compile(r'(^|_)(id|ids|uuid|uuids|qq)$')
+# Names of a person, chat or bot rather than of something public (a city, a feed).
+_ACCOUNT_KEY = re.compile(
+    r'(^|_)(user|group|member|chat|channel|guild|room|sender|target|operator|admin|owner|open|union|bot|account|person'
+    r'|friend|conversation|session|message|request|reminder|sales|staff|manager|customer|contact|receiver|recipient|boss)_?(id|ids|uuid|uuids|number)$|(^|_)qq$'
+)
+_ACCOUNT_LABEL = re.compile(
+    r'群号|群聊? ?ID|账号|帐号|賬號|帳號|QQ ?号|用户 ?ID|(group|user|chat|channel|account|admin) (id|number)', re.I
+)
+_ACCOUNT_WORD = re.compile(r'(^|_)(user|group|member|chat|channel|admin|owner|account|receiver|recipient)s?$')
+_ACCOUNT_REF = re.compile(r'\b(sender_id|group_id|chat_id|user_id|bot_uuid)\b')
+
+
+def _key(value: typing.Any) -> str:
+    return re.sub(r'[^a-z0-9]+', '_', re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', str(value or '')).lower()).strip('_')
+
+
+def _fixed(value: typing.Any) -> bool:
+    """Written out by the author, not read from a variable."""
+    if isinstance(value, list):
+        return any(_fixed(item) for item in value)
+    return value not in (None, '', True, False) and '{{' not in str(value)
+
+
+def _unbind_params(value: typing.Any, pattern: re.Pattern[str], path: str, cleared: list[str]) -> typing.Any:
+    """Empty ids of accounts, chats and Workspace resources in the parameters of an action."""
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            where = f'{path}.{key}'
+            if pattern.search(_key(key)) and not isinstance(item, dict) and _fixed(item):
+                if isinstance(item, list) and all(isinstance(entry, dict) for entry in item):
+                    result[key] = _unbind_params(item, pattern, where, cleared)
+                    continue
+                result[key] = [] if isinstance(item, list) else ''
+                cleared.append(where)
+            else:
+                result[key] = _unbind_params(item, pattern, where, cleared)
+        return result
+    if isinstance(value, list):
+        return [_unbind_params(item, pattern, path, cleared) for item in value]
+    if isinstance(value, str) and _UUID.match(value.strip()):
+        cleared.append(path)
+        return ''
+    return value
+
+
+def _clear_credentials(value: typing.Any, cleared: list[str], path: str) -> typing.Any:
+    """Empty the keys and tokens of a Runner's own settings."""
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if is_sensitive_key(key) and isinstance(item, str) and _fixed(item):
+                result[key] = ''
+                cleared.append(f'{path}.{key}')
+            else:
+                result[key] = _clear_credentials(item, cleared, f'{path}.{key}')
+        return result
+    if isinstance(value, list):
+        return [_clear_credentials(item, cleared, path) for item in value]
+    return value
+
+
+def _account_setting(item: dict) -> bool:
+    """Whether a setting holds accounts or chats of this Workspace, chosen or offered as a choice."""
+    kind = item.get('type', 'text')
+    if kind not in ('text', 'number', 'list', 'choice'):
+        return False
+    values = []
+    for value in (item.get('value'), item.get('options') if kind == 'choice' else None):
+        if _fixed(value):
+            values.extend(str(part).strip() for part in (value if isinstance(value, list) else [value]))
+    if not values:
+        return False
+    key = _key(item.get('key'))
+    if _ACCOUNT_KEY.search(key):
+        return True
+    # A plain "group" or "Account" may also be a type or a name; only clear what looks like an id.
+    parts = [part.strip() for value in values for part in re.split(r'[,，\s]+', value)]
+    if _ACCOUNT_LABEL.search(str(item.get('label') or '')):
+        # "Account type: enterprise" names a kind; an account itself carries digits or an @.
+        return any(re.fullmatch(r'[\w@.+:-]{4,}', part, re.A) and re.search(r'\d|@', part) for part in parts)
+    return _ACCOUNT_WORD.search(key) is not None and any(re.search(r'\d{5,}', part) for part in parts)
+
+
+def _strings(value: typing.Any, path: str):
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _strings(item, f'{path}.{key}')
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _strings(item, f'{path}[{index}]')
+
+
+def build_workflow_payload(workflow: dict, *, language: str = '') -> tuple[dict, list[dict]]:
+    """A shareable copy of a workflow: no secrets, no Workspace bindings.
+
+    Returns (payload, findings); ``findings`` holds credentials (block) and
+    personal data (warn) still written inside the steps.
+    """
+    import copy
+    import json
+
+    graph = copy.deepcopy(workflow.get('graph') or {})
+    nodes = graph.get('nodes') if isinstance(graph, dict) else None
+    if not isinstance(nodes, list) or not nodes or not isinstance(graph.get('edges'), list):
+        raise ShareError('The workflow has no steps to share')
+    if len(nodes) > MAX_WORKFLOW_NODES:
+        raise ShareError(f'A shared workflow can have at most {MAX_WORKFLOW_NODES} steps')
+    if len(graph['edges']) > MAX_WORKFLOW_EDGES:
+        raise ShareError(f'A shared workflow can have at most {MAX_WORKFLOW_EDGES} connections')
+    if len(graph.get('settings') or []) > MAX_WORKFLOW_SETTINGS:
+        raise ShareError(f'A shared workflow can have at most {MAX_WORKFLOW_SETTINGS} settings')
+    if not any(isinstance(node, dict) and node.get('type') == 'start' for node in nodes):
+        raise ShareError('The workflow has no trigger')
+    cleared: list[dict] = []
+    for node in nodes:
+        if not isinstance(node, dict) or not isinstance(node.get('config'), dict):
+            raise ShareError('The workflow graph is invalid')
+        config = node['config']
+        if node.get('type') == 'start':
+            config.pop('secret', None)
+            # Who a schedule writes to is this Workspace's business.
+            if config.get('targets'):
+                config['targets'] = []
+                cleared.append({'node_id': node.get('id'), 'field': 'targets'})
+            # A command limited to some bots: whoever installs it picks theirs.
+            if config.get('bots') and config['bots'] != 'all':
+                config['bots'] = []
+                cleared.append({'node_id': node.get('id'), 'field': 'bots'})
+        if node.get('type') == 'table' and _fixed(config.get('table')):
+            config['table'] = ''
+            cleared.append({'node_id': node.get('id'), 'field': 'table'})
+        if node.get('type') in ('platform', 'operation', 'tool') and config.get('params'):
+            # A tool may take public ids (a city, a video); the other two only take LangBot's.
+            pattern = _ACCOUNT_KEY if node['type'] == 'tool' else _ID_KEY
+            paths: list[str] = []
+            config['params'] = _unbind_params(config['params'], pattern, 'params', paths)
+            cleared.extend({'node_id': node.get('id'), 'field': path} for path in paths)
+        for field in _BINDING_FIELDS:
+            if config.get(field) and '{{' not in str(config[field]):
+                config[field] = ''
+                cleared.append({'node_id': node.get('id'), 'field': field})
+        if node.get('type') == 'agent' and isinstance(config.get('agent'), dict):
+            agent = config['agent']
+            if isinstance(agent.get('runner_config'), dict):
+                paths = []
+                agent['runner_config'] = {
+                    runner: _clear_credentials(_unbind(values), paths, 'runner_config')
+                    for runner, values in agent['runner_config'].items()
+                }
+                cleared.extend({'node_id': node.get('id'), 'field': path} for path in paths)
+        if node.get('type') == 'send' and config.get('target_id') and '{{' not in str(config['target_id']):
+            config['target_id'] = ''
+            cleared.append({'node_id': node.get('id'), 'field': 'target_id'})
+    settings = []
+    for item in graph.get('settings') or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get('type') == 'secret':
+            item = {**item, 'value': ''}
+        elif _account_setting(item):
+            fields = ('value', 'options') if item.get('type') == 'choice' else ('value',)
+            item = {**item, **{field: [] if isinstance(item.get(field), list) else '' for field in fields}}
+            cleared.append({'node_id': '', 'field': f'settings.{item.get("key")}'})
+        settings.append(item)
+    if 'settings' in graph:
+        graph['settings'] = settings
+    payload = {
+        'schema': WORKFLOW_SCHEMA,
+        'emoji': str(workflow.get('emoji') or '')[:16],
+        'language': str(language or '')[:16],
+        'timezone': str(workflow.get('timezone') or '')[:64],
+        'graph': graph,
+    }
+    if len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_WORKFLOW_BYTES:
+        raise ShareError('The workflow is larger than 256 KB')
+    findings: list[dict] = []
+    for path, text in _strings(graph, 'graph'):
+        findings.extend(scan_text(text, where=path))
+    for path, name, severity in credential_literals(graph):
+        findings.append({'kind': 'credential', 'severity': severity, 'where': path, 'excerpt': str(name)[:64]})
+    for index, node in enumerate(nodes):
+        for case in node['config'].get('cases') or [] if node.get('type') == 'condition' else []:
+            for rule in (case.get('rules') if isinstance(case, dict) else None) or []:
+                if isinstance(rule, dict) and _ACCOUNT_REF.search(str(rule.get('left'))) and _fixed(rule.get('right')):
+                    where = f'graph.nodes[{index}].config.cases'
+                    excerpt = _mask(str(rule['right']))
+                    findings.append({'kind': 'account', 'severity': 'warn', 'where': where, 'excerpt': excerpt})
+    return {'payload': payload, 'cleared': cleared}, _shown(findings)
+
+
+def decode_share_icon(value: typing.Any) -> bytes | None:
+    """Decode the optional listing icon, sent as a base64 data URL."""
+    if value is None or value == '':
+        return None
+    invalid = 'The icon must be a PNG, JPEG, WebP or GIF image up to 2 MB'
+    if not isinstance(value, str) or not value.startswith('data:') or ';base64,' not in value[:64]:
+        raise ShareError(invalid)
+    encoded = value.split(';base64,', 1)[1]
+    if len(encoded) > (MAX_ICON_BYTES + 2) // 3 * 4:
+        raise ShareError(invalid)
+    try:
+        icon = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise ShareError(invalid) from None
+    is_image = icon.startswith((b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff', b'GIF87a', b'GIF89a')) or (
+        icon[:4] == b'RIFF' and icon[8:12] == b'WEBP'
+    )
+    if not is_image or len(icon) > MAX_ICON_BYTES:
+        raise ShareError(invalid)
+    return icon
 
 
 def validate_share_metadata(data: dict, *, require_name: bool = True) -> dict:

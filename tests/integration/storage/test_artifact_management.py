@@ -79,7 +79,12 @@ async def test_manager_key_is_private_and_conflicting_batch_does_not_partly_publ
         row = (await uow.execute(sa.select(Artifact.manager_type).where(Artifact.id == second['id']))).one()
     assert row.manager_type is None and not await _pins(case, second['id'])
     await case.a.app.artifact_service.release(manager, first['id'])
-    repeated = await case.b.app.artifact_service.commit_run_outputs(run, [first['id']], manager_context=manager)
+    third = await _create(case, run, 'third.bin')
+    repeated = await case.b.app.artifact_service.commit_run_outputs(
+        run, [first['id'], third['id']], manager_context=manager
+    )
+    assert [entry['id'] for entry in repeated] == [first['id'], third['id']]
+    assert repeated[1]['lifecycle'] == 'persistent' and len(await _pins(case, third['id'])) == 1
     assert repeated[0]['lifecycle'] == 'temporary' and not await _pins(case, first['id'])
     assert await case.b.app.artifact_service.expire_run_outputs(run) == 1
     assert (await case.b.app.artifact_service.get(manager, first['id']))['expires_at'] == repeated[0]['expires_at']
@@ -283,15 +288,15 @@ async def test_late_upload_and_publication_cannot_outlive_run_lease(artifact_rep
     monkeypatch.setattr(artifact_module, '_now', now)
     outputs = [await _create(case, run, name) for name in ('first.bin', 'last.bin')]
     ids = sorted(output['id'] for output in outputs)
-    row = service._row
+    rows_fn = service._rows
 
     async def lease_expires_after_batch_lock(*args, **kwargs):
-        result = await row(*args, **kwargs)
-        if kwargs.get('run_read') and kwargs.get('lock') and result['id'] == ids[-1]:
+        result = await rows_fn(*args, **kwargs)
+        if kwargs.get('run_read') and kwargs.get('lock') and ids[-1] in result:
             monkeypatch.setattr(artifact_module, '_now', lambda: late)
         return result
 
-    monkeypatch.setattr(service, '_row', lease_expires_after_batch_lock)
+    monkeypatch.setattr(service, '_rows', lease_expires_after_batch_lock)
     with pytest.raises(ArtifactError) as failure:
         await service.commit_run_outputs(run, ids, manager_context=case.context)
     assert failure.value.error_code == 'artifact_run_not_active'

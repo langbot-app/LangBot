@@ -4,6 +4,8 @@ import typing
 
 import quart
 
+from .....cloud.message_quota import message_quota_display, message_quota_status
+
 from ...authz import Permission, permissions_for_role
 from ...context import PrincipalType, RequestContext
 from ...service.user import AccountExistsLoginRequiredError, ControlPlaneDirectoryRequiredError
@@ -15,7 +17,13 @@ from .....workspace.invitation_delivery import InvitationDeliveryService
 from .....operation_trace import service as settings_service
 from .. import group
 from .....i18n import SUPPORTED_LANGUAGES
-from .....i18n.workspace import get_workspace_language, set_workspace_language
+from .....i18n.workspace import (
+    DEFAULT_TIMEZONE,
+    get_workspace_language,
+    get_workspace_timezone_setting,
+    set_workspace_language,
+    set_workspace_timezone,
+)
 
 
 def _workspace_payload(workspace: Workspace) -> dict[str, typing.Any]:
@@ -105,6 +113,15 @@ class WorkspacesRouterGroup(group.RouterGroup):
             return await sandbox_operation('workspace.sandbox.update', request_context, await quart.request.get_json())
 
         @self.route(
+            '/current/sandbox',
+            methods=['DELETE'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.WORKSPACE_UPDATE,
+        )
+        async def reset_sandbox(request_context: RequestContext):
+            return await sandbox_operation('workspace.sandbox.reset', request_context, {})
+
+        @self.route(
             '/current/sandbox/check',
             methods=['POST'],
             auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
@@ -149,6 +166,31 @@ class WorkspacesRouterGroup(group.RouterGroup):
                 return self.http_status(400, 'invalid_language', 'Unsupported Workspace language')
             locale = await set_workspace_language(self.ap, request_context.workspace_uuid, locale)
             return self.success(data={'language': locale})
+
+        @self.route(
+            '/current/timezone',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.WORKSPACE_VIEW,
+        )
+        async def get_timezone(request_context: RequestContext):
+            configured = await get_workspace_timezone_setting(self.ap, request_context.workspace_uuid, refresh=True)
+            return self.success(data={'timezone': configured or DEFAULT_TIMEZONE, 'configured': configured is not None})
+
+        @self.route(
+            '/current/timezone',
+            methods=['PUT'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.WORKSPACE_UPDATE,
+        )
+        async def update_timezone(request_context: RequestContext):
+            body = await quart.request.get_json()
+            value = body.get('timezone') if isinstance(body, dict) else None
+            try:
+                value = await set_workspace_timezone(self.ap, request_context.workspace_uuid, value)
+            except ValueError:
+                return self.http_status(400, 'invalid_timezone', 'Unknown time zone')
+            return self.success(data={'timezone': value, 'configured': True})
 
         @self.route('/bootstrap', methods=['GET'], auth_type=group.AuthType.ACCOUNT_TOKEN)
         async def _(account) -> typing.Any:
@@ -200,6 +242,10 @@ class WorkspacesRouterGroup(group.RouterGroup):
                 )
             return self.http_status(403, 'edition_limit', 'This edition supports one Workspace per instance')
 
+        @self.route('/current/message-quota', methods=['GET'], permission=Permission.WORKSPACE_VIEW)
+        async def _(request_context: RequestContext) -> typing.Any:
+            return self.success(data=await message_quota_status(self.ap, request_context.workspace_uuid))
+
         @self.route('/current', methods=['GET'], permission=Permission.WORKSPACE_VIEW)
         async def _(request_context: RequestContext) -> typing.Any:
             membership = quart.g.workspace_membership
@@ -207,6 +253,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
             plan_name: str | None = None
             limitation = None
             current_plan = None
+            quota = await message_quota_display(self.ap, request_context.workspace_uuid)
             resolver = getattr(self.ap, 'entitlement_resolver', None)
             if workspace.source == WorkspaceSource.CLOUD_PROJECTION.value and resolver is not None:
                 entitlement = await resolver.resolve(
@@ -245,6 +292,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
                         'placement_generation': request_context.placement_generation,
                         'plan_name': plan_name,
                         'current_plan': current_plan,
+                        'message_quota': quota,
                         'limitation': limitation,
                     }
                 )
@@ -263,6 +311,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
                     'placement_generation': request_context.placement_generation,
                     'plan_name': plan_name,
                     'current_plan': current_plan,
+                    'message_quota': quota,
                     'limitation': limitation,
                 }
             )

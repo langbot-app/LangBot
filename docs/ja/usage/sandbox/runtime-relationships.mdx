@@ -21,12 +21,14 @@ LangBot には **プラグイン、MCP、Skills、サンドボックス** とい
 | MCP サーバー | LangBot MCP Loader（stdio モードは Box がホスト） | ツールが利用可能ツール一覧に直接入る | 既存の MCP サービスに接続したいとき |
 | プラグイン | Plugin Runtime | プラグインシステムから能力が公開される | 長期的な機能、設定ページ／イベント監視／ナレッジコンポーネントが必要なとき |
 
-## パイプラインへのバインド
+## チャットへのバインド
 
-Skills、MCP サーバー、プラグインはすべて **パイプライン拡張** に属します。WebUI でインストール／作成した後、パイプライン拡張設定で有効化範囲を決定する必要があります。
+Skills、MCP サーバー、プラグインはすべて **チャット拡張** に属します。WebUI でインストール／作成した後、チャットの拡張設定で有効化範囲を決定する必要があります。
 
 - すべての拡張を有効化する、または
 - 指定した拡張のみをバインドする
+
+チャットでのプラグインのバインドは AI がそのツールを呼び出すことを許可するだけです。プラグインのコマンドとイベントリスナーはボットの「イベントルーティング → プラグイン」で有効にします。
 
 Skills のバインドは Agent が **どの Skill を見えるか** を決定します（`<available_skills>` 一覧に影響）。具体的な Skill 内容は Agent が `activate` を呼び出した後にのみ注入されます。
 
@@ -38,11 +40,11 @@ Box API、Agent ツール、セッションスコープ、ライフサイクル�
 
 | 症状 | まず確認すること |
 |------|---------|
-| Agent に `exec/read/write` ツールがない | `box.enabled`、バックエンドが利用可能か、パイプラインが組み込み Agent を使用しているか |
-| Skill 一覧が空 | Box Runtime の状態、`box.local.skills_root`、パイプラインのバインド |
-| stdio MCP の起動に失敗 | Box Runtime の状態、MCP コマンドと環境変数、起動タイムアウト |
-| Docker デプロイでサンドボックスが起動しない | `langbot_box` が `docker.sock` をマウントしているか、Box ルートディレクトリのパスが一致しているか |
-| ファイル読み書きに失敗 | `box.local.host_root`、`box.local.allowed_mount_roots` |
+| Agent に `exec/read/write` ツールがない | `box.enabled`、バックエンドが利用可能か、チャットが組み込み Agent を使用しているか |
+| Skill 一覧が空 | Core Skill リポジトリ（`skills.*`）、チャットのバインド |
+| stdio MCP の起動に失敗 | Box Runtime の状態、MCP コマンドと環境変数、起動タイムアウト（削除された `box.host_path` が設定されていないか確認） |
+| Docker デプロイでサンドボックスが起動しない | `langbot_box` が `docker.sock` をマウントしているか、`LANGBOT_BOX_ROOT` がホストマウントパスと一致しているか |
+| ファイル読み書きに失敗 | Box Runtime 接続状態、ワークスペースクォータ（`box.local.workspace_quota_mb`）、書き込み権限（`offline_readonly` は読み取り専用） |
 | バックエンド選択が効かない | `BOX__BACKEND` が `langbot_box` ではなく `langbot` サービスに設定されているか確認 |
 | Host バックエンドが利用できない | システムが POSIX で、`PATH` に `sh` があることを確認。Windows では WSL を使用 |
 | 外部 Host Box への接続が拒否される | LangBot と Box Runtime に同じ `LANGBOT_BOX_CONTROL_TOKEN` を設定 |

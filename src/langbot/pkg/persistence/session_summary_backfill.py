@@ -9,12 +9,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql, sqlite
 
 from ..entity.persistence.agent_run import AgentRun
 from ..entity.persistence.event_log import EventLog
 from ..entity.persistence.metadata import WorkspaceMetadata
 from ..entity.persistence.monitoring import MonitoringMessage
+from .dialect import json_text, upsert_insert
 from .session_summary_reader import SessionScope
 from .session_summary_writer import SessionSummaryWriter, ingress_summary_change, message_summary_change
 
@@ -60,8 +60,10 @@ async def initialize_application_summaries(ap):
         await require_application_initialized(ap)
         return
 
+    from functools import partial
+
     backfill = SessionSummaryBackfill(
-        ap.monitoring_service._summary_session, ap.persistence_mgr.get_db_engine().dialect.name
+        partial(ap.monitoring_service._summary_session, write=True), ap.persistence_mgr.get_db_engine()
     )
     for binding in await ap.workspace_service.list_active_execution_bindings():
         workspace = binding.workspace_uuid
@@ -76,20 +78,18 @@ async def initialize_application_summaries(ap):
 
 
 class SessionSummaryBackfill:
-    def __init__(self, session_scope: SessionScope, dialect: str):
+    def __init__(self, session_scope: SessionScope, dialect: object):
         self._session_scope = session_scope
         self._dialect = dialect
-        self._insert = {'postgresql': postgresql.insert, 'sqlite': sqlite.insert}[dialect]
         self._writer = SessionSummaryWriter(dialect)
 
     def _json_text(self, column, key):
-        expression = sa.type_coerce(column, sa.JSON) if self._dialect == 'sqlite' else sa.cast(column, sa.JSON)
         relevant = sa.and_(
             EventLog.source == 'platform',
             EventLog.event_type == 'message.received',
             sa.func.length(column) <= JSON_LIMIT,
         )
-        return sa.case((relevant, expression[key].as_string()), else_=None)
+        return sa.case((relevant, json_text(self._dialect, column, key)), else_=None)
 
     async def run_batch(self, workspace: str, batch_size: int = BATCH_SIZE) -> bool:
         """Commit at most one page and its cursor atomically; return completion."""
@@ -97,7 +97,7 @@ class SessionSummaryBackfill:
             raise ValueError(f'batch_size must be between 1 and {BATCH_SIZE}')
         async with self._session_scope(workspace) as session:
             await session.execute(
-                self._insert(WorkspaceMetadata)
+                upsert_insert(self._dialect, WorkspaceMetadata)
                 .values(
                     workspace_uuid=workspace,
                     key=CURSOR_KEY,
@@ -267,7 +267,7 @@ async def _main(args):
             )
             if not {'session_id', 'covered', 'timestamp'} <= columns:
                 raise ValueError('Apply migration 0040_session_summaries before initializing summaries')
-        backfill = SessionSummaryBackfill(scope, engine.dialect.name)
+        backfill = SessionSummaryBackfill(scope, engine)
         for workspace in args.workspace:
             while not await backfill.run_batch(workspace):
                 await asyncio.sleep(0)

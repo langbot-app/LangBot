@@ -8,7 +8,7 @@ import unittest
 
 import yaml
 
-from scripts.p0_acceptance_scope import select
+from scripts.build.p0_acceptance_scope import select
 
 
 class TestP0Scope(unittest.TestCase):
@@ -16,15 +16,22 @@ class TestP0Scope(unittest.TestCase):
         workflow = yaml.safe_load(
             (Path(__file__).resolve().parents[2] / '.github/workflows/core-smoke.yml').read_text()
         )
-        smoke = workflow['jobs']['smoke']
-        self.assertEqual(smoke['needs'], 'p0')
-        self.assertEqual(smoke['if'], 'always()')
-        gate = smoke['steps'][0]
+        jobs = workflow['jobs']
+        self.assertNotIn('needs', jobs['smoke'])
+        verdict = jobs['verdict']
+        self.assertEqual(verdict['name'], 'Core smoke (60s)')
+        self.assertEqual(set(verdict['needs']), {'p0', 'smoke'})
+        self.assertEqual(verdict['if'], 'always()')
+        gate = verdict['steps'][0]
         self.assertEqual(gate['env']['P0_RESULT'], '${{ needs.p0.result }}')
-        for state in ('success', 'failure', 'cancelled', 'skipped', ''):
-            with self.subTest(state=state):
-                result = subprocess.run(['bash', '-c', gate['run']], env={'P0_RESULT': state})
-                self.assertEqual(result.returncode == 0, state == 'success')
+        self.assertEqual(gate['env']['SMOKE_RESULT'], '${{ needs.smoke.result }}')
+        for key in gate['env']:
+            for state in ('success', 'failure', 'cancelled', 'skipped', ''):
+                with self.subTest(job=key, state=state):
+                    env = dict.fromkeys(gate['env'], 'success')
+                    env[key] = state
+                    result = subprocess.run(['bash', '-c', gate['run']], env=env)
+                    self.assertEqual(result.returncode == 0, state == 'success')
 
     def test_backend_changes_never_escape_acceptance(self):
         for path in (
@@ -58,7 +65,9 @@ class TestP0Scope(unittest.TestCase):
     def test_rename_to_docs_keeps_the_backend_source(self):
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as directory:
-            repo = Path(directory)
+            base_dir = Path(directory)
+            repo = base_dir / 'repo'
+            repo.mkdir()
 
             def git(*args):
                 return subprocess.check_output(
@@ -90,7 +99,7 @@ class TestP0Scope(unittest.TestCase):
             git('commit', '-qm', 'move backend out of src')
             output = repo / 'changes'
             subprocess.run(
-                [sys.executable, str(root / 'scripts/p0_acceptance_scope.py')],
+                [sys.executable, str(root / 'scripts/build/p0_acceptance_scope.py')],
                 cwd=repo,
                 env={
                     **os.environ,
@@ -137,3 +146,119 @@ class TestP0Scope(unittest.TestCase):
                     text=True,
                 )
                 self.assertEqual(result.returncode == 0, expected, result.stderr)
+
+    def test_synthetic_pr_merge_ignores_stale_base_commits_on_target_branch(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            base_dir = Path(directory)
+            repo = base_dir / 'repo'
+            repo.mkdir()
+
+            def git(*args):
+                return subprocess.check_output(
+                    [
+                        'git',
+                        '-c',
+                        'user.name=P0 Test',
+                        '-c',
+                        'user.email=p0@example.invalid',
+                        *args,
+                    ],
+                    cwd=repo,
+                    text=True,
+                ).strip()
+
+            git('init', '-q')
+            git('commit', '--allow-empty', '-qm', 'old base')
+            old_base = git('rev-parse', 'HEAD')
+
+            git('checkout', '-qb', 'pr-branch', old_base)
+            doc = repo / 'docs/en/guide.mdx'
+            doc.parent.mkdir(parents=True)
+            doc.write_text('# guide\n')
+            git('add', '.')
+            git('commit', '-qm', 'docs only')
+            pr_head = git('rev-parse', 'HEAD')
+
+            git('checkout', '-qb', 'target-branch', old_base)
+            src = repo / 'src/langbot/pkg/core/app.py'
+            src.parent.mkdir(parents=True)
+            src.write_text('APP = 1\n')
+            git('add', '.')
+            git('commit', '-qm', 'unrelated target commit')
+            git('merge', '--no-ff', '-m', 'Merge PR into current target', pr_head)
+            merge_head = git('rev-parse', 'HEAD')
+
+            output = base_dir / 'changes'
+            subprocess.run(
+                [sys.executable, str(root / 'scripts/build/p0_acceptance_scope.py')],
+                cwd=repo,
+                env={
+                    **os.environ,
+                    'EVENT_NAME': 'pull_request',
+                    'BASE_SHA': old_base,
+                    'HEAD_SHA': merge_head,
+                    'PR_HEAD_SHA': pr_head,
+                    'GITHUB_OUTPUT': str(output),
+                },
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(
+                set(output.read_text().splitlines()),
+                {'persistence=false', 'permissions=false', 'image=false'},
+            )
+
+            # Target branch force-push: BASE_SHA is not an ancestor of p1, so
+            # P0 falls back to BASE_SHA..HEAD instead of narrowing.
+            git('checkout', '--orphan', 'rewritten-target')
+            git('rm', '-rfq', '.')
+            dockerfile = repo / 'Dockerfile'
+            dockerfile.write_text('FROM scratch\n')
+            git('add', '.')
+            git('commit', '-qm', 'rewritten base')
+            rewritten_base = git('rev-parse', 'HEAD')
+            git('checkout', '-q', 'target-branch')
+
+            output.unlink()
+            subprocess.run(
+                [sys.executable, str(root / 'scripts/build/p0_acceptance_scope.py')],
+                cwd=repo,
+                env={
+                    **os.environ,
+                    'EVENT_NAME': 'pull_request',
+                    'BASE_SHA': rewritten_base,
+                    'HEAD_SHA': merge_head,
+                    'PR_HEAD_SHA': pr_head,
+                    'GITHUB_OUTPUT': str(output),
+                },
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(
+                set(output.read_text().splitlines()),
+                {'persistence=true', 'permissions=true', 'image=true'},
+            )
+
+            # Shallow clone / unavailable base commit fails open to all P0 suites.
+            shallow = base_dir / 'shallow'
+            subprocess.check_output(['git', 'clone', '--depth', '1', f'file://{repo}', str(shallow)], text=True)
+            shallow_output = base_dir / 'shallow-changes'
+            subprocess.run(
+                [sys.executable, str(root / 'scripts/build/p0_acceptance_scope.py')],
+                cwd=shallow,
+                env={
+                    **os.environ,
+                    'EVENT_NAME': 'pull_request',
+                    'BASE_SHA': old_base,
+                    'HEAD_SHA': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=shallow, text=True).strip(),
+                    'PR_HEAD_SHA': pr_head,
+                    'GITHUB_OUTPUT': str(shallow_output),
+                },
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(
+                set(shallow_output.read_text().splitlines()),
+                {'persistence=true', 'permissions=true', 'image=true'},
+            )

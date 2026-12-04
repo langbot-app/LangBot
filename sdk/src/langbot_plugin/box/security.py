@@ -14,13 +14,9 @@ BOX_CONTROL_TOKEN_HEADER = "X-LangBot-Box-Control-Token"
 BOX_INSTANCE_HEADER = "X-LangBot-Instance-Id"
 BOX_WORKSPACE_HEADER = "X-LangBot-Workspace-Id"
 BOX_PLACEMENT_GENERATION_HEADER = "X-LangBot-Placement-Generation"
-BOX_SHARED_WORKSPACE_PROBE_PREFIX = ".langbot-box-volume-probe-"
 CONTROL_TOKEN_MIN_LENGTH = 32
 
 _INSTANCE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_SHARED_WORKSPACE_PROBE_PATTERN = re.compile(
-    rf"^{re.escape(BOX_SHARED_WORKSPACE_PROBE_PREFIX)}[a-f0-9]{{32}}$"
-)
 
 _BLOCKED_HOST_PATHS_POSIX = frozenset(
     {
@@ -71,20 +67,6 @@ def validate_control_token(value: str) -> str:
             f"{CONTROL_TOKEN_MIN_LENGTH} characters"
         )
     return token
-
-
-def validate_shared_workspace_probe_name(value: str) -> str:
-    """Validate the opaque basename used for one shared-volume challenge.
-
-    The Box Runtime never accepts a path for this host-control operation.  A
-    fixed prefix and a high-entropy lowercase hex suffix keep the one allowed
-    filename shape narrow enough to use safely with ``openat``/``O_NOFOLLOW``.
-    """
-
-    name = str(value or "").strip()
-    if not _SHARED_WORKSPACE_PROBE_PATTERN.fullmatch(name):
-        raise ValueError("Invalid Box shared Workspace probe basename")
-    return name
 
 
 def _validate_host_path(host_path: str, field_name: str) -> None:

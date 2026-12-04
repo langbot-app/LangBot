@@ -16,6 +16,7 @@ from langbot_plugin.runtime.io import connection
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.runtime.plugin.container import PluginContainer, ComponentContainer
 from langbot_plugin.runtime.io.handler import Handler
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 from langbot_plugin.api.entities import events
 from langbot_plugin.api.definition.components.base import NoneComponent
 from langbot_plugin.api.definition.components.common.event_listener import EventListener
@@ -39,9 +40,15 @@ from langbot_plugin.api.definition.components.page import (
     PageResponse,
 )
 from langbot_plugin.api.definition.components.parser.parser import Parser
-from langbot_plugin.utils import git_sync as git_sync_util
+from langbot_plugin.api.definition.components.webhook import (
+    Webhook,
+    WebhookRequest,
+    WebhookResponse,
+)
 from langbot_plugin.utils import packaging as packaging_util
 from langbot_plugin.api.entities.builtin.rag.context import RetrievalContext
+from langbot_plugin.api.entities.context import ScheduledTaskContext
+from langbot_plugin.api.definition.plugin import BasePlugin
 from langbot_plugin.api.entities.builtin.rag.models import (
     IngestionContext,
     ParseContext,
@@ -242,11 +249,23 @@ class PluginRuntimeHandler(Handler):
             self._slot_containers.pop(binding.installation_uuid, None)
             return ActionResponse.success({})
 
+        def describe_container(container, request):
+            payload = container.model_dump()
+            if request.get("include_registered_events") is True:
+                payload["registered_events"] = sorted(
+                    {
+                        event.__name__
+                        for component in container.components
+                        if isinstance(component.component_instance, EventListener)
+                        for event in component.component_instance.registered_handlers
+                    }
+                )
+            return payload
+
         @self.action(RuntimeToPluginAction.GET_PLUGIN_SLOT_CONTAINER)
         async def get_plugin_slot_container(
             data: dict[str, typing.Any],
         ) -> ActionResponse:
-            del data
             binding = self.current_action_context
             if not isinstance(binding, InstallationBinding):
                 raise ValueError("Shared slot lookup requires InstallationBinding")
@@ -258,7 +277,9 @@ class PluginRuntimeHandler(Handler):
                     "enabled": container.enabled,
                     "priority": container.priority,
                     "plugin_config": thaw_config(container.plugin_config),
-                    "plugin_container": container.plugin_container.model_dump(),
+                    "plugin_container": describe_container(
+                        container.plugin_container, data
+                    ),
                 }
             )
 
@@ -268,7 +289,41 @@ class PluginRuntimeHandler(Handler):
 
         @self.action(RuntimeToPluginAction.GET_PLUGIN_CONTAINER)
         async def get_plugin_container(data: dict[str, typing.Any]) -> ActionResponse:
-            return ActionResponse.success(self.plugin_container.model_dump())
+            return ActionResponse.success(
+                describe_container(self.plugin_container, data)
+            )
+
+        @self.action(RuntimeToPluginAction.TRIGGER_SCHEDULED_TASK)
+        async def trigger_scheduled_task(data: dict[str, typing.Any]) -> ActionResponse:
+            """Invoke one declared plugin scheduled-task handler."""
+            handler_key = str(data.get("handler_key") or "").strip()
+            if not handler_key:
+                return ActionResponse.error("handler_key is required")
+            plugin = self.plugin_container.plugin_instance
+            if not isinstance(plugin, BasePlugin):
+                return ActionResponse.error("Plugin is not initialized")
+            callback = plugin.get_schedule_handler(handler_key)
+            if callback is None:
+                return ActionResponse.error("scheduled handler not found")
+            context = ScheduledTaskContext.model_validate(
+                {
+                    key: data.get(key)
+                    for key in (
+                        "task_uuid",
+                        "run_uuid",
+                        "occurrence_key",
+                        "handler_key",
+                        "payload",
+                        "trigger_source",
+                        "scheduled_for",
+                        "attempt",
+                    )
+                }
+            )
+            result = await callback(context)
+            if hasattr(result, "model_dump"):
+                result = result.model_dump(mode="json")
+            return ActionResponse.success({"result": result})
 
         @self.action(RuntimeToPluginAction.GET_PLUGIN_ICON)
         async def get_plugin_icon(data: dict[str, typing.Any]) -> ActionResponse:
@@ -363,6 +418,27 @@ class PluginRuntimeHandler(Handler):
             return ActionResponse.success(
                 PageResponse.fail(f"Page '{page_id}' not found").model_dump()
             )
+
+        @self.action(RuntimeToPluginAction.WEBHOOK_REQUEST)
+        async def webhook_request(data: dict[str, typing.Any]) -> ActionResponse:
+            """Handle one public webhook request routed by LangBot."""
+            webhook_name = data.get("webhook_name", "")
+            for component in self.plugin_container.components:
+                if component.manifest.kind != Webhook.__kind__:
+                    continue
+                if component.manifest.metadata.name != webhook_name:
+                    continue
+                if not isinstance(component.component_instance, Webhook):
+                    return ActionResponse.success({"error": "webhook_not_initialized"})
+                request = WebhookRequest.from_wire(data.get("request") or {})
+                try:
+                    result = await component.component_instance.handle(request)
+                    response = WebhookResponse.coerce(result).to_wire()
+                except Exception:
+                    logger.exception("Webhook %s failed", webhook_name)
+                    return ActionResponse.success({"error": "webhook_handler_failed"})
+                return ActionResponse.success({"response": response})
+            return ActionResponse.success({"error": "webhook_not_found"})
 
         @self.action(RuntimeToPluginAction.EMIT_EVENT)
         async def emit_event(data: dict[str, typing.Any]) -> ActionResponse:
@@ -651,6 +727,12 @@ class PluginRuntimeHandler(Handler):
             In debug mode (when shutdown_callback is set), this will trigger reconnection.
             In production mode, this will just acknowledge the shutdown.
             """
+            # The host closes its end of the stdio pipe immediately after the
+            # acknowledgement. Mark the plugin-side reader before scheduling
+            # any asynchronous cleanup so that the resulting EOF is treated as
+            # the expected end of a graceful shutdown.
+            if isinstance(self.conn, StdioConnection):
+                self.conn.expecting_eof = True
             if self.shutdown_callback is not None:
                 if self._shutdown_task is None or self._shutdown_task.done():
                     self._shutdown_task = asyncio.create_task(self.shutdown_callback())
@@ -938,6 +1020,8 @@ class PluginRuntimeHandler(Handler):
         async def git_sync_plugin(data: dict[str, typing.Any]) -> ActionResponse:
             """Commit and push the plugin working directory to GitHub."""
 
+            from langbot_plugin.utils import git_sync as git_sync_util
+
             plugin_root = os.getcwd()
             try:
                 extra_files, overrides = _icon_extra_files(_manifest_overrides(data))
@@ -1044,6 +1128,7 @@ class PluginRuntimeHandler(Handler):
             {
                 "plugin_container": self.plugin_container.model_dump(),
                 "prod_mode": prod_mode,
+                "log_trace": True,
                 "plugin_debug_key": plugin_debug_key,
                 "registration_capability": (
                     registration_capability if prod_mode else ""

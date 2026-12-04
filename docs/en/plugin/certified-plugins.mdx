@@ -41,7 +41,7 @@ The test is a single question: **certification only makes sense if your code gen
 After review passes:
 
 - The artifact is signed and installed in **shared mode**; multiple installations of the same digest share one Worker.
-- That Worker holds one `BasePlugin` object and one instance per declared component manifest (EventListener, Tool, Command, KnowledgeEngine, Parser, Page, Runner).
+- That Worker holds one `BasePlugin` object and one instance per declared component manifest (EventListener, Tool, Command, KnowledgeEngine, Parser, Page, Webhook, Runner).
 - Each installation adds only a lightweight layer of configuration, authority and lifecycle context; the active one is selected per call.
 - You receive the Certified Plugin badge.
 - Self-hosted OSS ships without a certification issuer public key, so a certified artifact still runs dedicated on self-hosted instances.
@@ -101,9 +101,9 @@ A Workspace installs each plugin once, but that single installation is reused by
 
 | Component kind | What reuses it | What isolates it |
 | --- | --- | --- |
-| Runner in an Agent or Pipeline | every processor | `ctx.state.*` is already per-processor (scopes carry `binding_identity`, derived from the Agent UUID) |
+| Runner in an Agent or Chat | every processor | `ctx.state.*` is already per-processor (scopes carry `binding_identity`, derived from the Agent UUID) |
 | KnowledgeEngine / Parser behind a knowledge base | every knowledge base | **your plugin must isolate by knowledge-base ID itself** |
-| Tool / Command / EventListener / Page | several processors, conversations or page requests | read per call; never accumulate on the instance |
+| Tool / Command / EventListener / Page / Webhook | several processors, conversations, page or webhook requests | read per call; never accumulate on the instance |
 
 The platform storage key is `(instance, Workspace, owner type, plugin, key)` and carries **no processor or knowledge-base dimension**. So whenever your plugin persists or caches anything, it must put the product object's identity into the key:
 

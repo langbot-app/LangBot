@@ -143,18 +143,24 @@ export function ExportDropdown({ filterState }: ExportDropdownProps) {
         <Button
           variant="outline"
           size="sm"
-          className="shadow-sm flex-shrink-0"
+          className="shrink-0 gap-2"
+          aria-label={t('monitoring.exportData')}
+          title={t('monitoring.exportData')}
           disabled={exporting !== null}
         >
           {exporting ? (
             <>
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              {t('monitoring.export.exporting')}
+              <Loader2 className="size-4 animate-spin" />
+              <span className="@max-3xl/monitoring:hidden">
+                {t('monitoring.export.exporting')}
+              </span>
             </>
           ) : (
             <>
-              <Download className="w-4 h-4 mr-2" />
-              {t('monitoring.exportData')}
+              <Download className="size-4" />
+              <span className="@max-3xl/monitoring:hidden">
+                {t('monitoring.exportData')}
+              </span>
             </>
           )}
         </Button>

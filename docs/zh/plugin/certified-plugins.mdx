@@ -41,7 +41,7 @@ description: "认证是什么、为什么存在、什么时候需要，以及 sh
 通过审核后：
 
 - 制品被签入证书，安装时以**共享模式**运行；同一 digest 的多个安装共用一个 Worker。
-- 该 Worker 中只有一个 `BasePlugin` 实例，以及每个已声明组件 manifest 各一个实例（EventListener、Tool、Command、KnowledgeEngine、Parser、Page、Runner）。
+- 该 Worker 中只有一个 `BasePlugin` 实例，以及每个已声明组件 manifest 各一个实例（EventListener、Tool、Command、KnowledgeEngine、Parser、Page、Webhook、Runner）。
 - 每个安装只额外保留一份轻量的配置、权限与生命周期上下文，调用时由当前请求决定使用哪一份。
 - 你会获得认证插件标识。
 - 自托管 OSS 默认不配置认证签发方公钥，因此即使是带认证的制品，在自托管实例上仍以专属模式运行。
@@ -101,9 +101,9 @@ execution:
 
 | 组件类型 | 复用它的是 | 隔离靠什么 |
 | --- | --- | --- |
-| Agent / 流水线中的 Runner | 每个处理器 | `ctx.state.*` 已按处理器隔离（作用域含 `binding_identity`，由 Agent UUID 派生） |
+| Agent / 聊天中的 Runner | 每个处理器 | `ctx.state.*` 已按处理器隔离（作用域含 `binding_identity`，由 Agent UUID 派生） |
 | 知识库用的 KnowledgeEngine / Parser | 每个知识库 | **需要插件自己按知识库 ID 隔离** |
-| Tool / Command / EventListener / Page | 多个处理器、会话或页面请求 | 依赖调用时读取，不能在实例上累积 |
+| Tool / Command / EventListener / Page / Webhook | 多个处理器、会话、页面或 Webhook 请求 | 依赖调用时读取，不能在实例上累积 |
 
 平台的插件存储键是 `(实例, 工作区, 组件类型, 插件名, key)`，**不包含处理器或知识库维度**。所以只要你的插件要持久化或缓存，就必须自己把产品对象的身份拼进键里：
 

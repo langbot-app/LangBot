@@ -29,7 +29,7 @@ from pkg.daemon_relay import (
 )
 from pkg.prompt import acp_prompt_blocks, has_acp_prompt_input, prompt_capabilities
 from pkg.runtime_support import local_workspace
-from pkg.session import CLAUDE_ENV_VARS_TO_UNSET, build_session_params, mcp_server_to_acp
+from pkg.session import CLAUDE_ENV_VARS_TO_UNSET, apply_session_selection, build_session_params, mcp_server_to_acp
 from pkg.session_management import read_json, runner_session_identity, storage_key, write_json
 from pkg.steering import run_with_steering
 
@@ -426,6 +426,10 @@ class DefaultRunner(Runner):
                 code="acp.config_invalid",
             )
 
+        thought_level = str(config.get("thought-level", "inherit") or "inherit").strip()
+        if thought_level == "inherit":
+            thought_level = ""
+
         langbot_assets_mode = str(config.get("langbot-assets-mode", "auto") or "auto").strip()
         if langbot_assets_mode not in SUPPORTED_LANGBOT_ASSET_MODES:
             raise AcpError(
@@ -438,6 +442,8 @@ class DefaultRunner(Runner):
             "location": location,
             "acp_command": acp_command,
             "workspace": workspace,
+            "model": str(config.get("model", "") or "").strip(),
+            "thought_level": thought_level,
             "cwd": workspace if location == "local" else None,
             "session_cwd": workspace,
             "env": {str(k): str(v) for k, v in _parse_json_object(config.get("env-json"), label="env-json").items()},
@@ -693,7 +699,9 @@ class DefaultRunner(Runner):
                     ),
                     timeout=config["timeout"],
                 )
-                return _extract_session_id(result) or stored_session_id, False
+                session_id = _extract_session_id(result) or stored_session_id
+                await self._apply_session_selection(client, result, session_id, config)
+                return session_id, False
             if _runtime_has_method(capabilities, "session/load"):
                 result = await client.request(
                     "session/load",
@@ -706,7 +714,9 @@ class DefaultRunner(Runner):
                     timeout=config["timeout"],
                 )
                 await client.drain_updates()
-                return _extract_session_id(result) or stored_session_id, False
+                session_id = _extract_session_id(result) or stored_session_id
+                await self._apply_session_selection(client, result, session_id, config)
+                return session_id, False
 
         if recovering:
             raise AcpError("Source ACP session cannot be resumed by this runtime", code="acp.resume_unavailable")
@@ -727,7 +737,24 @@ class DefaultRunner(Runner):
         session_id = _extract_session_id(result)
         if not session_id:
             raise AcpError(f"ACP session/new did not return a session id: {result!r}", code="acp.response_invalid")
+        await self._apply_session_selection(client, result, session_id, config)
         return session_id, True
+
+    async def _apply_session_selection(
+        self,
+        client: AcpStdioClient,
+        session_result: typing.Any,
+        session_id: str,
+        config: dict[str, typing.Any],
+    ) -> None:
+        await apply_session_selection(
+            client,
+            session_result,
+            session_id,
+            model=config.get("model", ""),
+            thought_level=config.get("thought_level", ""),
+            timeout=config["timeout"],
+        )
 
     async def _stream_prompt_results(
         self,
@@ -833,6 +860,8 @@ class DefaultRunner(Runner):
                 "provider": config["provider"],
                 "acp_command": config["acp_command"],
                 "workspace": config["workspace"],
+                "model": config["model"],
+                "thought_level": config["thought_level"],
                 "cwd": config["workspace"] or None,
                 "session_cwd": config["session_cwd"],
                 "env": config["env"],

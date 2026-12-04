@@ -8,6 +8,7 @@ import {
   BookMarked,
   Puzzle,
   PlusCircle,
+  CalendarClock,
 } from 'lucide-react';
 
 const t = (key: string) => {
@@ -36,6 +37,18 @@ export const sidebarConfigList = [
     icon: <LayoutDashboard className="text-blue-500" />,
     route: '/home/monitoring',
     description: t('monitoring.description'),
+    helpLink: {
+      en_US: '',
+      zh_Hans: '',
+    },
+    section: 'home',
+  }),
+  new SidebarChildVO({
+    id: 'schedules',
+    name: t('schedules.title'),
+    icon: <CalendarClock className="text-blue-500" />,
+    route: '/home/schedules',
+    description: t('schedules.description'),
     helpLink: {
       en_US: '',
       zh_Hans: '',

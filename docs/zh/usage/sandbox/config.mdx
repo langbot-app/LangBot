@@ -25,12 +25,10 @@ box:
 - `enabled`：沙箱总开关。设为 `false` 时，沙箱内置工具、沙箱草稿发布、stdio MCP 托管等依赖 Box 的能力都不可用。
 - `backend`：见下文「后端选择」。
 - `local.profile`：安全预设，控制网络、挂载和资源限制。
-- `local.host_root`：`legacy` 模式下的共享工作目录；网络模式使用 Runtime 自己配置的目录，Core 不向其传递宿主路径。
-- `local.skills_root`：旧配置的兼容回退，仅在顶层 `skills.root` 缺失时生效；相对路径解析到 `host_root` 下。新配置使用顶层 `skills.root`。
 - `docker.cpu_limit_enabled`：是否为 Docker 沙箱容器启用 CPU 限制；设为 `false` 时不传 `docker run --cpus`，内存和 PID 限制仍然保留。
 
 <Note>
-Skill 管理、激活和只读资源由 Core 提供，不要求 Box；执行脚本和沙箱草稿发布需要 Box。新安装默认 `file_transfer_mode: network`，Core 与 Box 不需要共享 Skill 或工作目录。旧显式 `legacy` 配置继续生效；升级与数据库存储见[Skills](../skills/readme)。
+Skill 管理、激活和只读资源由 Core 提供，不要求 Box；执行脚本和沙箱草稿发布需要 Box。Core 与 Box 始终通过认证网络 RPC 传输文件，不共享 Skill 或工作目录；升级与数据库存储见[Skills](../skills/readme)。
 </Note>
 
 ## 后端选择
@@ -71,7 +69,7 @@ Box 可以跑在**本机容器**、**云端沙箱**，也可以直接使用 **Bo
 
 `network_basic` 保留兼容，其配置与 `default` 相同。
 
-优先使用最小权限：不需要网络就用 `offline` 或 `offline_readonly`；只把必要目录加入 `allowed_mount_roots`。
+优先使用最小权限：不需要网络就用 `offline` 或 `offline_readonly`。
 
 <Note>
 Host 后端不执行这些隔离策略。即使配置了 profile、CPU / 内存 / PID 限制、只读 rootfs 或网络关闭，主机进程也不受这些沙箱边界保护。
@@ -79,16 +77,12 @@ Host 后端不执行这些隔离策略。即使配置了 profile、CPU / 内存 
 
 ## 本机工作区配置（box.local.*）
 
-Docker、Nsjail 和 Host 共用工作区路径配置；隔离与资源配置仅在对应沙箱后端能够实施时生效：
+Box 始终运行在纯网络独立工作区模式下，由 Box Runtime 自行管理工作区存储，Core 不与 Box 共享本地目录，也不支持用户主机挂载。隔离与资源配置仅在对应沙箱后端能够实施时生效：
 
 | 配置项 | 默认值 | 说明 |
 |--------|--------|------|
 | `local.profile` | `default` | Docker / Nsjail 安全预设；Host 不提供对应隔离 |
 | `local.image` | 空 | Docker 后端的自定义镜像；空 = 用 profile 默认 |
-| `local.host_root` | `./data/box` | 主机工作目录基础路径，映射为沙箱内 `/workspace` |
-| `local.default_workspace` | 空 | 默认工作空间名；空 = `<host_root>/default` |
-| `local.skills_root` | `skills` | Skill 包目录；相对路径解析到 `host_root` 下 |
-| `local.allowed_mount_roots` | `[host_root]` | Agent 可请求挂载的主机目录白名单 |
 | `local.workspace_quota_mb` | `null` | 工作区磁盘配额（MB），`null` = 用 profile 默认；Host 不提供硬配额保证 |
 | `default_memory_mb` | `1536` | MCP stdio 进程内存上限（MB）；Host 无法用 cgroup 强制执行 |
 
@@ -100,9 +94,6 @@ Host 是依赖最少的本地选项，不需要安装 Docker 或 Nsjail。它必
 box:
   enabled: true
   backend: 'host'
-  local:
-    host_root: './data/box'
-    skills_root: 'skills'
 ```
 
 WebUI、Agent 工具和调用方式不变：仍然使用相同的会话作用域、`exec/read/write/edit/glob/grep`、Skills 和 stdio MCP。区别只在执行层：
@@ -158,9 +149,17 @@ Host 后端不提供 cgroup 内存隔离，因此该值不能限制 Host 上的 
 
 E2B 不需要本机 Docker 或 Nsjail，每次执行都走远程沙箱。
 
+## 纯网络传输与升级说明
+
+Core 与 Box 之间仅通过认证后的网络 RPC 传输文件（输入附件、显式导出产物、Skill 包与草稿），不再支持 Core/Box 共享目录、任意 `host_path` 挂载、MCP stdio `host_path` 或 `local_mounts`。
+
+- **旧配置项平滑升级**：配置文件或环境变量中残留的 `file_transfer_mode`、`workspace_mode`、`local_mounts` 以及 `local.{host_root,default_workspace,allowed_mount_roots,skills_root}` 会打印告警并自动忽略，不会阻塞启动。
+- **旧共享工作区数据**：旧版本位于 `<host_root>/default/tenants/` 的文件不会被删除；Box Runtime 启动时若检测到该目录非空，会打印路径告警。如需保留其中的工作文件或未发布草稿，请按告警路径手工备份或通过对话重新上传。
+- **单条旧字段**：MCP 配置中的 `box.host_path` 或 Runner 中的 `mounts` 会使对应服务/调用直接报错，不影响其他功能；请移除这些字段，改用包管理命令（如 `npx`/`uvx`）或远程 HTTP/SSE MCP 服务。
+
 ## Docker Compose 部署
 
-Docker Compose 部署时，沙箱配置写在 `langbot` 服务上。LangBot 启动后会通过 INIT RPC 把配置下发给 `langbot_box`。
+Docker Compose 部署时，沙箱配置写在 `langbot` 服务上。LangBot 启动后会通过 INIT RPC 把配置下发给 `langbot_box`。`langbot` 自身不再需要挂载 Box 卷；`langbot_box` 仅挂载自己的 `LANGBOT_BOX_DATA_DIR` 和 `docker.sock`。
 
 ```yaml
 services:
@@ -171,6 +170,8 @@ services:
     volumes:
       - ${LANGBOT_BOX_ROOT:-${PWD}/data/box}:${LANGBOT_BOX_ROOT:-${PWD}/data/box}
       - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - LANGBOT_BOX_DATA_DIR=${LANGBOT_BOX_ROOT:-${PWD}/data/box}/runtime
     command: ["uv", "run", "--no-sync", "-m", "langbot_plugin.cli.__init__", "box"]
 
   langbot:
@@ -178,14 +179,12 @@ services:
     volumes:
       - ./data:/app/data
     environment:
-      - BOX__LOCAL__HOST_ROOT=${LANGBOT_BOX_ROOT:-${PWD}/data/box}
-      - BOX__LOCAL__SKILLS_ROOT=skills
-      - BOX__LOCAL__ALLOWED_MOUNT_ROOTS=${LANGBOT_BOX_ROOT:-${PWD}/data/box}
+      - SKILLS__ROOT=${LANGBOT_SKILLS_ROOT:-/app/data/skills}
       - BOX__DOCKER__CPU_LIMIT_ENABLED=${LANGBOT_BOX_DOCKER_CPU_LIMIT_ENABLED:-true}
 ```
 
 <Warning>
-`langbot_box` 需要访问 Docker daemon。只在受信任环境中挂载 `docker.sock`；并保持 Box 根目录在主机和 `langbot_box` 容器内路径一致。
+`langbot_box` 需要访问 Docker daemon。只在受信任环境中挂载 `docker.sock`；并保持 `LANGBOT_BOX_DATA_DIR` 所在路径在主机和 `langbot_box` 容器内一致。
 </Warning>
 
 如需 LangBot 连接外部 Box Runtime（例如远程主机），用 `box.runtime.endpoint` 指定 URL：
@@ -204,10 +203,6 @@ box:
 | `BOX__BACKEND` | `box.backend` |
 | `BOX__LOCAL__PROFILE` | `box.local.profile` |
 | `BOX__LOCAL__IMAGE` | `box.local.image` |
-| `BOX__LOCAL__HOST_ROOT` | `box.local.host_root` |
-| `BOX__LOCAL__DEFAULT_WORKSPACE` | `box.local.default_workspace` |
-| `BOX__LOCAL__SKILLS_ROOT` | `box.local.skills_root` |
-| `BOX__LOCAL__ALLOWED_MOUNT_ROOTS` | `box.local.allowed_mount_roots`，逗号分隔 |
 | `BOX__LOCAL__WORKSPACE_QUOTA_MB` | `box.local.workspace_quota_mb` |
 | `BOX__DEFAULT_MEMORY_MB` | `box.default_memory_mb` |
 | `BOX__DOCKER__CPU_LIMIT_ENABLED` | `box.docker.cpu_limit_enabled` |
@@ -216,5 +211,5 @@ box:
 | `BOX__E2B__TEMPLATE` | `box.e2b.template` |
 
 <Note>
-不要在 `langbot_box` 服务上设置 `BOX__*` 或 `LANGBOT_BOX_*` 变量；这些变量不会被 Box Runtime 直接读取——它的配置由 LangBot 通过 INIT RPC 下发。
+不要在 `langbot_box` 服务上设置 `BOX__*` 变量；这些变量不会被 Box Runtime 直接读取——它的配置由 LangBot 通过 INIT RPC 下发。`langbot_box` 自身只使用 `LANGBOT_BOX_DATA_DIR`、`LANGBOT_BOX_INSTANCE_ID` 和 `LANGBOT_BOX_CONTROL_TOKEN`。
 </Note>

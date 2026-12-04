@@ -10,6 +10,8 @@ from importlib import import_module
 import langbot_plugin.api.entities.builtin.provider.session as provider_session
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 
+from .outer_stage_harness import bind_policy
+
 
 def get_modules():
     """Lazy import to ensure proper initialization order"""
@@ -32,6 +34,7 @@ async def test_person_message_skip(mock_app, sample_query):
 
     stage = resprule.GroupRespondRuleCheckStage(mock_app)
     await stage.initialize(sample_query.pipeline_config)
+    await bind_policy(mock_app, sample_query)
 
     result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
 
@@ -56,7 +59,8 @@ async def test_group_message_no_match(mock_app, sample_query):
 
     stage = resprule.GroupRespondRuleCheckStage(mock_app)
     await stage.initialize(sample_query.pipeline_config)
-    stage.rule_matchers = [mock_rule]
+    policy = await bind_policy(mock_app, sample_query)
+    policy.rule_matchers = [mock_rule]
 
     result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
 
@@ -66,9 +70,12 @@ async def test_group_message_no_match(mock_app, sample_query):
 
 
 @pytest.mark.asyncio
-async def test_group_stop_command_bypasses_response_rules(mock_app, sample_query):
-    resprule, entities, rule, _ = get_modules()
-    mock_app.instance_config.data['command'] = {'enable': True, 'prefix': ['!', '！']}
+async def test_unhandled_group_stop_obeys_response_rules(mock_app, sample_query):
+    resprule, entities, rule, rule_entities = get_modules()
+    mock_app.platform_mgr = None
+    mock_app.bot_service = Mock(
+        get_bot=AsyncMock(return_value={'command_settings': {'enabled': True, 'prefixes': ['!', '！']}})
+    )
     sample_query.launcher_type = provider_session.LauncherTypes.GROUP
     sample_query.launcher_id = '12345'
     sample_query.message_chain = platform_message.MessageChain([platform_message.Plain(text='!stop')])
@@ -76,21 +83,27 @@ async def test_group_stop_command_bypasses_response_rules(mock_app, sample_query
         'trigger': {'group-respond-rules': {'at': True, 'prefix': [], 'regexp': [], 'random': 0}}
     }
     mock_rule = Mock(spec=rule.GroupRespondRule)
-    mock_rule.match = AsyncMock()
+    mock_rule.match = AsyncMock(
+        return_value=rule_entities.RuleJudgeResult(matching=False, replacement=sample_query.message_chain)
+    )
     stage = resprule.GroupRespondRuleCheckStage(mock_app)
     await stage.initialize(sample_query.pipeline_config)
-    stage.rule_matchers = [mock_rule]
+    policy = await bind_policy(mock_app, sample_query)
+    policy.rule_matchers = [mock_rule]
 
     result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
 
-    assert result.result_type == entities.ResultType.CONTINUE
-    mock_rule.match.assert_not_awaited()
+    assert result.result_type == entities.ResultType.INTERRUPT
+    mock_rule.match.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_other_group_commands_still_obey_response_rules(mock_app, sample_query):
     resprule, entities, rule, rule_entities = get_modules()
-    mock_app.instance_config.data['command'] = {'enable': True, 'prefix': ['!', '！']}
+    mock_app.platform_mgr = None
+    mock_app.bot_service = Mock(
+        get_bot=AsyncMock(return_value={'command_settings': {'enabled': True, 'prefixes': ['!', '！']}})
+    )
     sample_query.launcher_type = provider_session.LauncherTypes.GROUP
     sample_query.launcher_id = '12345'
     sample_query.message_chain = platform_message.MessageChain([platform_message.Plain(text='!list')])
@@ -103,7 +116,8 @@ async def test_other_group_commands_still_obey_response_rules(mock_app, sample_q
     )
     stage = resprule.GroupRespondRuleCheckStage(mock_app)
     await stage.initialize(sample_query.pipeline_config)
-    stage.rule_matchers = [mock_rule]
+    policy = await bind_policy(mock_app, sample_query)
+    policy.rule_matchers = [mock_rule]
 
     result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
 
@@ -114,7 +128,10 @@ async def test_other_group_commands_still_obey_response_rules(mock_app, sample_q
 @pytest.mark.asyncio
 async def test_group_stop_obeys_response_rules_when_commands_are_disabled(mock_app, sample_query):
     resprule, entities, rule, rule_entities = get_modules()
-    mock_app.instance_config.data['command'] = {'enable': False, 'prefix': ['!']}
+    mock_app.platform_mgr = None
+    mock_app.bot_service = Mock(
+        get_bot=AsyncMock(return_value={'command_settings': {'enabled': False, 'prefixes': ['!']}})
+    )
     sample_query.launcher_type = provider_session.LauncherTypes.GROUP
     sample_query.message_chain = platform_message.MessageChain([platform_message.Plain(text='!stop')])
     sample_query.pipeline_config = {
@@ -126,7 +143,8 @@ async def test_group_stop_obeys_response_rules_when_commands_are_disabled(mock_a
     )
     stage = resprule.GroupRespondRuleCheckStage(mock_app)
     await stage.initialize(sample_query.pipeline_config)
-    stage.rule_matchers = [mock_rule]
+    policy = await bind_policy(mock_app, sample_query)
+    policy.rule_matchers = [mock_rule]
 
     result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
 
@@ -166,7 +184,8 @@ async def test_group_message_match(mock_app, sample_query):
 
     stage = resprule.GroupRespondRuleCheckStage(mock_app)
     await stage.initialize(sample_query.pipeline_config)
-    stage.rule_matchers = [mock_rule]
+    policy = await bind_policy(mock_app, sample_query)
+    policy.rule_matchers = [mock_rule]
 
     result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
 
@@ -240,6 +259,7 @@ async def test_routed_group_messages_still_obey_response_rules(mock_app, sample_
     sample_query.message_chain = platform_message.MessageChain(parts)
     stage = resprule.GroupRespondRuleCheckStage(mock_app)
     await stage.initialize(sample_query.pipeline_config)
+    await bind_policy(mock_app, sample_query)
 
     result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
 
@@ -312,10 +332,55 @@ async def test_group_response_rule_configuration(
     sample_query.message_chain = platform_message.MessageChain(parts)
     stage = resprule.GroupRespondRuleCheckStage(mock_app)
     await stage.initialize(sample_query.pipeline_config)
+    await bind_policy(mock_app, sample_query)
 
     result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
 
     assert result.result_type == (entities.ResultType.CONTINUE if matches else entities.ResultType.INTERRUPT)
+    assert str(result.new_query.message_chain) == expected_text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'make_parts,expected_text',
+    [
+        pytest.param(
+            lambda: [
+                platform_message.Plain(text='!bot describe '),
+                platform_message.Image(url='https://example.com/a.png'),
+                platform_message.Plain(text=' and then summarize'),
+            ],
+            'describe [Image] and then summarize',
+            id='image-between-text',
+        ),
+        pytest.param(
+            lambda: [
+                platform_message.Source(id=1, time=0),
+                platform_message.Plain(text='!bot ask '),
+                platform_message.At(target='123'),
+                platform_message.Plain(text=' how are you'),
+            ],
+            'ask @123 how are you',
+            id='mention-between-text',
+        ),
+    ],
+)
+async def test_prefix_is_removed_only_from_the_first_text_component(mock_app, sample_query, make_parts, expected_text):
+    resprule, entities, _, _ = get_modules()
+    sample_query.launcher_type = provider_session.LauncherTypes.GROUP
+    sample_query.adapter.bot_account_id = '999'
+    sample_query.variables = {}
+    sample_query.pipeline_config = {
+        'trigger': {'group-respond-rules': {'at': False, 'prefix': ['!bot '], 'regexp': [], 'random': 0}}
+    }
+    sample_query.message_chain = platform_message.MessageChain(make_parts())
+    stage = resprule.GroupRespondRuleCheckStage(mock_app)
+    await stage.initialize(sample_query.pipeline_config)
+    await bind_policy(mock_app, sample_query)
+
+    result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
+
+    assert result.result_type == entities.ResultType.CONTINUE
     assert str(result.new_query.message_chain) == expected_text
 
 
@@ -332,6 +397,7 @@ async def test_dify_form_action_does_not_require_another_mention(mock_app, sampl
     }
     stage = resprule.GroupRespondRuleCheckStage(mock_app)
     await stage.initialize(sample_query.pipeline_config)
+    await bind_policy(mock_app, sample_query)
 
     result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
 
@@ -360,6 +426,7 @@ async def test_incomplete_form_callback_does_not_bypass_response_rules(mock_app,
     }
     stage = resprule.GroupRespondRuleCheckStage(mock_app)
     await stage.initialize(sample_query.pipeline_config)
+    await bind_policy(mock_app, sample_query)
 
     result = await stage.process(sample_query, 'GroupRespondRuleCheckStage')
 

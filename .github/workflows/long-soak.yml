@@ -1,0 +1,233 @@
+name: Long Real-Clock Soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: 'Steady-state load duration in real minutes (minimum 65)'
+        required: true
+        type: string
+        default: '70'
+      backend:
+        description: 'Persistence backend for the disposable soak run'
+        required: true
+        type: choice
+        options: [sqlite, postgres]
+        default: sqlite
+      workload:
+        description: 'Long-running workload family'
+        required: true
+        type: choice
+        options: [mixed]
+        default: mixed
+      mixload_profile:
+        description: 'Built-in mixed-load profile to extend for this run'
+        required: true
+        type: string
+        default: tools/profiles/mixload-soak-4h.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: long-soak-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: Long real-clock soak
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      DURATION_MINUTES: ${{ inputs.duration_minutes }}
+      BACKEND: ${{ inputs.backend }}
+      WORKLOAD: ${{ inputs.workload }}
+      MIXLOAD_PROFILE: ${{ inputs.mixload_profile }}
+      DATABASE_URL: postgresql+asyncpg://postgres@127.0.0.1:5432/langbot_soak
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: langbot_soak
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U postgres -d langbot_soak"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Prepare long-soak profile
+        run: |
+          case "$WORKLOAD" in
+            mixed) ;;
+            *) echo "Unknown workload: $WORKLOAD" >&2; exit 2 ;;
+          esac
+          case "$BACKEND" in
+            sqlite|postgres) ;;
+            *) echo "Unknown backend: $BACKEND" >&2; exit 2 ;;
+          esac
+          case "$DURATION_MINUTES" in
+            ''|*[!0-9]*) echo 'duration_minutes must be an integer >= 65' >&2; exit 2 ;;
+          esac
+          if (( 10#$DURATION_MINUTES < 65 || 10#$DURATION_MINUTES > 120 )); then
+            echo 'duration_minutes must be between 65 and 120' >&2
+            exit 2
+          fi
+          if [[ "$MIXLOAD_PROFILE" != tools/profiles/mixload-soak-4h.json ]]; then
+            echo 'mixload_profile must be the built-in soak profile' >&2
+            exit 2
+          fi
+          mkdir -p .qa/long-soak
+          DURATION_MINUTES="$DURATION_MINUTES" MIXLOAD_PROFILE="$MIXLOAD_PROFILE" \
+            python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          duration = int(os.environ['DURATION_MINUTES'])
+          if duration < 65 or duration > 120:
+              raise SystemExit('duration_minutes must be between 65 and 120')
+          source = Path(os.environ['MIXLOAD_PROFILE'])
+          profile = json.loads(source.read_text(encoding='utf-8'))
+          phases = profile.get('phases', [])
+          if len(phases) != 1:
+              raise SystemExit('long soak requires one steady-state phase')
+          phases[0]['duration_seconds'] = duration * 60
+          phases[0]['name'] = 'long-soak'
+          Path('.qa/long-soak/mixload-profile.json').write_text(
+              json.dumps(profile, indent=2) + '\n', encoding='utf-8'
+          )
+          PY
+          printf '%s\n' "$WORKLOAD" > .qa/long-soak/workload.txt
+          printf '%s\n' "$DURATION_MINUTES" > .qa/long-soak/duration-minutes.txt
+      - name: Prepare sandbox image
+        run: docker pull python:3.12-alpine
+      - name: Run long real-clock soak
+        id: execute
+        env:
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+        run: |
+          db_args=()
+          if [[ "$BACKEND" == postgres ]]; then
+            db_args+=(--database-url "$DATABASE_URL")
+          fi
+          budget_seconds=$((10#$DURATION_MINUTES * 60 + 600))
+          set +e
+          uv run --no-sync python -m tools.runners.regression_ci \
+            --suite endurance \
+            --lbctl "$LBCTL_BIN" \
+            --plugins plugins \
+            --mixload-profile .qa/long-soak/mixload-profile.json \
+            --thread-drift-allowance 16 \
+            --budget-seconds "$budget_seconds" \
+            --output .qa/long-soak/run \
+            "${db_args[@]}"
+          rc=$?
+          set -e
+          printf '%s\n' "$rc" > .qa/long-soak/step-exit.txt
+          exit "$rc"
+      - name: Publish long-soak report
+        if: always()
+        env:
+          RUN_OUTCOME: ${{ steps.execute.outcome }}
+        run: |
+          outcome="$RUN_OUTCOME"
+          if [[ -f .qa/long-soak/step-exit.txt && "$(cat .qa/long-soak/step-exit.txt)" == 0 ]]; then
+            outcome=success
+          fi
+          printf '\n### Long real-clock soak\n\n' >> "$GITHUB_STEP_SUMMARY"
+          python -m tools.runners.regression_report daily .qa/long-soak/run \
+            --sha "$GITHUB_SHA" --step-outcome "$outcome" >> "$GITHUB_STEP_SUMMARY"
+      - name: Assert long-soak health and resource evidence
+        if: always()
+        run: |
+          uv run --no-sync python -m tools.runners.long_soak --run .qa/long-soak/run
+      - name: Scan service logs strictly
+        if: always()
+        run: |
+          shopt -s nullglob
+          run_dir=.qa/long-soak/run
+          for file in "$run_dir/.private/data/logs/"*.log.wf*; do cp "$file" "$run_dir/"; done
+          logs=("$run_dir/core.log" "$run_dir/runtime.log" "$run_dir/box.log")
+          status=0
+          present=()
+          for log in "${logs[@]}"; do
+            if [[ -s "$log" ]]; then
+              present+=("$log")
+            else
+              echo "Expected non-empty service log missing: $log" >&2
+              status=1
+            fi
+          done
+          if (( ${#present[@]} > 0 )); then
+            set +e
+            uv run --no-sync python -m tools.runners.log_scan \
+              --input "${present[@]}" \
+              --allowlist tools/log_scan_allowlist.yaml \
+              --expected-anomalies "$run_dir/gate/suite/expected-log-anomalies.json" --output "$run_dir"
+            scan_status=$?
+            set -e
+            if [[ -f "$run_dir/log-anomalies.md" ]]; then
+              printf '\n### Long-soak service logs\n\n' >> "$GITHUB_STEP_SUMMARY"
+              cat "$run_dir/log-anomalies.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if (( scan_status != 0 )); then status=$scan_status; fi
+          fi
+          exit "$status"
+      - name: Preserve long-soak evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: long-soak-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/long-soak/workload.txt
+            .qa/long-soak/duration-minutes.txt
+            .qa/long-soak/step-exit.txt
+            .qa/long-soak/mixload-profile.json
+            .qa/long-soak/run/gate/gate.json
+            .qa/long-soak/run/gate/mixed.json
+            .qa/long-soak/run/gate/run-manifest.json
+            .qa/long-soak/run/gate/trace-index.json
+            .qa/long-soak/run/gate/observations.jsonl
+            .qa/long-soak/run/gate/actions.jsonl
+            .qa/long-soak/run/gate/**/actions.jsonl
+            .qa/long-soak/run/gate/resources.jsonl
+            .qa/long-soak/run/gate/suite.log
+            .qa/long-soak/run/gate/suite/summary.json
+            .qa/long-soak/run/gate/suite/expected-log-anomalies.json
+            .qa/long-soak/run/gate/suite/*.log
+            .qa/long-soak/run/gate/suite/*/summary.json
+            .qa/long-soak/run/gate/suite/*/requests.jsonl
+            .qa/long-soak/run/gate/suite/*/resources.jsonl
+            .qa/long-soak/run/gate/suite/profile.json
+            .qa/long-soak/run/gate/suite/workload.json
+            .qa/long-soak/run/gate/suite/coverage.json
+            .qa/long-soak/run/gate/suite/coverage.md
+            .qa/long-soak/run/plugins/manifest.json
+            .qa/long-soak/run/plugins/*-build.log
+            .qa/long-soak/run/*.log
+            .qa/long-soak/run/*.log.wf*
+            .qa/long-soak/run/log-anomalies.*
+            .qa/long-soak/run/cleanup-errors.json
+            .qa/long-soak/run/*-requests.jsonl
+          if-no-files-found: warn
+          retention-days: 30

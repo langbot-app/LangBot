@@ -313,6 +313,42 @@ class TestInitializePluginSettings:
         )
         assert after == before
 
+    @pytest.mark.asyncio
+    async def test_logs_leveled_exception_when_persistence_fails(self, app, capsys):
+        """INITIALIZE_PLUGIN_SETTINGS logs a leveled traceback and preserves ActionResponse.error."""
+        import io
+        import logging
+        from langbot_plugin.utils.log import ServiceFormatter
+        from tools.base.service_logs import records as parse_service_logs
+
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(ServiceFormatter('CORE'))
+        logger = logging.Logger('test-init-plugin-settings', level=logging.INFO)
+        logger.addHandler(handler)
+        app.logger = logger
+
+        runtime_handler = make_handler(app)
+        app.persistence_mgr.execute_async.side_effect = RuntimeError('db write failed')
+
+        response = await runtime_handler.actions[RuntimeToLangBotAction.INITIALIZE_PLUGIN_SETTINGS.value](
+            {
+                'plugin_author': 'test-author',
+                'plugin_name': 'test-plugin',
+                'install_source': 'local',
+                'install_info': {'path': '/test'},
+            }
+        )
+
+        assert response.code != 0
+        assert response.message == 'Failed to initialize plugin settings: db write failed'
+        assert capsys.readouterr().err == ''
+        parsed = [rec for rec in parse_service_logs(stream.getvalue().splitlines(), 'core') if rec.level == 'ERROR']
+        assert len(parsed) == 1
+        assert 'Failed to initialize plugin settings for test-author/test-plugin' in parsed[0].msg
+        assert 'RuntimeError: db write failed' in parsed[0].msg
+        assert any('Traceback (most recent call last):' in line for line in parsed[0].continuation)
+
 
 class TestSetBinaryStorage:
     """Tests for set_binary_storage action handler with size limit validation."""
@@ -517,11 +553,11 @@ class TestSetBinaryStorage:
     @pytest.mark.asyncio
     async def test_negative_limit_falls_back_to_bounded_default(self, app, monkeypatch):
         """Negative max_value_bytes cannot disable the process memory boundary."""
-        import langbot.pkg.plugin.handler as handler_module
+        from langbot.pkg.api.application import capabilities
 
         runtime_handler = make_handler(app)
         app.instance_config.data['plugin']['binary_storage']['max_value_bytes'] = -1
-        monkeypatch.setattr(handler_module, '_DEFAULT_BINARY_STORAGE_VALUE_BYTES', 1024)
+        monkeypatch.setattr(capabilities, 'DEFAULT_STORAGE_VALUE_BYTES', 1024)
 
         response = await runtime_handler.actions[RuntimeToLangBotAction.SET_BINARY_STORAGE.value](
             self.payload(b'x' * 2048)
@@ -926,6 +962,7 @@ class TestAgentRunProxyActions:
                 {'name': 'test/search', 'source': 'mcp', 'source_id': 'bound-mcp'},
                 {'name': 'langbot_mcp_read_resource', 'source': 'mcp', 'source_id': None},
                 {'name': 'exec', 'source': 'builtin', 'source_id': None},
+                {'name': 'read', 'source': 'builtin', 'source_id': None},
             ]
         )
         mock_app.tool_mgr.get_tool_detail = AsyncMock(
@@ -958,6 +995,9 @@ class TestAgentRunProxyActions:
 
         run_id = 'run_proxy_get_prompt'
         query = self.query()
+        query.variables['_host_prompt_preprocessing_system_context'] = [
+            {'role': 'system', 'content': 'Retrieved historical evidence'},
+        ]
         app.query_pool.cached_queries[900] = query
 
         registry = get_session_registry()
@@ -987,6 +1027,7 @@ class TestAgentRunProxyActions:
         assert response.code == 0
         assert response.data['prompt'][0]['role'] == 'system'
         assert response.data['prompt'][0]['content'] == 'effective prompt'
+        assert response.data['prompt'][1] == {'role': 'system', 'content': 'Retrieved historical evidence'}
 
     @pytest.mark.asyncio
     async def test_invoke_llm_restores_query_and_model_options(self, app):
@@ -1628,6 +1669,141 @@ class TestAgentRunProxyActions:
         assert 'MCP resource agent reads are disabled' in response.message
 
     @pytest.mark.asyncio
+    async def test_call_tool_and_get_tool_detail_log_leveled_exceptions(self, app, capsys):
+        """CALL_TOOL and GET_TOOL_DETAIL emit structured ERROR tracebacks without raw stderr output."""
+        import io
+        import logging
+        from langbot_plugin.utils.log import ServiceFormatter
+        from langbot.pkg.agent.runner.session_registry import get_session_registry
+        from tools.base.service_logs import records as parse_service_logs
+
+        stream = io.StringIO()
+        log_handler = logging.StreamHandler(stream)
+        log_handler.setFormatter(ServiceFormatter('CORE'))
+        logger = logging.Logger('test-tool-actions', level=logging.INFO)
+        logger.addHandler(log_handler)
+        app.logger = logger
+        app.tool_mgr.execute_func_call.side_effect = RuntimeError('tool exploded')
+        app.tool_mgr.get_tool_detail.side_effect = RuntimeError('detail lookup failed')
+
+        run_id = 'run_proxy_tool_logging'
+        app.query_pool.cached_queries[908] = self.query()
+        registry = get_session_registry()
+        await registry.unregister(run_id)
+        await registry.register(
+            workspace_id='workspace-a',
+            run_id=run_id,
+            runner_id='plugin:test/runner/default',
+            query_id=908,
+            plugin_identity='test/runner',
+            resources=make_agent_resources(
+                tools=[
+                    {
+                        'tool_name': 'test/search',
+                        'source': 'mcp',
+                        'source_id': 'bound-mcp',
+                    }
+                ]
+            ),
+        )
+        runtime_handler = make_handler(app)
+
+        try:
+            call_response = await runtime_handler.actions[PluginToRuntimeAction.CALL_TOOL.value](
+                {
+                    'run_id': run_id,
+                    'caller_plugin_identity': 'test/runner',
+                    'tool_name': 'test/search',
+                    'parameters': {'q': 'hello'},
+                }
+            )
+            detail_response = await runtime_handler.actions[PluginToRuntimeAction.GET_TOOL_DETAIL.value](
+                {
+                    'run_id': run_id,
+                    'caller_plugin_identity': 'test/runner',
+                    'tool_name': 'test/search',
+                }
+            )
+        finally:
+            await registry.unregister(run_id)
+
+        assert call_response.code != 0
+        assert call_response.message == 'Failed to execute tool test/search: tool exploded'
+        assert detail_response.code != 0
+        assert detail_response.message == 'Failed to get tool detail for test/search: detail lookup failed'
+        assert capsys.readouterr().err == ''
+
+        parsed = [rec for rec in parse_service_logs(stream.getvalue().splitlines(), 'core') if rec.level == 'ERROR']
+        assert len(parsed) == 2
+        assert 'Failed to execute tool test/search' in parsed[0].msg
+        assert 'RuntimeError: tool exploded' in parsed[0].msg
+        assert any('Traceback (most recent call last):' in line for line in parsed[0].continuation)
+        assert 'Failed to get tool detail for test/search' in parsed[1].msg
+        assert 'RuntimeError: detail lookup failed' in parsed[1].msg
+        assert any('Traceback (most recent call last):' in line for line in parsed[1].continuation)
+
+    @pytest.mark.asyncio
+    async def test_call_tool_logs_expected_rejection_without_traceback(self, app, capsys):
+        """CALL_TOOL keeps expected tool rejections at WARNING without a traceback."""
+        import io
+        import logging
+        from langbot_plugin.utils.log import ServiceFormatter
+        from langbot.pkg.agent.runner.session_registry import get_session_registry
+        from tools.base.service_logs import records as parse_service_logs
+
+        stream = io.StringIO()
+        log_handler = logging.StreamHandler(stream)
+        log_handler.setFormatter(ServiceFormatter('CORE'))
+        logger = logging.Logger('test-tool-rejection-logging', level=logging.INFO)
+        logger.addHandler(log_handler)
+        app.logger = logger
+        app.tool_mgr.execute_func_call.side_effect = ValueError('Path escapes the workspace boundary.')
+
+        run_id = 'run_proxy_tool_rejection_logging'
+        app.query_pool.cached_queries[909] = self.query()
+        registry = get_session_registry()
+        await registry.unregister(run_id)
+        await registry.register(
+            workspace_id='workspace-a',
+            run_id=run_id,
+            runner_id='plugin:test/runner/default',
+            query_id=909,
+            plugin_identity='test/runner',
+            resources=make_agent_resources(
+                tools=[
+                    {
+                        'tool_name': 'read',
+                        'source': 'builtin',
+                        'source_id': None,
+                    }
+                ]
+            ),
+        )
+        runtime_handler = make_handler(app)
+
+        try:
+            response = await runtime_handler.actions[PluginToRuntimeAction.CALL_TOOL.value](
+                {
+                    'run_id': run_id,
+                    'caller_plugin_identity': 'test/runner',
+                    'tool_name': 'read',
+                    'parameters': {'path': '/outside'},
+                }
+            )
+        finally:
+            await registry.unregister(run_id)
+
+        assert response.code != 0
+        assert response.message == 'Failed to execute tool read: Path escapes the workspace boundary.'
+        assert capsys.readouterr().err == ''
+
+        parsed = list(parse_service_logs(stream.getvalue().splitlines(), 'core'))
+        assert len(parsed) == 1
+        assert parsed[0].level == 'WARN'
+        assert parsed[0].msg == 'Tool read rejected: Path escapes the workspace boundary.'
+        assert parsed[0].continuation == []
+
+    @pytest.mark.asyncio
     async def test_call_tool_falls_back_to_host_execution_query(self, app):
         """Pure EBA runs use their Host-only Query when no cached Query exists."""
         from langbot.pkg.agent.runner.session_registry import get_session_registry
@@ -1754,7 +1930,6 @@ class TestAgentRunProxyActions:
         app.box_service.execute_tool.assert_awaited_once_with(
             {'command': 'pwd'},
             query,
-            read_only_mounts=[],
         )
 
     @pytest.mark.asyncio
@@ -2125,6 +2300,31 @@ async def test_knowledge_actions_keep_foreign_runs_in_trusted_workspace(knowledg
     assert response.data == {'code': 'permission_denied'}
     host.app.rag_mgr.get_knowledge_base_by_uuid.assert_not_awaited()
     host.app.plugin_connector.call_rag_retrieve.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'action', [PluginToRuntimeAction.RETRIEVE_KNOWLEDGE, PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE]
+)
+async def test_knowledge_retrieval_failure_is_logged(knowledge_host, action):
+    host = knowledge_host
+    await host.registry.register(
+        run_id='run-a',
+        runner_id='plugin:test-author/test-plugin/runner',
+        query_id=None,
+        plugin_identity='test-author/test-plugin',
+        workspace_id='workspace-a',
+        resources=make_agent_resources(knowledge_bases=[{'kb_id': 'kb-a'}]),
+    )
+    host.app.plugin_connector.call_rag_retrieve.side_effect = RuntimeError('embedding backend unavailable')
+    response = await host.runtime.actions[action.value]({'run_id': 'run-a', 'kb_id': 'kb-a', 'query_text': 'hello'})
+    assert response.code != 0
+    assert 'embedding backend unavailable' in response.message
+    warnings = [call.args[0] for call in host.app.logger.warning.call_args_list]
+    assert any(
+        'kb=kb-a' in line and 'engine=author/engine' in line and 'embedding backend unavailable' in line
+        for line in warnings
+    ), warnings
 
 
 @pytest.mark.asyncio

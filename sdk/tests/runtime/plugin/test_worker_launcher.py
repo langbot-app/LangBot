@@ -613,9 +613,11 @@ async def test_prepare_dependency_environment_selects_profile_installer(
     assert captured["runtime_fingerprint"] != shared_fingerprint
 
 
+@pytest.mark.parametrize("uv_available", [False, True])
 async def test_oss_dependency_installer_targets_environment_without_control_secrets(
     tmp_path,
     monkeypatch,
+    uv_available,
 ):
     staging_root = tmp_path / "staging"
     staging = DependencyEnvironmentStaging(
@@ -634,6 +636,11 @@ async def test_oss_dependency_installer_targets_environment_without_control_secr
     launcher.configure(_policy(require_hard_limits=False), "oss_dev")
     monkeypatch.setenv("LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN", "control-secret")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
+    monkeypatch.setattr(
+        worker_launcher_module.shutil,
+        "which",
+        lambda name: "/usr/bin/uv" if name == "uv" and uv_available else None,
+    )
 
     class FakeProcess:
         returncode = 0
@@ -665,7 +672,11 @@ async def test_oss_dependency_installer_targets_environment_without_control_secr
     args = captured["args"]
     kwargs = captured["kwargs"]
     assert process.waited is True
-    assert args[0] == sys.executable
+    if uv_available:
+        assert args[:3] == ("/usr/bin/uv", "pip", "install")
+        assert args[args.index("--python") + 1] == sys.executable
+    else:
+        assert args[0] == sys.executable
     assert args[args.index("--target") + 1] == str(
         staging.site_packages_path.absolute()
     )
@@ -676,16 +687,20 @@ async def test_oss_dependency_installer_targets_environment_without_control_secr
     assert (staging.tmp_path / "requirements.txt").read_text(encoding="utf-8") == (
         "private-package==1.0.0\n"
     )
-    assert kwargs["cwd"] == str(staging.tmp_path.absolute())
+    assert kwargs["cwd"] != str(staging.tmp_path.absolute())
+    assert pathlib.Path(kwargs["cwd"]).name.startswith("lbp-pip-")
+    assert not pathlib.Path(kwargs["cwd"]).exists()
     assert kwargs["env"]["HTTPS_PROXY"] == "http://proxy.invalid"
     assert "LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN" not in kwargs["env"]
-    assert kwargs["env"]["HOME"] == str(staging.tmp_path.absolute())
+    assert kwargs["env"]["HOME"] == kwargs["cwd"]
+    assert kwargs["env"]["TEMP"] == kwargs["cwd"]
 
 
 @pytest.mark.parametrize("returncode", [0, 7])
 async def test_dependency_installer_reaps_nsjail_and_redacts_failures(
     tmp_path,
     monkeypatch,
+    caplog,
     returncode,
 ):
     staging_root = tmp_path / "staging"
@@ -721,6 +736,10 @@ async def test_dependency_installer_reaps_nsjail_and_redacts_failures(
     async def create_subprocess_exec(*args, **kwargs):
         captured["args"] = args
         captured["kwargs"] = kwargs
+        kwargs["stdout"].write(
+            b"ERROR: Could not find private-package==1.0.0 at "
+            b"https://user:index-secret@pypi.invalid/simple\n"
+        )
         return process
 
     monkeypatch.setattr(
@@ -739,6 +758,9 @@ async def test_dependency_installer_reaps_nsjail_and_redacts_failures(
                 ["private-package==1.0.0"],
             )
         assert "private-package==1.0.0" not in str(exc_info.value)
+        assert "index-secret" not in str(exc_info.value)
+        assert "index-secret" not in caplog.text
+        assert "https://***@pypi.invalid/simple" in caplog.text
     else:
         await launcher._install_dependency_environment(
             staging,
@@ -748,6 +770,94 @@ async def test_dependency_installer_reaps_nsjail_and_redacts_failures(
     assert process.waited is True
     assert captured["args"][0] == "/usr/bin/nsjail"
     assert captured["kwargs"]["env"] == {}
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        (
+            b"Looking in indexes: https://user:index-secret@mirror.invalid/simple\n"
+            b"ERROR: Could not find a version that satisfies the requirement "
+            b"pydantic>=2.0.0 (from versions: none)\n"
+            b"ERROR: No matching distribution found for pydantic>=2.0.0\n",
+            "exited with code 1: ERROR: Could not find a version that satisfies "
+            "the requirement pydantic>=2.0.0 (from versions: none) | "
+            "ERROR: No matching distribution found for pydantic>=2.0.0",
+        ),
+        (
+            b"WARNING: Retrying (Retry(total=0)) after connection broken by "
+            b"'NewConnectionError(Connection refused)': /simple/pydantic/\n"
+            b"ERROR: No matching distribution found for pydantic>=2.0.0\n",
+            "exited with code 1: WARNING: Retrying (Retry(total=0)) after "
+            "connection broken by 'NewConnectionError(Connection refused)': "
+            "/simple/pydantic/ | "
+            "ERROR: No matching distribution found for pydantic>=2.0.0",
+        ),
+        (
+            b"C:\\LangBot\\python.exe: No module named pip\r\n",
+            "exited with code 1: C:\\LangBot\\python.exe: No module named pip",
+        ),
+        (b"", "exited with code 1"),
+    ],
+)
+async def test_direct_dependency_installer_reports_redacted_pip_errors(
+    tmp_path,
+    monkeypatch,
+    output,
+    expected,
+):
+    staging_root = tmp_path / "staging"
+    staging = DependencyEnvironmentStaging(
+        root_path=staging_root,
+        site_packages_path=staging_root / "site-packages",
+        scratch_path=staging_root / ".scratch",
+        jail_root_path=staging_root / ".scratch" / "root",
+        tmp_path=staging_root / ".scratch" / "tmp",
+    )
+    staging.site_packages_path.mkdir(parents=True)
+    staging.tmp_path.mkdir(parents=True)
+    launcher = PluginWorkerLauncher(
+        cgroup_v2_available=False,
+        platform="win32",
+    )
+    launcher.configure(_policy(require_hard_limits=False), "oss_dev")
+
+    class FailedProcess:
+        returncode = 1
+
+        async def wait(self):
+            return self.returncode
+
+    async def create_subprocess_exec(*_args, **kwargs):
+        assert kwargs["stderr"] == asyncio.subprocess.STDOUT
+        kwargs["stdout"].write(output)
+        return FailedProcess()
+
+    monkeypatch.setattr(
+        worker_launcher_module.asyncio,
+        "create_subprocess_exec",
+        create_subprocess_exec,
+    )
+
+    with pytest.raises(
+        worker_launcher_module.DependencyEnvironmentPreparationError,
+    ) as exc_info:
+        await launcher._install_dependency_environment_direct(
+            staging,
+            ["pydantic>=2.0.0"],
+        )
+
+    message = str(exc_info.value)
+    assert message.endswith(expected)
+    assert "index-secret" not in message
+
+
+def test_dependency_installer_summary_is_bounded():
+    summary = worker_launcher_module._summarize_dependency_installer_output(
+        "ERROR: " + "x" * 5000
+    )
+    assert len(summary) == 600
+    assert summary.endswith("...")
 
 
 async def test_dependency_installer_kills_timed_out_nsjail(

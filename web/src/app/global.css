@@ -36,6 +36,21 @@
   --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
   --sidebar-border: oklch(0.92 0.004 286.32);
   --sidebar-ring: oklch(0.705 0.015 286.067);
+
+  /* Workflow canvas: steps stand out from the surface below them. */
+  --workflow-canvas: var(--background);
+  --workflow-node: var(--card);
+  --workflow-node-border: var(--border);
+  --workflow-dot: var(--border);
+  --workflow-line-idle: 0.3;
+  --workflow-line-1: #2563eb;
+  --workflow-line-2: #ea580c;
+  --workflow-line-3: #9333ea;
+  --workflow-line-4: #0891b2;
+  --workflow-line-5: #db2777;
+  --workflow-line-6: #ca8a04;
+  --workflow-line-7: #dc2626;
+  --workflow-line-8: #4f46e5;
 }
 
 /* WebKit 内核浏览器定制 */
@@ -156,6 +171,21 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 8%);
   --sidebar-ring: oklch(0.552 0.016 285.938);
+
+  /* Workflow canvas: steps stand out from the surface below them. */
+  --workflow-canvas: oklch(0.135 0.003 285.823);
+  --workflow-node: oklch(0.25 0.007 285.9);
+  --workflow-node-border: oklch(1 0 0 / 20%);
+  --workflow-dot: oklch(1 0 0 / 14%);
+  --workflow-line-idle: 0.45;
+  --workflow-line-1: #60a5fa;
+  --workflow-line-2: #fb923c;
+  --workflow-line-3: #c084fc;
+  --workflow-line-4: #22d3ee;
+  --workflow-line-5: #f472b6;
+  --workflow-line-6: #facc15;
+  --workflow-line-7: #f87171;
+  --workflow-line-8: #a5b4fc;
 }
 
 @layer base {

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "coverage_suite": "live",
+  "database_backend": "sqlite",
+  "smoke": {
+    "required_plugins": [
+      "langbot-team/LocalAgent",
+      "langbot-team/LangRAG",
+      "langbot-team/GeneralParsers"
+    ]
+  },
+  "live": {
+    "mock_llm_used": false,
+    "modes": [
+      "real_embedding",
+      "real_adapter"
+    ]
+  },
+  "cases": [
+    {
+      "name": "live_semantic_embedding",
+      "stage": "retrieval",
+      "live_mode": "real_embedding",
+      "expect": "LIVE_SEMANTIC_EMBEDDING_OK"
+    },
+    {
+      "name": "live_real_adapter",
+      "stage": "platform",
+      "live_mode": "real_adapter",
+      "expect": "LIVE_REAL_ADAPTER_OK"
+    }
+  ]
+}

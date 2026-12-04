@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import mimetypes
 import os
 import weakref
 
@@ -18,13 +20,39 @@ from ..api.http.service.tenant import TenantContext, require_workspace_uuid
 from ..utils.bounded_executor import blocking_work_scope, run_blocking_atomic
 
 
+# Per-file ceiling for a binary resource handed back as base64. Kept well under
+# the SDK's 1 MiB UTF-8 ceiling so an image/PDF never degrades into a huge
+# inline string.
+_MAX_SKILL_RESOURCE_BYTES = 256 * 1024
+
+
+def _resolve_resource_under(package_root: str, path: str) -> tuple[str, str]:
+    """Resolve a Skill-relative path, refusing escapes and symlinked files.
+
+    Mirrors the SDK guard so the binary path enforces exactly the protections
+    the UTF-8 path already had: relative, non-escaping, regular file, and a
+    realpath that stays inside the pinned package root.
+    """
+
+    relative = str(path or '').strip() or '.'
+    if os.path.isabs(relative):
+        raise ValueError('path must be relative to the skill package root')
+    normalized = os.path.normpath(relative)
+    if normalized == '..' or normalized.startswith('..' + os.sep):
+        raise ValueError('path must stay within the skill package root')
+    root = os.path.realpath(package_root)
+    absolute = os.path.realpath(os.path.join(root, normalized))
+    if absolute != root and not absolute.startswith(root + os.sep):
+        raise ValueError('path must stay within the skill package root')
+    return normalized.replace(os.sep, '/'), absolute
+
+
 class SkillRepository:
     """Workspace-scoped Skill publications with optional database persistence."""
 
     def __init__(self, ap) -> None:
         self.ap = ap
         config = getattr(getattr(ap, 'instance_config', None), 'data', {}) or {}
-        self._local_config = (config.get('box') or {}).get('local') or {}
         self._skills_config = config.get('skills') or {}
         persistence = str(self._skills_config.get('persistence') or 'filesystem').strip()
         if persistence not in {'filesystem', 'database'}:
@@ -51,29 +79,14 @@ class SkillRepository:
             self._locks[namespace] = lock
         return lock
 
-    def _host_root(self) -> str:
-        configured = str(self._local_config.get('host_root') or './data/box').strip()
-        return os.path.realpath(os.path.abspath(os.path.expanduser(configured)))
-
     def _skills_root(self) -> str:
         configured = str(self._skills_config.get('root') or '').strip()
         if not configured:
-            # Online-upgrade bridge for installations whose persisted config
-            # predates the standalone Skill domain.
-            # TODO(next-major): remove box.local.skills_root fallback.
-            legacy = str(self._local_config.get('skills_root') or '').strip()
-            configured = legacy or 'skills'
-            if not os.path.isabs(configured):
-                configured = os.path.join(self._host_root(), configured)
+            configured = './data/skills'
         return os.path.realpath(os.path.abspath(os.path.expanduser(configured)))
 
     def _default_workspace(self) -> str:
-        configured = str(self._local_config.get('default_workspace') or '').strip()
-        if not configured:
-            configured = os.path.join(self._host_root(), 'default')
-        elif not os.path.isabs(configured):
-            configured = os.path.join(self._host_root(), configured)
-        return os.path.realpath(os.path.abspath(os.path.expanduser(configured)))
+        return os.path.realpath(os.path.abspath(os.path.expanduser('./data/box/default')))
 
     @staticmethod
     def _execution_context(context: TenantContext) -> ExecutionContext:
@@ -123,11 +136,10 @@ class SkillRepository:
         return self._store.scoped(self._namespace(context)).root
 
     async def _call(self, context: TenantContext, method_name: str, *args, **kwargs):
-        network_resource = (
-            self._database is not None
-            and method_name in {'list_skill_resources', 'read_skill_resource'}
-            and getattr(getattr(self.ap, 'box_service', None), 'file_transfer_mode', None) == 'network'
-        )
+        network_resource = self._database is not None and method_name in {
+            'list_skill_resources',
+            'read_skill_resource',
+        }
         execution_context = (
             self._execution_context(context) if network_resource else await self._validated_execution_context(context)
         )
@@ -154,10 +166,7 @@ class SkillRepository:
         snapshot: bool = False,
         revision: str | None = None,
     ) -> dict | None:
-        if (
-            self.database_backed
-            and getattr(getattr(self.ap, 'box_service', None), 'file_transfer_mode', None) == 'network'
-        ):
+        if self.database_backed:
             return await self._call(context, 'get_skill', name, revision=revision)
         if revision is not None:
             return await self._call(context, 'get_skill_snapshot', name, revision)
@@ -302,14 +311,103 @@ class SkillRepository:
         path: str,
         *,
         expected_revision: str | None = None,
+        max_bytes: int | None = None,
     ) -> dict:
-        return await self._call(
+        """Read one activated Skill resource, text or binary.
+
+        Text resources keep the SDK's UTF-8 contract and `content` stays a
+        string. Image/PDF and other binary resources come back with
+        `encoding='base64'` plus mime type, size and the pinned revision, so a
+        caller can hand them to an attachment consumer without a sandbox.
+
+        The extension is only a fast path, never the decision. Unknown mime
+        types (`LICENSE`, `Makefile`), types the local mimetypes table spells
+        differently (`application/yaml` here, `application/x-yaml` elsewhere)
+        and files whose extension lies all still have to reach text, so the
+        binary branch only runs after the UTF-8 read actually failed.
+        """
+
+        try:
+            return await self._call(
+                context,
+                'read_skill_resource',
+                name,
+                path,
+                expected_revision=expected_revision,
+            )
+        except ValueError as exc:
+            if 'not valid UTF-8' not in str(exc):
+                raise
+        return await self.read_skill_resource_bytes(
             context,
-            'read_skill_resource',
             name,
             path,
             expected_revision=expected_revision,
+            max_bytes=max_bytes,
         )
+
+    async def read_skill_resource_bytes(
+        self,
+        context: TenantContext,
+        name: str,
+        path: str,
+        *,
+        expected_revision: str | None = None,
+        max_bytes: int | None = None,
+    ) -> dict:
+        """Read the exact pinned bytes of one Skill resource as base64."""
+
+        limit = _MAX_SKILL_RESOURCE_BYTES if max_bytes is None else int(max_bytes)
+        if limit <= 0:
+            raise ValueError('Skill resource read limit must be positive')
+
+        # Hold the same placement fence as the text path. `_call` validates the
+        # binding before touching the store; this path reads it directly, so an
+        # unvalidated read would serve bytes from a stale placement.
+        execution_context = await self._validated_execution_context(context)
+        namespace = self._namespace(execution_context)
+
+        def invoke():
+            store = self._store.scoped(namespace)
+            package_root = store.resolve_skill_package_root(name, expected_revision)
+            skill = store.get_skill_snapshot(name, expected_revision)
+            revision = str((skill or {}).get('revision') or '')
+            relative, absolute = _resolve_resource_under(package_root, path)
+            if not os.path.isfile(absolute):
+                raise ValueError(f'Skill file not found: {relative}')
+            size = os.path.getsize(absolute)
+            if size > limit:
+                raise ValueError(f'Skill file {relative} is {size} bytes and exceeds the {limit}-byte read limit')
+            with open(absolute, 'rb') as file:
+                data = file.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError(f'Skill file {relative} exceeds the {limit}-byte read limit')
+            return {
+                'skill': {'name': name},
+                'path': relative,
+                'content': base64.b64encode(data).decode('ascii'),
+                'encoding': 'base64',
+                'size': len(data),
+                'sha256': hashlib.sha256(data).hexdigest(),
+                'mime_type': mimetypes.guess_type(relative)[0] or 'application/octet-stream',
+                'revision': revision,
+            }
+
+        if self._database is not None:
+            async with self._workspace_lock(namespace):
+                with blocking_work_scope(f'skill:{namespace}'):
+                    return await self._database.read_resource_bytes(
+                        execution_context,
+                        namespace,
+                        name,
+                        path,
+                        expected_revision=expected_revision,
+                        limit=limit,
+                        resolve_under=_resolve_resource_under,
+                    )
+        async with self._workspace_lock(namespace):
+            with blocking_work_scope(f'skill:{namespace}'):
+                return await run_blocking_atomic(invoke)
 
     async def write_skill_file(
         self,

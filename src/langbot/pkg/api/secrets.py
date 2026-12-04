@@ -20,6 +20,8 @@ _SENSITIVE_NAMES = frozenset(
         'credentials',
         'database_url',
         'dsn',
+        'encoding_aeskey',
+        'encrypt_key',
         'header_value',
         'key',
         'proxy_authorization',
@@ -184,13 +186,13 @@ def _restore_url_string(value: str, current_value) -> str:
     restored_query: list[tuple[str, str]] = []
     for key, item in parse_qsl(submitted.query, keep_blank_values=True):
         normalized = _normalize_key(key)
+        index = consumed.get(normalized, 0)
+        consumed[normalized] = index + 1
         if item == SECRET_MASK and _is_sensitive_url_query_key(key):
-            index = consumed.get(normalized, 0)
             candidates = current_query.get(normalized, [])
             if index >= len(candidates):
                 raise ValueError('Masked URL query secret has no existing value')
             item = candidates[index]
-            consumed[normalized] = index + 1
         restored_query.append((key, item))
 
     return urlunsplit(
@@ -248,10 +250,15 @@ def redact_secrets(value):
     """Return a recursively redacted copy without mutating the source value."""
 
     if isinstance(value, dict):
+        from .graph_secrets import is_graph, redact_graph
+
+        if is_graph(value):
+            return redact_graph(value)
         return {
             key: (
                 mask_secret_value(item)
                 if is_sensitive_key(key)
+                or (key == 'value' and isinstance(value.get('key'), str) and is_sensitive_key(value['key']))
                 else redact_url_secrets(item)
                 if is_url_key(key)
                 else redact_secrets(item)

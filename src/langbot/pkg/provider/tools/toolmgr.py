@@ -44,9 +44,52 @@ class ToolManager:
     plugin_tool_loader: plugin_loader.PluginToolLoader
     mcp_tool_loader: mcp_loader.MCPLoader
     skill_tool_loader: skill_authoring_loader.SkillToolLoader
+    platform_tool_loader: typing.Any
 
     def __init__(self, ap: app.Application):
         self.ap = ap
+
+    @staticmethod
+    def _host_context(context: typing.Any) -> tool_loader.ToolExecutionContext:
+        if isinstance(context, tool_loader.ToolExecutionContext):
+            return context
+        return tool_loader.ToolExecutionContext(execution_context=context)
+
+    @classmethod
+    def _execution_context(cls, context: typing.Any) -> typing.Any:
+        return cls._host_context(context).execution_context
+
+    @classmethod
+    def _query_tool_context(cls, query: pipeline_query.Query) -> tool_loader.ToolExecutionContext:
+        return tool_loader.ToolExecutionContext(
+            execution_context=get_query_execution_context(query),
+            query=query,
+            run_session=getattr(query, '_agent_run_session', None),
+        )
+
+    async def get_platform_tool_resources(
+        self,
+        execution_context: typing.Any,
+        event: typing.Any,
+        selected_names: list[str],
+        operations: list[str],
+        interaction_enabled: bool = True,
+    ) -> tuple[list[dict[str, typing.Any]], dict[str, typing.Any]]:
+        """Project one Run/Event platform tool grant through the platform loader."""
+        platform_loader = getattr(self, 'platform_tool_loader', None)
+        if platform_loader is None:
+            return [], {}
+        from langbot.pkg.provider.tools.loaders.platform import PlatformToolRequest
+
+        return await platform_loader.get_platform_tool_resources(
+            PlatformToolRequest(
+                execution_context=execution_context,
+                event=event,
+                selected_names=selected_names,
+                operations=operations,
+                interaction_enabled=interaction_enabled,
+            )
+        )
 
     async def _bind_plugin_workspace(self, context: TenantContext) -> None:
         """Select the tenant before any plugin catalog lookup.
@@ -56,6 +99,7 @@ class ToolManager:
         catalog in a shared Runtime.
         """
 
+        context = self._execution_context(context)
         connector = getattr(self.ap, 'plugin_connector', None)
         require_context = getattr(connector, 'require_workspace_context', None)
         if require_context is None:
@@ -67,6 +111,7 @@ class ToolManager:
     async def _workspace_sandbox_available(self, context: TenantContext) -> bool:
         """Resolve the Workspace capability before exposing sandbox tools."""
 
+        context = self._execution_context(context)
         box_service = getattr(self.ap, 'box_service', None)
         checker = getattr(box_service, 'is_workspace_sandbox_available', None)
         if not callable(checker):
@@ -108,6 +153,10 @@ class ToolManager:
         await self.mcp_tool_loader.initialize()
         self.skill_tool_loader = skill_authoring_loader.SkillToolLoader(self.ap)
         await self.skill_tool_loader.initialize()
+        from langbot.pkg.provider.tools.loaders import platform as platform_loader
+
+        self.platform_tool_loader = platform_loader.PlatformToolLoader(self.ap)
+        await self.platform_tool_loader.initialize()
 
     async def get_all_tools(
         self,
@@ -117,7 +166,9 @@ class ToolManager:
         include_skill_authoring: bool = False,
         include_mcp_resource_tools: bool = True,
     ) -> list[resource_tool.LLMTool]:
-        await self._bind_plugin_workspace(context)
+        host_context = self._host_context(context)
+        context = host_context.execution_context
+        await self._bind_plugin_workspace(host_context)
         all_functions: list[resource_tool.LLMTool] = []
 
         sandbox_available = await self._workspace_sandbox_available(context)
@@ -133,6 +184,9 @@ class ToolManager:
                 include_resource_tools=include_mcp_resource_tools,
             )
         )
+        platform_loader = getattr(self, 'platform_tool_loader', None)
+        if platform_loader is not None:
+            all_functions.extend(await platform_loader.get_tools(host_context))
 
         return all_functions
 
@@ -144,7 +198,9 @@ class ToolManager:
         include_skill_authoring: bool = False,
         include_mcp_resource_tools: bool = False,
     ) -> list[dict[str, typing.Any]]:
-        await self._bind_plugin_workspace(context)
+        host_context = self._host_context(context)
+        context = host_context.execution_context
+        await self._bind_plugin_workspace(host_context)
         catalog: list[dict[str, typing.Any]] = []
 
         def append_tools(source: str, source_name: str, tools: list[resource_tool.LLMTool]) -> None:
@@ -178,6 +234,10 @@ class ToolManager:
                 include_resource_tools=include_mcp_resource_tools,
             ):
                 catalog.append(item)
+
+        platform_loader = getattr(self, 'platform_tool_loader', None)
+        if platform_loader is not None:
+            catalog.extend(await platform_loader.get_tool_catalog(host_context))
 
         return catalog
 
@@ -303,7 +363,9 @@ class ToolManager:
 
     async def get_tool_by_name(self, context: TenantContext, name: str) -> tool_loader.ToolLookupResult | None:
         """Get tool by name from any active loader."""
-        await self._bind_plugin_workspace(context)
+        host_context = self._host_context(context)
+        context = host_context.execution_context
+        await self._bind_plugin_workspace(host_context)
         sandbox_available = await self._workspace_sandbox_available(context)
         if sandbox_available:
             tool = await self.native_tool_loader.get_tool(name)
@@ -316,6 +378,12 @@ class ToolManager:
         tool = await self.skill_tool_loader.get_tool(name, sandbox_available=sandbox_available)
         if tool:
             return tool
+
+        platform_loader = getattr(self, 'platform_tool_loader', None)
+        if platform_loader is not None:
+            tool = await platform_loader.get_tool(name, host_context)
+            if tool:
+                return tool
 
         return await self.mcp_tool_loader.get_tool(context, name)
 
@@ -332,10 +400,11 @@ class ToolManager:
         return resource_tool.LLMTool, so no per-shape branching is needed.
         Returns (None, None) when the tool is not found.
         """
+        host_context = self._host_context(context)
         tool = (
-            await self.get_tool_by_source(context, name, source_ref)
+            await self.get_tool_by_source(host_context, name, source_ref)
             if source_ref
-            else await self.get_tool_by_name(context, name)
+            else await self.get_tool_by_name(host_context, name)
         )
         if tool is None:
             return None, None
@@ -353,10 +422,11 @@ class ToolManager:
         {name, description, human_desc, parameters}. Returns None when the tool
         is not found.
         """
+        host_context = self._host_context(context)
         tool = (
-            await self.get_tool_by_source(context, name, source_ref)
+            await self.get_tool_by_source(host_context, name, source_ref)
             if source_ref
-            else await self.get_tool_by_name(context, name)
+            else await self.get_tool_by_name(host_context, name)
         )
         if tool is None:
             return None
@@ -374,6 +444,8 @@ class ToolManager:
         source_ref: ToolSourceRef,
     ) -> tool_loader.ToolLookupResult | None:
         """Resolve a tool only from the implementation frozen at authorization."""
+        host_context = self._host_context(context)
+        context = host_context.execution_context
         source = source_ref['source']
         source_id = source_ref.get('source_id')
         if source in {'builtin', 'native'}:
@@ -387,6 +459,11 @@ class ToolManager:
             return await self.plugin_tool_loader.get_tool(name, source_id=source_id)
         if source == 'mcp':
             return await self.mcp_tool_loader.get_tool(context, name, source_id=source_id)
+        if source == 'platform':
+            platform_loader = getattr(self, 'platform_tool_loader', None)
+            if platform_loader is None:
+                return None
+            return await platform_loader.get_tool(name, host_context)
         return None
 
     async def generate_tools_for_openai(self, use_funcs: list[resource_tool.LLMTool]) -> list:
@@ -411,8 +488,13 @@ class ToolManager:
         if launcher_type is None or launcher_id is None:
             return None
 
-        launcher_type_value = launcher_type.value if hasattr(launcher_type, 'value') else launcher_type
-        return f'{launcher_type_value}_{launcher_id}'
+        from ...pipeline.monitoring_helper import build_monitoring_session_id
+
+        return build_monitoring_session_id(
+            launcher_type,
+            launcher_id,
+            getattr(query, 'sender_id', None),
+        )
 
     async def _record_tool_call(
         self,
@@ -575,6 +657,7 @@ class ToolManager:
         source_ref = source_ref or self.get_query_tool_source(query, name)
         if source_ref is not None:
             execution_context = get_query_execution_context(query)
+            host_context = self._query_tool_context(query)
             await self._bind_plugin_workspace(execution_context)
             sandbox_available = await self._workspace_sandbox_available(execution_context)
             source = source_ref['source']
@@ -606,6 +689,12 @@ class ToolManager:
                     name,
                     source_id=source_id,
                 )
+            elif source == 'platform':
+                loader = getattr(self, 'platform_tool_loader', None)
+                if loader is None:
+                    raise ToolNotFoundError(name)
+                telemetry_source = 'platform'
+                exists = await loader.has_tool(name, host_context)
             else:
                 raise ToolNotFoundError(name)
 
@@ -623,6 +712,8 @@ class ToolManager:
                         query,
                         source_id=source_id,
                     )
+                if source == 'platform':
+                    return await loader.invoke_tool(name, parameters, query)
                 if uses_source_id:
                     return await loader.invoke_tool(name, parameters, query, source_id=source_id)
                 return await loader.invoke_tool(name, parameters, query)
@@ -687,3 +778,6 @@ class ToolManager:
         await self.plugin_tool_loader.shutdown()
         await self.mcp_tool_loader.shutdown()
         await self.skill_tool_loader.shutdown()
+        platform_loader = getattr(self, 'platform_tool_loader', None)
+        if platform_loader is not None:
+            await platform_loader.shutdown()

@@ -19,7 +19,7 @@ import httpx
 from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
 from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
-from .errors import BoxError
+from .errors import BoxError, BoxValidationError
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -102,6 +102,12 @@ def _check_e2b_available(force: bool = False) -> bool:
     return _e2b_available
 
 
+#: Marks the sandbox that keeps a durable workspace with whose it is.
+_DURABLE_METADATA = "langbot-durable-workspace"
+#: Without a Runtime to pause it, a durable sandbox pauses by itself after this long.
+_DURABLE_TIMEOUT_SEC = 900
+
+
 def _reset_e2b_cache() -> None:
     """Reset the e2b availability cache, forcing re-check on next call."""
     global _e2b_available, _AsyncSandbox, _CommandResult
@@ -124,6 +130,19 @@ def _adapt_path_for_e2b(path: str) -> str:
 def _rewrite_command_paths_for_e2b(command: str) -> str:
     """Rewrite LangBot's logical /workspace paths for E2B's real writable path."""
     return re.sub(r"(?<![\w.-])/workspace(?=$|/|[^\w.-])", E2B_WORKSPACE_DIR, command)
+
+
+def _drop_shield_exception_log(operation: "asyncio.Future") -> None:
+    """Detach asyncio 3.14's shielded-future exception logger from ``operation``.
+
+    ``asyncio.shield`` attaches ``_log_on_exception`` through a done-callback, so
+    it is only present after the loop has run the cancelled outer future's
+    callback. Removing an absent callback is a no-op, which keeps this safe on
+    earlier interpreters that never install it.
+    """
+    logger = getattr(asyncio.tasks, "_log_on_exception", None)
+    if logger is not None:
+        operation.remove_done_callback(logger)
 
 
 class E2BSandboxBackend(BaseSandboxBackend):
@@ -379,7 +398,64 @@ class E2BSandboxBackend(BaseSandboxBackend):
                     )
         return result
 
+    async def start_durable_session(self, spec: BoxSpec, owner: str) -> BoxSessionInfo:
+        """Resume the sandbox kept for this owner, or create one that pauses when idle.
+
+        The sandbox itself says whose it is, so nothing is lost with the Runtime.
+        """
+        validate_sandbox_security(spec)
+        if not _check_e2b_available():
+            raise BoxError("e2b package not installed")
+        from e2b import SandboxQuery, SandboxState
+
+        metadata = {_DURABLE_METADATA: owner}
+        try:
+            found = await _AsyncSandbox.list(
+                query=SandboxQuery(
+                    metadata=metadata,
+                    state=[SandboxState.RUNNING, SandboxState.PAUSED],
+                ),
+                limit=2,
+                **self._connection_kwargs(),
+            ).next_items()
+            kept = next(
+                (
+                    item
+                    for item in found
+                    if item.metadata.get(_DURABLE_METADATA) == owner
+                ),
+                None,
+            )
+            if kept is not None:
+                # Connecting resumes a paused sandbox.
+                await _AsyncSandbox.connect(
+                    sandbox_id=kept.sandbox_id,
+                    timeout=_DURABLE_TIMEOUT_SEC,
+                    **self._connection_kwargs(kept.sandbox_id),
+                )
+                session = self._session_info(spec, kept.sandbox_id)
+            else:
+                session = await self._create_session(
+                    spec,
+                    metadata=metadata,
+                    timeout=_DURABLE_TIMEOUT_SEC,
+                    lifecycle={"on_timeout": "pause"},
+                )
+        except BoxError:
+            raise
+        except Exception as exc:
+            raise BoxError(
+                f"Failed to resume E2B sandbox: {self._safe_error(exc)}"
+            ) from None
+        session._durable_owner = owner
+        return session
+
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
+        return await self._create_session(spec)
+
+    async def _create_session(
+        self, spec: BoxSpec, *, metadata: dict | None = None, **options
+    ) -> BoxSessionInfo:
         """Create a new E2B sandbox session.
 
         Maps BoxSpec fields to AsyncSandbox.create() parameters:
@@ -393,13 +469,11 @@ class E2BSandboxBackend(BaseSandboxBackend):
         if not _check_e2b_available():
             raise BoxError("e2b package not installed")
 
-        now = dt.datetime.now(dt.timezone.utc)
-
         # Adapt paths for E2B environment
         mount_path = _adapt_path_for_e2b(spec.mount_path)
 
         # Build create parameters
-        create_kwargs = {}
+        create_kwargs = dict(options)
 
         # Template - use spec.image if provided, otherwise configured template, otherwise E2B default
         if spec.image and spec.image != "rockchin/langbot-sandbox:latest":
@@ -415,7 +489,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         create_kwargs.update(self._connection_kwargs())
 
         # Build metadata for CubeSandbox host-mount
-        metadata = {}
+        metadata = dict(metadata or {})
         if spec.host_path and spec.host_path_mode != BoxHostMountMode.NONE:
             metadata["host-mount"] = json.dumps(
                 [
@@ -449,10 +523,14 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 f"Failed to create E2B sandbox: {self._safe_error(exc)}"
             ) from None
 
+        return self._session_info(spec, sandbox.sandbox_id)
+
+    def _session_info(self, spec: BoxSpec, sandbox_id: str) -> BoxSessionInfo:
+        now = dt.datetime.now(dt.timezone.utc)
         return BoxSessionInfo(
             session_id=spec.session_id,
             backend_name=self.name,
-            backend_session_id=sandbox.sandbox_id,
+            backend_session_id=sandbox_id,
             image=spec.image,
             network=spec.network,
             host_path=spec.host_path,
@@ -489,6 +567,14 @@ class E2BSandboxBackend(BaseSandboxBackend):
         try:
             return await asyncio.shield(operation)
         except asyncio.CancelledError:
+            # Python 3.14 parks `_log_on_exception` on the inner task via a
+            # done-callback once the shield's outer future is cancelled, and that
+            # logger writes the raw `repr()` of the failure -- bypassing
+            # `_safe_error`, which can echo request credentials. It is attached on
+            # the next loop pass, so detach it from a callback rather than by
+            # awaiting here (an extra yield lets a fast transfer finish and would
+            # change what callers observe on the first cancel).
+            asyncio.get_running_loop().call_soon(_drop_shield_exception_log, operation)
             # Keep the session lock until remote publication and cleanup finish.
             while not operation.done():
                 try:
@@ -729,6 +815,39 @@ class E2BSandboxBackend(BaseSandboxBackend):
             stderr=stderr,
             duration_ms=duration_ms,
         )
+
+    async def check_workspace_quota(
+        self, session: BoxSessionInfo, limit: int, max_entries: int, phase: str
+    ) -> None:
+        from . import file_io
+
+        root = _adapt_path_for_e2b(session.mount_path)
+        script = (
+            inspect.getsource(file_io)
+            + f"\nos.makedirs({root!r}, exist_ok=True)\n"
+            + f"used, _, exceeded = workspace_usage({root!r}, {limit}, {max_entries})\n"
+            + f"print('entries' if exceeded else 'bytes' if used > {limit} else 'ok')\n"
+        )
+        try:
+            sandbox = await _AsyncSandbox.connect(
+                sandbox_id=session.backend_session_id,
+                request_timeout=30,
+                **self._connection_kwargs(session.backend_session_id),
+            )
+            result = await sandbox.commands.run(
+                "python3 -I -c " + shlex.quote(script), timeout=30, request_timeout=30
+            )
+            status = result.stdout.strip()
+            if result.exit_code != 0 or status not in {"ok", "bytes", "entries"}:
+                raise BoxError("Invalid quota scan response")
+        except Exception as exc:
+            raise BoxValidationError(
+                f"Cannot enforce E2B workspace quota {phase}: {self._safe_error(exc)}"
+            ) from None
+        if status == "entries":
+            raise BoxValidationError(f"E2B workspace entry limit exceeded {phase}")
+        if status == "bytes":
+            raise BoxValidationError(f"E2B workspace quota exceeded {phase}")
 
     async def _sync_mounts_to_e2b(self, sandbox, spec: BoxSpec) -> None:
         """Upload Workspace data and atomically materialize immutable mounts."""
@@ -1311,12 +1430,23 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             return  # Nothing to do if package not available
 
         try:
+            if session._durable_owner is not None and not session._durable_purge:
+                # What is kept there is resumed next time.
+                await _AsyncSandbox.pause(
+                    sandbox_id=session.backend_session_id,
+                    **self._connection_kwargs(),
+                )
+                return
             await _AsyncSandbox.kill(
                 sandbox_id=session.backend_session_id,
                 **self._connection_kwargs(),
             )
         except Exception as exc:
-            self.logger.warning(f"Failed to kill E2B sandbox: {self._safe_error(exc)}")
+            if session._durable_purge:
+                raise BoxError(
+                    f"Failed to delete E2B sandbox: {self._safe_error(exc)}"
+                ) from None
+            self.logger.warning(f"Failed to stop E2B sandbox: {self._safe_error(exc)}")
 
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         """Probe the remote sandbox rather than trusting stale local metadata."""

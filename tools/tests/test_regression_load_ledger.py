@@ -1,6 +1,6 @@
 """Check delayed duplicate runs and separate ledger setup from request latency."""
 
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -14,7 +14,9 @@ import unittest
 from unittest.mock import patch, Mock
 from uuid import uuid4
 
-from tools.entrypoints.regression_traffic import main, reconcile_runs, sample_containers
+from tools.runners.regression_traffic import main
+from tools.capabilities.traffic import sample_containers
+from tools.base.ledger import reconcile_runs
 
 
 class LoadLedgerTests(unittest.TestCase):
@@ -23,7 +25,7 @@ class LoadLedgerTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.db = self.root / 'ledger.db'
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.executescript("""
                 CREATE TABLE agent_run (id INTEGER PRIMARY KEY, run_id TEXT, workspace_id TEXT,
                     conversation_id TEXT, status TEXT, status_reason TEXT, finished_at TEXT);
@@ -31,11 +33,11 @@ class LoadLedgerTests(unittest.TestCase):
             """)
 
     def test_phase_closeout_catches_delayed_extra_and_unfinished_runs(self):
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("INSERT INTO agent_run VALUES (1,'expected','ws','group','completed','','now')")
             db.execute("INSERT INTO agent_run VALUES (2,'unrelated','other','group','completed','','now')")
         self.assertTrue(reconcile_runs(self.db, 'ws', 0, {'group'}, {'expected'})['matched'])
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("INSERT INTO agent_run VALUES (3,'late','ws','group','running','',NULL)")
         result = reconcile_runs(self.db, 'ws', 0, {'group'}, {'expected'})
         self.assertFalse(result['matched'])
@@ -82,7 +84,7 @@ class LoadLedgerTests(unittest.TestCase):
             with (
                 self.subTest(limit=limit, shared=shared),
                 patch.object(sys, 'argv', argv),
-                patch('tools.entrypoints.regression_traffic.subprocess.run', side_effect=response),
+                patch('tools.capabilities.traffic.subprocess.run', side_effect=response),
                 redirect_stdout(io.StringIO()),
             ):
                 main()
@@ -130,7 +132,7 @@ class LoadLedgerTests(unittest.TestCase):
             with (
                 self.subTest(unknown=unknown),
                 patch.object(sys, 'argv', argv),
-                patch('tools.entrypoints.regression_traffic.subprocess.run', return_value=result) as run,
+                patch('tools.capabilities.traffic.subprocess.run', return_value=result) as run,
                 redirect_stdout(io.StringIO()),
                 self.assertRaises(SystemExit) as caught,
             ):
@@ -173,7 +175,7 @@ class LoadLedgerTests(unittest.TestCase):
 
         with (
             patch.object(sys, 'argv', argv),
-            patch('tools.entrypoints.regression_traffic.subprocess.run', side_effect=late_response),
+            patch('tools.capabilities.traffic.subprocess.run', side_effect=late_response),
             redirect_stdout(io.StringIO()),
             self.assertRaises(SystemExit) as caught,
         ):
@@ -238,7 +240,7 @@ class LoadLedgerTests(unittest.TestCase):
 
         def response(case, group, *_args):
             run_id = uuid4().hex
-            with connect(self.db) as db:
+            with closing(connect(self.db)) as db, db:
                 db.execute(
                     'INSERT INTO agent_run VALUES (NULL,?,?,?,?,?,?)',
                     (run_id, 'ws', 'group_' + group, 'completed', '', 'now'),
@@ -279,11 +281,11 @@ class LoadLedgerTests(unittest.TestCase):
             patch.object(sys, 'argv', argv),
             patch.dict('os.environ', {'TEST_GROUP_SECRET': 'test'}),
             patch(
-                'tools.entrypoints.regression_traffic.time',
+                'tools.capabilities.traffic.time',
                 SimpleNamespace(monotonic=monotonic, time=time.time),
             ),
-            patch('tools.entrypoints.regression_traffic.sqlite3.connect', side_effect=slow_connect),
-            patch('tools.entrypoints.regression_traffic.group_request', side_effect=response),
+            patch('tools.base.ledger.sqlite3.connect', side_effect=slow_connect),
+            patch('tools.capabilities.traffic.group_request', side_effect=response),
             redirect_stdout(io.StringIO()),
         ):
             main()

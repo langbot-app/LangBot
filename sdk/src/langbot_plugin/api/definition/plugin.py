@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import abc
+import inspect
 import typing
 
 from langbot_plugin.api.proxies import langbot_api
@@ -41,6 +42,39 @@ class BasePlugin(abc.ABC, langbot_api.LangBotAPIProxy):
 
     def __init__(self):
         self._legacy_config = {}
+
+    @staticmethod
+    def schedule_handler(key: str):
+        """Register a method as a handler for a Core scheduled task key."""
+        normalized = str(key).strip()
+        if not normalized:
+            raise ValueError("schedule handler key must not be empty")
+
+        def decorate(function):
+            if not inspect.iscoroutinefunction(function):
+                raise TypeError("schedule handlers must be async functions")
+            setattr(function, "__langbot_schedule_handler_key__", normalized)
+            return function
+
+        return decorate
+
+    @classmethod
+    def schedule_handler_keys(cls) -> tuple[str, ...]:
+        keys = {
+            getattr(member, "__langbot_schedule_handler_key__")
+            for parent in reversed(cls.__mro__)
+            for member in vars(parent).values()
+            if getattr(member, "__langbot_schedule_handler_key__", None)
+        }
+        return tuple(sorted(keys))
+
+    def get_schedule_handler(self, key: str):
+        """Resolve a declared handler on this plugin instance."""
+        for name in dir(self):
+            candidate = getattr(self, name, None)
+            if getattr(candidate, "__langbot_schedule_handler_key__", None) == key:
+                return candidate
+        return None
 
     async def initialize(self) -> None:
         pass

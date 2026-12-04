@@ -169,10 +169,9 @@ def core_pair_configure(tmp_path, monkeypatch):
         assert len({plugin_port, debug_port, box_port}) == 3
         instance_id = root.name + '-' + uuid.uuid4().hex
         box_root = runtime_root / 'box'
-        workspace_parents.append(box_root / 'workspaces/default/.langbot-network-workspaces' / instance_id)
+        workspace_parents.append(box_root / 'identity/workspaces/.langbot-network-workspaces' / instance_id)
         runtime_config = {
             'backend': 'docker' if backend == 'e2b' else backend,
-            'local': {'host_root': str(box_root / 'workspaces'), 'allowed_mount_roots': [str(box_root)]},
             'limits': {'max_sessions': 1},
         }
         if backend == 'nsjail':
@@ -222,10 +221,8 @@ def core_pair_configure(tmp_path, monkeypatch):
             enabled=True,
             backend='docker' if backend == 'e2b' else backend,
             instance_id=instance_id,
-            file_transfer_mode='network',
             runtime={'endpoint': f'http://127.0.0.1:{box_port}'},
         )
-        config['box']['local'].update(host_root='', default_workspace='', allowed_mount_roots=[])
         config['system']['disabled_adapters'] = [
             name for name in config['system']['disabled_adapters'] if name != 'http_bot'
         ]

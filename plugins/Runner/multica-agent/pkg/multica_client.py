@@ -1,12 +1,14 @@
-"""Minimal async client for the Multica chat API.
+"""Minimal async client for the Multica API.
 
-Only the endpoints the Runner needs are wrapped:
+Only the endpoints the Runner and the issue lookup need are wrapped:
 
 - GET  /api/agents
 - POST /api/chat/sessions
 - POST /api/chat/sessions/{id}/messages
 - GET  /api/chat/sessions/{id}/messages/page
 - GET  /api/chat/sessions/{id}/pending-task
+- GET  /api/workspaces/{id}
+- GET  /api/issues/{identifier}
 
 Multica exposes no task event stream: a caller can only observe a task's
 lifecycle (queued -> running -> gone) and the reply row written at the end.
@@ -16,7 +18,9 @@ Bearer token; the target workspace is selected with ``X-Workspace-ID``.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
 import typing
 
@@ -25,7 +29,11 @@ import httpx
 from pkg.endpoint import endpoint
 from pkg.errors import MulticaAPIError
 
+logger = logging.getLogger(__name__)
+
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+# Pauses before each extra attempt of a request that failed transiently.
+RETRY_DELAYS = (1.0, 3.0)
 MAX_LISTED_NAMES = 10
 
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -120,6 +128,33 @@ class AsyncMulticaClient:
         params: dict[str, typing.Any] | None = None,
         payload: dict[str, typing.Any] | None = None,
     ) -> typing.Any:
+        """Send a request, retrying transient failures.
+
+        GET requests are retried on any retryable failure. Other methods create
+        sessions or enqueue agent tasks, so they are retried only when the request
+        provably never reached the Multica server (``MulticaAPIError.unsent``).
+        """
+        idempotent = method == "GET"
+        attempt = 0
+        while True:
+            try:
+                return await self._request_once(method, path, params=params, payload=payload)
+            except MulticaAPIError as exc:
+                retry = exc.retryable if idempotent else exc.unsent
+                if not retry or attempt >= len(RETRY_DELAYS):
+                    raise
+                logger.warning("Multica request %s %s failed (%s); retrying", method, path, exc.code)
+                await _sleep(RETRY_DELAYS[attempt])
+                attempt += 1
+
+    async def _request_once(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, typing.Any] | None = None,
+        payload: dict[str, typing.Any] | None = None,
+    ) -> typing.Any:
         url = f"{self.server_url}{path}"
         try:
             async with httpx.AsyncClient(
@@ -141,6 +176,14 @@ class AsyncMulticaClient:
                         if len(body) > MAX_RESPONSE_BYTES:
                             raise MulticaAPIError("Multica response exceeds the runtime limit")
                     status = response.status_code
+        except _UNSENT_ERRORS as exc:
+            # No connection was established, so the server never saw the request.
+            raise MulticaAPIError(
+                f"Multica request {method} {path} failed: {exc.__class__.__name__}",
+                code="multica.network_error",
+                retryable=True,
+                unsent=True,
+            ) from None
         except httpx.TimeoutException:
             raise MulticaAPIError(
                 f"Multica request {method} {path} timed out after {self.timeout}s",
@@ -167,6 +210,8 @@ class AsyncMulticaClient:
                 f"Multica {method} {path} returned {status}: {message[:500]}",
                 code=_status_code(status),
                 retryable=status >= 500 or status == 429,
+                # A 503 comes from the gateway or an overloaded server refusing work.
+                unsent=status == 503,
                 status=status,
             )
         if not text.strip():
@@ -215,6 +260,26 @@ class AsyncMulticaClient:
             visible=agents,
         )
 
+    async def get_workspace(self) -> dict[str, str]:
+        """Issue prefix (uppercase) and URL slug of this client's workspace."""
+        data = await self._request("GET", f"/api/workspaces/{self.workspace_id}")
+        prefix = data.get("issue_prefix") if isinstance(data, dict) else None
+        if not prefix:
+            raise MulticaAPIError("Multica workspace has no issue prefix", code="multica.invalid_response")
+        return {"prefix": str(prefix).upper(), "slug": str(data.get("slug") or "")}
+
+    async def get_issue(self, identifier: str) -> dict[str, typing.Any] | None:
+        """Issue by identifier (``LANG-123``), or ``None`` when it does not exist."""
+        try:
+            data = await self._request("GET", f"/api/issues/{identifier}")
+        except MulticaAPIError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        if not isinstance(data, dict):
+            raise MulticaAPIError("Multica issue has an unexpected shape", code="multica.invalid_response")
+        return data
+
     async def create_session(self, agent_id: str, title: str) -> str:
         data = await self._request("POST", "/api/chat/sessions", payload={"agent_id": agent_id, "title": title})
         session_id = data.get("id") if isinstance(data, dict) else None
@@ -262,6 +327,10 @@ class AsyncMulticaClient:
             status = str(data.get("status") or TASK_RUNNING).lower()
             tasks[str(data["task_id"])] = TASK_RUNNING if status == TASK_RUNNING else TASK_QUEUED
         return tasks
+
+
+_UNSENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+_sleep = asyncio.sleep
 
 
 def _status_code(status: int) -> str:

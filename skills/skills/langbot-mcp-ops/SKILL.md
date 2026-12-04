@@ -1,17 +1,27 @@
 ---
 name: langbot-mcp-ops
-description: Operate a LangBot instance through its built-in MCP (Model Context Protocol) server. Use when an AI agent needs to manage LangBot — list/create/update/delete bots, agents, pipelines, models, knowledge bases, MCP servers, and skills — over MCP instead of raw HTTP. Covers the /mcp endpoint, API-key auth (web-UI lbk_ keys and the config.yaml global key), the tool surface, and client configuration. Triggers on "langbot mcp", "manage langbot via mcp", "langbot /mcp", "langbot mcp server".
+description: Operate a LangBot instance through its built-in MCP (Model Context Protocol) server. Use when an AI agent needs to manage LangBot — list/create/update/delete bots, agents, Chats, models, knowledge bases, MCP servers, and skills — over MCP instead of raw HTTP. Covers the /mcp endpoint, API-key auth (web-UI lbk_ keys and the config.yaml global key), the tool surface, and client configuration. Triggers on "langbot mcp", "manage langbot via mcp", "langbot /mcp", "langbot mcp server".
 ---
 
 # LangBot MCP Operations
 
 LangBot exposes an **MCP server** so AI agents can manage an instance
-programmatically. It mirrors a curated subset of the HTTP service API. Workspace
-capabilities are being unified under the Application API catalog
-(`pkg/api/application/`; see Unified API in the root `AGENTS.md`); MCP tool names
-are not necessarily the catalog operation IDs.
+programmatically. It mirrors an explicit allowlist over the Application API
+catalog (`pkg/api/application/`; see Unified API in the root `AGENTS.md`). Each
+tool reuses its catalog `Operation` input schema, permission, tenant scope and
+audit behavior. MCP-specific adapters are limited to Artifact byte conversion.
 
 ## Endpoint
+
+### Naming, message policy and plugin enablement
+
+The WebUI calls the pipeline processor **Chat** (zh 聊天). Tool names, HTTP paths, fields (`pipeline_uuid`, `target_type: "pipeline"`) and the `pipeline` processor kind keep their old identifiers.
+
+`bot_data.message_policy` holds the bot-level message policy: `trigger` (group response rules, access control, ignore rules, message aggregation), `safety` (content filter, rate limit), `output` (long text, forced delay, `at-sender`, `quote-origin`, exception handling and hint texts) and `plugins`. It applies to `message.received` on every route: Chat, Agent and plugin commands. Each `event_bindings[]` item may carry a `policy` override with the same shape. On `update_bot`, an omitted `policy` keeps the stored override; send `"policy": null` to remove it. HTTP `GET /api/v1/platform/bots/_/message-policy/metadata` (no MCP tool) returns the form schema plus `default` (new bots) and `neutral` (admit everything, change nothing) values. Chat configs no longer hold `trigger`/`safety` or the general `output` items; old clients that send them are accepted and the keys are ignored.
+
+`message_policy.plugins` enables plugins on the bot, for example `{"enable_all":false,"plugins":[{"author":"example","name":"assistant"}]}`. Enabling a plugin enables both its commands and its EventListener hooks (`*MessageReceived`, `*NormalMessageReceived`, `*CommandSent`, `NormalMessageResponded`, `PromptPreProcessing`, platform notifications such as `MessageDeleted`). Hooks are dispatched in list order. Use `event_bindings[].policy.plugins` for a route override; send `"plugins": null` inside a route policy to clear it. A Chat's own plugin extension list only authorizes AI-callable tools. `list_bot_plugin_registrations` and `GET /api/v1/platform/bots/<uuid>/plugin-registrations` optionally take `route_id`; by default they list only plugins enabled there, and `include_disabled` (HTTP `?include_disabled=1`) lists every installed plugin. Each plugin's `event_processors` maps hook names to `messaging` (Chat), `agent` or `command`; `plugins: null` means the Runtime cannot report registrations. `PromptPreProcessing` applies only to Chats, and `NormalMessageResponded` only observes streamed replies.
+
+Route diagnostics (`list_bot_event_route_statuses`, HTTP `POST /api/v1/platform/bots/<uuid>/event-routes/dry-run`) report policy drops with `failure_code: "message_policy"` and a reason such as `route:r1: safety.rate-limit`.
 
 ```
 http://<langbot-host>:5300/mcp
@@ -71,7 +81,7 @@ or upgrading a plugin, direct a member to WebUI to review pending permissions.
 The marketplace HTTP install option `auto_confirm_permissions` is used by the
 setup wizard and remains member-only; setting it with an API key cannot grant
 permissions. Migration with plugin installation enabled uses the same checks.
-Pipeline extensions accept `allowed_platform_tools` as model preferences, not
+Chat extensions accept `allowed_platform_tools` as model preferences, not
 installation grants. See `docs/en/plugin/dev/permissions.mdx` for HTTP contracts.
 
 
@@ -83,12 +93,77 @@ Use `get_workspace_sandbox(refresh=true)` to detect selectable environments and 
 
 ## Tool surface
 
+## Scheduled tasks
+
+Scheduled-task tools operate only in the Workspace selected by the MCP API key.
+Use `list_schedules` before mutating a task and pass its `schedule_uuid` to
+`get_schedule`, `update_schedule`, `pause_schedule`, `resume_schedule`,
+`archive_schedule`, `delete_schedule` or `trigger_schedule`. `preview_schedule`
+calculates future occurrences without persistence. `list_schedule_runs` returns
+bounded run history and `cancel_schedule_run` requests cancellation of one run.
+
+`create_schedule` and `update_schedule` accept an `action_spec` whose `type` is
+`agent`, `workflow`, `bot_message`, `plugin_handler` or `box_script`. Box scripts
+always execute through the configured Box runtime. They are denied when Box is
+disabled, and script output delivery is controlled by `output_policy` with
+`mode: "bot_target"` and conditions `always`, `on_failure` or `on_non_empty`.
+The MCP surface intentionally exposes workspace-level `schedule.*` operations
+only. Plugin-owned `schedule.self.*` operations remain private to plugins.
+
 `create_bot` requires `bot_data.name` and `bot_data.adapter` as non-empty strings,
 and `bot_data.adapter_config` as an object with the adapter's settings.
-For `update_pipeline`, fetch the current pipeline before editing: `config`
+For `update_pipeline`, fetch the current Chat before editing: `config`
 preserves omitted top-level sections and replaces each supplied section in full,
 without deep merging. Supplied sections must be objects. The merged configuration
 is validated before persistence; secret placeholders retain existing values.
+
+Workflows are message-event processors alongside Agents, Chats (Pipelines),
+plugin processors and command processors. Use `list_workflows` and `get_workflow` to inspect the current
+Workspace. `create_workflow(workflow_data)` and `update_workflow(workflow_uuid, workflow_data)`
+require `resource.manage`; both return the saved definition and validation `issues`.
+A supplied `graph` replaces the entire graph. `test_workflow(workflow_uuid, text, session_type, graph?)` requires
+`runtime.operate` and returns the execution ID, status, replies and steps. An
+unsaved `graph` also requires `resource.manage` and does not change the saved workflow.
+Manual runs do not send messages to a bot; nodes requiring an explicit bot fail.
+`session_type` is `person` or `group`. `list_workflow_runs(workflow_uuid, status?)` and
+`get_workflow_run(workflow_uuid, execution_uuid)` read saved runs with every step's inputs, outputs and error;
+runs of every trigger (message, command, event, schedule, webhook, called by another processor) also appear in
+`get_monitoring_executions` with `source: workflow`. `copy_workflow` makes a disabled copy without secrets;
+`delete_workflow` is refused while a bot routes to the workflow.
+Every save that changes the graph, name or timezone keeps a version (last 50): `list_workflow_versions`,
+`get_workflow_version(workflow_uuid, version)` and `restore_workflow_version` (the restored state is saved as
+the newest version, so it can be undone).
+A graph has one `start` node per trigger, and the start's `config` is the trigger: `{type: message}` (needs a bot route),
+`{type: command, name, aliases, args: [{name, required}], admin_only, bots: "all" | [bot_uuid]}`,
+`{type: schedule, cron | every (minutes), bot_uuid, targets: [{type: person|group, id}]}` evaluated in
+`workflow_data.timezone`, `{type: event, events: [one event or pattern]}` (needs a bot route) and
+`{type: webhook, bot_uuid}` (the secret is generated on save and kept when you send it back redacted; POST JSON to
+`/api/v1/workflows/hooks/<bot_uuid>/<workflow_uuid>/<secret>`). Each start leads into its own flow; flows and
+branches may share later steps but never form a loop, and a slot leads to one step. Reference a step as
+`{{ step_id.key }}`, or `{{ trigger.key }}` in steps several starts lead to.
+A lone reference keeps its type in conditions: use `is_true`/`is_false` for booleans, `gt`/`gte`/`lt`/`lte` for numbers.
+`{type: set, config: {items: [{key, type: text|number|boolean, value}]}}` names a value read as `{{ memory.run.<key> }}`;
+use one key in several branches to feed one later step. `transform` converts one value (`mode: map|default|replace|…`).
+`{type: agent, config: {agent: {runner: {id}, runner_config: {<id>: {...}}, allowed_tools: []}, input, deliver: collect|reply, use_history, fields?}}`
+runs an Agent; `call` (`target_type: agent|chat|workflow|event_processor`, `target_uuid`, `deliver`) uses an existing processor;
+`tool` (`tool`, `source`, `source_id`, `params`) uses a plugin or MCP tool. `graph.settings: [{key, type, value}]` are read as
+`{{ settings.<key> }}`; secrets come back as `***` and are kept when sent back. `{type: ask, config: {text, mode: choice|form, options: [{id, label}], fields, timeout}}` asks
+the user and branches by option id, or `else` without an answer. `{type: operation, config: {operation, params}}` uses
+an operation listed by `get_workflow_options`; adding a workspace operation needs a member (API keys cannot grant it). Any step may set `on_error: continue`.
+`{type: loop, config: {items, limit}}` runs the steps after branch `each` once per item (a list, lines of text, a JSON
+list or a number of times; at most 500) and reads it as `{{ loop_id.item }}`/`index`; when that path ends the next item
+starts, after the last one the flow goes on at branch `else`, where `{{ loop_id.results }}` holds what the last step of
+every pass produced. A run takes at most 1000 steps. `{type: delay, config: {amount, unit: seconds|minutes|hours}}` waits
+up to 24 hours (the bot keeps handling other messages; a restart drops the waiting run).
+`{type: table, config: {table, action: insert|find|update|delete|count, values, filters: [{column, op, value}], row_id,
+order_by, descending, limit}}` reads and writes a Workspace data table; `update`/`delete` need `row_id` or a filter.
+Manage tables with `list_workflow_data_tables`, `get_workflow_data_table`, `create_workflow_data_table(name, columns:
+[{key, label, type: text|number|boolean|date}])`, `update_workflow_data_table`, `delete_workflow_data_table` and rows with
+`list_workflow_data_table_rows(table_uuid, filters?, order_by?)`, `add_workflow_data_table_row`,
+`update_workflow_data_table_rows` and `delete_workflow_data_table_rows`. Limits: 100 tables, 50 columns, 10,000 rows.
+Test runs simulate tools and non-GET requests unless `simulate: false`; they read data tables for real but never
+write them, and do not wait at `delay`. `workflow.triggers` is derived from the
+starts; do not set it. Test a command by sending `/name args`.
 
 Slack quick setup: create a disabled `slack-omni` bot draft first, then use
 `start_slack_setup` with the user's App Configuration access/refresh tokens.
@@ -108,29 +183,42 @@ The tools wrap the LangBot service layer. Current tools (v1):
 `create_pipeline` and HTTP `POST /api/v1/pipelines` preserve a supplied `config`
 and `extensions_preferences`; omit `config` to use installed Runner defaults.
 Selecting `ai.runner.id` never grants extension access: an empty `plugins` list
-with `enable_all_plugins=false` still denies that plugin's Tool, EventListener
-and Command components, while allowing its selected Runner. Editing and copying
-a pipeline retain these independent settings.
+with `enable_all_plugins=false` denies its AI-callable tools, while allowing its selected Runner. Commands and Chat event hooks use the bot's plugin selection instead.
 
 | Tool | Purpose |
 | --- | --- |
 | `get_system_info` | Version, edition, instance id |
-| `list_bots` / `get_bot` / `create_bot` / `update_bot` / `delete_bot` | Manage messaging-platform bots (secrets redacted on read) |
+| `list_bots` / `get_bot` / `create_bot` / `update_bot` / `delete_bot` | Manage messaging-platform bots (secrets redacted on read); supports `message_policy` and `command_settings` |
+| `list_plugin_commands` | List commands provided by installed plugins in the current Workspace |
 | `list_bot_event_route_statuses` | Inspect bot event-route runtime status |
-| `list_processors` / `get_processor` / `create_processor` / `update_processor` / `delete_processor` | Manage the peer Agent, Pipeline and Event processor types |
-| `get_processor_metadata` | Discover installed event-capable Runner components, schemas and supported event patterns. |
-| `list_processor_runs` / `get_processor_run_events` | Read one Agent or plugin processor run history and logs; paginate with `before_id` / `after_sequence`. |
+| `list_plugin_webhooks` | List the public URLs of an installed plugin's Webhook components (`author`, `plugin_name`) for configuring external systems |
+| `list_bot_plugin_registrations` | Inspect bot or route plugin commands and Chat event hooks |
+| `list_message_upgrade_checks` | List message-policy upgrade checks and migration reports |
+| `sync_bot_platform_commands` | Synchronize the running bot’s platform command menu |
+| `list_processors` / `get_processor` / `create_processor` / `update_processor` / `delete_processor` | Manage the peer Agent, Chat, Event processor and Command processor types |
+| `get_processor_metadata` | Discover installed event-capable Runner components and command-providing plugins, schemas and supported event patterns. |
+| `list_processor_runs` / `get_processor_run_events` | Read one Agent, Event processor or Command processor run history and logs; paginate with `before_id` / `after_sequence`. |
 | `debug_agent` | Execute a synthetic Agent event (`processor_uuid`, `payload`); requires `runtime.operate`. Returns final text and up to 1000 execution events (thinking, text, tool arguments/results). Platform tools use Mock; other configured tools execute normally. Optional `payload.mock`: `errors`/`results` keyed by platform tool name, `unsupported_apis` lists unavailable platform APIs. |
-| `list_pipelines` / `get_pipeline` / `create_pipeline` / `update_pipeline` / `delete_pipeline` | Manage pipelines |
+| `list_pipelines` / `get_pipeline` / `create_pipeline` / `update_pipeline` / `delete_pipeline` | Manage Chats |
 | `list_llm_models` / `get_llm_model` / `list_embedding_models` / `list_asr_models` / `list_tts_models` / `list_model_providers` | Inspect models & providers |
 | `list_knowledge_bases` / `get_knowledge_base` / `retrieve_knowledge_base` | RAG knowledge bases (incl. semantic search) |
 | `list_mcp_servers` | External MCP servers LangBot connects to (as a client) |
 | `list_skills` / `get_skill` | Installed skills |
-| `list_knowledge_engines` / `get_knowledge_engine_schema` / `list_knowledge_parsers` | Discover RAG configuration |
+| `list_workflows` / `get_workflow` / `get_workflow_options` / `create_workflow` / `update_workflow` / `copy_workflow` / `delete_workflow` | Manage workflows; `get_workflow_options` lists step types, platform actions and operations a graph may use |
+| `test_workflow` | Test a saved or unsaved graph; requires `runtime.operate`; simulated by default |
+| `list_workflow_runs` / `get_workflow_run` | Saved runs of a workflow with per-step inputs, outputs and errors |
+| `list_workflow_versions` / `get_workflow_version` / `restore_workflow_version` | Version history (last 50 saves) and restore |
+| `list_workflow_data_tables` / `get_workflow_data_table` / `create_workflow_data_table` / `update_workflow_data_table` / `delete_workflow_data_table` | Workspace data tables used by the workflow `table` step |
+| `list_workflow_data_table_rows` / `add_workflow_data_table_row` / `update_workflow_data_table_rows` / `delete_workflow_data_table_rows` | Read and change rows; updates and deletes need `row_id` or filters |
+| `list_schedules` / `get_schedule` / `preview_schedule` | Inspect schedules and preview upcoming occurrences |
+| `create_schedule` / `update_schedule` / `pause_schedule` / `resume_schedule` | Create and operate scheduled tasks |
+| `archive_schedule` / `delete_schedule` / `trigger_schedule` | Archive, delete or run a scheduled task immediately |
+| `list_schedule_runs` / `cancel_schedule_run` | Inspect and cancel scheduled task runs |
+| `list_knowledge_engines` / `get_knowledge_creation_schema` / `get_knowledge_retrieval_schema` / `list_knowledge_parsers` | Discover RAG configuration |
 | `get_pipeline_extensions` / `update_pipeline_extensions` | Read or completely replace extension bindings; all lists and switches required |
 | `run_pipeline` | One fresh-session turn; requires `runtime.operate`, executes configured models/tools, never auto-retry an unknown outcome |
-| `get_monitoring_records` / `get_monitoring_details` | Bounded Workspace records and existing message/session details |
-| `get_sandbox_diagnostics` | Read status (`resource.view`), sessions/errors (`audit.view`); managed sandbox admission still applies |
+| `get_monitoring_*` tools | Bounded Workspace records and existing message/session details, each following its ApplicationAPI operation schema |
+| `get_sandbox_status` / `list_sandbox_sessions` / `list_sandbox_errors` | Read status (`resource.view`), sessions/errors (`audit.view`); managed sandbox admission still applies |
 
 Mutating tools (`create_*`, `update_*`) take a JSON object matching the same
 shape as the corresponding HTTP API request body. Discover resources with the
@@ -138,12 +226,13 @@ shape as the corresponding HTTP API request body. Discover resources with the
 `resource.view`; mutations require `resource.manage`. All service calls inherit
 the immutable Workspace context authenticated at the MCP transport boundary.
 Pass `is_default: true` to `create_pipeline` only when the Workspace does not
-already have a default pipeline.
+already have a default Chat.
 
 ## How to use
 
-Pipeline plugin extension switches authorize only EventListener, Tool and Command
-components. Select the Runner independently in AI settings. An empty extension
+Chat plugin extension switches authorize only the AI-callable Tool
+components; EventListener hooks and Commands are enabled on the bot through
+`message_policy.plugins`. Select the Runner independently in AI settings. An empty extension
 allowlist does not prevent saving, copying or running that Runner. Never enable
 all plugins or add its plugin to the allowlist as a Runner workaround: that also
 authorizes its other components. The Runner plugin must still be installed and
@@ -189,14 +278,16 @@ state as well; it is not the same operation as disconnecting an account.
 
 ## Implementation & maintenance (for LangBot developers)
 
-- Server: `src/langbot/pkg/api/mcp/server.py` (FastMCP). Tools call the service
-  layer directly, so the MCP surface stays aligned with the API.
+- Server: `src/langbot/pkg/api/mcp/server.py` and
+  `src/langbot/pkg/api/mcp/declarative.py` (FastMCP). The declarative exposure
+  table calls `ApplicationAPI.execute`; only Artifact byte conversion remains a
+  protocol adapter.
 - Mount: `src/langbot/pkg/api/mcp/mount.py` — an ASGI dispatcher fronting Quart,
   authenticating `/mcp` requests, running the streamable-HTTP session manager.
 - Smoke test: `tests/manual/mcp_smoke.py`.
 
-> When you add, remove, or change an HTTP API endpoint that should be
-> agent-accessible, update the corresponding MCP tool **and** this skill. The
+> When you add, remove, or change an ApplicationAPI operation that should be
+> agent-accessible, update the explicit MCP exposure table and this skill. The
 > MCP tool surface and the API must stay aligned (see `AGENTS.md`).
 
 ## Pitfalls
@@ -214,15 +305,15 @@ state as well; it is not the same operation as disconnecting an account.
 
 `create_bot` without non-empty `event_bindings` adds two explicit message routes:
 private chat (`chat_type eq person`) and group chat (`chat_type eq group` plus
-`is_at_bot eq true`). Both use the Workspace's default Pipeline, or the first
-available Pipeline. If none exists, first-bot setup creates one with the full
-default config. Creating a Pipeline via `create_agent(kind="pipeline")` also uses
+`is_at_bot eq true`). Both use the Workspace's default Chat, or the first
+available Chat. If none exists, first-bot setup creates one with the full
+default config. Creating a Chat via `create_agent(kind="pipeline")` also uses
 that full default config. Configure an authorized model before testing replies.
 
 Explicit routes on create are preserved; `update_bot` never automatically
 replaces manual routes, including an intentionally empty list. The WebUI message
 template uses the same private/group conditions and preserves existing routes
-when applied repeatedly. Unmentioned group messages do not enter the Pipeline.
+when applied repeatedly. Unmentioned group messages do not enter the Chat.
 An existing broad route can still match first; inspect route order and diagnostics
 before changing a member's configuration.
 
@@ -235,14 +326,53 @@ optional `parameters`. API callers may also supply these when creating an instan
 Bind an instance by updating the bot's `plugin_processors` array with
 `{"processor_uuid": "<instance UUID>", "enabled": true}`. This replaces the full
 subscription list; preserve bindings you want to keep. Do not add plugin processors
-to `event_bindings`, which remains exclusive Agent/Pipeline routing.
+to `event_bindings`, which remains exclusive Agent/Chat routing.
 Each enabled subscription independently receives the installed Runner's declared
 events. Slow or failed subscribers do not prevent other subscribers or the primary
 route from executing. Installation alone never activates a handler. Reusing an
 instance shares its configuration and runtime state. Use a separate instance for
 independent settings. Optional plugin behavior belongs in the Runner config schema.
 `debug_agent` accepts the complete typed event in `payload.data` for this kind.
-Legacy EventListener plugins remain in the Pipeline lifecycle.
+EventListener plugins are message lifecycle hooks on the bot and are enabled through `message_policy.plugins`; they fire for Chat, Agent and command routes alike (see above).
+
+## Command processors
+
+Read and update `command_settings` on the bot. `enabled` controls command matching; `prefixes` is an ordered list such as `["/", "!"]`. `builtin` maps system command names to `{enabled, permission}`. An enabled system command takes precedence over a plugin command of the same name. `plugin_permissions` maps `author/plugin/command` to `everyone` or `admins`. `denied_reply` is `silent` or `notice`. Grant bot administrator status in session monitoring, not in `command_settings`. Inspect available system commands with `GET /api/v1/platform/bots/_/builtin-commands`.
+
+Telegram and Discord expose `spec.command_registration` in adapter metadata.
+Set `command_settings.platform_commands` to `{"enabled": true, "selected": ["draw"]}`
+alongside the bot prefixes and processor bindings. This replaces all platform commands,
+including manually configured commands; disabling registration clears previously managed lists.
+Save first, then call `sync_bot_platform_commands(bot_uuid)` (HTTP:
+`POST /api/v1/bots/{uuid}/platform-commands/sync`, `resource.manage`). The bot must be running.
+Read `platform_command_sync` and `platform_command_registration` from `get_bot` for
+sync time, errors and per-command filtering reasons. Unchanged command lists skip
+platform writes. Synchronization also runs on startup and plugin installation changes.
+Telegram menu commands need `/` among the bot prefixes; Discord interactions bypass
+prefix matching and reply through interaction followups. Only `message.received` is handled.
+
+A command processor (`kind: "command_processor"`) is one configuration instance of a
+plugin's Command components. Create it with `component_ref: "plugin:<author>/<name>"`
+from `command_processors` in `get_processor_metadata`, plus optional `parameters`
+keyed by command name; each command's values are validated against its manifest
+`spec.config`. Plugins without `spec.config` get an empty configuration and work
+unchanged. Create several instances of one plugin for different settings and bind
+one per bot through `command_settings.processors` (`[{"processor_uuid", "enabled"}]`,
+priority order). Bot-level commands only react to `message.received`; a message whose
+first word after a bot prefix equals a registered command name is handled by that
+command and skips plugin processors and the Chat or Agent. Only plugins enabled in
+`message_policy.plugins` match; an enabled plugin without a command processor uses its
+default command config, and a processor binding with `enabled: false` turns that
+plugin's commands off. Commands use the policy of the route the message would otherwise
+match (bot default when none), fire `*MessageReceived` and then `*CommandSent`, and can
+call `context.reply()` because the entry Query is registered.
+
+Every command execution, from a bot or from debugging, is recorded as a run of its
+command processor: `list_processor_runs` lists them and `get_processor_run_events`
+returns one `command.output` event per command reply (`text`, `image_url`,
+`file_url` or `error`). To debug, call `debug_agent` with `payload.text` set to a
+command line without the bot prefix, such as `"draw a cat"`; it runs once with admin
+privilege, never replies on a platform, and returns `outputs`, `status` and `run_id`.
 
 `list_processor_runs` includes `created_at_ms`, `started_at_ms`, and
 `finished_at_ms`: Host lifecycle times in epoch milliseconds. Use the start and finish times for elapsed processing time; select a run and call `get_processor_run_events` for its
@@ -266,7 +396,7 @@ reported stage, not an estimated completion percentage. The UI uses the shared
 
 Use `get_monitoring_executions` for the execution list and
 its legacy `pipeline_ids` parameter to filter any processor kind (Agent,
-Pipeline or event processor); the summary uses the same processor scope. Use
+Chat or event processor); the summary uses the same processor scope. Use
 `get_monitoring_execution_detail` with `source=auto` to resolve a run,
 message or event identifier outside the current list page. The detail exposes
 `inputs`, `outputs` (generated content), `deliveries` (recorded platform sends),
@@ -285,10 +415,10 @@ execution, not the individual model/tool call outcome. Calls without a recorded
 execution link are excluded when an execution filter is active.
 
 Session lists support `bot_ids`, `pipeline_ids`, `start_time`, `end_time`,
-`user_query`, `is_active`, and pagination. For execution status or real/debug
+`user_query`, `launcher_id`, `is_active`, and pagination. For execution status or real/debug
 filters, use `get_monitoring_executions`; HTTP `/monitoring/sessions` rejects
 them. In HTTP `/monitoring/data`, `sessions` and `totalCount.sessions` use only
-bot/pipeline/time filters; execution filters apply to the other records.
+bot/Chat/time filters; execution filters apply to the other records.
 
 ### Workspace message language
 
@@ -299,7 +429,7 @@ bot/pipeline/time filters; execution filters apply to the other records.
 `/api/v1/workspaces/current/language` (PUT body: `{"language":"ja_JP"}`).
 The API key's Workspace remains authoritative. The setting controls new backend
 messages and default bot notices, independently of personal UI language.
-Pipeline `output.misc` hint fields override defaults; empty values inherit this
+Message policy `output.misc` hint fields (and the Chat AI-specific hints) override defaults; empty values inherit this
 setting. Existing custom text and historical logs are not rewritten.
 
 ### Workspace default LLM model
@@ -433,3 +563,7 @@ Do not use account MCP tools as a fallback for a denied plugin call. Publication
 and Skill-source operations remain account-only; `artifact.*` is not a valid
 plugin wildcard because it includes those excluded operations. See the localized
 Workspace API documentation for the 256 KiB RPC envelope and compatibility rules.
+
+Use `list_message_upgrade_checks` to inspect pending message-policy upgrades and
+`list_bot_event_route_statuses` for per-route 24-hour counts. Upgrade actions
+and acknowledgments are administrator decisions: under `/api/v1/platform/bots/_/upgrade-checks`, GET lists items and reports; POST `action` with `{id,action}`, `confirm` with `{id}`, or `confirm-all` without a body. MCP exposes only the read operation. In execution monitoring, filter `handling` by `ai`, `command`, `plugin` or `policy`; inspect `policy_layer`, `policy_item`, `command_kind`, `command_name`, `command_denied` and `hook`. Reply formatting actions appear in input event `metadata.policy_events`.

@@ -31,8 +31,10 @@ _TEXT = {
             'test': 'Alert emails from Workspace “{workspace}” reach this mailbox. No action is needed.',
         },
         'rule': {
-            'pipeline_failures': 'Pipeline failures',
+            'pipeline_failures': 'Chat failures',
             'model_failures': 'Model call failures',
+            'agent_failures': 'Agent run failures',
+            'workflow_failures': 'Workflow run failures',
             'bot_offline': 'Bot stopped with an error',
         },
         'events': '{count} failure(s), first at {opened_at} UTC',
@@ -59,8 +61,10 @@ _TEXT = {
             'test': '工作区「{workspace}」的告警邮件可以送达此邮箱，无需任何操作。',
         },
         'rule': {
-            'pipeline_failures': '流水线处理失败',
+            'pipeline_failures': '聊天处理失败',
             'model_failures': '模型调用失败',
+            'agent_failures': 'Agent 运行失败',
+            'workflow_failures': '工作流运行失败',
             'bot_offline': '机器人异常退出',
         },
         'events': '{count} 次失败，首次发生于 {opened_at} UTC',
@@ -119,14 +123,42 @@ def render_alert_email(
         lines += ['', f'{lang["open"]}: {console_url}']
     lines += ['', lang['footer']]
 
+    body = render_layout(
+        subject=subject,
+        heading=heading,
+        intro=intro,
+        rows_html=''.join(rows),
+        button_label=lang['open'],
+        button_url=console_url,
+        footer=lang['footer'],
+    )
+    return subject, '\n'.join(lines) + '\n', body
+
+
+def render_layout(
+    *,
+    subject: str,
+    heading: str,
+    intro: str,
+    rows_html: str,
+    button_label: str,
+    button_url: str | None,
+    footer: str,
+    extra_html: str = '',
+) -> str:
+    """Shared LangBot transactional email shell (alerts, quota notices).
+
+    ``rows_html`` and ``extra_html`` must already be escaped.
+    """
+
     button = (
-        f'<p style="margin:24px 0 0;"><a href="{html.escape(console_url, quote=True)}" target="_blank" '
+        f'<p style="margin:24px 0 0;"><a href="{html.escape(button_url, quote=True)}" target="_blank" '
         'style="display:inline-block;padding:11px 20px;background:#2563eb;color:#ffffff;border-radius:8px;'
-        f'font-size:14px;font-weight:700;text-decoration:none;">{html.escape(lang["open"])}</a></p>'
-        if console_url
+        f'font-size:14px;font-weight:700;text-decoration:none;">{html.escape(button_label)}</a></p>'
+        if button_url
         else ''
     )
-    body = f"""<!doctype html>
+    return f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(subject)}</title></head>
 <body style="margin:0;padding:0;background:#f4f7fb;color:#111827;font-family:Arial,'Helvetica Neue',sans-serif;">
@@ -138,10 +170,9 @@ def render_alert_email(
 <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#111827;">{html.escape(heading)}</h1>
 <p style="margin:0 0 20px;font-size:14px;line-height:1.7;color:#526173;">{html.escape(intro)}</p>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
- style="background:#f6f8fb;border-radius:8px;">{''.join(rows)}</table>
-{button}
+ style="background:#f6f8fb;border-radius:8px;">{rows_html}</table>
+{extra_html}{button}
 </td></tr>
 <tr><td align="center" style="padding:18px 24px 0;font-size:12px;line-height:1.6;color:#5f6f84;">
-{html.escape(lang['footer'])}</td></tr>
+{html.escape(footer)}</td></tr>
 </table></td></tr></table></body></html>"""
-    return subject, '\n'.join(lines) + '\n', body

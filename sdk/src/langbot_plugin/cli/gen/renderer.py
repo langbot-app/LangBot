@@ -148,6 +148,17 @@ def page_component_input_post_process(values: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def webhook_component_input_post_process(values: dict[str, Any]) -> dict[str, Any]:
+    words = values["webhook_name"].replace("-", "_").split("_")
+    class_name = "".join(word.capitalize() for word in words)
+    return {
+        "webhook_name": values["webhook_name"],
+        "webhook_label": class_name,
+        "webhook_description": values["webhook_description"],
+        "webhook_attr": f"{class_name}Webhook",
+    }
+
+
 def runner_component_input_post_process(values: dict[str, Any]) -> dict[str, Any]:
     result = {
         "runner_name": values["runner_name"],
@@ -369,6 +380,55 @@ component_types = [
             },
         ],
         input_post_process=parser_component_input_post_process,
+    ),
+    ComponentType(
+        type_name="Webhook",
+        target_dir="components/webhooks",
+        template_files=[
+            "{webhook_name}.yaml",
+            "{webhook_name}.py",
+        ],
+        form_fields=[
+            {
+                "name": "webhook_name",
+                "label": {
+                    "en_US": "Webhook name",
+                    "zh_Hans": "Webhook名称",
+                    "zh_Hant": "Webhook名稱",
+                    "ja_JP": "Webhook 名",
+                    "th_TH": "ชื่อWebhook",
+                    "vi_VN": "Tên webhook",
+                    "es_ES": "Nombre del webhook",
+                },
+                "required": True,
+                "format": {
+                    "regexp": NUMBER_LOWER_UNDERSCORE_REGEXP,
+                    "error": {
+                        "en_US": "Invalid Webhook name, please use a valid name, which only contains lowercase letters, numbers, underscores and hyphens, and start with a letter.",
+                        "zh_Hans": "无效的Webhook名称，请使用一个有效的名称，只能包含小写字母、数字、下划线和连字符，且以字母开头。",
+                        "zh_Hant": "無效的Webhook名稱，請使用一個有效的名稱，只能包含小寫字母、數字、下劃線和連字符，且以字母開頭。",
+                        "ja_JP": "無効なWebhook 名です。有効な名前を使用してください。小文字、数字、アンダースコア、ハイフンのみを使用し、先頭は文字でなければなりません。",
+                        "th_TH": "ชื่อWebhookไม่ถูกต้อง กรุณาใช้ชื่อที่ถูกต้อง ซึ่งประกอบด้วยตัวอักษรพิมพ์เล็ก ตัวเลข ขีดล่าง และขีดกลาง และขึ้นต้นด้วยตัวอักษร",
+                        "vi_VN": "Tên webhook không hợp lệ, vui lòng sử dụng tên hợp lệ, chỉ chứa chữ thường, số, dấu gạch dưới và dấu gạch ngang, bắt đầu bằng chữ cái.",
+                        "es_ES": "Nombre del webhook no válido, por favor use un nombre válido que solo contenga letras minúsculas, números, guiones bajos y guiones, comenzando con una letra.",
+                    },
+                },
+            },
+            {
+                "name": "webhook_description",
+                "label": {
+                    "en_US": "Webhook description",
+                    "zh_Hans": "Webhook描述",
+                    "zh_Hant": "Webhook描述",
+                    "ja_JP": "Webhook の説明",
+                    "th_TH": "คำอธิบายWebhook",
+                    "vi_VN": "Mô tả webhook",
+                    "es_ES": "Descripción del webhook",
+                },
+                "required": True,
+            },
+        ],
+        input_post_process=webhook_component_input_post_process,
     ),
     ComponentType(
         type_name="Page",

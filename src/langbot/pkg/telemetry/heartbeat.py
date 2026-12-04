@@ -44,6 +44,9 @@ class WorkspaceResourceSnapshot(typing.TypedDict):
     event_processor_count: int
     plugin_processor_count: int
     event_binding_count: int
+    workflow_count: int
+    workflow_enabled_count: int
+    workflow_table_count: int
     adapters: list[str]
     execution_generation: int
 
@@ -79,9 +82,68 @@ async def _workspace_agent_kind_counts(ap: core_app.Application, workspace_uuid:
             result = await ap.persistence_mgr.execute_async(statement)
         for kind, count in result.all():
             counts[str(kind or 'agent')] = int(count or 0)
+        # Workflows and their data tables are configuration rows too.
+        from ..entity.persistence import workflow as persistence_workflow
+
+        workflows = persistence_workflow.Workflow
+        for key, model, condition in (
+            ('workflow', workflows, sqlalchemy.true()),
+            ('workflow_enabled', workflows, workflows.is_enabled.is_(True)),
+            ('workflow_table', persistence_workflow.WorkflowTable, sqlalchemy.true()),
+        ):
+            statement = sqlalchemy.select(sqlalchemy.func.count()).select_from(model).where(condition)
+            if callable(tenant_uow):
+                async with tenant_uow(workspace_uuid):
+                    counted = await ap.persistence_mgr.execute_async(
+                        statement.where(model.workspace_uuid == workspace_uuid)
+                    )
+            else:
+                counted = await ap.persistence_mgr.execute_async(
+                    statement.where(model.workspace_uuid == workspace_uuid)
+                )
+            counts[key] = int(counted.scalar() or 0)
     except Exception:
         counts = {}
     _agent_count_cache[workspace_uuid] = (now + _AGENT_COUNT_CACHE_TTL_SECONDS, dict(counts))
+    return counts
+
+
+def _message_policy_counts(bots):
+    from ..message_policy import schema
+    from ..command.catalog import DESCRIPTIONS
+    from ..command.permissions import builtin_settings
+
+    counts = dict.fromkeys(
+        (
+            'non_neutral_policy_bots',
+            'commands_disabled_bots',
+            'custom_prefix_bots',
+            'builtin_disabled_bots',
+            'silent_denial_bots',
+            'all_plugins_bots',
+            'route_policy_overrides',
+        ),
+        0,
+    )
+    neutral = schema.neutral_policy()
+    for bot in bots:
+        entity = getattr(bot, 'bot_entity', bot)
+        policy = schema.resolve_policy(getattr(entity, 'message_policy', None))
+        settings = getattr(entity, 'command_settings', None) or {}
+        counts['non_neutral_policy_bots'] += policy != neutral
+        counts['commands_disabled_bots'] += not settings.get('enabled', True)
+        counts['custom_prefix_bots'] += settings.get('prefixes', ['/']) != ['/']
+        # Only a built-in that is on by default and turned off counts: /model is
+        # off by default, so "any disabled" would count every bot.
+        counts['builtin_disabled_bots'] += any(
+            builtin_settings({}, name)['enabled'] and not builtin_settings(settings, name)['enabled']
+            for name in DESCRIPTIONS
+        )
+        counts['silent_denial_bots'] += settings.get('denied_reply', 'silent') == 'silent'
+        counts['all_plugins_bots'] += schema.enabled_plugins(policy) is None
+        counts['route_policy_overrides'] += sum(
+            bool(route.get('policy')) for route in getattr(entity, 'event_bindings', None) or []
+        )
     return counts
 
 
@@ -134,6 +196,7 @@ async def _cloud_workspace_resource_counts(ap: core_app.Application, bindings) -
     counts: dict[str, WorkspaceResourceSnapshot] = {
         binding.workspace_uuid: {
             'workspace_uuid': binding.workspace_uuid,
+            **_message_policy_counts([]),
             'bot_count': 0,
             'pipeline_count': 0,
             'knowledge_base_count': 0,
@@ -145,6 +208,9 @@ async def _cloud_workspace_resource_counts(ap: core_app.Application, bindings) -
             'event_processor_count': -1,
             'plugin_processor_count': 0,
             'event_binding_count': 0,
+            'workflow_count': -1,
+            'workflow_enabled_count': -1,
+            'workflow_table_count': -1,
             'adapters': [],
             'execution_generation': binding.placement_generation,
         }
@@ -155,6 +221,8 @@ async def _cloud_workspace_resource_counts(ap: core_app.Application, bindings) -
     for key, bot in getattr(ap.platform_mgr, '_bots_by_key', {}).items():
         if len(key) >= 2 and key[1] in counts:
             counts[key[1]]['bot_count'] += 1
+            for metric, count in _message_policy_counts([bot]).items():
+                counts[key[1]][metric] += count
             processors, bindings = _bot_processor_counts([bot])
             counts[key[1]]['plugin_processor_count'] += processors
             counts[key[1]]['event_binding_count'] += bindings
@@ -184,6 +252,9 @@ async def _cloud_workspace_resource_counts(ap: core_app.Application, bindings) -
         if agent_counts:
             resource['agent_count'] = int(agent_counts.get('agent', 0))
             resource['event_processor_count'] = int(agent_counts.get('event_processor', 0))
+            resource['workflow_count'] = int(agent_counts.get('workflow', -1))
+            resource['workflow_enabled_count'] = int(agent_counts.get('workflow_enabled', -1))
+            resource['workflow_table_count'] = int(agent_counts.get('workflow_table', -1))
     return list(counts.values())
 
 
@@ -218,20 +289,21 @@ async def build_heartbeat_payload(
             }
             box_cfg = config.get('box', {})
             box_info['backend'] = box_cfg.get('backend', 'local')
-            try:
-                box_info['shares_fs'] = bool(box_service.shares_filesystem_with_box)
-            except Exception:
-                pass
+            box_info['shares_fs'] = False
             features['box'] = box_info
     except Exception:
         pass
 
-    # Bots / adapters (adapter type names only)
+    # Bots / adapters (adapter type names only). The Cloud snapshot already
+    # counts these per Workspace and overrides them below; scanning every bot
+    # of the instance once per Workspace is O(workspaces x bots) and starved
+    # the Cloud event loop (LANG-752).
     try:
         platform_mgr = getattr(ap, 'platform_mgr', None)
-        if platform_mgr is not None and getattr(platform_mgr, 'bots', None) is not None:
+        if workspace_resource is None and platform_mgr is not None and getattr(platform_mgr, 'bots', None) is not None:
             enabled_bots = [bot for bot in platform_mgr.bots if getattr(bot, 'enable', False)]
             features['bot_count'] = len(platform_mgr.bots)
+            features.update(_message_policy_counts(platform_mgr.bots))
             adapters = sorted({bot.adapter.__class__.__name__ for bot in enabled_bots if getattr(bot, 'adapter', None)})
             features['adapters'] = adapters
             processors, bindings = _bot_processor_counts(platform_mgr.bots)
@@ -286,6 +358,9 @@ async def build_heartbeat_payload(
         agent_counts = await _workspace_agent_kind_counts(ap, workspace_uuid)
         features['agent_count'] = int(agent_counts.get('agent', 0)) if agent_counts else -1
         features['event_processor_count'] = int(agent_counts.get('event_processor', 0)) if agent_counts else -1
+        features['workflow_count'] = int(agent_counts.get('workflow', -1)) if agent_counts else -1
+        features['workflow_enabled_count'] = int(agent_counts.get('workflow_enabled', -1)) if agent_counts else -1
+        features['workflow_table_count'] = int(agent_counts.get('workflow_table', -1)) if agent_counts else -1
 
     if workspace_resource is not None:
         features.update({key: value for key, value in workspace_resource.items() if key != 'workspace_uuid'})

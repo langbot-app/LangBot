@@ -1,107 +1,21 @@
 """Reusable workspace/session helpers built on top of Box.
 
 This module is the middle layer between raw Box runtime primitives and
-application-specific consumers.
-
-It intentionally stays generic:
-- path and virtualenv rewriting are workspace concerns
-- Python project detection/bootstrap are workspace concerns
-- session exec / managed-process helpers are workspace concerns
-
-Higher layers add their own semantics on top; BoxWorkspaceSession retains only
-workspace, execution, and managed-process concepts.
+application-specific consumers. Higher layers add their own semantics on top;
+BoxWorkspaceSession retains only session exec and managed-process helpers.
 """
 
 from __future__ import annotations
 
-import os
 from typing import Any
-
-from ..utils.python_workspace import list_python_manifest_files
-
-_VENV_DIRS = frozenset({'.venv', 'venv', 'env', '.env'})
-_VENV_BIN_DIRS = frozenset({'bin', 'Scripts'})
-
-
-def rewrite_mounted_path(path: str, host_path: str | None, *, mount_path: str = '/workspace') -> str:
-    """Translate a host path into the path visible inside the sandbox mount."""
-    if not host_path or not path:
-        return path
-    normalized_host = os.path.realpath(host_path)
-    normalized_path = os.path.realpath(path)
-    if normalized_path.startswith(normalized_host + '/'):
-        return mount_path + normalized_path[len(normalized_host) :]
-    if normalized_path == normalized_host:
-        return mount_path
-    return path
-
-
-def unwrap_venv_path(directory: str) -> str:
-    """Collapse ``.../.venv/bin`` style paths back to the project root."""
-    parts = directory.replace('\\', '/').split('/')
-    for i in range(len(parts) - 1, 0, -1):
-        if parts[i] in _VENV_BIN_DIRS and i >= 1:
-            venv_dir = parts[i - 1]
-            if venv_dir in _VENV_DIRS:
-                project_root = '/'.join(parts[: i - 1])
-                return project_root if project_root else '/'
-    return directory
-
-
-def infer_workspace_host_path(command: str, args: list[str] | None = None) -> str | None:
-    """Infer the project/workspace root from absolute command/arg paths."""
-    candidates: list[str] = []
-    for part in [command, *(args or [])]:
-        if not os.path.isabs(part):
-            continue
-        if os.path.exists(part):
-            directory = os.path.dirname(part)
-            candidates.append(os.path.realpath(unwrap_venv_path(directory)))
-    if not candidates:
-        return None
-    common = os.path.commonpath(candidates)
-    return common if common != '/' else None
-
-
-def rewrite_venv_command(command: str, host_path: str | None, *, mount_path: str = '/workspace') -> str:
-    """Rewrite host venv interpreters to plain ``python`` inside the sandbox.
-
-    Once a project is mounted into the sandbox, host virtualenv paths are no
-    longer valid. For those paths we intentionally drop down to ``python`` and
-    let the sandbox-side environment/bootstrap decide what interpreter to use.
-    """
-    if not host_path or not command:
-        return command
-    normalized_host = os.path.realpath(host_path)
-    normalized_command = os.path.realpath(command)
-    if not normalized_command.startswith(normalized_host + '/'):
-        return command
-    rel = normalized_command[len(normalized_host) + 1 :]
-    parts = rel.replace('\\', '/').split('/')
-    if len(parts) >= 3 and parts[0] in _VENV_DIRS and parts[1] in _VENV_BIN_DIRS and parts[2].startswith('python'):
-        return 'python'
-    return rewrite_mounted_path(normalized_command, host_path, mount_path=mount_path)
-
-
-def classify_python_workspace(host_path: str | None) -> str | None:
-    """Return the generic Python workspace shape, without app-specific policy."""
-    manifest_files = set(list_python_manifest_files(host_path))
-    if not manifest_files:
-        return None
-    if {'pyproject.toml', 'setup.py', 'setup.cfg'} & manifest_files:
-        return 'package'
-    if 'requirements.txt' in manifest_files:
-        return 'requirements'
-    return None
 
 
 class BoxWorkspaceSession:
-    """High-level handle for one reusable workspace-backed Box session.
+    """High-level handle for one reusable Box session.
 
-    The Box runtime already understands sessions and managed processes. This
-    wrapper adds LangBot's workspace-centric view on top: a mounted host path,
-    a stable ``session_id``, optional environment defaults, and convenience
-    helpers for exec or long-running processes inside that workspace.
+    Wraps a stable ``session_id``, optional environment defaults, and
+    convenience helpers for exec or long-running processes inside that
+    Runtime-managed private workspace.
     """
 
     def __init__(
@@ -113,11 +27,8 @@ class BoxWorkspaceSession:
         selected_backend: str | None = None,
         selected_limits: dict | None = None,
         selected_e2b_config: dict | None = None,
-        host_path: str | None = None,
-        host_path_mode: str = 'rw',
         workdir: str = '/workspace',
         env: dict[str, str] | None = None,
-        mount_path: str = '/workspace',
         network: str | None = None,
         read_only_rootfs: bool | None = None,
         image: str | None = None,
@@ -132,11 +43,8 @@ class BoxWorkspaceSession:
         self.box_service = box_service
         self.execution_context = execution_context
         self.session_id = session_id
-        self.host_path = host_path
-        self.host_path_mode = host_path_mode
         self.workdir = workdir
         self.env = dict(env or {})
-        self.mount_path = mount_path
         self.network = network
         self.read_only_rootfs = read_only_rootfs
         self.image = image
@@ -144,12 +52,6 @@ class BoxWorkspaceSession:
         self.memory_mb = memory_mb
         self.pids_limit = pids_limit
         self.persistent = persistent
-
-    def rewrite_path(self, path: str) -> str:
-        return rewrite_mounted_path(path, self.host_path, mount_path=self.mount_path)
-
-    def rewrite_venv_command(self, command: str) -> str:
-        return rewrite_venv_command(command, self.host_path, mount_path=self.mount_path)
 
     def build_session_payload(self) -> dict[str, Any]:
         # Keep this payload generic so callers can reuse the same workspace
@@ -164,9 +66,6 @@ class BoxWorkspaceSession:
             payload['network'] = self.network
         if self.read_only_rootfs is not None:
             payload['read_only_rootfs'] = self.read_only_rootfs
-        if self.host_path:
-            payload['host_path'] = self.host_path
-            payload['host_path_mode'] = self.host_path_mode
         for key in ('image', 'cpus', 'memory_mb', 'pids_limit'):
             value = getattr(self, key)
             if value is not None:
@@ -259,20 +158,11 @@ class BoxWorkspaceSession:
         env: dict[str, str] | None = None,
         cwd: str = '/workspace',
     ) -> dict[str, Any]:
-        # Managed processes run inside the same workspace model as one-shot
-        # execs, so path/venv rewriting is shared here.
-        normalized_command = command
-        normalized_args = list(args or [])
-        normalized_cwd = cwd
-        if self.host_path:
-            normalized_command = self.rewrite_venv_command(command)
-            normalized_args = [self.rewrite_path(arg) for arg in normalized_args]
-            normalized_cwd = self.rewrite_path(cwd)
         return {
-            'command': normalized_command,
-            'args': normalized_args,
+            'command': command,
+            'args': list(args or []),
             'env': dict(env or {}),
-            'cwd': normalized_cwd,
+            'cwd': cwd,
         }
 
     async def start_managed_process(

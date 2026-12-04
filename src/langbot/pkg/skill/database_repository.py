@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import mimetypes
+import os
 import tempfile
 import uuid
 from collections import OrderedDict
@@ -11,10 +13,9 @@ from functools import partial
 
 import sqlalchemy
 from langbot_plugin.skill_store import SkillRevisionConflictError, SkillRevisionNotFoundError, SkillStore
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ..entity.persistence.skill import SkillRegistry, SkillVersion
+from ..persistence.dialect import upsert_insert
 from ..utils.bounded_executor import BlockingWorkCapacityError, run_blocking_atomic
 
 
@@ -252,26 +253,50 @@ class DatabaseSkillRepository:
     async def _archive(self, context, record: dict) -> bytes:
         return await self.content.get(context, record['content_ref'], max_bytes=MAX_PUBLICATION_BYTES)
 
-    async def _materialize(self, context, namespace: str, record: dict, archive: bytes | None = None) -> dict:
-        store = self.cache.scoped(namespace)
-        skill = record['skill']
+    async def read_resource_bytes(
+        self,
+        context,
+        namespace: str,
+        name: str,
+        path: str,
+        *,
+        expected_revision: str | None = None,
+        limit: int,
+        resolve_under,
+    ) -> dict:
+        record = await self._record(context, name, expected_revision)
+        if record is None:
+            raise ValueError(f'Skill "{name}" not found')
+        archive = await self._archive(context, record)
 
-        def cached():
-            try:
-                result = store.get_skill_snapshot(skill['name'], skill['revision'])
-            except SkillRevisionNotFoundError:
-                return None
-            if result is not None:
-                result.update(skill)
-            return result
+        def read_bytes():
+            with tempfile.TemporaryDirectory(prefix='langbot-skill-read-') as temporary:
+                store = SkillStore(temporary).scoped(namespace)
+                store.restore_skill_publication(record['skill'], record['manifest'], archive, make_current=True)
+                package_root = store.resolve_skill_package_root(name, expected_revision)
+                revision = str(record['skill'].get('revision') or '')
+                relative, absolute = resolve_under(package_root, path)
+                if not os.path.isfile(absolute):
+                    raise ValueError(f'Skill file not found: {relative}')
+                size = os.path.getsize(absolute)
+                if size > limit:
+                    raise ValueError(f'Skill file {relative} is {size} bytes and exceeds the {limit}-byte read limit')
+                with open(absolute, 'rb') as file:
+                    data = file.read(limit + 1)
+                if len(data) > limit:
+                    raise ValueError(f'Skill file {relative} exceeds the {limit}-byte read limit')
+                return {
+                    'skill': {'name': name},
+                    'path': relative,
+                    'content': base64.b64encode(data).decode('ascii'),
+                    'encoding': 'base64',
+                    'size': len(data),
+                    'sha256': hashlib.sha256(data).hexdigest(),
+                    'mime_type': mimetypes.guess_type(relative)[0] or 'application/octet-stream',
+                    'revision': revision,
+                }
 
-        result = await run_blocking_atomic(cached)
-        if result is not None:
-            return result
-        archive = archive if archive is not None else await self._archive(context, record)
-        result = await run_blocking_atomic(store.restore_skill_publication, skill, record['manifest'], archive)
-        result.update(skill)
-        return result
+        return await run_blocking_atomic(read_bytes)
 
     async def get_package(
         self, context, name: str, revision: str | None = None, *, metadata_only: bool = False
@@ -333,10 +358,6 @@ class DatabaseSkillRepository:
             if len(publication['file_bytes']) > MAX_PUBLICATION_BYTES:
                 raise ValueError('Skill publication archive exceeds the 64 MiB database persistence limit')
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            dialect = self.ap.persistence_mgr.get_db_engine().dialect.name
-            if dialect not in {'sqlite', 'postgresql'}:
-                raise ValueError('Persistent Skills require PostgreSQL or SQLite')
-            insert = sqlite_insert if dialect == 'sqlite' else pg_insert
             for publication in publications:
                 skill = json.loads(
                     json.dumps(
@@ -357,7 +378,7 @@ class DatabaseSkillRepository:
                 base = bases[name]
                 if base is None:
                     statement = (
-                        insert(SkillRegistry)
+                        upsert_insert(self.ap.persistence_mgr, SkillRegistry)
                         .values(uuid=str(uuid.uuid4()), **values)
                         .on_conflict_do_nothing(index_elements=['workspace_uuid', 'instance_uuid', 'name'])
                     )
@@ -454,8 +475,6 @@ class DatabaseSkillRepository:
 
     async def publish_migrated_registry(self, context, skills, uow):
         """Expose the original current pointers only with the final import marker."""
-        dialect = self.ap.persistence_mgr.get_db_engine().dialect.name
-        insert = sqlite_insert if dialect == 'sqlite' else pg_insert
         for source in skills:
             skill = self._migration_skill(source)
             name, revision = skill['name'], skill['revision']
@@ -471,7 +490,7 @@ class DatabaseSkillRepository:
             if version is None or version.skill_json != skill:
                 raise ValueError(f'Skill migration has no verified current version for {name}')
             await uow.execute(
-                insert(SkillRegistry)
+                upsert_insert(self.ap.persistence_mgr, SkillRegistry)
                 .values(
                     uuid=str(uuid.uuid4()),
                     workspace_uuid=context.workspace_uuid,
@@ -522,9 +541,7 @@ class DatabaseSkillRepository:
         if method in {'get_skill', 'get_skill_snapshot'}:
             revision = args[1] if len(args) > 1 else kwargs.get('revision')
             record = await self._record(context, args[0], revision)
-            if method == 'get_skill':
-                return dict(record['skill']) if record is not None else None
-            return await self._materialize(context, namespace, record) if record is not None else None
+            return dict(record['skill']) if record is not None else None
         if method == 'delete_skill':
             name = SkillStore._validate_skill_name(args[0])
             async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
@@ -536,9 +553,7 @@ class DatabaseSkillRepository:
                 if result.rowcount != 1:
                     raise ValueError(f'Skill "{name}" not found')
             return {'deleted': name}
-        if method in {'list_skill_resources', 'read_skill_resource'} and (
-            getattr(getattr(self.ap, 'box_service', None), 'file_transfer_mode', None) == 'network'
-        ):
+        if method in {'list_skill_resources', 'read_skill_resource'}:
             content = self.content
             async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
                 await self._validate_context(context)
@@ -567,28 +582,19 @@ class DatabaseSkillRepository:
                 *args[1:],
                 **kwargs,
             )
-        if method in {'list_skill_files', 'read_skill_file', 'list_skill_resources', 'read_skill_resource'}:
+        if method in {'list_skill_files', 'read_skill_file'}:
             record = await self._record(context, args[0], kwargs.get('expected_revision'))
             if record is None:
                 raise ValueError(f'Skill "{args[0]}" not found')
-            if getattr(getattr(self.ap, 'box_service', None), 'file_transfer_mode', None) == 'network':
-                archive = await self._archive(context, record)
+            archive = await self._archive(context, record)
 
-                def read_resource():
-                    with tempfile.TemporaryDirectory(prefix='langbot-skill-read-') as temporary:
-                        store = SkillStore(temporary)
-                        store.restore_skill_publication(record['skill'], record['manifest'], archive, make_current=True)
-                        return getattr(store, method)(*args, **kwargs)
+            def read_resource():
+                with tempfile.TemporaryDirectory(prefix='langbot-skill-read-') as temporary:
+                    store = SkillStore(temporary)
+                    store.restore_skill_publication(record['skill'], record['manifest'], archive, make_current=True)
+                    return getattr(store, method)(*args, **kwargs)
 
-                return await run_blocking_atomic(read_resource)
-            skill = await self._materialize(context, namespace, record)
-            store = self.cache.scoped(namespace)
-            if method == 'list_skill_files':
-                return await run_blocking_atomic(store._list_skill_files, skill, *args[1:])
-            if method == 'read_skill_file':
-                return await run_blocking_atomic(store._read_skill_file, skill, *args[1:])
-            kwargs['expected_revision'] = skill['revision']
-            return await run_blocking_atomic(getattr(store, method), *args, **kwargs)
+            return await run_blocking_atomic(read_resource)
         current = None
         if method in {'update_skill', 'write_skill_file', 'import_skill_directory'}:
             name = (

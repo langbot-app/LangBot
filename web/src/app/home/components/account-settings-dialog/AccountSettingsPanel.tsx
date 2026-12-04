@@ -28,7 +28,15 @@ import { startRegistration } from '@simplewebauthn/browser';
 import PasswordChangeDialog from '../password-change-dialog/PasswordChangeDialog';
 import TotpEnrollDialog, { type TotpDialogMode } from './TotpEnrollDialog';
 import TotpAdminResetDialog from './TotpAdminResetDialog';
-import { PanelBody } from '../settings-dialog/panel-layout';
+import { Badge } from '@/components/ui/badge';
+import {
+  PanelBody,
+  PanelLoading,
+  SETTINGS_ITEM_CLASS,
+  SettingRow,
+  SettingsEmpty,
+  SettingsGroup,
+} from '../settings-dialog/panel-layout';
 
 interface AccountSettingsPanelProps {
   // True when this panel is the active section and the dialog is open.
@@ -266,32 +274,46 @@ export default function AccountSettingsPanel({
     }
   };
 
+  const name = userEmail || t('account.settings');
   return (
-    <PanelBody>
-      {userEmail && (
-        <p className="mb-4 text-sm text-muted-foreground">{userEmail}</p>
-      )}
-
+    <PanelBody className="space-y-6">
       {loading ? (
-        <div className="flex justify-center py-8">
-          <Loader2 className="h-6 w-6 animate-spin" />
-        </div>
+        <PanelLoading />
       ) : (
-        <div className="space-y-2">
-          {/* Password Item */}
-          <Item size="sm" variant="muted" className="rounded-lg">
-            <ItemMedia variant="icon">
-              <KeyRound className="h-4 w-4" />
-            </ItemMedia>
-            <ItemContent>
-              <ItemTitle>{t('account.passwordStatus')}</ItemTitle>
-              <ItemDescription>
-                {hasPassword
+        <>
+          <SettingsGroup data-testid="account-identity">
+            <div className="flex items-center gap-3 px-4 py-4">
+              <div
+                aria-hidden="true"
+                className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-base font-semibold uppercase text-primary"
+              >
+                {name.trim().charAt(0)}
+              </div>
+              <div className="min-w-0 space-y-0.5">
+                <p className="truncate text-sm font-semibold">{name}</p>
+                <Badge variant="secondary" className="text-[11px] font-normal">
+                  {accountType === 'space'
+                    ? t('account.typeSpace')
+                    : t('account.typeLocal')}
+                </Badge>
+              </div>
+            </div>
+          </SettingsGroup>
+
+          <SettingsGroup title={t('account.signInTitle')}>
+            <SettingRow
+              label={
+                <span className="flex items-center gap-2">
+                  <KeyRound className="size-4 text-muted-foreground" />
+                  {t('account.passwordStatus')}
+                </span>
+              }
+              description={
+                hasPassword
                   ? t('account.passwordSetDescription')
-                  : t('account.setPasswordHint')}
-              </ItemDescription>
-            </ItemContent>
-            <ItemActions>
+                  : t('account.setPasswordHint')
+              }
+            >
               <Button
                 variant="outline"
                 size="sm"
@@ -302,24 +324,21 @@ export default function AccountSettingsPanel({
                   ? t('common.changePassword')
                   : t('account.setPassword')}
               </Button>
-            </ItemActions>
-          </Item>
-
-          {/* Space Account Item */}
-          <Item size="sm" variant="muted" className="rounded-lg">
-            <ItemMedia variant="icon">
-              <Layers className="h-4 w-4" />
-            </ItemMedia>
-            <ItemContent>
-              <ItemTitle>{t('account.spaceStatus')}</ItemTitle>
-              <ItemDescription>
-                {accountType === 'space'
+            </SettingRow>
+            <SettingRow
+              label={
+                <span className="flex items-center gap-2">
+                  <Layers className="size-4 text-muted-foreground" />
+                  {t('account.spaceStatus')}
+                </span>
+              }
+              description={
+                accountType === 'space'
                   ? t('account.spaceBoundDescription')
-                  : t('account.bindSpaceDescription')}
-              </ItemDescription>
-            </ItemContent>
-            {accountType === 'local' && (
-              <ItemActions>
+                  : t('account.bindSpaceDescription')
+              }
+            >
+              {accountType === 'local' ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -329,28 +348,26 @@ export default function AccountSettingsPanel({
                   }
                 >
                   {spaceBindLoading ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="size-4 animate-spin" />
                   ) : (
-                    <ExternalLink className="mr-2 h-4 w-4" />
+                    <ExternalLink className="size-4" />
                   )}
                   {t('account.bindSpaceButton')}
                 </Button>
-              </ItemActions>
-            )}
-          </Item>
+              ) : (
+                <Badge variant="secondary" className="font-normal">
+                  {t('account.bound')}
+                </Badge>
+              )}
+            </SettingRow>
+          </SettingsGroup>
 
-          {/* Passkey Section — OSS-only, so it is not rendered on cloud. */}
+          {/* Passkeys are OSS-only, so the group is not rendered on cloud. */}
           {passkeySupported && (
-            <div className="pt-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-sm font-medium">
-                    {t('account.passkeySectionTitle')}
-                  </h4>
-                  <p className="text-xs text-muted-foreground">
-                    {t('account.passkeySectionDesc')}
-                  </p>
-                </div>
+            <SettingsGroup
+              title={t('account.passkeySectionTitle')}
+              description={t('account.passkeySectionDesc')}
+              actions={
                 <Button
                   variant="outline"
                   size="sm"
@@ -358,213 +375,193 @@ export default function AccountSettingsPanel({
                   disabled={
                     registeringPasskey || !systemInfo.allow_modify_login_info
                   }
-                  className="cursor-pointer"
                 >
                   {registeringPasskey ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="size-4 animate-spin" />
                   ) : (
-                    <Plus className="mr-2 h-4 w-4" />
+                    <Plus className="size-4" />
                   )}
                   {t('account.addPasskey')}
                 </Button>
-              </div>
-
+              }
+            >
               {passkeyLoading ? (
-                <div className="flex justify-center py-4">
-                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                </div>
+                <PanelLoading />
               ) : passkeys.length === 0 ? (
-                <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+                <SettingsEmpty icon={<Fingerprint />}>
                   {t('account.noPasskeys')}
-                </div>
+                </SettingsEmpty>
               ) : (
-                <div className="space-y-2">
-                  {passkeys.map((pk) => (
-                    <Item
-                      key={pk.uuid}
-                      size="sm"
-                      variant="muted"
-                      className="rounded-lg"
-                    >
-                      <ItemMedia variant="icon">
-                        <Fingerprint className="h-4 w-4" />
-                      </ItemMedia>
-                      <ItemContent>
-                        <ItemTitle>{pk.name}</ItemTitle>
-                        <ItemDescription>
-                          {pk.created_at && (
-                            <span>
-                              {t('account.passkeyCreated', {
-                                date: new Date(
-                                  pk.created_at,
-                                ).toLocaleDateString(),
-                              })}
-                            </span>
-                          )}
-                          {pk.last_used_at && (
-                            <span className="ml-2">
-                              ·{' '}
-                              {t('account.passkeyLastUsed', {
-                                date: new Date(
-                                  pk.last_used_at,
-                                ).toLocaleDateString(),
-                              })}
-                            </span>
-                          )}
-                        </ItemDescription>
-                      </ItemContent>
-                      <ItemActions>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 cursor-pointer"
-                          onClick={() => handleRenamePasskey(pk.uuid, pk.name)}
-                          disabled={!systemInfo.allow_modify_login_info}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-destructive cursor-pointer hover:text-destructive"
-                          onClick={() => handleDeletePasskey(pk.uuid)}
-                          disabled={!systemInfo.allow_modify_login_info}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </ItemActions>
-                    </Item>
-                  ))}
-                </div>
+                passkeys.map((pk) => (
+                  <Item key={pk.uuid} size="sm" className={SETTINGS_ITEM_CLASS}>
+                    <ItemMedia variant="icon">
+                      <Fingerprint className="size-4" />
+                    </ItemMedia>
+                    <ItemContent>
+                      <ItemTitle>{pk.name}</ItemTitle>
+                      <ItemDescription>
+                        {[
+                          pk.created_at &&
+                            t('account.passkeyCreated', {
+                              date: new Date(
+                                pk.created_at,
+                              ).toLocaleDateString(),
+                            }),
+                          pk.last_used_at &&
+                            t('account.passkeyLastUsed', {
+                              date: new Date(
+                                pk.last_used_at,
+                              ).toLocaleDateString(),
+                            }),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </ItemDescription>
+                    </ItemContent>
+                    <ItemActions>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8 text-muted-foreground"
+                        aria-label={t('account.renamePasskey')}
+                        onClick={() => handleRenamePasskey(pk.uuid, pk.name)}
+                        disabled={!systemInfo.allow_modify_login_info}
+                      >
+                        <Pencil className="size-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8 text-muted-foreground hover:text-destructive"
+                        aria-label={t('account.deletePasskey')}
+                        onClick={() => handleDeletePasskey(pk.uuid)}
+                        disabled={!systemInfo.allow_modify_login_info}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </ItemActions>
+                  </Item>
+                ))
               )}
-            </div>
+            </SettingsGroup>
           )}
 
-          {/* TOTP second factor. The card is informational: changing the factor
-              happens from the action on the Account's own row. */}
-          <div className="pt-4 space-y-3">
-            <div>
-              <h4 className="text-sm font-medium flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4" />
-                {t('account.totpSectionTitle')}
-              </h4>
-              <p className="text-xs text-muted-foreground">
-                {isManager
-                  ? t('account.totpManagerSectionDesc')
-                  : totpStatus?.enabled
-                    ? t('account.totpEnabledDesc', {
-                        count: totpStatus.recovery_codes_remaining,
-                      })
-                    : t('account.totpSectionDesc')}
-              </p>
-            </div>
-
+          {/* TOTP second factor. Changing one's own factor happens from the
+              action on the Account's own row. */}
+          <SettingsGroup
+            title={t('account.totpSectionTitle')}
+            description={
+              isManager
+                ? t('account.totpManagerSectionDesc')
+                : totpStatus?.enabled
+                  ? t('account.totpEnabledDesc', {
+                      count: totpStatus.recovery_codes_remaining,
+                    })
+                  : t('account.totpSectionDesc')
+            }
+          >
             {totpRows.length === 0 ? (
-              <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+              <SettingsEmpty icon={<ShieldCheck />}>
                 {t('account.noAccounts')}
-              </div>
+              </SettingsEmpty>
             ) : (
-              <div className="space-y-2">
-                {totpRows.map((row) => {
-                  // Managers re-bind someone else's factor through a dialog that
-                  // shows a server-rendered QR code: the Account scans it and
-                  // reads the code back, so the secret still only reaches their
-                  // authenticator.
-                  const isSelf = row.account_uuid === accountUuid;
-                  return (
-                    <Item
-                      key={row.account_uuid}
-                      size="sm"
-                      variant="muted"
-                      className="rounded-lg"
-                    >
-                      <ItemMedia variant="icon">
-                        {row.enabled ? (
-                          <ShieldCheck className="h-4 w-4" />
-                        ) : (
-                          <ShieldOff className="h-4 w-4" />
+              totpRows.map((row) => {
+                // Managers re-bind someone else's factor through a dialog that
+                // shows a server-rendered QR code: the Account scans it and
+                // reads the code back, so the secret still only reaches their
+                // authenticator.
+                const isSelf = row.account_uuid === accountUuid;
+                return (
+                  <Item
+                    key={row.account_uuid}
+                    size="sm"
+                    className={SETTINGS_ITEM_CLASS}
+                  >
+                    <ItemMedia variant="icon">
+                      {row.enabled ? (
+                        <ShieldCheck className="size-4 text-emerald-600" />
+                      ) : (
+                        <ShieldOff className="size-4" />
+                      )}
+                    </ItemMedia>
+                    <ItemContent className="min-w-0">
+                      <ItemTitle className="break-all">
+                        {row.user}
+                        {isSelf && (
+                          <Badge variant="outline" className="font-normal">
+                            {t('account.you')}
+                          </Badge>
                         )}
-                      </ItemMedia>
-                      <ItemContent>
-                        <ItemTitle>
-                          {row.user}
-                          {isSelf && (
-                            <span className="ml-1 text-xs font-normal text-muted-foreground">
-                              ({t('account.you')})
-                            </span>
-                          )}
-                        </ItemTitle>
-                        <ItemDescription>
-                          {row.enabled
+                      </ItemTitle>
+                      <ItemDescription>
+                        {[
+                          row.enabled
                             ? `${t('account.totpStatusEnabled')} · ${t(
                                 'account.totpCodesRemaining',
                                 { count: row.recovery_codes_remaining },
                               )}`
-                            : t('account.totpStatusDisabled')}
-                          {row.last_used_at && (
-                            <span className="ml-2">
-                              ·{' '}
-                              {t('account.totpLastUsed', {
-                                date: new Date(
-                                  row.last_used_at,
-                                ).toLocaleDateString(),
-                              })}
-                            </span>
-                          )}
-                        </ItemDescription>
-                      </ItemContent>
-                      <ItemActions>
-                        {isSelf ? (
+                            : t('account.totpStatusDisabled'),
+                          row.last_used_at &&
+                            t('account.totpLastUsed', {
+                              date: new Date(
+                                row.last_used_at,
+                              ).toLocaleDateString(),
+                            }),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </ItemDescription>
+                    </ItemContent>
+                    <ItemActions>
+                      {isSelf ? (
+                        <Button
+                          variant={row.enabled ? 'outline' : 'default'}
+                          size="sm"
+                          onClick={() => {
+                            setTotpDialogMode(
+                              row.enabled ? 'manage' : 'enroll',
+                            );
+                            setTotpDialogOpen(true);
+                          }}
+                          disabled={!systemInfo.allow_modify_login_info}
+                        >
+                          {row.enabled
+                            ? t('account.manageTotp')
+                            : t('account.enableTotp')}
+                        </Button>
+                      ) : (
+                        isManager && (
+                          // Managers can both re-bind an enabled Account and
+                          // force-enable one that never had a second factor.
                           <Button
-                            variant={row.enabled ? 'outline' : 'default'}
+                            variant={row.enabled ? 'ghost' : 'outline'}
                             size="sm"
-                            className="h-8 cursor-pointer"
-                            onClick={() => {
-                              setTotpDialogMode(
-                                row.enabled ? 'manage' : 'enroll',
-                              );
-                              setTotpDialogOpen(true);
-                            }}
+                            className={
+                              row.enabled
+                                ? 'text-destructive hover:text-destructive'
+                                : undefined
+                            }
+                            onClick={() => handleRevokeTotp(row)}
                             disabled={!systemInfo.allow_modify_login_info}
                           >
-                            {row.enabled
-                              ? t('account.manageTotp')
-                              : t('account.enableTotp')}
+                            {row.enabled ? (
+                              <>
+                                <Trash2 className="size-3.5" />
+                                {t('account.revokeTotp')}
+                              </>
+                            ) : (
+                              t('account.enableTotp')
+                            )}
                           </Button>
-                        ) : (
-                          isManager && (
-                            // Managers can both re-bind an enabled Account and
-                            // force-enable one that never had a second factor.
-                            <Button
-                              variant={row.enabled ? 'ghost' : 'default'}
-                              size="sm"
-                              className={
-                                row.enabled
-                                  ? 'h-8 cursor-pointer text-destructive hover:text-destructive'
-                                  : 'h-8 cursor-pointer'
-                              }
-                              onClick={() => handleRevokeTotp(row)}
-                              disabled={!systemInfo.allow_modify_login_info}
-                            >
-                              {row.enabled ? (
-                                <>
-                                  <Trash2 className="mr-1 h-3.5 w-3.5" />
-                                  {t('account.revokeTotp')}
-                                </>
-                              ) : (
-                                t('account.enableTotp')
-                              )}
-                            </Button>
-                          )
-                        )}
-                      </ItemActions>
-                    </Item>
-                  );
-                })}
-              </div>
+                        )
+                      )}
+                    </ItemActions>
+                  </Item>
+                );
+              })
             )}
-          </div>
-        </div>
+          </SettingsGroup>
+        </>
       )}
 
       <PasswordChangeDialog

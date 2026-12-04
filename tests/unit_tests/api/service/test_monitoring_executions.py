@@ -19,8 +19,96 @@ from langbot.pkg.entity.persistence import agent_run as persistence_agent_run
 from langbot.pkg.entity.persistence import monitoring as persistence_monitoring
 from langbot.pkg.entity.persistence import workspace as persistence_workspace  # noqa: F401
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
 
 WORKSPACE = 'workspace-1'
+
+
+async def test_workflow_execution_paging_and_detail(engine, service):
+    await _seed(engine)
+    async with AsyncSession(engine) as session:
+        for identity, workspace, trigger in [
+            ('live', WORKSPACE, 'message'),
+            ('editor', WORKSPACE, 'test'),
+            ('hook', WORKSPACE, 'webhook'),
+            ('foreign', 'other', 'message'),
+        ]:
+            session.add(
+                WorkflowExecution(
+                    uuid=identity,
+                    workflow_uuid='flow',
+                    workspace_uuid=workspace,
+                    trigger=trigger,
+                    status='completed',
+                    bot_uuid='bot-1' if trigger == 'message' else None,
+                    session_id='person_1',
+                    started_at=_dt(10, 4, 30),
+                    finished_at=_dt(10, 4, 31),
+                    input_text='x' * 250,
+                )
+            )
+        session.add(
+            WorkflowExecutionStep(
+                workspace_uuid=WORKSPACE,
+                execution_uuid='live',
+                seq=0,
+                node_id='reply',
+                node_type='reply',
+                node_name='Reply',
+                status='completed',
+                inputs='x' * 1001,
+                outputs='{}',
+                started_at=_dt(10, 4, 30),
+            )
+        )
+        await session.commit()
+    page = await service.get_executions(WORKSPACE, source='workflow', include_summary=False)
+    assert {row['id'] for row in page['items']} == {'live', 'editor', 'hook'}
+    for row in page['items']:
+        detail = await service.get_execution_detail(WORKSPACE, 'auto', row['id'])
+        assert detail['row'] == row
+        assert row['debug'] == (row['id'] == 'editor')
+    detail = await service.get_execution_detail(WORKSPACE, 'workflow', 'live')
+    assert detail['row']['input_preview'] == 'x' * 200
+    assert detail['row']['duration_ms'] == 1000
+    assert detail['steps'][0]['inputs'] == 'x' * 1000
+    for identity in ('missing', 'foreign'):
+        with pytest.raises(ValueError, match='Execution not found'):
+            await service.get_execution_detail(WORKSPACE, 'workflow', identity)
+
+
+async def test_route_counts_only_include_current_bot_day_and_workspace(engine, service):
+    import json
+    from langbot.pkg.entity.persistence.event_log import EventLog
+
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    async with AsyncSession(engine) as session:
+        for index, (ws, bot, hours, target, failure) in enumerate(
+            [
+                (WORKSPACE, 'bot', 0, 'agent', None),
+                (WORKSPACE, 'bot', 1, 'builtin_command', None),
+                (WORKSPACE, 'bot', 2, 'plugin', None),
+                (WORKSPACE, 'bot', 2, 'agent', 'message_policy'),
+                ('other', 'bot', 0, 'agent', None),
+                (WORKSPACE, 'foreign', 0, 'agent', None),
+                (WORKSPACE, 'bot', 25, 'agent', None),
+            ]
+        ):
+            session.add(
+                EventLog(
+                    event_id=str(index),
+                    event_type='message.received',
+                    workspace_id=ws,
+                    source='platform',
+                    bot_id=bot,
+                    created_at=now - datetime.timedelta(hours=hours),
+                    metadata_json=json.dumps(
+                        {'routes': [{'binding_id': 'r', 'target_type': target, 'failure_code': failure}]}
+                    ),
+                )
+            )
+        await session.commit()
+    assert await service.route_counts_24h(WORKSPACE, 'bot') == {'r': {'ai': 1, 'policy': 1, 'command': 1, 'plugin': 1}}
 
 
 @pytest.mark.asyncio
@@ -200,10 +288,12 @@ class FakePersistenceManager:
     def get_db_engine(self):
         return self._engine
 
-    def tenant_uow(self, workspace_uuid):
+    def tenant_uow(self, workspace_uuid, *, operation=None):
         from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
 
         return TenantUnitOfWork(self._engine, workspace_uuid)
+
+    tenant_write_uow = tenant_uow
 
     async def execute_async(self, statement):
         # Match PersistenceManager's connection-level result shape.
@@ -472,7 +562,7 @@ async def test_execution_summary_uses_explicit_denominator(engine, service):
     executions = summary['executions']
 
     # completed = run-done + run-debug + msg-user; failed = run-failed.
-    assert executions['by_source'] == {'agent': 3, 'pipeline': 2}
+    assert executions['by_source'] == {'agent': 3, 'pipeline': 2, 'workflow': 0}
     assert executions['completed'] == 3
     assert executions['failed'] == 1
     assert executions['ignored'] == 1
@@ -1331,3 +1421,342 @@ async def test_inflight_snapshot_failure_is_logged_and_recovers(caplog):
     finally:
         await stream.aclose()
     assert not hub.channels
+
+
+@pytest.mark.asyncio
+async def test_detail_exposes_chat_context_and_section_counts(engine, service):
+    import json
+    from langbot.pkg.entity.persistence.event_log import EventLog
+
+    await _seed(engine)
+    async with AsyncSession(engine) as session:
+        session.add(
+            persistence_agent_run.AgentRun(
+                run_id='group-run',
+                event_id='group-event',
+                workspace_id=WORKSPACE,
+                runner_id='runner',
+                status='running',
+                conversation_id='group_G-1',
+                created_at=_dt(11),
+            )
+        )
+        # A legacy summary row without chat facts must not hide the real one.
+        session.add(
+            EventLog(
+                event_id='group-event',
+                event_type='message.received',
+                source='platform',
+                workspace_id=WORKSPACE,
+                conversation_id='group_G-1',
+                actor_id='U-1',
+                actor_name='Alice',
+                input_json=json.dumps(
+                    {
+                        'chat_type': 'group',
+                        'chat_id': 'G-1',
+                        'group': {'id': 'G-1', 'name': 'Ops room'},
+                        'sender': {'id': 'U-1', 'nickname': 'Alice'},
+                    }
+                ),
+                created_at=_dt(11),
+            )
+        )
+        await session.commit()
+
+    detail = await service.get_execution_detail(WORKSPACE, 'agent', 'group-run', section='overview')
+    assert detail['chat'] == {
+        'type': 'group',
+        'id': 'G-1',
+        'name': 'Ops room',
+        'sender_id': 'U-1',
+        'sender_name': 'Alice',
+    }
+    assert detail['counts'] == {'llm_calls': 0, 'tool_calls': 0, 'events': 0}
+
+    # Without an ingress payload, the monitoring session identity still names the chat.
+    from langbot.pkg.api.http.service.monitoring_execution_details import chat_context
+
+    assert chat_context({'session_id': 'groupmember_3_G-2_U-9'}) == {
+        'type': 'group',
+        'id': 'G-2',
+        'name': None,
+        'sender_id': 'U-9',
+        'sender_name': None,
+    }
+    assert chat_context({'conversation_id': 'person_U-3', 'user_name': 'Bob'})['type'] == 'person'
+
+
+@pytest.mark.asyncio
+async def test_handling_filter_and_row_facts_cover_every_source(engine, service):
+    import json
+    from langbot.pkg.entity.persistence.event_log import EventLog
+
+    factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with factory() as session:
+        session.add_all(
+            [
+                persistence_agent_run.AgentRun(
+                    run_id='run-ai',
+                    agent_id='agent-1',
+                    binding_id='agent_agent-1_default',
+                    runner_id='r',
+                    workspace_id=WORKSPACE,
+                    status='completed',
+                    created_at=_dt(9),
+                ),
+                persistence_agent_run.AgentRun(
+                    run_id='run-cmd',
+                    binding_id='command_processor:p1',
+                    runner_id='r',
+                    workspace_id=WORKSPACE,
+                    status='completed',
+                    created_at=_dt(9, 1),
+                ),
+                persistence_agent_run.AgentRun(
+                    run_id='run-plugin',
+                    binding_id='ep',
+                    runner_id='r',
+                    workspace_id=WORKSPACE,
+                    status='completed',
+                    created_at=_dt(9, 2),
+                    metadata_json=json.dumps({'processor_type': 'event_processor'}),
+                ),
+            ]
+        )
+        for message_id, handled_by, event_id in [
+            ('msg-ai', 'runner:local-agent', None),
+            ('msg-hook', 'plugin:a/b', None),
+            ('msg-filtered', 'filtered:RequireRateLimitOccupancy', 'evt-filtered'),
+        ]:
+            session.add(
+                persistence_monitoring.MonitoringMessage(
+                    id=message_id,
+                    workspace_uuid=WORKSPACE,
+                    timestamp=_dt(9, 3),
+                    bot_id='bot-1',
+                    bot_name='Bot',
+                    pipeline_id='pipeline-1',
+                    pipeline_name='Chat',
+                    message_content='{}',
+                    session_id='s',
+                    status='discarded' if handled_by.startswith('filtered') else 'success',
+                    level='info',
+                    role='user',
+                    handled_by=handled_by,
+                    event_id=event_id,
+                )
+            )
+        for event_id, metadata in [
+            (
+                'evt-filtered',
+                {
+                    'status': 'ignored',
+                    'policy_item': 'rate-limit',
+                    'policy_layer': 'route',
+                    'routes': [{'target_type': 'pipeline', 'status': 'delivered'}],
+                },
+            ),
+            (
+                'evt-builtin',
+                {
+                    'status': 'completed',
+                    'routes': [{'target_type': 'builtin_command', 'target_uuid': 'help', 'status': 'delivered'}],
+                },
+            ),
+            (
+                'evt-denied',
+                {
+                    'status': 'denied',
+                    'routes': [
+                        {
+                            'target_type': 'plugin_command',
+                            'target_uuid': 'weather',
+                            'status': 'denied',
+                            'failure_code': 'command_permission_denied',
+                        }
+                    ],
+                },
+            ),
+            (
+                'evt-policy',
+                {
+                    'status': 'ignored',
+                    'routes': [
+                        {
+                            'target_type': 'agent',
+                            'status': 'discarded',
+                            'failure_code': 'message_policy',
+                            'policy_layer': 'bot',
+                            'policy_item': 'group-respond-rules',
+                        }
+                    ],
+                },
+            ),
+            (
+                'evt-hook',
+                {
+                    'status': 'completed',
+                    'routes': [
+                        {
+                            'target_type': 'plugin',
+                            'target_uuid': 'plugin:a/b',
+                            'status': 'delivered',
+                            'hook': 'CommandSent',
+                        }
+                    ],
+                },
+            ),
+        ]:
+            session.add(
+                EventLog(
+                    event_id=event_id,
+                    event_type='message.received',
+                    workspace_id=WORKSPACE,
+                    source='platform',
+                    bot_id='bot-1',
+                    created_at=_dt(9, 4),
+                    metadata_json=json.dumps(metadata),
+                )
+            )
+        await session.commit()
+
+    async def ids(handling):
+        result = await service.get_executions(WORKSPACE, handling=handling, include_summary=False)
+        return {item['id']: item for item in result['items']}
+
+    assert set(await ids('ai')) == {'run-ai', 'msg-ai'}
+    commands = await ids('command')
+    assert set(commands) == {'run-cmd', 'evt-builtin', 'evt-denied'}
+    assert commands['run-cmd']['command_kind'] == 'processor'
+    builtin = commands['evt-builtin']
+    assert (builtin['command_kind'], builtin['command_name'], builtin['command_denied']) == ('builtin', 'help', False)
+    assert commands['evt-denied']['command_denied'] is True
+    plugins = await ids('plugin')
+    assert set(plugins) == {'run-plugin', 'msg-hook', 'evt-hook'}
+    assert plugins['evt-hook']['hook'] == 'CommandSent'
+    policy = await ids('policy')
+    assert set(policy) == {'msg-filtered', 'evt-policy'}
+    assert (policy['msg-filtered']['policy_layer'], policy['msg-filtered']['policy_item']) == ('route', 'rate-limit')
+    assert (policy['evt-policy']['policy_layer'], policy['evt-policy']['policy_item']) == ('bot', 'group-respond-rules')
+    # Unknown values keep the unfiltered list.
+    assert len(await ids('bogus')) == 10
+
+
+def test_legacy_policy_drop_reason_still_names_layer_and_rule():
+    from langbot.pkg.api.http.service.monitoring_execution_details import event_handling
+
+    facts = event_handling(
+        {
+            'reason': 'bot:b1: trigger.group-respond-rules',
+            'routes': [{'target_type': 'plugin_command', 'failure_code': 'message_policy'}],
+        }
+    )
+    assert facts == {'handling': 'policy', 'policy_item': 'group-respond-rules', 'policy_layer': 'bot'}
+    route = event_handling({'routes': [{'failure_code': 'message_policy', 'reason': 'route:r1: safety.rate-limit'}]})
+    assert (route['policy_layer'], route['policy_item']) == ('route', 'rate-limit')
+
+
+@pytest.mark.asyncio
+async def test_workflow_runs_are_their_own_executions(engine, service):
+    from langbot.pkg.entity.persistence import workflow as persistence_workflow
+
+    async with AsyncSession(engine) as session:
+        session.add(persistence_workflow.Workflow(uuid='wf-1', workspace_uuid=WORKSPACE, name='Sign in', graph={}))
+        for uuid, status, trigger, hour in (
+            ('run-ok', 'completed', 'message', 9),
+            ('run-bad', 'failed', 'schedule', 8),
+            ('run-live', 'running', 'webhook', 7),
+            ('run-test', 'completed', 'test', 6),
+        ):
+            session.add(
+                persistence_workflow.WorkflowExecution(
+                    uuid=uuid,
+                    workspace_uuid=WORKSPACE,
+                    workflow_uuid='wf-1',
+                    status=status,
+                    trigger=trigger,
+                    bot_uuid='bot-1',
+                    session_id='s',
+                    input_text='hi',
+                    error='boom' if status == 'failed' else None,
+                    started_at=_dt(hour),
+                    finished_at=None if status == 'running' else _dt(hour, 0, 2),
+                )
+            )
+        session.add(
+            persistence_workflow.WorkflowExecution(
+                uuid='other-ws',
+                workspace_uuid='other',
+                workflow_uuid='wf-1',
+                status='completed',
+                trigger='message',
+                session_id='s',
+                input_text='x',
+                started_at=_dt(9),
+            )
+        )
+        # The message record a workflow keeps for the conversation is not a Chat run.
+        session.add(
+            persistence_monitoring.MonitoringMessage(
+                id='msg-wf',
+                workspace_uuid=WORKSPACE,
+                timestamp=_dt(9),
+                bot_id='bot-1',
+                bot_name='b',
+                pipeline_id='wf-1',
+                pipeline_name='Sign in',
+                message_content='hi',
+                session_id='s',
+                status='error',
+                handled_by='workflow:wf-1',
+                level='info',
+            )
+        )
+        await session.commit()
+
+    result = await service.get_executions(WORKSPACE, source='workflow')
+    rows = {row['id']: row for row in result['items']}
+    assert set(rows) == {'run-ok', 'run-bad', 'run-live', 'run-test'}
+    assert rows['run-bad']['status_group'] == 'failed' and rows['run-bad']['status_reason'] == 'boom'
+    assert rows['run-ok']['target_kind'] == 'workflow' and rows['run-ok']['target_name'] == 'Sign in'
+    assert rows['run-ok']['duration_ms'] == 2000 and rows['run-live']['status_group'] == 'running'
+    assert rows['run-test']['debug'] is True and rows['run-bad']['trigger'] == 'schedule'
+
+    every = await service.get_executions(WORKSPACE)
+    assert 'msg-wf' not in {row['id'] for row in every['items']}
+    summary = every['summary']['executions']
+    assert summary['by_source']['workflow'] == 4
+    real = (await service.get_executions(WORKSPACE, mode='real', source='workflow'))['items']
+    assert {row['id'] for row in real} == {'run-ok', 'run-bad', 'run-live'}
+    assert {row['id'] for row in (await service.get_executions(WORKSPACE, pipeline_ids=['wf-1']))['items']} >= {
+        'run-ok',
+        'run-bad',
+    }
+    running = await service.get_executions(WORKSPACE, statuses=['running'], include_summary=False)
+    assert [row['id'] for row in running['items'] if row['source'] == 'workflow'] == ['run-live']
+
+
+async def test_inflight_snapshot_with_only_workflow_runs(engine, service):
+    from langbot.pkg.entity.persistence import workflow as persistence_workflow
+
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    async with AsyncSession(engine) as session:
+        session.add(persistence_workflow.Workflow(uuid='wf-1', workspace_uuid=WORKSPACE, name='Sign in', graph={}))
+        session.add(
+            persistence_workflow.WorkflowExecution(
+                uuid='run-live',
+                workspace_uuid=WORKSPACE,
+                workflow_uuid='wf-1',
+                trigger='message',
+                status='running',
+                bot_uuid='bot-1',
+                session_id='person_1',
+                input_text='hello',
+                started_at=now,
+            )
+        )
+        await session.commit()
+    # No Agent/Chat rows means no ledger links to look up.
+    snapshot = await service.get_inflight_snapshot(WORKSPACE)
+    assert [row['id'] for row in snapshot['items'] if row['source'] == 'workflow'] == ['run-live']

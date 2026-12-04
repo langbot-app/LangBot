@@ -3,7 +3,7 @@
 import copy
 import unittest
 
-from tools.entrypoints.regression_traffic import http_concurrency, resource_observations
+from tools.capabilities.traffic import http_concurrency, resource_observations
 
 
 def request(case, group, begin, seconds, status='ok'):

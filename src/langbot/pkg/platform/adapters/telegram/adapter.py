@@ -46,8 +46,34 @@ from langbot_plugin.api.entities.builtin.runner.interaction import (
 )
 
 
+def _is_message_too_long(exc: Exception) -> bool:
+    # sendMessage reports "Message is too long"; other methods report MESSAGE_TOO_LONG.
+    text = str(exc).lower()
+    return 'message is too long' in text or 'message_too_long' in text
+
+
 class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatformAdapter):
     """Telegram adapter (EBA version)."""
+
+    _command_sync: typing.Any = pydantic.PrivateAttr(default=None)
+
+    @staticmethod
+    def command_registration_capability():
+        from ...command_registration import TELEGRAM_COMMANDS
+
+        return TELEGRAM_COMMANDS
+
+    def configure_platform_commands(self, prefix, callback):
+        self._command_sync = callback
+
+    async def sync_platform_commands(self, specs):
+        for locale, commands in specs.items():
+            await self.bot.set_my_commands(
+                [telegram.BotCommand(command=item['name'], description=item['description']) for item in commands],
+                scope=telegram.BotCommandScopeDefault(),
+                language_code=locale,
+            )
+        return {'success': True}
 
     bot: telegram.Bot = pydantic.Field(exclude=True)
     application: telegram.ext.Application = pydantic.Field(exclude=True)
@@ -293,12 +319,9 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 args['reply_to_message_id'] = reply_to_message_id
 
             if component_type == 'text':
-                text = component.get('text', '')
-                if self.config['markdown_card'] is True:
-                    text = telegramify_markdown.markdownify(content=text)
+                if self.config.get('markdown_card', False):
                     args['parse_mode'] = 'MarkdownV2'
-                args['text'] = text
-                sent_messages.append(await self.bot.send_message(**args))
+                sent_messages.extend(await self._send_text(args, component.get('text', '')))
             elif component_type == 'photo':
                 photo = component.get('photo')
                 if photo is None:
@@ -348,16 +371,9 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 args['reply_to_message_id'] = message_source.source_platform_object.message.id
 
             if component_type == 'text':
-                if self.config['markdown_card'] is True:
-                    content = telegramify_markdown.markdownify(
-                        content=component['text'],
-                    )
-                else:
-                    content = component['text']
-                if self.config['markdown_card'] is True:
+                if self.config.get('markdown_card', False):
                     args['parse_mode'] = 'MarkdownV2'
-                args['text'] = content
-                sent_messages.append(await self.bot.send_message(**args))
+                sent_messages.extend(await self._send_text(args, component['text']))
             elif component_type == 'photo':
                 photo = component.get('photo')
                 if photo is None:
@@ -383,6 +399,23 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
             message_id=sent_messages[-1].message_id if sent_messages else None,
             raw={'message_ids': [sent.message_id for sent in sent_messages]},
         )
+
+    async def _send_text(self, args: dict, text: str) -> list[telegram.Message]:
+        """Send text, splitting it only when Telegram rejects it as too long."""
+        try:
+            return [await self.bot.send_message(**{**args, 'text': self._process_markdown(text)})]
+        except telegram.error.BadRequest as exc:
+            if len(text) < 2 or not _is_message_too_long(exc):
+                raise
+        # Telegram counts UTF-16 units after formatting, so halve instead of assuming a source length.
+        middle = len(text) // 2
+        cut = text.rfind('\n', middle // 2, middle + 1) + 1 or middle
+        sent = []
+        for part in (text[:cut], text[cut:]):
+            if part.strip():
+                sent.extend(await self._send_text(args, part))
+                args = {key: value for key, value in args.items() if key != 'reply_to_message_id'}
+        return sent
 
     async def _send_photo_or_document(self, photo: bytes, args: dict):
         try:
@@ -505,8 +538,8 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 try:
                     await self.bot.send_message_draft(**args)
                 except telegram.error.BadRequest as exc:
-                    if 'Message_too_long' in str(exc):
-                        args['text'] = content[:4000] + '\n\n… (truncated)'
+                    if _is_message_too_long(exc):
+                        args['text'] = self._process_markdown(content[:4000] + '\n\n… (truncated)')
                         try:
                             await self.bot.send_message_draft(**args)
                         except telegram.error.RetryAfter:
@@ -519,14 +552,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 args = self._build_message_args(chat_id, content, message_thread_id)
                 if quote_origin and effective_message:
                     args['reply_to_message_id'] = effective_message.id
-                try:
-                    await self.bot.send_message(**args)
-                except telegram.error.BadRequest as exc:
-                    if 'Message_too_long' in str(exc):
-                        args['text'] = content[:4000] + '\n\n… (truncated)'
-                        await self.bot.send_message(**args)
-                    else:
-                        raise
+                await self._send_text(args, content)
                 self.msg_stream_id.pop(message_id)
         else:
             # Streaming via edit_message_text (persistent message)
@@ -535,7 +561,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 try:
                     send_msg = await self.bot.send_message(**args)
                 except telegram.error.BadRequest as exc:
-                    if 'Message_too_long' in str(exc):
+                    if _is_message_too_long(exc):
                         args['text'] = self._process_markdown(content[:4000] + '\n\n… (truncated)')
                         send_msg = await self.bot.send_message(**args)
                     else:
@@ -556,9 +582,13 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 try:
                     await self.bot.edit_message_text(**args)
                 except telegram.error.BadRequest as exc:
-                    if 'Message_too_long' in str(exc):
+                    if _is_message_too_long(exc):
                         args['text'] = self._process_markdown(content[:4000] + '\n\n… (truncated)')
                         await self.bot.edit_message_text(**args)
+                    elif 'Message is not modified' in str(exc):
+                        # The message already shows this exact content (e.g. the
+                        # final chunk repeats the last edit); nothing to deliver.
+                        pass
                     else:
                         raise
                 self.msg_stream_id[message_id] = (chat_mode, stream_id, True)
@@ -645,6 +675,8 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         self.bot_account_id = (await self.bot.get_me()).username
         await self.application.updater.start_polling(allowed_updates=Update.ALL_TYPES)
         await self.application.start()
+        if self._command_sync is not None:
+            await self._command_sync()
         await self.logger.info('Telegram adapter running')
 
     async def kill(self) -> bool:

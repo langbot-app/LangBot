@@ -32,7 +32,7 @@ Receive:
 
 ## Group Trigger Rules
 
-Group messages only enter the pipeline if trigger rules are met:
+On a real bot, group admission uses the effective `message_policy.trigger`:
 
 ```json
 {
@@ -45,9 +45,9 @@ Group messages only enter the pipeline if trigger rules are met:
 }
 ```
 
-For testing, set `random: 1.0` via PUT `/api/v1/pipelines/<uuid>` to respond to all messages.
+On an isolated test bot, set `random: 1.0` in the bot or route policy. Chat debug uses a neutral policy and cannot test group admission or reply formatting.
 
-**Important:** EventListener hooks like `GroupMessageReceived` fire regardless of trigger rules. Only the LLM processing (`GroupNormalMessageReceived` and beyond) requires trigger rules.
+`GroupMessageReceived` fires before admission; `GroupNormalMessageReceived` fires only for admitted non-commands.
 
 ## Plugin Hot-Reload
 
@@ -82,6 +82,24 @@ sleep 8
 
 **⚠️ Do NOT restart both simultaneously** — the host may connect before plugins are mounted, causing 502 errors or missing plugin registrations.
 
+## Testing Webhook Components
+
+1. Install the plugin or attach it with `lbp run`, and confirm its permissions in WebUI. Until then the URL returns 403 and the list is empty.
+2. Get the URL from the plugin detail page, `lbctl plugin webhooks <author> <name>`, or `GET /api/v1/plugins/<author>/<name>/webhooks`.
+3. Call it with `curl`, including a wrong credential. Webhook names are part of the path; a sub-path arrives as `request.path`.
+
+| Status | Meaning |
+| --- | --- |
+| 403 | Plugin disabled or permissions unconfirmed |
+| 404 | Wrong installation ID or webhook name; reinstalling changes the ID |
+| 413 | Request body over 1 MiB |
+| 429 | Over the per-installation rate or in-flight limit |
+| 502 | `handle()` raised or returned an invalid response; read the plugin logs |
+| 503 | Runtime reconnecting or plugin not running |
+| 504 | `handle()` exceeded 30 seconds; it is cancelled |
+
+If the component is missing, check that its YAML has a `spec` key (`spec: {}` is enough). Config defaults in `manifest.yaml` are not stored until a member saves the config, so treat an empty token as "reject".
+
 ## Debugging Checklist
 
 When a plugin doesn't work:
@@ -89,6 +107,6 @@ When a plugin doesn't work:
 1. **Check runtime logs**: `docker logs <runtime-container>` — look for mount/init errors
 2. **Check host logs**: `docker logs <langbot-container>` — look for pipeline processing errors
 3. **Verify plugin loaded**: `GET /api/v1/plugins` — should list your plugin
-4. **Test person mode first**: `session_type=person` always triggers pipeline, isolating trigger rule issues
-5. **Check trigger rules**: Group mode requires @bot, prefix match, or random% to enter pipeline
-6. **Verify model configured**: Pipeline's `config.ai.runner_config[config.ai.runner.id].model.primary` must point to a valid model UUID with working API keys
+4. **Test the Chat directly**: Debug Chat bypasses bot admission. If it works there, repeat the test on the bot.
+5. **Check the route policy**: On a real bot, inspect group rules and the enabled plugin list on the matched route.
+6. **Verify model configured**: The Chat's `config.ai.runner_config[config.ai.runner.id].model.primary` must point to a valid model UUID with working API keys

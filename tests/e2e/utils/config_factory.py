@@ -5,11 +5,16 @@ Generates minimal config.yaml for testing LangBot startup without external depen
 
 from __future__ import annotations
 
-import yaml
+import os
 from pathlib import Path
 
+import yaml
 
-def create_minimal_config(tmpdir: Path, port: int = 15300) -> Path:
+
+from tools.base.env import parse_postgresql_url  # noqa: F401
+
+
+def create_minimal_config(tmpdir: Path, port: int = 15300, database_url: str | None = None) -> Path:
     """Create minimal config.yaml for E2E testing.
 
     Uses embedded databases (SQLite, Chroma) to avoid external dependencies.
@@ -19,8 +24,19 @@ def create_minimal_config(tmpdir: Path, port: int = 15300) -> Path:
     data_dir = tmpdir / 'data'
     data_dir.mkdir(parents=True, exist_ok=True)
 
+    database_url = database_url if database_url is not None else os.environ.get('LANGBOT_REGRESSION_DATABASE_URL')
+    postgresql = (
+        parse_postgresql_url(database_url)
+        if database_url is not None
+        else {
+            'host': '127.0.0.1',
+            'port': 5432,
+            'user': 'postgres',
+            'password': 'postgres',
+            'database': 'postgres',
+        }
+    )
     config = {
-        'admins': [],
         'api': {
             'port': port,
             'webhook_prefix': f'http://127.0.0.1:{port}',
@@ -59,17 +75,11 @@ def create_minimal_config(tmpdir: Path, port: int = 15300) -> Path:
             },
         },
         'database': {
-            'use': 'sqlite',
+            'use': 'postgresql' if database_url is not None else 'sqlite',
             'sqlite': {
                 'path': str(tmpdir / 'data' / 'langbot.db'),
             },
-            'postgresql': {
-                'host': '127.0.0.1',
-                'port': 5432,
-                'user': 'postgres',
-                'password': 'postgres',
-                'database': 'postgres',
-            },
+            'postgresql': postgresql,
         },
         'vdb': {
             'use': 'chroma',  # Chroma is embedded, no external dependency
@@ -161,10 +171,6 @@ def create_minimal_config(tmpdir: Path, port: int = 15300) -> Path:
             'local': {
                 'profile': 'default',
                 'image': '',
-                'host_root': str(tmpdir / 'box'),
-                'default_workspace': '',
-                'skills_root': 'skills',
-                'allowed_mount_roots': [str(tmpdir / 'box'), '/tmp'],
                 'workspace_quota_mb': None,
             },
             'e2b': {

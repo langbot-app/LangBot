@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 import json
 import sqlalchemy
@@ -10,6 +11,7 @@ from ....core import app
 from ....agent.runner.config_resolver import RunnerConfigResolver
 from ....agent.runner.errors import RunnerNotFoundError
 from ....entity.persistence import pipeline as persistence_pipeline
+from ....message_policy import schema as message_policy_schema
 from ....pipeline.extension_preferences import (
     normalize_extension_preferences,
     validate_extension_preferences,
@@ -28,6 +30,7 @@ default_stage_order = [
     'SpeechRecognitionStage',  # 语音识别（ASR）阶段
     'PreContentFilterStage',  # 内容过滤前置阶段
     'PreProcessor',  # 预处理器
+    'RequireDailyMessageQuota',
     'RequireRateLimitOccupancy',  # 请求速率限制占用
     'MessageProcessor',  # 处理器
     'ReleaseRateLimitOccupancy',  # 释放速率限制占用
@@ -41,6 +44,9 @@ default_stage_order = [
 
 class PipelineService:
     ap: app.Application
+
+    # Columns that exist for schema migrations only.
+    _INTERNAL_COLUMNS = ['message_policy_backup']
 
     def __init__(self, ap: app.Application) -> None:
         self.ap = ap
@@ -59,8 +65,12 @@ class PipelineService:
         from ....utils import paths as path_utils
 
         template_path = path_utils.get_resource_path('templates/default-pipeline-config.json')
-        with open(template_path, 'r', encoding='utf-8') as f:
-            config = json.load(f)
+
+        def load_template(path):
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+
+        config = await asyncio.to_thread(load_template, template_path)
 
         registry = getattr(self.ap, 'runner_registry', None)
         if registry is None:
@@ -118,8 +128,6 @@ class PipelineService:
                 except Exception as exc:
                     self.ap.logger.warning(f'Failed to load Runner pipeline metadata: {exc}')
         return [
-            self.ap.pipeline_config_meta_trigger,
-            self.ap.pipeline_config_meta_safety,
             ai_metadata,
             self.ap.pipeline_config_meta_speech,
             self.ap.pipeline_config_meta_output,
@@ -153,7 +161,9 @@ class PipelineService:
         result = await self.ap.persistence_mgr.execute_async(query)
         pipelines = result.all()
         serialized = [
-            self.ap.persistence_mgr.serialize_model(persistence_pipeline.LegacyPipeline, pipeline)
+            self.ap.persistence_mgr.serialize_model(
+                persistence_pipeline.LegacyPipeline, pipeline, self._INTERNAL_COLUMNS
+            )
             for pipeline in pipelines
         ]
         return serialized if include_secret else [redact_secrets(pipeline) for pipeline in serialized]
@@ -180,7 +190,9 @@ class PipelineService:
         if pipeline is None:
             return None
 
-        serialized = self.ap.persistence_mgr.serialize_model(persistence_pipeline.LegacyPipeline, pipeline)
+        serialized = self.ap.persistence_mgr.serialize_model(
+            persistence_pipeline.LegacyPipeline, pipeline, self._INTERNAL_COLUMNS
+        )
         return serialized if include_secret else redact_secrets(serialized)
 
     async def create_pipeline(
@@ -192,6 +204,8 @@ class PipelineService:
         runner_id: str | None = None,
     ) -> str:
         workspace_uuid = require_workspace_uuid(context)
+        if not isinstance(pipeline_data.get('name'), str) or not pipeline_data['name'].strip():
+            raise ValueError('name is required and must be a non-empty string')
         if 'extensions_preferences' in pipeline_data:
             self._validate_extension_preferences(pipeline_data['extensions_preferences'])
         if 'config' in pipeline_data:
@@ -218,6 +232,8 @@ class PipelineService:
 
         if 'config' not in pipeline_data or pipeline_data['config'] == {}:
             pipeline_data['config'] = await self.get_default_pipeline_config(context, runner_id)
+        else:
+            pipeline_data['config'] = self._messaging_config(pipeline_data['config'])
         RunnerConfigResolver.validate_pipeline_config(pipeline_data['config'])
 
         # Ensure extensions_preferences is set with enable_all_plugins and enable_all_mcp_servers=True by default
@@ -249,6 +265,58 @@ class PipelineService:
 
         return pipeline_data['uuid']
 
+    async def configure_local_agent(
+        self,
+        context: TenantContext,
+        pipeline_uuid: str,
+        model_uuid: str,
+        system_prompt: str,
+        knowledge_base_uuids: list[str],
+    ) -> str:
+        pipeline = await self.get_pipeline(context, pipeline_uuid, include_secret=True)
+        if pipeline is None:
+            raise WorkspaceNotFoundError('Pipeline not found')
+        await self.ap.model_mgr.get_model_by_uuid(context, model_uuid)
+        for kb_uuid in knowledge_base_uuids:
+            if await self.ap.knowledge_service.get_knowledge_base(context, kb_uuid) is None:
+                raise WorkspaceNotFoundError('Knowledge base not found')
+
+        runner_id = 'plugin:langbot-team/LocalAgent/default'
+
+        def section(parent, key):
+            value = parent.get(key)
+            return value if isinstance(value, dict) else {}
+
+        ai = copy.deepcopy(section(pipeline['config'], 'ai'))
+        runner = section(ai, 'runner')
+        configs = section(ai, 'runner_config')
+        local = section(configs, runner_id)
+        model = section(local, 'model')
+        local['model'] = {
+            'primary': model_uuid,
+            'fallbacks': model.get('fallbacks') if isinstance(model.get('fallbacks'), list) else [],
+            'reasoning': section(model, 'reasoning'),
+        }
+        local['prompt'] = [{'role': 'system', 'content': system_prompt}]
+        local['knowledge-bases'] = knowledge_base_uuids
+        ai['runner'] = {'id': runner_id, 'expire-time': runner.get('expire-time', 0)}
+        ai['runner_config'] = {**configs, runner_id: local}
+        ai.pop('local-agent', None)
+        update = {'config': {'ai': ai}}
+        prefs = pipeline.get('extensions_preferences')
+        if isinstance(prefs, dict) and prefs.get('enable_all_plugins') is False:
+            plugins = prefs.get('plugins') if isinstance(prefs.get('plugins'), list) else []
+            if not any(
+                isinstance(p, dict) and p.get('author') == 'langbot-team' and p.get('name') == 'LocalAgent'
+                for p in plugins
+            ):
+                update['extensions_preferences'] = {
+                    **prefs,
+                    'plugins': [*plugins, {'author': 'langbot-team', 'name': 'LocalAgent'}],
+                }
+        await self.update_pipeline(context, pipeline_uuid, update)
+        return pipeline_uuid
+
     async def update_pipeline(self, context: TenantContext, pipeline_uuid: str, pipeline_data: dict) -> None:
         workspace_uuid = require_workspace_uuid(context)
         pipeline_data = pipeline_data.copy()
@@ -266,7 +334,7 @@ class PipelineService:
                 if not isinstance(value, dict):
                     raise ValueError(f'config.{section} must be an object')
             current_config = current_pipeline.get('config', {})
-            pipeline_data['config'] = {**(current_config or {}), **config}
+            pipeline_data['config'] = self._messaging_config({**(current_config or {}), **config})
             old_ai = current_config.get('ai', {}) if isinstance(current_config, dict) else {}
             old_runner = old_ai.get('runner') if isinstance(old_ai, dict) else None
             legacy_binding = (
@@ -352,6 +420,9 @@ class PipelineService:
             await publication.remove_producer(context, 'pipeline', pipeline_uuid)
 
     async def copy_pipeline(self, context: TenantContext, pipeline_uuid: str) -> str:
+        return (await self.copy_pipeline_result(context, pipeline_uuid))['uuid']
+
+    async def copy_pipeline_result(self, context: TenantContext, pipeline_uuid: str) -> dict:
         """Copy a pipeline with all its configurations"""
         workspace_uuid = require_workspace_uuid(context)
         # Check limitation
@@ -391,7 +462,7 @@ class PipelineService:
             'description': original_pipeline.description,
             'for_version': self.ap.ver_mgr.get_current_version(),
             'stages': original_pipeline.stages.copy() if original_pipeline.stages else default_stage_order.copy(),
-            'config': original_pipeline.config.copy() if original_pipeline.config else {},
+            'config': self._messaging_config(original_pipeline.config),
             'is_default': False,
             'extensions_preferences': new_prefs,
         }
@@ -405,7 +476,7 @@ class PipelineService:
         pipeline = await self.get_pipeline(context, new_uuid, include_secret=True)
         await self.ap.pipeline_mgr.load_pipeline(context, pipeline)
 
-        return new_uuid
+        return {'uuid': new_uuid, 'ignored_keys': message_policy_schema.ignored_config_keys(original_pipeline.config)}
 
     async def get_pipeline_extensions(self, context: TenantContext, pipeline_uuid: str) -> dict:
         pipeline = await self.get_pipeline(context, pipeline_uuid)
@@ -442,6 +513,7 @@ class PipelineService:
             'available_workspace_operations': catalog['workspace_operations'],
             'available_platform_tools': platform_tool_catalog(),
             'allowed_platform_tools': prefs.get('allowed_platform_tools', []),
+            'allow_reminders': prefs.get('allow_reminders', True) is not False,
             'domains': catalog['domains'],
         }
 
@@ -459,6 +531,7 @@ class PipelineService:
         mcp_resource_agent_read_enabled: bool | None = None,
         workspace_operations: list[str] | None = None,
         allowed_platform_tools: list[str] | None = None,
+        allow_reminders: bool | None = None,
     ) -> None:
         """Update the bound plugins and MCP servers for a pipeline"""
         workspace_uuid = require_workspace_uuid(context)
@@ -526,6 +599,8 @@ class PipelineService:
         old_ops = extensions_preferences.get('workspace_operations', [])
         if allowed_platform_tools is not None:
             extensions_preferences['allowed_platform_tools'] = sorted(set(allowed_platform_tools))
+        if allow_reminders is not None:
+            extensions_preferences['allow_reminders'] = allow_reminders is True
         if workspace_operations is not None:
             extensions_preferences['workspace_operations'] = validate_operation_preferences(
                 self.ap, context, old_ops, workspace_operations
@@ -547,6 +622,18 @@ class PipelineService:
         await self.ap.pipeline_mgr.remove_pipeline(context, pipeline_uuid)
         pipeline = await self.get_pipeline(context, pipeline_uuid, include_secret=True)
         await self.ap.pipeline_mgr.load_pipeline(context, pipeline)
+
+    @staticmethod
+    def _messaging_config(config: typing.Any) -> typing.Any:
+        """Drop the settings that moved to the bot message policy.
+
+        Clients and exports that predate the message policy still submit
+        ``trigger`` / ``safety`` and the general ``output`` settings. They are
+        accepted and ignored here; a bot's policy is edited on the bot.
+        """
+        if not isinstance(config, dict):
+            return config
+        return message_policy_schema.split_legacy_config(config)[0]
 
     @staticmethod
     def _validate_extension_preferences(

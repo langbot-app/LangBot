@@ -364,12 +364,14 @@ class E2BConnectionConfig(pydantic.BaseModel):
 
 class BoxSpec(pydantic.BaseModel):
     e2b_config: E2BConnectionConfig | None = pydantic.Field(default=None, repr=False)
-    backend: Literal["docker", "nsjail", "e2b", "host", "podman"] | None = None
+    backend: Literal["docker", "nsjail", "e2b", "host"] | None = None
     cmd: str = ""
     workdir: str = DEFAULT_BOX_MOUNT_PATH
     timeout_sec: int = 30
     network: BoxNetworkMode = BoxNetworkMode.OFF
     session_id: str
+    # Bound executions must target one Runtime incarnation, never auto-create.
+    expected_session_generation: str | None = pydantic.Field(default=None, min_length=1)
     env: dict[str, str] = pydantic.Field(default_factory=dict)
     image: str = DEFAULT_BOX_IMAGE
     host_path: str | None = None
@@ -380,6 +382,11 @@ class BoxSpec(pydantic.BaseModel):
         default_factory=list, max_length=256
     )
     persistent: bool = False
+    # Name of a workspace that outlives its session: the Runtime keeps the files
+    # until it is told to delete them. One per Workspace and name.
+    durable_workspace: str | None = pydantic.Field(
+        default=None, pattern=r"^[a-z][a-z0-9-]{0,31}$"
+    )
     workspace_max_sessions: int | None = pydantic.Field(
         default=None, ge=1, le=1024, strict=True
     )
@@ -602,16 +609,22 @@ class BoxSessionInfo(pydantic.BaseModel):
     )
     _runtime_image_id: str | None = pydantic.PrivateAttr(default=None)
     _workspace_cleanup_container: str | None = pydantic.PrivateAttr(default=None)
+    # The owner of the durable workspace, and whether stopping deletes it.
+    _durable_owner: str | None = pydantic.PrivateAttr(default=None)
+    _durable_purge: bool = pydantic.PrivateAttr(default=False)
 
     session_id: str
     backend_name: str
     backend_session_id: str
+    # Assigned by Runtime, independent of reusable backend names/container IDs.
+    session_generation: str = ""
     image: str
     network: BoxNetworkMode
     host_path: str | None = None
     host_path_mode: BoxHostMountMode = BoxHostMountMode.READ_WRITE
     mount_path: str = DEFAULT_BOX_MOUNT_PATH
     persistent: bool = False
+    durable_workspace: str | None = None
     cpus: float = 1.0
     memory_mb: int = 512
     pids_limit: int = 128
@@ -692,6 +705,7 @@ class BoxFileRequest(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid", strict=True)
 
     session_id: str = pydantic.Field(min_length=1)
+    expected_session_generation: str | None = pydantic.Field(default=None, min_length=1)
     path: str = pydantic.Field(min_length=1, max_length=4096)
     file_key: str = pydantic.Field(pattern=r"^ft1_[0-9a-f]{64}$")
 
@@ -711,6 +725,7 @@ class BoxRunFilesCleanupRequest(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid", strict=True)
 
     session_id: str = pydantic.Field(min_length=1)
+    expected_session_generation: str | None = pydantic.Field(default=None, min_length=1)
     io_scope: str = pydantic.Field(min_length=1, max_length=512)
 
     @pydantic.field_validator("io_scope")

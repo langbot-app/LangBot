@@ -16,8 +16,8 @@ spec:
         en_US: Provider User Identity
         zh_Hans: 供应商用户身份
       description:
-        en_US: Sender is the default. Legacy mode requires trusted Host identity; missing identity fails closed. Does not import old sessions.
-        zh_Hans: 默认使用发送者身份。兼容模式需要可信 Host 身份，缺失时拒绝请求；不会导入旧会话。
+        en_US: Sender is the default. In a group whose pipeline shares context across the group, the group identity is used so all members continue one Dify conversation. Legacy mode requires trusted Host identity; missing identity fails closed. Does not import old sessions.
+        zh_Hans: 默认使用发送者身份；若流水线设置为全群共享会话，则使用群身份，使全群成员延续同一个 Dify 会话。兼容模式需要可信 Host 身份，缺失时拒绝请求；不会导入旧会话。
       type: select
       required: false
       default: sender
@@ -137,6 +137,30 @@ spec:
       default: false
       show_if:
         field: advanced-settings
+        operator: eq
+        value: true
+    - name: show-citations
+      label:
+        en_US: Show Citation Sources
+        zh_Hans: 显示引用来源
+      description:
+        en_US: Append the knowledge documents Dify cited (Dify "Citations and Attributions", or knowledge retrieval node results) after the final reply, deduplicated and capped at 5. Dify returns document names, not download links.
+        zh_Hans: 在最终回复末尾附上 Dify 引用的知识库文档（Dify「引用和归属」或知识检索节点结果），按文档去重，最多 5 条。Dify 只返回文档名，不提供下载链接。
+      type: boolean
+      required: false
+      default: false
+    - name: citations-title
+      label:
+        en_US: Citation Sources Heading
+        zh_Hans: 引用来源标题
+      description:
+        en_US: Heading line placed above the citation list.
+        zh_Hans: 引用列表上方的标题行。
+      type: string
+      required: false
+      default: '引用：'
+      show_if:
+        field: show-citations
         operator: eq
         value: true
     - name: langbot-assets-enabled

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 import pytest
 
+from langbot.pkg.utils.web_page import WebPage
 from langbot.pkg.api.application.api import ApplicationAPI
 from langbot.pkg.api.application.granted_operations import call, list_granted
 from langbot.pkg.api.context import PrincipalType
@@ -45,6 +46,7 @@ def sweep_app(monkeypatch):
             record=AsyncMock(),
         ),
         pipeline_service=Mock(),
+        workflow_service=Mock(),
         llm_model_service=Mock(),
         embedding_models_service=Mock(),
         rerank_models_service=Mock(),
@@ -55,6 +57,8 @@ def sweep_app(monkeypatch):
         mcp_service=Mock(),
         skill_service=Mock(),
         monitoring_service=Mock(),
+        asr_models_service=Mock(),
+        tts_models_service=Mock(),
         platform_mgr=Mock(),
         plugin_connector=Mock(),
         tool_mgr=Mock(),
@@ -64,6 +68,22 @@ def sweep_app(monkeypatch):
     )
 
     # Pipeline service
+    ap.workflow_service.get_workflows = AsyncMock(return_value=[])
+    ap.workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1'})
+    ap.workflow_service.get_node_types = AsyncMock(return_value=[])
+    ap.workflow_service.get_operations = Mock(return_value=[])
+    ap.workflow_service.get_executions = AsyncMock(return_value={'executions': [], 'total': 0})
+    ap.workflow_service.get_execution = AsyncMock(return_value={'uuid': 'run-1', 'steps': []})
+    ap.workflow_service.workflow_response = AsyncMock(return_value={'workflow': {'uuid': 'wf-1'}, 'issues': []})
+    ap.workflow_service.list_versions = AsyncMock(return_value=[])
+    ap.workflow_service.get_version = AsyncMock(
+        return_value={'version': 1, 'name': 'W', 'graph': {'nodes': [], 'edges': []}}
+    )
+    ap._workflow_table_service = SimpleNamespace(
+        list_tables=AsyncMock(return_value=[]),
+        get_table=AsyncMock(return_value={'uuid': 'tb-1', 'columns': []}),
+        list_rows=AsyncMock(return_value={'rows': [], 'total': 0}),
+    )
     ap.pipeline_service.get_pipelines = AsyncMock(return_value=[])
     ap.pipeline_service.get_pipeline = AsyncMock(
         return_value={'uuid': 'p-1', 'name': 'Pipeline 1', 'extensions_preferences': {}}
@@ -90,6 +110,8 @@ def sweep_app(monkeypatch):
     ap.embedding_models_service.get_embedding_models = AsyncMock(return_value=[])
     ap.embedding_models_service.get_embedding_models_by_provider = AsyncMock(return_value=[])
     ap.embedding_models_service.get_embedding_model = AsyncMock(return_value={'uuid': 'em-1'})
+    ap.asr_models_service.get_asr_models = AsyncMock(return_value=[])
+    ap.tts_models_service.get_tts_models = AsyncMock(return_value=[])
 
     # Rerank model service
     ap.rerank_models_service.get_rerank_models = AsyncMock(return_value=[])
@@ -112,6 +134,7 @@ def sweep_app(monkeypatch):
     ap.bot_service.list_event_logs = AsyncMock(return_value=([], 0))
     ap.bot_service.preview_group_filter_migration = AsyncMock(return_value={})
     ap.bot_service.list_event_route_statuses = AsyncMock(return_value={})
+    ap.bot_service.get_plugin_registrations = AsyncMock(return_value={})
     ap.bot_service.get_runtime_bot_info = AsyncMock(return_value={})
     ap.bot_service.dry_run_event_route = AsyncMock(return_value={})
     ap.bot_service.create_bot = AsyncMock(return_value='b-1')
@@ -193,6 +216,7 @@ def sweep_app(monkeypatch):
     # Plugin connector
     ap.plugin_connector.is_enable_plugin = False
     ap.plugin_connector.require_workspace_context = AsyncMock()
+    ap.plugin_connector.validate_workspace_context = AsyncMock()
     ap.plugin_connector.list_plugins = AsyncMock(return_value=[])
     ap.plugin_connector.get_plugin_info = AsyncMock(
         return_value={'author': 'a', 'name': 'p', 'manifest': {'config': {}}, 'plugin_config': {}}
@@ -201,17 +225,28 @@ def sweep_app(monkeypatch):
     ap.plugin_connector.get_debug_info = AsyncMock(
         return_value={'debug_url': 'http://test', 'plugin_debug_key': 'k', 'expires_at': '2026-01-01'}
     )
+    ap.plugin_connector.list_plugin_webhooks = AsyncMock(return_value=[])
+    ap.plugin_connector.list_commands = AsyncMock(return_value=[])
     ap.plugin_connector.get_plugin_logs = AsyncMock(return_value={'logs': []})
 
     # Background tasks
     ap.task_mgr = SimpleNamespace(
         get_task_by_id=Mock(return_value=SimpleNamespace(to_public_dict=lambda: {'id': 1, 'status': 'running'}))
     )
+    ap.ver_mgr = SimpleNamespace(get_current_version=lambda: 'test')
 
     # Tool and model managers
     ap.tool_mgr.get_resolved_tool_catalog = AsyncMock(return_value=[{'name': 'test_tool'}])
     ap.model_mgr.get_available_requesters_info = lambda model_type=None: []
     ap.model_mgr.get_available_requester_info_by_name = lambda name: {'name': name}
+
+    # Schedule service
+    ap.schedule_service = SimpleNamespace(
+        list_schedules=AsyncMock(return_value=[]),
+        get_schedule=AsyncMock(return_value={'uuid': 'sched-1'}),
+        preview_schedule=AsyncMock(return_value={'next_runs': [], 'warning': None}),
+        list_runs=AsyncMock(return_value=[]),
+    )
 
     api = ApplicationAPI(ap)
     ap.application_api = api
@@ -226,6 +261,7 @@ MIN_READ_PARAMS = {
     'bot.admins.list': {'bot_uuid': 'b-1'},
     'bot.get': {'bot_uuid': 'b-1'},
     'bot.group_filter.preview': {'bot_uuid': 'b-1'},
+    'bot.plugin.registrations.list': {'bot_uuid': 'b-1'},
     'bot.logs': {'bot_uuid': 'b-1', 'from_index': 0, 'max_count': 10},
     'bot.routes.preview': {'bot_uuid': 'b-1', 'event_type': 'message'},
     'bot.routes.status': {'bot_uuid': 'b-1'},
@@ -243,10 +279,12 @@ MIN_READ_PARAMS = {
     'mcp.server.runtime': {'server_name': 'srv-1'},
     'model.embedding.get': {'model_uuid': 'em-1'},
     'model.embedding.list_by_provider': {'provider_uuid': 'pr-1'},
+    'model.asr.list': {},
     'model.llm.get': {'model_uuid': 'm-1'},
     'model.llm.list_by_provider': {'provider_uuid': 'pr-1'},
     'model.rerank.get': {'model_uuid': 'rm-1'},
     'model.rerank.list_by_provider': {'provider_uuid': 'pr-1'},
+    'model.tts.list': {},
     'monitoring.execution.detail': {'source': 'agent', 'execution_id': 'exec-1'},
     'monitoring.message.detail': {'message_id': 'msg-1'},
     'monitoring.session.analysis': {'session_id': 'sess-1'},
@@ -257,18 +295,34 @@ MIN_READ_PARAMS = {
     'plugin.config.get': {'author': 'a', 'plugin_name': 'p'},
     'plugin.get': {'author': 'a', 'plugin_name': 'p'},
     'plugin.github.assets': {'owner': 'o', 'repo': 'r', 'release_id': 1},
+    'plugin.github.refs': {'repo_url': 'https://github.com/langbot-app/test/tree/main'},
     'plugin.github.releases': {'repo_url': 'https://github.com/langbot-app/test/tree/main'},
     'plugin.logs': {'author': 'a', 'plugin_name': 'p'},
+    'plugin.marketplace.readme': {'author': 'a', 'plugin_name': 'p'},
     'plugin.readme': {'author': 'a', 'plugin_name': 'p'},
+    'plugin.webhooks': {'author': 'a', 'plugin_name': 'p'},
     'provider.get': {'provider_uuid': 'pr-1'},
     'provider.models.count': {'provider_uuid': 'pr-1'},
     'requester.get': {'requester_name': 'req-1'},
+    'schedule.get': {'schedule_uuid': 'sched-1'},
+    'schedule.preview': {'schedule_data': {'schedule_type': 'interval', 'interval_seconds': 60}},
+    'schedule.runs': {'schedule_uuid': 'sched-1'},
     'skill.file.list': {'skill_name': 'sk-1'},
     'skill.file.read': {'skill_name': 'sk-1', 'path': 'README.md'},
     'skill.get': {'skill_name': 'sk-1'},
     'skill.github.preview': {'data': {}},
     'task.get': {'task_id': 1},
     'tool.get': {'tool_name': 'test_tool'},
+    'web.fetch': {'url': 'https://example.com/'},
+    'web.repository.files': {'owner': 'o', 'repo': 'r'},
+    'web.search': {'query': 'q'},
+    'workflow.get': {'workflow_uuid': 'wf-1'},
+    'workflow.execution.list': {'workflow_uuid': 'wf-1'},
+    'workflow.execution.get': {'workflow_uuid': 'wf-1', 'execution_uuid': 'run-1'},
+    'workflow.version.list': {'workflow_uuid': 'wf-1'},
+    'workflow.version.get': {'workflow_uuid': 'wf-1', 'version': 1},
+    'workflow.table.get': {'table_uuid': 'tb-1'},
+    'workflow.table.row.list': {'table_uuid': 'tb-1'},
 }
 
 
@@ -283,7 +337,7 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
         and not spec.side_effect
         and (spec.principals is None or PrincipalType.PROCESSOR in spec.principals)
     ]
-    assert len(read_op_ids) == 88
+    assert len(read_op_ids) == 114
 
     proc_ctx = await build_processor_request_context(
         sweep_app,
@@ -295,15 +349,34 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
     )
     assert proc_ctx.allowed_operation_ids == frozenset(read_op_ids)
 
-    marketplace = httpx.MockTransport(lambda request: httpx.Response(200, json={'code': 0, 'data': {'plugins': []}}))
+    def answer(request):
+        if request.url.path.endswith('/chat/completions'):
+            return httpx.Response(200, json={'choices': [{'message': {'content': '{"results": []}'}}]})
+        return httpx.Response(200, json={'code': 0, 'data': {'plugins': [], 'readme': 'text'}})
+
+    marketplace = httpx.MockTransport(answer)
     real_client = httpx.AsyncClient
 
     def marketplace_client(*args, **kwargs):
         return real_client(*args, **{**kwargs, 'transport': marketplace})
 
     with (
-        patch('langbot.pkg.api.application.plugin_operations._github_json', AsyncMock(return_value={'assets': []})),
+        patch(
+            'langbot.pkg.api.application.plugin_operations.GitHubSources.list_refs',
+            AsyncMock(return_value={'branches': []}),
+        ),
+        patch(
+            'langbot.pkg.api.application.plugin_operations._github_json',
+            AsyncMock(side_effect=lambda url: [] if url.endswith('/releases') else {'assets': []}),
+        ),
         patch('langbot.pkg.api.application.plugin_operations.httpx.AsyncClient', marketplace_client),
+        patch(
+            'langbot.pkg.api.application.web_operations._gateway', AsyncMock(return_value=('https://gateway', 'key'))
+        ),
+        patch(
+            'langbot.pkg.api.application.web_operations.read_page',
+            AsyncMock(return_value=WebPage('https://example.com/', '', '{"tree": []}', 'text/html', ())),
+        ),
     ):
         for op_id in read_op_ids:
             args = MIN_READ_PARAMS.get(op_id, {})
@@ -387,28 +460,21 @@ async def test_processor_sweep_sampled_write_operations(sweep_app):
             assert result['operation']['side_effect'] is True
 
 
-async def test_processor_cannot_call_assistant_only_operation(sweep_app):
-    """Verify processor is denied from calling assistant-only operations."""
+@pytest.mark.parametrize(
+    'operation_id', ['mcp.server.create', 'monitoring.operation_logs', 'pipeline.configure_local_agent']
+)
+async def test_processor_cannot_call_assistant_only_operation(sweep_app, operation_id):
     proc_ctx = await build_processor_request_context(
         sweep_app,
         workspace_uuid='ws-sweep',
         processor_kind='agent',
         processor_uuid='agent-sweep',
         run_id='run-sweep',
-        operation_ids=['mcp.server.create', 'bot.list'],
+        operation_ids=[operation_id, 'bot.list'],
     )
-
-    # mcp.server.create is exposure='assistant', not 'all'
-    result = await call(
-        sweep_app,
-        proc_ctx,
-        'mcp.server.create',
-        {'server_data': {'name': 's1', 'command': 'ls'}},
-        consumer='processor',
-        granted=['mcp.server.create'],
-    )
+    assert not list_granted(sweep_app, proc_ctx, consumer='processor', granted=[operation_id])
+    result = await call(sweep_app, proc_ctx, operation_id, {}, consumer='processor', granted=[operation_id])
     assert result['ok'] is False
-    assert result['error']['code'] == 'not_found'
     assert result['error']['code'] == 'not_found'
 
 

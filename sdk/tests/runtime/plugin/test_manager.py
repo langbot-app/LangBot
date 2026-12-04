@@ -1423,9 +1423,85 @@ async def test_plugin_supervisor_restarts_after_crash(monkeypatch, tmp_path):
     manager.start_plugin_supervisor(str(plugin_path))
     await asyncio.wait_for(second_generation_started.wait(), timeout=1)
     assert calls == 2
-
     await manager.stop_plugin_supervisor(str(plugin_path))
     assert str(plugin_path) not in manager._desired_plugin_paths
+
+
+@pytest.mark.asyncio
+async def test_plugin_supervisor_stops_without_restart_when_runtime_closes(
+    monkeypatch,
+    tmp_path,
+    caplog,
+):
+    monkeypatch.chdir(tmp_path)
+    plugin_path = tmp_path / "data/plugins/tester__demo"
+    plugin_path.mkdir(parents=True)
+    manager = _manager()
+    manager._desired_plugin_paths.add(str(plugin_path))
+
+    async def failing_launch(_path):
+        manager.context.closing = True
+        raise RuntimeError("worker exited")
+
+    monkeypatch.setattr(manager, "launch_plugin", failing_launch)
+    with caplog.at_level("INFO"):
+        await manager._supervise_plugin(str(plugin_path))
+
+    assert "Plugin process exited unexpectedly" not in caplog.text
+
+
+def test_restart_backoff_extends_cap_after_persistent_failures():
+    from langbot_plugin.runtime.plugin import mgr as manager_module
+
+    delay = manager_module._PLUGIN_RESTART_INITIAL_DELAY_SEC
+    delays = []
+    for failures in range(1, 16):
+        delays.append(delay)
+        delay = manager_module._next_restart_delay(delay, failures)
+
+    threshold = manager_module._PLUGIN_PERSISTENT_FAILURE_THRESHOLD
+    # Transient crashes keep the short 60s cap so recovery stays fast.
+    assert max(delays[:threshold]) == manager_module._PLUGIN_RESTART_MAX_DELAY_SEC
+    # A worker that never stabilises backs off up to the long cap.
+    assert delays[-1] == manager_module._PLUGIN_PERSISTENT_FAILURE_MAX_DELAY_SEC
+    assert delays == sorted(delays)
+
+
+@pytest.mark.asyncio
+async def test_plugin_supervisor_backs_off_for_persistently_failing_plugin(
+    monkeypatch, tmp_path
+):
+    from langbot_plugin.runtime.plugin import mgr as manager_module
+
+    monkeypatch.chdir(tmp_path)
+    plugin_path = tmp_path / "data/plugins/tester__broken"
+    plugin_path.mkdir(parents=True)
+    manager = _manager()
+    calls = 0
+    sleeps: list[float] = []
+
+    async def failing_launch(path):
+        # Mirrors a plugin whose initialize() raises on every start (e.g. it
+        # writes next to its read-only code): the worker exits immediately.
+        nonlocal calls
+        calls += 1
+
+    async def record_sleep(delay):
+        sleeps.append(delay)
+        if len(sleeps) >= 14:
+            manager._desired_plugin_paths.discard(str(plugin_path))
+
+    monkeypatch.setattr(manager, "launch_plugin", failing_launch)
+    monkeypatch.setattr(manager_module.random, "uniform", lambda a, b: 1.0)
+    monkeypatch.setattr(manager_module.asyncio, "sleep", record_sleep)
+
+    manager._desired_plugin_paths.add(str(plugin_path))
+    await manager._supervise_plugin(str(plugin_path))
+
+    assert calls == 14
+    assert sleeps[:7] == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0]
+    assert sleeps[9] == 60.0
+    assert sleeps[10:] == [120.0, 240.0, 480.0, 900.0]
 
 
 @pytest.mark.asyncio
@@ -2112,6 +2188,36 @@ async def test_listener_dispatch_preserves_order_mutation_and_prevention(prevent
 
 
 @pytest.mark.asyncio
+async def test_registered_event_dispatch_uses_host_order():
+    manager = _manager()
+    for name, registered in [
+        ("first", ["PersonCommandSent"]),
+        ("idle", []),
+        ("last", ["PersonCommandSent"]),
+    ]:
+        plugin = _plugin(
+            name=name,
+            components=[
+                _component("EventListener", "events"),
+                _component("Command", name),
+            ],
+        )
+        plugin.registered_events = registered
+        plugin._runtime_plugin_handler = FakeHandler(plugin)
+        manager.plugins.append(plugin)
+    manager.plugins[1]._runtime_plugin_handler.emit_event = AsyncMock(
+        side_effect=AssertionError("unregistered event")
+    )
+    order = ["tester/last", "tester/idle", "tester/first"]
+    emitted, _, _ = await manager.emit_event(_command_event(), order)
+    assert [plugin.manifest.metadata.name for plugin in emitted] == ["last", "first"]
+    assert manager.plugin_registrations(order)["tester/idle"] == {
+        "events": [],
+        "commands": ["idle"],
+    }
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("error", [RuntimeError, TimeoutError, ConnectionError])
 async def test_subscriber_failures_preserve_existing_propagation(error):
     manager = _manager()
@@ -2202,3 +2308,32 @@ async def test_emit_event_reports_only_the_plugin_that_prevented_default():
             "plugin": {"author": "tester", "name": "taker"},
         }
     ]
+
+
+async def test_handle_webhook_request_routes_to_declared_component():
+    manager = _manager()
+    plugin = _plugin(components=[_component("Webhook", "orders")])
+    handler = FakeHandler(plugin)
+    handler.call_webhook = AsyncMock(return_value={"response": {"status": 204}})
+    plugin._runtime_plugin_handler = handler
+    other = _plugin(name="other", components=[_component("Webhook", "orders")])
+    other._runtime_plugin_handler = FakeHandler(other)
+    other._runtime_plugin_handler.call_webhook = AsyncMock(
+        side_effect=AssertionError("wrong plugin")
+    )
+    manager.plugins = [other, plugin]
+
+    result = await manager.handle_webhook_request(
+        "tester", "demo", "orders", {"method": "POST"}
+    )
+
+    assert result == {"response": {"status": 204}}
+    handler.call_webhook.assert_awaited_once_with(
+        webhook_name="orders", request={"method": "POST"}
+    )
+    assert await manager.handle_webhook_request("tester", "demo", "missing", {}) == {
+        "error": "webhook_not_found"
+    }
+    assert await manager.handle_webhook_request("tester", "absent", "orders", {}) == {
+        "error": "plugin_not_found"
+    }

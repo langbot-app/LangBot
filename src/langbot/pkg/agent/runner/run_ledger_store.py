@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
+from ...persistence.dialect import PersistenceWriteTimeoutError, is_unique_violation, reserve_write_lock
+from ...persistence.write_admission import run_write_transaction
 from ...storage.media import MediaCache
 from ...utils.inflight import inflight_hub
 from ...utils.execution_lease import (
@@ -19,6 +21,7 @@ from ...utils.execution_lease import (
     OWNER_ID as EXECUTION_OWNER_ID,
     host_execution_lease,
     register_execution_scope,
+    terminal_run_outcome,
 )
 
 from ...entity.persistence.agent_run import AgentRun, AgentRunEvent, AgentRuntime
@@ -27,6 +30,10 @@ from ...entity.persistence.agent_run import AgentRun, AgentRunEvent, AgentRuntim
 UTC = datetime.timezone.utc
 RUN_STATUSES = {'created', 'queued', 'claimed', 'running', 'completed', 'failed', 'cancelled', 'timeout'}
 TERMINAL_STATUSES = {'completed', 'failed', 'cancelled', 'timeout'}
+
+
+class TerminalWriteDeferred(PersistenceWriteTimeoutError):
+    """The owning Host handed this terminal outcome to lease maintenance."""
 
 
 class TerminalRunTransitionError(ValueError):
@@ -82,6 +89,16 @@ def _json_loads(value: str | None, default: typing.Any) -> typing.Any:
         return default
 
 
+def _run_metadata(run: AgentRun) -> typing.Any:
+    metadata = _json_loads(run.metadata_json, {})
+    if run.queue_name is not None and isinstance(metadata, dict):
+        ack = metadata.get('cancel_ack')
+        # Old requeues could retain an ACK from a prior attempt, even in the same second.
+        if isinstance(ack, dict) and ack.get('retry_count', 0) != metadata.get('retry_count', 0):
+            metadata.pop('cancel_ack')
+    return metadata
+
+
 def _validate_run_status(status: str) -> str:
     normalized = str(status)
     if normalized not in RUN_STATUSES:
@@ -113,6 +130,11 @@ class RunLedgerStore:
         self.engine = engine
         self._session_factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
+    async def _run_write_tx(self, operation, *, operation_name):
+        return await run_write_transaction(
+            self.engine, operation, session_factory=self._session_factory, operation_name=f'ledger.{operation_name}'
+        )
+
     async def create_run(
         self,
         *,
@@ -139,10 +161,11 @@ class RunLedgerStore:
         leased = status == 'running' and queue_name is None
         if leased:
             await register_execution_scope(self.engine, workspace_id)
-        async with self._session_factory() as session:
+
+        async def write(session):
             existing = await self._get_run_row(session, run_id)
             if existing is not None:
-                return self._run_to_dict(existing)
+                return existing, False
 
             run = AgentRun(
                 run_id=run_id,
@@ -167,9 +190,20 @@ class RunLedgerStore:
                 metadata_json=_json_dumps(metadata),
             )
             session.add(run)
-            await session.commit()
+            return run, True
+
+        try:
+            run, created = await self._run_write_tx(write, operation_name='create_run')
+        except sqlalchemy.exc.IntegrityError as exc:
+            if not is_unique_violation(exc, columns=('run_id',), constraints=('ix_agent_run_run_id',)):
+                raise
+            existing = await self.get_run(run_id)
+            if existing is None:
+                raise
+            return existing
+        if created:
             inflight_hub.notify(run.workspace_id)
-            return self._run_to_dict(run)
+        return self._run_to_dict(run)
 
     async def claim_next_run(
         self,
@@ -185,9 +219,11 @@ class RunLedgerStore:
         strict_thread: bool = False,
     ) -> dict[str, typing.Any] | None:
         """Claim the next queued or expired-leased run for a runtime."""
-        now = _utc_now()
-        lease_expires_at = now + datetime.timedelta(seconds=max(int(lease_seconds), 1))
-        async with self._session_factory() as session:
+
+        async def write(session):
+            await reserve_write_lock(session, self.engine, AgentRun, sqlalchemy.false())
+            now = _utc_now()
+            lease_expires_at = now + datetime.timedelta(seconds=max(int(lease_seconds), 1))
             query = sqlalchemy.select(AgentRun).where(
                 sqlalchemy.or_(
                     AgentRun.status == 'queued',
@@ -225,9 +261,13 @@ class RunLedgerStore:
             run.dispatch_attempts = (run.dispatch_attempts or 0) + 1
             run.last_claimed_at = as_naive_utc(now)
             run.updated_at = as_naive_utc(now)
-            await session.commit()
-            inflight_hub.notify(run.workspace_id)
-            return self._run_to_dict(run, include_claim_token=True)
+            return run
+
+        run = await self._run_write_tx(write, operation_name='claim_next_run')
+        if run is None:
+            return None
+        inflight_hub.notify(run.workspace_id)
+        return self._run_to_dict(run, include_claim_token=True)
 
     async def renew_claim(
         self,
@@ -238,17 +278,22 @@ class RunLedgerStore:
         lease_seconds: int = 60,
     ) -> dict[str, typing.Any] | None:
         """Extend a current claim lease if the token still matches."""
-        now = _utc_now()
-        async with self._session_factory() as session:
-            run = await self._get_run_row(session, run_id)
+
+        async def write(session):
+            run = await self._get_locked_run(session, run_id)
+            now = _utc_now()
             if run is None or not _claim_is_active(run, runtime_id=runtime_id, claim_token=claim_token, now=now):
                 return None
 
             run.claim_lease_expires_at = as_naive_utc(now + datetime.timedelta(seconds=max(int(lease_seconds), 1)))
             run.updated_at = as_naive_utc(now)
-            await session.commit()
-            inflight_hub.notify(run.workspace_id)
-            return self._run_to_dict(run)
+            return run
+
+        run = await self._run_write_tx(write, operation_name='renew_claim')
+        if run is None:
+            return None
+        inflight_hub.notify(run.workspace_id)
+        return self._run_to_dict(run)
 
     async def release_claim(
         self,
@@ -261,9 +306,10 @@ class RunLedgerStore:
     ) -> dict[str, typing.Any] | None:
         """Release a current claim lease if the token still matches."""
         status = _validate_run_status(status)
-        now = _utc_now()
-        async with self._session_factory() as session:
-            run = await self._get_run_row(session, run_id)
+
+        async def write(session):
+            run = await self._get_locked_run(session, run_id)
+            now = _utc_now()
             if run is None or not _claim_is_active(run, runtime_id=runtime_id, claim_token=claim_token, now=now):
                 return None
 
@@ -275,9 +321,13 @@ class RunLedgerStore:
             run.updated_at = as_naive_utc(now)
             if status in TERMINAL_STATUSES:
                 run.finished_at = run.finished_at or as_naive_utc(now)
-            await session.commit()
-            inflight_hub.notify(run.workspace_id)
-            return self._run_to_dict(run)
+            return run
+
+        run = await self._run_write_tx(write, operation_name='release_claim')
+        if run is None:
+            return None
+        inflight_hub.notify(run.workspace_id)
+        return self._run_to_dict(run)
 
     async def release_expired_claims(
         self,
@@ -292,7 +342,8 @@ class RunLedgerStore:
         current_time = as_naive_utc(now or _utc_now())
         limit = min(max(int(limit), 1), 500)
 
-        async with self._session_factory() as session:
+        async def write(session):
+            await reserve_write_lock(session, self.engine, AgentRun, sqlalchemy.false())
             result = await session.execute(
                 sqlalchemy.select(AgentRun)
                 .where(
@@ -302,6 +353,7 @@ class RunLedgerStore:
                 )
                 .order_by(AgentRun.claim_lease_expires_at.asc(), AgentRun.id.asc())
                 .limit(limit)
+                .with_for_update(skip_locked=True)
             )
             runs = result.scalars().all()
             for run in runs:
@@ -313,8 +365,9 @@ class RunLedgerStore:
                 run.updated_at = current_time
                 if status in TERMINAL_STATUSES:
                     run.finished_at = run.finished_at or current_time
-            await session.commit()
             return [self._run_to_dict(run) for run in runs]
+
+        return await self._run_write_tx(write, operation_name='release_expired_claims')
 
     async def append_event(
         self,
@@ -332,31 +385,28 @@ class RunLedgerStore:
         If the same run_id + sequence already exists, the existing row is
         returned. This supports retrying append calls idempotently.
         """
-        async with self._session_factory() as session:
-            if sequence is None:
-                # Serialize Host allocation across store instances and database connections.
-                locked = await session.execute(
-                    sqlalchemy.update(AgentRun).where(AgentRun.run_id == run_id).values(updated_at=AgentRun.updated_at)
-                )
-                if not locked.rowcount:
+
+        async def write(session):
+            # Explicit retries and Host sequence allocation must serialize on the same run.
+            parent_exists = await self._lock_run(session, run_id)
+            assigned_sequence = sequence
+            if assigned_sequence is None:
+                if not parent_exists:
                     raise ValueError(f'Run {run_id} not found')
-                maximum = await session.execute(
-                    sqlalchemy.select(sqlalchemy.func.max(AgentRunEvent.sequence)).where(AgentRunEvent.run_id == run_id)
-                )
-                sequence = int(maximum.scalar_one_or_none() or 0) + 1
+                assigned_sequence = await self._next_host_sequence(session, run_id)
             result = await session.execute(
                 sqlalchemy.select(AgentRunEvent).where(
                     AgentRunEvent.run_id == run_id,
-                    AgentRunEvent.sequence == sequence,
+                    AgentRunEvent.sequence == assigned_sequence,
                 )
             )
             existing = result.scalars().first()
             if existing is not None:
-                return self._event_to_dict(existing)
+                return existing, False
 
             row = AgentRunEvent(
                 run_id=run_id,
-                sequence=sequence,
+                sequence=assigned_sequence,
                 type=event_type,
                 data_json=_json_dumps(data or {}),
                 usage_json=_json_dumps(usage),
@@ -365,17 +415,48 @@ class RunLedgerStore:
                 metadata_json=_json_dumps(metadata),
             )
             session.add(row)
-            if isinstance(usage, dict):
-                # Usage events are cumulative snapshots. Promote the latest
-                # snapshot to the run row so cancellation/timeout recovery
-                # does not depend on receiving a terminal result.
+            if event_type == 'run.completed' or isinstance(usage, dict):
                 run = await self._get_run_row(session, run_id)
                 if run is not None:
-                    run.usage_json = _json_dumps(usage)
-                    run.updated_at = as_naive_utc(_utc_now())
-            await session.commit()
+                    if (
+                        event_type == 'run.completed'
+                        and run.status == 'failed'
+                        and run.status_reason == INTERRUPTED_REASON
+                    ):
+                        # The reaper acquired the parent lock before this completion.
+                        run.status, run.status_reason = terminal_run_outcome(event_type, data)
+                        run.finished_at = run.updated_at = row.created_at
+                        run.claimed_by_runtime_id = None
+                        run.claim_token = None
+                        run.claim_lease_expires_at = None
+                    if isinstance(usage, dict):
+                        # Keep the cumulative snapshot for cancellation or timeout recovery.
+                        run.usage_json = _json_dumps(usage)
+                        run.updated_at = row.created_at
+            return row, True
+
+        row, appended = await self._run_write_tx(write, operation_name='append_event')
+        if appended:
             inflight_hub.notify_run(run_id, event_type)
-            return self._event_to_dict(row)
+        return self._event_to_dict(row)
+
+    async def _lock_run(self, session: AsyncSession, run_id: str) -> bool:
+        # Serialize sequence allocation and lifecycle decisions on the parent run.
+        locked = await session.execute(
+            sqlalchemy.update(AgentRun).where(AgentRun.run_id == run_id).values(updated_at=AgentRun.updated_at)
+        )
+        return bool(locked.rowcount)
+
+    async def _get_locked_run(self, session: AsyncSession, run_id: str) -> AgentRun | None:
+        if not await self._lock_run(session, run_id):
+            return None
+        return await self._get_run_row(session, run_id)
+
+    async def _next_host_sequence(self, session: AsyncSession, run_id: str) -> int:
+        maximum = await session.scalar(
+            sqlalchemy.select(sqlalchemy.func.max(AgentRunEvent.sequence)).where(AgentRunEvent.run_id == run_id)
+        )
+        return int(maximum or 0) + 1
 
     async def append_audit_event(
         self,
@@ -399,7 +480,8 @@ class RunLedgerStore:
 
     async def pin_skill_revision(self, run_id: str, workspace_id: str, name: str, revision: str) -> str:
         """Pin a Host-owned revision without overwriting concurrent run metadata."""
-        async with self._session_factory() as session:
+
+        async def write(session):
             run = await self._get_run_row(session, run_id)
             if run is None or run.workspace_id != workspace_id or run.status in TERMINAL_STATUSES:
                 raise ValueError('Skill activation requires an active run in the current Workspace')
@@ -421,8 +503,9 @@ class RunLedgerStore:
             )
             if result.rowcount != 1:
                 raise ValueError('Concurrent run update; retry Skill activation')
-            await session.commit()
             return revision
+
+        return await self._run_write_tx(write, operation_name='pin_skill_revision')
 
     async def finalize_run(
         self,
@@ -436,9 +519,10 @@ class RunLedgerStore:
     ) -> dict[str, typing.Any] | None:
         """Update a run to a terminal or current status."""
         status = _validate_run_status(status)
-        now = _utc_now()
-        async with self._session_factory() as session:
-            run = await self._get_run_row(session, run_id)
+
+        async def write(session):
+            run = await self._get_locked_run(session, run_id)
+            now = _utc_now()
             if run is None:
                 return None
 
@@ -472,16 +556,23 @@ class RunLedgerStore:
             if cost is not None:
                 run.cost_json = _json_dumps(cost)
             if metadata is not None:
+                # A finalizer may replay an old snapshot of the Host's ACK or external queue attempt.
+                reserved = ('cancel_ack', 'retry_count') if run.queue_name is not None else ('cancel_ack',)
+                incoming_metadata = {k: v for k, v in metadata.items() if k not in reserved}
                 # Discard legacy image bytes before merging; new metadata still uses the write contract.
                 existing_metadata = MediaCache.redact_inline_images(_json_loads(run.metadata_json, {}))
                 if isinstance(existing_metadata, dict):
-                    existing_metadata.update(metadata)
+                    existing_metadata.update(incoming_metadata)
                     run.metadata_json = _json_dumps(existing_metadata)
                 else:
-                    run.metadata_json = _json_dumps(metadata)
-            await session.commit()
-            inflight_hub.notify(run.workspace_id)
-            return self._run_to_dict(run)
+                    run.metadata_json = _json_dumps(incoming_metadata)
+            return run
+
+        run = await self._run_write_tx(write, operation_name='finalize_run')
+        if run is None:
+            return None
+        inflight_hub.notify(run.workspace_id)
+        return self._run_to_dict(run)
 
     async def validate_active_claim(
         self,
@@ -491,12 +582,11 @@ class RunLedgerStore:
         claim_token: str,
     ) -> bool:
         """Return whether a runtime currently owns an unexpired claim lease."""
-        now = _utc_now()
         async with self._session_factory() as session:
             run = await self._get_run_row(session, run_id)
             if run is None:
                 return False
-            return _claim_is_active(run, runtime_id=runtime_id, claim_token=claim_token, now=now)
+            return _claim_is_active(run, runtime_id=runtime_id, claim_token=claim_token, now=_utc_now())
 
     async def request_cancel(
         self,
@@ -505,17 +595,22 @@ class RunLedgerStore:
         status_reason: str | None = None,
     ) -> dict[str, typing.Any] | None:
         """Record a cancellation request."""
-        now = _utc_now()
-        async with self._session_factory() as session:
-            run = await self._get_run_row(session, run_id)
+
+        async def write(session):
+            run = await self._get_locked_run(session, run_id)
+            now = _utc_now()
             if run is None or run.status in TERMINAL_STATUSES:
                 return None
             run.cancel_requested_at = as_naive_utc(now)
             run.updated_at = as_naive_utc(now)
             run.status_reason = status_reason or run.status_reason
-            await session.commit()
-            inflight_hub.notify(run.workspace_id)
-            return self._run_to_dict(run)
+            return run
+
+        run = await self._run_write_tx(write, operation_name='request_cancel')
+        if run is None:
+            return None
+        inflight_hub.notify(run.workspace_id)
+        return self._run_to_dict(run)
 
     async def retry_run(
         self,
@@ -530,11 +625,12 @@ class RunLedgerStore:
         stored on the run so dispatchers can make the next attempt observable
         and idempotent.
         """
-        now = _utc_now()
-        async with self._session_factory() as session:
-            run = await self._get_run_row(session, run_id)
-            if run is None:
+
+        async def write(session):
+            if not await self._lock_run(session, run_id):
                 return None
+            now = _utc_now()
+            run = await self._get_run_row(session, run_id)
             if run.status not in TERMINAL_STATUSES:
                 raise ValueError(f'Run {run_id} is not terminal and cannot be retried')
             metadata = MediaCache.redact_inline_images(_json_loads(run.metadata_json, {}))
@@ -542,6 +638,7 @@ class RunLedgerStore:
                 metadata = {}
             retry_count = int(metadata.get('retry_count') or 0) + 1
             metadata['retry_count'] = retry_count
+            metadata.pop('cancel_ack', None)
             metadata['retry_requested_at'] = _datetime_to_epoch(now)
             metadata['retry_reason'] = status_reason
             if resume_from_sequence is not None:
@@ -559,16 +656,21 @@ class RunLedgerStore:
             run.claim_lease_expires_at = None
             run.metadata_json = _json_dumps(metadata)
             run.updated_at = as_naive_utc(now)
-            await session.commit()
-            inflight_hub.notify(run.workspace_id)
-            return self._run_to_dict(run)
+            return run
+
+        run = await self._run_write_tx(write, operation_name='retry_run')
+        if run is None:
+            return None
+        inflight_hub.notify(run.workspace_id)
+        return self._run_to_dict(run)
 
     async def create_recovery_run(
         self, *, source_run_id: str, run_id: str, event_id: str, metadata: dict[str, typing.Any]
     ) -> tuple[dict[str, typing.Any], bool]:
         """Create one fresh Host execution without overwriting the source attempt."""
         now = as_naive_utc(_utc_now())
-        async with self._session_factory() as session:
+
+        async def write(session):
             source = await self._get_run_row(session, source_run_id)
             if source is None or source.status not in TERMINAL_STATUSES:
                 raise ValueError('Only terminal runs can be retried or resumed')
@@ -577,7 +679,7 @@ class RunLedgerStore:
             previous_id = source_authorization.get('recovery_run_id')
             previous = await self._get_run_row(session, previous_id) if previous_id else None
             if previous is not None and previous.status not in TERMINAL_STATUSES:
-                return self._run_to_dict(previous), False
+                return previous, False
             source_authorization['recovery_run_id'] = run_id
             updated = await session.execute(
                 sqlalchemy.update(AgentRun)
@@ -609,9 +711,12 @@ class RunLedgerStore:
                 **host_execution_lease(),
             )
             session.add(child)
-            await session.commit()
-            inflight_hub.notify(child.workspace_id)
-            return self._run_to_dict(child), True
+            return child, True
+
+        run, created = await self._run_write_tx(write, operation_name='create_recovery_run')
+        if created:
+            inflight_hub.notify(run.workspace_id)
+        return self._run_to_dict(run), created
 
     async def get_run_authorization(self, run_id: str) -> dict[str, typing.Any]:
         """Read Host-only recovery provenance, never plugin-supplied metadata."""
@@ -621,7 +726,8 @@ class RunLedgerStore:
 
     async def authorize_recovery_run(self, run_id: str, *, authorization: dict, deadline_at: float | None) -> None:
         """Replace inherited authority with grants rebuilt from the current configuration."""
-        async with self._session_factory() as session:
+
+        async def write(session):
             updated = await session.execute(
                 sqlalchemy.update(AgentRun)
                 .where(AgentRun.run_id == run_id, AgentRun.status == 'running')
@@ -629,7 +735,8 @@ class RunLedgerStore:
             )
             if updated.rowcount != 1:
                 raise ValueError('Recovery run is no longer active')
-            await session.commit()
+
+        return await self._run_write_tx(write, operation_name='authorize_recovery_run')
 
     async def acknowledge_cancel(
         self,
@@ -637,26 +744,79 @@ class RunLedgerStore:
         run_id: str,
         reason: str | None = None,
         cleanup_confirmed: bool = True,
+        expected_retry_count: int | None = None,
+        admin_audit: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any] | None:
-        """Persist an explicit cancellation cleanup acknowledgement."""
-        now = _utc_now()
-        async with self._session_factory() as session:
+        """Record pending or confirmed cleanup once per attempt, with its Host audit."""
+        cleanup_confirmed = bool(cleanup_confirmed)
+
+        async def write(session):
+            if not await self._lock_run(session, run_id):
+                return None, None
             run = await self._get_run_row(session, run_id)
-            if run is None:
-                return None
-            metadata = MediaCache.redact_inline_images(_json_loads(run.metadata_json, {}))
+            metadata = MediaCache.redact_inline_images(_run_metadata(run))
             if not isinstance(metadata, dict):
                 metadata = {}
-            metadata['cancel_ack'] = {
-                'acknowledged_at': _datetime_to_epoch(now),
-                'cleanup_confirmed': bool(cleanup_confirmed),
-                'reason': reason,
-            }
-            run.metadata_json = _json_dumps(metadata)
-            run.updated_at = as_naive_utc(now)
-            await session.commit()
+            attempt = int(metadata.get('retry_count') or 0) if run.queue_name is not None else 0
+            if expected_retry_count is None:
+                if attempt:
+                    raise ValueError('expected_retry_count is required for a requeued external run')
+            elif type(expected_retry_count) is not int or expected_retry_count < 0 or expected_retry_count != attempt:
+                raise ValueError('expected_retry_count does not match this run attempt')
+            previous = metadata.get('cancel_ack')
+            previous_state = previous.get('cleanup_confirmed') if isinstance(previous, dict) else None
+            if previous_state is True and not cleanup_confirmed:
+                return run, None
+            now = as_naive_utc(_utc_now())
+            data = {'cleanup_confirmed': cleanup_confirmed, 'reason': reason}
+            if attempt:
+                data['retry_count'] = attempt
+            if previous_state is cleanup_confirmed:
+                last_event = await session.scalar(
+                    sqlalchemy.select(AgentRunEvent.data_json)
+                    .where(
+                        AgentRunEvent.run_id == run_id,
+                        AgentRunEvent.type == 'run.cancel_ack',
+                        AgentRunEvent.source == 'host',
+                    )
+                    .order_by(AgentRunEvent.sequence.desc())
+                    .limit(1)
+                )
+                last_payload = _json_loads(last_event, None)
+                if (
+                    isinstance(last_payload, dict)
+                    and last_payload.get('retry_count', 0) == attempt
+                    and last_payload.get('cleanup_confirmed') is cleanup_confirmed
+                ):
+                    return run, None
+                # Older Hosts could commit the ACK without its event. Audit this retry at its actual time.
+            else:
+                metadata['cancel_ack'] = {'acknowledged_at': _datetime_to_epoch(now), **data}
+                run.metadata_json = _json_dumps(metadata)
+            run.updated_at = now
+            sequence = await self._next_host_sequence(session, run_id)
+            events = [('run.cancel_ack', data, None)]
+            if admin_audit is not None:
+                events.append(('admin.run_cancel_ack', admin_audit, {'permission': admin_audit['permission']}))
+            for index, (kind, payload, event_metadata) in enumerate(events):
+                session.add(
+                    AgentRunEvent(
+                        run_id=run_id,
+                        sequence=sequence + index,
+                        type=kind,
+                        data_json=_json_dumps(payload),
+                        source='host',
+                        metadata_json=_json_dumps(event_metadata),
+                        created_at=now,
+                    )
+                )
+            return run, events[-1][0]
+
+        run, event_type = await self._run_write_tx(write, operation_name='acknowledge_cancel')
+        if event_type is not None:
             inflight_hub.notify(run.workspace_id)
-            return self._run_to_dict(run)
+            inflight_hub.notify_run(run_id, event_type)
+        return self._run_to_dict(run) if run is not None else None
 
     async def get_run(self, run_id: str) -> dict[str, typing.Any] | None:
         """Get one run by run_id."""
@@ -678,8 +838,9 @@ class RunLedgerStore:
         heartbeat_deadline_seconds: int = 60,
     ) -> dict[str, typing.Any]:
         """Create or update a runtime registry row and record a heartbeat."""
-        now = _utc_now()
-        async with self._session_factory() as session:
+
+        async def write(session):
+            now = _utc_now()
             runtime = await self._get_runtime_row(session, runtime_id)
             if runtime is None:
                 runtime = AgentRuntime(runtime_id=runtime_id, created_at=as_naive_utc(now))
@@ -697,8 +858,9 @@ class RunLedgerStore:
                 now + datetime.timedelta(seconds=max(int(heartbeat_deadline_seconds), 1))
             )
             runtime.updated_at = as_naive_utc(now)
-            await session.commit()
-            return self._runtime_to_dict(runtime)
+            return runtime
+
+        return self._runtime_to_dict(await self._run_write_tx(write, operation_name='register_runtime'))
 
     async def heartbeat_runtime(
         self,
@@ -711,8 +873,9 @@ class RunLedgerStore:
         metadata: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any] | None:
         """Refresh a runtime heartbeat."""
-        now = _utc_now()
-        async with self._session_factory() as session:
+
+        async def write(session):
+            now = _utc_now()
             runtime = await self._get_runtime_row(session, runtime_id)
             if runtime is None:
                 return None
@@ -734,8 +897,9 @@ class RunLedgerStore:
                     runtime.metadata_json = _json_dumps(existing_metadata)
                 else:
                     runtime.metadata_json = _json_dumps(metadata)
-            await session.commit()
             return self._runtime_to_dict(runtime)
+
+        return await self._run_write_tx(write, operation_name='heartbeat_runtime')
 
     async def get_runtime(self, runtime_id: str) -> dict[str, typing.Any] | None:
         """Get one runtime by runtime_id."""
@@ -824,7 +988,8 @@ class RunLedgerStore:
                         AgentRuntime.last_heartbeat_at < current_time - stale_after_delta,
                     )
                 )
-        async with self._session_factory() as session:
+
+        async def write(session):
             result = await session.execute(
                 sqlalchemy.select(AgentRuntime).where(
                     sqlalchemy.or_(*stale_conditions),
@@ -835,8 +1000,9 @@ class RunLedgerStore:
             for runtime in runtimes:
                 runtime.status = stale_status
                 runtime.updated_at = current_time
-            await session.commit()
             return [self._runtime_to_dict(runtime) for runtime in runtimes]
+
+        return await self._run_write_tx(write, operation_name='mark_stale_runtimes')
 
     async def list_runs(
         self,
@@ -1016,7 +1182,7 @@ class RunLedgerStore:
             'cancel_requested_at': _datetime_to_epoch(row.cancel_requested_at),
             'usage': _json_loads(row.usage_json, None),
             'cost': _json_loads(row.cost_json, None),
-            'metadata': _json_loads(row.metadata_json, {}),
+            'metadata': _run_metadata(row),
         }
         if include_claim_token:
             data['claim_token'] = row.claim_token

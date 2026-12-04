@@ -298,13 +298,7 @@ class RunnerContextBuilder:
                 # after create_new_conversation(). This is a Core context
                 # contract: session_id is reset-stable while conversation_id
                 # remains the current Host conversation UUID.
-                stable_launcher_type = identity.session_launcher_type
-                stable_launcher_id = identity.session_launcher_id
-                if stable_launcher_type not in ('group', 'person') or not stable_launcher_id:
-                    stable_launcher_type = identity.query_launcher_type
-                    stable_launcher_id = identity.query_launcher_id
-                if stable_launcher_type in ('group', 'person') and stable_launcher_id:
-                    conversation['session_id'] = f'{stable_launcher_type}_{stable_launcher_id}'
+                conversation['session_id'] = identity.session_id
             if (
                 binding.runner_config.get('user-id-source') == 'legacy-session'
                 and identity is not None
@@ -383,6 +377,15 @@ class RunnerContextBuilder:
 
         model_context_window_tokens = await self._build_model_context_window_tokens(execution_context, resources)
 
+        # The Workspace time zone lets a Runner tell the user's local time;
+        # metadata is a free-form dict, so older Runners ignore it.
+        try:
+            from ...i18n.workspace import get_workspace_timezone
+
+            timezone_name = await get_workspace_timezone(self.ap, event.workspace_id or '')
+        except Exception:
+            timezone_name = 'UTC'
+
         # Build runtime context
         runtime: AgentRuntimeContext = {
             'langbot_version': self.ap.ver_mgr.get_current_version(),
@@ -393,6 +396,7 @@ class RunnerContextBuilder:
                 'workspace_id': event.workspace_id,
                 'streaming_supported': event.delivery.supports_streaming,
                 'model_context_window_tokens': model_context_window_tokens,
+                'timezone': timezone_name,
             },
         }
 
@@ -553,6 +557,7 @@ class RunnerContextBuilder:
             'available_apis': {
                 'box': True,
                 'input_attachments': True,
+                'input_attachment_chunks': True,
                 'prompt_get': False,
                 'history_page': history_page_enabled,
                 'history_search': history_search_enabled,

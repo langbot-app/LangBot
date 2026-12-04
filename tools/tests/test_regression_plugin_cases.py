@@ -6,13 +6,14 @@ import hmac
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import tools.regression.regression_plugin_cases as plugins
-from tools.regression.regression_scenarios import expanded_profile
+import tools.cases.plugin as plugins
+from tools.runners.scenarios import expanded_profile
 
 
 def success(value=None):
@@ -31,7 +32,7 @@ class PluginCasesTests(unittest.TestCase):
             json.dumps({'path': '/v1/chat/completions', 'request': {'model': 'earlier'}, 'status': 200}) + '\n'
         )
         self.database = self.root / 'ledger.db'
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             connection.execute('CREATE TABLE agent_run (id INTEGER, workspace_id TEXT, bot_id TEXT)')
         self.profile['smoke'].update(ledger_db=str(self.database), mock_records=str(self.records))
         self.suite = SimpleNamespace(
@@ -99,12 +100,12 @@ class PluginCasesTests(unittest.TestCase):
                 return success({'uuid': 'owned-bot'})
             if path == '/bots/owned-bot/sync':
                 self.assertEqual(body['session_type'], 'person')
-                self.assertEqual(body['message'], [{'type': 'Plain', 'text': '!version'}])
+                self.assertEqual(body['message'], [{'type': 'Plain', 'text': '/version'}])
                 signed = headers['X-LB-Timestamp'].encode() + b'.' + json.dumps(body).encode()
                 expected = 'sha256=' + hmac.new(b'private-signing-secret', signed, hashlib.sha256).hexdigest()
                 self.assertEqual(headers['X-LB-Signature'], expected)
                 if failure == 'run':
-                    with sqlite3.connect(self.database) as connection:
+                    with closing(sqlite3.connect(self.database)) as connection, connection:
                         connection.execute("INSERT INTO agent_run VALUES (1, 'workspace', 'owned-bot')")
                 if failure == 'model':
                     with self.records.open('a') as stream:
@@ -119,7 +120,7 @@ class PluginCasesTests(unittest.TestCase):
                         'message': [
                             {
                                 'type': 'Plain',
-                                'text': '[bot] LangBot Version: ' + ('9.4.0' if failure == 'version' else '9.5.1'),
+                                'text': 'LangBot Version: ' + ('9.4.0' if failure == 'version' else '9.5.1'),
                             }
                         ],
                     }
@@ -148,7 +149,7 @@ class PluginCasesTests(unittest.TestCase):
     def test_command_rejects_bad_reply_model_calls_runs_and_plugin_leakage(self):
         for failure in ('version', 'session', 'model', 'run', 'bindings'):
             with self.subTest(failure=failure):
-                with sqlite3.connect(self.database) as connection:
+                with closing(sqlite3.connect(self.database)) as connection, connection:
                     connection.execute('DELETE FROM agent_run')
                 request, state = self.command_api(failure)
                 row = {'after_id': 0}

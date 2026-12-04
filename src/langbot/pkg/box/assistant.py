@@ -1,0 +1,346 @@
+"""The sandbox of the workspace assistant: one per Workspace, its files stay.
+
+It is used through the same bindings, tools and file exchange as the sandbox of a
+Runner. What differs is who it belongs to: plugins, Agents and workflows neither see
+nor bind it, and its ``/workspace`` outlives the session that happens to serve it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import posixpath
+import uuid
+import weakref
+from types import SimpleNamespace
+
+import pydantic
+from langbot_plugin.box.errors import BoxError, BoxValidationError
+from langbot_plugin.box.models import BoxSpec
+
+from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
+from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
+
+SETTINGS_KEY = 'assistant_sandbox'
+#: When the sandbox was last used (ISO time, UTC); what idle cleanup measures.
+LAST_USED_KEY = 'assistant_sandbox_last_used'
+#: Recording a use more often than this would only add writes.
+LAST_USED_EVERY = datetime.timedelta(hours=1)
+DEFAULT_RETENTION_DAYS = 30
+IDLE_SEC = 600
+QUOTA_MB = 2048
+#: How long a call waits for another conversation to finish its command.
+WAIT_SEC = 60
+MAX_TIMEOUT_SEC = 120
+MAX_EXPORT_FILES = 10
+HOME = '/workspace/.home'
+#: What is installed goes where it is kept; nothing in there is run on entering.
+ENVIRONMENT = {
+    'HOME': HOME,
+    'NPM_CONFIG_PREFIX': f'{HOME}/.npm-global',
+    'PIP_DISABLE_PIP_VERSION_CHECK': '1',
+    'PIP_ROOT_USER_ACTION': 'ignore',
+}
+_PREPARE = (
+    'mkdir -p "$HOME" 2>/dev/null; unset BASH_ENV ENV PYTHONSTARTUP; '
+    'export PATH="$HOME/.local/bin:$NPM_CONFIG_PREFIX/bin:$PATH"; '
+)
+
+
+class Settings(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(extra='forbid')
+    enabled: bool = True
+    network: bool = True
+
+
+class SandboxUnavailable(BoxError):
+    def __init__(self, state: str):
+        self.state = state
+        super().__init__(f'The sandbox is not available: {state}')
+
+
+class AssistantSandbox:
+    def __init__(self, box):
+        self.box = box
+        self.ap = box.ap
+        self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    async def settings(self, context) -> Settings:
+        if getattr(self.ap, 'persistence_mgr', None) is None:
+            return Settings()
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            stored = await get_workspace_metadata(uow, context.workspace_uuid, SETTINGS_KEY)
+        try:
+            return Settings.model_validate_json(stored) if stored else Settings()
+        except pydantic.ValidationError:
+            return Settings()
+
+    async def state(self, context) -> dict:
+        """Whether it can be used, and if not why: a code the interface explains."""
+        settings = await self.settings(context)
+        result = {'state': 'ready', 'backend': None, **settings.model_dump()}
+        box = self.box
+        if not box.enabled:
+            return {**result, 'state': 'disabled'}
+        if box.managed_admission_required:
+            return {**result, 'state': 'unsupported'}
+        status = await box.get_status(context)
+        backend = status.get('backend') or {}
+        result['backend'] = backend.get('name')
+        if not status.get('available'):
+            return {
+                **result,
+                'state': 'backend_unavailable' if backend.get('name') else 'unreachable',
+                'reason': str(status.get('connector_error') or '')[:300],
+            }
+        if backend.get('name') == 'host':
+            return {**result, 'state': 'unsafe'}
+        if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in status.get('features', ()):
+            return {**result, 'state': 'outdated'}
+        if not settings.enabled:
+            return {**result, 'state': 'off'}
+        return result
+
+    async def describe(self, context) -> dict:
+        """The state with what is kept and whether it is awake."""
+        state = await self.state(context)
+        if state['state'] not in ('ready', 'off'):
+            return state
+        execution = await self.box.require_workspace_sandbox(context)
+        kept = await self.box.client.get_durable_workspace(
+            ASSISTANT_WORKSPACE, action_context=self.box._action_context(execution)
+        )
+        return {**state, **kept, 'quota_bytes': await self._quota(context) * 1024 * 1024}
+
+    async def update(self, context, *, enabled: bool | None = None, network: bool | None = None) -> dict:
+        settings = await self.settings(context)
+        changed = settings.model_copy(
+            update={k: v for k, v in (('enabled', enabled), ('network', network)) if v is not None}
+        )
+        async with self._lock(context):
+            async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+                await upsert_workspace_metadata(
+                    uow,
+                    context.workspace_uuid,
+                    SETTINGS_KEY,
+                    changed.model_dump_json(),
+                    target=self.ap.persistence_mgr,
+                )
+            if changed != settings:
+                # The next call starts one that fits; the files are the same.
+                await self._stop(context)
+        return await self.describe(context)
+
+    def retention_days(self) -> int:
+        config = (getattr(self.ap, 'instance_config', None) and self.ap.instance_config.data or {}).get('box') or {}
+        try:
+            days = int(config.get('assistant_sandbox_retention_days', DEFAULT_RETENTION_DAYS))
+        except (TypeError, ValueError):
+            return DEFAULT_RETENTION_DAYS
+        return max(days, 0)
+
+    async def last_used(self, workspace_uuid: str) -> datetime.datetime | None:
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+            stored = await get_workspace_metadata(uow, workspace_uuid, LAST_USED_KEY)
+        try:
+            return datetime.datetime.fromisoformat(stored) if stored else None
+        except ValueError:
+            return None
+
+    async def _set_last_used(self, workspace_uuid: str, when: datetime.datetime | None) -> None:
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+            await upsert_workspace_metadata(
+                uow,
+                workspace_uuid,
+                LAST_USED_KEY,
+                when.isoformat() if when else '',
+                target=self.ap.persistence_mgr,
+            )
+
+    async def touch(self, workspace_uuid: str) -> None:
+        """Note a use; best effort, never in the way of the command itself."""
+        now = datetime.datetime.now(datetime.UTC)
+        try:
+            previous = await self.last_used(workspace_uuid)
+            if previous is None or now - previous >= LAST_USED_EVERY:
+                await self._set_last_used(workspace_uuid, now)
+        except Exception as exc:
+            self.ap.logger.warning(f'Could not record use of the assistant sandbox: {type(exc).__name__}')
+
+    async def cleanup_idle(self, context, *, now: datetime.datetime | None = None) -> bool:
+        """Delete the files of a sandbox nobody used for the retention period; True when deleted.
+
+        A sandbox that holds files but has no recorded use yet (kept from before
+        uses were recorded) starts its period now.
+        """
+        days = self.retention_days()
+        if days <= 0:
+            return False
+        state = await self.state(context)
+        if state['state'] not in ('ready', 'off'):
+            return False
+        now = now or datetime.datetime.now(datetime.UTC)
+        async with self._lock(context):
+            last_used = await self.last_used(context.workspace_uuid)
+            if last_used is None:
+                kept = await self.describe(context)
+                if kept.get('exists'):
+                    await self._set_last_used(context.workspace_uuid, now)
+                return False
+            if now - last_used < datetime.timedelta(days=days):
+                return False
+            execution, spec = await self._spec(context)
+            await self.box.client.delete_durable_workspace(spec, action_context=self.box._action_context(execution))
+            await self._set_last_used(context.workspace_uuid, None)
+        return True
+
+    async def reset(self, context) -> dict:
+        """Delete everything in it."""
+        state = await self.state(context)
+        if state['state'] not in ('ready', 'off'):
+            raise SandboxUnavailable(state['state'])
+        async with self._lock(context):
+            execution, spec = await self._spec(context)
+            await self.box.client.delete_durable_workspace(spec, action_context=self.box._action_context(execution))
+        return await self.describe(context)
+
+    async def call(self, context, name: str, parameters: dict):
+        """One of the native sandbox tools."""
+        async with self._opened(context) as query:
+            if name == 'exec':
+                parameters = {
+                    **parameters,
+                    'command': _PREPARE + parameters['command'],
+                    'timeout_sec': min(parameters.get('timeout_sec') or 60, MAX_TIMEOUT_SEC),
+                }
+            return await self.ap.tool_mgr.native_tool_loader.invoke_tool(name, parameters, query)
+
+    async def export(self, context, paths: list[str]) -> list[dict]:
+        """Hand files over as Artifacts of whoever asked."""
+        if not 1 <= len(paths) <= MAX_EXPORT_FILES or len(set(paths)) != len(paths):
+            raise BoxValidationError(f'Export 1 to {MAX_EXPORT_FILES} different files at a time')
+        if any(
+            not path.startswith('/workspace/') or posixpath.normpath(path) != path or '\x00' in path or '\\' in path
+            for path in paths
+        ):
+            raise BoxValidationError('Paths must be absolute file paths below /workspace')
+        async with self._opened(context) as query:
+            items = await self.box.collect_selected_files(query, paths)
+        found = {item['_outbox_path']: item for item in items}
+        exported = []
+        for path in paths:
+            item = found[path]
+            artifact = await self.ap.artifact_service.create(
+                context, posixpath.basename(path), item['content'], item.get('mime_type') or 'application/octet-stream'
+            )
+            exported.append({'path': path, 'artifact_id': artifact['id'], 'size': len(item['content'])})
+        return exported
+
+    def _lock(self, context) -> asyncio.Lock:
+        return self._locks.setdefault(context.workspace_uuid, asyncio.Lock())
+
+    async def _quota(self, context) -> int:
+        limits = ((await self.box.resolve_workspace_selection(context)).get('limits') or {}).get('config') or {}
+        configured = limits.get('workspace_quota_mb') or self.box.workspace_quota_mb or QUOTA_MB
+        # Caps are optional: an unset cap (the default `workspace_limit_caps: {}`) means no ceiling.
+        cap = self.box.workspace_limit_caps().get('workspace_quota_mb')
+        return min(configured, cap) if cap else configured
+
+    async def _payload(self, context) -> tuple[dict, dict]:
+        settings = await self.settings(context)
+        selection = await self.box.resolve_workspace_selection(context)
+        payload = {
+            'session_id': ASSISTANT_WORKSPACE,
+            'durable_workspace': ASSISTANT_WORKSPACE,
+            'idle_ttl_sec': IDLE_SEC,
+            'workspace_quota_mb': await self._quota(context),
+        }
+        if not settings.network:
+            # Otherwise the profile of the deployment decides.
+            payload['network'] = 'off'
+        return payload, selection
+
+    async def _spec(self, context):
+        payload, selection = await self._payload(context)
+        execution = await self.box.require_workspace_sandbox(context)
+        payload = await self.box._workspace_backend_payload(
+            execution,
+            payload,
+            backend=selection['backend'],
+            e2b_selection=selection['e2b'],
+            limits_selection=selection.get('limits', {}),
+        )
+        return execution, self.box.build_spec(payload)
+
+    async def _stop(self, context) -> None:
+        box = self.box
+        if not box.enabled or box.managed_admission_required:
+            return
+        execution = await box.require_workspace_sandbox(context)
+        action = box._action_context(execution)
+        try:
+            for item in await box.client.get_sessions(action_context=action):
+                if item.get('durable_workspace') == ASSISTANT_WORKSPACE:
+                    await box.client.delete_session(item['session_id'], action_context=action)
+        except BoxError as exc:
+            self.ap.logger.warning(f'Could not stop the assistant sandbox: {exc}')
+
+    def _opened(self, context):
+        return _Opened(self, context)
+
+    async def _open(self, context):
+        from ..api.context import ExecutionContext
+
+        state = await self.state(context)
+        if state['state'] != 'ready':
+            raise SandboxUnavailable(state['state'])
+        payload, selection = await self._payload(context)
+        execution = ExecutionContext.from_request(context)
+        run_id = uuid.uuid4().hex
+        query = SimpleNamespace(
+            query_id=run_id,
+            query_uuid=run_id,
+            variables={},
+            _execution_context=execution,
+            _sandbox_backend=selection['backend'],
+            _sandbox_e2b_config=selection['e2b'],
+            _sandbox_limits=selection.get('limits', {}),
+        )
+        service = RunnerBoxService(self.box)
+        item = await self.box.create_session(
+            execution,
+            payload,
+            selected_backend=selection['backend'],
+            selected_e2b_config=selection['e2b'],
+            selected_limits=selection.get('limits', {}),
+            query=query,
+        )
+        await service.bind(execution, query, run_id, item['session_id'], durable=ASSISTANT_WORKSPACE)
+        query._box_binding.spec.update(
+            durable_workspace=ASSISTANT_WORKSPACE,
+            workspace_quota_mb=item['workspace_quota_mb'],
+            env=dict(ENVIRONMENT),
+        )
+        return query
+
+
+class _Opened:
+    def __init__(self, sandbox: AssistantSandbox, context):
+        self.sandbox, self.context = sandbox, context
+
+    async def __aenter__(self):
+        self.lock = self.sandbox._lock(self.context)
+        try:
+            await asyncio.wait_for(self.lock.acquire(), WAIT_SEC)
+        except TimeoutError:
+            raise SandboxUnavailable('busy') from None
+        try:
+            query = await self.sandbox._open(self.context)
+            await self.sandbox.touch(self.context.workspace_uuid)
+        except BaseException:
+            self.lock.release()
+            raise
+        return query
+
+    async def __aexit__(self, *_):
+        self.lock.release()

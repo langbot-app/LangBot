@@ -98,7 +98,7 @@ async def main_entry(loop: asyncio.AbstractEventLoop):
             print('-', file)
 
     if args.command == 'migrate':
-        from langbot.pkg.persistence.release_migration import run_cloud_release_migration_from_config
+        from langbot.pkg.core.release_migration import run_cloud_release_migration_from_config
 
         await run_cloud_release_migration_from_config(loop)
         return

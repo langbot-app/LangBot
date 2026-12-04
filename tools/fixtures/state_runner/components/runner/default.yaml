@@ -1,0 +1,11 @@
+apiVersion: langbot/v1
+kind: Runner
+metadata:
+  name: default
+  label: {en_US: State probe}
+  description: {en_US: Return the state observed by each run.}
+spec:
+  usages: [agent]
+  config: []
+execution:
+  python: {path: default.py, attr: StateRunner}

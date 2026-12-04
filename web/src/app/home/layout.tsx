@@ -2,7 +2,9 @@ import HomeSidebar from '@/app/home/components/home-sidebar/HomeSidebar';
 import SurveyWidget from '@/app/home/components/survey/SurveyWidget';
 import InFlightMonitor from '@/app/home/components/inflight/InFlightMonitor';
 import GitHubStarPrompt from '@/app/home/components/star-prompt/GitHubStarPrompt';
-import WorkspaceAssistant from '@/app/home/components/WorkspaceAssistant';
+import { PageHeaderContext } from '@/app/home/components/app-shell/shell-bar';
+import AppShell from '@/app/home/components/app-shell/AppShell';
+import WorkspaceAssistant from '@/app/home/components/assistant/WorkspaceAssistant';
 import React, {
   useState,
   useCallback,
@@ -28,11 +30,7 @@ import { Link } from 'react-router-dom';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { CircleHelp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import {
-  SidebarInset,
-  SidebarProvider,
-  SidebarTrigger,
-} from '@/components/ui/sidebar';
+import { SidebarInset, SidebarTrigger } from '@/components/ui/sidebar';
 import { Separator } from '@/components/ui/separator';
 import {
   Breadcrumb,
@@ -46,8 +44,14 @@ import {
   PluginInstallTaskProvider,
   PluginInstallProgressDialog,
 } from '@/app/home/plugins/components/plugin-install-task';
+import { cn } from '@/lib/utils';
 import { setDocumentTitle } from '@/hooks/useDocumentTitle';
+import {
+  consumeDeepLink,
+  rememberDeepLink,
+} from '@/app/infra/pending-deep-link';
 import { ContentLoading, PageLoading } from '@/components/RouteLoading';
+import BetaBadge from '@/app/home/components/beta/BetaBadge';
 
 // Routes that belong to the "Extensions" section
 const EXTENSIONS_ROUTES = [
@@ -64,9 +68,15 @@ const EXTENSIONS_ROUTES = [
 // the section key (prefix match), e.g. /home/mcp?id=... -> mcp.title.
 const HOME_TITLE_KEYS: { match: (path: string) => boolean; key: string }[] = [
   { match: (p) => p.startsWith('/home/monitoring'), key: 'monitoring.title' },
+  { match: (p) => p.startsWith('/home/schedules'), key: 'schedules.title' },
   { match: (p) => p.startsWith('/home/bots'), key: 'bots.title' },
   { match: (p) => p.startsWith('/home/agents'), key: 'agents.title' },
   { match: (p) => p.startsWith('/home/pipelines'), key: 'pipelines.title' },
+  { match: (p) => p.startsWith('/home/use-prompt'), key: 'usePrompt.title' },
+  {
+    match: (p) => p.startsWith('/home/use-workflow'),
+    key: 'workflows.market.useTitle',
+  },
   {
     match: (p) => p.startsWith('/home/add-extension'),
     key: 'sidebar.addExtension',
@@ -104,10 +114,24 @@ export default function HomeLayout({
   // selector and therefore returns the selected Workspace's wizard metadata.
   useEffect(() => {
     let cancelled = false;
-    bootstrapWorkspaceSession()
+    // A "use this prompt" link from LangBot Space must survive the login
+    // redirect, so remember it until a Workspace is ready (LANG-787).
+    rememberDeepLink(location.pathname, location.search);
+    // Links in Workspace emails carry ?workspace=<uuid> to open that Workspace.
+    const linkParams = new URLSearchParams(location.search);
+    const linkedWorkspaceUuid = linkParams.get('workspace')?.trim() || '';
+    linkParams.delete('workspace');
+    const searchWithoutWorkspace = linkParams.toString()
+      ? `?${linkParams.toString()}`
+      : '';
+    bootstrapWorkspaceSession(
+      linkedWorkspaceUuid
+        ? { preferredWorkspaceUuid: linkedWorkspaceUuid }
+        : {},
+    )
       .then(async (result) => {
         if (result.status === 'selection-required') {
-          const returnTo = `${location.pathname}${location.search}`;
+          const returnTo = `${location.pathname}${searchWithoutWorkspace}`;
           navigate(
             `/workspaces/select?returnTo=${encodeURIComponent(returnTo)}`,
             { replace: true },
@@ -118,6 +142,12 @@ export default function HomeLayout({
           throw new Error('No Workspace is available for this Account');
         }
         await initializeSystemInfo({ throwOnError: true });
+        if (linkedWorkspaceUuid) {
+          navigate(`${location.pathname}${searchWithoutWorkspace}`, {
+            replace: true,
+          });
+          return false;
+        }
         return true;
       })
       .then((ready) => {
@@ -158,6 +188,12 @@ export default function HomeLayout({
     navigate,
   ]);
 
+  useEffect(() => {
+    if (!identityReady || systemInfo?.wizard_status === 'none') return;
+    const pending = consumeDeepLink(location.pathname);
+    if (pending) navigate(pending, { replace: true });
+  }, [identityReady, location.pathname, navigate]);
+
   // Auto-redirect only after the Workspace bootstrap above has loaded the
   // selected Workspace's wizard state.
   useEffect(() => {
@@ -190,6 +226,11 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
   const { detailEntityName } = useSidebarData();
   const location = useLocation();
   const pathname = location.pathname;
+  // A canvas takes the whole surface; its controls go to the top bar.
+  const canvas =
+    pathname === '/home/workflows' &&
+    new URLSearchParams(location.search).has('id');
+  const [pageHeader, setPageHeader] = useState<HTMLElement | null>(null);
   const { t } = useTranslation();
 
   const onSelectedChangeAction = useCallback((child: SidebarChildVO) => {
@@ -224,39 +265,73 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
   }, [pathname, title, detailEntityName, t]);
 
   return (
-    <SidebarProvider>
+    <AppShell barStart={<InFlightMonitor />} side={<WorkspaceAssistant />}>
       <Suspense fallback={<div />}>
         <HomeSidebar onSelectedChangeAction={onSelectedChangeAction} />
       </Suspense>
 
       <SidebarInset>
-        <header className="flex h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
-          <div className="flex w-full items-center gap-2 px-4">
+        <header
+          className={cn(
+            'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
+            canvas
+              ? '@container/header h-12 border-b'
+              : 'h-16 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12',
+          )}
+        >
+          <div
+            className={cn(
+              'flex w-full min-w-0 items-center gap-2 px-4',
+              canvas && 'px-3 @max-3xl/header:gap-1 @max-3xl/header:px-2',
+            )}
+          >
             <SidebarTrigger className="-ml-1" />
             <Separator
               orientation="vertical"
-              className="mr-2 data-[orientation=vertical]:h-4"
+              className={cn(
+                'mr-2 data-[orientation=vertical]:h-4',
+                canvas && '@max-3xl/header:hidden',
+              )}
             />
-            <Breadcrumb>
-              <BreadcrumbList>
-                <BreadcrumbItem className="hidden md:block">
+            <Breadcrumb className={cn(canvas && 'min-w-0 shrink')}>
+              <BreadcrumbList className={cn(canvas && 'flex-nowrap')}>
+                <BreadcrumbItem
+                  className={cn('hidden md:block', canvas && 'md:hidden')}
+                >
                   <BreadcrumbLink asChild>
                     <Link to={sectionLink}>{sectionLabel}</Link>
                   </BreadcrumbLink>
                 </BreadcrumbItem>
-                <BreadcrumbSeparator className="hidden md:block" />
-                <BreadcrumbItem>
+                <BreadcrumbSeparator
+                  className={cn('hidden md:block', canvas && 'md:hidden')}
+                />
+                <BreadcrumbItem
+                  className={cn(canvas && 'shrink-0 @max-3xl/header:hidden')}
+                >
                   <BreadcrumbPage>{title}</BreadcrumbPage>
+                  {pathname.startsWith('/home/schedules') && <BetaBadge />}
                 </BreadcrumbItem>
                 {detailEntityName && (
                   <>
-                    <BreadcrumbSeparator />
-                    <BreadcrumbItem>
-                      <BreadcrumbPage>{detailEntityName}</BreadcrumbPage>
+                    <BreadcrumbSeparator
+                      className={cn(canvas && '@max-3xl/header:hidden')}
+                    />
+                    <BreadcrumbItem className="min-w-0">
+                      <BreadcrumbPage
+                        className={cn(
+                          'block truncate',
+                          canvas
+                            ? 'max-w-56 font-medium'
+                            : 'max-w-[38vw] md:max-w-none',
+                        )}
+                      >
+                        {detailEntityName}
+                      </BreadcrumbPage>
+                      {pathname === '/home/workflows' && <BetaBadge />}
                     </BreadcrumbItem>
                   </>
                 )}
-                {resolvedHelpLink && (
+                {resolvedHelpLink && !canvas && (
                   <>
                     <BreadcrumbItem>
                       <a
@@ -272,24 +347,38 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                 )}
               </BreadcrumbList>
             </Breadcrumb>
+            {canvas && (
+              <div
+                ref={setPageHeader}
+                className="flex shrink-0 grow items-center gap-2 @max-3xl/header:gap-1"
+              />
+            )}
           </div>
         </header>
 
-        <main className="min-h-0 min-w-0 flex-1 overflow-hidden px-4 pb-4 pt-0">
+        <main
+          className={cn(
+            'min-h-0 min-w-0 flex-1 overflow-hidden',
+            !canvas && 'px-4 pb-4 pt-0',
+          )}
+        >
           <div
-            className={`mx-auto h-full w-full min-w-0 ${HOME_CONTENT_MAX_WIDTH}`}
+            className={cn(
+              'mx-auto h-full w-full min-w-0',
+              !canvas && HOME_CONTENT_MAX_WIDTH,
+            )}
           >
             {/* Keep the shell (sidebar/header) visible while a lazily loaded
                 page chunk is still downloading. */}
-            <Suspense fallback={<ContentLoading />}>{mainContent}</Suspense>
+            <PageHeaderContext.Provider value={pageHeader}>
+              <Suspense fallback={<ContentLoading />}>{mainContent}</Suspense>
+            </PageHeaderContext.Provider>
           </div>
         </main>
 
         <SurveyWidget />
-        <WorkspaceAssistant />
-        <InFlightMonitor />
         <GitHubStarPrompt />
       </SidebarInset>
-    </SidebarProvider>
+    </AppShell>
   );
 }

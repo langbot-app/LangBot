@@ -497,6 +497,9 @@ async def test_recovery_operations_preserve_run_authorization(host, monkeypatch,
         ('steering_ack', {'delivery_ids': ['']}),
         ('run_resume', {'from_sequence': -1}),
         ('run_cancel_ack', {'cleanup_confirmed': 'true'}),
+        ('run_cancel_ack', {'expected_retry_count': -1}),
+        ('run_cancel_ack', {'expected_retry_count': True}),
+        ('run_cancel_ack', {'expected_retry_count': '1'}),
     ],
 )
 async def test_recovery_operations_reject_invalid_inputs(host, action, payload):
@@ -632,17 +635,50 @@ async def test_bot_send_uses_installation_grants_and_denies_foreign_workspace(ho
 @pytest.mark.asyncio
 async def test_granted_bot_tool_is_not_limited_by_model_selection(host, monkeypatch):
     from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME
+    from langbot.pkg.api.context import ExecutionContext
+    from langbot.pkg.provider.tools.loaders.platform import PlatformToolLoader
+    from langbot.pkg.provider.tools.toolmgr import ToolManager
 
     definition = next(
         tool for tool in PLATFORM_TOOLS_BY_NAME.values() if tool.scope == 'platform' and tool.api == 'send_message'
     )
     session = run_session(host)
     session['authorization']['bot_id'] = 'bot-owned'
+    session['authorization']['resources'] = {
+        'tools': [
+            {
+                'tool_name': definition.name,
+                'source': 'platform',
+                'source_id': definition.name,
+            }
+        ]
+    }
+    session['execution_query'] = SimpleNamespace(
+        instance_uuid=host.binding.instance_uuid,
+        workspace_uuid=host.binding.workspace_uuid,
+        placement_generation=host.binding.placement_generation,
+        bot_uuid='bot-owned',
+        pipeline_uuid=None,
+        query_uuid='query-a',
+        variables={},
+        _execution_context=ExecutionContext(
+            instance_uuid=host.binding.instance_uuid,
+            workspace_uuid=host.binding.workspace_uuid,
+            placement_generation=host.binding.placement_generation,
+            bot_uuid='bot-owned',
+            query_uuid='query-a',
+        ),
+    )
     stub_run(monkeypatch, session)
     adapter = SimpleNamespace(
         get_supported_apis=lambda: ['send_message'], send_message=AsyncMock(return_value={'message_id': 'sent'})
     )
     host.ap.platform_mgr = SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=SimpleNamespace(adapter=adapter)))
+    tool_catalog = host.ap.tool_mgr.get_resolved_tool_catalog
+    tool_mgr = ToolManager(host.ap)
+    tool_mgr.platform_tool_loader = PlatformToolLoader(host.ap)
+    tool_mgr.get_resolved_tool_catalog = tool_catalog
+    host.ap.tool_mgr = tool_mgr
     result = await host.api.invoke(
         'execution.get_tool_detail', ExecutionAPIContext(host.binding, 'run-a'), {'tool_name': definition.name}
     )

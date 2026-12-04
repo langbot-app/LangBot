@@ -56,7 +56,7 @@ LangBot 后端的核心包 `src/langbot/pkg/` 按职责拆分为若干子模块�
 | `core` | 应用生命周期：启动阶段（stages）按序加载配置、连接数据库、拉起各子系统，并管理后台任务。 |
 | `platform` | 各 IM 平台的适配器（Discord、Telegram、QQ、企业微信、飞书等），负责收发消息、管理机器人与会话。 |
 | `provider` | LLM 提供商与请求器（OpenAI 兼容、各家原生 API），以及供 Agent 调用的工具提供者。 |
-| `pipeline` | 消息处理流水线：把一条消息经过触发、AI 处理、输出、安全等阶段串联起来。 |
+| `pipeline` | 聊天（Chat）处理器：把一条消息经过 AI 处理、输出等阶段串联起来；触发、安全和通用输出由机器人的消息策略负责。 |
 | `plugin` | LangBot 主程序与插件运行时之间的桥接层，负责连接、收发动作、转发事件。 |
 | `box` | 代码沙箱子系统，为技能/工具提供隔离的代码执行环境，按可用性选择 Docker / nsjail / E2B 后端。 |
 | `skill` / `rag` / `vector` | 技能、检索增强生成与向量存储能力。 |
@@ -66,7 +66,7 @@ LangBot 后端的核心包 `src/langbot/pkg/` 按职责拆分为若干子模块�
 
 - **Command（命令）**：用户主动触发的指令（如 `!weather tokyo`）。
 - **Tool（工具）**：供 LLM 在 Agent 执行过程中调用的函数（如查天气、查数据库）。
-- **EventListener（事件监听器）**：监听消息流水线中的事件（如自动回复、内容过滤）。
+- **EventListener（事件监听器）**：监听机器人消息生命周期中的事件（如自动回复、内容过滤）。
 - **KnowledgeEngine（知识引擎）**：自定义知识库的检索/接入实现，供 RAG 使用。
 - **Parser（解析器）**：自定义消息/内容的解析处理。
 - **Page（页面）**：插件提供的自定义 Web 页面，可嵌入 LangBot 管理面板。
@@ -156,11 +156,11 @@ uv run python -m langbot.pkg.persistence.alembic_runner autogenerate "描述你�
 
 LangBot 从设计上就**对 AI Agent 友好**，提供三类面向 Agent 的能力，并与 HTTP API 严格对齐：
 
-1. **MCP 服务**：`src/langbot/pkg/api/mcp/` 在 `/mcp` 上以 MCP 工具形式开放了 API 的精选子集（使用 API Key 鉴权，含 config.yaml 中的 `api.global_api_key`）。`server.py` 定义工具（直接调用 service 层），`mount.py` 是 ASGI 分发器。
+1. **MCP 服务**：`src/langbot/pkg/api/mcp/` 在 `/mcp` 上以 MCP 工具形式开放了 API 的精选子集（使用 API Key 鉴权，含 config.yaml 中的 `api.global_api_key`）。`declarative.py` 把 Application API 操作映射为工具（机器人、处理器、工作流及其运行记录、历史版本和数据表、定时任务等），`server.py` 提供服务，`mount.py` 是 ASGI 分发器。
 2. **仓库内技能**：`skills/` 目录是 LangBot 全部 Agent 技能（插件开发、核心开发、部署、e2e、MCP 操作等）的**唯一事实来源**。文档与落地页都链接到此处，而非各自复制。
 3. **API Key 鉴权**：`api.global_api_key`（config.yaml）可在无登录态下鉴权 API 与 MCP，详见 `docs/API_KEY_AUTH.md`。
 
-> **维护规则（重要）**：当你新增、删除或修改某个应对 Agent 开放的 HTTP API 端点时，必须**同时**更新 `src/langbot/pkg/api/mcp/server.py` 中对应的 MCP 工具**以及** `skills/` 下相关技能（尤其是 `skills/skills/langbot-mcp-ops`）。API、MCP 工具集与技能是同一套系统，三者漂移即为 bug。
+> **维护规则（重要）**：当你新增、删除或修改某个应对 Agent 开放的 HTTP API 端点时，必须**同时**更新 `src/langbot/pkg/api/mcp/declarative.py` 中对应的 MCP 工具**以及** `skills/` 下相关技能（尤其是 `skills/skills/langbot-mcp-ops`）。API、MCP 工具集与技能是同一套系统，三者漂移即为 bug。
 
 ## 一些原则
 

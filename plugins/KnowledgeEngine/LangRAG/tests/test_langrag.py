@@ -17,6 +17,7 @@ from langbot_plugin.api.entities.builtin.rag import (
     IngestionContext,
     ParseResult,
     RetrievalContext,
+    SearchType,
 )
 
 
@@ -285,6 +286,230 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         recent = (await plugin.telemetry.snapshot())["recent"]["retrieval"][0]
         self.assertEqual(recent["trace_id"], response.metadata["trace_id"])
         self.assertEqual(recent["trace_spans"], response.metadata["trace_spans"])
+
+    async def test_retrieve_renders_context_window_into_content_text(self):
+        engine = LangRAG()
+
+        class ContextPlugin(RecordingRetrievePlugin):
+            async def vector_get_by_ids(self, collection_id, ids):
+                items = {
+                    "doc1_0": {"id": "doc1_0", "metadata": {"text": "chunk zero before"}},
+                    "doc1_2": {"id": "doc1_2", "metadata": {"text": "chunk two after"}},
+                }
+                return [items[item_id] for item_id in ids if item_id in items]
+
+            async def vector_search(self, **kwargs):
+                self.search_top_k = kwargs["top_k"]
+                return [
+                    {
+                        "id": "doc1_1",
+                        "distance": 0.1,
+                        "metadata": {
+                            "text": "center hit",
+                            "document_name": "doc.txt",
+                            "document_id": "doc1",
+                            "chunk_index": 1,
+                            "index_type": "chunk",
+                        },
+                    }
+                ]
+
+        plugin = ContextPlugin()
+        await attach_installation_state(plugin)
+        engine.plugin = plugin
+
+        response = await engine.retrieve(
+            RetrievalContext(
+                query="center",
+                knowledge_base_id="kb1",
+                creation_settings={"embedding_model_uuid": "emb1", "index_type": "chunk"},
+                retrieval_settings={"top_k": 1, "context_window": 1},
+            )
+        )
+        text = response.results[0].content[0]["text"]
+        self.assertIn("[Previous Context]\nchunk zero before", text)
+        self.assertIn("center hit", text)
+        self.assertIn("[Following Context]\nchunk two after", text)
+        self.assertEqual(response.results[0].metadata["context_before"], "chunk zero before")
+        self.assertEqual(response.results[0].metadata["context_after"], "chunk two after")
+
+    async def test_retrieve_expands_context_window_via_vector_list_when_get_by_ids_absent(self):
+        engine = LangRAG()
+
+        class VectorListOnlyPlugin(RecordingRetrievePlugin):
+            def __init__(self, fail_in_filter: bool = False):
+                super().__init__()
+                self.fail_in_filter = fail_in_filter
+                self.list_calls = []
+
+            async def vector_search(self, **kwargs):
+                self.search_top_k = kwargs["top_k"]
+                return [
+                    {
+                        "id": "doc1_1",
+                        "distance": 0.1,
+                        "metadata": {
+                            "text": "center hit",
+                            "document_name": "doc.txt",
+                            "document_id": "doc1",
+                            "chunk_index": 1,
+                            "index_type": "chunk",
+                        },
+                    }
+                ]
+
+            async def vector_list(self, collection_id, filters=None, limit=20, offset=0):
+                self.list_calls.append(filters)
+                if self.fail_in_filter and isinstance(filters, dict) and "$and" in filters:
+                    raise RuntimeError("$in operator unsupported")
+                return {
+                    "items": [
+                        {"id": "doc1_0", "document": "chunk zero from document", "metadata": {"chunk_index": 0}},
+                        {"id": "doc1_2", "metadata": {"text": "chunk two from metadata", "chunk_index": 2}},
+                        {"id": "doc1_5", "metadata": {"text": "unrelated chunk", "chunk_index": 5}},
+                    ],
+                    "total": 3,
+                }
+
+        plugin = VectorListOnlyPlugin(fail_in_filter=False)
+        await attach_installation_state(plugin)
+        engine.plugin = plugin
+        response = await engine.retrieve(
+            RetrievalContext(
+                query="center",
+                knowledge_base_id="kb1",
+                creation_settings={"embedding_model_uuid": "emb1", "index_type": "chunk"},
+                retrieval_settings={"top_k": 1, "context_window": 1},
+            )
+        )
+        self.assertEqual(len(plugin.list_calls), 1)
+        self.assertIn("$and", plugin.list_calls[0])
+        text = response.results[0].content[0]["text"]
+        self.assertIn("[Previous Context]\nchunk zero from document", text)
+        self.assertIn("[Following Context]\nchunk two from metadata", text)
+        self.assertEqual(response.results[0].metadata["context_before"], "chunk zero from document")
+        self.assertEqual(response.results[0].metadata["context_after"], "chunk two from metadata")
+
+        fallback_plugin = VectorListOnlyPlugin(fail_in_filter=True)
+        await attach_installation_state(fallback_plugin)
+        engine.plugin = fallback_plugin
+        fallback_resp = await engine.retrieve(
+            RetrievalContext(
+                query="center",
+                knowledge_base_id="kb1",
+                creation_settings={"embedding_model_uuid": "emb1", "index_type": "chunk"},
+                retrieval_settings={"top_k": 1, "context_window": 1},
+            )
+        )
+        self.assertEqual(len(fallback_plugin.list_calls), 2)
+        self.assertEqual(fallback_plugin.list_calls[1], {"file_id": "doc1"})
+        self.assertEqual(fallback_resp.results[0].metadata["context_before"], "chunk zero from document")
+        self.assertEqual(fallback_resp.results[0].metadata["context_after"], "chunk two from metadata")
+
+    async def test_retrieve_auto_search_uses_hybrid_and_falls_back_to_vector(self):
+        engine = LangRAG()
+
+        class AutoFallbackPlugin(RecordingRetrievePlugin):
+            def __init__(self, fail_hybrid: bool):
+                super().__init__()
+                self.fail_hybrid = fail_hybrid
+                self.search_modes = []
+
+            async def vector_search(self, **kwargs):
+                self.search_modes.append(kwargs.get("search_type"))
+                if self.fail_hybrid and str(kwargs.get("search_type")) in ("hybrid", "SearchType.HYBRID"):
+                    raise RuntimeError("hybrid unsupported")
+                return await super().vector_search(**kwargs)
+
+        hybrid_plugin = AutoFallbackPlugin(fail_hybrid=False)
+        await attach_installation_state(hybrid_plugin)
+        engine.plugin = hybrid_plugin
+        await engine.retrieve(
+            RetrievalContext(
+                query="q",
+                knowledge_base_id="kb1",
+                creation_settings={"embedding_model_uuid": "emb1", "index_type": "chunk"},
+                retrieval_settings={"top_k": 2, "search_type": "auto"},
+            )
+        )
+        self.assertEqual(hybrid_plugin.search_modes, [SearchType.HYBRID])
+
+        fallback_plugin = AutoFallbackPlugin(fail_hybrid=True)
+        await attach_installation_state(fallback_plugin)
+        engine.plugin = fallback_plugin
+        await engine.retrieve(
+            RetrievalContext(
+                query="q",
+                knowledge_base_id="kb1",
+                creation_settings={"embedding_model_uuid": "emb1", "index_type": "chunk"},
+                retrieval_settings={"top_k": 2, "search_type": "auto"},
+            )
+        )
+        self.assertEqual(fallback_plugin.search_modes, [SearchType.HYBRID, SearchType.VECTOR])
+
+    async def test_retrieve_preset_balanced_and_high_precision(self):
+        engine = LangRAG()
+
+        class PresetPlugin(RecordingRetrievePlugin):
+            def __init__(self):
+                super().__init__()
+                self.search_modes = []
+
+            async def vector_search(self, **kwargs):
+                self.search_modes.append(kwargs.get("search_type"))
+                return await super().vector_search(**kwargs)
+
+            async def invoke_rerank(self, rerank_model_uuid, query, documents, top_k=None):
+                self.rerank_documents = list(documents)
+                self.rerank_top_k = top_k
+                return [{"index": 0, "relevance_score": 0.9}]
+
+        balanced_plugin = PresetPlugin()
+        await attach_installation_state(balanced_plugin)
+        engine.plugin = balanced_plugin
+        await engine.retrieve(
+            RetrievalContext(
+                query="q",
+                knowledge_base_id="kb1",
+                creation_settings={"embedding_model_uuid": "emb1", "index_type": "chunk"},
+                retrieval_settings={"retrieval_preset": "balanced"},
+            )
+        )
+        self.assertEqual(balanced_plugin.search_modes, [SearchType.HYBRID])
+        self.assertEqual(balanced_plugin.search_top_k, 8)
+        self.assertEqual(balanced_plugin.rerank_documents, [])
+
+        hp_plugin = PresetPlugin()
+        await attach_installation_state(hp_plugin)
+        engine.plugin = hp_plugin
+        await engine.retrieve(
+            RetrievalContext(
+                query="q",
+                knowledge_base_id="kb1",
+                creation_settings={"embedding_model_uuid": "emb1", "index_type": "chunk"},
+                retrieval_settings={
+                    "retrieval_preset": "high_precision",
+                    "rerank_model_uuid": "rerank1",
+                },
+            )
+        )
+        self.assertEqual(hp_plugin.rerank_top_k, 8)
+        self.assertEqual(len(hp_plugin.rerank_documents), 24)
+
+    async def test_llm_rerank_preserves_passages_up_to_800_chars(self):
+        from components.knowledge_engine.rerank import llm_rerank
+
+        captured = {}
+
+        class LLMPlugin:
+            async def invoke_llm(self, llm_uuid, messages):
+                captured["prompt"] = messages[0].content
+                return type("Resp", (), {"content": "0"})()
+
+        long_passage = "A" * 500 + " TARGET_TAIL_DETAIL"
+        results = [{"id": "c0", "metadata": {"text": long_passage}}]
+        await llm_rerank(LLMPlugin(), "llm1", "detail", results, top_k=1)
+        self.assertIn("TARGET_TAIL_DETAIL", captured["prompt"])
 
 
 class LangRAGFenceTests(unittest.IsolatedAsyncioTestCase):

@@ -17,10 +17,15 @@ from langbot_plugin.runtime.bounded_executor import run_blocking_with_backpressu
 logger = logging.getLogger(__name__)
 
 
+class _PeerEOF(ConnectionClosedError):
+    pass
+
+
 class StdioConnection(connection.Connection):
     """The connection for Stdio connections."""
 
     process: asyncio.subprocess.Process | None = None
+    expecting_eof: bool = False
 
     def __init__(
         self,
@@ -143,37 +148,46 @@ class StdioConnection(connection.Connection):
             )
 
             if self._process_exit_task is not None and self._process_exit_task in done:
-                raise ConnectionClosedError("Connection closed")
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    self._process_exit_task.result()
+                raise _PeerEOF("Connection closed")
 
             if read_task in done:
-                s_bytes = read_task.result()
+                try:
+                    s_bytes = read_task.result()
+                except Exception as exc:
+                    if self.expecting_eof:
+                        raise _PeerEOF("Connection closed during shutdown") from exc
+                    raise
                 if not s_bytes:
                     # EOF received - connection is closed
                     if self._process_exit_task is not None:
                         if self._process_exit_task.done():
                             await self._process_exit_task
-                            raise ConnectionClosedError(
-                                "标准输出流已关闭，子进程已退出。"
-                            )
+                            raise _PeerEOF("标准输出流已关闭，子进程已退出。")
                         else:
-                            raise ConnectionClosedError("标准输出流意外关闭。")
+                            raise _PeerEOF("标准输出流意外关闭。")
                     else:
                         # process is None but still received EOF - connection is closed
-                        raise ConnectionClosedError("标准输出流已关闭。")
+                        raise _PeerEOF("标准输出流已关闭。")
                 try:
                     return s_bytes.decode("utf-8").strip()
                 except UnicodeDecodeError:
                     logger.warning("Skipping non-UTF-8 output on stdio connection")
                     return ""
 
+            if self.expecting_eof:
+                raise _PeerEOF("Connection closed during shutdown")
             raise ConnectionClosedError("Unexpected error in reading")
         finally:
             # If process.wait() wins, or this receive is cancelled, the pending
             # readline task must not outlive its connection.
             if not read_task.done():
                 read_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                with contextlib.suppress(asyncio.CancelledError, Exception):
                     await read_task
+            elif not read_task.cancelled():
+                read_task.exception()
 
     async def receive(self) -> str:
         """Receive message with chunked message support."""
@@ -291,10 +305,14 @@ class StdioConnection(connection.Connection):
                     logger.warning("Skipping non-JSON output on stdio connection")
 
         except Exception as e:
-            logger.error(f"Error receiving message: {e}")
+            if self.expecting_eof and isinstance(e, _PeerEOF):
+                logger.info("Stdio peer closed during shutdown")
+            else:
+                logger.error(f"Error receiving message: {e}")
             raise ConnectionClosedError("Connection closed")
 
     async def close(self) -> None:
+        self.expecting_eof = True
         self.stdin.close()
         wait_closed = getattr(self.stdin, "wait_closed", None)
         if wait_closed is not None:

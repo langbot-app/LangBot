@@ -258,7 +258,6 @@ def test_image_upgrade_preserves_content_and_plugin_grants(image_instance, tmp_p
     config = yaml.safe_load(config_path.read_text())
     config['storage'].update(use='persistent', content={'backend': 'database'}, migration={'require_source': True})
     config['skills'].update(persistence='database', migration={'require_source': True})
-    config['box']['file_transfer_mode'] = 'network'
     config['plugin']['enable'] = True
     config_path.write_text(yaml.safe_dump(config))
     current = image.start(os.environ['LANGBOT_IMAGE_CANDIDATE'], 'candidate')
@@ -317,5 +316,6 @@ def test_candidate_image_fresh_template_defaults(image_instance):
     config = yaml.safe_load((image.root / 'data/config.yaml').read_text())
     assert config['storage']['use'] == 'persistent'
     assert config['skills']['persistence'] == 'database'
-    assert config['box']['file_transfer_mode'] == 'network'
+    assert 'file_transfer_mode' not in config['box']
+    assert 'workspace_mode' not in config['box']
     assert candidate.client.get('/api/v1/system/info').status_code == 200

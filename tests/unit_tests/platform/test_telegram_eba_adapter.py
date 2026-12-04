@@ -761,6 +761,51 @@ async def test_stream_completion_delivers_attachments_once(with_text):
 
 
 @pytest.mark.asyncio
+async def test_stream_final_edit_ignores_message_not_modified():
+    adapter = make_adapter()
+    bot = SimpleNamespace(
+        send_message=AsyncMock(return_value=SimpleNamespace(message_id=900)),
+        edit_message_text=AsyncMock(
+            side_effect=telegram.error.BadRequest(
+                'Message is not modified: specified new message content and reply markup are exactly '
+                'the same as a current content and reply markup of the message'
+            )
+        ),
+    )
+    object.__setattr__(adapter, 'bot', bot)
+    adapter.msg_stream_id['stream'] = ('message', 999, True)
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+    chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=2, tool_calls=None)
+    chain = platform_message.MessageChain([platform_message.Plain(text='same answer')])
+
+    await adapter.reply_message_chunk(source, chunk, chain, is_final=True)
+
+    bot.edit_message_text.assert_awaited_once()
+    assert 'stream' not in adapter.msg_stream_id
+
+
+@pytest.mark.asyncio
+async def test_stream_edit_still_raises_other_bad_requests():
+    adapter = make_adapter()
+    bot = SimpleNamespace(
+        send_message=AsyncMock(return_value=SimpleNamespace(message_id=900)),
+        edit_message_text=AsyncMock(side_effect=telegram.error.BadRequest('Message to edit not found')),
+    )
+    object.__setattr__(adapter, 'bot', bot)
+    adapter.msg_stream_id['stream'] = ('message', 999, True)
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+    chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=2, tool_calls=None)
+    chain = platform_message.MessageChain([platform_message.Plain(text='answer')])
+
+    with pytest.raises(telegram.error.BadRequest, match='not found'):
+        await adapter.reply_message_chunk(source, chunk, chain, is_final=True)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('reply', [False, True])
 async def test_telegram_send_returns_message_result(reply):
     adapter = make_adapter()
@@ -916,3 +961,45 @@ async def test_attachment_only_completion_removes_thinking_placeholder():
     )
     adapter.bot.delete_message.assert_awaited_once_with(chat_id=123, message_id=999)
     assert 'stream' not in adapter.msg_stream_id
+
+
+class _LimitedBot:
+    """Reject texts over the sendMessage limit with the error Telegram returns."""
+
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, **args):
+        if len(args['text'].encode('utf-16-le')) // 2 > 4096:
+            raise telegram.error.BadRequest('Message is too long')
+        self.sent.append(args)
+        return SimpleNamespace(message_id=len(self.sent))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('unit', ['a line of text\n', 'x', '😀'])
+async def test_text_over_the_telegram_limit_is_split_without_losing_content(unit):
+    adapter = make_adapter()
+    bot = _LimitedBot()
+    object.__setattr__(adapter, 'bot', bot)
+    text = unit * (9000 // len(unit))
+
+    result = await adapter._send_to_target(
+        '123', platform_message.MessageChain([platform_message.Plain(text=text)]), reply_to_message_id=7
+    )
+
+    assert ''.join(args['text'] for args in bot.sent) == text
+    assert len(bot.sent) > 1
+    assert [args.get('reply_to_message_id') for args in bot.sent] == [7] + [None] * (len(bot.sent) - 1)
+    assert result.raw['message_ids'] == list(range(1, len(bot.sent) + 1))
+
+
+@pytest.mark.asyncio
+async def test_other_bad_requests_are_not_split():
+    adapter = make_adapter()
+    bot = SimpleNamespace(send_message=AsyncMock(side_effect=telegram.error.BadRequest('Chat not found')))
+    object.__setattr__(adapter, 'bot', bot)
+
+    with pytest.raises(telegram.error.BadRequest, match='Chat not found'):
+        await adapter._send_text({'chat_id': 1}, 'hello')
+    bot.send_message.assert_awaited_once()

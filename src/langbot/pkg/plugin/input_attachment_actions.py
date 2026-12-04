@@ -11,7 +11,7 @@ from typing import Any
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Action
 from langbot_plugin.runtime.io.handler import ActionResponse
 
-from ..agent.runner import input_media
+from ..agent.runner import input_media, input_spool
 from ..api.context import PrincipalContext, PrincipalType
 from ..box.runner import input_files
 from ..i18n import t
@@ -45,7 +45,39 @@ def register(h):
         if lock is None:
             lock = asyncio.Lock()
             object.__setattr__(query, '_input_attachment_lock', lock)
+        chunked = not render and data.get('offset') is not None
+        if chunked:
+            offset, length = data['offset'], data.get('length') or input_spool.MAX_CHUNK_BYTES
+            if type(offset) is not int or offset < 0 or type(length) is not int or length < 1:
+                return ActionResponse.error('offset and length must be non-negative and positive integers')
         async with lock:
+            if getattr(query, '_run_files_closing', False):
+                return ActionResponse.error('The current execution context has expired')
+            # Inputs uploaded through the API are stored Artifacts, already bounded below.
+            if chunked and ref not in getattr(query, '_input_artifact_ids', frozenset()):
+                component = input_files(query).get(ref)
+                if component is None:
+                    return ActionResponse.error(f'Unknown input attachment reference: {ref}')
+                try:
+                    spooled, payload = await input_spool.spool_for(query).read(
+                        ref,
+                        component,
+                        getattr(query, 'adapter', None),
+                        offset,
+                        min(length, input_spool.MAX_CHUNK_BYTES),
+                    )
+                except input_spool.SpoolError as exc:
+                    return ActionResponse.error(f'Input attachment {ref} cannot be read: {exc}')
+                return ActionResponse.success(
+                    {
+                        'ref': ref,
+                        'name': getattr(component, 'name', None) or None,
+                        'mime_type': spooled.mime_type,
+                        'size': spooled.size,
+                        'content': base64.b64encode(payload).decode('ascii'),
+                        'offset': offset,
+                    }
+                )
             already_read = getattr(query, '_input_attachment_read_bytes', 0)
             remaining = input_media.MAX_RUN_READ_BYTES - already_read
             materialized = getattr(query, '_input_materialized_refs', set())
@@ -117,15 +149,19 @@ def register(h):
                     return ActionResponse.error(t('Input attachment content budget for this run is exhausted'))
                 object.__setattr__(query, '_input_content_read_bytes', returned_bytes + output_size)
                 return ActionResponse.success({'contents': contents})
-            return ActionResponse.success(
-                {
-                    'ref': ref,
-                    'name': metadata['name'],
-                    'mime_type': metadata['mime_type'],
-                    'size': len(payload),
-                    'content': base64.b64encode(payload).decode('ascii'),
-                }
-            )
+            result = {
+                'ref': ref,
+                'name': metadata['name'],
+                'mime_type': metadata['mime_type'],
+                'size': len(payload),
+                'content': base64.b64encode(payload).decode('ascii'),
+            }
+            if chunked:
+                # Artifacts are at most 10 MiB: the whole payload is one chunk.
+                if offset:
+                    return ActionResponse.error('Attachment offset is past the end of the file')
+                result['offset'] = 0
+            return ActionResponse.success(result)
 
     @h.action(Action.READ_INPUT_ATTACHMENT)
     async def read_input_attachment(data: dict[str, Any]) -> ActionResponse:

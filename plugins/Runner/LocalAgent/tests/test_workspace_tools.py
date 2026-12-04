@@ -26,6 +26,8 @@ from pkg.agent_core.types import ToolCallRequest
 from pkg.config import get_workspace_direct_threshold
 from pkg.workspace_tools import (
     WorkspaceToolsManager,
+    build_domains_from_operations,
+    normalize_operation,
     operation_id_to_tool_name,
     tool_name_to_operation_id,
 )
@@ -199,6 +201,37 @@ def test_tool_name_bidirectional_mapping():
         assert len(tool_name) <= 64
         reversed_op_id = tool_name_to_operation_id(tool_name)
         assert reversed_op_id == op_id
+
+
+def test_domain_overview_uses_host_metadata_and_generic_fallback():
+    operations = [
+        normalize_operation(
+            {
+                "id": "artifact.get",
+                "domain": "artifact",
+                "domain_label": {"zh_Hans": "资产", "en_US": "Artifact"},
+                "domain_summary": "Create and access caller-owned files.",
+            }
+        ),
+        normalize_operation({"id": "future.list", "domain": "future"}),
+    ]
+
+    domains = build_domains_from_operations(operations)
+
+    assert domains == [
+        {
+            "domain": "artifact",
+            "label": {"zh_Hans": "资产", "en_US": "Artifact"},
+            "summary": "Create and access caller-owned files.",
+            "count": 1,
+        },
+        {
+            "domain": "future",
+            "label": {"zh_Hans": "future", "en_US": "Future"},
+            "summary": "",
+            "count": 1,
+        },
+    ]
 
 
 # ==============================================================================

@@ -8,6 +8,7 @@ import type {
 import type {
   ContentSubmissionResult,
   LibraryPrompt,
+  LibraryWorkflow,
   MCPSharePreview,
   MyContentSubmission,
   SpaceOwnedItem,
@@ -16,6 +17,7 @@ import type {
   ShareFinding,
   ShareMetadata,
   SpaceShareContext,
+  WorkflowSharePreview,
 } from '@/app/infra/entities/space-share';
 import type {
   WorkspaceSandboxSettings,
@@ -23,6 +25,7 @@ import type {
 } from '@/app/infra/entities/workspace';
 import { BaseHttpClient, type RequestConfig } from './BaseHttpClient';
 import { notifyAfterModelConfigurationChange } from './modelConfigEvents';
+import type { ComponentManifest } from '@/app/infra/entities/common';
 import type {
   PipelineMigrationPreview,
   PipelineMigrationRequest,
@@ -32,6 +35,7 @@ import type {
   InflightFrame,
   ExecutionDetail,
   ExecutionListResult,
+  ExecutionHandlingFilter,
   ExecutionModeFilter,
   ExecutionSource,
   ExecutionSourceFilter,
@@ -63,6 +67,7 @@ import {
   ApiRespPluginConfig,
   ApiRespExtensions,
   AsyncTaskCreatedResp,
+  GithubRefsResp,
   ApiRespSystemInfo,
   ApiRespAsyncTasks,
   ApiRespUserToken,
@@ -70,6 +75,7 @@ import {
   GetPipelineMetadataResponseData,
   GetAgentMetadataResponseData,
   AgentPlatformTool,
+  WorkflowOperation,
   WorkspaceOperationItem,
   DomainMeta,
   AsyncTask,
@@ -108,15 +114,36 @@ import {
   RagMigrationStatusResp,
   ApiRespTools,
   ApiRespToolDetail,
+  ApiRespWorkflows,
+  ApiRespWorkflow,
+  DataTable,
+  DataTableColumn,
+  DataTableFilter,
+  DataTableRow,
+  DataTableValue,
+  WorkflowVersion,
+  ApiRespWorkflowExecutions,
+  ApiRespWorkflowExecution,
+  ApiRespWorkflowTest,
+  AssistantRecordSettings,
+  AssistantSandboxState,
+  CreateWorkflowRequest,
+  UpdateWorkflowRequest,
+  WorkflowTestRequest,
   Skill,
   ApiRespSkills,
   ApiRespSkill,
   BotRouteDryRunRequest,
   BotRouteDryRunResult,
   BotEventRouteStatusResponse,
+  UpgradeChecksResponse,
   ApiRespLangBotModelAvailability,
 } from '@/app/infra/entities/api';
-import { Plugin } from '@/app/infra/entities/plugin';
+import {
+  Plugin,
+  PluginCompatibility,
+  PluginWebhook,
+} from '@/app/infra/entities/plugin';
 import type {
   PluginLogEntry,
   PluginSpaceUploadConfig,
@@ -130,6 +157,7 @@ import { GetBotLogsRequest } from '@/app/infra/http/requestParam/bots/GetBotLogs
 import { GetBotLogsResponse } from '@/app/infra/http/requestParam/bots/GetBotLogsResponse';
 import type {
   CurrentWorkspace,
+  MessageQuota,
   Workspace,
   WorkspaceInvitation,
   WorkspaceInvitationDelivery,
@@ -145,12 +173,98 @@ import type {
   OperationLogPage,
   OperationLogQuery,
 } from '@/app/infra/entities/operation-log';
+import type {
+  SchedulePreview,
+  ScheduleActionType,
+  ScheduleOwnerType,
+  ScheduleStatus,
+  ScheduledTask,
+  ScheduledTaskRun,
+} from '@/app/infra/entities/schedule';
 
 /**
  * 后端服务客户端
  * 负责与后端 API 的所有交互
  */
 export class BackendClient extends BaseHttpClient {
+  // ============ Scheduled tasks API ============
+  public getSchedules(
+    params: {
+      status?: ScheduleStatus;
+      owner_type?: ScheduleOwnerType;
+      action_type?: ScheduleActionType;
+      include_archived?: boolean;
+    } = {},
+  ): Promise<{ schedules: ScheduledTask[] }> {
+    return this.get('/api/v1/schedules', params);
+  }
+
+  public getSchedule(uuid: string): Promise<ScheduledTask> {
+    return this.get(`/api/v1/schedules/${encodeURIComponent(uuid)}`);
+  }
+
+  public createSchedule(
+    payload: Record<string, unknown>,
+  ): Promise<ScheduledTask> {
+    return this.post('/api/v1/schedules', payload);
+  }
+
+  public updateSchedule(
+    uuid: string,
+    payload: Record<string, unknown>,
+  ): Promise<ScheduledTask> {
+    return this.put(`/api/v1/schedules/${encodeURIComponent(uuid)}`, payload);
+  }
+
+  public deleteSchedule(uuid: string): Promise<{ deleted: boolean }> {
+    return this.delete(`/api/v1/schedules/${encodeURIComponent(uuid)}`);
+  }
+
+  public previewSchedule(
+    payload: Record<string, unknown>,
+  ): Promise<SchedulePreview> {
+    return this.post('/api/v1/schedules/preview', payload);
+  }
+
+  public pauseSchedule(uuid: string): Promise<ScheduledTask> {
+    return this.post(`/api/v1/schedules/${encodeURIComponent(uuid)}/pause`, {});
+  }
+
+  public resumeSchedule(uuid: string, run_at?: string): Promise<ScheduledTask> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}/resume`,
+      run_at ? { run_at } : {},
+    );
+  }
+
+  public archiveSchedule(uuid: string): Promise<ScheduledTask> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}/archive`,
+      {},
+    );
+  }
+
+  public triggerSchedule(uuid: string): Promise<ScheduledTaskRun> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}/trigger`,
+      {},
+    );
+  }
+
+  public getScheduleRuns(uuid: string): Promise<{ runs: ScheduledTaskRun[] }> {
+    return this.get(`/api/v1/schedules/${encodeURIComponent(uuid)}/runs`);
+  }
+
+  public cancelScheduleRun(
+    scheduleUuid: string,
+    runUuid: string,
+  ): Promise<ScheduledTaskRun> {
+    return this.post(
+      `/api/v1/schedules/${encodeURIComponent(scheduleUuid)}/runs/${encodeURIComponent(runUuid)}/cancel`,
+      {},
+    );
+  }
+
   public getWorkspaceSandbox(
     refresh = false,
   ): Promise<WorkspaceSandboxSettings> {
@@ -195,6 +309,19 @@ export class BackendClient extends BaseHttpClient {
 
   public setWorkspaceLanguage(language: string): Promise<{ language: string }> {
     return this.put('/api/v1/workspaces/current/language', { language });
+  }
+
+  public getWorkspaceTimezone(): Promise<{
+    timezone: string;
+    configured: boolean;
+  }> {
+    return this.get('/api/v1/workspaces/current/timezone');
+  }
+
+  public setWorkspaceTimezone(
+    timezone: string,
+  ): Promise<{ timezone: string; configured: boolean }> {
+    return this.put('/api/v1/workspaces/current/timezone', { timezone });
   }
 
   constructor(baseURL: string) {
@@ -568,6 +695,13 @@ export class BackendClient extends BaseHttpClient {
     return this.post(`/api/v1/agents/${uuid}/debug`, payload);
   }
 
+  public debugCommandProcessor(
+    uuid: string,
+    text: string,
+  ): Promise<import('../entities/api').CommandDebugResult> {
+    return this.post(`/api/v1/agents/${uuid}/debug`, { text });
+  }
+
   public async streamDebugAgent(
     uuid: string,
     payload: Parameters<BackendClient['debugAgent']>[1],
@@ -621,7 +755,13 @@ export class BackendClient extends BaseHttpClient {
       revision: number;
       text?: string;
       approved?: boolean;
+      choices?: Record<string, string>;
+      continue_run?: boolean;
       model_uuid?: string;
+      /** The tab asking, so pages open there. */
+      viewer?: string;
+      /** The page it was sent from. */
+      page?: object;
     },
     onEvent: (event: { kind: string; data: unknown }) => void,
     signal: AbortSignal,
@@ -724,6 +864,7 @@ export class BackendClient extends BaseHttpClient {
   public getPipelineExtensions(uuid: string): Promise<{
     available_platform_tools?: AgentPlatformTool[];
     allowed_platform_tools?: string[];
+    allow_reminders?: boolean;
     enable_all_plugins: boolean;
     enable_all_mcp_servers: boolean;
     enable_all_skills: boolean;
@@ -770,6 +911,7 @@ export class BackendClient extends BaseHttpClient {
     mcp_resource_agent_read_enabled?: boolean,
     workspace_operations?: string[],
     allowed_platform_tools?: string[],
+    allow_reminders?: boolean,
   ): Promise<object> {
     const payload: Record<string, unknown> = {
       bound_plugins,
@@ -790,6 +932,9 @@ export class BackendClient extends BaseHttpClient {
     }
     if (allowed_platform_tools !== undefined) {
       payload.allowed_platform_tools = allowed_platform_tools;
+    }
+    if (allow_reminders !== undefined) {
+      payload.allow_reminders = allow_reminders;
     }
     return this.put(`/api/v1/pipelines/${uuid}/extensions`, payload);
   }
@@ -878,12 +1023,54 @@ export class BackendClient extends BaseHttpClient {
     return this.get(`/api/v1/platform/bots/${uuid}`);
   }
 
+  public getBuiltinCommands(): Promise<{
+    commands: import('../entities/api').BuiltinCommandDescriptor[];
+  }> {
+    return this.get('/api/v1/platform/bots/_/builtin-commands');
+  }
+
+  public getMessagePolicyMetadata(): Promise<
+    import('../entities/api').MessagePolicyMetadata
+  > {
+    return this.get('/api/v1/platform/bots/_/message-policy/metadata');
+  }
+
+  public getBotPluginRegistrations(
+    uuid: string,
+    options: { routeId?: string; includeDisabled?: boolean } = {},
+  ): Promise<import('../entities/api').ApiRespPluginRegistrations> {
+    const params = new URLSearchParams();
+    if (options.routeId) params.set('route_id', options.routeId);
+    if (options.includeDisabled) params.set('include_disabled', '1');
+    const query = params.toString();
+    return this.get(
+      `/api/v1/platform/bots/${uuid}/plugin-registrations${query ? `?${query}` : ''}`,
+    );
+  }
+
+  public syncBotPlatformCommands(
+    uuid: string,
+  ): Promise<import('../entities/api').PlatformCommandSync> {
+    return this.post(`/api/v1/bots/${uuid}/platform-commands/sync`, {});
+  }
+
   public createBot(bot: Bot): Promise<{ uuid: string }> {
     return this.post('/api/v1/platform/bots', bot);
   }
 
   public updateBot(uuid: string, bot: Partial<Bot>): Promise<object> {
     return this.put(`/api/v1/platform/bots/${uuid}`, bot);
+  }
+
+  public callBotPlatformApi<T = Record<string, unknown>>(
+    botId: string,
+    action: string,
+    params: Record<string, unknown> = {},
+  ): Promise<T> {
+    return this.post(`/api/v1/platform/bots/${botId}/platform-api`, {
+      action,
+      params,
+    });
   }
 
   public dryRunBotEventRoute(
@@ -894,6 +1081,28 @@ export class BackendClient extends BaseHttpClient {
       `/api/v1/platform/bots/${botId}/event-routes/dry-run`,
       request,
     );
+  }
+
+  public getUpgradeChecks(): Promise<UpgradeChecksResponse> {
+    return this.get('/api/v1/platform/bots/_/upgrade-checks');
+  }
+
+  public runUpgradeCheckAction(
+    id: string,
+    action: string,
+  ): Promise<{ id?: string; action?: string; task_id?: number }> {
+    return this.post('/api/v1/platform/bots/_/upgrade-checks/action', {
+      id,
+      action,
+    });
+  }
+
+  public confirmUpgradeCheck(id: string): Promise<{ confirmed: string[] }> {
+    return this.post('/api/v1/platform/bots/_/upgrade-checks/confirm', { id });
+  }
+
+  public confirmAllUpgradeChecks(): Promise<{ confirmed: string[] }> {
+    return this.post('/api/v1/platform/bots/_/upgrade-checks/confirm-all');
   }
 
   public getBotEventRouteStatuses(
@@ -951,6 +1160,7 @@ export class BackendClient extends BaseHttpClient {
       startTime?: string;
       endTime?: string;
       userQuery?: string;
+      launcherId?: string;
     },
   ): Promise<{
     sessions: Array<{
@@ -981,6 +1191,9 @@ export class BackendClient extends BaseHttpClient {
     }
     if (options.userQuery) {
       queryParams.append('userQuery', options.userQuery);
+    }
+    if (options.launcherId) {
+      queryParams.append('launcherId', options.launcherId);
     }
     return this.get(`/api/v1/monitoring/sessions?${queryParams.toString()}`);
   }
@@ -1137,8 +1350,19 @@ export class BackendClient extends BaseHttpClient {
     return this.get('/api/v1/plugins');
   }
 
+  public getPluginCommands(): Promise<{ commands: ComponentManifest[] }> {
+    return this.get('/api/v1/plugins/commands');
+  }
+
   public getPlugin(author: string, name: string): Promise<ApiRespPlugin> {
     return this.get(`/api/v1/plugins/${author}/${name}`);
+  }
+
+  public getPluginWebhooks(
+    author: string,
+    name: string,
+  ): Promise<{ webhooks: PluginWebhook[] }> {
+    return this.get(`/api/v1/plugins/${author}/${name}/webhooks`);
   }
 
   public getPluginConfig(
@@ -1321,6 +1545,7 @@ export class BackendClient extends BaseHttpClient {
     owner: string,
     repo: string,
     releaseTag: string,
+    allowIncompatible = false,
   ): Promise<AsyncTaskCreatedResp> {
     return this.post('/api/v1/plugins/install/github', {
       asset_id: assetId,
@@ -1328,7 +1553,29 @@ export class BackendClient extends BaseHttpClient {
       owner,
       repo,
       release_tag: releaseTag,
+      ...(allowIncompatible ? { allow_incompatible: true } : {}),
     });
+  }
+
+  public installPluginFromGithubBranch(
+    owner: string,
+    repo: string,
+    ref: string,
+    sourceSubdir: string,
+    allowIncompatible = false,
+  ): Promise<AsyncTaskCreatedResp> {
+    return this.post('/api/v1/plugins/install/github', {
+      source_type: 'branch',
+      owner,
+      repo,
+      ref,
+      source_subdir: sourceSubdir,
+      ...(allowIncompatible ? { allow_incompatible: true } : {}),
+    });
+  }
+
+  public getGithubRefs(repoUrl: string): Promise<GithubRefsResp> {
+    return this.post('/api/v1/plugins/github/refs', { repo_url: repoUrl });
   }
 
   public getGithubReleases(repoUrl: string): Promise<{
@@ -1375,9 +1622,15 @@ export class BackendClient extends BaseHttpClient {
     });
   }
 
-  public installPluginFromLocal(file: File): Promise<AsyncTaskCreatedResp> {
+  public installPluginFromLocal(
+    file: File,
+    allowIncompatible = false,
+  ): Promise<AsyncTaskCreatedResp> {
     const formData = new FormData();
     formData.append('file', file);
+    if (allowIncompatible) {
+      formData.append('allow_incompatible', 'true');
+    }
     return this.postFile('/api/v1/plugins/install/local', formData);
   }
 
@@ -1397,6 +1650,8 @@ export class BackendClient extends BaseHttpClient {
     component_counts: Record<string, number>;
     requirements: string[];
     file_count: number;
+    /** Absent on Core builds that predate version compatibility. */
+    compatibility?: PluginCompatibility;
   }> {
     const formData = new FormData();
     formData.append('file', file);
@@ -1711,6 +1966,15 @@ export class BackendClient extends BaseHttpClient {
     return this.get('/api/v1/space-share/prompts/library', params);
   }
 
+  public getLibraryPrompt(
+    author: string,
+    name: string,
+  ): Promise<{ prompt: LibraryPrompt }> {
+    return this.get(
+      `/api/v1/space-share/prompts/library/${encodeURIComponent(author)}/${encodeURIComponent(name)}`,
+    );
+  }
+
   public trackLibraryPromptUse(
     author: string,
     name: string,
@@ -1794,6 +2058,61 @@ export class BackendClient extends BaseHttpClient {
   ): Promise<ContentSubmissionResult> {
     return this.post(
       `/api/v1/space-share/mcp/${encodeURIComponent(serverName)}`,
+      payload,
+    );
+  }
+
+  // ---------------- workflow templates (LANG-816) ----------------
+  public listLibraryWorkflows(params: {
+    q?: string;
+    tags?: string;
+    trigger?: string;
+    sort?: string;
+    page?: number;
+    page_size?: number;
+  }): Promise<{ workflows: LibraryWorkflow[]; total: number }> {
+    return this.get('/api/v1/space-share/workflows/library', params);
+  }
+
+  public getLibraryWorkflow(
+    author: string,
+    name: string,
+  ): Promise<{ workflow: LibraryWorkflow }> {
+    return this.get(
+      `/api/v1/space-share/workflows/library/${encodeURIComponent(author)}/${encodeURIComponent(name)}`,
+    );
+  }
+
+  public trackLibraryWorkflowUse(
+    author: string,
+    name: string,
+    unfilled: boolean,
+  ): Promise<object> {
+    return this.post(
+      `/api/v1/space-share/workflows/library/${encodeURIComponent(author)}/${encodeURIComponent(name)}/use`,
+      { unfilled },
+    );
+  }
+
+  public previewWorkflowShare(
+    workflowUuid: string,
+    language: string,
+  ): Promise<WorkflowSharePreview> {
+    return this.post(
+      `/api/v1/space-share/workflows/${encodeURIComponent(workflowUuid)}/preview`,
+      { language },
+    );
+  }
+
+  public shareWorkflow(
+    workflowUuid: string,
+    payload: ShareMetadata & {
+      language: string;
+      acknowledge_warnings?: boolean;
+    },
+  ): Promise<ContentSubmissionResult> {
+    return this.post(
+      `/api/v1/space-share/workflows/${encodeURIComponent(workflowUuid)}`,
       payload,
     );
   }
@@ -2158,6 +2477,10 @@ export class BackendClient extends BaseHttpClient {
     return this.get('/api/v1/workspaces/current');
   }
 
+  public getMessageQuota(): Promise<MessageQuota> {
+    return this.get('/api/v1/workspaces/current/message-quota');
+  }
+
   public getWorkspace(
     workspaceUuid: string,
   ): Promise<{ workspace: Workspace }> {
@@ -2516,6 +2839,7 @@ export class BackendClient extends BaseHttpClient {
       start_time: string;
       platform?: string;
       user_id?: string;
+      user_name?: string;
     }>;
     errors: Array<{
       id: string;
@@ -2606,6 +2930,7 @@ export class BackendClient extends BaseHttpClient {
     status?: string[];
     source?: ExecutionSourceFilter;
     mode?: ExecutionModeFilter;
+    handling?: ExecutionHandlingFilter;
     startTime?: string;
     endTime?: string;
     limit?: number;
@@ -2641,6 +2966,9 @@ export class BackendClient extends BaseHttpClient {
     }
     if (params.offset) {
       queryParams.append('offset', params.offset.toString());
+    }
+    if (params.handling && params.handling !== 'all') {
+      queryParams.append('handling', params.handling);
     }
 
     return this.get(`/api/v1/monitoring/executions?${queryParams.toString()}`);
@@ -2808,6 +3136,172 @@ export class BackendClient extends BaseHttpClient {
     }>;
   }): Promise<object> {
     return this.post('/api/v1/survey/feedback', data);
+  }
+
+  public getWorkflows(): Promise<ApiRespWorkflows> {
+    return this.get('/api/v1/workflows');
+  }
+  public getWorkflow(uuid: string): Promise<ApiRespWorkflow> {
+    return this.get(`/api/v1/workflows/${uuid}`);
+  }
+  public createWorkflow(
+    workflow: CreateWorkflowRequest,
+  ): Promise<ApiRespWorkflow> {
+    return this.post('/api/v1/workflows', workflow);
+  }
+  public updateWorkflow(
+    uuid: string,
+    workflow: UpdateWorkflowRequest,
+  ): Promise<ApiRespWorkflow> {
+    return this.put(`/api/v1/workflows/${uuid}`, workflow);
+  }
+  public deleteWorkflow(uuid: string): Promise<object> {
+    return this.delete(`/api/v1/workflows/${uuid}`);
+  }
+  public copyWorkflow(uuid: string): Promise<ApiRespWorkflow> {
+    return this.post(`/api/v1/workflows/${uuid}/copy`);
+  }
+  public testWorkflow(
+    uuid: string,
+    input: WorkflowTestRequest,
+  ): Promise<ApiRespWorkflowTest> {
+    return this.post(`/api/v1/workflows/${uuid}/test`, input);
+  }
+  public getAssistantRecordSettings(): Promise<AssistantRecordSettings> {
+    return this.get('/api/v1/assistant/records/settings');
+  }
+  public setAssistantRecordSettings(
+    retentionDays: number,
+  ): Promise<AssistantRecordSettings> {
+    return this.put('/api/v1/assistant/records/settings', {
+      retention_days: retentionDays,
+    });
+  }
+  /** Every member's assistant turns started in the range, as JSON Lines. */
+  public async exportAssistantRecords(range: {
+    since?: string;
+    until?: string;
+  }): Promise<Blob> {
+    const response = await this.instance.get<Blob>(
+      '/api/v1/assistant/records/export',
+      { params: range, responseType: 'blob', timeout: 300_000 },
+    );
+    return response.data;
+  }
+  public getAssistantSandbox(): Promise<AssistantSandboxState> {
+    return this.get('/api/v1/assistant/sandbox');
+  }
+  public updateAssistantSandbox(settings: {
+    enabled?: boolean;
+    network?: boolean;
+  }): Promise<AssistantSandboxState> {
+    return this.put('/api/v1/assistant/sandbox', settings);
+  }
+  public resetAssistantSandbox(): Promise<AssistantSandboxState> {
+    return this.post(
+      '/api/v1/assistant/sandbox/reset',
+      {},
+      { timeout: 180_000 },
+    );
+  }
+  public getWorkflowNodeTypes(): Promise<{
+    node_types: { type: string; available?: boolean; reason?: string }[];
+    platform_tools?: AgentPlatformTool[];
+    operations?: WorkflowOperation[];
+  }> {
+    return this.get('/api/v1/workflows/_/node-types');
+  }
+  public getWorkflowExecutions(
+    uuid: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<ApiRespWorkflowExecutions> {
+    return this.get(
+      `/api/v1/workflows/${uuid}/executions?limit=${limit}&offset=${offset}`,
+    );
+  }
+  public getWorkflowVersions(
+    uuid: string,
+  ): Promise<{ versions: WorkflowVersion[] }> {
+    return this.get(`/api/v1/workflows/${uuid}/versions`);
+  }
+  public getWorkflowVersion(
+    uuid: string,
+    version: number,
+  ): Promise<{ version: WorkflowVersion }> {
+    return this.get(`/api/v1/workflows/${uuid}/versions/${version}`);
+  }
+  public restoreWorkflowVersion(
+    uuid: string,
+    version: number,
+  ): Promise<ApiRespWorkflow> {
+    return this.post(`/api/v1/workflows/${uuid}/versions/${version}/restore`);
+  }
+  public getDataTables(): Promise<{ tables: DataTable[] }> {
+    return this.get('/api/v1/workflows/_/tables');
+  }
+  public getDataTable(uuid: string): Promise<{ table: DataTable }> {
+    return this.get(`/api/v1/workflows/_/tables/${uuid}`);
+  }
+  public createDataTable(table: {
+    name: string;
+    description?: string;
+    columns: DataTableColumn[];
+  }): Promise<{ table: DataTable }> {
+    return this.post('/api/v1/workflows/_/tables', table);
+  }
+  public updateDataTable(
+    uuid: string,
+    table: { name?: string; description?: string; columns?: DataTableColumn[] },
+  ): Promise<{ table: DataTable }> {
+    return this.put(`/api/v1/workflows/_/tables/${uuid}`, table);
+  }
+  public deleteDataTable(uuid: string): Promise<object> {
+    return this.delete(`/api/v1/workflows/_/tables/${uuid}`);
+  }
+  public queryDataTableRows(
+    uuid: string,
+    query: {
+      filters?: DataTableFilter[];
+      order_by?: string;
+      descending?: boolean;
+      offset?: number;
+      limit?: number;
+    },
+  ): Promise<{ rows: DataTableRow[]; total: number }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/query`, query);
+  }
+  public addDataTableRow(
+    uuid: string,
+    values: Record<string, DataTableValue>,
+  ): Promise<{ row: DataTableRow }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/add`, { values });
+  }
+  public updateDataTableRow(
+    uuid: string,
+    rowId: string,
+    values: Record<string, DataTableValue>,
+  ): Promise<{ rows: DataTableRow[]; count: number }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/update`, {
+      row_id: rowId,
+      values,
+    });
+  }
+  public deleteDataTableRow(
+    uuid: string,
+    rowId: string,
+  ): Promise<{ count: number }> {
+    return this.post(`/api/v1/workflows/_/tables/${uuid}/rows/delete`, {
+      row_id: rowId,
+    });
+  }
+  public getWorkflowExecution(
+    workflowUuid: string,
+    executionUuid: string,
+  ): Promise<ApiRespWorkflowExecution> {
+    return this.get(
+      `/api/v1/workflows/${workflowUuid}/executions/${executionUuid}`,
+    );
   }
 
   // ============ Skills API ============

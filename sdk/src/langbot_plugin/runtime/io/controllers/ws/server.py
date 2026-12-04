@@ -102,6 +102,7 @@ class WebSocketServerController(Controller):
             self.handle_connection,
             self.host,
             self.port,
+            compression=None,
             max_size=MAX_MESSAGE_BYTES,
             process_request=authenticate_request,
             logger=protocol_logger,

@@ -25,6 +25,7 @@ class CoverageWorkflowTests(unittest.TestCase):
             ('3.11', True, ['tests/unit_tests', 'tests/smoke']),
             ('3.12', True, ['tests/unit_tests', 'tests/smoke']),
             ('3.13', True, ['tests/unit_tests', 'tests/smoke']),
+            ('3.14', True, ['tests/unit_tests', 'tests/smoke']),
             ('3.12', False, ['tests/smoke', 'tests/unit_tests/platform']),
         ]
         for version, full, targets in cases:
@@ -80,6 +81,10 @@ class CoverageWorkflowTests(unittest.TestCase):
             select_core_tests(['tests/integration/persistence/test_migrations_postgres.py'], False, ROOT),
             (['tests/smoke'], ['tests/integration/persistence']),
         )
+        self.assertEqual(
+            select_core_tests(['tests/integration/box/test_box_integration.py'], False, ROOT),
+            (['tests/smoke'], []),
+        )
         for paths in ([], ['src/langbot/new_boundary.py'], ['tests/integration/persistence/test_removed.py']):
             with self.subTest(paths=paths):
                 self.assertEqual(select_core_tests(paths, False, ROOT), FULL)
@@ -123,14 +128,14 @@ class CoverageWorkflowTests(unittest.TestCase):
     def test_p0_image_covers_image_inputs_without_enabling_other_suites(self):
         import runpy
 
-        select = runpy.run_path(str(ROOT / 'scripts/p0_acceptance_scope.py'))['select']
+        select = runpy.run_path(str(ROOT / 'scripts/build/p0_acceptance_scope.py'))['select']
         for path in (
             'web/package.json',
             'web/pnpm-lock.yaml',
             '.github/actions/classify-test-changes/action.yml',
             '.github/actions/classify-test-changes/classify.py',
-            'scripts/stamp_build_revision.py',
-            'scripts/check_core_artifacts.py',
+            'scripts/build/stamp_build_revision.py',
+            'scripts/build/check_core_artifacts.py',
             'Dockerfile',
         ):
             with self.subTest(path=path):
@@ -184,14 +189,138 @@ class CoverageWorkflowTests(unittest.TestCase):
                 self.assertIn("matrix.python-version == '3.12'", guard)
                 self.assertIn("needs.plan.outputs.runtime_contracts == 'true'", guard)
 
+    def test_pr_api_contracts_use_core_selection_and_skip_daily_matrix(self):
+        flags = ('CORE', 'CORE_FULL', 'SDK', 'COMPATIBILITY', 'PERSISTENCE', 'PERMISSIONS', 'BOX', 'FRONTEND')
+        cases = [
+            ('pull_request', ['src/langbot/pkg/api/http/controller/groups/skills.py'], {'CORE'}, True),
+            ('pull_request', ['tools/capabilities/api_resources.py'], set(flags), True),
+            ('pull_request', [], set(flags), True),
+            ('pull_request', ['docs/index.mdx'], set(), False),
+            ('schedule', [], set(flags), False),
+            ('workflow_dispatch', [], set(flags), False),
+        ]
+        for event, paths, selected, expected in cases:
+            with self.subTest(event=event, paths=paths), tempfile.NamedTemporaryFile() as output:
+                subprocess.run(
+                    [sys.executable, 'tools/ci_core_tests.py', 'plan'],
+                    cwd=ROOT,
+                    env={
+                        **os.environ,
+                        **{flag: json.dumps(flag in selected) for flag in flags},
+                        'CHANGED_PATHS': json.dumps(paths),
+                        'GITHUB_EVENT_NAME': event,
+                        'GITHUB_OUTPUT': output.name,
+                    },
+                    check=True,
+                    capture_output=True,
+                )
+                results = dict(line.split('=', 1) for line in Path(output.name).read_text().splitlines())
+                self.assertEqual(json.loads(results['selection'])['api-contracts'], expected)
+
+    def test_pr_and_daily_use_the_same_api_command_with_different_modes(self):
+        daily_jobs = yaml.safe_load((ROOT / '.github/workflows/daily-endurance.yml').read_text())['jobs']
+        pr = JOBS['api-contracts']
+        self.assertEqual(pr['needs'], 'plan')
+        self.assertIn("fromJSON(needs.plan.outputs.selection)['api-contracts']", pr['if'])
+        pr_step = pr['steps'][-1]
+        daily_step = daily_jobs['api-contracts']['steps'][-1]
+        self.assertEqual(pr_step['uses'], daily_step['uses'])
+        action = yaml.safe_load((ROOT / pr_step['uses'] / 'action.yml').read_text())
+        command = next(step['run'] for step in action['runs']['steps'] if step.get('id') == 'execute')
+        for caller, expected in (
+            (pr_step, ['--api-fixed-only']),
+            (daily_step, ['--api-seed', '1234', '--collect-coverage']),
+        ):
+            mode = caller.get('with', {}).get('fixed-only', action['inputs']['fixed-only']['default'])
+            collect = caller.get('with', {}).get('collect-coverage', action['inputs']['collect-coverage']['default'])
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    ['bash', '-eo', 'pipefail', '-c', 'uv() { printf \'%s\\n\' "$@"; }\n' + command],
+                    env={**os.environ, 'API_FIXED_ONLY': mode, 'COLLECT_COVERAGE': collect, 'GITHUB_RUN_ID': '1234'},
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                args = result.stdout.splitlines()
+                suite = args.index('--suite')
+                self.assertIn('tools.runners.regression_ci', args)
+                self.assertEqual(args[suite + 1 : args.index('--lbctl')], ['api', *expected])
+
+    def test_daily_fuzz_seed_and_standalone_coverage(self):
+        jobs = yaml.safe_load((ROOT / '.github/workflows/daily-endurance.yml').read_text())['jobs']
+        job = jobs['fuzz-contracts']
+        self.assertNotIn('needs', job)
+        command = next(step['run'] for step in job['steps'] if step.get('id') == 'execute')
+        with tempfile.TemporaryDirectory() as directory:
+            capture = 'uv() { printf "%s\\n" "$*" >> calls.txt; }\n'
+            subprocess.run(
+                ['bash', '-e', '-c', capture + command],
+                cwd=directory,
+                check=True,
+                env={**os.environ, 'GITHUB_RUN_ID': '123456', 'LBCTL_BIN': 'lbctl'},
+            )
+            calls = [shlex.split(line) for line in (Path(directory) / 'calls.txt').read_text().splitlines()]
+            root = Path(directory) / '.qa/daily-fuzz'
+            self.assertEqual((root / 'daily-workload.txt').read_text(), 'fuzz\n')
+            self.assertEqual((root / 'step-outcome.txt').read_text(), 'success\n')
+            failed = subprocess.run(['bash', '-e', '-c', 'uv() { return 19; }\n' + command], cwd=directory)
+            self.assertEqual(failed.returncode, 19)
+            self.assertEqual((root / 'step-outcome.txt').read_text(), 'failure\n')
+        seeded = [args for args in calls if '--fuzz-seed' in args]
+        self.assertEqual(len(seeded), 1)
+        args = seeded[0]
+        self.assertEqual(args[args.index('--suite') + 1], 'fuzz')
+        self.assertEqual(args[args.index('--fuzz-seed') + 1], '123456')
+        self.assertIn('--collect-coverage', args)
+        self.assertEqual(args[args.index('--output') + 1], '.qa/daily-fuzz/run')
+
+        steps = {step.get('name'): step for step in job['steps']}
+        upload = steps['Preserve fuzz verdicts, observations, and coverage']
+        self.assertEqual(upload['with']['name'], 'daily-fuzz-${{ github.run_id }}-${{ github.run_attempt }}')
+        self.assertIn('.qa/daily-fuzz/coverage/*', upload['with']['path'])
+        self.assertEqual(upload['with']['retention-days'], 30)
+        blackbox = steps['Publish blackbox contract coverage dashboard']
+        self.assertEqual(blackbox['if'], 'always()')
+        self.assertIn('--http-log .qa/daily-fuzz/run/core.log', blackbox['run'])
+        core = steps['Publish E2E Core coverage report']
+        self.assertEqual(core['if'], 'always()')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / '.qa/daily-fuzz'
+            gate = root / 'run/gate'
+            gate.mkdir(parents=True)
+            (root / 'coverage').mkdir()
+            (root / 'coverage/e2e-coverage-report.md').write_text('published')
+            summary = Path(directory) / 'summary'
+
+            def report():
+                return subprocess.run(
+                    ['bash', '-e', '-c', 'python() { return 0; }\n' + core['run']],
+                    cwd=directory,
+                    env={**os.environ, 'GITHUB_STEP_SUMMARY': str(summary)},
+                    capture_output=True,
+                ).returncode
+
+            self.assertNotEqual(report(), 0)
+            (gate / 'e2e-coverage.json').touch()
+            self.assertNotEqual(report(), 0)
+            (gate / 'e2e-coverage.json').write_text('{}')
+            self.assertEqual(report(), 0)
+            self.assertEqual(summary.read_text(), 'published')
+            (gate / 'e2e-coverage-errors.json').write_text('[]')
+            self.assertNotEqual(report(), 0)
+
     def test_summary_gate_matches_selected_jobs_and_fails_closed(self):
         command = next(
             step['run'] for step in JOBS['coverage']['steps'] if step.get('name') == 'Verify required test jobs'
         )
         jobs = set(JOBS['coverage']['needs']) - {'plan'}
-        selection = {job: job in ('test', 'integration') for job in jobs}
+        selection = {job: job in ('test', 'integration', 'api-contracts') for job in jobs}
         cases = [(None, 'success', True)]
-        cases.extend((job, status, False) for job in ('plan', 'test') for status in ('failure', 'skipped', 'cancelled'))
+        cases.extend(
+            (job, status, False)
+            for job in ('plan', 'test', 'api-contracts')
+            for status in ('failure', 'skipped', 'cancelled')
+        )
         cases.extend(('postgres-contracts', status, False) for status in ('success', 'failure', 'cancelled'))
         for unsuccessful, status, expected in cases:
             with self.subTest(job=unsuccessful, status=status):
@@ -208,6 +337,102 @@ class CoverageWorkflowTests(unittest.TestCase):
                         text=True,
                     )
                 self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
+
+    def test_mapped_core_areas_avoid_full_fallback_while_foundations_stay_full(self):
+        for source, expected_units, expected_integrations in (
+            (
+                'src/langbot/pkg/plugin/handler.py',
+                {'tests/unit_tests/plugin', 'tests/unit_tests/core'},
+                {'tests/integration/plugin', 'tests/integration/pipeline'},
+            ),
+            (
+                'src/langbot/pkg/message_policy/manager.py',
+                {'tests/unit_tests/message_policy', 'tests/unit_tests/core'},
+                {'tests/integration/persistence', 'tests/integration/pipeline'},
+            ),
+            (
+                'src/langbot/pkg/skill/repository.py',
+                {'tests/unit_tests/test_skill_repository.py', 'tests/unit_tests/core'},
+                {'tests/integration/skill', 'tests/integration/plugin'},
+            ),
+            (
+                'src/langbot/pkg/storage/content.py',
+                {'tests/unit_tests/storage', 'tests/unit_tests/core'},
+                {'tests/integration/storage', 'tests/integration/persistence'},
+            ),
+            (
+                'src/langbot/pkg/workspace/mgr.py',
+                {'tests/unit_tests/workspace', 'tests/unit_tests/cloud', 'tests/unit_tests/vector'},
+                {'tests/integration/pipeline', 'tests/integration/plugin', 'tests/integration/vector'},
+            ),
+            (
+                'src/langbot/pkg/alerts/render.py',
+                {'tests/unit_tests/test_workspace_alerts.py', 'tests/unit_tests/cloud'},
+                {'tests/integration/api'},
+            ),
+            (
+                'src/langbot/pkg/notification/mgr.py',
+                {'tests/unit_tests/workspace', 'tests/unit_tests/cloud', 'tests/unit_tests/core'},
+                {'tests/integration/api'},
+            ),
+        ):
+            with self.subTest(source=source):
+                targets, integrations = select_core_tests([source], False, ROOT)
+                self.assertTrue(expected_units <= set(targets), expected_units - set(targets))
+                self.assertTrue(expected_integrations <= set(integrations), expected_integrations - set(integrations))
+                self.assertNotEqual(targets, FULL[0])
+        for foundation in (
+            'src/langbot/pkg/i18n/messages.py',
+            'src/langbot/pkg/persistence/mgr.py',
+            'src/langbot/pkg/utils/httpclient.py',
+            'src/langbot/pkg/core/app.py',
+        ):
+            with self.subTest(foundation=foundation):
+                self.assertEqual(select_core_tests([foundation], False, ROOT), FULL)
+
+    def test_local_agent_contracts_runs_in_parallel_with_e2e_and_is_gated(self):
+        local_agent = JOBS['local-agent-contracts']
+        self.assertEqual(local_agent['needs'], 'plan')
+        self.assertIn("fromJSON(needs.plan.outputs.selection)['local-agent-contracts']", local_agent['if'])
+        self.assertIn('local-agent-contracts', JOBS['coverage']['needs'])
+        local_steps = [step.get('run', '') for step in local_agent['steps']]
+        self.assertTrue(any('--required-suite local_agent' in run for run in local_steps))
+        self.assertFalse(any('pnpm' in run for run in local_steps))
+        e2e_steps = [step.get('run', '') for step in JOBS['e2e']['steps']]
+        self.assertFalse(any('--required-suite local_agent' in run for run in e2e_steps))
+
+        flags = ('CORE', 'CORE_FULL', 'SDK', 'COMPATIBILITY', 'PERSISTENCE', 'PERMISSIONS', 'BOX', 'FRONTEND')
+        for paths, selected, expect_e2e, expect_local_agent in (
+            (['web/src/app/page.tsx'], {'FRONTEND'}, True, False),
+            (['src/langbot/pkg/box/service.py'], {'CORE', 'BOX', 'SDK', 'PERMISSIONS'}, True, True),
+            (['src/langbot/pkg/discover/discover.py'], {'CORE'}, False, False),
+        ):
+            with self.subTest(paths=paths), tempfile.NamedTemporaryFile() as output:
+                subprocess.run(
+                    [sys.executable, 'tools/ci_core_tests.py', 'plan'],
+                    cwd=ROOT,
+                    env={
+                        **os.environ,
+                        **{flag: json.dumps(flag in selected) for flag in flags},
+                        'CHANGED_PATHS': json.dumps(paths),
+                        'GITHUB_EVENT_NAME': 'pull_request',
+                        'GITHUB_OUTPUT': output.name,
+                    },
+                    check=True,
+                    capture_output=True,
+                )
+                results = dict(line.split('=', 1) for line in Path(output.name).read_text().splitlines())
+                selection = json.loads(results['selection'])
+                self.assertEqual(selection['e2e'], expect_e2e)
+                self.assertEqual(selection['local-agent-contracts'], expect_local_agent)
+
+    def test_pr_workflows_protect_non_pr_runs_from_cancellation(self):
+        for filename in ('run-tests.yml', 'core-smoke.yml'):
+            with self.subTest(workflow=filename):
+                workflow = yaml.safe_load((ROOT / '.github/workflows' / filename).read_text())
+                concurrency = workflow['concurrency']
+                self.assertEqual(concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' }}")
+                self.assertIn('github.event.pull_request.number || github.run_id', concurrency['group'])
 
 
 if __name__ == '__main__':

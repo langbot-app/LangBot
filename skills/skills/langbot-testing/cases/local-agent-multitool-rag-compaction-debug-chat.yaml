@@ -55,17 +55,17 @@ setup_provides_env:
   - LANGBOT_LOCAL_AGENT_PIPELINE_NAME
   - LANGBOT_LOCAL_AGENT_RAG_KB_UUID
 preconditions:
-  - "The selected model route supports function/tool calling and repeated tool loop turns, or LANGBOT_E2E_FAKE_PROVIDER_BASE_URL points to scripts/e2e/fake-openai-provider.mjs."
+  - "The selected model route supports function/tool calling and repeated tool loop turns, or LANGBOT_E2E_FAKE_PROVIDER_BASE_URL points to the mock_llm fixture endpoint."
   - "The LangRAG sentinel knowledge base contains azalea-cobalt-7421 and qa-plugin-smoke exposes qa_plugin_echo."
 steps:
-  - "Ensure the local-agent pipeline, LangRAG sentinel KB, and qa-plugin-smoke fixture plugin are available."
+  - "Ensure the local-agent Chat, LangRAG sentinel KB, and qa-plugin-smoke fixture plugin are available."
   - "Temporarily bind the LangRAG KB, shrink the runner context budget, and set max-tool-iterations high enough for two serial plugin tool calls."
   - "Temporarily bind only langbot-team/LocalAgent and qa/plugin-smoke; disable MCP servers and skills to isolate the tool surface."
   - "Reset the person Debug Chat session for the target pipeline."
   - "Send the passcode memory prompt and wait for MEMORY_SET."
   - "Send the long pressure prompt and wait for MULTITOOL_CONTEXT_PRESSURE_READY."
   - "Ask the runner to combine compacted passcode, RAG sentinel, and two qa_plugin_echo results in one final answer."
-  - "Restore the original runner config and pipeline extension bindings."
+  - "Restore the original runner config and Chat extension bindings."
 checks:
   - "UI: All three user messages appear in Debug Chat."
   - "UI: The final Bot message contains MULTITOOL_COMBO_FINAL with the compacted sentinel, azalea-cobalt-7421, and both qa-plugin-smoke tool results."
@@ -80,7 +80,7 @@ evidence_required:
   - backend_log
   - api_diagnostic
 diagnostics:
-  - "For token-free deterministic UI coverage, start scripts/e2e/fake-openai-provider.mjs and pass LANGBOT_E2E_FAKE_PROVIDER_BASE_URL to this case."
+  - "For token-free deterministic UI coverage, from the repo root run `python -m tools.runners.mock_llm --e2e-fixture tools/fixtures/mock_llm/e2e_local_agent.json` and pass LANGBOT_E2E_FAKE_PROVIDER_BASE_URL to this case."
   - "The fake provider intentionally returns MULTITOOL_COMBO_MISSING_* if the final model input lacks compacted memory, RAG context, or either plugin tool result."
   - "If only one tool result is present, inspect max-tool-iterations and the runner tool-loop events."
   - "If the final answer lacks azalea-cobalt-7421, first rerun ensure-langrag-sentinel-kb and local-agent-rag-debug-chat."

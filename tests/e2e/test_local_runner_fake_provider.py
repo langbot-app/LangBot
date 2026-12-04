@@ -669,7 +669,7 @@ def test_local_runner_shared_provider_counts_and_group_history(
     monkeypatch.setenv('LITELLM_LOCAL_MODEL_COST_MAP', 'True')
     from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message
     from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester
-    from tools.entrypoints.mock_llm import MockServer
+    from tools.base.fake_llm import MockServer
 
     record_path = local_agent_e2e_tmpdir / 'shared-provider-requests.jsonl'
     with MockServer(('127.0.0.1', 0), {'gpt-4o': {'steps': [{'content': 'CONCURRENT_OK'}]}}, record_path) as server:
@@ -1420,7 +1420,8 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(
                 'retrieval-top-k': 1,
                 'max-tool-iterations': 4,
                 'tool-execution-mode': 'serial',
-                'context-window-tokens': 950,
+                # Room for the local-time and reminder guidance in the system prompt.
+                'context-window-tokens': 1050,
                 'context-reserve-tokens': 300,
                 'context-keep-recent-tokens': 140,
                 'context-summary-tokens': 260,
@@ -1547,17 +1548,11 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
             pass
 
     class Client(_InProcessBoxRuntimeClient):
+        def __init__(self, logger, runtime=None):
+            super().__init__(logger, runtime, namespace_sessions=True)
+
         async def get_status(self, *, action_context=None):
             return {**await self._runtime.get_status(), 'capacity': await self._runtime.get_capacity(action_context)}
-
-        async def create_session(self, spec, *, action_context=None):
-            return await self._runtime.create_session(spec, action_context=action_context)
-
-        async def execute(self, spec, *, action_context=None):
-            return await self._runtime.execute(spec, action_context=action_context)
-
-        async def get_sessions(self, *, action_context=None):
-            return self._runtime.get_sessions_for_workspace(action_context)
 
     class ToolManager(_FakeToolManager):
         def __init__(self, box):
@@ -1618,12 +1613,14 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
         backend = TestDockerBackend(ap.logger)
         if not await backend.is_available():
             pytest.skip('Docker is required for the real Box probe')
-        runtime = BoxRuntime(logger=ap.logger, backends=[backend], max_sessions=1)
+        runtime = BoxRuntime(
+            logger=ap.logger, backends=[backend], max_sessions=1, data_dir=local_agent_e2e_tmpdir / 'box-files'
+        )
         ap.instance_config.data['box'].update(
             {
                 'enabled': True,
                 'backend': 'docker',
-                'local': {'host_root': str(local_agent_e2e_tmpdir / 'box-files'), 'image': 'python:3.12-alpine'},
+                'local': {'image': 'python:3.12-alpine'},
             }
         )
         box = BoxService(ap, client=Client(ap.logger, runtime))
@@ -1674,17 +1671,37 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                 )
 
             fake.invoke_llm_stream = scripted_stream
-        context = await ap.plugin_connector._current_execution_context()
+        original_cleanup = box.cleanup_run_files
+        pre_cleanup_outbox_files = []
 
-        async def assert_retained():
+        async def observed_cleanup(query):
+            bound = binding_for(query, allow_closed=True)
+            outbox_dir = f'/workspace/outbox/{bound.io_scope}'
             inspection = await box.execute_in_context(
                 context,
                 {
-                    'cmd': f'test -f {shlex.quote(manager.outboxes[-1] + "/answer.txt")}',
+                    'cmd': f'ls -A {shlex.quote(outbox_dir)}',
+                    'session_id': bound.session_id,
+                },
+            )
+            pre_cleanup_outbox_files.append((inspection.ok, set(inspection.stdout.split()) if inspection.ok else set()))
+            return await original_cleanup(query)
+
+        box.cleanup_run_files = observed_cleanup
+        context = await ap.plugin_connector._current_execution_context()
+
+        async def assert_retained():
+            assert pre_cleanup_outbox_files, 'Expected run cleanup hook to inspect outbox before teardown'
+            ok, files = pre_cleanup_outbox_files[-1]
+            assert ok and 'answer.txt' in files, (ok, files)
+            post_cleanup = await box.execute_in_context(
+                context,
+                {
+                    'cmd': f'test ! -e {shlex.quote(manager.outboxes[-1])}',
                     'session_id': manager.bindings[-1][0],
                 },
             )
-            assert inspection.ok, inspection
+            assert post_cleanup.ok, post_cleanup
 
         try:
             for index in range(2):
@@ -1803,18 +1820,21 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                 else:
                     assert len(output) == 1, messages
                     assert base64.b64decode(output[0].base64) == f'run-{index}'.encode()
-                inspection = await box.execute_in_context(
-                    context,
-                    {
-                        'cmd': f'ls -A {shlex.quote(manager.outboxes[-1])}',
-                        'session_id': manager.bindings[-1][0],
-                    },
-                )
-                assert inspection.ok, inspection
+                assert pre_cleanup_outbox_files, 'Expected run cleanup hook to inspect outbox before teardown'
+                ok, files = pre_cleanup_outbox_files[-1]
+                assert ok, (ok, files)
                 expected_files = {'keep.txt'}
                 if scenario in {'cleanup', 'tool_limit', 'no_export'}:
                     expected_files.add('answer.txt')
-                assert set(inspection.stdout.split()) == expected_files
+                assert files == expected_files
+                post_cleanup = await box.execute_in_context(
+                    context,
+                    {
+                        'cmd': f'test ! -e {shlex.quote(manager.outboxes[-1])}',
+                        'session_id': manager.bindings[-1][0],
+                    },
+                )
+                assert post_cleanup.ok, post_cleanup
                 status = await RunnerBoxService(box).status(context)
                 assert status['used'] == 1 and status['remaining'] == 0, status
             assert manager.bindings[0][0] == manager.bindings[-1][0]
@@ -1853,7 +1873,7 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                     cleanup = await box.execute_in_context(
                         context,
                         {
-                            'cmd': f'chown -hR {os.getuid()}:{os.getgid()} /workspace/outbox',
+                            'cmd': f'test ! -e /workspace/outbox || chown -hR {os.getuid()}:{os.getgid()} /workspace/outbox',
                             'session_id': manager.bindings[-1][0],
                         },
                     )

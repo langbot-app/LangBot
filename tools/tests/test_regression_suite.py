@@ -14,7 +14,13 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from tools.entrypoints.regression_suite import Suite, main, merge, resolve, validate
+from jsonschema import Draft202012Validator
+
+from tools.base.common import merge, resolve
+from tools.capabilities.profile_schema import PROFILE_SCHEMA
+from tools.cases.local import GROUPS
+from tools.runners.regression_suite import main
+from tools.runners.suite_engine import Suite, validate
 
 
 FAKE_CLI = r"""
@@ -60,6 +66,56 @@ def profile():
 
 
 class ProfileTests(unittest.TestCase):
+    def test_profile_schema_is_valid(self):
+        Draft202012Validator.check_schema(PROFILE_SCHEMA)
+        group_names = PROFILE_SCHEMA['properties']['scenario_groups']['items']['enum']
+        self.assertCountEqual(group_names, GROUPS)
+
+    def test_checked_in_suite_profiles(self):
+        directory = Path(__file__).resolve().parents[1] / 'profiles'
+        schema = Draft202012Validator(PROFILE_SCHEMA)
+        checked = set()
+        for path in sorted(directory.glob('*.json')):
+            current = json.loads(path.read_text())
+            if 'cli' not in current:
+                continue
+            with self.subTest(profile=path.name):
+                schema.validate(current)
+                validate(current)
+            checked.add(path.stem)
+        self.assertTrue({'endurance', 'groups', 'normal', 'smoke'} <= checked)
+
+    def test_schema_rejections_include_the_invalid_field(self):
+        for patch_value, field in (
+            ({'cli': []}, 'cli'),
+            ({'cleanup': 'sometimes'}, 'cleanup'),
+            ({'unknown': True}, 'unknown'),
+            ({'phases': [dict(profile()['phases'][0], workers=4.0)]}, r'phases\[0\]\.workers'),
+            ({'phases': [dict(profile()['phases'][0], unused=True)]}, 'unused'),
+            (
+                {
+                    'resource_limits': {
+                        'warmup_seconds': 1,
+                        'window_seconds': 1,
+                        'min_samples': 3,
+                        'targets': {'core': {'rss_bytes': -1}},
+                    }
+                },
+                r'resource_limits\.targets\.core\.rss_bytes',
+            ),
+        ):
+            with self.subTest(patch=patch_value), self.assertRaisesRegex(ValueError, field):
+                validate({**profile(), **patch_value})
+
+    def test_execution_budget_requires_time_for_cases(self):
+        current = profile()
+        del current['phases']
+        current['smoke'] = {'ledger_db': 'core.db'}
+        current['execution'] = {'total_seconds': 3, 'drain_seconds': 1, 'cooldown_seconds': 2}
+        Draft202012Validator(PROFILE_SCHEMA).validate(current)
+        with self.assertRaisesRegex(ValueError, 'execution reserves must leave time'):
+            validate(current)
+
     def test_created_bot_verification_failure_can_only_defer_bot_readback(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -69,7 +125,7 @@ class ProfileTests(unittest.TestCase):
                 'error': {'type': 'verification_failed'},
             }
             result = subprocess.CompletedProcess([], 1, json.dumps(response), '')
-            with patch('tools.entrypoints.regression_suite.subprocess.run', return_value=result):
+            with patch('tools.runners.suite_engine.subprocess.run', return_value=result):
                 with self.assertRaises(RuntimeError):
                     suite.call(['bot', 'create'], {'name': 'QA'})
                 self.assertEqual(
@@ -126,7 +182,7 @@ class ProfileTests(unittest.TestCase):
                     actual['event_bindings'][0]['target_uuid'] = 'wrong-pipeline'
                 with (
                     patch.object(suite, 'read_bot', return_value=actual),
-                    patch('tools.entrypoints.regression_suite.group_request', return_value={'code': 0}) as warmup,
+                    patch('tools.runners.suite_engine.group_request', return_value={'code': 0}) as warmup,
                 ):
                     if correct_route:
                         suite.prepare()
@@ -171,6 +227,74 @@ class ProfileTests(unittest.TestCase):
         current['resources'] = [{'id': 'pipeline', 'kind': 'pipeline', 'body': {'uuid': 'existing'}}]
         with self.assertRaisesRegex(ValueError, 'uuid is forbidden'):
             validate(current)
+
+    def test_open_loop_phase_configuration_and_arrival_thresholds(self):
+        current = profile()
+        current['phases'][0].update(arrival_mode='open-loop', queue_capacity=8)
+        current['thresholds'] = {'max_arrival_p95_seconds': {'chat': 2}}
+        validate(current)
+        current['phases'][0].update(
+            drain_all=True,
+            queue_capacity=0,
+            sender_workers=256,
+            drain_timeout_seconds=600,
+        )
+        validate(current)
+        for patch_value in (
+            {'arrival_mode': 'unknown'},
+            {'arrival_mode': []},
+            {'arrival_mode': {}},
+            {'scenario_weights': [['chat', 1]]},
+            {'queue_capacity': 0},
+            {'queue_capacity': True},
+            {'queue_capacity': 1.5},
+            {'max_requests': 5},
+            {'arrival_mode': 'paced'},
+        ):
+            with self.subTest(patch_value=patch_value):
+                invalid = copy.deepcopy(current)
+                invalid['phases'][0]['drain_all'] = False
+                invalid['phases'][0].update(patch_value)
+                with self.assertRaises(ValueError):
+                    validate(invalid)
+        for value in ({'unknown': 2}, {'chat': float('nan')}, {'chat': 0}, []):
+            with self.subTest(value=value):
+                invalid = copy.deepcopy(current)
+                invalid['thresholds']['max_arrival_p95_seconds'] = value
+                with self.assertRaises(ValueError):
+                    validate(invalid)
+
+    def test_open_loop_arguments_and_arrival_latency_gate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            current = profile()
+            current['phases'][0].update(arrival_mode='open-loop', queue_capacity=7)
+            current['thresholds'] = {'max_arrival_p95_seconds': {'chat': 1}}
+            for latency, mode, expected_failure in ((0.5, 'gate', False), (2, 'gate', True), (2, 'observe', False)):
+                current['performance_mode'] = mode
+                suite = Suite(current, root / 'profile.json', root)
+
+                def traffic(command, **kwargs):
+                    self.assertEqual(command[command.index('--arrival-mode') + 1], 'open-loop')
+                    self.assertEqual(command[command.index('--queue-capacity') + 1], '7')
+                    target = Path(command[command.index('--output') + 1])
+                    target.mkdir(exist_ok=True)
+                    (target / 'summary.json').write_text(
+                        json.dumps(
+                            {
+                                'successful_requests': 2,
+                                'load_elapsed_seconds': 1,
+                                'cases': {'chat': {'arrival_p95_seconds': latency}},
+                            }
+                        )
+                    )
+                    return subprocess.CompletedProcess(command, 0)
+
+                with patch('tools.runners.suite_engine.subprocess.run', side_effect=traffic):
+                    result = suite.run()
+                self.assertEqual(bool(result['errors']), expected_failure)
+                if expected_failure:
+                    self.assertIn('arrival P95', result['errors'][0])
 
     def test_merge_keeps_defaults_but_replaces_lists(self):
         base = {'ai': {'enabled': True, 'models': ['old']}, 'output': {'x': 1}}
@@ -233,7 +357,7 @@ class ProfileTests(unittest.TestCase):
                     raise error_type
 
                 argv = [
-                    'tools.entrypoints.regression_suite',
+                    'tools.runners.regression_suite',
                     'run',
                     '--profile',
                     str(config),
@@ -296,7 +420,7 @@ class ProfileTests(unittest.TestCase):
                 command = [
                     sys.executable,
                     '-m',
-                    'tools.entrypoints.regression_suite',
+                    'tools.runners.regression_suite',
                     'run',
                     '--profile',
                     str(config),
@@ -334,6 +458,19 @@ class ProfileTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join()
+
+    def test_validate_rejects_non_string_cli_executable_and_plugin_file(self):
+        base = json.loads((Path(__file__).resolve().parents[1] / 'profiles' / 'smoke.json').read_text())
+        for label, mutate in (
+            ('bool_plugin_file', lambda p: p['plugins'].append({'source': 'local', 'file': True})),
+            ('non_string_cli_executable', lambda p: p['cli'].__setitem__('executable', 123)),
+        ):
+            with self.subTest(case=label):
+                bad = copy.deepcopy(base)
+                bad.setdefault('plugins', [])
+                mutate(bad)
+                with self.assertRaises(ValueError):
+                    validate(bad)
 
 
 if __name__ == '__main__':

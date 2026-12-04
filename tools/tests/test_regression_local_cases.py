@@ -3,15 +3,17 @@
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.regression.regression_local_cases import DEFAULT_GROUPS, ScenarioUnavailable
-from tools.regression.regression_scenarios import expanded_profile
-from tools.regression.regression_smoke import run_smoke
-from tools.entrypoints.regression_suite import Suite, validate
-from tools.entrypoints.regression_traffic import reconcile_runs
+from tools.base.common import ScenarioUnavailable
+from tools.cases.local import DEFAULT_GROUPS
+from tools.runners.scenarios import expanded_profile
+from tools.cases.smoke import run_smoke
+from tools.runners.suite_engine import Suite, validate
+from tools.base.ledger import reconcile_runs
 
 
 class LocalScenarioTests(unittest.TestCase):
@@ -38,7 +40,7 @@ class LocalScenarioTests(unittest.TestCase):
     def test_missing_prerequisite_is_skipped_and_incomplete(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with sqlite3.connect(root / 'ledger.db') as connection:
+            with closing(sqlite3.connect(root / 'ledger.db')) as connection, connection:
                 connection.execute('CREATE TABLE agent_run (id INTEGER)')
             profile = {
                 'version': 1,
@@ -49,7 +51,7 @@ class LocalScenarioTests(unittest.TestCase):
             }
             suite = Suite(profile, root / 'profile.json', root)
             with patch(
-                'tools.regression.regression_local_cases.run_case',
+                'tools.cases.smoke.run_case',
                 side_effect=ScenarioUnavailable('Missing user credential'),
             ):
                 result = run_smoke(suite)
@@ -62,7 +64,7 @@ class LocalScenarioTests(unittest.TestCase):
     def test_cleanup_failure_remains_fail_after_unknown_request(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with sqlite3.connect(root / 'ledger.db') as connection:
+            with closing(sqlite3.connect(root / 'ledger.db')) as connection, connection:
                 connection.execute('CREATE TABLE agent_run (id INTEGER)')
             profile = {
                 'version': 1,
@@ -77,7 +79,7 @@ class LocalScenarioTests(unittest.TestCase):
                 row['cleanup_errors'] = ['Agent deletion returned HTTP 500']
                 raise RuntimeError('Request outcome unknown')
 
-            with patch('tools.regression.regression_local_cases.run_case', side_effect=fail):
+            with patch('tools.cases.smoke.run_case', side_effect=fail):
                 result = run_smoke(suite)
             suite.finish(result)
             self.assertEqual(result['outcome'], 'FAIL')
@@ -87,7 +89,7 @@ class LocalScenarioTests(unittest.TestCase):
     def test_expected_failure_does_not_allow_extra_or_running_runs(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'ledger.db'
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute(
                     'CREATE TABLE agent_run (id INTEGER, run_id TEXT, workspace_id TEXT, conversation_id TEXT, status TEXT)'
                 )
@@ -96,10 +98,10 @@ class LocalScenarioTests(unittest.TestCase):
             self.assertFalse(reconcile_runs(*args)['matched'])
             expected = {'owned': 'failed'}
             self.assertTrue(reconcile_runs(*args, expected_statuses=expected)['matched'])
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute("UPDATE agent_run SET status='running'")
             self.assertFalse(reconcile_runs(*args, expected_statuses=expected)['matched'])
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute("UPDATE agent_run SET status='failed'")
                 connection.execute("INSERT INTO agent_run VALUES (2, 'extra', 'ws', 'session', 'completed')")
             result = reconcile_runs(*args, expected_statuses=expected)

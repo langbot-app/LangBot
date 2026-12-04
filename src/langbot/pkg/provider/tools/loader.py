@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import abc
+import dataclasses
 import typing
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,16 @@ if TYPE_CHECKING:
 
 # All loaders normalize their tools to resource_tool.LLMTool.
 ToolLookupResult = resource_tool.LLMTool
+
+
+@dataclasses.dataclass
+class ToolExecutionContext:
+    """Host context shared by tool discovery and invocation."""
+
+    execution_context: typing.Any
+    query: pipeline_query.Query | None = None
+    run_session: typing.Mapping[str, typing.Any] | None = None
+    event: typing.Any | None = None
 
 
 preregistered_loaders: list[typing.Type[ToolLoader]] = []

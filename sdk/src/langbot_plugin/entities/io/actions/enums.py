@@ -161,6 +161,7 @@ class RuntimeToPluginAction(ActionType):
     CALL_TOOL = "call_tool"
     EXECUTE_COMMAND = "execute_command"
     SHUTDOWN = "shutdown"
+    TRIGGER_SCHEDULED_TASK = "trigger_scheduled_task"
 
     # Runner actions
     RUN_RUNNER = "run_runner"
@@ -176,6 +177,9 @@ class RuntimeToPluginAction(ActionType):
 
     PAGE_API = "page_api"
 
+    # Public plugin webhook ingress (Webhook component).
+    WEBHOOK_REQUEST = "webhook_request"
+
     # Plugin source packaging / GitHub synchronisation, used by the
     # "upload a debug plugin to LangBot Space" flow. The plugin process owns
     # its working directory, so it builds the package and performs git work
@@ -185,6 +189,7 @@ class RuntimeToPluginAction(ActionType):
 
 
 class LangBotToRuntimeAction(ActionType):
+    LIST_PLUGIN_REGISTRATIONS = "list_plugin_registrations"
     """The action from langbot to runtime."""
 
     LIST_PLUGINS = "list_plugins"
@@ -244,6 +249,12 @@ class LangBotToRuntimeAction(ActionType):
 
     # Page API
     PAGE_API = "page_api"
+
+    # Public plugin webhook ingress (Webhook component).
+    WEBHOOK_REQUEST = "webhook_request"
+
+    # Core-owned scheduled task callback dispatched to a plugin installation.
+    TRIGGER_SCHEDULED_TASK = "trigger_scheduled_task"
 
     # Plugin source packaging / GitHub synchronisation for the upload flow.
     BUILD_PLUGIN_PACKAGE = "build_plugin_package"

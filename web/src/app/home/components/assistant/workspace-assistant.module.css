@@ -1,0 +1,142 @@
+/* The content keeps its width while the panel grows and shrinks around it. */
+.content {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+}
+@media (min-width: 1024px) {
+  .opening {
+    animation: assistant-widen 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .closing {
+    animation: assistant-narrow 200ms ease-in both;
+    pointer-events: none;
+  }
+  .opening .content,
+  .closing .content {
+    width: min(var(--assistant-width), calc(100vw - 32rem));
+  }
+}
+@media (max-width: 1023.98px) {
+  .opening {
+    animation: assistant-arrive 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .closing {
+    animation: assistant-leave 200ms ease-in both;
+    pointer-events: none;
+  }
+}
+.welcome {
+  display: grid;
+  align-content: end;
+  gap: 8px;
+  min-height: 100%;
+  padding: 6px 0;
+}
+.userMessage {
+  background: color-mix(in srgb, #2288ee 10%, var(--background));
+  border-bottom-right-radius: 0;
+}
+.assistantMessage {
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 0;
+}
+
+/* Use the debug dialog's Markdown styling, scaled to the compact assistant. */
+.messageContent:global(.markdown-body) {
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.messageContent:global(.markdown-body) :is(p, ul, ol, blockquote, pre, table) {
+  margin-top: 0;
+  margin-bottom: 10px;
+}
+.messageContent:global(.markdown-body) :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: 16px;
+  margin-bottom: 8px;
+  padding: 0;
+  border: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.messageContent:global(.markdown-body) > :first-child {
+  margin-top: 0;
+}
+.messageContent:global(.markdown-body) > :last-child {
+  margin-bottom: 0;
+}
+.messageContent:global(.markdown-body) :is(ul, ol) {
+  padding-left: 1.5em;
+}
+.messageContent:global(.markdown-body) li + li {
+  margin-top: 4px;
+}
+.messageContent:global(.markdown-body) li > p {
+  margin-bottom: 4px;
+}
+.messageContent:global(.markdown-body) pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--background);
+  font-size: 12px;
+}
+.messageContent:global(.markdown-body) table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  font-size: 12px;
+}
+.messageContent:global(.markdown-body) :is(th, td) {
+  padding: 6px 8px;
+}
+
+.composer {
+  background: var(--background);
+  border: 1px solid var(--border);
+}
+.composer:focus-within {
+  border-color: color-mix(in srgb, #2288ee 50%, var(--border));
+}
+.send {
+  background: #2288ee;
+  box-shadow: none;
+}
+.send:hover:not(:disabled) {
+  background: #1878d8;
+}
+@keyframes assistant-widen {
+  from {
+    width: 0;
+  }
+}
+@keyframes assistant-narrow {
+  to {
+    width: 0;
+  }
+}
+@keyframes assistant-arrive {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes assistant-leave {
+  to {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .opening,
+  .closing {
+    animation: none;
+  }
+}

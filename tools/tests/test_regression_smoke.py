@@ -11,17 +11,11 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from tools.regression.regression_smoke import (
-    UnresolvedRun,
-    check_attachment,
-    check_fields,
-    check_mock_requests,
-    check_run,
-    completed_run,
-    verify_cleanup,
-    reset_group,
-)
-from tools.entrypoints.regression_suite import validate
+from tools.runners.suite_engine import validate
+from tools.base.evidence import check_attachment, check_fields
+from tools.cases.smoke import check_mock_requests, reset_group
+from tools.base.cleanup import verify_cleanup
+from tools.base.ledger import UnresolvedRun, check_run, completed_run
 
 
 class SmokeOracleTest(unittest.TestCase):
@@ -42,7 +36,7 @@ class SmokeOracleTest(unittest.TestCase):
 
     def test_received_reset_error_is_a_failed_contract_not_unknown_transport(self):
         case = {'http_group': {'url': 'http://localhost/bots/test/sync', 'secret_env': 'SECRET'}}
-        with patch('tools.regression.regression_smoke.urllib.request.build_opener') as build:
+        with patch('tools.cases.smoke.urllib.request.build_opener') as build:
             build.return_value.open.side_effect = HTTPError('reset', 500, 'error', {}, None)
             with self.assertRaisesRegex(ValueError, 'Reset returned HTTP 500'):
                 reset_group(case, 'group', {'SECRET': 'test'})

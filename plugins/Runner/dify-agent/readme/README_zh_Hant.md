@@ -2,6 +2,8 @@
 
 `remove-think`（布林值，預設 `false`）隱藏 think 標籤中的推理內容，包括未結束的思考。`app-type` 也支援 `chatflow`。
 
+`show-citations`（布林值，預設 `false`）在最終回覆末尾附上 Dify 引用的知識庫文件（「引用和歸屬」或知識檢索結果），依文件去重，最多 5 筆；`citations-title` 設定標題（預設 `引用：`）。Dify 只回傳文件名稱，不提供下載連結。
+
 ## 概覽
 
 將 Dify 應用程式作為 LangBot 運行器執行。

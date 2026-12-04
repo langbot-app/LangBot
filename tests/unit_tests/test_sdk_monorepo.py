@@ -16,7 +16,7 @@ WORKFLOWS = ROOT / '.github/workflows'
 
 
 def load_script(name: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'scripts' / f'{name}.py')
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'scripts/build' / f'{name}.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -64,8 +64,8 @@ def test_core_release_jobs_only_accept_core_tags(filename, job):
 
 
 def test_only_independent_core_wheel_publication_requires_a_released_sdk():
-    assert 'scripts/check_sdk_release_pin.py' in (WORKFLOWS / 'publish-to-pypi.yml').read_text()
-    assert 'scripts/check_sdk_release_pin.py' not in (WORKFLOWS / 'build-docker-image.yml').read_text()
+    assert 'scripts/build/check_sdk_release_pin.py' in (WORKFLOWS / 'publish-to-pypi.yml').read_text()
+    assert 'scripts/build/check_sdk_release_pin.py' not in (WORKFLOWS / 'build-docker-image.yml').read_text()
 
 
 def test_sdk_workflows_never_touch_core_releases():

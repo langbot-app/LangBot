@@ -7,7 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
 import { Button } from '@/components/ui/button';
 import {
@@ -22,12 +22,11 @@ import {
   usePluginInstallTasks,
   InstallStage,
   PluginInstallTask,
+  pluginTaskKey,
 } from './PluginInstallTaskContext';
-import PluginInstallFollowUp, {
-  NextStepBanner,
-  NextStepLink,
-  NextStepList,
-} from './PluginInstallFollowUp';
+import PluginPermissions from '@/app/home/plugins/components/PluginPermissions';
+import { PluginCompatibilityWarning } from '@/app/home/plugins/components/plugin-compatibility/PluginCompatibilityNotice';
+import PluginInstallFollowUp, { NextStepBanner } from './PluginInstallFollowUp';
 
 type StageConfig = {
   key: InstallStage;
@@ -89,7 +88,104 @@ function formatSpeed(bytesPerSec: number): string {
   return (bytesPerSec / Math.pow(k, i)).toFixed(1) + ' ' + sizes[i];
 }
 
-function TaskProgressContent({ task }: { task: PluginInstallTask }) {
+/**
+ * A GitHub install rejected for its declared LangBot range: explain, require
+ * explicit acknowledgement, then resubmit with `allow_incompatible=true`.
+ */
+function IncompatibleInstallRetry({
+  task,
+  onDismiss,
+}: {
+  task: PluginInstallTask;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  const { addTask, removeTask, setSelectedTaskId } = usePluginInstallTasks();
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const resubmit = task.resubmitIncompatible;
+
+  async function handleRetry() {
+    if (!resubmit || !acknowledged) return;
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      const { task_id: taskId } = await resubmit();
+      addTask({
+        taskId,
+        pluginName: task.pluginName,
+        source: task.source,
+        extensionType: task.extensionType,
+        fileSize: task.fileSize,
+      });
+      removeTask(task.id);
+      setSelectedTaskId(pluginTaskKey(taskId, task.source));
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : typeof error === 'object' && error && 'msg' in error
+            ? String((error as { msg?: string }).msg || '')
+            : String(error);
+      setRetryError(message || t('plugins.installFailed'));
+      setRetrying(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <PluginCompatibilityWarning
+        compatibility={task.incompatibility}
+        context="install"
+        acknowledged={acknowledged}
+        onAcknowledgedChange={resubmit ? setAcknowledged : undefined}
+      />
+      {retryError && (
+        <p className="text-xs text-red-600 dark:text-red-400 break-all">
+          {retryError}
+        </p>
+      )}
+      <div className="flex items-center justify-end gap-2">
+        {resubmit && (
+          <span className="mr-auto text-xs text-muted-foreground">
+            {retrying
+              ? t('pluginCompat.retrying')
+              : t('pluginCompat.githubRetryHint')}
+          </span>
+        )}
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={onDismiss}
+          disabled={retrying}
+        >
+          {t('common.close')}
+        </Button>
+        {resubmit && (
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={!acknowledged || retrying}
+            onClick={handleRetry}
+            data-testid="plugin-compat-install-anyway"
+          >
+            {retrying && <Loader2 className="size-4 animate-spin" />}
+            {t('pluginCompat.installAnyway')}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TaskProgressContent({
+  task,
+  onDismiss,
+}: {
+  task: PluginInstallTask;
+  onDismiss: () => void;
+}) {
   const { t } = useTranslation();
   const { setSelectedTaskId } = usePluginInstallTasks();
 
@@ -106,6 +202,9 @@ function TaskProgressContent({ task }: { task: PluginInstallTask }) {
     boolean | null
   >(task.pendingConfirmation ?? null);
   const [installedPlugin, setInstalledPlugin] = useState<Plugin | null>(null);
+  // Set once permissions are granted in this dialog. The plugin restarts
+  // right after, so re-reading it can briefly fail or lag; trust the grant.
+  const [grantedHere, setGrantedHere] = useState(false);
   useEffect(() => {
     if (!isDone || !isPlugin) return;
     let cancelled = false;
@@ -113,24 +212,65 @@ function TaskProgressContent({ task }: { task: PluginInstallTask }) {
     setInstalledPlugin(null);
     const [author, name] = task.pluginName.split('/');
     if (author && name) {
-      void backendClient
-        .getPlugin(author, name)
-        .then(({ plugin }) => {
-          if (cancelled) return;
-          setPendingConfirmation(
-            plugin.permission_status?.pending_confirmation ?? false,
-          );
-          // The post-install follow-up steps depend on the components that
-          // actually shipped, so they come from the installed manifest.
-          setInstalledPlugin(plugin);
-        })
-        .catch(() => {});
+      // The post-install follow-up steps depend on the components that
+      // actually shipped, so they come from the installed plugin. It may
+      // still be starting, so re-read until it lists its components (or
+      // turns out to wait for a permission review).
+      void (async () => {
+        for (let attempt = 0; attempt < 30 && !cancelled; attempt += 1) {
+          try {
+            const { plugin } = await backendClient.getPlugin(author, name);
+            if (cancelled) return;
+            const pending =
+              plugin.permission_status?.pending_confirmation ?? false;
+            setPendingConfirmation(pending);
+            setInstalledPlugin(plugin);
+            if (
+              pending ||
+              (plugin.status === 'initialized' && plugin.components?.length)
+            ) {
+              return;
+            }
+          } catch {
+            // Not readable yet; keep trying.
+          }
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+      })();
     }
     return () => {
       cancelled = true;
     };
   }, [isDone, isPlugin, task.pluginName, task.pendingConfirmation]);
-  const needsReview = isDone && isPlugin && pendingConfirmation !== false;
+  const needsReview =
+    isDone && isPlugin && !grantedHere && pendingConfirmation !== false;
+  // The next steps come from the installed manifest. A plugin awaiting
+  // permissions is not started yet and reports no components, so after the
+  // grant re-read it until the restarted plugin is up and lists them.
+  useEffect(() => {
+    if (!grantedHere) return;
+    const [author, name] = task.pluginName.split('/');
+    if (!author || !name) return;
+    let cancelled = false;
+    void (async () => {
+      for (let attempt = 0; attempt < 30 && !cancelled; attempt += 1) {
+        try {
+          const { plugin } = await backendClient.getPlugin(author, name);
+          if (cancelled) return;
+          setInstalledPlugin(plugin);
+          if (plugin.status === 'initialized' && plugin.components?.length) {
+            return;
+          }
+        } catch {
+          // The plugin restarts right after the grant; keep trying.
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [grantedHere, task.pluginName]);
   const simpleInstallingLabel =
     task.extensionType === 'mcp'
       ? t('addExtension.installStage.mcpInstalling')
@@ -176,18 +316,15 @@ function TaskProgressContent({ task }: { task: PluginInstallTask }) {
         icon={needsReview ? ShieldAlert : CheckCircle2}
         title={title}
       >
+        {/* Confirm permissions right here; the next steps follow once done. */}
         {needsReview && task.pluginName.includes('/') && (
-          <NextStepList tone="attention">
-            <NextStepLink
-              to={`/home/extensions?id=${encodeURIComponent(task.pluginName)}`}
-              icon={ShieldCheck}
-              tone="attention"
-              label={t('pluginPermissions.reviewLabel')}
-              onNavigate={() => setSelectedTaskId(null)}
-            >
-              {t('pluginPermissions.review')}
-            </NextStepLink>
-          </NextStepList>
+          <div className="border-t p-2" data-testid="install-permission-review">
+            <PluginPermissions
+              author={task.pluginName.split('/')[0]}
+              name={task.pluginName.split('/')[1]}
+              onChange={() => setGrantedHere(true)}
+            />
+          </div>
         )}
         {isPlugin && !needsReview && (
           <PluginInstallFollowUp
@@ -197,6 +334,10 @@ function TaskProgressContent({ task }: { task: PluginInstallTask }) {
         )}
       </NextStepBanner>
     );
+  }
+
+  if (isError && task.incompatibility) {
+    return <IncompatibleInstallRetry task={task} onDismiss={onDismiss} />;
   }
 
   if (isError) {
@@ -290,25 +431,33 @@ export default function PluginInstallProgressDialog() {
           </DialogTitle>
         </DialogHeader>
 
-        {selectedTask && <TaskProgressContent task={selectedTask} />}
+        {selectedTask && (
+          <TaskProgressContent task={selectedTask} onDismiss={handleDismiss} />
+        )}
 
-        <div className="flex justify-end gap-2 mt-2">
-          <Button
-            variant="default"
-            size="sm"
-            onClick={
-              selectedTask?.stage === InstallStage.DONE ||
+        {/* The incompatible-install view renders its own single action row. */}
+        {!(
+          selectedTask?.stage === InstallStage.ERROR &&
+          selectedTask.incompatibility
+        ) && (
+          <div className="flex justify-end gap-2 mt-2">
+            <Button
+              variant="default"
+              size="sm"
+              onClick={
+                selectedTask?.stage === InstallStage.DONE ||
+                selectedTask?.stage === InstallStage.ERROR
+                  ? handleDismiss
+                  : handleClose
+              }
+            >
+              {selectedTask?.stage === InstallStage.DONE ||
               selectedTask?.stage === InstallStage.ERROR
-                ? handleDismiss
-                : handleClose
-            }
-          >
-            {selectedTask?.stage === InstallStage.DONE ||
-            selectedTask?.stage === InstallStage.ERROR
-              ? t('common.close')
-              : t('plugins.installProgress.background')}
-          </Button>
-        </div>
+                ? t('common.close')
+                : t('plugins.installProgress.background')}
+            </Button>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

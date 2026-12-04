@@ -67,7 +67,7 @@ Plugin-facing APIs live under `src/langbot_plugin/api/`.
 - `entities/` defines event/context/message/provider data models passed across LangBot, runtime, and plugin code.
 - `proxies/` defines methods plugins can call back into LangBot, such as messaging, storage, model invocation, tools, RAG, parser, and query-scoped APIs.
 
-Plugins extend LangBot through seven component types:
+Plugins extend LangBot through eight component types:
 
 - `Command`
 - `Tool`
@@ -75,6 +75,7 @@ Plugins extend LangBot through seven component types:
 - `KnowledgeEngine`
 - `Parser`
 - `Page`
+- `Webhook` (public HTTP ingress; callers are verified by the plugin)
 - `Runner` (Agent execution and event processing)
 
 The CLI scaffolds components via `lbp comp <Type>`. Component templates live under `src/langbot_plugin/assets/templates/`; generation logic lives under `src/langbot_plugin/cli/gen/`.
@@ -438,6 +439,10 @@ The Pipeline wrapper never scans a Box. Binding ends with the run; the reusable 
 remains subject to Runtime idle expiry. Legacy shared workspace files survive expiry;
 Runtime-owned network workspaces are removed after successful backend stop.
 Processes and container-local state do not survive.
+
+Runtime assigns a fresh session generation at creation. An expected generation
+on a command or file request must match the live session. A bound command never
+creates a missing session. Cleanup for a retired generation is a no-op.
 
 `lbp box` enters `box/server.py::main()` and serves `BoxRuntime` through action RPC.
 

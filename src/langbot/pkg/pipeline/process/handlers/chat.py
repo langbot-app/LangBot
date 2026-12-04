@@ -5,6 +5,7 @@ from ....i18n import pipeline_notice
 import uuid
 import typing
 import traceback
+import re
 
 
 from .. import handler
@@ -83,12 +84,16 @@ class ChatMessageHandler(handler.MessageHandler):
         )
 
         # Get bound plugins for filtering
-        bound_plugins = query.variables.get('_pipeline_bound_plugins', None)
-        event_ctx = await self.ap.plugin_connector.emit_event(event, bound_plugins)
+        bound_plugins = getattr(query, '_listener_plugins', None)
+        event_ctx = (
+            None
+            if getattr(query, '_workflow_admitted', False)
+            else await self.ap.plugin_connector.emit_event(event, bound_plugins)
+        )
 
         is_create_card = False  # Track if streaming card was created
 
-        if event_ctx.is_prevented_default():
+        if event_ctx is not None and event_ctx.is_prevented_default():
             monitoring_helper.mark_plugin_handled(query, event_ctx)
             if event_ctx.event.reply_message_chain is not None:
                 mc = event_ctx.event.reply_message_chain
@@ -108,7 +113,7 @@ class ChatMessageHandler(handler.MessageHandler):
                 )
                 yield entities.StageProcessResult(result_type=entities.ResultType.INTERRUPT, new_query=query)
         else:
-            if event_ctx.event.user_message_alter is not None:
+            if event_ctx is not None and event_ctx.event.user_message_alter is not None:
                 if isinstance(event_ctx.event.user_message_alter, list):
                     query.user_message.content = event_ctx.event.user_message_alter
                 elif isinstance(event_ctx.event.user_message_alter, str):
@@ -121,6 +126,8 @@ class ChatMessageHandler(handler.MessageHandler):
             text_length = 0
             runner = None
             runner_id = RunnerConfigResolver.resolve_runner_id(query.pipeline_config) if query.pipeline_config else None
+            run_results = None
+            results = None
             if runner_id:
                 monitoring_helper.mark_handled_by(query, monitoring_helper.runner_handler(runner_id))
             try:
@@ -161,9 +168,8 @@ class ChatMessageHandler(handler.MessageHandler):
 
                 # Use AgentRunOrchestrator to run the agent
                 # This replaces direct runner lookup and PluginRunnerWrapper
-                results = self.ap.agent_run_orchestrator.run_from_query(query)
-                if is_stream:
-                    results = coalesce_stream_results(results)
+                run_results = self.ap.agent_run_orchestrator.run_from_query(query)
+                results = coalesce_stream_results(run_results) if is_stream else run_results
                 async for result in results:
                     self._check_response_size(result)
 
@@ -265,8 +271,23 @@ class ChatMessageHandler(handler.MessageHandler):
                 error_info = f'{traceback.format_exc()}'
                 self.ap.logger.error(f'Conversation({query.query_id}) Request Failed: {error_info}')
 
-                # Handle specific runner errors with appropriate messages
-                if isinstance(e, RunnerNotFoundError):
+                strategy = query.pipeline_config['output']['misc'].get('exception-handling', 'show-hint')
+                if strategy == 'hide':
+                    user_notice = None
+                elif strategy == 'show-error':
+                    from ....telemetry.execution import redact_text
+
+                    first_line = (
+                        str(e)
+                        .partition('\n')[0]
+                        .partition('\r')[0]
+                        .partition('Traceback (most recent call last)')[0]
+                        .strip()
+                    )
+                    user_notice = redact_text(
+                        re.sub(r'(?i)\b(?:https?|wss?)://\S+', '[URL]', first_line)
+                    ) or pipeline_notice(query, 'failure-hint', 'Request failed.')
+                elif isinstance(e, RunnerNotFoundError):
                     user_notice = pipeline_notice(
                         query,
                         'runner-not-found-hint',
@@ -276,7 +297,7 @@ class ChatMessageHandler(handler.MessageHandler):
                     )
                 elif isinstance(e, RunnerNotAuthorizedError):
                     user_notice = pipeline_notice(
-                        query, 'runner-not-authorized-hint', 'Agent runner not authorized for this pipeline.'
+                        query, 'runner-not-authorized-hint', 'Agent runner not authorized for this chat.'
                     )
                 elif isinstance(e, RunnerExecutionError):
                     if e.retryable:
@@ -286,15 +307,7 @@ class ChatMessageHandler(handler.MessageHandler):
                     else:
                         user_notice = pipeline_notice(query, 'failure-hint', 'Agent runner execution failed.')
                 else:
-                    # Use existing exception handling
-                    exception_handling = query.pipeline_config['output']['misc'].get('exception-handling', 'show-hint')
-
-                    if exception_handling == 'show-error':
-                        user_notice = f'{e}'
-                    elif exception_handling == 'show-hint':
-                        user_notice = pipeline_notice(query, 'failure-hint', 'Request failed.')
-                    else:  # hide
-                        user_notice = None
+                    user_notice = pipeline_notice(query, 'failure-hint', 'Request failed.')
 
                 yield entities.StageProcessResult(
                     result_type=entities.ResultType.INTERRUPT,
@@ -304,6 +317,19 @@ class ChatMessageHandler(handler.MessageHandler):
                     debug_notice=traceback.format_exc(),
                 )
             finally:
+                # Close the Agent run in this task and context when the pipeline
+                # stops consuming early (a later stage failed, or it interrupted).
+                # Left to garbage collection, every nested run generator is closed in
+                # its own detached finalizer task and those closes race each other.
+                for stream in (results, run_results):
+                    aclose = getattr(stream, 'aclose', None)
+                    if aclose is not None:
+                        try:
+                            await aclose()
+                        except Exception:
+                            self.ap.logger.warning(
+                                f'Conversation({query.query_id}) failed to close the Agent run stream', exc_info=True
+                            )
                 # Telemetry: the per-execution record is built when the owning
                 # trace closes, so only attach the execution-scoped fields this
                 # lane knows here.

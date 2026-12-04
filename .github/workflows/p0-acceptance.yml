@@ -21,9 +21,11 @@ jobs:
       - name: Select affected acceptance paths
         id: scope
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
-        run: python3 scripts/p0_acceptance_scope.py
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/build/p0_acceptance_scope.py
 
   persistence:
     needs: changes
@@ -37,6 +39,8 @@ jobs:
     timeout-minutes: 15
     env:
       LANGBOT_PERMISSION_E2E: '1'
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

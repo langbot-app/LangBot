@@ -21,21 +21,47 @@ def get_load_config_module():
 
 
 def test_content_defaults_preserve_old_config_and_explicit_choices():
-    complete = get_load_config_module()._complete_content_defaults
+    module = get_load_config_module()
+    complete = module._complete_content_defaults
     old = complete({})
     assert old['skills']['persistence'] == 'filesystem'
     assert old['storage']['use'] == 'local'
-    assert old['box']['file_transfer_mode'] == 'legacy'
+    assert 'file_transfer_mode' not in old['box']
+    assert 'workspace_mode' not in old['box']
     current = complete(
         {
             'skills': {'persistence': 'database'},
             'storage': {'use': 'persistent'},
-            'box': {'file_transfer_mode': 'network'},
+            'box': {
+                'file_transfer_mode': 'legacy',
+                'workspace_mode': 'shared',
+                'local_mounts': {'corpus': {'path': '/tmp'}},
+                'local': {
+                    'host_root': './data/box',
+                    'default_workspace': 'default',
+                    'allowed_mount_roots': ['./data/box'],
+                    'skills_root': 'skills',
+                    'profile': 'offline',
+                },
+            },
         }
     )
     assert current['skills']['persistence'] == 'database'
     assert current['storage']['use'] == 'persistent'
-    assert current['box']['file_transfer_mode'] == 'network'
+    warned = module._warn_and_ignore_deprecated_box_config(current)
+    assert set(warned) == {
+        'box.file_transfer_mode',
+        'box.workspace_mode',
+        'box.local_mounts',
+        'box.local.host_root',
+        'box.local.default_workspace',
+        'box.local.allowed_mount_roots',
+        'box.local.skills_root',
+    }
+    assert 'file_transfer_mode' not in current['box']
+    assert 'workspace_mode' not in current['box']
+    assert 'local_mounts' not in current['box']
+    assert current['box']['local'] == {'profile': 'offline'}
 
 
 def test_required_migration_source_env_remains_boolean():

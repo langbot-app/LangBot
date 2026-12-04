@@ -261,12 +261,14 @@ async def test_websocket_client_controller_invokes_connection_callback(monkeypat
         url,
         open_timeout,
         proxy="__unset__",
+        compression="__unset__",
         additional_headers=None,
         max_size=None,
     ):
         captured["url"] = url
         captured["open_timeout"] = open_timeout
         captured["proxy"] = proxy
+        captured["compression"] = compression
         captured["additional_headers"] = additional_headers
         captured["max_size"] = max_size
         return FakeWebSocketConnectContext(websocket)
@@ -284,8 +286,10 @@ async def test_websocket_client_controller_invokes_connection_callback(monkeypat
 
     assert captured["url"] == "ws://localhost:9000"
     assert captured["open_timeout"] == 10
-    # Internal control-plane connections must bypass proxy auto-detection.
+    # Internal control-plane connections must bypass proxy auto-detection and
+    # disable permessage-deflate so large binary file transfers do not burn CPU.
     assert captured["proxy"] is None
+    assert captured["compression"] is None
     assert captured["additional_headers"] is None
     assert captured["max_size"] == ws_client.MAX_MESSAGE_BYTES
     assert isinstance(captured["connection"], WebSocketConnection)
@@ -300,6 +304,7 @@ async def test_websocket_client_controller_reports_connection_failure(monkeypatc
         url,
         open_timeout,
         proxy=None,
+        compression=None,
         additional_headers=None,
         max_size=None,
     ):
@@ -328,9 +333,11 @@ async def test_websocket_client_controller_sends_additional_headers(monkeypatch)
         url,
         open_timeout,
         proxy=None,
+        compression=None,
         additional_headers=None,
         max_size=None,
     ):
+        captured["compression"] = compression
         captured["additional_headers"] = additional_headers
         captured["max_size"] = max_size
         return FakeWebSocketConnectContext(websocket)
@@ -350,6 +357,7 @@ async def test_websocket_client_controller_sends_additional_headers(monkeypatch)
 
     await controller.run(callback)
 
+    assert captured["compression"] is None
     assert captured["additional_headers"] == {"X-Control-Token": "secret"}
     assert captured["max_size"] == ws_client.MAX_MESSAGE_BYTES
     assert isinstance(captured["connection"], WebSocketConnection)
@@ -404,6 +412,7 @@ async def test_websocket_server_controller_run_waits_for_server(monkeypatch):
     assert captured["handler"] == controller.handle_connection
     assert captured["host"] == "0.0.0.0"
     assert captured["port"] == 9000
+    assert captured["kwargs"]["compression"] is None
     assert callable(captured["kwargs"]["process_request"])
     assert fake_server.waited is True
     assert fake_server.closed is True

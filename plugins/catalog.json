@@ -15,14 +15,14 @@
   },
   {
     "id": "langbot-team/LangRAG",
-    "version": "0.2.3",
+    "version": "0.2.5",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LangRAG",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG"
   },
   {
     "id": "langbot-team/LongTermMemory",
-    "version": "0.2.8",
+    "version": "0.2.13",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LongTermMemory",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LongTermMemory"
@@ -36,7 +36,7 @@
   },
   {
     "id": "langbot-team/LocalAgent",
-    "version": "0.2.14",
+    "version": "0.2.17",
     "category": "Runner",
     "path": "Runner/LocalAgent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent"
@@ -50,7 +50,7 @@
   },
   {
     "id": "langbot-team/ACPAgentRunner",
-    "version": "0.1.22",
+    "version": "0.1.23",
     "category": "Runner",
     "path": "Runner/acp-agent-runner",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner"
@@ -64,7 +64,7 @@
   },
   {
     "id": "langbot-team/CodexAgent",
-    "version": "0.1.22",
+    "version": "0.1.24",
     "category": "Runner",
     "path": "Runner/codex-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent"
@@ -92,7 +92,7 @@
   },
   {
     "id": "langbot-team/DifyAgent",
-    "version": "0.2.11",
+    "version": "0.2.13",
     "category": "Runner",
     "path": "Runner/dify-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/dify-agent"
@@ -106,7 +106,7 @@
   },
   {
     "id": "langbot-team/MulticaAgent",
-    "version": "0.2.1",
+    "version": "0.3.1",
     "category": "Runner",
     "path": "Runner/multica-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/multica-agent"
@@ -162,7 +162,7 @@
   },
   {
     "id": "langbot-team/EssentialCommands",
-    "version": "0.1.12",
+    "version": "0.1.13",
     "category": "misc",
     "path": "misc/EssentialCommands",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/EssentialCommands"
@@ -176,14 +176,14 @@
   },
   {
     "id": "langbot-team/GeneralParsers",
-    "version": "0.1.12",
+    "version": "0.1.13",
     "category": "misc",
     "path": "misc/GeneralParsers",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GeneralParsers"
   },
   {
     "id": "RockChinQ/GitHubKit",
-    "version": "0.2.3",
+    "version": "0.2.4",
     "category": "misc",
     "path": "misc/GitHubKit",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GitHubKit"

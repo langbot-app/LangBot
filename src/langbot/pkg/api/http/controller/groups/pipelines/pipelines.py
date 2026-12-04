@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import quart
+from ......message_policy.schema import ignored_config_keys
 
 from .....application.contracts import ApplicationAPIException
 from ....authz import Permission, has_permission
@@ -45,7 +46,7 @@ class PipelinesRouterGroup(group.RouterGroup):
             permission=Permission.RESOURCE_MANAGE,
         )
         async def _(request_context: RequestContext) -> str:
-            pipeline_data = await quart.request.json
+            pipeline_data = await group.require_json_object()
             create_as_default = pipeline_data.get('is_default') is True
             try:
                 pipeline_uuid = await self.ap.pipeline_service.create_pipeline(
@@ -57,7 +58,9 @@ class PipelinesRouterGroup(group.RouterGroup):
                 return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
-            return self.success(data={'uuid': pipeline_uuid})
+            return self.success(
+                data={'uuid': pipeline_uuid, 'ignored_keys': ignored_config_keys(pipeline_data.get('config'))}
+            )
 
         @self.route(
             '/_/metadata',
@@ -93,7 +96,7 @@ class PipelinesRouterGroup(group.RouterGroup):
         async def _(pipeline_uuid: str, request_context: RequestContext) -> str:
             quart.g.operation_log_resource_id = pipeline_uuid
             if quart.request.method == 'PUT':
-                json_data = await quart.request.json
+                json_data = await group.require_json_object()
                 try:
                     previous = await self.ap.pipeline_service.get_pipeline(request_context, pipeline_uuid)
                 except Exception:
@@ -117,6 +120,7 @@ class PipelinesRouterGroup(group.RouterGroup):
                 quart.g.operation_log_changes = changes
                 if rule is not None and changes:
                     quart.g.operation_log_summary = settings_service.build_summary(rule, changes)
+                return self.success(data={'ignored_keys': ignored_config_keys(json_data.get('config'))})
             else:
                 try:
                     await self.ap.pipeline_service.delete_pipeline(request_context, pipeline_uuid)
@@ -132,8 +136,13 @@ class PipelinesRouterGroup(group.RouterGroup):
         )
         async def _(pipeline_uuid: str, request_context: RequestContext) -> str:
             try:
-                new_uuid = await self.ap.pipeline_service.copy_pipeline(request_context, pipeline_uuid)
-                return self.success(data={'uuid': new_uuid})
+                payload = await quart.request.get_json(silent=True)
+                result = await self.ap.pipeline_service.copy_pipeline_result(request_context, pipeline_uuid)
+                if isinstance(payload, dict):
+                    result['ignored_keys'] = sorted(
+                        set(result['ignored_keys']) | set(ignored_config_keys(payload.get('config')))
+                    )
+                return self.success(data=result)
             except ApplicationAPIException as exc:
                 return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
             except ValueError as e:
@@ -158,7 +167,7 @@ class PipelinesRouterGroup(group.RouterGroup):
         )
         async def _(pipeline_uuid: str, request_context: RequestContext) -> str:
             quart.g.operation_log_resource_id = pipeline_uuid
-            json_data = await quart.request.json
+            json_data = await group.require_json_object()
             # Capture "what was bound before" so the trace answers "what changed
             # into what": without this the log could only say an extension was
             # configured, never which binding was added or removed.
@@ -230,6 +239,7 @@ class PipelinesRouterGroup(group.RouterGroup):
                     mcp_resource_agent_read_enabled=json_data.get('mcp_resource_agent_read_enabled'),
                     workspace_operations=json_data.get('workspace_operations'),
                     allowed_platform_tools=json_data.get('allowed_platform_tools'),
+                    allow_reminders=json_data.get('allow_reminders'),
                 )
             except ApplicationAPIException as exc:
                 return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)

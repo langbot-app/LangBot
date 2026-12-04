@@ -221,6 +221,75 @@ async def test_cancelled_result_retains_cleanup_ack_in_history(clean_agent_state
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('admin', [False, True])
+async def test_late_cancel_ack_replay_preserves_authorization_and_audit(clean_agent_state, admin):
+    from langbot.pkg.plugin import runner_actions
+
+    host = ActionHost(clean_agent_state)
+    runner_actions.register(host)
+    host.ap.instance_config = SimpleNamespace(data={'runner': {'admin_plugins': {'test/ops': ['agent_run:admin']}}})
+    store = RunLedgerStore(clean_agent_state)
+    await store.create_run(
+        run_id='cancelled',
+        queue_name='external',
+        event_id=None,
+        binding_id=None,
+        runner_id='runner',
+        authorization={
+            'plugin_identity': 'test/runner',
+            'available_apis': {'run_cancel_ack': True, 'run_retry': True, 'run_cancel': True},
+        },
+    )
+    await store.request_cancel(run_id='cancelled')
+    await store.finalize_run(run_id='cancelled', status='cancelled')
+    ack = host.actions['run_cancel_ack']
+    target = {'target_run_id': 'cancelled'}
+    if admin:
+        target['caller_plugin_identity'] = 'test/ops'
+    else:
+        target.update(run_id='cancelled', caller_plugin_identity='test/runner')
+    data = {**target, 'reason': 'stopped', 'cleanup_confirmed': True}
+    denied = await ack({**data, 'caller_plugin_identity': 'test/other'})
+    assert denied.code != 0
+    assert (await store.page_run_events(run_id='cancelled'))[0] == []
+    first = await ack(data)
+    replay = await ack(data)
+    assert first.code == replay.code == 0
+    assert first.data['metadata'] == replay.data['metadata']
+    denied = await ack({**data, 'caller_plugin_identity': 'test/other'})
+    assert denied.code != 0
+    events, *_ = await store.page_run_events(run_id='cancelled')
+    assert [e['type'] for e in events] == (['run.cancel_ack', 'admin.run_cancel_ack'] if admin else ['run.cancel_ack'])
+    if admin:
+        assert events[1]['data'] == {
+            'action': 'run_cancel_ack',
+            'caller_plugin_identity': 'test/ops',
+            'permission': 'agent_run:admin',
+            'target_run_id': 'cancelled',
+            'detail': {'cleanup_confirmed': True},
+        }
+
+    requeued = await host.actions['run_retry'](target)
+    assert requeued.code == 0 and requeued.data['status'] == 'queued'
+    assert requeued.data['metadata']['retry_count'] == 1
+    assert (await ack(data)).code != 0
+    requested = await host.actions['run_cancel'](target)
+    assert requested.code == 0 and requested.data['cancel_requested_at'] is not None
+    attempt = requested.data['metadata']['retry_count']
+    for supplied in ({}, {'expected_retry_count': 0}, {'expected_retry_count': attempt + 1}):
+        rejected = await ack({**data, **supplied})
+        assert rejected.code != 0 and 'expected_retry_count' in rejected.message
+        assert 'cancel_ack' not in (await store.get_run('cancelled'))['metadata']
+    new_data = {**target, 'reason': 'second cleanup', 'expected_retry_count': attempt}
+    second = await ack(new_data)
+    assert second.code == 0 and second.data['metadata']['cancel_ack']['reason'] == 'second cleanup'
+    assert (await ack({**data, 'expected_retry_count': 0})).code != 0
+    assert (await ack(new_data)).data['metadata'] == second.data['metadata']
+    history, *_ = await store.page_run_events(run_id='cancelled')
+    assert [h['data']['reason'] for h in history if h['type'] == 'run.cancel_ack'] == ['stopped', 'second cleanup']
+
+
+@pytest.mark.asyncio
 async def test_external_queue_retry_clears_expired_deadline(clean_agent_state):
     store = RunLedgerStore(clean_agent_state)
     expired = int(time.time()) - 60
@@ -487,7 +556,47 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
             }
         )
     )
-    ap.tool_mgr = SimpleNamespace(get_resolved_tool_catalog=AsyncMock(return_value=[]))
+
+    async def platform_resources(execution_context, event, selected_names, operations, interaction_enabled=True):
+        del execution_context
+        from langbot.pkg.agent.runner.platform_tools import (
+            PRESENT_INTERACTIVE_CARD_TOOL,
+            build_platform_tool_resources,
+        )
+
+        if not interaction_enabled:
+            selected_names = [name for name in selected_names if name != PRESENT_INTERACTIVE_CARD_TOOL]
+        resources, capabilities = build_platform_tool_resources(event, selected_names, operations)
+        catalog = [
+            {
+                'name': item['tool_name'],
+                'description': item['description'],
+                'human_desc': item['description'],
+                'parameters': item['parameters'],
+                'source': item['source'],
+                'source_id': item['source_id'],
+            }
+            for item in resources
+        ]
+        return catalog, capabilities
+
+    async def execute_tool(name, parameters, query, source_ref=None):
+        del source_ref
+        from langbot.pkg.agent.runner.platform_tools import execute_platform_tool
+
+        return await execute_platform_tool(
+            ap,
+            query._execution_context,
+            query._agent_run_session,
+            name,
+            parameters,
+        )
+
+    ap.tool_mgr = SimpleNamespace(
+        get_resolved_tool_catalog=AsyncMock(return_value=[]),
+        get_platform_tool_resources=AsyncMock(side_effect=platform_resources),
+        execute_func_call=execute_tool,
+    )
     ap.bot_mgr = SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=SimpleNamespace(adapter=adapter)))
     ap.platform_mgr = ap.bot_mgr
     from langbot.pkg.pipeline.pipelinemgr import PipelineManager
@@ -501,6 +610,16 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
         async def process(self, query, stage_name):
             raise AssertionError('Recovery must not execute the MessageProcessor twice')
 
+    from langbot.pkg.message_policy import schema as policy_schema
+    from langbot.pkg.message_policy.manager import MessagePolicyManager
+
+    # Since the message policy refactor, output and safety settings live on the
+    # bot route that the migration derives from this legacy pipeline config.
+    ap.message_policy_mgr = MessagePolicyManager(ap)
+    _, route_override = policy_schema.split_legacy_config(config)
+    route_policy = await ap.message_policy_mgr.compile(policy_schema.resolve_policy(None, route_override))
+    ap.message_policy_mgr.get_runtime = AsyncMock(return_value=route_policy)
+
     ap.pipeline_mgr = PipelineManager(ap)
     ap.pipeline_mgr.stage_dict = {
         'MessageProcessor': UnusedProcessor,
@@ -512,7 +631,7 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
     ap.sess_mgr = SimpleNamespace(get_session=AsyncMock(side_effect=lambda execution_query: execution_query.session))
 
     async def emit_event(event, bound_plugins):
-        assert bound_plugins == ['langbot-team/LocalAgent']
+        assert bound_plugins is None
         assert event.response_text == 'MASKED'
         event.reply_message_chain = message.MessageChain([message.Plain(text='wrapped:' + event.response_text)])
         return EventContext.from_event(event)
@@ -662,3 +781,594 @@ async def test_resume_refuses_tool_with_unknown_effects(clean_agent_state):
     )
     with pytest.raises(ValueError, match='no committed completion'):
         await _resume_events(store, 'unfinished', 1)
+
+
+# ---------------------------------------------------------------------------
+# dispatch_recovery characterization (standalone Agent RuntimeBot & error paths)
+# ---------------------------------------------------------------------------
+
+
+def _make_recovery_event_snapshot(
+    *,
+    event_id: str = 'evt-src-1',
+    event_type: str = 'message.received',
+    workspace_id: str = 'workspace-test',
+    bot_id: str = 'bot-1',
+    surface: str = 'platform',
+    reply_target: dict | None = None,
+    input_payload: dict | None = None,
+) -> dict:
+    return {
+        'event_id': event_id,
+        'event_type': event_type,
+        'source': 'platform' if surface == 'platform' else 'debug',
+        'workspace_id': workspace_id,
+        'bot_id': bot_id,
+        'conversation_id': 'conv-1',
+        'input': input_payload if input_payload is not None else {'text': 'hello standalone'},
+        'delivery': {
+            'surface': surface,
+            'supports_streaming': True,
+            'reply_target': reply_target,
+        },
+    }
+
+
+def _make_standalone_agent_record(
+    *,
+    agent_uuid: str = 'agent-001',
+    kind: str = 'agent',
+    runner_id: str = 'plugin:langbot-team/LocalAgent/default',
+    allowed_tools: list[str] | None = None,
+    allowed_workspace_operations: list[str] | None = None,
+) -> dict:
+    config: dict = {
+        'runner': {'id': runner_id},
+        'runner_config': {runner_id: {}} if runner_id else {},
+    }
+    if allowed_tools is not None:
+        config['allowed_tools'] = allowed_tools
+    if allowed_workspace_operations is not None:
+        config['allowed_workspace_operations'] = allowed_workspace_operations
+    return {
+        'uuid': agent_uuid,
+        'kind': kind,
+        'config': config,
+    }
+
+
+async def _seed_source_run(
+    engine,
+    *,
+    run_id: str = 'source-run-1',
+    status: str = 'failed',
+    workspace_id: str = 'workspace-test',
+    bot_id: str = 'bot-1',
+    binding_id: str = 'bot:bot-1:evb-orig',
+    runner_id: str = 'plugin:langbot-team/LocalAgent/default',
+    agent_id: str | None = 'agent-001',
+    authorization: dict | None = None,
+) -> dict:
+    store = RunLedgerStore(engine)
+    await store.create_run(
+        run_id=run_id,
+        event_id='evt-src-1',
+        binding_id=binding_id,
+        runner_id=runner_id,
+        workspace_id=workspace_id,
+        bot_id=bot_id,
+        agent_id=agent_id,
+        authorization=authorization,
+    )
+    if status != 'running':
+        await store.finalize_run(run_id=run_id, status=status)
+    return await store.get_run(run_id)
+
+
+def _make_recovery_app(
+    engine,
+    *,
+    descriptor=None,
+    agent_record=None,
+    bot=None,
+    pipeline_record=None,
+    orchestrator_results=None,
+):
+    descriptor = descriptor or make_descriptor()
+    connector = FakePluginConnector(results=orchestrator_results or [])
+    ap = FakeApplication(connector, engine)
+    ap.logger = Mock()
+    ap.event_loop = asyncio.get_running_loop()
+    ap.instance_config = SimpleNamespace(data={})
+    ap.task_mgr = AsyncTaskManager(ap)
+    ap.workspace_service = SimpleNamespace(
+        get_execution_binding=AsyncMock(
+            return_value=SimpleNamespace(
+                instance_uuid='instance-test',
+                workspace_uuid='workspace-test',
+                placement_generation=1,
+            )
+        )
+    )
+    ap.agent_service = SimpleNamespace(get_agent=AsyncMock(return_value=agent_record))
+    ap.pipeline_service = SimpleNamespace(get_pipeline=AsyncMock(return_value=pipeline_record))
+    ap.bot_mgr = SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=bot))
+    ap.platform_mgr = ap.bot_mgr
+    ap.agent_run_orchestrator = SimpleNamespace(
+        registry=FakeRegistry(descriptor),
+        binding_resolver=Mock(),
+        run=Mock(),
+    )
+    return ap
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('processor_kind', 'event_type', 'expected_streaming', 'expected_reply', 'expected_interactions'),
+    [
+        ('agent', 'message.received', True, True, True),
+        ('event_processor', 'group.member_joined', False, False, False),
+    ],
+)
+async def test_dispatch_recovery_standalone_agent_uses_runtime_bot_binding_and_preserves_source(
+    clean_agent_state,
+    processor_kind,
+    event_type,
+    expected_streaming,
+    expected_reply,
+    expected_interactions,
+):
+    """Non-pipeline recovery resolves RuntimeBot._agent_product_to_binding, keeps source binding_id, and runs without output_pipeline."""
+    from langbot.pkg.agent.runner.run_recovery import dispatch_recovery
+
+    descriptor = make_descriptor()
+    descriptor.raw_manifest = {'metadata': {'supports_resume': True}}
+    snapshot = _make_recovery_event_snapshot(
+        event_type=event_type,
+        reply_target={'target_type': 'person', 'target_id': 'u-42', 'message_id': 'm-1'},
+    )
+    source = await _seed_source_run(
+        clean_agent_state,
+        run_id=f'src-{processor_kind}',
+        status='failed',
+        binding_id='persisted-binding-id',
+        runner_id=descriptor.id,
+        agent_id='agent-001',
+        authorization={
+            'processor_type': processor_kind,
+            'processor_id': 'agent-001',
+            'recovery_event': snapshot,
+        },
+    )
+    agent_record = _make_standalone_agent_record(
+        agent_uuid='agent-001',
+        kind=processor_kind,
+        runner_id=descriptor.id,
+        allowed_tools=['tool_a'],
+        allowed_workspace_operations=['pipeline.list'],
+    )
+    fake_adapter = SimpleNamespace(name='fake-adapter')
+    ap = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=agent_record,
+        bot=SimpleNamespace(adapter=fake_adapter),
+    )
+    captured: list[tuple] = []
+
+    async def fake_run(event, binding, bound_plugins, adapter_context):
+        captured.append((event, binding, bound_plugins, adapter_context))
+        await RunLedgerStore(clean_agent_state).finalize_run(
+            run_id=adapter_context['_recovery']['run_id'],
+            status='completed',
+        )
+        if False:
+            yield None
+
+    ap.agent_run_orchestrator.run = fake_run
+
+    record = await dispatch_recovery(ap, source, resume=False, reason='manual retry')
+    assert record['run_id'] != source['run_id']
+    assert len(ap.task_mgr.tasks) == 1
+    await asyncio.wait_for(ap.task_mgr.tasks[0].task, 3)
+
+    assert len(captured) == 1
+    dispatched_event, binding, bound_plugins, adapter_context = captured[0]
+    assert dispatched_event.event_id == f'recovery:{record["run_id"]}'
+    assert dispatched_event.delivery.supports_streaming is True
+    assert bound_plugins is None
+    assert binding.binding_id == 'persisted-binding-id'
+    assert binding.processor_type == processor_kind
+    assert binding.processor_id == 'agent-001'
+    assert binding.agent_id == 'agent-001'
+    assert binding.runner_id == descriptor.id
+    assert binding.resource_policy.allowed_tool_names == ['tool_a']
+    assert binding.resource_policy.allowed_workspace_operations == ['pipeline.list']
+    assert binding.delivery_policy.enable_streaming is expected_streaming
+    assert binding.delivery_policy.enable_reply is expected_reply
+    assert binding.delivery_policy.enable_interactions is expected_interactions
+    assert adapter_context['_delivery_adapter'] is fake_adapter
+    assert '_query' not in adapter_context
+    assert '_recovery_delivery_adapter' not in adapter_context
+    assert adapter_context['_recovery']['request']['mode'] == 'retry'
+    assert adapter_context['_recovery']['request']['source_run_id'] == source['run_id']
+    assert adapter_context['_recovery']['request']['reason'] == 'manual retry'
+
+    ap.agent_service.get_agent.assert_awaited_once()
+    ap.pipeline_service.get_pipeline.assert_not_awaited()
+    ap.bot_mgr.get_bot_by_uuid.assert_awaited_once()
+
+    store = RunLedgerStore(clean_agent_state)
+    assert (await store.get_run(source['run_id']))['status'] == 'failed'
+    assert (await store.get_run(record['run_id']))['status'] == 'completed'
+
+
+@pytest.mark.asyncio
+async def test_dispatch_recovery_standalone_agent_debug_surface_skips_bot_lookup(clean_agent_state):
+    """Non-platform recovery does not require a delivery bot and passes _delivery_adapter=None."""
+    from langbot.pkg.agent.runner.run_recovery import dispatch_recovery
+
+    descriptor = make_descriptor()
+    snapshot = _make_recovery_event_snapshot(surface='debug', reply_target=None)
+    source = await _seed_source_run(
+        clean_agent_state,
+        run_id='src-debug',
+        status='failed',
+        runner_id=descriptor.id,
+        authorization={
+            'processor_type': 'agent',
+            'processor_id': 'agent-001',
+            'recovery_event': snapshot,
+        },
+    )
+    ap = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=_make_standalone_agent_record(runner_id=descriptor.id),
+        bot=None,
+    )
+    captured_contexts: list[dict] = []
+
+    async def fake_run(event, binding, bound_plugins, adapter_context):
+        captured_contexts.append(adapter_context)
+        await RunLedgerStore(clean_agent_state).finalize_run(
+            run_id=adapter_context['_recovery']['run_id'],
+            status='completed',
+        )
+        if False:
+            yield None
+
+    ap.agent_run_orchestrator.run = fake_run
+
+    record = await dispatch_recovery(ap, source, resume=False)
+    await asyncio.wait_for(ap.task_mgr.tasks[0].task, 3)
+
+    ap.bot_mgr.get_bot_by_uuid.assert_not_awaited()
+    assert captured_contexts[0]['_delivery_adapter'] is None
+    assert (await RunLedgerStore(clean_agent_state).get_run(record['run_id']))['status'] == 'completed'
+
+
+@pytest.mark.asyncio
+async def test_dispatch_recovery_rejects_missing_or_mismatched_standalone_agent_and_bot(clean_agent_state):
+    """Standalone Agent recovery fails closed on missing agent, kind mismatch, runner change, or missing delivery bot."""
+    from langbot.pkg.agent.runner.run_recovery import dispatch_recovery
+
+    descriptor = make_descriptor()
+    snapshot = _make_recovery_event_snapshot(
+        reply_target={'target_type': 'person', 'target_id': 'u-42', 'message_id': 'm-1'},
+    )
+    source = await _seed_source_run(
+        clean_agent_state,
+        run_id='src-standalone-errors',
+        status='failed',
+        runner_id=descriptor.id,
+        authorization={
+            'processor_type': 'agent',
+            'processor_id': 'agent-001',
+            'recovery_event': snapshot,
+        },
+    )
+
+    # 1. Agent deleted / missing.
+    ap_missing = _make_recovery_app(clean_agent_state, descriptor=descriptor, agent_record=None)
+    with pytest.raises(ValueError, match='Processor is no longer available'):
+        await dispatch_recovery(ap_missing, source)
+
+    # 2. Agent kind changed (stored as agent, returned as event_processor).
+    ap_kind = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=_make_standalone_agent_record(kind='event_processor', runner_id=descriptor.id),
+    )
+    with pytest.raises(ValueError, match='Processor is no longer available'):
+        await dispatch_recovery(ap_kind, source)
+
+    # 3. Agent runner_id changed since original run.
+    ap_changed_runner = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=_make_standalone_agent_record(runner_id='plugin:other/runner/default'),
+    )
+    with pytest.raises(ValueError, match='Processor Runner has changed'):
+        await dispatch_recovery(ap_changed_runner, source)
+
+    # 4. Agent config has empty runner.id -> _agent_product_to_binding returns None.
+    ap_empty_runner = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=_make_standalone_agent_record(runner_id=''),
+    )
+    with pytest.raises(ValueError, match='Processor Runner has changed'):
+        await dispatch_recovery(ap_empty_runner, source)
+
+    # 5. Platform delivery bot no longer exists.
+    ap_missing_bot = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=_make_standalone_agent_record(runner_id=descriptor.id),
+        bot=None,
+    )
+    with pytest.raises(ValueError, match='original delivery bot is no longer available'):
+        await dispatch_recovery(ap_missing_bot, source)
+
+
+@pytest.mark.asyncio
+async def test_dispatch_recovery_validation_guards(clean_agent_state):
+    """dispatch_recovery enforces terminal status, resume eligibility, durable unredacted input, scope match, and processor presence."""
+    from langbot.pkg.agent.runner.run_recovery import dispatch_recovery
+
+    descriptor = make_descriptor()
+    ap = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=_make_standalone_agent_record(runner_id=descriptor.id),
+        bot=SimpleNamespace(adapter=Mock()),
+    )
+
+    # 1. Non-terminal source run cannot be retried/resumed.
+    running_source = await _seed_source_run(clean_agent_state, run_id='src-running', status='running')
+    with pytest.raises(ValueError, match='Only terminal runs'):
+        await dispatch_recovery(ap, running_source)
+
+    # 2. Completed source run cannot be resumed (retry is allowed, resume is not).
+    completed_source = await _seed_source_run(clean_agent_state, run_id='src-completed', status='completed')
+    with pytest.raises(ValueError, match='completed run has no interrupted work'):
+        await dispatch_recovery(ap, completed_source, resume=True)
+
+    # 3. Missing or redacted recovery_event snapshot is rejected.
+    redacted_source = await _seed_source_run(
+        clean_agent_state,
+        run_id='src-redacted',
+        status='failed',
+        authorization={
+            'processor_type': 'agent',
+            'processor_id': 'agent-001',
+            'recovery_event': _make_recovery_event_snapshot(
+                input_payload={'text': 'hi', 'attachments': [{'content_redacted': True}]}
+            ),
+        },
+    )
+    with pytest.raises(ValueError, match='no complete durable input'):
+        await dispatch_recovery(ap, redacted_source)
+
+    # 4. Snapshot workspace/bot scope mismatch is rejected.
+    mismatched_source = await _seed_source_run(
+        clean_agent_state,
+        run_id='src-scope-mismatch',
+        status='failed',
+        workspace_id='workspace-test',
+        bot_id='bot-1',
+        authorization={
+            'processor_type': 'agent',
+            'processor_id': 'agent-001',
+            'recovery_event': _make_recovery_event_snapshot(workspace_id='workspace-other', bot_id='bot-1'),
+        },
+    )
+    with pytest.raises(ValueError, match='does not match the recorded execution scope'):
+        await dispatch_recovery(ap, mismatched_source)
+
+    # 5. Missing processor_id is rejected.
+    no_proc_source = await _seed_source_run(
+        clean_agent_state,
+        run_id='src-no-proc',
+        status='failed',
+        agent_id=None,
+        authorization={
+            'processor_type': 'agent',
+            'recovery_event': _make_recovery_event_snapshot(),
+        },
+    )
+    with pytest.raises(ValueError, match='no processor to dispatch'):
+        await dispatch_recovery(ap, no_proc_source)
+
+    # 6. Missing pipeline in pipeline mode is rejected.
+    missing_pipe_source = await _seed_source_run(
+        clean_agent_state,
+        run_id='src-missing-pipe',
+        status='failed',
+        authorization={
+            'processor_type': 'pipeline',
+            'processor_id': 'pipe-gone',
+            'recovery_event': _make_recovery_event_snapshot(),
+        },
+    )
+    with pytest.raises(ValueError, match='Pipeline is no longer available'):
+        await dispatch_recovery(ap, missing_pipe_source)
+
+    # 7. Resume on a Runner that does not advertise supports_resume=True is rejected.
+    no_resume_descriptor = make_descriptor()
+    no_resume_descriptor.raw_manifest = {'metadata': {'supports_resume': False}}
+    ap_no_resume = _make_recovery_app(
+        clean_agent_state,
+        descriptor=no_resume_descriptor,
+        agent_record=_make_standalone_agent_record(runner_id=no_resume_descriptor.id),
+        bot=SimpleNamespace(adapter=Mock()),
+    )
+    no_resume_source = await _seed_source_run(
+        clean_agent_state,
+        run_id='src-no-resume',
+        status='failed',
+        runner_id=no_resume_descriptor.id,
+        authorization={
+            'processor_type': 'agent',
+            'processor_id': 'agent-001',
+            'recovery_event': _make_recovery_event_snapshot(),
+        },
+    )
+    with pytest.raises(ValueError, match='does not support checkpoint resume'):
+        await dispatch_recovery(ap_no_resume, no_resume_source, resume=True)
+
+
+@pytest.mark.asyncio
+async def test_dispatch_recovery_finalizes_new_run_on_task_creation_and_background_errors(clean_agent_state):
+    """Errors during task scheduling or background execution finalize the child recovery run cleanly."""
+    from langbot.pkg.agent.runner.run_recovery import dispatch_recovery
+
+    descriptor = make_descriptor()
+    snapshot = _make_recovery_event_snapshot(surface='debug', reply_target=None)
+
+    # Case A: task_mgr.create_user_task raises synchronously -> child run finalized as 'failed'.
+    source_a = await _seed_source_run(
+        clean_agent_state,
+        run_id='src-task-fail',
+        status='failed',
+        runner_id=descriptor.id,
+        authorization={
+            'processor_type': 'agent',
+            'processor_id': 'agent-001',
+            'recovery_event': snapshot,
+        },
+    )
+    ap_a = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=_make_standalone_agent_record(runner_id=descriptor.id),
+    )
+
+    def reject_task(coro, **kwargs):
+        coro.close()
+        raise RuntimeError('task queue full')
+
+    ap_a.task_mgr = SimpleNamespace(create_user_task=Mock(side_effect=reject_task))
+    with pytest.raises(RuntimeError, match='task queue full'):
+        await dispatch_recovery(ap_a, source_a)
+
+    import sqlalchemy as sa
+    from langbot.pkg.entity.persistence.agent_run import AgentRun
+
+    store = RunLedgerStore(clean_agent_state)
+    async with clean_agent_state.connect() as conn:
+        run_ids = (
+            (await conn.execute(sa.select(AgentRun.run_id).where(AgentRun.run_id != source_a['run_id'])))
+            .scalars()
+            .all()
+        )
+    assert len(run_ids) == 1
+    child_a = await store.get_run(run_ids[0])
+    assert child_a['status'] == 'failed'
+    assert child_a['status_reason'] == 'task queue full'
+
+    # Case B: background execution raises RuntimeError -> child run finalized as 'failed'.
+    source_b = await _seed_source_run(
+        clean_agent_state,
+        run_id='src-bg-fail',
+        status='failed',
+        runner_id=descriptor.id,
+        authorization={
+            'processor_type': 'agent',
+            'processor_id': 'agent-001',
+            'recovery_event': snapshot,
+        },
+    )
+    ap_b = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=_make_standalone_agent_record(runner_id=descriptor.id),
+    )
+
+    async def failing_run(event, binding, bound_plugins, adapter_context):
+        raise RuntimeError('runner crashed')
+        yield None  # pragma: no cover
+
+    ap_b.agent_run_orchestrator.run = failing_run
+    record_b = await dispatch_recovery(ap_b, source_b)
+    with pytest.raises(RuntimeError, match='runner crashed'):
+        await asyncio.wait_for(ap_b.task_mgr.tasks[0].task, 3)
+
+    final_b = await store.get_run(record_b['run_id'])
+    assert final_b['status'] == 'failed'
+    assert final_b['status_reason'] == 'runner crashed'
+
+    # Case C: background execution is cancelled -> child run finalized as 'cancelled'.
+    source_c = await _seed_source_run(
+        clean_agent_state,
+        run_id='src-bg-cancel',
+        status='failed',
+        runner_id=descriptor.id,
+        authorization={
+            'processor_type': 'agent',
+            'processor_id': 'agent-001',
+            'recovery_event': snapshot,
+        },
+    )
+    ap_c = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=_make_standalone_agent_record(runner_id=descriptor.id),
+    )
+    started = asyncio.Event()
+
+    async def hanging_run(event, binding, bound_plugins, adapter_context):
+        started.set()
+        await asyncio.Event().wait()
+        yield None  # pragma: no cover
+
+    ap_c.agent_run_orchestrator.run = hanging_run
+    record_c = await dispatch_recovery(ap_c, source_c)
+    await asyncio.wait_for(started.wait(), 2)
+    ap_c.task_mgr.tasks[0].task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(ap_c.task_mgr.tasks[0].task, 3)
+
+    final_c = await store.get_run(record_c['run_id'])
+    assert final_c['status'] == 'cancelled'
+
+
+@pytest.mark.asyncio
+async def test_recovery_delivery_adapter_contract_branches():
+    """_RecoveryDeliveryAdapter validates reply targets and selects reply_to_event / get_message / send_message."""
+    from langbot.pkg.agent.runner.run_recovery import _RecoveryDeliveryAdapter
+
+    # 1. Incomplete reply_target is rejected.
+    event_no_target = AgentEventEnvelope.model_validate(_make_recovery_event_snapshot(reply_target={}))
+    with pytest.raises(ValueError, match='no complete reply target'):
+        _RecoveryDeliveryAdapter(SimpleNamespace(), event_no_target, quote_origin=False)
+
+    # 2. quote_origin=True without message_id or restoration capability is rejected.
+    event_no_msg_id = AgentEventEnvelope.model_validate(
+        _make_recovery_event_snapshot(reply_target={'target_type': 'group', 'target_id': 'g-1'})
+    )
+    with pytest.raises(ValueError, match='cannot restore the original message'):
+        _RecoveryDeliveryAdapter(SimpleNamespace(send_message=AsyncMock()), event_no_msg_id, quote_origin=True)
+
+    event_with_msg_id = AgentEventEnvelope.model_validate(
+        _make_recovery_event_snapshot(reply_target={'target_type': 'group', 'target_id': 'g-1', 'message_id': 'm-9'})
+    )
+    with pytest.raises(ValueError, match='cannot restore the original message'):
+        _RecoveryDeliveryAdapter(SimpleNamespace(send_message=AsyncMock()), event_with_msg_id, quote_origin=True)
+
+    # 3. Adapter without reply_to_event: quote_origin=False uses send_message; quote_origin=True uses get_message + reply_message.
+    legacy_adapter = SimpleNamespace(
+        send_message=AsyncMock(return_value='sent'),
+        get_message=AsyncMock(return_value='orig-msg'),
+        reply_message=AsyncMock(return_value='quoted'),
+    )
+    wrapped_plain = _RecoveryDeliveryAdapter(legacy_adapter, event_with_msg_id, quote_origin=False)
+    assert await wrapped_plain.is_stream_output_supported() is False
+    assert await wrapped_plain.reply_message(None, 'hello', quote_origin=False) == 'sent'
+    legacy_adapter.send_message.assert_awaited_once_with('group', 'g-1', 'hello')
+
+    wrapped_quoted = _RecoveryDeliveryAdapter(legacy_adapter, event_with_msg_id, quote_origin=True)
+    assert await wrapped_quoted.reply_message(None, 'hello quoted', quote_origin=True) == 'quoted'
+    legacy_adapter.get_message.assert_awaited_once_with(chat_type='group', chat_id='g-1', message_id='m-9')
+    legacy_adapter.reply_message.assert_awaited_once_with('orig-msg', 'hello quoted', quote_origin=True)

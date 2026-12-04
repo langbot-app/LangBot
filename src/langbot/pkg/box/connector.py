@@ -42,9 +42,10 @@ _DEFAULT_PORT = 5410
 _HEARTBEAT_INTERVAL_SEC = 20
 _HEARTBEAT_FAILURE_THRESHOLD = 3
 
-# Top-level keys under ``box`` that are LangBot-internal and should not be
-# forwarded to the Box runtime.
-_INTERNAL_BOX_CONFIG_KEYS = frozenset({'runtime'})
+# Top-level keys under ``box`` that are LangBot-internal or deprecated and
+# should not be forwarded to the Box runtime.
+_INTERNAL_BOX_CONFIG_KEYS = frozenset({'runtime', 'local_mounts', 'workspace_mode', 'file_transfer_mode'})
+_DEPRECATED_LOCAL_CONFIG_KEYS = frozenset({'host_root', 'default_workspace', 'allowed_mount_roots', 'skills_root'})
 
 
 def _get_box_config(ap) -> dict:
@@ -52,8 +53,7 @@ def _get_box_config(ap) -> dict:
 
     Environment-variable overrides are handled uniformly by
     ``LoadConfigStage._apply_env_overrides_to_config`` using the
-    ``SECTION__SUBSECTION__KEY`` convention (e.g. ``BOX__LOCAL__HOST_ROOT``,
-    ``BOX__LOCAL__ALLOWED_MOUNT_ROOTS="/a,/b"``) before this is read, so no
+    ``SECTION__SUBSECTION__KEY`` convention before this is read, so no
     box-specific env parsing is needed here.
     """
     instance_config = getattr(ap, 'instance_config', None)
@@ -68,10 +68,8 @@ def _get_runtime_endpoint(box_cfg: dict) -> str:
 
 def _filter_config_for_runtime(box_cfg: dict) -> dict:
     config = {k: v for k, v in box_cfg.items() if k not in _INTERNAL_BOX_CONFIG_KEYS}
-    if config.get('file_transfer_mode') == 'network':
-        local = dict(config.get('local') or {})
-        for key in ('host_root', 'default_workspace', 'allowed_mount_roots', 'skills_root'):
-            local.pop(key, None)
+    if isinstance(config.get('local'), dict):
+        local = {k: v for k, v in config['local'].items() if k not in _DEPRECATED_LOCAL_CONFIG_KEYS}
         config['local'] = local
     return config
 
@@ -151,10 +149,8 @@ class BoxRuntimeConnector(ManagedRuntimeConnector):
           - The ``--standalone-box`` CLI flag was passed
           - An explicit ``runtime.endpoint`` was configured
 
-        When this is True the Box runtime lives in a separate process with its
-        own filesystem view (container, pod sidecar, or remote host), so only
-        explicitly shared paths are usable on both sides. When False, Box runs
-        as a stdio child process that shares LangBot's filesystem.
+        Core and Box always communicate exclusively over authenticated RPC
+        regardless of transport (WebSocket or local stdio).
         """
         transport = self.select_runtime_transport(
             standalone=platform.use_websocket_to_connect_box_runtime(),
@@ -248,7 +244,7 @@ class BoxRuntimeConnector(ManagedRuntimeConnector):
             or self._trusted_instance_uuid
         )
         if self._filtered_box_config:
-            env['LANGBOT_BOX_CONFIG'] = json.dumps(self._filtered_box_config)
+            env['LANGBOT_BOX_CONFIG'] = json.dumps(dict(self._filtered_box_config))
 
         connected = asyncio.Event()
         connect_error: list[Exception] = []
@@ -414,7 +410,8 @@ class BoxRuntimeConnector(ManagedRuntimeConnector):
             self.client.set_handler(handler)
             self._handler_task = asyncio.create_task(handler.run())
             try:
-                await handler.call_action(CommonAction.PING, {})
+                pong = await handler.call_action(CommonAction.PING, {})
+                handler.supports_log_trace = isinstance(pong, dict) and pong.get('log_trace') is True
                 if self._filtered_box_config:
                     await self.client.init(self._filtered_box_config)
                     self.ap.logger.debug('Sent box configuration to Box runtime via INIT.')

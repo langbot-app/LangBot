@@ -173,6 +173,39 @@ class TestStartupFlow:
         assert rejected.json().get('data', {}).get('token') is None
 
 
+@pytest.mark.parametrize(
+    ('method', 'path', 'body', 'status', 'code'),
+    [
+        ('POST', 'agents', b'[]', 400, -1),
+        ('PUT', 'provider/models/llm/_/starred', b'null', 400, -1),
+        ('PATCH', 'user/passkey/missing', b'false', 400, -1),
+        ('POST', 'pipelines', b'{}', 400, -1),
+        ('POST', 'user/change-password', b'{}', 400, -1),
+        ('DELETE', 'agents/missing', None, 404, 'resource_not_found'),
+        ('POST', 'bots/missing/platform-commands/sync', b'{', 400, -1),
+        ('POST', 'bots/missing/platform-commands/sync', b'[]', 400, -1),
+        ('POST', 'bots/missing/platform-commands/sync', b'{}', 404, 'resource_not_found'),
+        ('POST', 'bots/missing/platform-commands/sync', b'', 404, 'resource_not_found'),
+        ('GET', 'plugins/example/missing/readme', None, 503, 'plugin_runtime_not_connected'),
+        ('GET', 'plugins/example/missing/logs', None, 503, 'plugin_runtime_not_connected'),
+    ],
+)
+def test_http_input_and_resource_errors(e2e_client, startup_headers, method, path, body, status, code):
+    response = e2e_client.request(
+        method, f'/api/v1/{path}', headers={**startup_headers, 'Content-Type': 'application/json'}, content=body
+    )
+    assert response.status_code == status, response.text
+    assert response.json()['code'] == code
+
+
+@pytest.mark.parametrize('family', ['llm', 'embedding', 'rerank', 'asr', 'tts'])
+@pytest.mark.parametrize(('payload', 'field'), [({}, 'name'), ({'name': 'model'}, 'provider')])
+def test_create_model_requires_name_and_provider(e2e_client, startup_headers, family, payload, field):
+    response = e2e_client.post(f'/api/v1/provider/models/{family}', headers=startup_headers, json=payload)
+    assert response.status_code == 400, response.text
+    assert field in response.json()['msg']
+
+
 class TestStartupStages:
     """Tests that verify individual startup stages worked correctly."""
 
@@ -243,7 +276,7 @@ class TestMinimalStartupNoLLM:
         payload = response.json()
         assert payload['code'] == 0
         configs = payload['data']['configs']
-        assert [config['name'] for config in configs] == ['trigger', 'safety', 'ai', 'speech', 'output']
-        ai = configs[2]
+        assert [config['name'] for config in configs] == ['ai', 'speech', 'output']
+        ai = configs[0]
         runner = next(stage for stage in ai['stages'] if stage['name'] == 'runner')
         assert any(item['name'] == 'id' for item in runner['config'])

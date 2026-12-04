@@ -29,6 +29,7 @@ import hashlib
 import logging
 import os
 import sys
+import time
 from typing import Any
 
 import pydantic
@@ -39,11 +40,14 @@ from langbot_plugin.entities.io.errors import ConnectionClosedError
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.runtime.io.connection import Connection, MAX_MESSAGE_BYTES
-from langbot_plugin.runtime.io.handler import Handler
+from langbot_plugin.runtime.io.handler import (
+    BOX_FILE_CHUNK_LENGTH,
+    Handler,
+)
 from langbot_plugin.runtime.bounded_executor import (
     configure_bounded_default_executor_from_env,
 )
-from langbot_plugin.utils.log import configure_process_logging
+from langbot_plugin.utils.log import configure_process_logging, install_loop_logging
 
 from .actions import LangBotToBoxAction
 from .errors import (
@@ -336,6 +340,15 @@ class AiohttpWSConnection(Connection):
     an aiohttp WebSocket without any changes to the handler/IO layer.
     """
 
+    supports_binary_frames: bool = True
+
+    @property
+    def max_receive_frame_bytes(self) -> int | None:
+        max_size = getattr(self._ws, "_max_msg_size", None)
+        if isinstance(max_size, int) and max_size > 0:
+            return min(max_size, MAX_MESSAGE_BYTES)
+        return None
+
     def __init__(self, ws: web.WebSocketResponse) -> None:
         self._ws = ws
         self._send_lock = asyncio.Lock()
@@ -349,9 +362,22 @@ class AiohttpWSConnection(Connection):
             except ConnectionResetError:
                 raise ConnectionClosedError("Connection closed during send")
 
-    async def receive(self) -> str:
+    async def send_bytes(self, message: bytes) -> None:
+        if not isinstance(message, (bytes, bytearray, memoryview)):
+            raise TypeError("Binary WebSocket frame requires bytes")
+        if len(message) > MAX_MESSAGE_BYTES:
+            raise ValueError(f"Runtime message exceeds {MAX_MESSAGE_BYTES} byte limit")
+        async with self._send_lock:
+            try:
+                await self._ws.send_bytes(message)
+            except ConnectionResetError:
+                raise ConnectionClosedError("Connection closed during send")
+
+    async def receive(self) -> str | bytes:
         msg = await self._ws.receive()
         if msg.type == web.WSMsgType.TEXT:
+            return msg.data
+        if msg.type == web.WSMsgType.BINARY:
             return msg.data
         if msg.type in (
             web.WSMsgType.CLOSE,
@@ -383,7 +409,6 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.INIT.value,
             LangBotToBoxAction.UPSERT_SANDBOX_ADMISSION_GRANT.value,
             LangBotToBoxAction.REVOKE_SANDBOX_ADMISSION_GRANT.value,
-            LangBotToBoxAction.VERIFY_SHARED_WORKSPACE.value,
             LangBotToBoxAction.SHUTDOWN.value,
         }
     )
@@ -400,6 +425,8 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.GET_SESSION.value,
             LangBotToBoxAction.GET_SESSIONS.value,
             LangBotToBoxAction.DELETE_SESSION.value,
+            LangBotToBoxAction.DELETE_DURABLE_WORKSPACE.value,
+            LangBotToBoxAction.GET_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.START_MANAGED_PROCESS.value,
             LangBotToBoxAction.GET_MANAGED_PROCESS.value,
             LangBotToBoxAction.STOP_MANAGED_PROCESS.value,
@@ -451,13 +478,6 @@ class BoxServerHandler(Handler):
                 _handler=action_handler,
                 _action=action,
             ) -> ActionResponse:
-                # Legacy instance-level transfers remain compatible; new file
-                # operations can consume only explicitly Workspace-owned payloads.
-                if (
-                    _action == CommonAction.FILE_CHUNK.value
-                    and self.current_action_context is None
-                ):
-                    return await _handler(data)
                 context = self._action_context()
                 lease_task = asyncio.current_task()
                 if (
@@ -504,8 +524,6 @@ class BoxServerHandler(Handler):
         """
 
         self._require_host_control()
-        if action == CommonAction.FILE_CHUNK.value and action_context is None:
-            return None
         if action in self._HOST_CONTROL_ACTIONS:
             if (
                 action_context is not None
@@ -571,7 +589,7 @@ class BoxServerHandler(Handler):
         @self.action(CommonAction.PING)
         async def ping(data: dict[str, Any]) -> ActionResponse:
             self._require_host_control()
-            return ActionResponse.success({})
+            return ActionResponse.success({"log_trace": True})
 
         @self.action(LangBotToBoxAction.HEALTH)
         async def health(data: dict[str, Any]) -> ActionResponse:
@@ -602,30 +620,51 @@ class BoxServerHandler(Handler):
 
         @self.action(LangBotToBoxAction.EXEC)
         async def exec_cmd(data: dict[str, Any]) -> ActionResponse:
+            started = time.perf_counter()
+            validate_ms = 0.0
+            runtime_ms = 0.0
+            response_started: float | None = None
             try:
-                context = self._action_context()
-                spec = BoxSpec.model_validate(data)
-                if self._runtime.admission_required:
-                    result = await self._runtime.execute(spec, action_context=context)
-                else:
-                    spec = spec.model_copy(
-                        update={"session_id": self._session_id(spec.session_id)}
-                    )
+                try:
+                    context = self._action_context()
+                    spec = BoxSpec.model_validate(data)
+                    if not self._runtime.admission_required:
+                        spec = spec.model_copy(
+                            update={"session_id": self._session_id(spec.session_id)}
+                        )
+                    validate_ms = (time.perf_counter() - started) * 1000
+                    runtime_started = time.perf_counter()
                     result = await self._runtime.execute(
                         spec,
                         action_context=context,
                     )
-            except BoxArtifactNotPreparedError as exc:
-                return ActionResponse.error(f"BoxArtifactNotPreparedError: {exc}")
-            except (pydantic.ValidationError, ValueError) as exc:
-                if data.get("e2b_config") is not None:
-                    return ActionResponse.error(
-                        "BoxValidationError: Invalid E2B connection configuration"
-                    )
-                return ActionResponse.error(f"BoxValidationError: {exc}")
-            return ActionResponse.success(
-                self._logical_session_data(_result_to_dict(result))
-            )
+                    runtime_ms = (time.perf_counter() - runtime_started) * 1000
+                except BoxArtifactNotPreparedError as exc:
+                    return ActionResponse.error(f"BoxArtifactNotPreparedError: {exc}")
+                except (pydantic.ValidationError, ValueError) as exc:
+                    if data.get("e2b_config") is not None:
+                        return ActionResponse.error(
+                            "BoxValidationError: Invalid E2B connection configuration"
+                        )
+                    return ActionResponse.error(f"BoxValidationError: {exc}")
+                response_started = time.perf_counter()
+                return ActionResponse.success(
+                    self._logical_session_data(_result_to_dict(result))
+                )
+            finally:
+                response_ms = (
+                    (time.perf_counter() - response_started) * 1000
+                    if response_started is not None
+                    else 0.0
+                )
+                logger.info(
+                    "box_action_timing action=EXEC validate_ms=%.3f "
+                    "runtime_ms=%.3f response_ms=%.3f handler_ms=%.3f",
+                    validate_ms,
+                    runtime_ms,
+                    response_ms,
+                    (time.perf_counter() - started) * 1000,
+                )
 
         @self.action(LangBotToBoxAction.UPLOAD_FILE)
         async def upload_file(data: dict[str, Any]) -> ActionResponse:
@@ -645,6 +684,7 @@ class BoxServerHandler(Handler):
                     request.path,
                     content,
                     context,
+                    expected_session_generation=request.expected_session_generation,
                 )
                 return ActionResponse.success(
                     {"path": request.path, "size": len(content), "sha256": digest}
@@ -661,6 +701,7 @@ class BoxServerHandler(Handler):
                 request.path,
                 context,
                 directory_archive=request.directory_archive,
+                expected_session_generation=request.expected_session_generation,
             )
             await self.send_file(
                 content, "", action_context=context, file_key=request.file_key
@@ -688,6 +729,7 @@ class BoxServerHandler(Handler):
                 self._session_id(request.session_id),
                 request.io_scope,
                 self._action_context(),
+                expected_session_generation=request.expected_session_generation,
             )
             return ActionResponse.success({"cleaned": True})
 
@@ -751,6 +793,28 @@ class BoxServerHandler(Handler):
             physical_session_id = self._session_id(data["session_id"])
             await self._runtime.delete_session(physical_session_id)
             return ActionResponse.success({"deleted": data["session_id"]})
+
+        @self.action(LangBotToBoxAction.DELETE_DURABLE_WORKSPACE)
+        async def delete_durable_workspace(data: dict[str, Any]) -> ActionResponse:
+            try:
+                spec = BoxSpec.model_validate(data)
+            except (pydantic.ValidationError, ValueError):
+                return ActionResponse.error(
+                    "BoxValidationError: Invalid durable workspace"
+                )
+            spec = spec.model_copy(
+                update={"session_id": self._session_id(spec.session_id)}
+            )
+            await self._runtime.delete_durable_workspace(spec, self._action_context())
+            return ActionResponse.success({})
+
+        @self.action(LangBotToBoxAction.GET_DURABLE_WORKSPACE)
+        async def get_durable_workspace(data: dict[str, Any]) -> ActionResponse:
+            return ActionResponse.success(
+                await self._runtime.get_durable_workspace(
+                    str(data["name"]), self._action_context()
+                )
+            )
 
         @self.action(LangBotToBoxAction.START_MANAGED_PROCESS)
         async def start_managed_process(data: dict[str, Any]) -> ActionResponse:
@@ -865,18 +929,6 @@ class BoxServerHandler(Handler):
             result = await self._runtime.revoke_sandbox_admission_grant(revocation)
             return ActionResponse.success(result)
 
-        @self.action(LangBotToBoxAction.VERIFY_SHARED_WORKSPACE)
-        async def verify_shared_workspace(data: dict[str, Any]) -> ActionResponse:
-            self._require_host_control()
-            try:
-                result = await asyncio.to_thread(
-                    self._runtime.verify_shared_workspace,
-                    data.get("marker_name", ""),
-                )
-            except Exception as exc:
-                return ActionResponse.error(f"BoxReadinessError: {exc}")
-            return ActionResponse.success(result)
-
         @self.action(LangBotToBoxAction.INIT)
         async def init(data: dict[str, Any]) -> ActionResponse:
             self._require_host_control()
@@ -887,8 +939,32 @@ class BoxServerHandler(Handler):
                 )
             config = dict(data)
             large_chunks = config.pop("file_chunk_256k", False) is True
+            raw_max_bytes = config.pop("file_chunk_max_bytes", None)
+            raw_binary = config.pop("file_chunk_binary", False)
+            valid_max_offer = (
+                large_chunks
+                and type(raw_max_bytes) is int
+                and raw_max_bytes >= BOX_FILE_CHUNK_LENGTH
+            )
+            negotiated_binary = (
+                large_chunks
+                and raw_binary is True
+                and getattr(self.conn, "supports_binary_frames", False) is True
+            )
+            server_max_bytes = self._supported_box_file_chunk_max_bytes(
+                binary=negotiated_binary
+            )
+            negotiated_max = (
+                min(raw_max_bytes, server_max_bytes)
+                if valid_max_offer
+                else BOX_FILE_CHUNK_LENGTH
+            )
             self._runtime.init(config)
-            self._configure_box_file_chunks(large_chunks)
+            self._configure_box_file_chunks(
+                large_chunks,
+                max_chunk_bytes=negotiated_max,
+                binary=negotiated_binary,
+            )
             return ActionResponse.success(
                 {
                     "initialized": True,
@@ -896,6 +972,12 @@ class BoxServerHandler(Handler):
                     "directory_archive": True,
                     "artifact_cache_preflight": True,
                     **({"file_chunk_256k": True} if large_chunks else {}),
+                    **(
+                        {"file_chunk_max_bytes": negotiated_max}
+                        if valid_max_offer
+                        else {}
+                    ),
+                    **({"file_chunk_binary": True} if negotiated_binary else {}),
                 }
             )
 
@@ -1061,7 +1143,7 @@ async def handle_rpc_ws(request: web.Request) -> web.StreamResponse:
     if not isinstance(generation_fence, BoxGenerationFence):
         return _unauthorized_response()
 
-    ws = web.WebSocketResponse(max_msg_size=MAX_MESSAGE_BYTES)
+    ws = web.WebSocketResponse(max_msg_size=MAX_MESSAGE_BYTES, compress=False)
     await ws.prepare(request)
     active_websockets = request.app.setdefault(_ACTIVE_WEBSOCKETS_KEY, set())
     active_websockets.add(ws)
@@ -1235,6 +1317,7 @@ async def _run_server(
     blocking_executor = configure_bounded_default_executor_from_env(
         thread_name_prefix="langbot-box-runtime-blocking",
     )
+    install_loop_logging()
     control_token = str(os.environ.get(BOX_CONTROL_TOKEN_ENV, "")).strip()
     if control_token:
         control_token = validate_control_token(control_token)
@@ -1335,7 +1418,7 @@ def main(args: argparse.Namespace) -> None:
     # default, stdio when `-s`/`--stdio-control` is passed.
     control_mode = "stdio" if args.stdio_control else "ws"
 
-    configure_process_logging(stream=sys.stderr)
+    configure_process_logging(service="BOX", stream=sys.stderr)
     try:
         asyncio.run(
             _run_server(
@@ -1348,3 +1431,6 @@ def main(args: argparse.Namespace) -> None:
         )
     except KeyboardInterrupt:
         logger.info("Keyboard interrupt, Box runtime stopped")
+    except Exception:
+        logger.exception("Box Runtime failed")
+        raise SystemExit(1) from None
