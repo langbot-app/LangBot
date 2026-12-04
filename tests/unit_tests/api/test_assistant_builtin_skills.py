@@ -80,3 +80,11 @@ def test_docs_skill_resources_are_plain_text():
     for resource in resources:
         content = read_builtin_skill('langbot-docs', 1, 100_000, resource)['content']
         assert not re.search(r'!\[|<img\b|<picture\b|<video\b|<iframe\b', content, re.IGNORECASE), resource
+
+
+def test_skill_read_tool_accepts_a_resource():
+    from langbot.pkg.api.http.service.assistant_tools import AssistantSkillRead
+
+    args = AssistantSkillRead.model_validate({'name': 'langbot-docs', 'resource': 'zh/deploy/langbot/docker.txt'})
+    assert args.resource == 'zh/deploy/langbot/docker.txt'
+    assert AssistantSkillRead.model_validate({'name': 'langbot-docs'}).resource is None
