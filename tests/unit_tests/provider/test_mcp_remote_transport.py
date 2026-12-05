@@ -13,7 +13,12 @@ from aiohttp import web
 from mcp import types as mcp_types
 
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.provider.tools.loaders.mcp import MCPSessionStatus, MCPToolCallTimeoutError, RuntimeMCPSession
+from langbot.pkg.provider.tools.loaders.mcp import (
+    MCPConnectionLostError,
+    MCPSessionStatus,
+    MCPToolCallTimeoutError,
+    RuntimeMCPSession,
+)
 from langbot.pkg.provider.tools.loaders.mcp_stdio import MCPSessionErrorPhase
 
 
@@ -103,6 +108,12 @@ class _TransportProbe:
                     tool_name = message.get('params', {}).get('name')
                     if tool_name == 'hang':
                         return web.Response(status=202)
+                    if tool_name == 'drop':
+                        # Same client-side outcome as a DNS/connect failure on
+                        # the tool-call POST: the HTTP request itself errors.
+                        assert request.transport is not None
+                        request.transport.abort()
+                        raise asyncio.CancelledError
                     return web.json_response(
                         {
                             'jsonrpc': '2.0',
@@ -524,4 +535,61 @@ async def test_remote_transport_staggered_concurrent_caller_reconnect_rebuilds_o
             both_observed_failure.set()
             replacement_init_started.set()
             release_replacement_init.set()
+            await session.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_remote_transport_dropped_tool_call_fails_fast_and_reconnects():
+    """LANG-877: a transport error on a tool-call POST must not hang the call.
+
+    The MCP SDK cancels the lifecycle task that owns its TaskGroup and never
+    answers the pending request. Before the fix the call waited for the full
+    per-call timeout (which then consumed the whole Runner deadline) and the
+    retry loop exited, leaving the server without tools until someone pressed
+    "test" in the UI.
+    """
+    async with _transport_server(200) as (probe, url):
+        session = _session(url, tool_call_timeout_sec=300)
+        session._RETRY_DELAYS = [0, 0, 0]
+        try:
+            await session.start()
+            assert session.status == MCPSessionStatus.CONNECTED
+
+            with pytest.raises(MCPConnectionLostError, match='connection was lost'):
+                await asyncio.wait_for(session.invoke_mcp_tool('drop', {}), timeout=10)
+
+            async def reconnected() -> None:
+                while not (
+                    session.status == MCPSessionStatus.CONNECTED and session.session is not None and session.functions
+                ):
+                    await asyncio.sleep(0.02)
+
+            await asyncio.wait_for(reconnected(), timeout=10)
+            assert session._lifecycle_task is not None and not session._lifecycle_task.done()
+            assert [tool.name for tool in session.get_tools()] == ['echo']
+
+            result = await session.invoke_mcp_tool('health_check', {})
+            assert result[0].text == 'healthy'
+            assert probe.streamable_messages.count('initialize') >= 2
+        finally:
+            await session.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_remote_transport_non_ascii_header_is_a_config_error():
+    """LANG-877: a non-ASCII header (e.g. pasted placeholder text) is not retried as a URL problem."""
+    async with _transport_server(200) as (probe, url):
+        session = _session(url)
+        session.server_config['headers'] = {'Authorization': 'Bearer 在这里填写令牌'}
+        backoff = AsyncMock()
+        session._sleep_with_execution_fence = backoff  # type: ignore[method-assign]
+        try:
+            with pytest.raises(Exception):
+                await session.start()
+            assert session.status == MCPSessionStatus.ERROR
+            assert session.error_phase == MCPSessionErrorPhase.CONFIG_ERROR
+            assert 'non-ASCII' in (session.error_message or '')
+            assert backoff.await_count == 0
+            assert probe.streamable_posts == 0
+        finally:
             await session.shutdown()

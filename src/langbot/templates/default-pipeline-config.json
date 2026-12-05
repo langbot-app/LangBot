@@ -28,7 +28,7 @@
     "output": {
         "misc": {
             "track-function-calls": false,
-            "remove-think": false
+            "remove-think": true
         }
     }
 }

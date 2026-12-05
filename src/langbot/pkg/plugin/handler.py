@@ -460,14 +460,22 @@ def _plugin_monitoring_variables(
 
 
 def _resolve_remove_think(data: dict[str, Any], query: Any | None) -> bool:
-    """Resolve remove-think using explicit action override, then pipeline config."""
-    if 'remove_think' in data:
-        return bool(data.get('remove_think'))
+    """Resolve remove-think from the caller and the pipeline output policy.
 
+    The pipeline's ``output.misc.remove-think`` is the switch members see on the
+    Chat page; Runners such as LocalAgent also send their own (hidden, mirrored)
+    ``remove-think`` value explicitly. Either one asking to strip thinking wins,
+    so a stale Runner copy can never leak thinking into a reply the member
+    configured to hide it from.
+    """
+    pipeline_remove_think = False
     if query and getattr(query, 'pipeline_config', None):
-        return bool(query.pipeline_config.get('output', {}).get('misc', {}).get('remove-think', False))
+        pipeline_remove_think = (query.pipeline_config.get('output', {}).get('misc', {}).get('remove-think')) is True
 
-    return False
+    if 'remove_think' in data:
+        return bool(data.get('remove_think')) or pipeline_remove_think
+
+    return pipeline_remove_think
 
 
 _merge_model_extra_args = capabilities.merge_model_extra_args
