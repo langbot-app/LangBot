@@ -75,6 +75,7 @@ def _build_e2b_host_manifest(host_root: str) -> tuple[str, dict]:
 # We map /workspace to /home/user/workspace for compatibility
 E2B_DEFAULT_WORKDIR = "/home/user"
 E2B_WORKSPACE_DIR = "/home/user/workspace"
+_E2B_SANDBOX_USER = "user"
 
 # Lazy imports for e2b - only imported when actually needed
 _e2b_available: bool | None = None
@@ -391,7 +392,10 @@ class E2BSandboxBackend(BaseSandboxBackend):
             stage = "template_execution_failed"
             marker = "langbot-template-" + uuid.uuid4().hex
             output = await sandbox.commands.run(
-                "printf " + marker, timeout=5, request_timeout=8
+                "printf " + marker,
+                timeout=5,
+                request_timeout=8,
+                user=_E2B_SANDBOX_USER,
             )
             if output.exit_code != 0 or output.stdout != marker:
                 result["reason"] = stage
@@ -726,7 +730,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
                     "    raise ValueError('Upload digest mismatch')\n"
                     # Read private staging before dropping privileges for publication.
                     "import pwd\n"
-                    "account = pwd.getpwnam('user')\n"
+                    f"account = pwd.getpwnam({_E2B_SANDBOX_USER!r})\n"
                     "os.initgroups(account.pw_name, account.pw_gid)\n"
                     "os.setgid(account.pw_gid)\n"
                     "os.setuid(account.pw_uid)\n"
@@ -862,6 +866,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
             run_kwargs = {
                 "cmd": f"mkdir -p {shlex.quote(workdir)} && cd {shlex.quote(workdir)} && {command}",
                 "timeout": spec.timeout_sec,
+                "user": _E2B_SANDBOX_USER,
             }
             if spec.env:
                 run_kwargs["envs"] = spec.env
@@ -934,7 +939,10 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 **connect_kwargs,
             )
             result = await sandbox.commands.run(
-                "python3 -I -c " + shlex.quote(script), timeout=30, request_timeout=30
+                "python3 -I -c " + shlex.quote(script),
+                timeout=30,
+                request_timeout=30,
+                user=_E2B_SANDBOX_USER,
             )
             status = result.stdout.strip()
             if result.exit_code != 0 or status not in {"ok", "bytes", "entries"}:
@@ -1194,6 +1202,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
             f"rm -rf {shlex.quote(remote_root)} && "
             f"ln -s {shlex.quote(posixpath.join(ready_root, 'package'))} {shlex.quote(remote_root)}",
             subject="project immutable mount revision",
+            user=_E2B_SANDBOX_USER,
         )
 
     async def _verify_remote_manifest(
@@ -1306,9 +1315,13 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
                 return
             try:
                 if len(pending) == 1:
-                    await sandbox.files.write(pending[0]["path"], pending[0]["data"])
+                    await sandbox.files.write(
+                        pending[0]["path"], pending[0]["data"], user=_E2B_SANDBOX_USER
+                    )
                 else:
-                    await sandbox.files.write_files(list(pending))
+                    await sandbox.files.write_files(
+                        list(pending), user=_E2B_SANDBOX_USER
+                    )
                 synced_files += len(pending)
                 synced_bytes += pending_bytes
             except Exception as exc:
@@ -1317,7 +1330,9 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
                     # A failed batch must not prevent independent files from syncing.
                     for entry in pending:
                         try:
-                            await sandbox.files.write(entry["path"], entry["data"])
+                            await sandbox.files.write(
+                                entry["path"], entry["data"], user=_E2B_SANDBOX_USER
+                            )
                             synced_files += 1
                             synced_bytes += len(entry["data"])
                         except Exception as file_exc:
@@ -1347,7 +1362,9 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             )
             try:
                 await sandbox.commands.run(
-                    f"mkdir -p {shlex.quote(remote_dir)}", timeout=10
+                    f"mkdir -p {shlex.quote(remote_dir)}",
+                    timeout=10,
+                    user=_E2B_SANDBOX_USER,
                 )
             except Exception as exc:
                 self.logger.debug(
