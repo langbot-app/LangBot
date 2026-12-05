@@ -36,13 +36,13 @@
 LangBot est une **plateforme open-source de niveau production** pour créer des bots de messagerie instantanée alimentés par l'IA. Elle connecte les grands modèles de langage (LLMs) à n'importe quelle plateforme de chat, vous permettant de créer des agents intelligents capables de converser, d'exécuter des tâches et de s'intégrer à vos workflows existants.
 
 <p align="center">
-<img src="res/workflow-editor.png" alt="Éditeur de workflows LangBot — planifications, messages et commandes lancent chacun leur propre flux sur un même canevas visuel" width="720"/>
+<img src="res/workflow-assistant.png" alt="L'assistant du Workspace LangBot construit un workflow sur le canevas à partir d'une phrase" width="720"/>
 </p>
 
 ### Capacités Clés
 
 - **Conversations IA & Agents** — Dialogues multi-tours, appels d'outils, support multimodal, sortie en streaming. RAG (base de connaissances) intégré avec intégration profonde de [Dify](https://dify.ai), [Coze](https://coze.com), [n8n](https://n8n.io), [Langflow](https://langflow.org), [Deerflow](https://deerflow.tech), [Weknora](https://weknora.weixin.qq.com).
-- **Workflows (Bêta)** — Organisez des étapes fixes sur un canevas visuel : partez d'un message, d'une commande, d'une planification, d'un événement de plateforme ou d'un webhook, puis classez, appelez un modèle, un Agent ou une API, stockez des données et répondez. Décrivez-le en une phrase et l'assistant du Workspace en prépare un brouillon. [En savoir plus](https://langbot.app/docs/en/usage/workflows)
+- **Workflows (Bêta)** — Organisez des étapes fixes sur un canevas visuel : partez d'un message, d'une commande, d'une planification, d'un événement de plateforme ou d'un webhook, puis classez, appelez un modèle, un Agent ou une API, stockez des données et répondez. Décrivez-le en une phrase et l'assistant du Workspace le construit sur le canevas, le teste et l'active pour vous. [En savoir plus](https://langbot.app/docs/en/usage/workflows)
 - **Support Universel des Plateformes de MI** — Un seul code pour Discord, Telegram, Slack, LINE, QQ, WeChat, WeCom, Lark, DingTalk, KOOK.
 - **Prêt pour la Production** — Contrôle d'accès, limitation de débit, filtrage de mots sensibles, surveillance complète et gestion des exceptions. Approuvé par les entreprises.
 - **Écosystème de Plugins** — Des centaines de plugins, architecture événementielle, extensions de composants, et support du [protocole MCP](https://modelcontextprotocol.io/).

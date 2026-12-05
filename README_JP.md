@@ -36,13 +36,13 @@
 LangBot は、AI搭載のインスタントメッセージングボットを構築するための**オープンソースの本番グレードプラットフォーム**です。大規模言語モデル（LLM）をあらゆるチャットプラットフォームに接続し、会話、タスク実行、既存のワークフローとの統合が可能なインテリジェントエージェントを作成できます。
 
 <p align="center">
-<img src="res/workflow-editor.png" alt="LangBot ワークフローエディター — スケジュール、メッセージ、コマンドがそれぞれ 1 つのキャンバス上でフローを始める" width="720"/>
+<img src="res/workflow-assistant.png" alt="LangBot のワークスペースアシスタントが一文からキャンバス上でワークフローを組み立てる" width="720"/>
 </p>
 
 ### 主な機能
 
 - **AI対話とエージェント** — マルチターン対話、ツール呼び出し、マルチモーダル対応、ストリーミング出力。RAG（ナレッジベース）を内蔵し、[Dify](https://dify.ai)、[Coze](https://coze.com)、[n8n](https://n8n.io)、[Langflow](https://langflow.org)、[Deerflow](https://deerflow.tech)、[Weknora](https://weknora.weixin.qq.com) と深く統合。
-- **ワークフロー（Beta）** — ビジュアルなキャンバスで決まった手順を組み立てる：メッセージ、コマンド、スケジュール、プラットフォームイベント、Webhook から始め、分類、モデル・Agent・API の呼び出し、データ保存、返信へ。一文で説明すれば、ワークスペースアシスタントが下書きを作ります。[詳しく見る](https://langbot.app/docs/ja/usage/workflows)
+- **ワークフロー（Beta）** — ビジュアルなキャンバスで決まった手順を組み立てる：メッセージ、コマンド、スケジュール、プラットフォームイベント、Webhook から始め、分類、モデル・Agent・API の呼び出し、データ保存、返信へ。一文で説明すれば、ワークスペースアシスタントがキャンバス上で組み立て、テストし、有効化まで自動で行います。[詳しく見る](https://langbot.app/docs/ja/usage/workflows)
 - **ユニバーサルIMプラットフォーム対応** — 単一のコードベースで Discord、Telegram、Slack、LINE、QQ、WeChat、WeCom、Lark、DingTalk、KOOK に対応。
 - **本番環境対応** — アクセス制御、レート制限、センシティブワードフィルタリング、包括的な監視、例外処理を搭載。エンタープライズの信頼に応える品質。
 - **プラグインエコシステム** — 数百のプラグイン、イベント駆動アーキテクチャ、コンポーネント拡張、[MCPプロトコル](https://modelcontextprotocol.io/)対応。

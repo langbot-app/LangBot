@@ -36,13 +36,13 @@
 LangBot là một **nền tảng mã nguồn mở, cấp sản xuất** để xây dựng bot nhắn tin tức thời được hỗ trợ bởi AI. Nó kết nối các Mô hình Ngôn ngữ Lớn (LLM) với bất kỳ nền tảng chat nào, cho phép bạn tạo các agent thông minh có thể trò chuyện, thực hiện tác vụ và tích hợp với quy trình làm việc hiện có của bạn.
 
 <p align="center">
-<img src="res/workflow-editor.png" alt="Trình chỉnh sửa workflow của LangBot — lịch hẹn, tin nhắn và lệnh mỗi cái bắt đầu luồng riêng trên cùng một canvas trực quan" width="720"/>
+<img src="res/workflow-assistant.png" alt="Trợ lý Workspace của LangBot tự dựng workflow trên canvas từ một câu mô tả" width="720"/>
 </p>
 
 ### Khả năng chính
 
 - **Hội thoại AI & Agent** — Đối thoại nhiều lượt, gọi công cụ, hỗ trợ đa phương thức, đầu ra streaming. RAG (cơ sở kiến thức) tích hợp sẵn với tích hợp sâu vào [Dify](https://dify.ai), [Coze](https://coze.com), [n8n](https://n8n.io), [Langflow](https://langflow.org), [Deerflow](https://deerflow.tech), [Weknora](https://weknora.weixin.qq.com).
-- **Workflow (Beta)** — Sắp xếp các bước cố định trên canvas trực quan: bắt đầu từ tin nhắn, lệnh, lịch hẹn, sự kiện nền tảng hoặc webhook, rồi phân loại, gọi mô hình, Agent hoặc API, lưu dữ liệu và trả lời. Mô tả bằng một câu, trợ lý Workspace sẽ dựng bản nháp cho bạn. [Tìm hiểu thêm](https://langbot.app/docs/en/usage/workflows)
+- **Workflow (Beta)** — Sắp xếp các bước cố định trên canvas trực quan: bắt đầu từ tin nhắn, lệnh, lịch hẹn, sự kiện nền tảng hoặc webhook, rồi phân loại, gọi mô hình, Agent hoặc API, lưu dữ liệu và trả lời. Mô tả bằng một câu, trợ lý Workspace sẽ tự dựng trên canvas, chạy thử và bật nó cho bạn. [Tìm hiểu thêm](https://langbot.app/docs/en/usage/workflows)
 - **Hỗ trợ đa nền tảng IM** — Một mã nguồn cho Discord, Telegram, Slack, LINE, QQ, WeChat, WeCom, Lark, DingTalk, KOOK.
 - **Sẵn sàng cho sản xuất** — Kiểm soát truy cập, giới hạn tốc độ, lọc từ nhạy cảm, giám sát toàn diện và xử lý ngoại lệ. Được doanh nghiệp tin dùng.
 - **Hệ sinh thái Plugin** — Hàng trăm plugin, kiến trúc hướng sự kiện, mở rộng thành phần, và hỗ trợ [giao thức MCP](https://modelcontextprotocol.io/).
