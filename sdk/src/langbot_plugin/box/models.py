@@ -149,7 +149,7 @@ class SandboxAdmissionPolicy(pydantic.BaseModel):
 
     required: bool = False
     logical_session_id: Literal["global"] = "global"
-    required_backend: Literal["nsjail"] = "nsjail"
+    required_backend: Literal["nsjail", "e2b"] = "nsjail"
     max_sessions: int = 1
     max_managed_processes: int = 0
     max_grant_ttl_sec: int = 300

@@ -8,6 +8,7 @@ import datetime as _dt
 import enum
 import functools
 import hashlib
+import ipaddress
 import json
 import mimetypes
 import os
@@ -16,6 +17,7 @@ import re
 import uuid
 import time
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import pydantic
 
@@ -293,13 +295,16 @@ class BoxService:
     async def _verify_cloud_runtime(self) -> None:
         if not self._cloud_managed:
             return
+        expected_backend = (
+            self._admission_policy.required_backend if self._admission_policy is not None else 'nsjail'
+        )
         backend_info = await self.client.get_backend_info()
         if (
             not isinstance(backend_info, dict)
-            or backend_info.get('name') != 'nsjail'
+            or backend_info.get('name') != expected_backend
             or backend_info.get('available') is not True
         ):
-            raise BoxValidationError('Cloud Box nsjail isolation readiness failed')
+            raise BoxValidationError(f'Cloud Box {expected_backend} isolation readiness failed')
 
     @property
     def available(self) -> bool:
@@ -1451,7 +1456,7 @@ class BoxService:
             updates[field] = min(raw, cap_value) if raw is not None and raw > 0 else cap_value
         spec = spec.model_copy(update=updates)
 
-        if not self._cloud_managed and spec.backend == 'e2b' and spec.host_path_mode == BoxHostMountMode.READ_WRITE:
+        if spec.backend == 'e2b' and spec.host_path_mode == BoxHostMountMode.READ_WRITE:
             # Network transfers own writable E2B data; a host mirror resurrects deleted files.
             spec = spec.model_copy(update={'host_path': None, 'host_path_mode': BoxHostMountMode.NONE})
 
@@ -1503,6 +1508,25 @@ class BoxService:
             'template': config.get('template') or 'base',
         }
 
+    def _cloud_allows_e2b(self) -> bool:
+        return (
+            self._cloud_managed
+            and self._admission_policy is not None
+            and self._admission_policy.required_backend == 'e2b'
+        )
+
+    @staticmethod
+    def _reject_disallowed_cloud_e2b_endpoint(url: str) -> None:
+        host = (urlsplit(url).hostname or '').strip().rstrip('.').lower()
+        if not host or host == 'localhost' or host.endswith('.localhost'):
+            raise BoxValidationError('E2B endpoints cannot target loopback or link-local addresses')
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            return
+        if addr.is_loopback or addr.is_link_local or addr.is_unspecified:
+            raise BoxValidationError('E2B endpoints cannot target loopback or link-local addresses')
+
     async def _prepare_e2b_config(self, context: TenantContext, draft: dict) -> E2BConnectionConfig:
         from .settings import get_settings
 
@@ -1510,12 +1534,18 @@ class BoxService:
             raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
         from langbot_plugin.box.models import E2BConnectionConfig
 
-        if self._cloud_managed:
+        if self._cloud_managed and not self._cloud_allows_e2b():
             raise BoxValidationError('Custom E2B configuration is restricted by platform policy')
         if not isinstance(draft, dict) or set(draft) - {'api_url', 'sandbox_url', 'api_key', 'template'}:
             raise BoxValidationError('Invalid E2B connection configuration')
         entry = (await get_settings(self.ap, context.workspace_uuid))['e2b']
-        current = entry['config'] if entry else self._deployment_e2b_config()
+        if entry:
+            current = entry['config']
+        elif self._cloud_managed:
+            # Never inherit platform-managed deployment credentials into a tenant workspace draft.
+            current = {'api_url': '', 'sandbox_url': '', 'api_key': '', 'template': 'base'}
+        else:
+            current = self._deployment_e2b_config()
         config = {**current, **draft}
         if not draft.get('api_key'):
             if any(
@@ -1525,9 +1555,13 @@ class BoxService:
                 raise BoxValidationError('A new API key is required when E2B addresses change')
             config['api_key'] = current.get('api_key', '')
         try:
-            return E2BConnectionConfig.model_validate(config)
+            model = E2BConnectionConfig.model_validate(config)
         except (pydantic.ValidationError, ValueError):
             raise BoxValidationError('Provide valid E2B API URL, sandbox URL and API key') from None
+        if self._cloud_managed:
+            self._reject_disallowed_cloud_e2b_endpoint(model.api_url)
+            self._reject_disallowed_cloud_e2b_endpoint(model.sandbox_url)
+        return model
 
     def configured_workspace_limit_defaults(self) -> dict:
         config = _get_box_config(self.ap)
@@ -1717,7 +1751,10 @@ class BoxService:
         )
         if model is not None:
             private = model.model_dump()
-        public = {key: private.get(key, '') for key in ('api_url', 'sandbox_url', 'template')}
+        if self._cloud_managed and entry is None:
+            public = {'api_url': '', 'sandbox_url': '', 'template': ''}
+        else:
+            public = {key: private.get(key, '') for key in ('api_url', 'sandbox_url', 'template')}
         public.update(api_key_configured=bool(private.get('api_key')), source='workspace' if entry else 'deployment')
         backends = []
         if self._available:
@@ -1752,7 +1789,7 @@ class BoxService:
             'backends': backends,
             'enabled': self._enabled,
             'e2b': public,
-            'e2b_configurable': not self._cloud_managed,
+            'e2b_configurable': not self._cloud_managed or self._cloud_allows_e2b(),
             'limits': (saved.get('limits') or {}).get('config', {}),
             'limit_defaults': self.workspace_limit_defaults(session_ttl_sec=session_ttl_sec),
             'limit_caps': self.workspace_limit_caps(),
