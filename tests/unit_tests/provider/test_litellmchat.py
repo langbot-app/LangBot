@@ -1197,6 +1197,34 @@ class TestInvokeRerank:
         assert results[1]['relevance_score'] == 0.0
 
     @pytest.mark.asyncio
+    async def test_invoke_rerank_assetfeed_default_base_url(self):
+        """The AssetFeed requester default base URL resolves to its /rerank endpoint."""
+        import pathlib
+        import re
+
+        yaml_path = pathlib.Path(litellmchat.__file__).parent / 'assetfeed.yaml'
+        base_url = re.search(r'default: (https://\S+)', yaml_path.read_text()).group(1)
+        requester = litellmchat.LiteLLMRequester(
+            ap=Mock(), config={'base_url': base_url, 'custom_llm_provider': 'openai'}
+        )
+        model = MockRuntimeRerankModel('assetfeed/assetfeed-rerank-v1', 'test-api-key')
+
+        mock_resp = Mock()
+        mock_resp.raise_for_status = Mock()
+        mock_resp.json = Mock(return_value={'results': [{'index': 1, 'relevance_score': 0.8}]})
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=mock_resp)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with patch('httpx.AsyncClient', return_value=mock_client):
+            results = await requester.invoke_rerank(model=model, query='q', documents=['a', 'b'])
+
+        assert mock_client.post.call_args[0][0] == 'https://api.assetfeed.com/api/v1/models/rerank'
+        assert mock_client.post.call_args[1]['json']['model'] == 'assetfeed/assetfeed-rerank-v1'
+        assert results[0]['index'] == 1
+
+    @pytest.mark.asyncio
     async def test_invoke_rerank_openai_compatible_score_alias(self):
         """Some gateways return 'score' instead of 'relevance_score'; both must work."""
         requester = litellmchat.LiteLLMRequester(
