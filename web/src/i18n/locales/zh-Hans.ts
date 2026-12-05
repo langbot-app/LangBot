@@ -555,6 +555,13 @@ const zhHans = {
     error:
       '本轮未完成。请先检查资源和操作结果，再发消息继续；系统不会自动重试变更。',
     placeholder: '描述你想构建的应用…',
+    addAttachment: '添加附件',
+    removeAttachment: '移除附件',
+    inspectAttachments: '请查看附件。',
+    dropFiles: '松开以添加附件',
+    attachmentUnsupported:
+      '支持 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 和 PNG/JPEG/GIF/WebP 图片',
+    attachmentTooLarge: '附件超出大小限制',
     send: '发送',
   },
   sidebarGuide: {

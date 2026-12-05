@@ -592,6 +592,13 @@ const enUS = {
     error:
       'This turn did not finish. Check resources and results first; send a message to go on. Changes are never retried automatically.',
     placeholder: 'Describe your application…',
+    addAttachment: 'Add attachment',
+    removeAttachment: 'Remove attachment',
+    inspectAttachments: 'Please inspect the attached file(s).',
+    dropFiles: 'Drop files to attach',
+    attachmentUnsupported:
+      'Supported: JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF, and WebP',
+    attachmentTooLarge: 'Attachment exceeds the size limit',
     send: 'Send',
   },
   sidebarGuide: {

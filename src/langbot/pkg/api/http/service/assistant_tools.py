@@ -40,6 +40,11 @@ class AssistantSkillRead(Arguments):
     name: str
     start_line: int = Field(default=1, ge=1)
     max_lines: int = Field(default=60, ge=1, le=100)
+    resource: str | None = Field(
+        default=None,
+        max_length=240,
+        description='Optional file under the Skill resources/ directory, e.g. "INDEX.md" or "zh/deploy/langbot/docker.txt".',
+    )
 
 
 class AssistantTodoItem(Arguments):
@@ -529,7 +534,7 @@ async def execute_tool(ap, context, name: str, arguments: dict):
     if name == 'assistant_skill_list':
         return {'skills': list_builtin_skills()}
     if name == 'assistant_skill_read':
-        return read_builtin_skill(args['name'], args['start_line'], args['max_lines'])
+        return read_builtin_skill(args['name'], args['start_line'], args['max_lines'], args.get('resource'))
     if name == 'assistant_todo':
         # model_dump(mode='json') above already turned the items into dicts.
         return {'items': args['items']}

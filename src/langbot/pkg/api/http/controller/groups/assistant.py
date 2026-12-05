@@ -24,6 +24,13 @@ class StopInput(BaseModel):
     revision: int = Field(ge=0, strict=True)
 
 
+class AttachmentInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(min_length=1, max_length=100)
+    data: str = Field(min_length=1, max_length=7 * 1024 * 1024)
+
+
 class TurnInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     revision: int = Field(ge=0, strict=True)
@@ -35,6 +42,7 @@ class TurnInput(BaseModel):
     #: The tab that asked, so pages open there when several show the conversation.
     viewer: str | None = Field(default=None, min_length=1, max_length=64)
     page: CurrentPage | None = None
+    attachments: list[AttachmentInput] = Field(default_factory=list, max_length=5)
 
 
 class SteerInput(BaseModel):

@@ -1,10 +1,15 @@
 """In-process management assistant using the existing model and resource services."""
 
 import asyncio
+import base64
 import contextlib
 import datetime
+import io
 import json
+import re
 import uuid
+import zipfile
+import xml.etree.ElementTree as ET
 
 import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.provider.message import Message
@@ -45,6 +50,197 @@ def _json_string_content_length(value: str) -> int:
     """Return the encoded JSON string length without its surrounding quotes."""
 
     return len(json.encoder.encode_basestring(value)) - 2
+
+
+MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
+MAX_DOCUMENT_TEXT = 1024 * 1024
+MAX_TOTAL_EXTRACTED_TEXT = 5 * 1024 * 1024
+MAX_DOCUMENT_ARCHIVE_BYTES = 16 * 1024 * 1024
+
+
+def _read_document_archive(content: bytes, required_members: set[str]) -> zipfile.ZipFile:
+    archive = zipfile.ZipFile(io.BytesIO(content))
+    members = archive.infolist()
+    if (
+        len(members) > 1000
+        or sum(member.file_size for member in members) > MAX_DOCUMENT_ARCHIVE_BYTES
+        or any(member.file_size > MAX_DOCUMENT_ARCHIVE_BYTES for member in members)
+        or any(name.startswith(('/', '\\')) or '..' in name.split('/') for name in archive.namelist())
+        or not required_members.issubset(archive.namelist())
+    ):
+        archive.close()
+        raise ValueError('Invalid or oversized document archive')
+    return archive
+
+
+def _extract_xlsx(content: bytes) -> str:
+    with _read_document_archive(
+        content,
+        {'[Content_Types].xml', 'xl/workbook.xml'},
+    ) as archive:
+        shared_strings = []
+        if 'xl/sharedStrings.xml' in archive.namelist():
+            root = ET.fromstring(archive.read('xl/sharedStrings.xml'))
+            shared_strings = [
+                ''.join(node.text or '' for node in item.iter() if node.tag.rsplit('}', 1)[-1] == 't') for item in root
+            ]
+
+        lines = []
+        worksheets = sorted(name for name in archive.namelist() if re.fullmatch(r'xl/worksheets/sheet\d+\.xml', name))
+        if not worksheets:
+            raise ValueError('Workbook contains no worksheets')
+        total_text_size = 0
+        total_cell_count = 0
+        for worksheet in worksheets[:20]:
+            root = ET.fromstring(archive.read(worksheet))
+            lines.append(f'[{worksheet.rsplit("/", 1)[-1]}]')
+            for row_index, row in enumerate(
+                (node for node in root.iter() if node.tag.rsplit('}', 1)[-1] == 'row'),
+                start=1,
+            ):
+                if row_index > 10_000:
+                    raise ValueError('Worksheet row limit exceeded')
+                values = []
+                for cell in (node for node in row if node.tag.rsplit('}', 1)[-1] == 'c'):
+                    total_cell_count += 1
+                    if total_cell_count > 100_000:
+                        raise ValueError('Workbook cell limit exceeded')
+                    value = next((node.text or '' for node in cell if node.tag.rsplit('}', 1)[-1] == 'v'), '')
+                    inline = ''.join(node.text or '' for node in cell.iter() if node.tag.rsplit('}', 1)[-1] == 't')
+                    cell_type = cell.attrib.get('t')
+                    if cell_type == 's' and value:
+                        index = int(value)
+                        if index < 0 or index >= len(shared_strings):
+                            raise ValueError('Invalid shared string index')
+                        value = shared_strings[index]
+                    elif cell_type == 'inlineStr':
+                        value = inline
+                    values.append(value)
+                if len(values) > 20_000:
+                    raise ValueError('Worksheet column limit exceeded')
+                lines.append('\t'.join(values))
+                total_text_size += sum(map(len, values))
+                if total_text_size > MAX_DOCUMENT_TEXT:
+                    raise ValueError('Extracted document text exceeds limit')
+        return '\n'.join(lines)
+
+
+def _extract_document(name: str, mime: str, content: bytes) -> str:
+    lower = name.lower()
+    if lower.endswith(('.json', '.yaml', '.yml', '.txt', '.csv')):
+        expected_mime = (
+            'application/json'
+            if lower.endswith('.json')
+            else 'application/yaml'
+            if lower.endswith(('.yaml', '.yml'))
+            else 'text/csv'
+            if lower.endswith('.csv')
+            else 'text/plain'
+        )
+        if mime != expected_mime:
+            raise ValueError('MIME type does not match the file extension')
+        text = content.decode('utf-8-sig')
+        if lower.endswith('.csv'):
+            import csv
+
+            text = '\n'.join('\t'.join(row) for row in csv.reader(io.StringIO(text)))
+    elif lower.endswith('.docx') and mime == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+        from docx import Document
+
+        with _read_document_archive(content, {'[Content_Types].xml', 'word/document.xml'}):
+            document = Document(io.BytesIO(content))
+            parts = [paragraph.text for paragraph in document.paragraphs]
+            for table in document.tables:
+                parts.extend('\t'.join(cell.text for cell in row.cells) for row in table.rows)
+            text = '\n'.join(parts)
+    elif lower.endswith('.xlsx') and mime == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
+        text = _extract_xlsx(content)
+    elif lower.endswith('.pdf') and mime == 'application/pdf':
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(content), strict=True)
+        if reader.is_encrypted or len(reader.pages) > 100:
+            raise ValueError('Encrypted or oversized PDF')
+        text = '\n'.join(page.extract_text() or '' for page in reader.pages)
+    else:
+        raise ValueError('Unsupported document type')
+    if len(text) > MAX_DOCUMENT_TEXT:
+        raise ValueError('Extracted document text exceeds limit')
+    return text
+
+
+def _validate_attachments(attachments):
+    attachments = [item.model_dump() if hasattr(item, 'model_dump') else item for item in attachments or []]
+    if len(attachments or []) > 5 or sum(len(item.get('data', '')) for item in attachments or []) > 14_000_000:
+        raise AssistantError('invalid_attachment', 400)
+    total_document_text = 0
+    for item in attachments or []:
+        mime = item.get('mime_type')
+        encoded = item.get('data', '')
+        try:
+            if len(encoded) > 7 * 1024 * 1024:
+                raise ValueError
+            content = base64.b64decode(encoded, validate=True)
+            name = str(item.get('name', ''))
+            if len(content) > MAX_ATTACHMENT_BYTES:
+                raise ValueError
+            if mime in {
+                'application/json',
+                'application/yaml',
+                'text/yaml',
+                'text/plain',
+                'application/x-yaml',
+                'text/csv',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'application/pdf',
+            }:
+                if len(content) > (
+                    MAX_ATTACHMENT_BYTES if name.lower().endswith(('.docx', '.xlsx', '.pdf')) else 1024 * 1024
+                ):
+                    raise ValueError
+                if name.lower().endswith(('.docx', '.xlsx', '.pdf')):
+                    extracted_text = _extract_document(name, mime, content)
+                    total_document_text += len(extracted_text)
+                    if total_document_text > MAX_TOTAL_EXTRACTED_TEXT:
+                        raise ValueError('Combined extracted text exceeds limit')
+                    item['_extracted_text'] = extracted_text
+                else:
+                    extracted_text = _extract_document(name, mime, content)
+                    total_document_text += len(extracted_text)
+                    if total_document_text > MAX_TOTAL_EXTRACTED_TEXT:
+                        raise ValueError('Combined extracted text exceeds limit')
+                    item['_extracted_text'] = extracted_text
+            elif mime == 'image/png':
+                if not name.lower().endswith('.png'):
+                    raise ValueError
+                _validate_image(content, 'PNG')
+            elif mime == 'image/jpeg':
+                if not name.lower().endswith(('.jpg', '.jpeg')):
+                    raise ValueError
+                _validate_image(content, 'JPEG')
+            elif mime == 'image/gif':
+                if not name.lower().endswith('.gif'):
+                    raise ValueError
+                _validate_image(content, 'GIF')
+            elif mime == 'image/webp':
+                if not name.lower().endswith('.webp'):
+                    raise ValueError
+                _validate_image(content, 'WEBP')
+            else:
+                raise ValueError
+        except Exception:
+            raise AssistantError('invalid_attachment', 400) from None
+    return attachments
+
+
+def _validate_image(content: bytes, expected_format: str) -> None:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(content)) as image:
+        if image.format != expected_format or image.width * image.height > 50_000_000:
+            raise ValueError('Invalid image format or dimensions')
+        image.verify()
 
 
 # A run that needs more is worth a look by whoever pays for it; they can continue it.
@@ -291,6 +487,7 @@ class AssistantService:
                             choices=getattr(body, 'choices', None),
                             continue_run=getattr(body, 'continue_run', None) is True,
                             page=getattr(body, 'page', None),
+                            attachments=getattr(body, 'attachments', []),
                         )
                     except asyncio.CancelledError:
                         if not run['stopping']:
@@ -709,8 +906,10 @@ class AssistantService:
         choices=None,
         continue_run=False,
         page=None,
+        attachments=None,
     ):
         require_permission(context, Permission.RUNTIME_OPERATE)
+        attachments = _validate_attachments(attachments)
         if self._slots.locked():
             raise AssistantError('busy', 429)
         async with self._slots:
@@ -807,7 +1006,38 @@ class AssistantService:
                         # Answer what an earlier run left open before saying anything new.
                         self._close_calls(conversation)
                         note = await describe(self.ap, context, page) if page else None
-                        conversation['messages'].append(self._user_message(text, note))
+                        if attachments:
+                            content = []
+                            if text:
+                                content.append({'type': 'text', 'text': text})
+                            for item in attachments:
+                                name = str(item.get('name', 'attachment'))[:255]
+                                name = re.sub(r'[\r\n\x00-\x1f`]', '_', name.replace('\\', '/').rsplit('/', 1)[-1])
+                                mime = str(item.get('mime_type', ''))
+                                data = str(item.get('data', ''))
+                                if mime.startswith('image/'):
+                                    content.append({'type': 'text', 'text': f'\n[Attached image: {name}]'})
+                                    content.append(
+                                        {
+                                            'type': 'image_base64',
+                                            'image_base64': f'data:{mime};base64,{data}',
+                                            'file_name': name,
+                                        }
+                                    )
+                                else:
+                                    content.append(
+                                        {
+                                            'type': 'text',
+                                            'text': f'\n\nExtracted text from attachment {json.dumps(name)}:\n{item["_extracted_text"]}',
+                                        }
+                                    )
+                            serialized = Message(role='user', content=content).model_dump(mode='json')
+                            if note:
+                                serialized['page'] = note
+                            serialized = await self.ap.storage_mgr.media_cache.externalize_chain_dump(serialized)
+                            conversation['messages'].append(serialized)
+                        else:
+                            conversation['messages'].append(self._user_message(text, note))
                     await self._save(context, conversation, 'running')
                     try:
                         if not conversation['model_uuid']:
@@ -865,12 +1095,21 @@ class AssistantService:
                                     ),
                                 )
                             )
+                        model_messages = model_context(conversation['messages'])
+                        media_cache = getattr(getattr(self.ap, 'storage_mgr', None), 'media_cache', None)
+                        internalize = getattr(media_cache, 'internalize_chain_dump', None)
+                        if internalize is not None:
+                            # Persisted messages hold media references; models need the bytes.
+                            restored = await internalize(
+                                [message.model_dump(mode='json') for message in model_messages]
+                            )
+                            model_messages = [Message.model_validate(message) for message in restored]
                         response = await self._invoke(
                             model,
                             dict(
                                 query=None,
                                 model=model,
-                                messages=invocation_messages + model_context(conversation['messages']),
+                                messages=invocation_messages + model_messages,
                                 funcs=funcs,
                                 extra_args=model.model_entity.extra_args or {},
                                 remove_think=True,

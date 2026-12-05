@@ -292,3 +292,32 @@ class MediaCache:
                     node[k] = await self.externalize_chain_dump(v)
             return node
         return chain_dump
+
+    async def internalize_chain_dump(self, chain_dump: Any) -> Any:
+        """Restore cached image references before passing persisted messages to a model."""
+        if isinstance(chain_dump, list):
+            return [await self.internalize_chain_dump(item) for item in chain_dump]
+        if not isinstance(chain_dump, dict):
+            return chain_dump
+
+        node = copy.copy(chain_dump)
+        image_url = node.get('image_url')
+        ref = image_url.get('url') if isinstance(image_url, dict) else image_url
+        image_field = 'image_url'
+        if not ref and node.get('type') == 'Image':
+            ref = node.get('url')
+            image_field = 'url'
+        if isinstance(ref, str) and ref.startswith('/api/v1/files/media/'):
+            media = await self.get_media(ref.rsplit('/', 1)[-1])
+            if media is not None:
+                data, mime_type = media
+                payload = f'data:{mime_type};base64,' + base64.b64encode(data).decode('ascii')
+                if image_field == 'image_url' and isinstance(image_url, dict):
+                    node['image_url'] = {**image_url, 'url': payload}
+                else:
+                    node[image_field] = payload
+
+        for key, value in list(node.items()):
+            if isinstance(value, (list, dict)):
+                node[key] = await self.internalize_chain_dump(value)
+        return node

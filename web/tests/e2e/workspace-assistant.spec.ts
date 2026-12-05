@@ -389,8 +389,10 @@ test('sending survives model labels appearing and disappearing in stream snapsho
       });
     },
   );
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/home/bots');
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(assistant).toBeVisible();
   const model = assistant.getByRole('combobox', { name: 'Select Model' });
   await expect(model).toContainText('Valid Mock Model');
   for (let i = 1; i <= 3; i++) {
@@ -454,6 +456,168 @@ test('selects the available local model on entry and submits the visible model',
   await expect(
     assistant.getByText('Hello back', { exact: true }),
   ).toBeVisible();
+});
+
+test('multiple attachments keep the visible prompt accessible and send it unchanged', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    withAssistant: true,
+  });
+  await page.route('**/api/v1/provider/providers', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { providers: [{ uuid: 'provider' }] } },
+    }),
+  );
+  await page.route('**/api/v1/assistant/recommended-model', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { uuid: 'llm-valid', name: 'Recommended model' } },
+    }),
+  );
+  await page.route('**/api/v1/assistant/conversations', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data:
+          route.request().method() === 'POST' ? chat : { conversations: [] },
+      },
+    }),
+  );
+  let submitted: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    async (route) => {
+      submitted = route.request().postDataJSON();
+      await route.fulfill({
+        contentType: 'application/x-ndjson',
+        body:
+          JSON.stringify({
+            kind: 'completed',
+            data: {
+              ...chat,
+              revision: 1,
+              model_uuid: 'llm-valid',
+              model_name: 'Recommended model',
+              messages: [
+                {
+                  role: 'user',
+                  content: 'Compare these attachments carefully.',
+                },
+                { role: 'assistant', content: 'Mocked response' },
+              ],
+            },
+          }) + '\n',
+      });
+    },
+  );
+
+  await page.setViewportSize({ width: 480, height: 520 });
+  await page.goto('/home/bots');
+  const askAssistant = page.getByRole('button', { name: 'Ask assistant' });
+  await expect(askAssistant).toHaveAttribute('aria-expanded', 'false');
+  await askAssistant.click();
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(
+    assistant.getByRole('combobox', { name: 'Select Model' }),
+  ).toContainText('Valid Mock Model');
+  await assistant.locator('input[type="file"]').setInputFiles([
+    {
+      name: 'one.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{}'),
+    },
+    {
+      name: 'two.yaml',
+      mimeType: 'application/yaml',
+      buffer: Buffer.from('a: 1'),
+    },
+    { name: 'three.txt', mimeType: 'text/plain', buffer: Buffer.from('three') },
+    {
+      name: 'four.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X8sAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    },
+    {
+      name: 'unsupported.bin',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from('unsupported'),
+    },
+    {
+      name: 'five.webp',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from('RIFF0000WEBP'),
+    },
+  ]);
+
+  const textbox = assistant.getByRole('textbox');
+  await expect(textbox).toHaveValue('Please inspect the attached file(s).');
+  await textbox.fill('Compare these attachments carefully.');
+  await expect(textbox).toHaveValue('Compare these attachments carefully.');
+  const cards = assistant.getByTestId('assistant-attachment-card');
+  await expect(cards).toHaveCount(5);
+  const widths = await cards.evaluateAll((elements) =>
+    elements.map((element) => element.getBoundingClientRect().width),
+  );
+  const heights = await cards.evaluateAll((elements) =>
+    elements.map((element) => element.getBoundingClientRect().height),
+  );
+  expect(widths.every((width) => Math.abs(width - 144) < 0.5)).toBe(true);
+  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.5);
+  expect(heights.every((height) => Math.abs(height - 24) < 0.5)).toBe(true);
+  const previews = cards.locator('img');
+  await expect(previews).toHaveCount(2);
+  expect(
+    await previews.evaluateAll((elements) =>
+      elements.every((element) => getComputedStyle(element).width === '16px'),
+    ),
+  ).toBe(true);
+  expect(
+    await previews.evaluateAll((elements) =>
+      elements.every((element) => getComputedStyle(element).height === '16px'),
+    ),
+  ).toBe(true);
+  await expect(cards.locator('img').nth(1)).toHaveAttribute(
+    'src',
+    /^data:image\/webp;base64,/,
+  );
+  const listOverflow = await cards
+    .first()
+    .evaluate((element) => getComputedStyle(element.parentElement!).overflowY);
+  expect(listOverflow).toBe('auto');
+  const textBounds = await textbox.boundingBox();
+  const dialogBounds = await assistant.boundingBox();
+  expect(textBounds).not.toBeNull();
+  expect(dialogBounds).not.toBeNull();
+  expect(textBounds!.width).toBeGreaterThan(dialogBounds!.width * 0.75);
+  expect(textBounds!.y + textBounds!.height).toBeLessThan(
+    dialogBounds!.y + dialogBounds!.height,
+  );
+  await page.screenshot({
+    path: 'test-results/workspace-assistant-multiple-attachments.png',
+  });
+  await assistant
+    .getByRole('button', { name: 'Send', exact: true })
+    .evaluate((button: HTMLButtonElement) => button.click());
+  await expect(
+    assistant.getByText('Compare these attachments carefully.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect.poll(() => submitted, { timeout: 5000 }).not.toBeNull();
+  expect(submitted).toMatchObject({
+    text: 'Compare these attachments carefully.',
+    attachments: [
+      { name: 'one.json' },
+      { name: 'two.yaml' },
+      { name: 'three.txt' },
+      { name: 'four.png' },
+      { name: 'five.webp', mime_type: 'image/webp' },
+    ],
+  });
 });
 
 test('late recommendation cannot overwrite manual selection, including request payload', async ({

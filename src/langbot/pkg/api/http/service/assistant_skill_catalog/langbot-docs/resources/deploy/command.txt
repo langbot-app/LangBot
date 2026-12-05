@@ -1,0 +1,6 @@
+# Command
+
+> LangBot command-line reference: manage your AI bot instance, configuration, and runtime from the terminal.
+
+System commands
+You can also develop your own command plugin, please refer to Command Plugin Development.

@@ -554,6 +554,13 @@ const zhHant = {
     error:
       '本輪未完成。請先檢查資源和操作結果，再傳訊息繼續；系統不會自動重試變更。',
     placeholder: '描述你想建構的應用…',
+    addAttachment: '新增附件',
+    removeAttachment: '移除附件',
+    inspectAttachments: '請查看附件。',
+    dropFiles: '放開以新增附件',
+    attachmentUnsupported:
+      '支援 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 和 PNG/JPEG/GIF/WebP 圖片',
+    attachmentTooLarge: '附件超出大小限制',
     send: '傳送',
   },
   sidebarGuide: {

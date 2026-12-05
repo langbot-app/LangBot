@@ -575,6 +575,13 @@ const thTH = {
     error:
       'รอบนี้ไม่เสร็จ ตรวจสอบทรัพยากรและผลลัพธ์ก่อน แล้วส่งข้อความเพื่อทำต่อ ระบบจะไม่ลองเปลี่ยนแปลงซ้ำเอง',
     placeholder: 'อธิบายแอปที่คุณต้องการ…',
+    inspectAttachments: 'โปรดตรวจสอบไฟล์แนบ',
+    addAttachment: 'เพิ่มไฟล์แนบ',
+    removeAttachment: 'นำไฟล์แนบออก',
+    dropFiles: 'วางไฟล์เพื่อแนบ',
+    attachmentUnsupported:
+      'รองรับ JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF และ WebP',
+    attachmentTooLarge: 'ไฟล์แนบมีขนาดเกินกำหนด',
     send: 'ส่ง',
   },
   sidebarGuide: {

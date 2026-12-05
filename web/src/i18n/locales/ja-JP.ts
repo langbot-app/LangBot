@@ -597,6 +597,13 @@ const jaJP = {
     error:
       'このターンは完了しませんでした。リソースと結果を確認してからメッセージを送って続けてください。変更は自動では再試行されません。',
     placeholder: '作りたいアプリを説明…',
+    addAttachment: '添付ファイルを追加',
+    removeAttachment: '添付ファイルを削除',
+    inspectAttachments: '添付ファイルを確認してください。',
+    dropFiles: 'ドロップして添付',
+    attachmentUnsupported:
+      'JSON、YAML、TXT、CSV、DOCX、XLSX、PDF、PNG、JPEG、GIF、WebP に対応しています',
+    attachmentTooLarge: '添付ファイルのサイズが上限を超えています',
     send: '送信',
   },
   sidebarGuide: {

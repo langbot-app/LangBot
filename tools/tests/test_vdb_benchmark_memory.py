@@ -20,14 +20,21 @@ def fake_process(proc, pid, ticks, rss=64, child=None, *, pss=27, cgroup='/job')
     directory = proc / str(pid)
     (directory / 'task' / str(pid)).mkdir(exist_ok=True, parents=True)
     tokens = ['S'] + ['0'] * 18 + [str(ticks)]
-    (directory / 'stat').write_text(f'{pid} (has ) in comm ) ' + ' '.join(tokens))
+    _write_proc_file(directory / 'stat', f'{pid} (has ) in comm ) ' + ' '.join(tokens))
     metric = f'VmRSS: {rss} kB\n' if rss is not None else ''
-    (directory / 'status').write_text(metric + 'VmHWM: 130 kB\nRssAnon: 47 kB\n')
+    _write_proc_file(directory / 'status', metric + 'VmHWM: 130 kB\nRssAnon: 47 kB\n')
     if pss is not None:
-        (directory / 'smaps_rollup').write_text(f'Pss: {pss} kB\n')
-    (directory / 'task' / str(pid) / 'children').write_text(str(child) if child else '')
-    (directory / 'cgroup').write_text(f'0::{cgroup}\n')
+        _write_proc_file(directory / 'smaps_rollup', f'Pss: {pss} kB\n')
+    _write_proc_file(directory / 'task' / str(pid) / 'children', str(child) if child else '')
+    _write_proc_file(directory / 'cgroup', f'0::{cgroup}\n')
     return directory
+
+
+def _write_proc_file(path, content):
+    """Replace fake proc entries atomically while the sampler reads them."""
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(content)
+    temporary.replace(path)
 
 
 def snapshot(proto, phase, role, **fields):
@@ -118,7 +125,7 @@ class MemorySamplerTest(unittest.TestCase):
             fake_process(proc, 42, 700, 60, child=43)
             fake_process(proc, 43, 800, 50)
             fake_process(proc, 44, 900, 60)
-            (proc / 'meminfo').write_text('MemAvailable: 991 kB\n')
+            _write_proc_file(proc / 'meminfo', 'MemAvailable: 991 kB\n')
             output = root / 'result'
             with MemorySampler(output, roots={'core': 42, 'runtime': 44}, interval_seconds=0.05, proc_root=proc) as m:
                 m.mark('baseline')

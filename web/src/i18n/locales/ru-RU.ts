@@ -592,6 +592,13 @@ const ruRU = {
     error:
       'Этот шаг не завершён. Проверьте ресурсы и результаты и отправьте сообщение, чтобы продолжить; изменения не повторяются автоматически.',
     placeholder: 'Опишите ваше приложение…',
+    inspectAttachments: 'Пожалуйста, изучите прикреплённые файлы.',
+    addAttachment: 'Добавить вложение',
+    removeAttachment: 'Удалить вложение',
+    dropFiles: 'Перетащите файлы сюда',
+    attachmentUnsupported:
+      'Поддерживаются JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF и WebP',
+    attachmentTooLarge: 'Размер файла превышает ограничение',
     send: 'Отправить',
   },
   sidebarGuide: {

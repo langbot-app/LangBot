@@ -1,0 +1,29 @@
+# Proactive messages
+
+> Which messaging platforms let a bot write first (scheduled tasks, reminders, workflow sends), and the windows and quotas they set.
+
+Scheduled tasks, chat reminders and the "Send message" workflow step all make the bot **write first**: the user did not just send a message. Platforms treat this very differently — some allow it any time, some only within a window after the user's last message, some count it against a paid monthly quota.
+The scheduled-task editor shows the rules of the selected bot's platform, and so does the platform field on a bot's page. When an Agent sets a reminder on a limited platform, it is told these limits and passes them on to the user.
+The table summarises the platforms' official developer documentation as checked on 2026-12-02. Platforms change their rules; the official pages are authoritative.
+| Platform | Can write first | Conditions and limits | Official rules |
+| --- | --- | --- | --- |
+| QQ official bot | Limited | Replies are allowed for 60 minutes after a message (up to 4 in private chats, 5 in groups). Private chats: afterwards at most one recall message per window within 30 days of the user's last message; users can turn proactive messages off. Groups: 20 per minute and 1,000 per day per group. Tencent has been tightening proactive messages; test with your own bot. | Messages (https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html) |
+| WeChat Official Account | Limited | Customer-service messages: up to 5 within 48 hours after the user's message, or 3 within 1 minute after a menu click, follow or QR scan. Outside that window only certified service accounts can send template messages or subscription notices. | Customer messages (https://developers.weixin.qq.com/doc/service/api/customer/message/api_sendcustommessage.html) |
+| WeCom app | Yes | Members in the app's visible range; 30 per minute and 1,000 per hour to the same member, extra messages are dropped; per app per day: licensed seats × 200 recipients. | Send app messages (https://developer.work.weixin.qq.com/document/path/90236) |
+| WeCom AI bot | Limited | Only in long-connection mode, to conversations where the user already wrote to the bot; 30 per minute and 1,000 per hour per conversation, shared with replies. | Proactive replies (https://developer.work.weixin.qq.com/document/path/101463) |
+| WeChat Customer Service | Limited | Up to 5 messages within 48 hours after the customer's last message. | Send messages (https://developer.work.weixin.qq.com/document/path/94677) |
+| Feishu / Lark | Yes | Users within the app's availability; in groups the bot must be a member allowed to speak; 5 per second per user and per group. | Send message (https://open.feishu.cn/document/server-docs/im-v1/message/create) |
+| DingTalk | Yes | The bot must be installed in the organization with one-on-one messages enabled; group webhook robots: 20 per minute, then throttled for 10 minutes. | Custom robots (https://open.dingtalk.com/document/orgapp/custom-robots-send-group-messages) |
+| Telegram | Limited | A user must have started the bot, or added it to the group; about 1 per second per chat, 20 per minute per group, 30 per second in total. | Bot FAQ (https://core.telegram.org/bots/faq) |
+| Discord | Yes | Channels the bot can post in; direct messages fail when the user does not accept them; 50 requests per second per bot. | Rate limits (https://docs.discord.com/developers/topics/rate-limits) |
+| Slack | Yes | The bot must be in the channel; about 1 message per second per channel. | chat.postMessage (https://docs.slack.dev/reference/methods/chat.postMessage) |
+| LINE | Limited | Only to users who added the account as a friend and did not block it; push messages use the monthly quota of your LINE plan (Japan free plan: 200 per month), replies are free. | Pricing (https://developers.line.biz/en/docs/messaging-api/pricing/) |
+| KOOK | Yes | Up to 10,000 messages per day per developer account, across all its bots. | Rate limits (https://developer.kookapp.cn/doc/rate-limit) |
+| OneBot (NapCat etc.) | Yes | Unofficial client with no published limits; frequent proactive messages risk restrictions on the QQ account. | — |
+| Personal WeChat (unofficial protocols) | Yes | Unofficial protocol; proactive messages risk restrictions on the WeChat account. | — |
+| Satori | Depends | Follows the rules of the platform behind the Satori server. | Passive messages (https://satori.js.org/en-US/advanced/passive.html) |
+| Matrix | Yes | Rooms the bot has joined; the homeserver rate-limits (Synapse default: about one message every 5 seconds, bursts of 10). | Synapse configuration (https://element-hq.github.io/synapse/latest/usage/configuration/config_documentation.html) |
+| Mattermost | Yes | Server rate limiting is off by default; when on, 10 requests per second. | Rate limiting (https://docs.mattermost.com/administration-guide/configure/rate-limiting-configuration-settings.html) |
+| HTTP bot | Yes | Posted to your callback URL; no platform limits. | — |
+| Web chat / WebSocket | Limited | Only reaches visitors whose chat page is open at that moment. | — |
+When a send fails, the run history of the scheduled task records why. Chat reminders may not arrive on limited platforms; the Agent tells the user when it sets one.
