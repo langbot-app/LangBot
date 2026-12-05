@@ -10,12 +10,53 @@ from langbot.pkg.agent.runner.errors import RunnerExecutionError
 from langbot.pkg.agent.runner.invoker import RunnerInvoker
 
 
-def invoke_results(results, deadline_at):
+def invoke_results(results, deadline_at, **policy):
     connector = SimpleNamespace(is_enable_plugin=True, run_runner=lambda **kwargs: results)
     logger = SimpleNamespace(warning=lambda message: None, error=lambda message: None)
     invoker = RunnerInvoker(SimpleNamespace(plugin_connector=connector, logger=logger))
     descriptor = SimpleNamespace(id='test', plugin_author='test', plugin_name='test', runner_name='test')
-    return invoker.invoke(descriptor, {'runtime': {'deadline_at': deadline_at}})
+    return invoker.invoke(descriptor, {'runtime': {'deadline_at': deadline_at, **policy}})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode,elapsed', [('active', 180), ('old_runtime', 60), ('cap', 120)])
+async def test_host_progress_deadlines(monkeypatch, mode, elapsed):
+    now = 1000
+    monkeypatch.setattr(time, 'time', lambda: now)
+
+    async def results():
+        nonlocal now
+        for _ in range(9):
+            now += 20
+            acknowledgement = {} if mode == 'old_runtime' else {'renewed_deadline_at': now + 60}
+            yield {'type': 'message.delta', **acknowledgement}
+        yield {'type': 'run.completed'}
+
+    stream = invoke_results(
+        results(), now + 60, offered_idle_timeout=60, hard_deadline_at=now + (120 if mode == 'cap' else 1800)
+    )
+    if mode == 'active':
+        frames = [frame async for frame in stream]
+        assert frames[-1]['type'] == 'run.completed'
+    else:
+        with pytest.raises(RunnerExecutionError) as exc:
+            async for _ in stream:
+                pass
+        assert exc.value.error_code == 'runner.timeout'
+    assert now == 1000 + elapsed
+
+
+@pytest.mark.asyncio
+async def test_idle_runner_times_out_without_frames():
+    async def silent():
+        await asyncio.Event().wait()
+        yield {}
+
+    now = time.time()
+    stream = invoke_results(silent(), now + 0.03, offered_idle_timeout=0.03, hard_deadline_at=now + 1800)
+    with pytest.raises(RunnerExecutionError) as exc:
+        await anext(stream)
+    assert exc.value.error_code == 'runner.timeout'
 
 
 @pytest.mark.asyncio

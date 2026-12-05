@@ -21,6 +21,14 @@ class AgentRuntimeContext(pydantic.BaseModel):
     deadline_at: float | None = None
     """Deadline timestamp (epoch seconds) for timeout."""
 
+    idle_timeout: float | None = None
+    hard_deadline_at: float | None = None
+
+    def bound_deadline(self, deadline: float) -> float:
+        if self.idle_timeout is not None and self.hard_deadline_at is not None:
+            return min(deadline, self.hard_deadline_at)
+        return deadline
+
     metadata: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
     """Additional runtime metadata.
 

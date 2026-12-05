@@ -150,8 +150,11 @@ spec:
         value: true
     - name: timeout
       label:
-        en_US: Timeout
-        zh_Hans: 执行超时
+        en_US: Idle timeout (seconds)
+        zh_Hans: 空闲超时（秒）
+      description:
+        en_US: Progress renews this timeout on supported runtimes. Excluding time spent waiting for human input, the run is limited to six times this value or 30 minutes, whichever is longer.
+        zh_Hans: 支持续期的运行时会在收到进度时重置超时。扣除等待人工回复的时间后，运行时长不超过此值的六倍或 30 分钟（取较长者）。
       type: integer
       required: false
       default: 300

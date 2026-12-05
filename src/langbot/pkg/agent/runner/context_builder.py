@@ -139,6 +139,8 @@ class AgentRuntimeContext(typing.TypedDict):
     langbot_version: str | None
     trace_id: str | None
     deadline_at: float | None
+    offered_idle_timeout: typing.NotRequired[float]
+    hard_deadline_at: typing.NotRequired[float]
     metadata: dict[str, typing.Any]
 
 
@@ -390,7 +392,7 @@ class RunnerContextBuilder:
         runtime: AgentRuntimeContext = {
             'langbot_version': self.ap.ver_mgr.get_current_version(),
             'trace_id': run_id,
-            'deadline_at': self._build_deadline_from_binding(binding),
+            'deadline_at': None,
             'metadata': {
                 'bot_id': bot_id,
                 'workspace_id': event.workspace_id,
@@ -399,6 +401,15 @@ class RunnerContextBuilder:
                 'timezone': timezone_name,
             },
         }
+
+        timeout = self._timeout_from_binding(binding)
+        if timeout is not None:
+            started_at = time.time()
+            runtime.update(
+                deadline_at=started_at + timeout,
+                offered_idle_timeout=timeout,
+                hard_deadline_at=started_at + max(6 * timeout, 1800),
+            )
 
         # Build delivery context
         delivery_context = {
@@ -443,15 +454,7 @@ class RunnerContextBuilder:
 
         return context
 
-    def _build_deadline_from_binding(self, binding: AgentBinding) -> float | None:
-        """Build deadline timestamp from binding timeout config.
-
-        Args:
-            binding: Agent binding with runner_config
-
-        Returns:
-            Deadline timestamp or None
-        """
+    def _timeout_from_binding(self, binding: AgentBinding) -> float | None:
         timeout = binding.runner_config.get('timeout', DEFAULT_RUNNER_TIMEOUT_SECONDS)
         if timeout is None:
             return None
@@ -464,7 +467,7 @@ class RunnerContextBuilder:
         if timeout_seconds <= 0:
             return None
 
-        return time.time() + timeout_seconds
+        return timeout_seconds
 
     async def _build_context_access(
         self,

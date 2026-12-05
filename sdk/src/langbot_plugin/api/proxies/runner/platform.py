@@ -29,7 +29,7 @@ class RunnerPlatformAPIMixin:
         if (target_type is None) != (target_id is None):
             raise ValueError("target_type and target_id must be provided together")
         original_deadline = self.ctx.runtime.deadline_at
-        started_at = time.time()
+        started_at = time.monotonic()
         if original_deadline is not None:
             self.ctx.runtime.deadline_at = float(original_deadline) + timeout + 30
         try:
@@ -50,18 +50,14 @@ class RunnerPlatformAPIMixin:
             if response.get("unsupported"):
                 raise InteractionNotSupportedError(response["unsupported"])
             result = InteractionResult.model_validate(response)
-        except BaseException:
+        finally:
             if original_deadline is not None:
-                self.ctx.runtime.deadline_at = float(original_deadline) + (
-                    time.time() - started_at
-                )
-            raise
+                elapsed = time.monotonic() - started_at
+                self.ctx.runtime.deadline_at = float(original_deadline) + elapsed
+                if self.ctx.runtime.hard_deadline_at is not None:
+                    self.ctx.runtime.hard_deadline_at += elapsed
         if result.deadline_at is not None:
             self.ctx.runtime.deadline_at = result.deadline_at
-        elif original_deadline is not None:
-            self.ctx.runtime.deadline_at = float(original_deadline) + (
-                time.time() - started_at
-            )
         return result
 
     async def call_platform_api(
