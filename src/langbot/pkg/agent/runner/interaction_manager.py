@@ -223,8 +223,13 @@ class InteractionManager:
         runtime = session.get('runtime_context')
         original_deadline = runtime.get('deadline_at') if isinstance(runtime, dict) else None
         started_at = time.time()
+
+        def interaction_deadline(extension: float) -> float:
+            deadline = float(original_deadline) + extension
+            return min(deadline, runtime.get('hard_deadline_at', deadline))
+
         if original_deadline is not None:
-            runtime['deadline_at'] = float(original_deadline) + timeout + 30
+            runtime['deadline_at'] = interaction_deadline(timeout + 30)
         handle = None
         terminal = None
         try:
@@ -265,7 +270,7 @@ class InteractionManager:
                 except Exception as exc:
                     self._warning(f'Failed to update interaction card: {exc}')
             if original_deadline is not None:
-                runtime['deadline_at'] = float(original_deadline) + (time.time() - started_at)
+                runtime['deadline_at'] = interaction_deadline(time.time() - started_at)
             return {
                 'status': 'timeout' if terminal == 'expired' else 'submitted',
                 'submission': submission,
@@ -287,7 +292,7 @@ class InteractionManager:
             raise
         finally:
             if original_deadline is not None:
-                runtime['deadline_at'] = float(original_deadline) + (time.time() - started_at)
+                runtime['deadline_at'] = interaction_deadline(time.time() - started_at)
             self._waiters.pop(key, None)
             self._responders.pop(key, None)
             self._callback_contexts.pop(key, None)

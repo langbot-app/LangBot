@@ -170,6 +170,7 @@ class AgentRunJournal:
         result_dict: dict[str, typing.Any],
         run_id: str,
         sequence: int | None,
+        deadline_at: float | None = None,
         source: str = 'runner',
         metadata: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any]:
@@ -189,6 +190,7 @@ class AgentRunJournal:
             run_id=run_id,
             sequence=sequence,
             event_type=str(result_dict.get('type') or 'unknown'),
+            deadline_at=deadline_at,
             data=data,
             usage=usage if isinstance(usage, dict) else None,
             source=source,

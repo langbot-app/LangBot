@@ -31,7 +31,9 @@ class RunnerPlatformAPIMixin:
         original_deadline = self.ctx.runtime.deadline_at
         started_at = time.time()
         if original_deadline is not None:
-            self.ctx.runtime.deadline_at = float(original_deadline) + timeout + 30
+            self.ctx.runtime.deadline_at = self.ctx.runtime.bound_deadline(
+                float(original_deadline) + timeout + 30
+            )
         try:
             response = await self._api.plugin_runtime_handler.call_action(
                 PluginToRuntimeAction.REQUEST_INTERACTION,
@@ -52,15 +54,17 @@ class RunnerPlatformAPIMixin:
             result = InteractionResult.model_validate(response)
         except BaseException:
             if original_deadline is not None:
-                self.ctx.runtime.deadline_at = float(original_deadline) + (
-                    time.time() - started_at
+                self.ctx.runtime.deadline_at = self.ctx.runtime.bound_deadline(
+                    float(original_deadline) + (time.time() - started_at)
                 )
             raise
         if result.deadline_at is not None:
-            self.ctx.runtime.deadline_at = result.deadline_at
+            self.ctx.runtime.deadline_at = self.ctx.runtime.bound_deadline(
+                result.deadline_at
+            )
         elif original_deadline is not None:
-            self.ctx.runtime.deadline_at = float(original_deadline) + (
-                time.time() - started_at
+            self.ctx.runtime.deadline_at = self.ctx.runtime.bound_deadline(
+                float(original_deadline) + (time.time() - started_at)
             )
         return result
 

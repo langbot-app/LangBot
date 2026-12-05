@@ -872,6 +872,41 @@ class TestRunAgent:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "mode,elapsed", [("active", 180), ("legacy", 60), ("capped", 120)]
+)
+async def test_plugin_progress_deadlines(monkeypatch, mode, elapsed):
+    from langbot_plugin.cli.run.handler import _iter_runner_results_with_deadline
+
+    now = 1000
+    monkeypatch.setattr(time, "time", lambda: now)
+    ctx = create_run_context()
+    ctx.runtime.deadline_at = now + 60
+    ctx.runtime.hard_deadline_at = now + (120 if mode == "capped" else 1800)
+    if mode != "legacy":
+        ctx.runtime.idle_timeout = 60
+
+    class Producer:
+        async def invoke(self, ctx):
+            nonlocal now
+            for _ in range(9):
+                now += 20
+                yield RunnerResult.message_delta(
+                    run_id=ctx.run_id, chunk=MessageChunk(role="assistant", content="x")
+                )
+            yield RunnerResult.run_completed(run_id=ctx.run_id, finish_reason="stop")
+
+    frames = [
+        frame async for frame in _iter_runner_results_with_deadline(Producer(), ctx)
+    ]
+    assert now == 1000 + elapsed
+    if mode == "active":
+        assert frames[-1].type == "run.completed"
+    else:
+        assert frames[-1].data["code"] == "runner.timeout"
+
+
+@pytest.mark.anyio
 async def test_plugin_runtime_runner_deadline_cancels_runner_coroutine():
     """The plugin-process helper converts an expired runner coroutine to run.failed."""
     from langbot_plugin.cli.run.handler import _iter_runner_results_with_deadline

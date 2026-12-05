@@ -7,6 +7,7 @@ import os
 import mimetypes
 import typing
 import logging
+import time
 from copy import deepcopy
 from pathlib import Path
 
@@ -126,6 +127,25 @@ async def _iter_runner_results_with_deadline(
             sequence += 1
             if hasattr(result, "model_copy"):
                 result = result.model_copy(update={"sequence": sequence})
+            runtime = run_context.runtime
+            if (
+                getattr(runtime, "idle_timeout", None) is not None
+                and runtime.hard_deadline_at is not None
+                and result.type
+                in {
+                    "message.delta",
+                    "message.completed",
+                    "tool.call.started",
+                    "tool.call.completed",
+                    "state.updated",
+                    "action.requested",
+                    "run.progress",
+                    "processor.log",
+                }
+            ):
+                runtime.deadline_at = runtime.bound_deadline(
+                    time.time() + runtime.idle_timeout
+                )
             yield result
     except asyncio.TimeoutError:
         sequence += 1
@@ -669,7 +689,10 @@ class PluginRuntimeHandler(Handler):
                         last_sequence = result_sequence
                     else:
                         last_sequence += 1
-                    yield ActionResponse.success(result.model_dump(mode="json"))
+                    frame = result.model_dump(mode="json")
+                    if run_context.runtime.idle_timeout is not None:
+                        frame["renewed_deadline_at"] = run_context.runtime.deadline_at
+                    yield ActionResponse.success(frame)
             except Exception as e:
                 logger.exception("Runner %s failed", runner_name)
                 yield ActionResponse.success(
