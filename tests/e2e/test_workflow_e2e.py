@@ -936,11 +936,28 @@ def test_workflow_box_code_node_e2e(
             )
             assert created['issues'] == [], created
             wf_uuid = created['workflow']['uuid']
+            bad_wf_uuid = None
             try:
                 run = _data(client.post(f'{WORKFLOWS}/{wf_uuid}/test', headers=owner, json={'text': 'hello'}))
                 assert run['status'] == 'completed', (run, process.get_logs())
                 assert run['replies'] == ['5:HELLO'], run
+                assert _data(client.get('/api/v1/box/sessions', headers=owner)) == []
+
+                bad_graph = _code_graph()
+                bad_graph['nodes'][1]['config']['code'] = 'return [1, 2]'
+                bad_wf_uuid = _data(
+                    client.post(WORKFLOWS, headers=owner, json={'name': 'Code invalid json', 'graph': bad_graph})
+                )['workflow']['uuid']
+                bad_run = _data(client.post(f'{WORKFLOWS}/{bad_wf_uuid}/test', headers=owner, json={'text': 'hello'}))
+                assert bad_run['status'] == 'failed', bad_run
+                assert 'Code must return a JSON object' in (bad_run.get('error') or ''), bad_run
+                assert _data(client.get('/api/v1/box/sessions', headers=owner)) == []
+                box_status = _data(client.get('/api/v1/box/status', headers=owner))
+                assert box_status['available'] is True, box_status
+                assert box_status['capacity']['used'] == 0, box_status
             finally:
+                if bad_wf_uuid:
+                    _data(client.delete(f'{WORKFLOWS}/{bad_wf_uuid}', headers=owner))
                 _data(client.delete(f'{WORKFLOWS}/{wf_uuid}', headers=owner))
     finally:
         process.stop()

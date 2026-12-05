@@ -27,7 +27,7 @@ from .export_errors import export_error, script_export_error, transport_export_e
 from ..telemetry import features as telemetry_features
 from ..api.http.context import ExecutionContext
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
-from langbot_plugin.box.errors import BoxAdmissionError, BoxError, BoxValidationError
+from langbot_plugin.box.errors import BoxAdmissionError, BoxError, BoxSessionNotFoundError, BoxValidationError
 from langbot_plugin.box.models import (
     BUILTIN_PROFILES,
     BoxExecutionResult,
@@ -824,6 +824,38 @@ class BoxService:
 
         return await self.execute_spec_payload(spec_payload, query)
 
+    async def _cleanup_ephemeral_session(
+        self,
+        session_id: str,
+        action_context: ActionContext,
+        *,
+        timeout_sec: float = 15.0,
+    ) -> asyncio.CancelledError | None:
+        deferred_cancel: asyncio.CancelledError | None = None
+        deadline = asyncio.get_running_loop().time() + timeout_sec
+        task = asyncio.create_task(self.client.delete_session(session_id, action_context=action_context))
+        try:
+            while not task.done():
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    task.cancel()
+                    task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
+                    raise TimeoutError('ephemeral session cleanup timed out')
+                try:
+                    await asyncio.wait({task}, timeout=remaining)
+                except asyncio.CancelledError as exc:
+                    deferred_cancel = exc
+            if task.cancelled():
+                raise RuntimeError('ephemeral session cleanup task was cancelled')
+            task.result()
+        except BoxSessionNotFoundError:
+            return deferred_cancel
+        except Exception as exc:
+            logger = getattr(self.ap, 'logger', None)
+            if logger is not None:
+                logger.warning(f'Failed to clean up ephemeral Box session {session_id}: {exc}')
+        return deferred_cancel
+
     async def execute_in_context(
         self,
         context: TenantContext,
@@ -832,11 +864,21 @@ class BoxService:
         selected_backend: str | None = None,
         selected_e2b_config: dict | None = None,
         selected_limits: dict | None = None,
+        ephemeral: bool = False,
     ) -> BoxExecutionResult:
         """Execute trusted internal Box work inside one Workspace namespace."""
 
+        raw_payload = dict(spec_payload)
+        if ephemeral:
+            if raw_payload.get('session_id'):
+                raise BoxValidationError('Ephemeral execution allocates its own session_id')
+            if raw_payload.get('durable_workspace'):
+                raise BoxValidationError('Ephemeral execution cannot target a durable workspace')
+            if not self._cloud_managed:
+                raw_payload['session_id'] = str(uuid.uuid4())
+
         execution_context = await self._validated_execution_context(context)
-        payload = self._managed_policy_payload(execution_context, spec_payload)
+        payload = self._managed_policy_payload(execution_context, raw_payload)
         await self._require_validated_workspace_sandbox(execution_context)
         if (
             selected_backend is None
@@ -857,7 +899,14 @@ class BoxService:
         workspace_timeout = ((selected_limits or {}).get('config') or {}).get('timeout_sec')
         spec = self.build_spec(payload, max_timeout_sec=workspace_timeout)
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
-        result = await self.client.execute(spec, action_context=self._action_context(execution_context))
+        action_context = self._action_context(execution_context)
+        try:
+            result = await self.client.execute(spec, action_context=action_context)
+        finally:
+            if ephemeral and not self._cloud_managed:
+                deferred_cancel = await self._cleanup_ephemeral_session(spec.session_id, action_context)
+                if deferred_cancel is not None:
+                    raise deferred_cancel
         await self._validated_execution_context(execution_context)
         return result
 
