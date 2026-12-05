@@ -11,9 +11,15 @@ A workflow is a processor next to Chats, Agents and plugin processors. When a me
 2. Start from a template: **Blank**, **Route by intent**, **Keyword reply** or **Answer from an API**.
 3. Build on the canvas; **Workflow settings**, **Step details** and **Test run** open from the top right. On a phone, **Workflow settings** and **Edit with AI** are in the **More** menu.
 
+![Creating a processor: Workflow sits next to Chat, Agent and plugin processor](/images/workflows/wf-01-create.png)
+
+![An empty workflow offers built-in starting points, Describe it to AI, and templates from the LangBot Space template market](/images/workflows/wf-11-templates.png)
+
 ## Build and edit with AI
 
 Describe what you need; the Workspace assistant drafts the steps and saves them once you confirm.
+
+![The Workspace assistant drafting a workflow on the canvas while you watch](/images/workflows/wf-07-assistant-drafting.png)
 
 - **Create**: choose **Ask assistant** at the bottom right of the page and say "Build a workflow that welcomes new group members", or choose **Describe it to AI** in an empty workflow. The assistant first creates an empty, disabled workflow and opens it, then builds on the canvas while you watch. If you decline the result, the empty workflow stays and can be deleted.
 - **Edit**: choose **Edit with AI** in a workflow and say what to change. Steps you do not mention stay as they are. The assistant works on the saved version, so save your own edits first.
@@ -36,6 +42,8 @@ The assistant checks the steps and simulates a run, then lists every step for yo
 
 ## Build on the canvas
 
+![A workflow with three starts on one canvas: a weekday schedule, group messages and a /signup command](/images/workflows/wf-02-canvas.png)
+
 - Every **start** is one way to trigger the workflow and leads into its own flow. One canvas can hold several starts and flows; the bar at the top left of the canvas lists them all.
 - Click **Add start** for a message, platform event, command, schedule or webhook. Choosing several events adds one start per event. An event or command can have only one start; when "Groups · all events" and "Member joined" both exist, the specific one wins.
 - **Solid lines** are the execution order: drag from the dot under a step to the dot above another. Dropping on an empty spot lets you pick a new step. You can also click **+** under a dot, or hover a line and click **+** to insert a step.
@@ -48,7 +56,11 @@ The assistant checks the steps and simulates a run, then lists every step for yo
 - The toolbar has undo, redo, **Tidy up** and zoom. Steps with problems are red; a step no start leads to never runs. A yellow mark means a variable comes from a step that some paths skip, so it is empty there.
 - A selected step shows quick actions beside it: add the next step, test this flow, edit, duplicate, disconnect and delete. The cross in a field empties it.
 
+![Step details of a Single model call step, with a variable inserted into the prompt](/images/workflows/wf-05-step-details.png)
+
 ## Triggers
+
+![Add start: platform event, command, schedule or webhook](/images/workflows/wf-03-add-start.png)
 
 Click a start to set its trigger:
 
@@ -61,6 +73,10 @@ Click a start to set its trigger:
 | Webhook | Another system `POST`s a JSON object to the generated URL; it is the "Request body" output of this start. The URL contains a secret, so keep it private. |
 
 ## Steps
+
+![Adding a step: actions the triggering event offers, plus AI, data and platform steps](/images/workflows/wf-04-add-step.png)
+
+![A Condition step with one case and the Other branch](/images/workflows/wf-06-condition.png)
 
 | Group | Step | Use |
 | --- | --- | --- |
@@ -134,6 +150,8 @@ Test runs read for real when finding and counting, and only check additions, upd
 
 Each save that changes the steps, name or time zone keeps a version; the last 50 stay. Under **⋯ → Version history** in the editor you can see them and restore any one; the state it replaces stays in the history, so you can go back.
 
+![Version history keeps every saved version and can restore any of them](/images/workflows/wf-10-versions.png)
+
 ## Workflow settings
 
 Put what changes often, such as wording, limits and recipients, into **Workflow settings** and insert it into steps as a variable. A **secret** is hidden after saving and never appears in run records or exports; use one for request headers instead of typing the key there.
@@ -151,6 +169,10 @@ Messages one person sends in one chat are handled one after another.
 - With several starts, choose where to start: type text for messages and commands, edit the sample data for events, or fill in the request body for webhooks. As in Agent debugging, bot actions are simulated and never reach a platform.
 - The **Runs** tab lists every run with each step's input, output and errors.
 - Every real run — from a message, command, platform event, schedule, webhook or another processor — also appears in the Dashboard's execution records as a **Workflow** row (filter by processor to see one workflow); opening it takes you to the run here. Model calls of **Single model call** steps are counted in the Dashboard's model calls, and failed runs count as failures. Runs in progress, including ones waiting for an answer or at a **Wait** step, show in the **In flight** list at the bottom. Test runs are listed as debug runs.
+
+![A test run: the steps that ran turn green and the reply shows in the pane](/images/workflows/wf-08-test-run.png)
+
+![The Runs tab lists real runs and test runs with each step's result](/images/workflows/wf-09-runs.png)
 
 ## Managing workflows from other tools
 
