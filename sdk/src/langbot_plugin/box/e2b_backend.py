@@ -1202,6 +1202,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
             f"rm -rf {shlex.quote(remote_root)} && "
             f"ln -s {shlex.quote(posixpath.join(ready_root, 'package'))} {shlex.quote(remote_root)}",
             subject="project immutable mount revision",
+            user=_E2B_SANDBOX_USER,
         )
 
     async def _verify_remote_manifest(

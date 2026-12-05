@@ -1155,6 +1155,7 @@ async def test_immutable_mount_is_verified_before_projection(backend, tmp_path):
     verify_index = commands_text.index("python3 -c")
     publish_index = commands_text.index("mv ")
     projection_index = commands_text.index("ln -s")
+    assert commands.run.await_args_list[-1].kwargs.get("user") == "user"
     assert (
         commands_text.index("cp -R -P")
         < verify_index
