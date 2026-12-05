@@ -100,6 +100,18 @@ class NotifyWebhook(Webhook):
 
 `handle` はプラグインのインストールに紐付いて実行されるため、イベントリスナーと同様に `send_message`、プラグインストレージ、`invoke_llm` などの API を使えます。
 
+呼び出し元がすばやい応答を求める場合（Sentry は 1 秒以内を要求します）、通常のプラグインは先に応答を返し、バックグラウンドタスクで送信できます。
+
+```python
+async def handle(self, request: WebhookRequest) -> WebhookResponse:
+    payload = request.json_body()
+    # ガベージコレクションされないよう参照を保持する
+    self.plugin.pending = asyncio.create_task(self.plugin.forward(payload))
+    return WebhookResponse.json({"status": "accepted"}, status=202)
+```
+
+バックグラウンドでの送信には Plugin Runtime が `langbot-plugin` 0.7.30 以降である必要があり、通常のプラグイン（専用モード）でのみ動作します。[認証プラグイン](/ja/plugin/certified-plugins)は `handle` が戻る前に送信を完了してください。また、プラグインを再インストールすると新しい Webhook アドレスが発行されるため、外部システム側のアドレス（トークンパラメーターを含む）も更新してください。
+
 ### WebhookRequest
 
 | フィールド | 説明 |

@@ -242,3 +242,78 @@ async def on_msg(event_context: context.EventContext):
 ```
 
 **Key:** Access shared plugin logic via `self.plugin` (the BasePlugin instance).
+
+
+## Background Work (dedicated plugins)
+
+Valid for uncertified plugins on a Plugin Runtime with `langbot-plugin` >= 0.7.30. On older Runtimes `get_config()` is `{}` inside `initialize()` and background calls fail with `Plugin invocation has ended`. Certified (shared) plugins must not do this at all.
+
+### Poll an external source and push to a group
+
+```python
+import asyncio
+import logging
+
+from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.api.entities.builtin.platform import message as platform_message
+
+logger = logging.getLogger(__name__)
+
+
+class FeedPlugin(BasePlugin):
+    async def initialize(self):
+        # Config is readable here; a config save restarts the plugin.
+        if not self.get_config().get("api_token"):
+            logger.warning("api_token is empty; polling disabled")
+            return
+        self._poll_task = asyncio.create_task(self._poll_loop())  # keep the reference
+
+    async def _poll_loop(self):
+        while True:
+            config = self.get_config()
+            try:
+                for item in await fetch_new_items(config):
+                    await self.send_message(
+                        bot_uuid=config["bot"],          # bot-selector field
+                        target_type="group",
+                        target_id=config["group_id"],    # platform session ID
+                        message_chain=platform_message.MessageChain(
+                            [platform_message.Plain(text=item)]
+                        ),
+                    )
+            except Exception:
+                logger.exception("poll round failed")  # never let the loop die
+            await asyncio.sleep(int(config.get("interval_seconds", 300)))
+```
+
+Deduplicate with plugin storage (`set_plugin_storage` / `get_plugin_storage`), not a JSON file under the plugin directory: the plugin directory is replaced on upgrade.
+
+### Acknowledge a webhook fast, send afterwards
+
+```python
+import asyncio
+
+from langbot_plugin.api.definition.components.webhook import (
+    Webhook, WebhookRequest, WebhookResponse,
+)
+
+
+class AlertWebhook(Webhook):
+    async def handle(self, request: WebhookRequest) -> WebhookResponse:
+        config = self.plugin.get_config()
+        if request.query.get("token") != config.get("webhook_token"):
+            return WebhookResponse.json({"status": "unauthorized"}, status=401)
+        payload = request.json_body()
+        # Keep a reference; the send continues after this handler returns.
+        self.plugin.pending = asyncio.create_task(self.plugin.forward(payload))
+        return WebhookResponse.json({"status": "accepted"}, status=202)
+```
+
+### Symptoms to recognize
+
+| Symptom | Cause |
+| --- | --- |
+| Plugin logs "not configured" at startup although the config page is filled | Runtime SDK < 0.7.30 (empty config in `initialize()`), or a certified plugin reading config in `initialize()` |
+| `RuntimeError: Plugin invocation has ended` from a background task | Runtime SDK < 0.7.30, or a certified (shared) plugin doing background work |
+| External system gets `404` from the webhook | Plugin was reinstalled; the installation UUID in the URL changed |
+| External system gets `401`/`403` | The plugin's own caller check failed (missing `?token=` etc.) |
