@@ -5,13 +5,14 @@ from . import event_waiting
 from ..cloud.plan_policy import require_workspace_platform
 
 from ..i18n import language_scope, t
-from ..command.permissions import builtin_settings, can_run
+from ..command.permissions import builtin_settings, can_run, commands_bypass_group_rules
 from ..command.catalog import DESCRIPTIONS
 from ..telemetry.message_policy import observe
 from ..i18n.workspace import get_workspace_language
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import functools
 import hashlib
@@ -69,6 +70,42 @@ from langbot_plugin.api.entities.builtin.runner.event import (
 )
 from langbot_plugin.api.entities.builtin.runner.input import AgentInput
 from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
+
+
+# Route filter operators, as evaluated by ``RuntimeBot._match_event_filter``.
+ROUTE_FILTER_OPERATORS = ('eq', 'neq', 'contains', 'not_contains', 'starts_with', 'regex')
+# Fields ``RuntimeBot._augment_event_data`` adds for route filters, keyed to the
+# event field they are computed from.
+ROUTE_VIRTUAL_FIELDS = {
+    'message_text': 'message_chain',
+    'message_element_types': 'message_chain',
+    'is_at_bot': 'message_chain',
+    'chat_type': 'group',
+}
+
+
+def _eba_event_models() -> dict[str, type]:
+    """Standard event type -> SDK event model, for every loaded EBA event.
+
+    Not cached: adapter-specific events register when their adapter module loads.
+    """
+    models: dict[str, type] = {}
+    pending = list(platform_events.EBAEvent.__subclasses__())
+    while pending:
+        model = pending.pop()
+        pending.extend(model.__subclasses__())
+        field = model.model_fields.get('type')
+        default = getattr(field, 'default', None)
+        if isinstance(default, str) and default:
+            models.setdefault(default, model)
+    return models
+
+
+# Set while a command admitted without the group respond rules is handled, so
+# every route trace it records says why a group message was answered without @.
+_GROUP_RULES_BYPASSED_BY_COMMAND: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    'group_rules_bypassed_by_command', default=False
+)
 
 
 class RuntimeBot:
@@ -267,6 +304,51 @@ class RuntimeBot:
         return event_data
 
     @classmethod
+    def route_filter_fields(cls, event_pattern: str) -> list[str] | None:
+        """Top-level fields a route filter can test for events matching ``event_pattern``.
+
+        The single source of truth for route filter fields: the SDK event model
+        fields plus the virtual fields added by ``_augment_event_data``. A pattern
+        such as ``*`` or ``group.*`` gets the union of the events it matches.
+        None means no standard event matches, so nothing can be checked.
+        """
+        fields: set[str] = set()
+        matched = False
+        for event_type, model in _eba_event_models().items():
+            if not cls._match_event_pattern(event_type, str(event_pattern or '')):
+                continue
+            matched = True
+            own = set(model.model_fields) - {'source_platform_object'}
+            fields |= own
+            fields |= {name for name, source in ROUTE_VIRTUAL_FIELDS.items() if source in own}
+        return sorted(fields) if matched else None
+
+    @classmethod
+    def unknown_filter_fields(cls, binding: dict[str, typing.Any], event_type: str | None = None) -> list[str]:
+        """Filter fields of ``binding`` that no matching event has; dotted paths are checked by their first part."""
+        available = cls.route_filter_fields(event_type or binding.get('event_pattern') or '')
+        filters = binding.get('filters')
+        if available is None or not isinstance(filters, list):
+            return []
+        unknown: list[str] = []
+        for event_filter in filters:
+            if not isinstance(event_filter, dict):
+                continue
+            field = str(event_filter.get('field') or event_filter.get('path') or '').strip()
+            head = field.split('.', 1)[0]
+            if head and head not in available and head not in unknown:
+                unknown.append(head)
+        return unknown
+
+    @classmethod
+    def describe_unknown_filter_fields(cls, unknown: list[str], event_pattern: str) -> str:
+        available = cls.route_filter_fields(event_pattern) or []
+        return (
+            f'Unknown route filter field(s) {", ".join(unknown)} for {event_pattern}. '
+            f'Available fields: {", ".join(available)}'
+        )
+
+    @classmethod
     def _match_event_filters(
         cls,
         event: platform_events.EBAEvent,
@@ -307,8 +389,14 @@ class RuntimeBot:
         event: platform_events.EBAEvent,
         event_type: str,
         bot_account_id: str | None = None,
+        *,
+        strict_fields: bool = False,
     ) -> tuple[dict[str, typing.Any] | None, list[dict[str, typing.Any]]]:
-        """Evaluate Bot event bindings with the same precedence used at runtime."""
+        """Evaluate Bot event bindings with the same precedence used at runtime.
+
+        ``strict_fields`` (route previews) fails a binding whose filters name a
+        field the event cannot have, instead of evaluating it against a missing value.
+        """
         matched: list[tuple[int, int, dict[str, typing.Any], dict[str, typing.Any]]] = []
         diagnostic_steps: list[dict[str, typing.Any]] = []
 
@@ -346,6 +434,14 @@ class RuntimeBot:
             if binding.get('target_type') == 'pipeline' and not cls._is_message_event_type(event_type):
                 step['failure_code'] = 'processor_incompatible'
                 step['reason'] = 'Pipeline targets only support message.received'
+                diagnostic_steps.append(step)
+                continue
+
+            unknown = cls.unknown_filter_fields(binding, event_type) if strict_fields else []
+            if unknown:
+                step['failure_code'] = 'unknown_filter_field'
+                step['reason'] = cls.describe_unknown_filter_fields(unknown, event_type)
+                step['unknown_fields'] = unknown
                 diagnostic_steps.append(step)
                 continue
 
@@ -453,6 +549,8 @@ class RuntimeBot:
             'run_id': run_id,
             **(details or {}),
         }
+        if _GROUP_RULES_BYPASSED_BY_COMMAND.get():
+            metadata.setdefault('group_rules', 'bypassed_by_command')
         if metadata.get('policy_item'):
             observe(
                 self.ap,
@@ -1240,6 +1338,30 @@ class RuntimeBot:
                 resolved.sort(key=lambda item: position.get(item[0], len(position)))
         return [(owner, agent, cmd) for owner, agent in resolved for cmd in commands_by_plugin.get(owner, {}).values()]
 
+    def _commands_skip_group_rules(self) -> bool:
+        """Whether a matched command on this bot is admitted without the group respond rules."""
+        return commands_bypass_group_rules(getattr(self.bot_entity, 'command_settings', None))
+
+    @contextlib.asynccontextmanager
+    async def _admit_command(self, query, text):
+        """Apply the message policy to a matched system, plugin or workflow command.
+
+        Shared by every command path so the group respond rules switch is
+        decided in one place; ``bot.routes.preview`` uses the same switch.
+        """
+        runtime = getattr(query, '_message_policy', None)
+        if runtime is None:
+            yield None
+            return
+        async with runtime.admit(query, text, skip_group_rules=self._commands_skip_group_rules()) as item:
+            token = _GROUP_RULES_BYPASSED_BY_COMMAND.set(
+                not item and bool(getattr(query, '_group_rules_bypassed', False))
+            )
+            try:
+                yield item
+            finally:
+                _GROUP_RULES_BYPASSED_BY_COMMAND.reset(token)
+
     async def _try_handle_plugin_command(
         self,
         event: platform_events.EBAEvent,
@@ -1285,7 +1407,7 @@ class RuntimeBot:
             object.__setattr__(event, '_command_denial', denial)
             if denied_reply == 'silent':
                 return True
-        async with runtime.admit(query, cmd_text) if runtime is not None else contextlib.nullcontext() as item:
+        async with self._admit_command(query, cmd_text) as item:
             if item:
                 binding = dict(
                     getattr(event, '_selected_route', None) or {},
@@ -2253,16 +2375,16 @@ class RuntimeBot:
                 return text[len(prefix) :].strip() or None
         return None
 
-    async def _try_handle_workflow_command(self, event, adapter, node=''):
-        """Run a workflow whose command trigger matches; system and plugin commands win first."""
+    async def _match_workflow_command(self, event):
+        """Return (workflow, trigger, body, args text) for a workflow command trigger, else None."""
         from ..workflow.triggers import triggers_of
 
         service = getattr(self.ap, 'workflow_service', None)
         if service is None or not isinstance(event, platform_events.MessageReceivedEvent):
-            return False
+            return None
         body = self._command_body(event)
         if not body:
-            return False
+            return None
         name, _, rest = body.partition(' ')
         for workflow in await service.command_workflows(self.execution_context):
             for trigger in triggers_of(workflow, 'command'):
@@ -2271,8 +2393,16 @@ class RuntimeBot:
                     continue
                 if bots != 'all' and self.bot_entity.uuid not in bots:
                     continue
-                return await self._run_workflow_command(event, adapter, workflow, trigger, body, rest.strip(), node)
-        return False
+                return workflow, trigger, body, rest.strip()
+        return None
+
+    async def _try_handle_workflow_command(self, event, adapter, node=''):
+        """Run a workflow whose command trigger matches; system and plugin commands win first."""
+        matched = await self._match_workflow_command(event)
+        if matched is None:
+            return False
+        workflow, trigger, body, rest = matched
+        return await self._run_workflow_command(event, adapter, workflow, trigger, body, rest, node)
 
     async def _run_workflow_command(self, event, adapter, workflow, trigger, body, rest, node):
         from ..telemetry import trace as trace_mod
@@ -2309,7 +2439,7 @@ class RuntimeBot:
             usage = ' '.join(f'<{arg["name"]}>' for arg in trigger.get('args') or [])
             await answer(t('Usage: /{command} {usage}', command=trigger['name'], usage=usage))
             return True
-        async with runtime.admit(query, body) if runtime is not None else contextlib.nullcontext() as item:
+        async with self._admit_command(query, body) as item:
             if item:
                 return await self._record_policy_drop(event, binding, item)
             return await self._dispatch_eba_workflow(

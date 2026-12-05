@@ -1985,6 +1985,9 @@ const jaJP = {
         hint: '受信メッセージのみが対象で、ルートより先に判定します。名前が重なる場合はシステムコマンドが優先され、次にリストの上にあるプラグインです。',
         title: 'コマンド',
         enable: 'コマンドを有効化',
+        groupDirect: 'グループでは @ なしでコマンドに応答',
+        groupDirectHint:
+          'グループで {{example}} を送るだけで、ボットを @ しなくても応答します。ブラック/ホワイトリスト、レート制限、コマンド権限はそのまま適用されます。',
         prefixHint:
           'システムコマンドとプラグインコマンドは同じプレフィックスを使います（例：{{example}}）。',
         systemHint:
@@ -2227,6 +2230,7 @@ const jaJP = {
     targetAgent: 'Agent',
     targetPipeline: 'チャット',
     targetDiscard: '破棄',
+    targetCommand: 'コマンド',
     selectTarget: 'プロセッサーを選択',
     searchTarget: 'プロセッサーを検索…',
     noTargetFound: '対応するプロセッサーが見つかりません',
@@ -2305,6 +2309,9 @@ const jaJP = {
       not_matched: '設定済みルートに一致しませんでした。',
     },
     routeFailure: {
+      message_policy: 'メッセージポリシーで止められました：{{rule}}。',
+      unknown_filter_field:
+        'このイベントにないフィールドが条件に使われています。',
       binding_disabled: 'このルートは無効です。',
       event_pattern_mismatch: 'イベントがこのルートに一致しません。',
       filters_mismatch: 'サンプルデータがルート条件を満たしていません。',
@@ -2344,6 +2351,8 @@ const jaJP = {
     dryRunDiagnosticSelected: '{{route}}を選択しました。',
     dryRunDiagnosticMatched: '{{route}}が一致しました。{{reason}}',
     dryRunDiagnosticSkipped: '{{route}}をスキップしました。{{reason}}',
+    dryRunGroupRulesBypassed:
+      '登録済みのコマンドのため、グループでも @ なしで応答します（グループ応答ルールはスキップ）。',
     eventCustom: 'カスタムイベント',
     eventWildcard: 'すべてのイベント',
     eventNamespaceWildcard: '{{namespace}}.*',

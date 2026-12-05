@@ -98,6 +98,7 @@ import {
 } from '@/components/ui/card';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { CustomApiError } from '@/app/infra/entities/common';
+import { NEW_BOT_COMMAND_SETTINGS } from './command-processors';
 import {
   groupByCategory,
   getCategoryLabel,
@@ -206,6 +207,7 @@ const getFormSchema = (t: (key: string) => string) =>
       .object({
         enabled: z.boolean(),
         prefixes: z.array(z.string()),
+        group_bypass_respond_rules: z.boolean().optional(),
         platform_commands: z
           .object({ enabled: z.boolean(), selected: z.array(z.string()) })
           .optional(),
@@ -296,11 +298,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       enable: true,
       event_bindings: [],
       plugin_processors: [],
-      command_settings: {
-        enabled: true,
-        prefixes: ['/'],
-        processors: [],
-      },
+      command_settings: NEW_BOT_COMMAND_SETTINGS,
     },
   });
 
@@ -811,11 +809,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       enable: false,
       event_bindings: [],
       plugin_processors: [],
-      command_settings: form.getValues('command_settings') || {
-        enabled: true,
-        prefixes: ['/'],
-        processors: [],
-      },
+      command_settings:
+        form.getValues('command_settings') || NEW_BOT_COMMAND_SETTINGS,
     };
 
     try {

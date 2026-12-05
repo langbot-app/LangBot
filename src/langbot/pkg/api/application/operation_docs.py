@@ -16,6 +16,22 @@ class OperationDoc:
     exposure: Literal['none', 'assistant', 'all']
 
 
+# Route filters and group commands, shared by the bot write and preview
+# operations. tests/unit_tests/api/test_route_filter_docs.py keeps it in step
+# with the fields and operators in platform/botmgr.py.
+ROUTE_FILTER_GUIDE = (
+    ' Route filters: each event_bindings[].filters item is {field, operator, value}. Operators: eq, neq,'
+    ' contains, not_contains, starts_with, regex. Fields are the top-level keys of the event (dotted paths'
+    ' such as sender.id are allowed). For message.received use message_text (plain text of the message),'
+    ' message_element_types (component types such as Plain, At, Image), is_at_bot (bool), chat_type'
+    ' (group or person), chat_id, sender, group, message_chain. A field the event does not have is rejected'
+    ' on save. Commands, including workflow command triggers, are matched before routes and need no route;'
+    ' never put a command name or keyword into the group respond rule prefix, because a matched prefix is'
+    ' removed from the message. To let group members send commands without @ or a wake-up prefix, set'
+    ' command_settings.group_bypass_respond_rules=true (new bots default to true), then check with'
+    ' bot.routes.preview.'
+)
+
 DOMAINS: dict[str, dict] = {
     'web': {
         'label': {'zh_Hans': '联网', 'en_US': 'Web'},
@@ -349,7 +365,8 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='bot',
         label={'zh_Hans': '创建机器人', 'en_US': 'Create Bot'},
         summary='Create a new chat bot connected to an IM adapter.',
-        description='Create a chat bot. bot_data requires non-empty name and adapter strings, and an adapter_config object with adapter-specific settings. Optional event_bindings routes events to a pipeline or agent. Side effect: Instantiates a new bot entity.',
+        description='Create a chat bot. bot_data requires non-empty name and adapter strings, and an adapter_config object with adapter-specific settings. Optional event_bindings routes events to a pipeline or agent. Side effect: Instantiates a new bot entity.'
+        + ROUTE_FILTER_GUIDE,
         risk='write',
         exposure='all',
     ),
@@ -469,7 +486,8 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='bot',
         label={'zh_Hans': '路由预览', 'en_US': 'Preview Routes'},
         summary='Preview message routing decisions for a simulated event.',
-        description='Simulate how incoming events and messages would be routed by a bot without executing handlers. Prerequisites: Call bot.list to obtain bot_uuid.',
+        description='Simulate how incoming events and messages would be routed by a bot without executing handlers. Prerequisites: Call bot.list to obtain bot_uuid. For message.received, event_data may give just message_text, chat_type, chat_id, sender and is_at_bot; the message is built like a real one. A filter on an unknown field fails with failure_code unknown_filter_field.'
+        + ROUTE_FILTER_GUIDE,
         risk='read',
         exposure='all',
     ),
@@ -493,7 +511,8 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='bot',
         label={'zh_Hans': '更新机器人', 'en_US': 'Update Bot'},
         summary='Update settings or Chat bindings for an existing bot.',
-        description='Modify configuration, adapter parameters, or pipeline bindings for a bot. Prerequisites: Call bot.list to obtain bot_uuid. Side effect: Updates bot configuration.',
+        description='Modify configuration, adapter parameters, or pipeline bindings for a bot. Prerequisites: Call bot.list to obtain bot_uuid. Side effect: Updates bot configuration.'
+        + ROUTE_FILTER_GUIDE,
         risk='write',
         exposure='all',
     ),

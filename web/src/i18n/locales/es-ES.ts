@@ -2011,6 +2011,9 @@ const esES = {
         hint: 'Solo mensajes recibidos, antes que las rutas. Si coinciden nombres, ganan los comandos del sistema y luego los plugins más arriba en la lista.',
         title: 'Comandos',
         enable: 'Activar comandos',
+        groupDirect: 'Responder a comandos en grupos sin @',
+        groupDirectHint:
+          'Enviar {{example}} en un grupo funciona sin mencionar al bot. Las listas de acceso, los límites de frecuencia y los permisos de comandos se siguen aplicando.',
         prefixHint:
           'Los comandos del sistema y de plugins usan estos prefijos, p. ej. {{example}}.',
         systemHint: 'Comandos integrados en LangBot, como /help, /new y /stop.',
@@ -2253,6 +2256,7 @@ const esES = {
     targetAgent: 'Agent',
     targetPipeline: 'Chat',
     targetDiscard: 'Descartar',
+    targetCommand: 'Comando',
     selectTarget: 'Seleccionar procesador',
     searchTarget: 'Buscar procesadores…',
     noTargetFound: 'No se encontraron procesadores compatibles',
@@ -2329,6 +2333,9 @@ const esES = {
       not_matched: 'Ninguna ruta configurada coincide con el evento.',
     },
     routeFailure: {
+      message_policy: 'Detenido por la política de mensajes: {{rule}}.',
+      unknown_filter_field:
+        'Una condición usa un campo que este evento no tiene.',
       binding_disabled: 'Esta ruta está desactivada.',
       event_pattern_mismatch: 'El evento no coincide con esta ruta.',
       filters_mismatch:
@@ -2370,6 +2377,8 @@ const esES = {
     dryRunDiagnosticSelected: 'Se seleccionó {{route}}.',
     dryRunDiagnosticMatched: '{{route}} coincide. {{reason}}',
     dryRunDiagnosticSkipped: 'Se omitió {{route}}. {{reason}}',
+    dryRunGroupRulesBypassed:
+      'Comando registrado: se responde en grupos sin @ (se omiten las reglas de respuesta de grupo).',
     eventCustom: 'Evento personalizado',
     eventWildcard: 'Todos los eventos',
     eventNamespaceWildcard: '{{namespace}}.*',
