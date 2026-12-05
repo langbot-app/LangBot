@@ -974,7 +974,10 @@ class BotService:
         command = None
         text = None
         settings = bot.get('command_settings') or {}
-        if settings.get('enabled', True):
+        # Commands match on the plain text, so ``@bot /help`` still counts (same as runtime).
+        plain = ''.join(item.text for item in chain if isinstance(item, message.Plain)).strip()
+        prefixes = tuple(p for p in (settings.get('prefixes') or ['/']) if isinstance(p, str) and p) or ('/',)
+        if settings.get('enabled', True) and plain.startswith(prefixes):
             live_bot = self.ap.platform_mgr.find_runtime_bot(query._execution_context, bot_uuid)
             if live_bot is not None:
                 sample = MessageReceivedEvent(

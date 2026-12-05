@@ -201,3 +201,21 @@ async def test_preview_builds_the_message_from_message_text():
         context={'bot_account_id': 'acct'},
     )
     assert preview['matched'] is True
+
+
+async def test_preview_finds_a_command_behind_a_mention():
+    settings = {'enabled': True, 'prefixes': ['/'], 'processors': [], 'group_bypass_respond_rules': False}
+    bot = {'event_bindings': default_routes(), 'message_policy': schema.default_policy(), 'command_settings': settings}
+    service = preview_service(bot, make_bot(settings))
+
+    preview = await service.dry_run_event_route(
+        CONTEXT,
+        'bot-123',
+        'message.received',
+        {**GROUP_SAMPLE, 'message_text': '/help', 'is_at_bot': True},
+        context={'bot_account_id': 'acct'},
+    )
+    # Mentioned, so the group rules pass with the switch off; the command answers, not the Chat.
+    assert preview['matched'] is True
+    assert preview['target']['target_type'] == 'plugin_command'
+    assert preview['target']['target_name'] == '/help'
