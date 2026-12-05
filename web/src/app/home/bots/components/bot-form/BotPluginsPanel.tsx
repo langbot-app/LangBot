@@ -679,6 +679,32 @@ export default function BotPluginsPanel({
                 onChange={(next) => updateCommands({ prefixes: next })}
               />
             </div>
+            <div
+              className="flex items-center gap-3 px-3 py-2.5"
+              data-testid="bot-command-group-direct"
+            >
+              <div className="min-w-0 flex-1">
+                <Label
+                  htmlFor="bot-commands-group-direct"
+                  className="text-sm font-medium"
+                >
+                  {t('bots.pluginHooks.commands.groupDirect')}
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  {t('bots.pluginHooks.commands.groupDirectHint', {
+                    example: `${commandPrefix}help`,
+                  })}
+                </p>
+              </div>
+              <Switch
+                id="bot-commands-group-direct"
+                checked={commands.group_bypass_respond_rules ?? false}
+                disabled={!commands.enabled || Boolean(route)}
+                onCheckedChange={(on) =>
+                  updateCommands({ group_bypass_respond_rules: on })
+                }
+              />
+            </div>
             <CommandAccessRows
               botId={botId}
               settings={commands}

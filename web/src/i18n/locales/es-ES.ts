@@ -2011,6 +2011,9 @@ const esES = {
         hint: 'Solo mensajes recibidos, antes que las rutas. Si coinciden nombres, ganan los comandos del sistema y luego los plugins más arriba en la lista.',
         title: 'Comandos',
         enable: 'Activar comandos',
+        groupDirect: 'Responder a comandos en grupos sin @',
+        groupDirectHint:
+          'Enviar {{example}} en un grupo funciona sin mencionar al bot. Las listas de acceso, los límites de frecuencia y los permisos de comandos se siguen aplicando.',
         prefixHint:
           'Los comandos del sistema y de plugins usan estos prefijos, p. ej. {{example}}.',
         systemHint: 'Comandos integrados en LangBot, como /help, /new y /stop.',

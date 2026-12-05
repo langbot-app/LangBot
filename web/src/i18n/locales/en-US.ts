@@ -1977,6 +1977,9 @@ const enUS = {
         hint: 'Received messages only, matched before routes. On a name clash, system commands win, then plugins higher in the list.',
         title: 'Commands',
         enable: 'Enable commands',
+        groupDirect: 'Reply to commands in groups without @',
+        groupDirectHint:
+          'Sending {{example}} in a group works without @-mentioning the bot. Access lists, rate limits and command permissions still apply.',
         prefixHint:
           'System and plugin commands share these prefixes, e.g. {{example}}.',
         systemHint:

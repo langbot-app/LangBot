@@ -1876,6 +1876,9 @@ const zhHans = {
         hint: '只对收到的消息生效，先于路由规则匹配。同名时系统命令优先，其次是插件列表中靠前的插件。',
         title: '命令',
         enable: '启用命令',
+        groupDirect: '群里直接发命令就回复',
+        groupDirectHint:
+          '群里直接发 {{example}} 就会回复，不用 @ 机器人。黑白名单、限速和命令权限照常生效。',
         prefixHint: '系统命令和插件命令都用这些前缀，例如 {{example}}。',
         systemHint: 'LangBot 自带的命令，如 /help、/new、/stop。',
         pluginTitle: '插件命令',

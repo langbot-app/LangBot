@@ -1973,6 +1973,9 @@ const viVN = {
         hint: 'Chỉ tin nhắn nhận được, khớp trước các tuyến. Nếu trùng tên, lệnh hệ thống được ưu tiên, sau đó là plugin cao hơn trong danh sách.',
         title: 'Lệnh',
         enable: 'Bật lệnh',
+        groupDirect: 'Trả lời lệnh trong nhóm không cần @',
+        groupDirectHint:
+          'Gửi {{example}} trong nhóm là được, không cần @ bot. Danh sách truy cập, giới hạn tần suất và quyền lệnh vẫn áp dụng.',
         prefixHint:
           'Lệnh hệ thống và lệnh plugin dùng chung các tiền tố này, ví dụ {{example}}.',
         systemHint: 'Lệnh có sẵn trong LangBot, như /help, /new và /stop.',

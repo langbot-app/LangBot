@@ -520,6 +520,11 @@ export interface BotCommandSettings {
   plugin_permissions?: Record<string, CommandPermission>;
   /** What a sender without permission gets: nothing, or a notice. */
   denied_reply?: 'silent' | 'notice';
+  /**
+   * In groups, a registered command is answered without @ or a wake-up
+   * prefix. Missing means off (bots created before this setting).
+   */
+  group_bypass_respond_rules?: boolean;
 }
 
 export interface BuiltinCommandDescriptor {

@@ -1871,6 +1871,9 @@ const zhHant = {
         hint: '只對收到的訊息生效，先於路由規則比對。同名時系統指令優先，其次是插件列表中靠前的插件。',
         title: '指令',
         enable: '啟用指令',
+        groupDirect: '群組裡直接發指令就回覆',
+        groupDirectHint:
+          '群組裡直接發 {{example}} 就會回覆，不用 @ 機器人。黑白名單、限速和指令權限照常生效。',
         prefixHint: '系統指令和插件指令都用這些前綴，例如 {{example}}。',
         systemHint: 'LangBot 內建的指令，如 /help、/new、/stop。',
         pluginTitle: '插件指令',
