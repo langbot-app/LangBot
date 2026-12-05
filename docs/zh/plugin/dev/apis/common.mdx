@@ -29,6 +29,10 @@ def get_config(self) -> dict[str, typing.Any]:
 config = self.plugin.get_config()
 ```
 
+<Info>
+`get_config()` 返回当前安装的配置。普通插件（专属运行，未认证插件默认如此）在 `initialize()` 和自己启动的后台任务里都能读取；用户保存配置后插件会重启，`initialize()` 会重新执行。[认证插件](/zh/plugin/certified-plugins)以共享方式运行，`initialize()` 是进程级初始化，没有"当前安装"，只能在处理函数里读取配置。需要 Plugin Runtime 使用 `langbot-plugin` 0.7.30 及以上；更早版本中，专属插件在 `initialize()` 里会读到空配置。
+</Info>
+
 ### 获取 LangBot 版本
 
 获取 LangBot 版本号，返回格式为字符串`v<major>.<minor>.<patch>`。
@@ -122,6 +126,53 @@ await self.plugin.send_message(
 <Info>
 需要 0.7.22 之后发布的 `langbot-plugin`：插件使用该版本 SDK 才能传入 `timeout`，Plugin Runtime 升级到该版本后才会采用 60 秒默认值和插件指定的超时。0.7.22 及更早版本固定等待 15 秒。
 </Info>
+
+### 后台任务与定时推送
+
+需要定时拉取外部数据并推送到群（例如轮询工单、反馈队列）时，在 `initialize()` 里启动一个后台任务即可：
+
+```python
+import asyncio
+import logging
+
+from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.api.entities.builtin.platform import message as platform_message
+
+logger = logging.getLogger(__name__)
+
+
+class FeedPlugin(BasePlugin):
+    async def initialize(self):
+        # 保存任务引用，否则任务可能被垃圾回收
+        self._poll_task = asyncio.create_task(self._poll_loop())
+
+    async def _poll_loop(self):
+        while True:
+            config = self.get_config()  # 每轮重新读取，配置以最新为准
+            try:
+                for text in await fetch_new_items(config):  # 你自己的拉取逻辑
+                    await self.send_message(
+                        bot_uuid=config["bot"],  # bot-selector 配置项
+                        target_type="group",
+                        target_id=config["group_id"],
+                        message_chain=platform_message.MessageChain(
+                            [platform_message.Plain(text=text)]
+                        ),
+                    )
+            except Exception:
+                # 单轮失败只记日志，不能让循环退出
+                logger.exception("poll failed")
+            await asyncio.sleep(int(config.get("interval_seconds", 300)))
+```
+
+注意事项：
+
+- 只适用于普通插件（专属运行）。[认证插件](/zh/plugin/certified-plugins)以共享方式运行，处理函数返回后就不能再调用 LangBot API，不要启动后台任务。
+- 插件停用、卸载、升级或修改配置时，后台任务随插件进程一起结束，下次 `initialize()` 再重新启动，不需要自己清理。
+- 每一轮都要 `try/except`，否则一次网络异常就会让循环永久退出。
+- `target_id` 是消息平台的原始会话 ID（QQ 群号、QQ 官方机器人的群 openid 等），可以在目标群里用一个命令回复 `context.session.launcher_id` 让用户复制。
+- 主动消息受消息平台规则约束，部分平台（例如 QQ 官方机器人）对主动推送有限制。上线前先向目标会话发一条测试消息，确认平台放行。
+- 需要 Plugin Runtime 使用 `langbot-plugin` 0.7.30 及以上；更早版本中，专属插件的后台任务调用 LangBot API 会报 `Plugin invocation has ended`。
 
 ### 获取已配置的 LLM 模型列表
 

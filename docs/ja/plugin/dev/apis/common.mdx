@@ -29,6 +29,10 @@ def get_config(self) -> dict[str, typing.Any]:
 config = self.plugin.get_config()
 ```
 
+<Info>
+`get_config()` は現在のインストールの設定を返します。通常のプラグイン（専用モード、未認証プラグインの既定）は `initialize()` でも、自分で起動したバックグラウンドタスクでも読み取れます。ユーザーが設定を保存するとプラグインは再起動し、`initialize()` が再実行されます。[認証プラグイン](/ja/plugin/certified-plugins)は共有モードで動作し、`initialize()` はプロセス単位の初期化で「現在のインストール」がないため、設定はハンドラー内でのみ読み取ってください。Plugin Runtime が `langbot-plugin` 0.7.30 以降である必要があります。それ以前のバージョンでは、専用プラグインが `initialize()` で空の設定を読み取ります。
+</Info>
+
 ### LangBotバージョンの取得
 
 LangBotのバージョン番号を取得します。`v<major>.<minor>.<patch>`形式の文字列として返されます。
@@ -122,6 +126,53 @@ await self.plugin.send_message(
 <Info>
 0.7.22 より後にリリースされる `langbot-plugin` が必要です。`timeout` を渡すにはプラグインがその SDK を使う必要があり、60 秒のデフォルトとプラグイン指定のタイムアウトを適用するには Plugin Runtime もそのバージョンである必要があります。0.7.22 以前は 15 秒固定で待機します。
 </Info>
+
+### バックグラウンドタスクと定期プッシュ
+
+外部データを定期的に取得してグループへプッシュする場合（チケットやフィードバックキューのポーリングなど）は、`initialize()` でバックグラウンドタスクを起動します。
+
+```python
+import asyncio
+import logging
+
+from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.api.entities.builtin.platform import message as platform_message
+
+logger = logging.getLogger(__name__)
+
+
+class FeedPlugin(BasePlugin):
+    async def initialize(self):
+        # ガベージコレクションされないよう参照を保持する
+        self._poll_task = asyncio.create_task(self._poll_loop())
+
+    async def _poll_loop(self):
+        while True:
+            config = self.get_config()  # 毎回読み直す
+            try:
+                for text in await fetch_new_items(config):  # 独自の取得処理
+                    await self.send_message(
+                        bot_uuid=config["bot"],  # bot-selector 設定項目
+                        target_type="group",
+                        target_id=config["group_id"],
+                        message_chain=platform_message.MessageChain(
+                            [platform_message.Plain(text=text)]
+                        ),
+                    )
+            except Exception:
+                # ログだけ残して続行する。1 回の失敗でループを終わらせない
+                logger.exception("poll failed")
+            await asyncio.sleep(int(config.get("interval_seconds", 300)))
+```
+
+注意事項：
+
+- 通常のプラグイン（専用モード）のみが対象です。[認証プラグイン](/ja/plugin/certified-plugins)は共有モードで動作し、ハンドラーが戻った後は LangBot API を呼べないため、バックグラウンドタスクを起動しないでください。
+- プラグインの無効化・アンインストール・アップグレード・設定変更時に、タスクはプラグインプロセスとともに終了し、次の `initialize()` で再び起動します。後始末は不要です。
+- 各ラウンドを `try/except` で囲んでください。そうしないと、1 回のネットワークエラーでループが終了したままになります。
+- `target_id` はメッセージプラットフォーム固有のセッション ID（QQ グループ番号、QQ 公式ボットのグループ openid など）です。対象グループで `context.session.launcher_id` を返すコマンドを用意すると、ユーザーがコピーできます。
+- プロアクティブメッセージはメッセージプラットフォームの規則に従い、一部のプラットフォーム（QQ 公式ボットなど）では制限があります。本番運用の前に、対象セッションへテストメッセージを 1 件送って確認してください。
+- Plugin Runtime が `langbot-plugin` 0.7.30 以降である必要があります。それ以前のバージョンでは、専用プラグインのバックグラウンドタスクから LangBot API を呼ぶと `Plugin invocation has ended` で失敗します。
 
 ### 設定済みLLMモデルリストの取得
 

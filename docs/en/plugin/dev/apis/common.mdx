@@ -29,6 +29,10 @@ def get_config(self) -> dict[str, typing.Any]:
 config = self.plugin.get_config()
 ```
 
+<Info>
+`get_config()` returns the current installation's config. Regular plugins (dedicated mode, the default for uncertified plugins) can read it in `initialize()` and in background tasks they start; when a user saves the config the plugin restarts and `initialize()` runs again. [Certified plugins](/en/plugin/certified-plugins) run shared: their `initialize()` is process-level and has no "current installation", so read config inside handlers only. Requires a Plugin Runtime on `langbot-plugin` 0.7.30 or later; on earlier versions a dedicated plugin reads an empty config in `initialize()`.
+</Info>
+
 ### Get LangBot Version
 
 Get the LangBot version number, returned as a string in format `v<major>.<minor>.<patch>`.
@@ -122,6 +126,53 @@ await self.plugin.send_message(
 <Info>
 Requires a `langbot-plugin` release after 0.7.22: plugins need that SDK version to pass `timeout`, and the Plugin Runtime needs it to apply the 60-second default and the plugin's timeout. Version 0.7.22 and earlier wait a fixed 15 seconds.
 </Info>
+
+### Background Tasks and Scheduled Pushes
+
+To poll an external source on a timer and push to a group (for example a ticket or feedback queue), start a background task in `initialize()`:
+
+```python
+import asyncio
+import logging
+
+from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.api.entities.builtin.platform import message as platform_message
+
+logger = logging.getLogger(__name__)
+
+
+class FeedPlugin(BasePlugin):
+    async def initialize(self):
+        # Keep a reference so the task is not garbage-collected
+        self._poll_task = asyncio.create_task(self._poll_loop())
+
+    async def _poll_loop(self):
+        while True:
+            config = self.get_config()  # re-read every round
+            try:
+                for text in await fetch_new_items(config):  # your own fetch logic
+                    await self.send_message(
+                        bot_uuid=config["bot"],  # a bot-selector config item
+                        target_type="group",
+                        target_id=config["group_id"],
+                        message_chain=platform_message.MessageChain(
+                            [platform_message.Plain(text=text)]
+                        ),
+                    )
+            except Exception:
+                # Log and keep going; one failure must not end the loop
+                logger.exception("poll failed")
+            await asyncio.sleep(int(config.get("interval_seconds", 300)))
+```
+
+Notes:
+
+- Regular (dedicated) plugins only. [Certified plugins](/en/plugin/certified-plugins) run shared and cannot call LangBot APIs once a handler returns, so do not start background tasks there.
+- The task ends with the plugin process when the plugin is disabled, uninstalled, upgraded or reconfigured, and starts again on the next `initialize()`. No cleanup is needed.
+- Wrap every round in `try/except`; otherwise one network error ends the loop for good.
+- `target_id` is the platform's own session ID (a QQ group number, a QQ Official bot group openid, ...). A command that replies with `context.session.launcher_id` in the target group lets users copy it.
+- Proactive messages follow the messaging platform's rules, and some platforms (for example QQ Official bots) restrict them. Send one test message to the target session before going live.
+- Requires a Plugin Runtime on `langbot-plugin` 0.7.30 or later; on earlier versions LangBot API calls from a dedicated plugin's background task fail with `Plugin invocation has ended`.
 
 ### Get Configured LLM Model List
 

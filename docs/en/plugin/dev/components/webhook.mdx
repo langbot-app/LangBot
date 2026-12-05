@@ -100,6 +100,18 @@ class NotifyWebhook(Webhook):
 
 `handle` runs bound to the plugin installation, so `send_message`, plugin storage, `invoke_llm` and the other APIs work just as they do in an event listener.
 
+If the caller expects a fast response (Sentry, for example, wants one within 1 second), a regular plugin can respond first and send from a background task:
+
+```python
+async def handle(self, request: WebhookRequest) -> WebhookResponse:
+    payload = request.json_body()
+    # Keep a reference so the task is not garbage-collected
+    self.plugin.pending = asyncio.create_task(self.plugin.forward(payload))
+    return WebhookResponse.json({"status": "accepted"}, status=202)
+```
+
+Sending in the background requires a Plugin Runtime on `langbot-plugin` 0.7.30 or later and works for regular (dedicated) plugins only; [certified plugins](/en/plugin/certified-plugins) must finish sending before `handle` returns. Also note that reinstalling the plugin creates a new webhook address, so update the address (including any token parameter) in the external system.
+
 ### WebhookRequest
 
 | Field | Description |
