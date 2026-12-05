@@ -118,3 +118,41 @@ async def test_passive_mode_still_treats_follow_ups_as_fetch_requests():
 
     await client.set_message('openid-1', 3001, 'answer')
     assert 'answer' in await post(client, 3003, 'fetch')
+
+
+def _token_rejection_client(monkeypatch, errcode: int, errmsg: str):
+    import httpx
+    from unittest.mock import Mock
+
+    http = AsyncMock()
+    http.__aenter__.return_value = http
+    http.get.return_value = httpx.Response(200, json={'errcode': errcode, 'errmsg': errmsg})
+    monkeypatch.setattr('langbot.libs.official_account_api.customer_service.httpx.AsyncClient', Mock(return_value=http))
+    return http
+
+
+@pytest.mark.asyncio
+async def test_ip_whitelist_rejection_names_the_egress_ip(monkeypatch):
+    """errcode 40164 from the token endpoint must tell the user which IP to whitelist."""
+    client = make_client(customer_service=True)
+    http = _token_rejection_client(
+        monkeypatch, 40164, 'invalid ip 203.0.113.7 ipv6 ::ffff:203.0.113.7, not in whitelist rid: 1-2-3'
+    )
+
+    with pytest.raises(RuntimeError) as caught:
+        await client.set_message('openid-1', 4001, 'answer')
+
+    message = str(caught.value)
+    assert 'errcode=40164' in message
+    assert '203.0.113.7' in message and 'IP whitelist' in message
+    http.post.assert_not_awaited()
+    assert client.msg_queue == {}
+
+
+@pytest.mark.asyncio
+async def test_unknown_rejection_keeps_plain_errcode(monkeypatch):
+    client = make_client(customer_service=True)
+    client.customer_service.send = AsyncMock(return_value=99999)
+
+    with pytest.raises(RuntimeError, match=r'errcode=99999$'):
+        await client.set_message('openid-1', 4002, 'answer')
