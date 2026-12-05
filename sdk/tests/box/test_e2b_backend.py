@@ -499,6 +499,7 @@ async def test_exec_success(backend, mock_e2b_module, sandbox_id):
     # Verify command includes path adaptation
     run_kwargs = mock_e2b_module.commands.run.call_args.kwargs
     assert "/home/user/workspace" in run_kwargs["cmd"]
+    assert run_kwargs["user"] == "user"
 
 
 @pytest.mark.anyio
@@ -682,6 +683,37 @@ async def test_exec_truncates_large_output(backend, mock_e2b_module):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("file_count", [1, 2])
+async def test_writable_upload_uses_sandbox_user(backend, tmp_path, file_count):
+    remote_root = "/home/user/workspace"
+    entries = []
+    for index in range(file_count):
+        name = f"{index}.txt"
+        (tmp_path / name).write_bytes(b"data")
+        entries.append({"path": f"{remote_root}/{name}", "data": b"data"})
+    files = SimpleNamespace(write=mock.AsyncMock(), write_files=mock.AsyncMock())
+    sandbox = SimpleNamespace(
+        files=files, commands=SimpleNamespace(run=mock.AsyncMock())
+    )
+
+    await backend._sync_host_tree_to_e2b(
+        sandbox, host_root=str(tmp_path), remote_root=remote_root
+    )
+
+    sandbox.commands.run.assert_awaited_once_with(
+        f"mkdir -p {remote_root}", timeout=10, user="user"
+    )
+    if file_count == 1:
+        files.write.assert_awaited_once_with(entries[0]["path"], b"data", user="user")
+    else:
+        files.write_files.assert_awaited_once_with(mock.ANY, user="user")
+        assert (
+            sorted(files.write_files.await_args.args[0], key=lambda e: e["path"])
+            == entries
+        )
+
+
+@pytest.mark.anyio
 async def test_writable_upload_batches_are_bounded(backend, tmp_path, monkeypatch):
     import langbot_plugin.box.e2b_backend as module
 
@@ -732,7 +764,8 @@ async def test_writable_upload_batches_and_recovers_independent_files(
 
     uploaded = {}
 
-    async def write(path, data):
+    async def write(path, data, *, user):
+        assert user == "user"
         if path == "/remote/0.txt":
             raise OSError("one file rejected")
         uploaded[path] = data
@@ -1440,7 +1473,7 @@ async def test_template_check_uses_supplied_template_and_cleans_up(
         with pytest.raises(asyncio.CancelledError):
             await backend.inspect_template()
     else:
-        result = await backend.inspect_template()
+        result = await backend.inspect_template(validate=True)
         assert result["template_validated"] == (failure is None)
         assert "private-key" not in json.dumps(result)
     assert mock_e2b_module.create.await_args.kwargs["template"] == "user-template"
@@ -1448,6 +1481,9 @@ async def test_template_check_uses_supplied_template_and_cleans_up(
     if failure == "create":
         mock_e2b_module.kill.assert_not_called()
     else:
+        mock_e2b_module.commands.run.assert_awaited_once_with(
+            mock.ANY, timeout=5, request_timeout=8, user="user"
+        )
         mock_e2b_module.kill.assert_awaited_once()
 
 
@@ -1923,6 +1959,9 @@ async def test_file_and_quota_connect_lifetime(
             exit_code=0, stdout="ok"
         )
         await backend.check_workspace_quota(session, 1024, 100, "before")
+        mock_e2b_module.commands.run.assert_awaited_once_with(
+            mock.ANY, timeout=30, request_timeout=30, user="user"
+        )
     options = mock_e2b_module.connect.await_args.kwargs
     assert options["request_timeout"] == 30
     if ttl is None:
