@@ -1,0 +1,16 @@
+src/langbot/pkg/box/service.py
+  h_646b9ba2de3fc4 11,20,1459,1511-1529,1537,1542-1548,1558,1561-1564,1792
+tests/unit_tests/box/test_box_admission.py
+  h_646b9ba2de3fc4 359,364-400
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b6b3fca863053b511c90a8843543c5a8041a7751",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
