@@ -123,5 +123,5 @@ async def test_default_pipeline_config_hides_thinking_by_default():
 
     config = await PipelineService(ap).get_default_pipeline_config('workspace-test')
 
-    assert config['output']['misc']['remove-think'] is True
+    assert 'remove-think' not in config['output']['misc']
     assert config['ai']['runner_config'][local_agent.id] == {'timeout': 300, 'remove-think': True}

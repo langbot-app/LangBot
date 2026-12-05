@@ -27,8 +27,7 @@
     },
     "output": {
         "misc": {
-            "track-function-calls": false,
-            "remove-think": true
+            "track-function-calls": false
         }
     }
 }

@@ -460,22 +460,22 @@ def _plugin_monitoring_variables(
 
 
 def _resolve_remove_think(data: dict[str, Any], query: Any | None) -> bool:
-    """Resolve remove-think from the caller and the pipeline output policy.
+    """Resolve remove-think from the caller, then the pipeline's selected Runner config.
 
-    The pipeline's ``output.misc.remove-think`` is the switch members see on the
-    Chat page; Runners such as LocalAgent also send their own (hidden, mirrored)
-    ``remove-think`` value explicitly. Either one asking to strip thinking wins,
-    so a stale Runner copy can never leak thinking into a reply the member
-    configured to hide it from.
+    ``remove-think`` lives only in the Runner config (e.g. LocalAgent's field).
+    Runners send their value explicitly; plugins that call the model from a
+    pipeline query without one inherit the selected Runner's setting.
     """
-    pipeline_remove_think = False
-    if query and getattr(query, 'pipeline_config', None):
-        pipeline_remove_think = (query.pipeline_config.get('output', {}).get('misc', {}).get('remove-think')) is True
-
     if 'remove_think' in data:
-        return bool(data.get('remove_think')) or pipeline_remove_think
+        return bool(data.get('remove_think'))
 
-    return pipeline_remove_think
+    pipeline_config = getattr(query, 'pipeline_config', None) if query else None
+    if not isinstance(pipeline_config, dict):
+        return False
+    ai_config = pipeline_config.get('ai') or {}
+    runner_id = (ai_config.get('runner') or {}).get('id')
+    runner_config = (ai_config.get('runner_config') or {}).get(runner_id) if runner_id else None
+    return isinstance(runner_config, dict) and runner_config.get('remove-think') is True
 
 
 _merge_model_extra_args = capabilities.merge_model_extra_args

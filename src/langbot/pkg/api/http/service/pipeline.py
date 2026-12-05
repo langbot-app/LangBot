@@ -95,8 +95,8 @@ class PipelineService:
         runner_config.setdefault('expire-time', 0)
         runner_defaults = self._get_default_values_from_schema(selected.config_schema)
         if 'remove-think' in runner_defaults:
-            # New Chats hide model thinking by default; keep the Runner's mirrored
-            # copy in step with output.misc.remove-think from the template.
+            # New Chats hide model thinking by default. The Runner config is the
+            # only place this setting lives.
             runner_defaults['remove-think'] = True
         ai_config['runner_config'] = {selected.id: runner_defaults}
         ai_config['runner_config'][selected.id] = await self.ap.llm_model_service.apply_default_model(

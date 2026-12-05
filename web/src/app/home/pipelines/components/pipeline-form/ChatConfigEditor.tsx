@@ -57,9 +57,6 @@ type FormName = 'ai' | 'speech' | 'output';
 
 const k = (key: string) => `pipelines.chatConfig.${key}`;
 
-/** Mirrored by the reply-content row (`output.misc.remove-think`). */
-const MIRRORED_FIELDS = new Set(['remove-think']);
-
 type Extensions = Awaited<
   ReturnType<typeof backendClient.getPipelineExtensions>
 >;
@@ -235,7 +232,7 @@ export default function ChatConfigEditor({
   );
   // Stable field lists: a new list identity makes the form re-sync.
   const groups = useMemo(
-    () => groupRunnerFields(runnerConfigStage?.config ?? [], MIRRORED_FIELDS),
+    () => groupRunnerFields(runnerConfigStage?.config ?? []),
     [runnerConfigStage],
   );
   const runnerIdItems = useMemo(

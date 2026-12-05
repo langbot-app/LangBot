@@ -983,7 +983,12 @@ class TestAgentRunProxyActions:
     @staticmethod
     def query(remove_think=True):
         return SimpleNamespace(
-            pipeline_config={'output': {'misc': {'remove-think': remove_think}}},
+            pipeline_config={
+                'ai': {
+                    'runner': {'id': 'plugin:test/runner/default'},
+                    'runner_config': {'plugin:test/runner/default': {'remove-think': remove_think}},
+                }
+            },
             variables={},
             prompt=SimpleNamespace(messages=[provider_message.Message(role='system', content='effective prompt')]),
         )

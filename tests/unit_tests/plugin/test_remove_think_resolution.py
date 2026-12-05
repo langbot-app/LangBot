@@ -1,4 +1,4 @@
-"""LANG-877: the pipeline's remove-think switch must win over a stale Runner copy."""
+"""LANG-877: remove-think lives only in the selected Runner config."""
 
 from __future__ import annotations
 
@@ -8,32 +8,45 @@ import pytest
 
 from langbot.pkg.plugin.handler import _resolve_remove_think
 
+RUNNER = 'plugin:langbot-team/LocalAgent/default'
 
-def _query(remove_think):
-    misc = {} if remove_think is None else {'remove-think': remove_think}
-    return SimpleNamespace(pipeline_config={'output': {'misc': misc}})
+
+def _query(runner_value=None, *, legacy_pipeline_value=None):
+    runner_config = {} if runner_value is None else {'remove-think': runner_value}
+    config = {'ai': {'runner': {'id': RUNNER}, 'runner_config': {RUNNER: runner_config}}}
+    if legacy_pipeline_value is not None:
+        config['output'] = {'misc': {'remove-think': legacy_pipeline_value}}
+    return SimpleNamespace(pipeline_config=config)
 
 
 @pytest.mark.parametrize(
-    ('data', 'pipeline', 'expected'),
+    ('data', 'query', 'expected'),
     [
-        # LocalAgent sends its hidden runner value; the visible pipeline switch is on.
-        ({'remove_think': False}, True, True),
-        ({'remove_think': True}, False, True),
-        ({'remove_think': False}, False, False),
-        ({'remove_think': True}, None, True),
-        ({}, True, True),
-        ({}, False, False),
+        # Runners send their own value; it is the only source of truth.
+        ({'remove_think': True}, _query(False), True),
+        ({'remove_think': False}, _query(True), False),
+        # A stale pipeline-level key (pre-0067 data) is ignored.
+        ({'remove_think': False}, _query(False, legacy_pipeline_value=True), False),
+        ({}, _query(None, legacy_pipeline_value=True), False),
+        # Plugins calling the model without a value inherit the selected Runner's setting.
+        ({}, _query(True), True),
+        ({}, _query(False), False),
+        ({}, _query('true'), False),
         ({}, None, False),
-        # Only a real boolean turns the pipeline policy on.
-        ({'remove_think': False}, 'true', False),
+        ({'remove_think': True}, None, True),
     ],
 )
-def test_remove_think_pipeline_switch_or_explicit(data, pipeline, expected):
-    assert _resolve_remove_think(data, _query(pipeline)) is expected
+def test_remove_think_comes_from_runner_config(data, query, expected):
+    assert _resolve_remove_think(data, query) is expected
 
 
-def test_remove_think_without_query_uses_explicit_value():
-    assert _resolve_remove_think({'remove_think': True}, None) is True
-    assert _resolve_remove_think({'remove_think': False}, None) is False
-    assert _resolve_remove_think({}, None) is False
+def test_remove_think_ignores_unselected_runner_configs():
+    query = SimpleNamespace(
+        pipeline_config={
+            'ai': {
+                'runner': {'id': 'plugin:alice/other/default'},
+                'runner_config': {RUNNER: {'remove-think': True}},
+            }
+        }
+    )
+    assert _resolve_remove_think({}, query) is False
