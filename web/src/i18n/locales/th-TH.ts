@@ -2177,6 +2177,7 @@ const thTH = {
     targetAgent: 'Agent',
     targetPipeline: 'แชท',
     targetDiscard: 'ละทิ้ง',
+    targetCommand: 'คำสั่ง',
     selectTarget: 'เลือกตัวประมวลผล',
     searchTarget: 'ค้นหาตัวประมวลผล…',
     noTargetFound: 'ไม่พบตัวประมวลผลที่รองรับ',
@@ -2252,6 +2253,8 @@ const thTH = {
       not_matched: 'ไม่มีเส้นทางที่ตั้งค่าไว้ตรงกับเหตุการณ์',
     },
     routeFailure: {
+      message_policy: 'ถูกหยุดโดยนโยบายข้อความ: {{rule}}',
+      unknown_filter_field: 'เงื่อนไขใช้ฟิลด์ที่เหตุการณ์นี้ไม่มี',
       binding_disabled: 'เส้นทางนี้ปิดใช้งานอยู่',
       event_pattern_mismatch: 'เหตุการณ์ไม่ตรงกับเส้นทางนี้',
       filters_mismatch: 'ข้อมูลทดสอบไม่ตรงตามเงื่อนไขเส้นทาง',
@@ -2289,6 +2292,8 @@ const thTH = {
     dryRunDiagnosticSelected: 'เลือก {{route}} แล้ว',
     dryRunDiagnosticMatched: '{{route}} ตรงกัน {{reason}}',
     dryRunDiagnosticSkipped: 'ข้าม {{route}} แล้ว {{reason}}',
+    dryRunGroupRulesBypassed:
+      'เป็นคำสั่งที่ลงทะเบียนไว้ จึงตอบในกลุ่มได้โดยไม่ต้อง @ (ข้ามกฎการตอบในกลุ่ม)',
     eventCustom: 'เหตุการณ์กำหนดเอง',
     eventWildcard: 'ทุกเหตุการณ์',
     eventNamespaceWildcard: '{{namespace}}.*',

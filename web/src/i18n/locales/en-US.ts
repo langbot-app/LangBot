@@ -2222,6 +2222,7 @@ const enUS = {
     targetAgent: 'Agent',
     targetPipeline: 'Chat',
     targetDiscard: 'Discard',
+    targetCommand: 'Command',
     selectTarget: 'Select processor',
     searchTarget: 'Search processors…',
     noTargetFound: 'No compatible processors found',
@@ -2300,6 +2301,9 @@ const enUS = {
       not_matched: 'No configured route matched the event.',
     },
     routeFailure: {
+      message_policy: 'Stopped by the message policy: {{rule}}.',
+      unknown_filter_field:
+        'A condition uses a field this event does not have.',
       binding_disabled: 'This route is disabled.',
       event_pattern_mismatch: 'The event does not match this route.',
       filters_mismatch: 'The sample data does not meet the route conditions.',
@@ -2339,6 +2343,8 @@ const enUS = {
     dryRunDiagnosticSelected: '{{route}} was selected.',
     dryRunDiagnosticMatched: '{{route}} matched. {{reason}}',
     dryRunDiagnosticSkipped: '{{route}} was skipped. {{reason}}',
+    dryRunGroupRulesBypassed:
+      'A registered command: answered in groups without @ (group response rules skipped).',
     eventCustom: 'Custom event',
     eventWildcard: 'All events',
     eventNamespaceWildcard: '{{namespace}}.*',

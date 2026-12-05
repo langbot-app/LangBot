@@ -2098,6 +2098,7 @@ const zhHans = {
     targetAgent: 'Agent',
     targetPipeline: '聊天',
     targetDiscard: '丢弃',
+    targetCommand: '命令',
     selectTarget: '选择处理器',
     searchTarget: '搜索处理器…',
     noTargetFound: '未找到兼容处理器',
@@ -2173,6 +2174,8 @@ const zhHans = {
       not_matched: '没有已配置路由命中此事件。',
     },
     routeFailure: {
+      message_policy: '被消息策略拦下：{{rule}}。',
+      unknown_filter_field: '条件里用了这个事件没有的字段。',
       binding_disabled: '此路由已禁用。',
       event_pattern_mismatch: '事件与此路由不匹配。',
       filters_mismatch: '示例数据不满足路由条件。',
@@ -2210,6 +2213,8 @@ const zhHans = {
     dryRunDiagnosticSelected: '已选择{{route}}。',
     dryRunDiagnosticMatched: '{{route}}已命中。{{reason}}',
     dryRunDiagnosticSkipped: '{{route}}已跳过。{{reason}}',
+    dryRunGroupRulesBypassed:
+      '这是已注册的命令，群里不用 @ 也会回复（群响应规则已跳过）。',
     eventCustom: '自定义事件',
     eventWildcard: '全部事件',
     eventNamespaceWildcard: '{{namespace}}.*',

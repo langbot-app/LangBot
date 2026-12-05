@@ -2256,6 +2256,7 @@ const esES = {
     targetAgent: 'Agent',
     targetPipeline: 'Chat',
     targetDiscard: 'Descartar',
+    targetCommand: 'Comando',
     selectTarget: 'Seleccionar procesador',
     searchTarget: 'Buscar procesadores…',
     noTargetFound: 'No se encontraron procesadores compatibles',
@@ -2332,6 +2333,9 @@ const esES = {
       not_matched: 'Ninguna ruta configurada coincide con el evento.',
     },
     routeFailure: {
+      message_policy: 'Detenido por la política de mensajes: {{rule}}.',
+      unknown_filter_field:
+        'Una condición usa un campo que este evento no tiene.',
       binding_disabled: 'Esta ruta está desactivada.',
       event_pattern_mismatch: 'El evento no coincide con esta ruta.',
       filters_mismatch:
@@ -2373,6 +2377,8 @@ const esES = {
     dryRunDiagnosticSelected: 'Se seleccionó {{route}}.',
     dryRunDiagnosticMatched: '{{route}} coincide. {{reason}}',
     dryRunDiagnosticSkipped: 'Se omitió {{route}}. {{reason}}',
+    dryRunGroupRulesBypassed:
+      'Comando registrado: se responde en grupos sin @ (se omiten las reglas de respuesta de grupo).',
     eventCustom: 'Evento personalizado',
     eventWildcard: 'Todos los eventos',
     eventNamespaceWildcard: '{{namespace}}.*',

@@ -2239,6 +2239,7 @@ const ruRU = {
     targetAgent: 'Agent',
     targetPipeline: 'Чат',
     targetDiscard: 'Отбросить',
+    targetCommand: 'Команда',
     selectTarget: 'Выберите обработчик',
     searchTarget: 'Поиск обработчиков…',
     noTargetFound: 'Совместимые обработчики не найдены',
@@ -2317,6 +2318,9 @@ const ruRU = {
       not_matched: 'Ни один настроенный маршрут не соответствует событию.',
     },
     routeFailure: {
+      message_policy: 'Остановлено политикой сообщений: {{rule}}.',
+      unknown_filter_field:
+        'В условии используется поле, которого нет у этого события.',
       binding_disabled: 'Этот маршрут отключён.',
       event_pattern_mismatch: 'Событие не соответствует маршруту.',
       filters_mismatch: 'Тестовые данные не соответствуют условиям маршрута.',
@@ -2358,6 +2362,8 @@ const ruRU = {
     dryRunDiagnosticSelected: 'Выбран маршрут {{route}}.',
     dryRunDiagnosticMatched: '{{route}} соответствует. {{reason}}',
     dryRunDiagnosticSkipped: '{{route}} пропущен. {{reason}}',
+    dryRunGroupRulesBypassed:
+      'Зарегистрированная команда: в группах ответ без @ (правила ответа в группах пропущены).',
     eventCustom: 'Пользовательское событие',
     eventWildcard: 'Все события',
     eventNamespaceWildcard: '{{namespace}}.*',

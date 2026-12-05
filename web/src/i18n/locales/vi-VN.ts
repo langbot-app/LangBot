@@ -2216,6 +2216,7 @@ const viVN = {
     targetAgent: 'Agent',
     targetPipeline: 'Chat',
     targetDiscard: 'Loại bỏ',
+    targetCommand: 'Lệnh',
     selectTarget: 'Chọn bộ xử lý',
     searchTarget: 'Tìm bộ xử lý…',
     noTargetFound: 'Không tìm thấy bộ xử lý tương thích',
@@ -2292,6 +2293,9 @@ const viVN = {
       not_matched: 'Không có tuyến đã cấu hình nào khớp sự kiện.',
     },
     routeFailure: {
+      message_policy: 'Bị chính sách tin nhắn chặn: {{rule}}.',
+      unknown_filter_field:
+        'Điều kiện dùng một trường mà sự kiện này không có.',
       binding_disabled: 'Tuyến này đã bị tắt.',
       event_pattern_mismatch: 'Sự kiện không khớp tuyến này.',
       filters_mismatch: 'Dữ liệu mẫu không đáp ứng điều kiện tuyến.',
@@ -2330,6 +2334,8 @@ const viVN = {
     dryRunDiagnosticSelected: 'Đã chọn {{route}}.',
     dryRunDiagnosticMatched: '{{route}} khớp. {{reason}}',
     dryRunDiagnosticSkipped: 'Đã bỏ qua {{route}}. {{reason}}',
+    dryRunGroupRulesBypassed:
+      'Lệnh đã đăng ký: trả lời trong nhóm mà không cần @ (bỏ qua quy tắc phản hồi nhóm).',
     eventCustom: 'Sự kiện tùy chỉnh',
     eventWildcard: 'Tất cả sự kiện',
     eventNamespaceWildcard: '{{namespace}}.*',
