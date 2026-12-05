@@ -607,7 +607,8 @@ function AddExtensionContent() {
   }
 
   async function checkExtensionsLimit(): Promise<boolean> {
-    const maxExtensions = systemInfo.limitation?.max_extensions ?? -1;
+    // Workspace-aware: Cloud plans carry their own limit, not the instance's.
+    const maxExtensions = extensionQuota.max;
     if (maxExtensions < 0) return true;
     try {
       const [pluginsResp, mcpResp, skillsResp] = await Promise.all([

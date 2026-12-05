@@ -53,7 +53,8 @@ export interface RunnerFieldGroups {
 
 /**
  * Place a runner's flat schema into sections. `hidden` names fields another
- * part of the page owns (e.g. Chat mirrors `remove-think` in its reply row).
+ * part of the page renders itself (e.g. Chat shows `remove-think` in its
+ * reply row; the value is still stored only in the Runner config).
  */
 export function groupRunnerFields(
   items: IDynamicFormItemSchema[],

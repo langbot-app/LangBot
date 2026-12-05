@@ -194,23 +194,22 @@ for (const agentId of [null, 'absent'] as const) {
     expect(writes).toHaveLength(1);
   });
 }
-test('remove-think is synchronized only after intentional output or runner toggles', async ({
-  page,
-}) => {
+test('remove-think lives only in the Runner config', async ({ page }) => {
   const { writes, id } = await setup(page, 'LocalAgent', 'LocalAgent');
-  // One switch, in the reply row, controls both stored copies.
   expect(writes).toEqual([]);
+  // The reply row no longer carries a pipeline-level copy.
   await openRow(page, 'reply');
-  const think = switchField(page, 'Remove CoT');
-  await expect(think).not.toBeChecked();
+  await expect(switchField(page, 'Remove CoT')).toHaveCount(0);
+  const think = switchField(page, 'Remove Thinking Output');
+  await expect(think).toBeChecked();
   await think.click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
-  expect(writes[0].config.output.misc['remove-think']).toBe(true);
-  expect(writes[0].config.ai.runner_config[id]['remove-think']).toBe(true);
+  expect(writes[0].config.ai.runner_config[id]['remove-think']).toBe(false);
   await think.click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1].config.ai.runner_config[id]['remove-think']).toBe(true);
+  // A stale stored pipeline key is neither mirrored nor rewritten.
   expect(writes[1].config.output.misc['remove-think']).toBe(false);
-  expect(writes[1].config.ai.runner_config[id]['remove-think']).toBe(false);
 });

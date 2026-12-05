@@ -124,6 +124,16 @@ spec:
         field: box-enabled
         operator: eq
         value: true
+    - name: remove-think
+      label:
+        en_US: Remove Thinking Output
+        zh_Hans: 移除思考内容
+      description:
+        en_US: Strip the model's thinking (e.g. <think> blocks) from replies.
+        zh_Hans: 从回复中移除模型的思考内容（如 <think> 块）。
+      type: boolean
+      required: false
+      default: true
     - name: advanced-settings
       label:
         en_US: Advanced Settings
@@ -155,17 +165,6 @@ spec:
       type: integer
       required: false
       default: 300
-      show_if:
-        field: advanced-settings
-        operator: eq
-        value: true
-    - name: remove-think
-      label:
-        en_US: Remove Thinking Output
-        zh_Hans: 移除思考内容
-      type: boolean
-      required: false
-      default: false
       show_if:
         field: advanced-settings
         operator: eq

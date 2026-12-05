@@ -103,3 +103,25 @@ async def test_default_pipeline_config_stays_neutral_without_installed_runners()
 
     assert config['ai']['runner']['id'] == ''
     assert config['ai']['runner_config'] == {}
+
+
+@pytest.mark.asyncio
+async def test_default_pipeline_config_hides_thinking_by_default():
+    """LANG-877: new Chats strip model thinking, and the Runner copy agrees."""
+    local_agent = make_runner(
+        'plugin:langbot-team/LocalAgent/default',
+        [
+            {'name': 'timeout', 'type': 'integer', 'default': 300},
+            {'name': 'remove-think', 'type': 'boolean', 'default': False},
+        ],
+    )
+    ap = SimpleNamespace(
+        logger=FakeLogger(),
+        runner_registry=FakeRegistry([local_agent]),
+    )
+    ap.llm_model_service = LLMModelsService(ap)
+
+    config = await PipelineService(ap).get_default_pipeline_config('workspace-test')
+
+    assert 'remove-think' not in config['output']['misc']
+    assert config['ai']['runner_config'][local_agent.id] == {'timeout': 300, 'remove-think': True}
