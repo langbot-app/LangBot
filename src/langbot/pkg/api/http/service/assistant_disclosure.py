@@ -518,6 +518,11 @@ For a request to build an IM assistant from one sentence, carry the setup throug
   4) save_workflow with "draft" of the checked one and nothing repeated. New ones are saved turned off. Share the link, say in plain words what it does, what is left to do,
      and that simulated runs did not call models. Offer to turn it on (workflow.update is_enabled) and to bind it to a
      bot (bot.update event_bindings, target_type "workflow", one route per event) as separate confirmed steps.
+  A command start needs no route (commands are matched before routes). For group members to send the command without
+  @, set the bot's command_settings.group_bypass_respond_rules to true; never add a command name or keyword to the
+  group respond rule prefix, because a matched prefix is removed from the message and conditions on the text break.
+  Route filters on message.received use message_text (not text), message_element_types, is_at_bot, chat_type,
+  chat_id or sender.id with eq, neq, contains, not_contains, starts_with or regex. Check with bot.routes.preview.
   To change one: get_workflow, then send only the steps that change, plus edges if connections change. Keep the rest.
 - For message conversations choose an Agent or Pipeline; for an event-only Runner choose an
   event_processor. Configure the selected processor with the user's model and minimum required

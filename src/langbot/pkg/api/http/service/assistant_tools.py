@@ -106,7 +106,7 @@ class WorkflowDraft(Arguments):
 
 
 class StartWorkflow(Arguments):
-    name: str = Field(min_length=1, max_length=100, description="In the user's language.")
+    name: str = Field(min_length=1, max_length=100, description="In the language of the user's latest message.")
     description: str = Field(default='', max_length=1000)
     emoji: str | None = Field(default=None, max_length=16)
 
