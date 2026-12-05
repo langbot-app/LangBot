@@ -42,30 +42,41 @@ def test_assistant_skill_does_not_resolve_workspace_skills():
 
 def test_docs_skill_resources_are_listed_and_readable():
     skills = {item['name']: item for item in list_builtin_skills()}
-    assert skills['langbot-docs']['resources'] > 500
+    assert skills['langbot-docs']['resources'] > 200
     assert skills['langbot-dev']['resources'] == 0
 
     index = read_builtin_skill('langbot-docs', resource='INDEX.md')
     assert index['resource'] == 'INDEX.md'
     assert '# LangBot Documentation Resources' in index['content']
 
-    page = read_builtin_skill('langbot-docs', resource='zh/deploy/langbot/docker.txt')
-    assert 'Docker部署' in page['content']
-    assert page['resource'] == 'zh/deploy/langbot/docker.txt'
+    page = read_builtin_skill('langbot-docs', resource='deploy/langbot/docker.txt')
+    assert 'Docker Deployment' in page['content']
+    assert 'Deploy LangBot with Docker Compose' in page['content']
+    assert page['resource'] == 'deploy/langbot/docker.txt'
+
+
+def test_docs_skill_resources_are_english_only():
+    skill = next(item for item in BUILTIN_SKILLS if item.name == 'langbot-docs')
+    root = SKILL_ROOT.joinpath(skill.name, 'resources')
+    sections = {path.name for path in root.iterdir() if path.is_dir()}
+    assert not sections & {'zh', 'ja'}
+    index = read_builtin_skill('langbot-docs', 1, 100_000, 'INDEX.md')['content']
+    assert 'zh/' not in index
+    assert 'ja/' not in index
 
 
 def test_docs_skill_resource_pagination():
-    first = read_builtin_skill('langbot-docs', 1, 10, 'INDEX.zh.md')
+    first = read_builtin_skill('langbot-docs', 1, 10, 'INDEX.md')
     assert first['start_line'] == 1
     assert first['has_more'] is True
-    second = read_builtin_skill('langbot-docs', first['next_line'], 10, 'INDEX.zh.md')
+    second = read_builtin_skill('langbot-docs', first['next_line'], 10, 'INDEX.md')
     assert second['start_line'] == first['next_line']
     assert second['content'] != first['content']
 
 
 @pytest.mark.parametrize(
     'resource',
-    ['../SKILL.md', '/etc/passwd', 'zh/../../SKILL.md', 'zh/deploy/langbot/docker.png', '', 'missing.txt'],
+    ['../SKILL.md', '/etc/passwd', 'deploy/../../SKILL.md', 'deploy/langbot/docker.png', '', 'missing.txt'],
 )
 def test_docs_skill_rejects_unsafe_or_missing_resources(resource):
     with pytest.raises(ValueError):
@@ -85,6 +96,6 @@ def test_docs_skill_resources_are_plain_text():
 def test_skill_read_tool_accepts_a_resource():
     from langbot.pkg.api.http.service.assistant_tools import AssistantSkillRead
 
-    args = AssistantSkillRead.model_validate({'name': 'langbot-docs', 'resource': 'zh/deploy/langbot/docker.txt'})
-    assert args.resource == 'zh/deploy/langbot/docker.txt'
+    args = AssistantSkillRead.model_validate({'name': 'langbot-docs', 'resource': 'deploy/langbot/docker.txt'})
+    assert args.resource == 'deploy/langbot/docker.txt'
     assert AssistantSkillRead.model_validate({'name': 'langbot-docs'}).resource is None

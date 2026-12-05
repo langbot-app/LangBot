@@ -3,9 +3,9 @@
 
 The source of truth is the documentation shipped in ``LangBot/docs`` (the
 langbot-wiki repository was migrated there; see its README).  This script
-cleans every MDX page down to plain text and writes one ``.txt`` file per page
-under the assistant Skill's ``resources/`` directory, plus per-language
-indexes.
+cleans every English MDX page down to plain text and writes one ``.txt`` file
+per page under the assistant Skill's ``resources/`` directory, plus a single
+``INDEX.md`` that lists every page.
 
 Cleaning rules (all of them are enforced again by ``validate``):
 
@@ -43,8 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS_ROOT = REPO_ROOT / 'docs'
 SKILL_DIR = REPO_ROOT / 'src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs'
 RESOURCES_ROOT = SKILL_DIR / 'resources'
-LANGUAGES = ('zh', 'en', 'ja')
-LANGUAGE_LABELS = {'zh': '简体中文', 'en': 'English', 'ja': '日本語'}
+LANGUAGES = ('en',)
 # Tag index pages are navigation-only and carry no documentation content.
 SKIP_DIRS = {'tags'}
 DOC_SUFFIX = '.mdx'
@@ -156,78 +155,40 @@ def collect_pages() -> list[Page]:
 
 
 def render_index(pages: list[Page]) -> str:
-    by_language: dict[str, list[Page]] = {language: [] for language in LANGUAGES}
+    by_section: dict[str, list[Page]] = {}
     for page in pages:
-        by_language[page.language].append(page)
+        section = page.relative.split('/', 1)[0] if '/' in page.relative else '(root)'
+        by_section.setdefault(section, []).append(page)
 
     sections = [
         '# LangBot Documentation Resources',
         '',
-        'Plain-text snapshot of the LangBot product documentation. Images and',
-        'image links were removed; no binary files are included.',
+        'Plain-text snapshot of the LangBot product documentation (English only).',
+        'Images and image links were removed; no binary files are included.',
         '',
-        'Read the language index first, then open the page you need with',
-        '`assistant_skill_read` and `resource: "INDEX.<language>.md"` or',
-        '`resource: "<language>/<section>/<page>.txt"`.',
-        '',
-    ]
-    for language in LANGUAGES:
-        label = LANGUAGE_LABELS[language]
-        count = len(by_language[language])
-        sections.append(f'- `INDEX.{language}.md` — {label} ({count} pages)')
-    sections += [
+        'Read the section you need below, then open the page with',
+        '`assistant_skill_read` and `resource: "<section>/<page>.txt"`, for',
+        'example `resource: "deploy/langbot/docker.txt"`.',
         '',
         '## Layout',
         '',
         '```text',
         'resources/',
         '├── INDEX.md',
-        '├── INDEX.zh.md',
-        '├── INDEX.en.md',
-        '├── INDEX.ja.md',
-        '└── <language>/<section>/<page>.txt',
+        '└── <section>/<page>.txt',
         '```',
         '',
-        '## Topics',
+        '## Sections',
         '',
-        '| Section | zh | en | ja |',
-        '| --- | --- | --- | --- |',
     ]
-
-    def section_counts(language: str) -> dict[str, int]:
-        counts: dict[str, int] = {}
-        for page in by_language[language]:
-            section = page.relative.split('/', 1)[0] if '/' in page.relative else '(root)'
-            counts[section] = counts.get(section, 0) + 1
-        return counts
-
-    all_sections = sorted({section for language in LANGUAGES for section in section_counts(language)})
-    counts = {language: section_counts(language) for language in LANGUAGES}
-    for section in all_sections:
-        cells = [str(counts[language].get(section, 0)) for language in LANGUAGES]
-        sections.append(f'| {section} | ' + ' | '.join(cells) + ' |')
+    for section in sorted(by_section):
+        sections.append(f'- `{section}/` — {len(by_section[section])} pages')
+    for section in sorted(by_section):
+        sections += ['', f'## {section}', '']
+        for page in sorted(by_section[section], key=lambda item: item.relative):
+            sections.append(f'- `{page.relative}` — {page.title}')
     sections.append('')
     return '\n'.join(sections)
-
-
-def render_language_index(language: str, pages: list[Page]) -> str:
-    label = LANGUAGE_LABELS[language]
-    lines = [
-        f'# {label} documentation index',
-        '',
-        'Open a page with `assistant_skill_read` and its resource path, for',
-        'example `resource: "zh/deploy/langbot/docker.txt"`.',
-        '',
-    ]
-    current_section = None
-    for page in sorted(pages, key=lambda item: item.relative):
-        section = page.relative.split('/', 1)[0] if '/' in page.relative else '(root)'
-        if section != current_section:
-            lines += ['', f'## {section}', '']
-            current_section = section
-        lines.append(f'- `{language}/{page.relative}` — {page.title}')
-    lines.append('')
-    return '\n'.join(lines)
 
 
 def write_outputs(pages: list[Page]) -> None:
@@ -235,19 +196,17 @@ def write_outputs(pages: list[Page]) -> None:
         for stale in RESOURCES_ROOT.rglob('*'):
             if stale.is_file():
                 stale.unlink()
+        for stale in sorted(RESOURCES_ROOT.rglob('*'), key=lambda item: len(item.parts), reverse=True):
+            if stale.is_dir() and not any(stale.iterdir()):
+                stale.rmdir()
     RESOURCES_ROOT.mkdir(parents=True, exist_ok=True)
 
     for page in pages:
-        target = RESOURCES_ROOT / page.language / page.relative
+        target = RESOURCES_ROOT / page.relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(page.text, encoding='utf-8')
 
     (RESOURCES_ROOT / 'INDEX.md').write_text(render_index(pages), encoding='utf-8')
-    for language in LANGUAGES:
-        selected = [page for page in pages if page.language == language]
-        (RESOURCES_ROOT / f'INDEX.{language}.md').write_text(
-            render_language_index(language, selected), encoding='utf-8'
-        )
 
 
 def validate(pages: list[Page]) -> list[str]:
@@ -278,7 +237,7 @@ def main() -> int:
     if args.check:
         missing = 0
         for page in pages:
-            target = RESOURCES_ROOT / page.language / page.relative
+            target = RESOURCES_ROOT / page.relative
             if not target.is_file() or target.read_text(encoding='utf-8') != page.text:
                 missing += 1
         if missing:
@@ -289,8 +248,7 @@ def main() -> int:
 
     write_outputs(pages)
     total = sum(len(page.text.encode('utf-8')) for page in pages)
-    by_language = {language: sum(1 for page in pages if page.language == language) for language in LANGUAGES}
-    print(json.dumps({'pages': len(pages), 'by_language': by_language, 'bytes': total}, ensure_ascii=False))
+    print(json.dumps({'pages': len(pages), 'bytes': total}, ensure_ascii=False))
     return 0
 
 
