@@ -226,14 +226,23 @@ class MessagePolicyRuntime:
     # --------------------------------------------------------------- rate limit
 
     @contextlib.asynccontextmanager
-    async def admit(self, query, text=None, *, preview=False):
+    async def admit(self, query, text=None, *, preview=False, skip_group_rules=False):
+        """Yield the policy item that drops ``query``, or None when it is admitted.
+
+        ``skip_group_rules`` admits a group message without the group respond
+        rules (a registered command on a bot that allows it). Every other check
+        still applies; ``query._group_rules_bypassed`` records that the rules
+        were skipped.
+        """
         from ..i18n import pipeline_notice
 
         object.__setattr__(query, '_policy_drop_notice', None)
         launcher = query.launcher_type.value
+        bypassed = launcher == 'group' and skip_group_rules
+        object.__setattr__(query, '_group_rules_bypassed', bypassed)
         if not self.check_access(launcher, query.launcher_id, query.sender_id).allowed:
             yield 'trigger.access-control'
-        elif launcher == 'group' and not await self.match_group_rules(query):
+        elif launcher == 'group' and not bypassed and not await self.match_group_rules(query):
             yield 'trigger.group-respond-rules'
         elif (
             self.policy['safety']['rate-limit'].get('enabled', True) and self.rate_limiter.would_drop(query)

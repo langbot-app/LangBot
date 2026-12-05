@@ -13,7 +13,13 @@ UNIT_AREAS = {
     'api': ('api', 'plugin', 'workspace'),
     'box': ('box', 'agent', 'plugin'),
     'cloud': ('cloud', 'core', 'workspace'),
-    'command': ('command', 'pipeline'),
+    'command': (
+        'command',
+        'pipeline',
+        # Command settings decide group admission at runtime and in route previews.
+        'platform/test_group_command_bypass.py',
+        'api/service/test_bot_group_commands_and_route_filters.py',
+    ),
     'discover': ('discover', 'plugin'),
     'message_policy': ('message_policy', 'agent', 'api', 'core', 'persistence', 'pipeline', 'platform', 'telemetry'),
     'notification': ('api', 'cloud', 'core', 'workspace'),
@@ -23,7 +29,13 @@ UNIT_AREAS = {
         'test_operation_trace_tenant_scope.py',
     ),
     'pipeline': ('pipeline', 'agent', 'plugin', 'provider'),
-    'platform': ('platform', 'pipeline'),
+    'platform': (
+        'platform',
+        'pipeline',
+        # Route filter fields and command admission are shared with BotService previews and operation docs.
+        'api/service/test_bot_group_commands_and_route_filters.py',
+        'api/test_route_filter_docs.py',
+    ),
     'plugin': ('plugin', 'agent', 'api', 'box', 'core', 'discover', 'pipeline', 'platform', 'rag'),
     'provider': ('provider', 'agent', 'pipeline'),
     'rag': ('rag', 'plugin', 'vector'),
