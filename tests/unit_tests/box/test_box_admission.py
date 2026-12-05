@@ -356,7 +356,45 @@ async def test_cloud_managed_e2b_redacts_deployment_endpoints(monkeypatch):
         'api_key_configured': True,
         'source': 'deployment',
     }
+    assert settings['e2b_configurable'] is True
     by_name = {item['name']: item for item in settings['backends']}
     assert by_name['e2b']['available'] is True
     assert by_name['docker']['available'] is False
     assert by_name['docker']['reason'] == 'policy_restricted'
+
+    # Workspace user can supply their own E2B credentials without inheriting deployment credentials.
+    custom = await service._prepare_e2b_config(
+        _CONTEXT,
+        {
+            'api_url': 'https://api.e2b.example',
+            'sandbox_url': 'https://sandbox.e2b.example',
+            'api_key': 'e2b_user_key',
+            'template': 'base',
+        },
+    )
+    assert custom.api_url == 'https://api.e2b.example'
+    assert custom.api_key == 'e2b_user_key'
+
+    # Omitting api_key must fail rather than silently inheriting platform deployment api_key.
+    with pytest.raises(Exception, match='API key'):
+        await service._prepare_e2b_config(
+            _CONTEXT,
+            {
+                'api_url': 'https://api.e2b.example',
+                'sandbox_url': 'https://sandbox.e2b.example',
+                'template': 'base',
+            },
+        )
+
+    # Loopback / link-local metadata endpoints are blocked in Cloud mode.
+    for bad_url in ('http://127.0.0.1:3000', 'http://localhost:3000', 'http://169.254.169.254'):
+        with pytest.raises(Exception, match='loopback or link-local'):
+            await service._prepare_e2b_config(
+                _CONTEXT,
+                {
+                    'api_url': bad_url,
+                    'sandbox_url': 'https://sandbox.e2b.example',
+                    'api_key': 'e2b_user_key',
+                    'template': 'base',
+                },
+            )
