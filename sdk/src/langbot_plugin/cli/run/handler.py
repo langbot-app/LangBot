@@ -143,9 +143,8 @@ async def _iter_runner_results_with_deadline(
                     "processor.log",
                 }
             ):
-                runtime.deadline_at = runtime.bound_deadline(
-                    time.time() + runtime.idle_timeout
-                )
+                renewed = runtime.bound_deadline(time.time() + runtime.idle_timeout)
+                runtime.deadline_at = max(runtime.deadline_at or renewed, renewed)
             yield result
     except asyncio.TimeoutError:
         sequence += 1

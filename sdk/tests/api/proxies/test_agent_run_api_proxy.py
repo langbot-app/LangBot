@@ -225,6 +225,42 @@ class TestRunnerAPIProxyRestrictedAPISurface:
         assert result.status == "submitted"
         assert ctx.runtime.deadline_at == original_deadline + 0.06
 
+    @pytest.mark.parametrize("outcome", ["submitted", "timeout", "error"])
+    async def test_human_wait_pauses_worker_budget(self, monkeypatch, outcome):
+        ctx = create_mock_context(deadline_at=1030)
+        ctx.runtime.idle_timeout = 30
+        ctx.runtime.hard_deadline_at = 2800
+        elapsed = 0
+        monkeypatch.setattr(
+            "langbot_plugin.api.proxies.runner.platform.time",
+            SimpleNamespace(monotonic=lambda: elapsed),
+        )
+
+        async def respond(*args, **kwargs):
+            nonlocal elapsed
+            assert ctx.runtime.deadline_at == 4660
+            elapsed = 3600 if outcome == "timeout" else 2400
+            if outcome == "error":
+                raise ValueError("interaction failed")
+            return {"status": outcome, "deadline_at": 1030 + elapsed}
+
+        proxy = RunnerAPIProxy(
+            ctx=ctx,
+            plugin_runtime_handler=MagicMock(
+                call_action=AsyncMock(side_effect=respond)
+            ),
+        )
+        interaction = proxy.request_interaction(
+            InteractionRequest(interaction_id="one", title="Approve"), timeout=3600
+        )
+        if outcome == "error":
+            with pytest.raises(ValueError, match="interaction failed"):
+                await interaction
+        else:
+            assert (await interaction).status == outcome
+        assert ctx.runtime.deadline_at == 1030 + elapsed
+        assert ctx.runtime.hard_deadline_at == 2800 + elapsed
+
     async def test_request_interaction_restores_deadline_on_invalid_response(self):
         original_deadline = time.time() + 10
         ctx = create_mock_context(deadline_at=original_deadline)

@@ -222,14 +222,9 @@ class InteractionManager:
             self._text_waiters[key] = (workspace_id, bot_id, conversation_id, callback_token, normalized)
         runtime = session.get('runtime_context')
         original_deadline = runtime.get('deadline_at') if isinstance(runtime, dict) else None
-        started_at = time.time()
-
-        def interaction_deadline(extension: float) -> float:
-            deadline = float(original_deadline) + extension
-            return min(deadline, runtime.get('hard_deadline_at', deadline))
-
+        started_at = time.monotonic()
         if original_deadline is not None:
-            runtime['deadline_at'] = interaction_deadline(timeout + 30)
+            runtime['deadline_at'] = float(original_deadline) + timeout + 30
         handle = None
         terminal = None
         try:
@@ -269,14 +264,6 @@ class InteractionManager:
                     )
                 except Exception as exc:
                     self._warning(f'Failed to update interaction card: {exc}')
-            if original_deadline is not None:
-                runtime['deadline_at'] = interaction_deadline(time.time() - started_at)
-            return {
-                'status': 'timeout' if terminal == 'expired' else 'submitted',
-                'submission': submission,
-                'degraded': degraded,
-                'deadline_at': runtime.get('deadline_at') if isinstance(runtime, dict) else None,
-            }
         except asyncio.CancelledError:
             terminal = 'cancelled'
             await self.store.mark_terminal(run_id, request.interaction_id, terminal)
@@ -292,12 +279,22 @@ class InteractionManager:
             raise
         finally:
             if original_deadline is not None:
-                runtime['deadline_at'] = interaction_deadline(time.time() - started_at)
+                elapsed = time.monotonic() - started_at
+                runtime['deadline_at'] = float(original_deadline) + elapsed
+                if runtime.get('hard_deadline_at') is not None:
+                    runtime['hard_deadline_at'] += elapsed
             self._waiters.pop(key, None)
             self._responders.pop(key, None)
             self._callback_contexts.pop(key, None)
             self._text_waiters.pop(key, None)
             self._waiter_scopes.pop(key, None)
+
+        return {
+            'status': 'timeout' if terminal == 'expired' else 'submitted',
+            'submission': submission,
+            'degraded': degraded,
+            'deadline_at': runtime.get('deadline_at') if isinstance(runtime, dict) else None,
+        }
 
     @staticmethod
     def _normalize_request(request, capabilities, policy):

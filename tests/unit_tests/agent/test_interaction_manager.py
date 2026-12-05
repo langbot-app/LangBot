@@ -193,6 +193,41 @@ async def test_restart_cancels_pending_and_old_callback_expires(store):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('cancel', [False, True])
+async def test_human_wait_pauses_runner_budget(store, monkeypatch, cancel):
+    adapter = Adapter()
+    manager = InteractionManager(SimpleNamespace(), store=store)
+    session = _session()
+    now = time.time()
+    runtime = session['runtime_context'] = {'deadline_at': now + 30, 'hard_deadline_at': now + 1800}
+    elapsed = 0
+    clock = SimpleNamespace(time=time.time, monotonic=lambda: elapsed)
+    monkeypatch.setattr('langbot.pkg.agent.runner.interaction_manager.time', clock)
+    task = asyncio.create_task(
+        manager.request_interaction(
+            session=session,
+            adapter=adapter,
+            request_payload=_request(),
+            timeout=3600,
+            on_unsupported='error',
+            responders='actor',
+        )
+    )
+    await asyncio.wait_for(adapter.sent.wait(), 2)
+    assert runtime['deadline_at'] == now + 3660
+    elapsed = 2400
+    if cancel:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        record = await manager.consume_callback(**_callback(adapter.token))
+        assert manager.wake_waiter(record, 'user-1')
+        assert (await task)['deadline_at'] == now + 2430
+    assert runtime == {'deadline_at': now + 2430, 'hard_deadline_at': now + 4200}
+
+
+@pytest.mark.asyncio
 async def test_timeout_updates_card(store):
     adapter = Adapter()
     manager = InteractionManager(SimpleNamespace(), store=store)
