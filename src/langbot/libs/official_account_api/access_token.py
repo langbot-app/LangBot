@@ -23,6 +23,7 @@ class AccessToken:
         self.base_url = base_url.rstrip('/')
         self._token = ''
         self._expires = 0.0
+        self.last_errmsg = ''
         self._lock = asyncio.Lock()
 
     def invalidate(self) -> None:
@@ -41,6 +42,7 @@ class AccessToken:
                 raise RuntimeError(f'OfficialAccount token request HTTP {response.status_code}')
             data = response.json()
             if data.get('errcode'):
+                self.last_errmsg = str(data.get('errmsg') or '')
                 return '', int(data['errcode'])
             self._token = data['access_token']
             self._expires = time.monotonic() + max(0, int(data['expires_in']) - 120)
