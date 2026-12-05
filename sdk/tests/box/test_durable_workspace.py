@@ -1,5 +1,6 @@
 """A durable workspace outlives its sessions and the Runtime until it is deleted."""
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -14,7 +15,7 @@ from langbot_plugin.box.errors import (
     BoxSessionConflictError,
     BoxValidationError,
 )
-from langbot_plugin.box.models import BoxSpec
+from langbot_plugin.box.models import BoxNetworkMode, BoxSpec, E2BConnectionConfig
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.tenancy import namespace_session_id
 from langbot_plugin.entities.io.context import ActionContext
@@ -235,7 +236,10 @@ async def test_e2b_creates_one_that_pauses_and_pauses_it(backend, mock_e2b_modul
     session = await backend.start_durable_session(spec(context()), "owner-1")
     options = mock_e2b_module.create.await_args.kwargs
     assert options["lifecycle"] == {"on_timeout": "pause"}
-    assert options["metadata"] == {e2b_backend._DURABLE_METADATA: "owner-1"}
+    assert options["metadata"] == {
+        e2b_backend._DURABLE_METADATA: "owner-1",
+        e2b_backend._DURABLE_NETWORK_METADATA: "off",
+    }
     await backend.stop_session(session)
     mock_e2b_module.pause.assert_awaited_once()
     mock_e2b_module.kill.assert_not_awaited()
@@ -244,7 +248,11 @@ async def test_e2b_creates_one_that_pauses_and_pauses_it(backend, mock_e2b_modul
 async def test_e2b_resumes_only_its_own(backend, mock_e2b_module):  # noqa: F811
     def kept(sandbox_id, owner):
         return SimpleNamespace(
-            sandbox_id=sandbox_id, metadata={e2b_backend._DURABLE_METADATA: owner}
+            sandbox_id=sandbox_id,
+            metadata={
+                e2b_backend._DURABLE_METADATA: owner,
+                e2b_backend._DURABLE_NETWORK_METADATA: "off",
+            },
         )
 
     listing(mock_e2b_module, kept("other", "owner-2"), kept("mine", "owner-1"))
@@ -264,3 +272,429 @@ async def test_e2b_says_when_deleting_failed(backend, mock_e2b_module):  # noqa:
     mock_e2b_module.kill.side_effect = RuntimeError("down")
     with pytest.raises(BoxError, match="Failed to delete"):
         await backend.stop_session(session)
+
+
+@pytest.mark.parametrize("network", [BoxNetworkMode.OFF, BoxNetworkMode.ON])
+@pytest.mark.parametrize("ttl,expected", [(None, 900), (120, 120)])
+@pytest.mark.parametrize("resume", [False, True])
+async def test_e2b_durable_parameters(
+    backend,  # noqa: F811
+    mock_e2b_module,  # noqa: F811
+    network,
+    ttl,
+    expected,
+    resume,
+):
+    metadata = {
+        e2b_backend._DURABLE_METADATA: "owner",
+        e2b_backend._DURABLE_NETWORK_METADATA: network.value,
+    }
+    listing(
+        mock_e2b_module,
+        *([SimpleNamespace(sandbox_id="kept", metadata=metadata)] if resume else []),
+    )
+    session = await backend.start_durable_session(
+        spec(context(), network=network, idle_ttl_sec=ttl), "owner"
+    )
+    assert session._e2b_timeout_sec == expected
+    if resume:
+        assert session.backend_session_id == "kept"
+        assert mock_e2b_module.connect.await_args.kwargs["timeout"] == expected
+        mock_e2b_module.create.assert_not_awaited()
+    else:
+        options = mock_e2b_module.create.await_args.kwargs
+        assert options["metadata"] == metadata
+        assert options["timeout"] == expected
+        assert options["allow_internet_access"] is (network == BoxNetworkMode.ON)
+
+
+@pytest.mark.parametrize(
+    "old,new", [("off", "on"), ("on", "off"), (None, "on"), (None, "off")]
+)
+async def test_e2b_durable_network_requires_reset(backend, mock_e2b_module, old, new):  # noqa: F811
+    metadata = {e2b_backend._DURABLE_METADATA: "owner"}
+    if old is not None:
+        metadata[e2b_backend._DURABLE_NETWORK_METADATA] = old
+    listing(mock_e2b_module, SimpleNamespace(sandbox_id="legacy", metadata=metadata))
+    with pytest.raises(
+        BoxValidationError, match="Reset.*before changing network access"
+    ):
+        await backend.start_durable_session(
+            spec(context(), network=BoxNetworkMode(new)), "owner"
+        )
+    mock_e2b_module.connect.assert_not_awaited()
+    mock_e2b_module.create.assert_not_awaited()
+    mock_e2b_module.kill.assert_not_awaited()
+
+
+@pytest.mark.parametrize("active", [False, True])
+async def test_e2b_runtime_reset_without_resuming(
+    backend,  # noqa: F811
+    mock_e2b_module,  # noqa: F811
+    tmp_path,
+    active,
+):
+    runtime = BoxRuntime(
+        _LOGGER, backends=[backend], instance_id="durable-instance", data_dir=tmp_path
+    )
+    runtime.init({"backend": "e2b"})
+    runtime._backend = backend
+    runtime._initialized_backends.add("e2b")
+    ctx = context()
+    owner = runtime._durable_owner(ctx, "assistant")
+    request = spec(ctx, backend="e2b", network=BoxNetworkMode.ON)
+    if active:
+        listing(mock_e2b_module)
+        await runtime.create_session(spec(ctx, backend="e2b"), action_context=ctx)
+        mock_e2b_module.connect.reset_mock()
+        mock_e2b_module.create.reset_mock()
+    pages = mock.Mock()
+    pages.has_next = True
+
+    async def next_items():
+        pages.has_next = False
+        return [
+            SimpleNamespace(
+                sandbox_id="mine-paused",
+                metadata={e2b_backend._DURABLE_METADATA: owner},
+            ),
+            SimpleNamespace(
+                sandbox_id="foreign", metadata={e2b_backend._DURABLE_METADATA: "other"}
+            ),
+        ]
+
+    pages.next_items = mock.AsyncMock(side_effect=next_items)
+    mock_e2b_module.list = mock.Mock(return_value=pages)
+    with mock.patch.object(
+        runtime,
+        "_get_or_create_session",
+        side_effect=AssertionError("Reset must not create"),
+    ):
+        await runtime.delete_durable_workspace(request, ctx)
+    killed = [
+        call.kwargs["sandbox_id"] for call in mock_e2b_module.kill.await_args_list
+    ]
+    assert killed == (
+        ["sandbox-test-123", "mine-paused"] if active else ["mine-paused"]
+    )
+    assert not runtime._sessions
+    mock_e2b_module.connect.assert_not_awaited()
+    mock_e2b_module.create.assert_not_awaited()
+    listing(mock_e2b_module)
+    await runtime.create_session(request, action_context=ctx)
+    assert mock_e2b_module.create.await_args.kwargs["allow_internet_access"] is True
+    await stop(runtime)
+
+
+async def test_e2b_delete_all_pages(backend, mock_e2b_module):  # noqa: F811
+    from e2b import SandboxState
+
+    pages = mock.Mock(has_next=True)
+    pending = [
+        [
+            SimpleNamespace(
+                sandbox_id="first", metadata={e2b_backend._DURABLE_METADATA: "owner"}
+            )
+        ],
+        [
+            SimpleNamespace(
+                sandbox_id="second", metadata={e2b_backend._DURABLE_METADATA: "owner"}
+            )
+        ],
+    ]
+
+    async def next_items():
+        items = pending.pop(0)
+        pages.has_next = bool(pending)
+        return items
+
+    pages.next_items = mock.AsyncMock(side_effect=next_items)
+    mock_e2b_module.list.return_value = pages
+    mock_e2b_module.kill.side_effect = [False, True]
+    await backend.delete_durable_workspace("owner")
+    query = mock_e2b_module.list.call_args.kwargs["query"]
+    assert query.metadata == {e2b_backend._DURABLE_METADATA: "owner"}
+    assert query.state == [SandboxState.RUNNING, SandboxState.PAUSED]
+    assert [
+        call.kwargs["sandbox_id"] for call in mock_e2b_module.kill.await_args_list
+    ] == ["first", "second"]
+    mock_e2b_module.connect.assert_not_awaited()
+    mock_e2b_module.create.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failure", ["list", "kill"])
+async def test_e2b_delete_reports_safe_error(backend, mock_e2b_module, failure):  # noqa: F811
+    backend._api_key = "private-key"
+    error = RuntimeError("failure private-key")
+    if failure == "list":
+        mock_e2b_module.list.side_effect = error
+    else:
+        page = SimpleNamespace(
+            has_next=True,
+            next_items=mock.AsyncMock(
+                return_value=[
+                    SimpleNamespace(
+                        sandbox_id="mine",
+                        metadata={e2b_backend._DURABLE_METADATA: "owner"},
+                    )
+                ]
+            ),
+        )
+        mock_e2b_module.list.return_value = page
+        mock_e2b_module.kill.side_effect = error
+    with pytest.raises(
+        BoxError, match="Failed to delete E2B durable workspace"
+    ) as caught:
+        await backend.delete_durable_workspace("owner")
+    assert "private-key" not in str(caught.value)
+
+
+@pytest.mark.parametrize("policies", [("off", "on"), ("on", "off"), ("off", "off")])
+async def test_duplicate_durable_owner_requires_reset(
+    backend,  # noqa: F811
+    mock_e2b_module,  # noqa: F811
+    policies,
+):
+    listing(
+        mock_e2b_module,
+        *[
+            SimpleNamespace(
+                sandbox_id=str(index),
+                metadata={
+                    e2b_backend._DURABLE_METADATA: "owner",
+                    e2b_backend._DURABLE_NETWORK_METADATA: policy,
+                },
+            )
+            for index, policy in enumerate(policies)
+        ],
+    )
+    with pytest.raises(BoxValidationError, match="duplicate.*Reset"):
+        await backend.start_durable_session(spec(context()), "owner")
+    mock_e2b_module.connect.assert_not_awaited()
+    mock_e2b_module.create.assert_not_awaited()
+    mock_e2b_module.kill.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failure", ["list", "kill"])
+async def test_custom_service_reset_redacts_error_body(
+    backend,  # noqa: F811
+    mock_e2b_module,  # noqa: F811
+    failure,
+):
+    backend.connection_config = E2BConnectionConfig(
+        api_url="http://api.test",
+        sandbox_url="http://proxy.test",
+        api_key="private-key",
+    )
+    error = RuntimeError("private-key private-provider-body")
+    if failure == "list":
+        mock_e2b_module.list.side_effect = error
+    else:
+        mock_e2b_module.list.return_value = SimpleNamespace(
+            has_next=True,
+            next_items=mock.AsyncMock(
+                return_value=[
+                    SimpleNamespace(
+                        sandbox_id="mine",
+                        metadata={e2b_backend._DURABLE_METADATA: "owner"},
+                    )
+                ]
+            ),
+        )
+        mock_e2b_module.kill.side_effect = error
+    with pytest.raises(BoxError, match="Failed to delete.*RuntimeError") as caught:
+        await backend.delete_durable_workspace("owner")
+    import traceback
+
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert "private-key" not in rendered and "private-provider-body" not in rendered
+
+
+@pytest.mark.parametrize("different", ["api_url", "api_key"])
+async def test_remote_reset_isolates_backends_and_accounts(
+    backend,  # noqa: F811
+    mock_e2b_module,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    different,
+):
+    runtime = await start(tmp_path, monkeypatch)
+    ctx = context()
+    local_path = await directory(runtime, ctx)
+    (local_path / "kept").write_text("local data")
+    local = runtime._sessions[spec(ctx).session_id]
+    runtime.backends.append(backend)
+    config = E2BConnectionConfig(
+        api_url="http://api.test", sandbox_url="http://proxy.test", api_key="account-a"
+    )
+    other = config.model_copy(
+        update={
+            different: (
+                "http://other-api.test" if different == "api_url" else "account-b"
+            )
+        }
+    )
+    same_owner = config.model_copy(
+        update={
+            "template": "another-template",
+            "sandbox_url": "http://other-proxy.test",
+        }
+    )
+    listing(mock_e2b_module)
+    requests = [
+        spec(ctx, name, backend="e2b", e2b_config=cfg)
+        for name, cfg in [
+            ("mine", config),
+            ("other", other),
+            ("same-owner", same_owner),
+        ]
+    ]
+    try:
+        for request in requests:
+            await runtime.create_session(request, action_context=ctx)
+        sessions = [runtime._sessions[r.session_id] for r in requests]
+        mock_e2b_module.list.return_value.has_next = False
+        await runtime.delete_durable_workspace(requests[0], ctx)
+        assert set(runtime._sessions) == {spec(ctx).session_id, requests[1].session_id}
+        assert not local.info._durable_purge and not sessions[1].info._durable_purge
+        assert sessions[0].info._durable_purge and sessions[2].info._durable_purge
+        assert (local_path / "kept").read_text() == "local data"
+        assert mock_e2b_module.kill.await_count == 2
+        assert all(
+            call.kwargs["api_key"] == "account-a"
+            and call.kwargs["api_url"] == "http://api.test"
+            for call in mock_e2b_module.kill.await_args_list
+        )
+    finally:
+        await stop(runtime)
+
+
+@pytest.mark.parametrize("stage", ["creation", "pause"])
+async def test_reset_waits_for_inflight_durable_lifecycle(
+    backend,  # noqa: F811
+    mock_e2b_module,  # noqa: F811
+    tmp_path,
+    stage,
+):
+    runtime = BoxRuntime(
+        _LOGGER, backends=[backend], instance_id="durable-instance", data_dir=tmp_path
+    )
+    runtime.init({"backend": "e2b"})
+    runtime._backend = backend
+    runtime._initialized_backends.add("e2b")
+    ctx = context()
+    request = spec(ctx, backend="e2b")
+    listing(mock_e2b_module)
+    entered, release, reset_entered = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    order = []
+
+    async def blocked(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        order.append(stage + " finished")
+        return mock_e2b_module
+
+    if stage == "creation":
+        mock_e2b_module.create.side_effect = blocked
+        inflight = asyncio.create_task(
+            runtime.create_session(request, action_context=ctx)
+        )
+    else:
+        await runtime.create_session(request, action_context=ctx)
+        mock_e2b_module.pause = mock.AsyncMock(side_effect=blocked)
+        inflight = asyncio.create_task(runtime.delete_session(request.session_id))
+
+    async def remote_delete(owner):
+        assert owner == runtime._durable_owner(ctx, "assistant")
+        assert inflight.done()
+        assert not runtime._closing_session_tasks
+        order.append("remote delete")
+
+    original_get_backend = runtime._get_backend
+
+    async def reset_backend(*args, **kwargs):
+        selected = await original_get_backend(*args, **kwargs)
+        reset_entered.set()
+        return selected
+
+    reset = None
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        with (
+            mock.patch.object(
+                backend, "delete_durable_workspace", side_effect=remote_delete
+            ),
+            mock.patch.object(runtime, "_get_backend", side_effect=reset_backend),
+        ):
+            reset = asyncio.create_task(runtime.delete_durable_workspace(request, ctx))
+            await asyncio.wait_for(reset_entered.wait(), 5)
+            await asyncio.sleep(0)
+            assert not reset.done()
+            assert "remote delete" not in order
+            assert not runtime._lock.locked()
+            release.set()
+            await asyncio.wait_for(asyncio.gather(inflight, reset), 5)
+        assert order == [stage + " finished", "remote delete"]
+        assert not runtime._sessions and not runtime._closing_sessions
+        if stage == "creation":
+            mock_e2b_module.kill.assert_awaited_once()
+        else:
+            mock_e2b_module.pause.assert_awaited_once()
+    finally:
+        release.set()
+        await asyncio.gather(
+            inflight, *([reset] if reset else []), return_exceptions=True
+        )
+        await stop(runtime)
+
+
+async def test_acquisition_waits_until_reset_finishes(
+    backend,  # noqa: F811
+    mock_e2b_module,  # noqa: F811
+    tmp_path,  # noqa: F811
+):
+    runtime = BoxRuntime(
+        _LOGGER, backends=[backend], instance_id="durable-instance", data_dir=tmp_path
+    )
+    runtime.init({"backend": "e2b"})
+    runtime._backend = backend
+    runtime._initialized_backends.add("e2b")
+    ctx = context()
+    entered, release, acquiring = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    listing(mock_e2b_module)
+
+    async def remote_delete(owner):
+        entered.set()
+        await release.wait()
+
+    async def acquire():
+        acquiring.set()
+        return await runtime.create_session(
+            spec(ctx, "new", backend="e2b"), action_context=ctx
+        )
+
+    reset = creation = None
+    try:
+        with mock.patch.object(
+            backend, "delete_durable_workspace", side_effect=remote_delete
+        ):
+            reset = asyncio.create_task(
+                runtime.delete_durable_workspace(spec(ctx, backend="e2b"), ctx)
+            )
+            await asyncio.wait_for(entered.wait(), 5)
+            creation = asyncio.create_task(acquire())
+            await asyncio.wait_for(acquiring.wait(), 5)
+            await asyncio.sleep(0)
+            assert not creation.done()
+            mock_e2b_module.create.assert_not_awaited()
+            assert not runtime._lock.locked()
+            release.set()
+            await asyncio.wait_for(asyncio.gather(reset, creation), 5)
+        assert set(runtime._sessions) == {spec(ctx, "new").session_id}
+        mock_e2b_module.create.assert_awaited_once()
+    finally:
+        release.set()
+        await asyncio.gather(
+            *[task for task in (reset, creation) if task], return_exceptions=True
+        )
+        await stop(runtime)
