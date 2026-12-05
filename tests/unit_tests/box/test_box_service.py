@@ -2121,3 +2121,259 @@ async def test_timeout_recovery_reacquires_fresh_generation_while_external_delet
             await service.execute_tool({'command': 'echo SHOULD_FAIL'}, query)
     finally:
         await service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_ephemeral_workflow_code_releases_suffixed_session_and_preserves_peer_sessions():
+    from langbot.pkg.workflow import operations as workflow_operations
+
+    class _ScriptedBackend(FakeBackend):
+        def __init__(self, logger: Mock):
+            super().__init__(logger)
+            self.name = 'docker'
+            self.stopped_ids: list[str] = []
+            self.next_result: tuple[int, str, str] = (0, '{"ok": true}', '')
+            self.block_event: asyncio.Event | None = None
+            self.started_exec_event: asyncio.Event | None = None
+
+        async def exec(self, session: BoxSessionInfo, spec: BoxSpec) -> BoxExecutionResult:
+            self.exec_calls.append((session.session_id, spec.cmd))
+            if self.started_exec_event is not None:
+                self.started_exec_event.set()
+            if self.block_event is not None:
+                await self.block_event.wait()
+            code, out, err = self.next_result
+            return BoxExecutionResult(
+                session_id=session.session_id,
+                backend_name=self.name,
+                status=BoxExecutionStatus.COMPLETED,
+                exit_code=code,
+                stdout=out,
+                stderr=err,
+                duration_ms=2,
+            )
+
+        async def stop_session(self, session: BoxSessionInfo):
+            self.stopped_ids.append(session.session_id)
+            await super().stop_session(session)
+
+    logger = Mock()
+    backend = _ScriptedBackend(logger)
+    runtime = BoxRuntime(logger=logger, backends=[backend], session_ttl_sec=300)
+    app = make_app(logger)
+    service = BoxService(app, client=_InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True))
+    service.resolve_workspace_selection = AsyncMock(
+        return_value={
+            'backend': 'docker',
+            'e2b': None,
+            'limits': {'revision': 'rev1', 'config': {'memory_mb': 256}},
+        }
+    )
+    app.box_service = service
+    await service.initialize()
+    wf_runtime = SimpleNamespace(execution_context=_CONTEXT)
+    try:
+        # Start a peer session in the same workspace and verify workflow code never touches it.
+        await service.execute_in_context(_CONTEXT, {'session_id': 'peer-session', 'cmd': 'echo peer'})
+        peer_sessions = await service.get_sessions(_CONTEXT)
+        assert [item['session_id'] for item in peer_sessions] == ['peer-session-limits-rev1-backend-docker']
+
+        # 1. Happy path: suffixed ephemeral session is created, executed, and immediately torn down.
+        backend.next_result = (0, '{"sum": 3}', '')
+        out = await workflow_operations.code({'code': 'return {"sum": 3}', 'inputs': {}}, app, wf_runtime)
+        assert out == {'sum': 3}
+        assert [item['session_id'] for item in await service.get_sessions(_CONTEXT)] == [
+            'peer-session-limits-rev1-backend-docker'
+        ]
+        assert len(backend.stopped_ids) == 1
+        assert backend.stopped_ids[-1].endswith('-limits-rev1-backend-docker')
+
+        # 2. Non-dict JSON and non-zero exit still release the ephemeral session without masking errors.
+        backend.next_result = (0, '[1, 2]', '')
+        with pytest.raises(ValueError, match='JSON object'):
+            await workflow_operations.code({'code': 'return [1, 2]'}, app, wf_runtime)
+        assert len(backend.stopped_ids) == 2
+
+        backend.next_result = (1, '', 'boom')
+        with pytest.raises(ValueError, match='boom'):
+            await workflow_operations.code({'code': 'raise RuntimeError("boom")'}, app, wf_runtime)
+        assert len(backend.stopped_ids) == 3
+        assert [item['session_id'] for item in await service.get_sessions(_CONTEXT)] == [
+            'peer-session-limits-rev1-backend-docker'
+        ]
+
+        # 3. Cancellation while exec is in flight still shields session cleanup and re-raises CancelledError.
+        backend.block_event = asyncio.Event()
+        backend.started_exec_event = asyncio.Event()
+        task = asyncio.create_task(workflow_operations.code({'code': 'return {}'}, app, wf_runtime))
+        await backend.started_exec_event.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        backend.block_event = None
+        backend.started_exec_event = None
+        assert len(backend.stopped_ids) == 4
+        assert [item['session_id'] for item in await service.get_sessions(_CONTEXT)] == [
+            'peer-session-limits-rev1-backend-docker'
+        ]
+
+        # 4. Guardrails reject caller-supplied session_id or durable_workspace on ephemeral calls.
+        with pytest.raises(BoxValidationError, match='session_id'):
+            await service.execute_in_context(_CONTEXT, {'session_id': 'caller', 'cmd': 'true'}, ephemeral=True)
+        with pytest.raises(BoxValidationError, match='durable'):
+            await service.execute_in_context(
+                _CONTEXT, {'durable_workspace': 'assistant', 'cmd': 'true'}, ephemeral=True
+            )
+    finally:
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_ephemeral_workflow_code_preserves_cloud_global_session():
+    from langbot.pkg.workflow import operations as workflow_operations
+
+    logger = Mock()
+    app = make_app(logger)
+    app.deployment = SimpleNamespace(multi_workspace_enabled=True)
+    app.instance_config.data['box'] = {
+        'enabled': True,
+        'backend': 'nsjail',
+        'admission': {
+            'required': True,
+            'logical_session_id': 'global',
+            'required_backend': 'nsjail',
+            'max_sessions': 1,
+            'max_managed_processes': 0,
+            'max_grant_ttl_sec': 120,
+            'max_timeout_sec': 30,
+            'cpus': 1.0,
+            'memory_mb': 256,
+            'pids_limit': 64,
+            'read_only_rootfs': True,
+            'workspace_quota_mb': 64,
+        },
+    }
+    client = Mock()
+    client.upload_file = AsyncMock()
+    client.download_file = AsyncMock()
+    client.prepare_artifact = AsyncMock()
+    client.cleanup_run_files = AsyncMock()
+    client.delete_session = AsyncMock()
+    client.execute = AsyncMock(
+        return_value=BoxExecutionResult(
+            session_id='global',
+            backend_name='nsjail',
+            status=BoxExecutionStatus.COMPLETED,
+            exit_code=0,
+            stdout='{"cloud": true}',
+            stderr='',
+            duration_ms=1,
+        )
+    )
+    service = BoxService(app, client=client)
+    service._available = True
+    service._validated_execution_context = AsyncMock(return_value=_CONTEXT)
+    service._require_validated_workspace_sandbox = AsyncMock()
+    service.resolve_workspace_selection = AsyncMock(return_value={'backend': 'nsjail', 'e2b': None, 'limits': {}})
+    service._sync_runtime_max_sessions = AsyncMock()
+    app.box_service = service
+
+    result = await workflow_operations.code(
+        {'code': 'return {"cloud": True}'}, app, SimpleNamespace(execution_context=_CONTEXT)
+    )
+    assert result == {'cloud': True}
+    executed_spec = client.execute.await_args.args[0]
+    assert executed_spec.session_id == 'global'
+    client.delete_session.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_ephemeral_cleanup_propagates_caller_cancel_after_execute_error_and_ignores_not_found():
+    logger = Mock()
+    app = make_app(logger)
+    client = Mock()
+    client.upload_file = AsyncMock()
+    client.download_file = AsyncMock()
+    client.prepare_artifact = AsyncMock()
+    client.cleanup_run_files = AsyncMock()
+
+    entered_delete = asyncio.Event()
+    finish_delete = asyncio.Event()
+    deleted_ids: list[str] = []
+
+    async def slow_delete(session_id: str, *, action_context=None):
+        deleted_ids.append(session_id)
+        entered_delete.set()
+        await finish_delete.wait()
+
+    client.execute = AsyncMock(side_effect=BoxError('exec boom'))
+    client.delete_session = AsyncMock(side_effect=slow_delete)
+
+    service = BoxService(app, client=client)
+    service._validated_execution_context = AsyncMock(return_value=_CONTEXT)
+    service._require_validated_workspace_sandbox = AsyncMock()
+    service.resolve_workspace_selection = AsyncMock(return_value={'backend': 'docker', 'e2b': None, 'limits': {}})
+    service._sync_runtime_max_sessions = AsyncMock()
+
+    # P1: execute raises BoxError, then caller cancels while delete_session is in flight.
+    # Cleanup must still finish AND CancelledError must win (with BoxError chained as __context__).
+    task = asyncio.create_task(service.execute_in_context(_CONTEXT, {'cmd': 'false'}, ephemeral=True))
+    await entered_delete.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    finish_delete.set()
+    with pytest.raises(asyncio.CancelledError) as exc_info:
+        await task
+    assert isinstance(exc_info.value.__context__, BoxError)
+    assert len(deleted_ids) == 1 and deleted_ids[0].endswith('-backend-docker')
+    logger.warning.assert_not_called()
+
+    # P2: BoxSessionNotFoundError during delete_session is treated as already-cleaned, no warning logged.
+    client.execute = AsyncMock(
+        return_value=BoxExecutionResult(
+            session_id='gone',
+            backend_name='docker',
+            status=BoxExecutionStatus.TIMED_OUT,
+            exit_code=None,
+            stdout='',
+            stderr='timed out',
+            duration_ms=10,
+        )
+    )
+    client.delete_session = AsyncMock(side_effect=BoxSessionNotFoundError('already reaped'))
+    res = await service.execute_in_context(_CONTEXT, {'cmd': 'sleep 9'}, ephemeral=True)
+    assert res.status == BoxExecutionStatus.TIMED_OUT
+    logger.warning.assert_not_called()
+
+    # Same-turn completion + caller cancellation still propagates CancelledError.
+    same_turn_task: asyncio.Task | None = None
+
+    async def finish_and_cancel_parent(session_id: str, *, action_context=None):
+        await asyncio.sleep(0)
+        assert same_turn_task is not None
+        same_turn_task.cancel()
+
+    client.execute = AsyncMock(side_effect=BoxError('exec boom 2'))
+    client.delete_session = AsyncMock(side_effect=finish_and_cancel_parent)
+    same_turn_task = asyncio.create_task(service.execute_in_context(_CONTEXT, {'cmd': 'false'}, ephemeral=True))
+    with pytest.raises(asyncio.CancelledError):
+        await same_turn_task
+    logger.warning.assert_not_called()
+
+    # TimeoutError raised by delete_session itself is logged as cleanup failure, not swallowed silently.
+    client.execute = AsyncMock(
+        return_value=BoxExecutionResult(
+            session_id='ok',
+            backend_name='docker',
+            status=BoxExecutionStatus.COMPLETED,
+            exit_code=0,
+            stdout='{}',
+            stderr='',
+            duration_ms=1,
+        )
+    )
+    client.delete_session = AsyncMock(side_effect=TimeoutError('rpc delete timed out'))
+    res_ok = await service.execute_in_context(_CONTEXT, {'cmd': 'true'}, ephemeral=True)
+    assert res_ok.ok is True
+    logger.warning.assert_called_once()
