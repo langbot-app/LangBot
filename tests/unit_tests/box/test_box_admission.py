@@ -217,3 +217,146 @@ async def test_cloud_box_readiness_failure_aborts_service_initialization():
         await service.initialize()
 
     assert service.available is False
+
+
+def test_cloud_admission_policy_allows_e2b_and_rejects_docker():
+    policy = require_cloud_admission_policy(
+        {
+            'required': True,
+            'required_backend': 'e2b',
+            'workspace_quota_mb': 32,
+        }
+    )
+    assert policy.required_backend == 'e2b'
+
+    with pytest.raises(BoxAdmissionError):
+        require_cloud_admission_policy(
+            {
+                'required': True,
+                'required_backend': 'docker',
+                'workspace_quota_mb': 32,
+            }
+        )
+
+
+@pytest.mark.asyncio
+async def test_cloud_box_readiness_accepts_e2b_and_rejects_mismatch():
+    box_config = {
+        'enabled': True,
+        'backend': 'e2b',
+        'runtime': {'endpoint': 'ws://box:5410'},
+        'e2b': {
+            'api_url': 'http://cubesandbox.internal:3000',
+            'sandbox_url': 'http://cubesandbox.internal:80',
+            'api_key': 'e2b_secret',
+            'template': 'base',
+        },
+        'admission': {
+            'required': True,
+            'logical_session_id': 'global',
+            'required_backend': 'e2b',
+            'max_sessions': 1,
+            'max_managed_processes': 0,
+            'max_grant_ttl_sec': 300,
+            'workspace_quota_mb': 32,
+        },
+    }
+
+    def _make_service(backend_info: dict) -> BoxService:
+        client = SimpleNamespace(
+            initialize=AsyncMock(),
+            get_backend_info=AsyncMock(return_value=backend_info),
+            set_max_sessions=AsyncMock(),
+            upload_file=AsyncMock(),
+            download_file=AsyncMock(),
+            prepare_artifact=AsyncMock(),
+            cleanup_run_files=AsyncMock(),
+        )
+        app = SimpleNamespace(
+            logger=Mock(),
+            deployment=SimpleNamespace(multi_workspace_enabled=True),
+            entitlement_resolver=Mock(),
+            workspace_service=SimpleNamespace(instance_uuid='instance-a'),
+            instance_config=SimpleNamespace(data={'box': box_config}),
+        )
+        return BoxService(app, client=client)
+
+    ok_service = _make_service({'name': 'e2b', 'available': True})
+    await ok_service.initialize()
+    assert ok_service.available is True
+
+    bad_service = _make_service({'name': 'docker', 'available': True})
+    with pytest.raises(Exception, match='e2b isolation readiness failed'):
+        await bad_service.initialize()
+    assert bad_service.available is False
+
+
+@pytest.mark.asyncio
+async def test_cloud_managed_e2b_redacts_deployment_endpoints(monkeypatch):
+    box_config = {
+        'enabled': True,
+        'backend': 'e2b',
+        'runtime': {'endpoint': 'ws://box:5410'},
+        'e2b': {
+            'api_url': 'http://cubesandbox.internal:3000',
+            'sandbox_url': 'http://cubesandbox.internal:80',
+            'api_key': 'e2b_secret',
+            'template': 'base',
+        },
+        'admission': {
+            'required': True,
+            'logical_session_id': 'global',
+            'required_backend': 'e2b',
+            'max_sessions': 1,
+            'max_managed_processes': 0,
+            'max_grant_ttl_sec': 300,
+            'workspace_quota_mb': 32,
+        },
+    }
+    client = SimpleNamespace(
+        initialize=AsyncMock(),
+        get_backend_info=AsyncMock(return_value={'name': 'e2b', 'available': True}),
+        get_backends=AsyncMock(
+            return_value=[
+                {'name': 'e2b', 'available': True, 'managed_processes': False},
+                {'name': 'docker', 'available': True, 'managed_processes': True},
+            ]
+        ),
+        get_status=AsyncMock(return_value={'session_ttl_sec': 1800}),
+        set_max_sessions=AsyncMock(),
+        upload_file=AsyncMock(),
+        download_file=AsyncMock(),
+        prepare_artifact=AsyncMock(),
+        cleanup_run_files=AsyncMock(),
+    )
+    app = SimpleNamespace(
+        logger=Mock(),
+        deployment=SimpleNamespace(multi_workspace_enabled=True),
+        entitlement_resolver=Mock(),
+        workspace_service=SimpleNamespace(
+            instance_uuid='instance-a',
+            ensure_workspace_access=AsyncMock(),
+        ),
+        instance_config=SimpleNamespace(data={'box': box_config}),
+    )
+    service = BoxService(app, client=client)
+    await service.initialize()
+
+    monkeypatch.setattr(
+        'langbot.pkg.box.settings.get_settings',
+        AsyncMock(return_value={'backend': None, 'e2b': None, 'limits': None}),
+    )
+    monkeypatch.setattr(service, '_validated_execution_context', AsyncMock(return_value=_CONTEXT))
+
+    settings = await service.get_workspace_backend_settings(_CONTEXT)
+    assert settings['e2b'] == {
+        'api_url': '',
+        'sandbox_url': '',
+        'template': '',
+        'api_key_configured': True,
+        'source': 'deployment',
+    }
+    by_name = {item['name']: item for item in settings['backends']}
+    assert by_name['e2b']['available'] is True
+    assert by_name['docker']['available'] is False
+    assert by_name['docker']['reason'] == 'policy_restricted'

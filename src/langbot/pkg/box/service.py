@@ -293,13 +293,16 @@ class BoxService:
     async def _verify_cloud_runtime(self) -> None:
         if not self._cloud_managed:
             return
+        expected_backend = (
+            self._admission_policy.required_backend if self._admission_policy is not None else 'nsjail'
+        )
         backend_info = await self.client.get_backend_info()
         if (
             not isinstance(backend_info, dict)
-            or backend_info.get('name') != 'nsjail'
+            or backend_info.get('name') != expected_backend
             or backend_info.get('available') is not True
         ):
-            raise BoxValidationError('Cloud Box nsjail isolation readiness failed')
+            raise BoxValidationError(f'Cloud Box {expected_backend} isolation readiness failed')
 
     @property
     def available(self) -> bool:
@@ -1717,7 +1720,10 @@ class BoxService:
         )
         if model is not None:
             private = model.model_dump()
-        public = {key: private.get(key, '') for key in ('api_url', 'sandbox_url', 'template')}
+        if self._cloud_managed and entry is None:
+            public = {'api_url': '', 'sandbox_url': '', 'template': ''}
+        else:
+            public = {key: private.get(key, '') for key in ('api_url', 'sandbox_url', 'template')}
         public.update(api_key_configured=bool(private.get('api_key')), source='workspace' if entry else 'deployment')
         backends = []
         if self._available:
