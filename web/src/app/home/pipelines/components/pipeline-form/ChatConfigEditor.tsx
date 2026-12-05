@@ -186,6 +186,9 @@ function ToolsBlock({
  * model, prompt, tools and knowledge the answer is built from, then
  * everything else as collapsed rows with a one-line summary.
  */
+/** Runner config fields rendered in the reply row instead of a Runner section. */
+const REPLY_RUNNER_FIELDS: ReadonlySet<string> = new Set(['remove-think']);
+
 export default function ChatConfigEditor({
   control,
   getValues,
@@ -232,7 +235,18 @@ export default function ChatConfigEditor({
   );
   // Stable field lists: a new list identity makes the form re-sync.
   const groups = useMemo(
-    () => groupRunnerFields(runnerConfigStage?.config ?? []),
+    () =>
+      groupRunnerFields(runnerConfigStage?.config ?? [], REPLY_RUNNER_FIELDS),
+    [runnerConfigStage],
+  );
+  // Runner fields shown in the reply row. They stay Runner config (the only
+  // place remove-think is stored) and are always visible there, even when an
+  // older Runner schema gates them behind its advanced toggle.
+  const runnerReplyItems = useMemo(
+    () =>
+      (runnerConfigStage?.config ?? [])
+        .filter((item) => REPLY_RUNNER_FIELDS.has(item.name))
+        .map((item) => ({ ...item, show_if: undefined })),
     [runnerConfigStage],
   );
   const runnerIdItems = useMemo(
@@ -463,36 +477,54 @@ export default function ChatConfigEditor({
             {speechTab?.stages.map((stage) =>
               speechRow(stage, stage.name === 'text-to-speech' ? Volume2 : Mic),
             )}
-            {replyItems.length > 0 && (
-              <Watch<Values> control={control} name="output.misc">
-                {(misc) => {
-                  const on = replyItems.filter((item) => misc?.[item.name]);
-                  return (
-                    <SettingRow
-                      id="reply"
-                      icon={FileOutput}
-                      guide="pipeline-section-output"
-                      title={t(k('reply'))}
-                      summary={
-                        on.length
-                          ? on
-                              .map((item) => extractI18nObject(item.label))
-                              .join(' · ')
-                          : t(k('default'))
-                      }
-                    >
-                      <p className="text-xs text-muted-foreground">
-                        {t('pipelines.outputMovedToPolicy')}
-                      </p>
-                      <SubsetForm
-                        items={replyItems}
-                        read={readOutputMisc}
-                        write={writeOutputMisc}
-                        systemContext={systemContext}
-                      />
-                    </SettingRow>
-                  );
-                }}
+            {(replyItems.length > 0 || runnerReplyItems.length > 0) && (
+              <Watch<Record<string, Values>>
+                control={control}
+                name={configPath}
+              >
+                {(configs) => (
+                  <Watch<Values> control={control} name="output.misc">
+                    {(miscValue) => {
+                      const misc = miscValue ?? {};
+                      const runnerValues = configs?.[runnerId] ?? {};
+                      const on = [
+                        ...runnerReplyItems.filter(
+                          (item) => runnerValues[item.name] === true,
+                        ),
+                        ...replyItems.filter((item) => misc[item.name]),
+                      ];
+                      return (
+                        <SettingRow
+                          id="reply"
+                          icon={FileOutput}
+                          guide="pipeline-section-output"
+                          title={t(k('reply'))}
+                          summary={
+                            on.length
+                              ? on
+                                  .map((item) => extractI18nObject(item.label))
+                                  .join(' · ')
+                              : t(k('default'))
+                          }
+                        >
+                          <p className="text-xs text-muted-foreground">
+                            {t('pipelines.outputMovedToPolicy')}
+                          </p>
+                          {runnerReplyItems.length > 0 &&
+                            runnerForm(runnerReplyItems)}
+                          {replyItems.length > 0 && (
+                            <SubsetForm
+                              items={replyItems}
+                              read={readOutputMisc}
+                              write={writeOutputMisc}
+                              systemContext={systemContext}
+                            />
+                          )}
+                        </SettingRow>
+                      );
+                    }}
+                  </Watch>
+                )}
               </Watch>
             )}
             {hintItems.length > 0 && (

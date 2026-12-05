@@ -51,9 +51,14 @@ export interface RunnerFieldGroups {
   advanced: IDynamicFormItemSchema[];
 }
 
-/** Place a runner's flat schema into sections. */
+/**
+ * Place a runner's flat schema into sections. `hidden` names fields another
+ * part of the page renders itself (e.g. Chat shows `remove-think` in its
+ * reply row; the value is still stored only in the Runner config).
+ */
 export function groupRunnerFields(
   items: IDynamicFormItemSchema[],
+  hidden: ReadonlySet<string> = new Set(),
 ): RunnerFieldGroups {
   const groups: RunnerFieldGroups = {
     model: [],
@@ -67,7 +72,7 @@ export function groupRunnerFields(
     advanced: [],
   };
   for (const item of items) {
-    if (item.name === ADVANCED_TOGGLE) continue;
+    if (item.name === ADVANCED_TOGGLE || hidden.has(item.name)) continue;
     if (MODEL_TYPES.has(item.type)) groups.model.push(item);
     else if (PROMPT_TYPES.has(item.type)) groups.prompt.push(item);
     else if (KNOWLEDGE_TYPES.has(item.type)) groups.knowledge.push(item);
