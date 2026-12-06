@@ -300,6 +300,33 @@ async def test_heartbeat_acknowledges_only_success(ap, monkeypatch, accepted):
 
 
 @pytest.mark.asyncio
+async def test_heartbeat_sends_what_happened_after_the_payloads_were_built(ap, monkeypatch):
+    """A Cloud pass sends for most of an hour; counts made meanwhile go out with it (LANG-871)."""
+    ap.persistence_mgr = SimpleNamespace(mode=SimpleNamespace(value='oss_compat'))
+    ap.logger = Mock()
+    sent = []
+
+    async def send(payload):
+        sent.append(payload['features'].get('usage'))
+        return True
+
+    async def build(ap):
+        payloads = [{'workspace_uuid': 'a', 'features': {}}, {'workspace_uuid': 'b', 'features': {}}]
+        # While Workspace a is sent, Workspace b gets used.
+        usage.inc(ap, 'b', 'assistant.conversation', action='create')
+        return payloads
+
+    ap.telemetry = SimpleNamespace(send=AsyncMock(side_effect=send))
+    monkeypatch.setattr(heartbeat, 'build_heartbeat_payloads', build)
+    monkeypatch.setattr(heartbeat.asyncio, 'sleep', AsyncMock(side_effect=[None, asyncio.CancelledError()]))
+    with pytest.raises(asyncio.CancelledError):
+        await heartbeat.heartbeat_loop(ap)
+    assert sent[0] is None
+    assert sent[1]['c'] == [['assistant.conversation', {'action': 'create'}, 1]]
+    assert usage.take_batch('b') is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('failed', [False, True])
 async def test_share_submit_outcome_and_mode(ap, failed):
     app = quart.Quart(__name__)
