@@ -404,7 +404,11 @@ class PluginWorkerLauncher:
         log_path = tmp_path / _DEPENDENCY_INSTALL_LOG_NAME
         # pip adds its own nested target directories; staging paths can exceed MAX_PATH on Windows.
         install_tmp = (
-            tempfile.TemporaryDirectory(prefix="lbp-pip-")
+            tempfile.TemporaryDirectory(
+                prefix="lbp-pip-",
+                # Files an antivirus still holds must not fail a finished install.
+                ignore_cleanup_errors=True,
+            )
             if self.platform == "win32"
             else contextlib.nullcontext(str(tmp_path))
         )

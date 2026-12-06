@@ -57,6 +57,9 @@ def mock_e2b_module():
     # Mock AsyncSandbox.connect
     mock_async_sandbox.connect = mock.AsyncMock(return_value=mock_async_sandbox)
 
+    mock_async_sandbox.get_info = mock.AsyncMock(return_value=SimpleNamespace())
+    mock_async_sandbox.set_timeout = mock.AsyncMock()
+
     # Mock AsyncSandbox.kill
     mock_async_sandbox.kill = mock.AsyncMock(return_value=True)
 
@@ -297,13 +300,12 @@ async def test_is_session_alive_probes_remote_sandbox(backend, mock_e2b_module):
     info = await backend.start_session(BoxSpec(session_id="alive", cmd="true"))
 
     assert await backend.is_session_alive(info) is True
-    mock_e2b_module.connect.assert_awaited_once_with(
-        sandbox_id="sandbox-test-123",
-        api_key="test-api-key",
-        headers={"E2b-Sandbox-Id": "sandbox-test-123", "E2b-Sandbox-Port": "49983"},
+    mock_e2b_module.get_info.assert_awaited_once_with(
+        sandbox_id="sandbox-test-123", api_key="test-api-key"
     )
+    mock_e2b_module.connect.assert_not_awaited()
 
-    mock_e2b_module.connect.side_effect = RuntimeError("sandbox gone")
+    mock_e2b_module.get_info.side_effect = RuntimeError("sandbox gone")
     assert await backend.is_session_alive(info) is False
 
 
@@ -497,6 +499,7 @@ async def test_exec_success(backend, mock_e2b_module, sandbox_id):
     # Verify command includes path adaptation
     run_kwargs = mock_e2b_module.commands.run.call_args.kwargs
     assert "/home/user/workspace" in run_kwargs["cmd"]
+    assert run_kwargs["user"] == "user"
 
 
 @pytest.mark.anyio
@@ -680,6 +683,37 @@ async def test_exec_truncates_large_output(backend, mock_e2b_module):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("file_count", [1, 2])
+async def test_writable_upload_uses_sandbox_user(backend, tmp_path, file_count):
+    remote_root = "/home/user/workspace"
+    entries = []
+    for index in range(file_count):
+        name = f"{index}.txt"
+        (tmp_path / name).write_bytes(b"data")
+        entries.append({"path": f"{remote_root}/{name}", "data": b"data"})
+    files = SimpleNamespace(write=mock.AsyncMock(), write_files=mock.AsyncMock())
+    sandbox = SimpleNamespace(
+        files=files, commands=SimpleNamespace(run=mock.AsyncMock())
+    )
+
+    await backend._sync_host_tree_to_e2b(
+        sandbox, host_root=str(tmp_path), remote_root=remote_root
+    )
+
+    sandbox.commands.run.assert_awaited_once_with(
+        f"mkdir -p {remote_root}", timeout=10, user="user"
+    )
+    if file_count == 1:
+        files.write.assert_awaited_once_with(entries[0]["path"], b"data", user="user")
+    else:
+        files.write_files.assert_awaited_once_with(mock.ANY, user="user")
+        assert (
+            sorted(files.write_files.await_args.args[0], key=lambda e: e["path"])
+            == entries
+        )
+
+
+@pytest.mark.anyio
 async def test_writable_upload_batches_are_bounded(backend, tmp_path, monkeypatch):
     import langbot_plugin.box.e2b_backend as module
 
@@ -730,7 +764,8 @@ async def test_writable_upload_batches_and_recovers_independent_files(
 
     uploaded = {}
 
-    async def write(path, data):
+    async def write(path, data, *, user):
+        assert user == "user"
         if path == "/remote/0.txt":
             raise OSError("one file rejected")
         uploaded[path] = data
@@ -1120,6 +1155,7 @@ async def test_immutable_mount_is_verified_before_projection(backend, tmp_path):
     verify_index = commands_text.index("python3 -c")
     publish_index = commands_text.index("mv ")
     projection_index = commands_text.index("ln -s")
+    assert commands.run.await_args_list[-1].kwargs.get("user") == "user"
     assert (
         commands_text.index("cp -R -P")
         < verify_index
@@ -1438,13 +1474,17 @@ async def test_template_check_uses_supplied_template_and_cleans_up(
         with pytest.raises(asyncio.CancelledError):
             await backend.inspect_template()
     else:
-        result = await backend.inspect_template()
+        result = await backend.inspect_template(validate=True)
         assert result["template_validated"] == (failure is None)
         assert "private-key" not in json.dumps(result)
     assert mock_e2b_module.create.await_args.kwargs["template"] == "user-template"
+    assert mock_e2b_module.create.await_args.kwargs["allow_internet_access"] is False
     if failure == "create":
         mock_e2b_module.kill.assert_not_called()
     else:
+        mock_e2b_module.commands.run.assert_awaited_once_with(
+            mock.ANY, timeout=5, request_timeout=8, user="user"
+        )
         mock_e2b_module.kill.assert_awaited_once()
 
 
@@ -1807,3 +1847,276 @@ async def test_cancelled_file_transfer_logs_only_safe_custom_service_error(
     assert "RuntimeError" in caplog.text
     assert secret not in caplog.text
     assert "private-provider-body" not in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("network", [BoxNetworkMode.OFF, BoxNetworkMode.ON])
+@pytest.mark.parametrize("ttl", [None, 120])
+async def test_create_standard_parameters(backend, mock_e2b_module, network, ttl):
+    session = await backend.start_session(
+        BoxSpec(session_id="parameters", network=network, idle_ttl_sec=ttl)
+    )
+    options = mock_e2b_module.create.await_args.kwargs
+    assert options["allow_internet_access"] is (network == BoxNetworkMode.ON)
+    assert session._e2b_timeout_sec == ttl
+    if ttl is None:
+        assert "timeout" not in options
+    else:
+        assert options["timeout"] == ttl
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "stored,explicit,expected",
+    [
+        (120, None, 120),
+        (120, 180, 180),
+        (None, None, None),
+        (5, None, 17),
+        (120, 5, 17),
+    ],
+)
+async def test_exec_lifetime_is_separate_from_command_timeout(
+    backend, mock_e2b_module, stored, explicit, expected
+):
+    session = await backend.start_session(
+        BoxSpec(session_id="lifetime", idle_ttl_sec=stored)
+    )
+    await backend.exec(
+        session,
+        BoxSpec(
+            session_id="lifetime", cmd="true", idle_ttl_sec=explicit, timeout_sec=17
+        ),
+    )
+    options = mock_e2b_module.connect.await_args.kwargs
+    if expected is None:
+        assert "timeout" not in options
+    else:
+        assert options["timeout"] == expected
+    assert mock_e2b_module.commands.run.await_args.kwargs["timeout"] == 17
+    idle_timeout = explicit if explicit is not None else stored
+    if idle_timeout is not None and idle_timeout < 17:
+        mock_e2b_module.set_timeout.assert_awaited_once_with(idle_timeout)
+    else:
+        mock_e2b_module.set_timeout.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "state,durable,alive",
+    [
+        ("running", False, True),
+        ("paused", False, False),
+        ("paused", True, True),
+        (None, False, True),
+        ("unknown", True, False),
+    ],
+)
+async def test_liveness_is_readonly(backend, mock_e2b_module, state, durable, alive):
+    from e2b import SandboxState
+
+    session = await backend.start_session(BoxSpec(session_id="readonly"))
+    session._durable_owner = "owner" if durable else None
+    mock_e2b_module.get_info.return_value = SimpleNamespace(
+        state={"running": SandboxState.RUNNING, "paused": SandboxState.PAUSED}.get(
+            state, state
+        )
+    )
+    assert await backend.is_session_alive(session) is alive
+    mock_e2b_module.get_info.assert_awaited_once()
+    mock_e2b_module.connect.assert_not_awaited()
+    mock_e2b_module.kill.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("ttl", [None, 5, 120])
+@pytest.mark.parametrize("operation", ["upload", "download", "quota"])
+async def test_file_and_quota_connect_lifetime(
+    backend, mock_e2b_module, ttl, operation
+):
+    session = await backend.start_session(
+        BoxSpec(session_id="files-ttl", idle_ttl_sec=ttl)
+    )
+
+    class Stream:
+        async def __aiter__(self):
+            yield b"bytes"
+
+        async def aclose(self):
+            pass
+
+    mock_e2b_module.files = SimpleNamespace(
+        write=mock.AsyncMock(), read=mock.AsyncMock(return_value=Stream())
+    )
+    if operation == "upload":
+        await backend.upload_file(session, "/workspace/input.bin", b"bytes", 1024)
+    elif operation == "download":
+        assert (
+            await backend.download_file(session, "/workspace/output.bin", 1024)
+            == b"bytes"
+        )
+    else:
+        mock_e2b_module.commands.run.return_value = SimpleNamespace(
+            exit_code=0, stdout="ok"
+        )
+        await backend.check_workspace_quota(session, 1024, 100, "before")
+        mock_e2b_module.commands.run.assert_awaited_once_with(
+            mock.ANY, timeout=30, request_timeout=30, user="user"
+        )
+    options = mock_e2b_module.connect.await_args.kwargs
+    assert options["request_timeout"] == 30
+    if ttl is None:
+        assert "timeout" not in options
+    else:
+        assert options["timeout"] == max(ttl, 30)
+    if ttl is not None and ttl < 30:
+        mock_e2b_module.set_timeout.assert_awaited_once_with(ttl)
+    else:
+        mock_e2b_module.set_timeout.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "first_timeout,second_timeout,second_ttl,finish_first,second_operation",
+    [
+        (120, 30, 5, False, "exec"),
+        (30, 5, 5, True, "exec"),
+        (120, 30, 5, False, "upload"),
+        (120, 30, 5, False, "quota"),
+        (30, 5, None, True, "exec"),
+        (30, 5, None, False, "exec"),
+    ],
+)
+async def test_shared_sandbox_restores_timeout_only_when_idle(
+    logger,
+    mock_e2b_module,
+    first_timeout,
+    second_timeout,
+    second_ttl,
+    finish_first,
+    second_operation,
+):
+    backends = [E2BSandboxBackend(logger), E2BSandboxBackend(logger)]
+    specs = [
+        BoxSpec(
+            session_id="first", cmd="first", idle_ttl_sec=5, timeout_sec=first_timeout
+        ),
+        BoxSpec(
+            session_id="second",
+            cmd="second",
+            idle_ttl_sec=second_ttl,
+            timeout_sec=second_timeout,
+        ),
+    ]
+    sessions = [
+        await backend.start_session(spec) for backend, spec in zip(backends, specs)
+    ]
+    assert sessions[0].backend_session_id == sessions[1].backend_session_id
+    started = [asyncio.Event(), asyncio.Event()]
+    finish = [asyncio.Event(), asyncio.Event()]
+
+    async def run(cmd, **kwargs):
+        index = 0 if cmd.endswith("&& first") else 1
+        started[index].set()
+        await finish[index].wait()
+        return SimpleNamespace(exit_code=0, stdout="ok", stderr="")
+
+    mock_e2b_module.commands.run.side_effect = run
+    mock_e2b_module.files.write = mock.AsyncMock()
+    first = asyncio.create_task(backends[0].exec(sessions[0], specs[0]))
+    tasks = [first]
+    try:
+        await asyncio.wait_for(started[0].wait(), timeout=1)
+        if second_operation == "upload":
+            operation = backends[1].upload_file(
+                sessions[1], "/workspace/file", b"x", 1024
+            )
+        elif second_operation == "quota":
+            operation = backends[1].check_workspace_quota(
+                sessions[1], 1024, 100, "before"
+            )
+        else:
+            operation = backends[1].exec(sessions[1], specs[1])
+        tasks.append(asyncio.create_task(operation))
+        await asyncio.wait_for(started[1].wait(), timeout=1)
+        done_index = 0 if finish_first else 1
+        pending_index = 1 - done_index
+        finish[done_index].set()
+        await asyncio.wait_for(tasks[done_index], timeout=1)
+        assert not tasks[pending_index].done()
+        mock_e2b_module.set_timeout.assert_not_awaited()
+        finish[pending_index].set()
+        await asyncio.wait_for(tasks[pending_index], timeout=1)
+        if second_ttl is None:
+            mock_e2b_module.set_timeout.assert_not_awaited()
+        else:
+            mock_e2b_module.set_timeout.assert_awaited_once_with(5)
+    finally:
+        for event in finish:
+            event.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize("failure", [None, "command", "timeout", "cancel"])
+async def test_short_exec_restores_idle_timeout_without_masking_result(
+    backend, mock_e2b_module, failure
+):
+    session = await backend.start_session(BoxSpec(session_id="short", idle_ttl_sec=5))
+    mock_e2b_module.set_timeout.side_effect = RuntimeError("restore failed")
+
+    async def run(**kwargs):
+        assert mock_e2b_module.connect.await_args.kwargs["timeout"] == 30
+        mock_e2b_module.set_timeout.assert_not_awaited()
+        if failure == "command":
+            raise RuntimeError("command failed")
+        if failure == "timeout":
+            raise TimeoutError("command timed out")
+        if failure == "cancel":
+            raise asyncio.CancelledError
+        return SimpleNamespace(exit_code=0, stdout="completed", stderr="")
+
+    mock_e2b_module.commands.run.side_effect = run
+    request = BoxSpec(session_id="short", cmd="true", timeout_sec=30)
+    if failure == "command":
+        with pytest.raises(BoxError, match="command failed"):
+            await backend.exec(session, request)
+    elif failure == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await backend.exec(session, request)
+    else:
+        result = await backend.exec(session, request)
+        assert result.status == (
+            BoxExecutionStatus.TIMED_OUT if failure else BoxExecutionStatus.COMPLETED
+        )
+        if failure is None:
+            assert result.stdout == "completed"
+    mock_e2b_module.set_timeout.assert_awaited_once_with(5)
+
+
+@pytest.mark.parametrize("operation", ["upload", "quota"])
+@pytest.mark.parametrize("failure", [False, True])
+async def test_short_file_and_quota_restore_is_best_effort(
+    backend, mock_e2b_module, operation, failure
+):
+    session = await backend.start_session(BoxSpec(session_id="short", idle_ttl_sec=5))
+    mock_e2b_module.set_timeout.side_effect = RuntimeError("restore failed")
+    mock_e2b_module.files.write = mock.AsyncMock()
+    mock_e2b_module.commands.run.return_value = SimpleNamespace(
+        exit_code=0, stdout="ok"
+    )
+    if failure:
+        if operation == "quota":
+            mock_e2b_module.commands.run.side_effect = RuntimeError("scan failed")
+        else:
+            mock_e2b_module.files.write.side_effect = RuntimeError("upload failed")
+    if operation == "quota":
+        action = backend.check_workspace_quota(session, 1024, 100, "before")
+    else:
+        action = backend.upload_file(session, "/workspace/file", b"x", 1024)
+    if failure:
+        with pytest.raises(BoxError, match="scan failed|upload failed"):
+            await action
+    else:
+        await action
+    assert mock_e2b_module.connect.await_args.kwargs["timeout"] == 30
+    mock_e2b_module.set_timeout.assert_awaited_once_with(5)

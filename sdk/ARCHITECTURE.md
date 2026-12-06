@@ -229,7 +229,12 @@ code tree. Dedicated mode gives each installation a separate process and private
 `home`, `tmp`, and `data` directories. Certified shared workers mount no
 installation or tenant-writable directory; their writable scratch belongs to
 the digest process and tenant state must go through Host actions. A dedicated
-worker capability is bound to one complete installation tuple. A shared worker
+worker capability is bound to one complete installation tuple; its invocation
+scope reads the plugin's own config (written by `INITIALIZE_PLUGIN`, so it is
+visible in `initialize()`) and is not revoked when an action returns, so
+background tasks started by `initialize()` or a handler keep Host authority for
+that installation. Runner invocations nested inside it are still revoked when
+the run ends. A shared worker
 capability is additionally bound to its digest; after registration, every slot
 RPC carries an exact current `InstallationBinding` and cannot select or rebind
 tenant scope.

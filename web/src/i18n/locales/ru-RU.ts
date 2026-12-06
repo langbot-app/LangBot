@@ -592,6 +592,13 @@ const ruRU = {
     error:
       'Этот шаг не завершён. Проверьте ресурсы и результаты и отправьте сообщение, чтобы продолжить; изменения не повторяются автоматически.',
     placeholder: 'Опишите ваше приложение…',
+    inspectAttachments: 'Пожалуйста, изучите прикреплённые файлы.',
+    addAttachment: 'Добавить вложение',
+    removeAttachment: 'Удалить вложение',
+    dropFiles: 'Перетащите файлы сюда',
+    attachmentUnsupported:
+      'Поддерживаются JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF и WebP',
+    attachmentTooLarge: 'Размер файла превышает ограничение',
     send: 'Отправить',
   },
   sidebarGuide: {
@@ -1367,6 +1374,14 @@ const ruRU = {
     mcpGlobalKeyNote:
       'Также можно задать глобальный API-ключ в config.yaml (api.global_api_key), чтобы использовать его без входа.',
     mcpClientConfigTitle: 'Пример конфигурации клиента MCP',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'Инструмент командной строки lbctl с API-ключом позволяет управлять ботами, пайплайнами, Agent, моделями и базами знаний из терминала. Подходит и для ИИ-агентов, таких как Claude Code и Codex.',
+    cliDownload: 'Скачать LangBot CLI',
+    cliQuickStartTitle: 'Быстрый старт',
+    cliQuickStartDesc:
+      'После установки lbctl сохраните API-ключ из списка выше в переменной окружения, чтобы подключиться к этому экземпляру:',
+    cliCreatedKeyHint: 'Этот ключ можно использовать и в LangBot CLI (lbctl).',
     webhooks: 'Вебхуки',
     createWebhook: 'Создать вебхук',
     webhookName: 'Имя вебхука',
@@ -1986,6 +2001,9 @@ const ruRU = {
         hint: 'Только входящие сообщения, раньше маршрутов. При совпадении имён побеждают системные команды, затем плагины выше в списке.',
         title: 'Команды',
         enable: 'Включить команды',
+        groupDirect: 'Отвечать на команды в группах без @',
+        groupDirectHint:
+          'Команда {{example}} в группе срабатывает без упоминания бота. Списки доступа, ограничения частоты и права на команды по-прежнему действуют.',
         prefixHint:
           'Системные команды и команды плагинов используют эти префиксы, например {{example}}.',
         systemHint: 'Встроенные команды LangBot, например /help, /new и /stop.',
@@ -2136,6 +2154,9 @@ const ruRU = {
     noMatchingAdapters: 'Подходящие адаптеры не найдены',
     legacyAdapters: 'Устаревшие адаптеры',
     legacyAdapterBadge: 'Устаревший',
+    communityMaintainedBadge: 'Сообщество',
+    communityMaintainedHint:
+      'Поддерживается сообществом, а не командой LangBot. Не входит в официальное тестирование.',
     legacyAdaptersHint:
       'Старые адаптеры в основном обмениваются сообщениями и сохраняются для совместимости.\nНовые подключают ту же платформу через события: сообщения, поддерживаемые запросы в друзья и изменения в группах, направляя их обработчикам.\nДля новых ботов выбирайте новые адаптеры. Старые боты могут работать как прежде. При переходе проверьте подключение и маршруты; аккаунт платформы не обновляется.',
     adapterConfig: 'Настройка адаптера',
@@ -2226,6 +2247,7 @@ const ruRU = {
     targetAgent: 'Agent',
     targetPipeline: 'Чат',
     targetDiscard: 'Отбросить',
+    targetCommand: 'Команда',
     selectTarget: 'Выберите обработчик',
     searchTarget: 'Поиск обработчиков…',
     noTargetFound: 'Совместимые обработчики не найдены',
@@ -2304,6 +2326,9 @@ const ruRU = {
       not_matched: 'Ни один настроенный маршрут не соответствует событию.',
     },
     routeFailure: {
+      message_policy: 'Остановлено политикой сообщений: {{rule}}.',
+      unknown_filter_field:
+        'В условии используется поле, которого нет у этого события.',
       binding_disabled: 'Этот маршрут отключён.',
       event_pattern_mismatch: 'Событие не соответствует маршруту.',
       filters_mismatch: 'Тестовые данные не соответствуют условиям маршрута.',
@@ -2345,6 +2370,8 @@ const ruRU = {
     dryRunDiagnosticSelected: 'Выбран маршрут {{route}}.',
     dryRunDiagnosticMatched: '{{route}} соответствует. {{reason}}',
     dryRunDiagnosticSkipped: '{{route}} пропущен. {{reason}}',
+    dryRunGroupRulesBypassed:
+      'Зарегистрированная команда: в группах ответ без @ (правила ответа в группах пропущены).',
     eventCustom: 'Пользовательское событие',
     eventWildcard: 'Все события',
     eventNamespaceWildcard: '{{namespace}}.*',

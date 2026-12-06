@@ -113,3 +113,37 @@ async def test_sandbox_mcp_uses_application_boundary(monkeypatch, tool, operatio
     server.application_api.execute = AsyncMock(return_value={'backend': 'docker'})
     await server.mcp.call_tool(tool, args)
     server.application_api.execute.assert_awaited_once_with('workspace.sandbox.' + operation, context, args)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('host', ['cloud.langbot.app', '192.168.1.20:5300', 'langbot.example.com:443'])
+async def test_mcp_http_app_accepts_non_localhost_host_header(host):
+    """Public/LAN/proxied hosts must not be rejected with 421 Invalid Host header."""
+    import httpx
+
+    server = LangBotMCPServer(_make_app())
+    asgi = server.streamable_http_app()
+    async with server.session_manager.run():
+        transport = httpx.ASGITransport(app=asgi)
+        async with httpx.AsyncClient(transport=transport, base_url=f'https://{host}') as client:
+            response = await client.post(
+                '/mcp',
+                headers={
+                    'Host': host,
+                    'Origin': f'https://{host}',
+                    'Accept': 'application/json, text/event-stream',
+                    'Content-Type': 'application/json',
+                },
+                json={
+                    'jsonrpc': '2.0',
+                    'id': 1,
+                    'method': 'initialize',
+                    'params': {
+                        'protocolVersion': '2025-03-26',
+                        'capabilities': {},
+                        'clientInfo': {'name': 'host-probe', 'version': '0'},
+                    },
+                },
+            )
+    assert response.status_code == 200, response.text
+    assert response.json()['result']['serverInfo']['name'] == 'LangBot'

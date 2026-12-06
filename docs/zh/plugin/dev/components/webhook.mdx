@@ -100,6 +100,18 @@ class NotifyWebhook(Webhook):
 
 `handle` 运行时已绑定当前插件安装，可以像事件监听器一样使用 `send_message`、插件存储、`invoke_llm` 等 API。
 
+如果外部系统要求很快响应（例如 Sentry 要求 1 秒内返回），普通插件可以先返回响应，再在后台任务里发送消息：
+
+```python
+async def handle(self, request: WebhookRequest) -> WebhookResponse:
+    payload = request.json_body()
+    # 保存引用，避免任务被垃圾回收
+    self.plugin.pending = asyncio.create_task(self.plugin.forward(payload))
+    return WebhookResponse.json({"status": "accepted"}, status=202)
+```
+
+后台发送需要 Plugin Runtime 使用 `langbot-plugin` 0.7.30 及以上，并且只适用于普通插件（专属运行）；[认证插件](/zh/plugin/certified-plugins)请在 `handle` 返回前完成发送。另外注意：卸载后重新安装插件会生成新的 Webhook 地址，外部系统里的地址（包括其中的令牌参数）需要同步更新。
+
 ### WebhookRequest
 
 | 字段 | 说明 |

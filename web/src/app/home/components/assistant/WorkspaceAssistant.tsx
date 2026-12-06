@@ -8,7 +8,22 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { CircleAlert, LoaderCircle, Plus, Send, Square, X } from 'lucide-react';
+import {
+  CircleAlert,
+  FileArchive,
+  FileAudio,
+  FileCode,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+  FileVideo,
+  LoaderCircle,
+  Paperclip,
+  Plus,
+  Send,
+  Square,
+  X,
+} from 'lucide-react';
 import QrCodeLoginDialog, {
   QrLoginPlatform,
 } from '../qrcode-login/QrCodeLoginDialog';
@@ -388,6 +403,17 @@ function AssistantPanel({
   const conversationId = conversation?.uuid;
   useEffect(() => setLocalFeedback({}), [conversationId]);
   const [text, setText] = useState('');
+  const [attachments, setAttachments] = useState<
+    {
+      name: string;
+      mime_type: string;
+      data: string;
+      size: number;
+      preview?: string;
+    }[]
+  >([]);
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [sending, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const working = sending || conversation?.status === 'running';
@@ -697,6 +723,144 @@ function AssistantPanel({
     return () => window.cancelAnimationFrame(frame);
   }, [open, conversation, busy, pendingText, liveText, liveTool, panelWidth]);
 
+  async function addFiles(files: FileList | File[]) {
+    const accepted: {
+      name: string;
+      mime_type: string;
+      data: string;
+      size: number;
+      preview?: string;
+    }[] = [];
+    for (const file of Array.from(files)) {
+      const lower = file.name.toLowerCase();
+      const extensionMime: Record<string, string> = {
+        '.json': 'application/json',
+        '.yaml': 'application/yaml',
+        '.yml': 'application/yaml',
+        '.txt': 'text/plain',
+        '.csv': 'text/csv',
+        '.webp': 'image/webp',
+        '.docx':
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.xlsx':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.pdf': 'application/pdf',
+      };
+      const extension = Object.keys(extensionMime).find((value) =>
+        lower.endsWith(value),
+      );
+      const isText =
+        !!extension && !['.docx', '.xlsx', '.pdf'].includes(extension);
+      const mime = extension ? extensionMime[extension] : file.type;
+      const isImage = [
+        'image/png',
+        'image/jpeg',
+        'image/gif',
+        'image/webp',
+      ].includes(mime);
+      if (
+        (!extension && !isImage) ||
+        (extension && !extensionMime[extension])
+      ) {
+        toast.error(t('assistant.attachmentUnsupported'));
+        continue;
+      }
+      if (
+        file.size > (isText ? 1024 * 1024 : 5 * 1024 * 1024) ||
+        attachments.reduce((n, item) => n + item.size, 0) +
+          accepted.reduce((n, item) => n + item.size, 0) +
+          file.size >
+          10 * 1024 * 1024
+      ) {
+        toast.error(t('assistant.attachmentTooLarge'));
+        continue;
+      }
+      if (attachments.length + accepted.length >= 5) break;
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string' ? resolve(reader.result) : reject();
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const normalizedDataUrl = `data:${mime};base64,${dataUrl.split(',')[1] ?? ''}`;
+      accepted.push({
+        name: file.name,
+        mime_type: mime,
+        data: dataUrl.split(',')[1] ?? '',
+        size: file.size,
+        ...(isImage ? { preview: normalizedDataUrl } : {}),
+      });
+    }
+    if (accepted.length) {
+      setAttachments((current) => [...current, ...accepted].slice(0, 5));
+      setText((current) =>
+        current.trim() ? current : t('assistant.inspectAttachments'),
+      );
+    }
+  }
+
+  function attachmentIcon(name: string) {
+    const ext = name.split('.').pop()?.toLowerCase();
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext || ''))
+      return FileImage;
+    if (['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(ext || ''))
+      return FileAudio;
+    if (['mp4', 'mov', 'webm', 'mkv'].includes(ext || '')) return FileVideo;
+    if (['zip', '7z', 'tar', 'gz', 'rar'].includes(ext || ''))
+      return FileArchive;
+    if (['csv', 'xls', 'xlsx'].includes(ext || '')) return FileSpreadsheet;
+    if (['json', 'yaml', 'yml', 'xml'].includes(ext || '')) return FileCode;
+    return FileText;
+  }
+
+  function userMessageContent(content: string) {
+    const names: string[] = [];
+    const textMarker =
+      /Extracted text from attachment\s+("(?:\\.|[^"\\])*"|[^:\n]+):/g;
+    for (const match of content.matchAll(textMarker)) {
+      try {
+        names.push(
+          match[1].startsWith('"') ? JSON.parse(match[1]) : match[1].trim(),
+        );
+      } catch {
+        names.push(match[1].trim());
+      }
+    }
+    for (const match of content.matchAll(/\[Attached image: ([^\]]+)\]/g))
+      names.push(match[1]);
+    const markerAt = [
+      content.indexOf('Extracted text from attachment'),
+      content.indexOf('[Attached image:'),
+    ]
+      .filter((index) => index >= 0)
+      .reduce((start, index) => Math.min(start, index), content.length);
+    const cleanText = content.slice(0, markerAt).trim();
+    return (
+      <>
+        {cleanText && (
+          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+            {cleanText}
+          </p>
+        )}
+        {[...new Set(names)].map((name) => {
+          const Icon = attachmentIcon(name);
+          return (
+            <div
+              key={name}
+              className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+            >
+              <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate" title={name}>
+                {name}
+              </span>
+            </div>
+          );
+        })}
+      </>
+    );
+  }
+
   async function submit(
     approved?: boolean,
     choices?: Record<string, string>,
@@ -709,7 +873,8 @@ function AssistantPanel({
       !canUseModels ||
       loading ||
       (continueRun && !resumable) ||
-      (sendingText && (!message.trim() || !modelUuid))
+      (sendingText &&
+        ((!message.trim() && attachments.length === 0) || !modelUuid))
     )
       return;
     if (working) {
@@ -717,10 +882,12 @@ function AssistantPanel({
       return;
     }
     const sentText = sendingText ? message.trim() : null;
+    const sentAttachments = sendingText ? attachments : [];
     const sentRevision = conversation?.revision ?? 0;
-    if (sentText) {
-      setPendingText(sentText);
+    if (sentText || sentAttachments.length) {
+      setPendingText(sentText || t('assistant.inspectAttachments'));
       if (message === text) setText('');
+      setAttachments([]);
       followLatest.current = true;
     }
     setBusy(true);
@@ -743,7 +910,13 @@ function AssistantPanel({
           revision: current.revision,
           viewer: VIEWER_ID,
           ...(sendingText
-            ? { text: sentText!, page: page() ?? undefined }
+            ? {
+                text: sentText || t('assistant.inspectAttachments'),
+                attachments: sentAttachments.map(
+                  ({ name, mime_type, data }) => ({ name, mime_type, data }),
+                ),
+                page: page() ?? undefined,
+              }
             : continueRun
               ? { continue_run: true }
               : choices !== undefined
@@ -1119,12 +1292,9 @@ function AssistantPanel({
                   >
                     {group.role === 'user' ? (
                       group.messages.map((message, index) => (
-                        <p
-                          key={index}
-                          className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"
-                        >
-                          {message.content}
-                        </p>
+                        <div key={index} className="space-y-1">
+                          {userMessageContent(message.content)}
+                        </div>
                       ))
                     ) : (
                       <AssistantTurn
@@ -1399,10 +1569,75 @@ function AssistantPanel({
                   event.preventDefault();
                   void submit();
                 }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setDraggingFiles(true);
+                }}
+                onDragLeave={(event) => {
+                  if (
+                    !event.currentTarget.contains(event.relatedTarget as Node)
+                  )
+                    setDraggingFiles(false);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDraggingFiles(false);
+                  void addFiles(event.dataTransfer.files);
+                }}
               >
                 {place && (
                   <div className="flex min-w-0 px-1">
                     <PageChip place={place} onLeaveOut={leaveOut} />
+                  </div>
+                )}
+                {draggingFiles && (
+                  <div className="rounded-md border border-dashed p-2 text-center text-xs text-muted-foreground">
+                    {t('assistant.dropFiles')}
+                  </div>
+                )}
+                {!!attachments.length && (
+                  <div
+                    data-testid="assistant-attachment-list"
+                    className="max-h-28 overflow-y-auto overscroll-contain flex flex-wrap gap-2 px-1 pt-1"
+                  >
+                    {attachments.map((file, index) => {
+                      const Icon = attachmentIcon(file.name);
+                      return (
+                        <div
+                          key={`${file.name}-${index}`}
+                          data-testid="assistant-attachment-card"
+                          className="flex h-6 w-36 flex-none min-w-0 items-center gap-1 overflow-hidden rounded-md border bg-background px-1 py-1 text-xs"
+                        >
+                          {file.preview ? (
+                            <img
+                              src={file.preview}
+                              alt=""
+                              className="size-4 shrink-0 rounded object-cover"
+                            />
+                          ) : (
+                            <Icon className="size-4 shrink-0 text-muted-foreground" />
+                          )}
+                          <span
+                            className="min-w-0 flex-1 truncate"
+                            title={file.name}
+                          >
+                            {file.name}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={t('assistant.removeAttachment')}
+                            className="shrink-0"
+                            onClick={() =>
+                              setAttachments((current) =>
+                                current.filter((_, i) => i !== index),
+                              )
+                            }
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
                 <Textarea
@@ -1430,6 +1665,28 @@ function AssistantPanel({
                   className="max-h-40 min-h-12 resize-none border-0 bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
                 />
                 <div className="flex w-full items-center justify-between gap-3">
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    multiple
+                    accept=".json,.yaml,.yml,.txt,.csv,.docx,.xlsx,.pdf,image/png,image/jpeg,image/gif,image/webp"
+                    className="hidden"
+                    onChange={(event) => {
+                      if (event.target.files) void addFiles(event.target.files);
+                      event.target.value = '';
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 rounded-lg"
+                    aria-label={t('assistant.addAttachment')}
+                    title={t('assistant.addAttachment')}
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    <Paperclip className="size-4" />
+                  </Button>
                   {open && (
                     <div
                       className="max-w-72 min-w-0 flex-1"
@@ -1496,7 +1753,7 @@ function AssistantPanel({
                         loading ||
                         stopping ||
                         deferredText !== null ||
-                        !text.trim() ||
+                        (!text.trim() && attachments.length === 0) ||
                         !modelUuid ||
                         (working && !conversation)
                       }

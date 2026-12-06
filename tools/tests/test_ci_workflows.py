@@ -74,7 +74,15 @@ class CoverageWorkflowTests(unittest.TestCase):
         targets, integration = select_core_tests(['src/langbot/pkg/command/callback.py'], False, ROOT)
         root_tests = {test.relative_to(ROOT).as_posix() for test in (ROOT / 'tests/unit_tests').glob('test_*.py')}
         self.assertEqual(
-            set(targets), root_tests | {'tests/smoke', 'tests/unit_tests/command', 'tests/unit_tests/pipeline'}
+            set(targets),
+            root_tests
+            | {
+                'tests/smoke',
+                'tests/unit_tests/command',
+                'tests/unit_tests/pipeline',
+                'tests/unit_tests/platform/test_group_command_bypass.py',
+                'tests/unit_tests/api/service/test_bot_group_commands_and_route_filters.py',
+            },
         )
         self.assertEqual(integration, ['tests/integration/pipeline'])
         self.assertEqual(
@@ -91,7 +99,6 @@ class CoverageWorkflowTests(unittest.TestCase):
 
     def test_source_changes_include_existing_root_level_regressions(self):
         for source, regression in (
-            ('src/langbot/pkg/platform/sources/matrix.py', 'tests/unit_tests/test_matrix_relogin.py'),
             (
                 'src/langbot/pkg/provider/modelmgr/requesters/litellmchat.py',
                 'tests/unit_tests/test_speech_models_api.py',

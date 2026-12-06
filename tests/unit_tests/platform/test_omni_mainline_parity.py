@@ -5,7 +5,6 @@ import base64
 import importlib
 import json
 import time
-import zlib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -252,15 +251,6 @@ async def test_shutdown_closes_client(name, cls):
     adapter = getattr(module, cls).model_construct(bot=bot, config={})
     await adapter.kill()
     bot.close.assert_awaited_once()
-
-
-def test_kook_compressed_gateway_limit(monkeypatch):
-    source = importlib.import_module('langbot.pkg.platform.sources.kook')
-    omni = importlib.import_module('langbot.pkg.platform.adapters.kook.adapter')
-    monkeypatch.setattr(source, '_KOOK_MAX_GATEWAY_MESSAGE_BYTES', 32)
-    assert json.loads(omni.KookAdapter._decode_ws_message(zlib.compress(b'{"s": 1}'))) == {'s': 1}
-    with pytest.raises(ValueError, match='size limit'):
-        omni.KookAdapter._decode_ws_message(zlib.compress(b' ' * 1000))
 
 
 @pytest.mark.asyncio

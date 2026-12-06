@@ -592,6 +592,13 @@ const enUS = {
     error:
       'This turn did not finish. Check resources and results first; send a message to go on. Changes are never retried automatically.',
     placeholder: 'Describe your application…',
+    addAttachment: 'Add attachment',
+    removeAttachment: 'Remove attachment',
+    inspectAttachments: 'Please inspect the attached file(s).',
+    dropFiles: 'Drop files to attach',
+    attachmentUnsupported:
+      'Supported: JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF, and WebP',
+    attachmentTooLarge: 'Attachment exceeds the size limit',
     send: 'Send',
   },
   sidebarGuide: {
@@ -1359,6 +1366,14 @@ const enUS = {
     mcpGlobalKeyNote:
       'You can also set a global API key in config.yaml (api.global_api_key) to use without logging in.',
     mcpClientConfigTitle: 'Example MCP client config',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'Use the lbctl command-line tool with an API key to manage bots, pipelines, Agents, models and knowledge bases from a terminal. It also works well for AI agents such as Claude Code and Codex.',
+    cliDownload: 'Download LangBot CLI',
+    cliQuickStartTitle: 'Quick start',
+    cliQuickStartDesc:
+      'After installing lbctl, put an API key from above in an environment variable to connect to this instance:',
+    cliCreatedKeyHint: 'You can also use this key with LangBot CLI (lbctl).',
     webhooks: 'Webhooks',
     createWebhook: 'Create Webhook',
     webhookName: 'Webhook Name',
@@ -1970,6 +1985,9 @@ const enUS = {
         hint: 'Received messages only, matched before routes. On a name clash, system commands win, then plugins higher in the list.',
         title: 'Commands',
         enable: 'Enable commands',
+        groupDirect: 'Reply to commands in groups without @',
+        groupDirectHint:
+          'Sending {{example}} in a group works without @-mentioning the bot. Access lists, rate limits and command permissions still apply.',
         prefixHint:
           'System and plugin commands share these prefixes, e.g. {{example}}.',
         systemHint:
@@ -2120,6 +2138,9 @@ const enUS = {
     noMatchingAdapters: 'No matching adapters found',
     legacyAdapters: 'Legacy adapters',
     legacyAdapterBadge: 'Legacy',
+    communityMaintainedBadge: 'Community maintained',
+    communityMaintainedHint:
+      'Maintained by the community, not by the LangBot team. Not covered by official testing.',
     legacyAdaptersHint:
       'Legacy adapters mainly send and receive messages and remain available for existing bot configurations.\nNew adapters connect to the same platform using events, including messages and supported friend requests or group changes, routed to processors.\nPrefer the new adapter for new bots. Existing bots can keep using legacy adapters. When switching, review connection settings and event routes; this does not upgrade your platform account.',
     adapterConfig: 'Adapter Configuration',
@@ -2209,6 +2230,7 @@ const enUS = {
     targetAgent: 'Agent',
     targetPipeline: 'Chat',
     targetDiscard: 'Discard',
+    targetCommand: 'Command',
     selectTarget: 'Select processor',
     searchTarget: 'Search processors…',
     noTargetFound: 'No compatible processors found',
@@ -2287,6 +2309,9 @@ const enUS = {
       not_matched: 'No configured route matched the event.',
     },
     routeFailure: {
+      message_policy: 'Stopped by the message policy: {{rule}}.',
+      unknown_filter_field:
+        'A condition uses a field this event does not have.',
       binding_disabled: 'This route is disabled.',
       event_pattern_mismatch: 'The event does not match this route.',
       filters_mismatch: 'The sample data does not meet the route conditions.',
@@ -2326,6 +2351,8 @@ const enUS = {
     dryRunDiagnosticSelected: '{{route}} was selected.',
     dryRunDiagnosticMatched: '{{route}} matched. {{reason}}',
     dryRunDiagnosticSkipped: '{{route}} was skipped. {{reason}}',
+    dryRunGroupRulesBypassed:
+      'A registered command: answered in groups without @ (group response rules skipped).',
     eventCustom: 'Custom event',
     eventWildcard: 'All events',
     eventNamespaceWildcard: '{{namespace}}.*',

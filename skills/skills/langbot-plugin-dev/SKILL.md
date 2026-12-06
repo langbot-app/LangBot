@@ -55,6 +55,23 @@ Plugins must not write data they need to keep to the filesystem: no files under 
 
 Values are bytes (serialize JSON yourself) and limited to 10 MiB each by default. Only scratch files may touch disk, through `tempfile`, deleted within the same call. When fixing or reviewing a plugin, treat `open(..., "w")`, `Path.write_*`, `sqlite3` and similar on non-temp paths as a bug and migrate it to the storage APIs. Details: "Persistence Rules" in `apis/common.mdx`.
 
+## Lifecycle, Config and Background Work
+
+Uncertified plugins (marketplace, GitHub, local upload) run **dedicated**: one worker process per installation. Certified (`stateless-v1`) plugins run **shared**. This decides what is allowed:
+
+| | Dedicated (default) | Shared (certified) |
+| --- | --- | --- |
+| `get_config()` in `initialize()` | yes (SDK >= 0.7.30 Runtime) | no current installation; read config in handlers |
+| Background `asyncio` task calling `send_message` etc. after a handler returns | yes (SDK >= 0.7.30 Runtime) | no: `Plugin invocation has ended` |
+| Config saved by a user | plugin restarts, `initialize()` runs again | new config arrives with the next call |
+
+- Polling / scheduled pushes: start one task in `initialize()`, keep its reference, re-read `get_config()` every round, `try/except` every round, sleep at the end. Do not add your own restart or cleanup logic; the task dies with the process.
+- Webhook callers with short deadlines (Sentry: 1 s): verify the caller, start the send as a background task, return `202`. Certified plugins must send before returning.
+- Webhook URLs contain the installation UUID: a reinstall changes them, so external systems must be updated (token query included).
+- Proactive `send_message` is subject to platform rules (QQ Official bots restrict proactive group messages); have the user send one test push before relying on it.
+
+Copy-ready examples: "Background work" in `references/sdk-pitfalls.md`; author docs: `apis/common.mdx` ("Background Tasks and Scheduled Pushes"), `components/webhook.mdx`, `../certified-plugins.mdx`.
+
 ## Permissions
 
 Declare installation permissions in the plugin manifest `spec.permissions` (`workspace_operations` and `capabilities`). Request the minimum; high-risk operations are flagged to the confirming member. Runner component permissions do not accept workspace operation grants. An empty declaration denies global access; an absent declaration uses legacy compatibility mode and never grants Workspace operations. New installs, and permissions added by an upgrade, need member confirmation in WebUI; an API key cannot grant permissions. Details: `docs/en/plugin/dev/permissions.mdx`.
@@ -82,5 +99,5 @@ For official plugins under `plugins/`, keep each plugin's dependencies and tests
 
 ## References
 
-- `references/sdk-pitfalls.md`: verified SDK gotchas (MessageChain iteration, `invoke_llm` arguments, `prevent_default` vs `prevent_postorder`, component YAML shape, import paths), Chat event table, config field types, EventListener-only pattern.
+- `references/sdk-pitfalls.md`: verified SDK gotchas (MessageChain iteration, `invoke_llm` arguments, `prevent_default` vs `prevent_postorder`, component YAML shape, import paths), Chat event table, config field types, EventListener-only pattern, background polling and webhook push examples.
 - `references/testing.md`: Chat WebSocket testing, group trigger rules, restart timing, debugging checklist.

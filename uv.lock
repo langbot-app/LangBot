@@ -2114,7 +2114,7 @@ wheels = [
 
 [[package]]
 name = "langbot"
-version = "4.11.9"
+version = "4.12.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiocqhttp" },
@@ -2324,7 +2324,7 @@ dev = [
 
 [[package]]
 name = "langbot-plugin"
-version = "0.7.28"
+version = "0.7.30"
 source = { editable = "sdk" }
 dependencies = [
     { name = "aiofiles" },

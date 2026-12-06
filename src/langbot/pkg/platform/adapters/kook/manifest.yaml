@@ -18,6 +18,7 @@ metadata:
     ja: https://link.langbot.app/ja/platforms/kook
 
 spec:
+  community_maintained: true
   categories:
     - global
   help_links:

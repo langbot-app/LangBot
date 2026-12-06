@@ -1,0 +1,30 @@
+# Welcome to LangBot Documentation
+
+> LangBot is an open-source LLM bot platform connecting Discord, Telegram, WeChat, Slack and more to GPT, Claude, Gemini, DeepSeek and Dify. Start here.
+
+LangBot is an **open-source, production-grade**, LLM-native instant messaging bot platform. It connects large language models — OpenAI, Anthropic, Gemini, DeepSeek and more — and Agent platforms like Dify, Coze and n8n to mainstream messaging platforms including Discord, Telegram, Slack, QQ, WeChat, WeCom, Lark and DingTalk. With built-in Agent, RAG knowledge base, MCP, Skills and a code sandbox, plus an out-of-the-box web management panel, you can get your AI bot online in minutes — no hand-written config files required.
+
+## What You Can Build
+- **AI customer service / enterprise assistant**: deploy a knowledge-base-backed AI agent to Slack, Discord, Lark, WeCom or DingTalk to answer customer and employee questions automatically.
+- **Community operations**: provide AI-powered Q&A, content moderation and interaction in Discord, Telegram and QQ groups.
+- **Workflow integration**: plug your existing Dify / n8n / Coze workflows straight into chat platforms — no need to rewrite business logic.
+- **Multi-platform reach**: one bot covers every platform, managed centrally from a unified panel.
+
+## Build an IM Bot with the Workspace Assistant
+In your Workspace, describe the result to the assistant in the bottom right corner. For example: “Build a knowledge-base assistant for my Lark group that replies only when mentioned.” The assistant checks existing models, adapters, Agents/Pipelines and plugins. When a knowledge engine, LocalAgent or another required capability is missing, it searches the Marketplace, proposes installation and continues configuration afterward. It asks you to choose the bot's model, then creates the required resources and connects the message route. The model used for the management conversation is a separate choice.
+Review the exact arguments before confirming each plugin installation, permission change or resource creation. Installation may continue in the background; resume the same conversation when it finishes. Complete platform QR scanning, OAuth authorization and secret entry in the bot configuration page linked by the assistant. Do not send credentials in chat. Finally, send a real message on the IM platform to verify the connection and reply; configuration checks alone do not establish that the bot works end to end.
+The assistant keeps the full conversation and operation history while condensing older context for the model. A fixed 16-step limit no longer interrupts the task. If it repeats the same check several times, it pauses with progress saved so you can continue in the same conversation. It can read installed Workspace skills when relevant; repository operation skills can be previewed and installed after your confirmation.
+You can drag JSON, YAML, TXT, CSV, DOCX, XLSX or PDF files, or PNG, JPEG, GIF and WebP images, into the composer, or select them with the paperclip beside the model selector. Text and documents are sent as extracted text; images are previewed and sent as image content to the selected model. Each message supports up to five attachments and 10 MiB total; text files are limited to 1 MiB and documents and images to 5 MiB each. DOCX, XLSX (legacy XLS is not supported), and unencrypted PDFs up to 100 pages are supported. Office macros and formulas are not executed. PDFs and Office files are sent as extracted text, not rendered pages or sheets.
+
+## Start Here
+Follow this path to get familiar with LangBot, then explore the guides relevant to your needs.
+1. **Explore features and platforms**: read the feature overview and platform support to see whether LangBot fits your use case.
+2. **Choose how to deploy**: use LangBot Cloud (https://space.langbot.app/cloud) without managing your own server, or self-host with the one-line install (recommended) or Docker Compose.
+3. **Connect bots and models**: see bot configuration, model configuration, and Chats to learn how messaging platforms connect to AI capabilities.
+4. **Add more capabilities**: extend your bot with knowledge bases, plugins, MCP, and Skills.
+5. **Explore examples or contribute**: find ideas in practical articles, or read about plugin development and core development setup.
+If you run into problems, check troubleshooting or ask the community.
+Copy the prompt below into your AI assistant. It starts with the official documentation and adapts its help to your environment and goals.
+```text
+Read https://langbot.app/llms.txt first and follow its official guidance to help me deploy and use LangBot, install the LangBot CLI, and configure and manage my instance with the CLI. Adapt to my goals and environment, reuse an existing instance when possible, and verify a real message and reply on my target messaging platform. Respond in English.
+```

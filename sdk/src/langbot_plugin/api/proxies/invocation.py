@@ -150,7 +150,15 @@ def bind_invocation(
     *,
     config: Mapping[str, Any] | None = None,
     binding: InstallationBinding | None = None,
+    revocable: bool = True,
 ):
+    """Bind host authority to the current task (and tasks it creates).
+
+    ``revocable=False`` keeps that authority valid after the scope exits, for
+    a process that serves exactly one installation (a dedicated worker):
+    background tasks it starts keep working, and there is no other tenant to
+    isolate them from.
+    """
     invocation = Invocation(
         handler,
         api,
@@ -161,7 +169,8 @@ def bind_invocation(
     try:
         yield
     finally:
-        invocation.active = False
+        if revocable:
+            invocation.active = False
         _current.reset(token)
 
 

@@ -554,6 +554,13 @@ const zhHant = {
     error:
       '本輪未完成。請先檢查資源和操作結果，再傳訊息繼續；系統不會自動重試變更。',
     placeholder: '描述你想建構的應用…',
+    addAttachment: '新增附件',
+    removeAttachment: '移除附件',
+    inspectAttachments: '請查看附件。',
+    dropFiles: '放開以新增附件',
+    attachmentUnsupported:
+      '支援 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 和 PNG/JPEG/GIF/WebP 圖片',
+    attachmentTooLarge: '附件超出大小限制',
     send: '傳送',
   },
   sidebarGuide: {
@@ -1277,6 +1284,14 @@ const zhHant = {
     mcpGlobalKeyNote:
       '也可在 config.yaml 中設定全域 API 金鑰（api.global_api_key），無需登入即可使用。',
     mcpClientConfigTitle: 'MCP 用戶端設定範例',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      '使用 lbctl 命令列工具，憑 API 金鑰在終端機中管理 Bot、流程、Agent、模型和知識庫，也適合交給 Claude Code、Codex 等 AI 助手呼叫。',
+    cliDownload: '下載 LangBot CLI',
+    cliQuickStartTitle: '快速開始',
+    cliQuickStartDesc:
+      '安裝 lbctl 後，將上方建立的 API 金鑰放入環境變數，即可連線目前實例：',
+    cliCreatedKeyHint: '這個金鑰也可以直接用於 LangBot CLI（lbctl）。',
     webhooks: 'Webhooks',
     createWebhook: '建立 Webhook',
     webhookName: 'Webhook 名稱',
@@ -1864,6 +1879,9 @@ const zhHant = {
         hint: '只對收到的訊息生效，先於路由規則比對。同名時系統指令優先，其次是插件列表中靠前的插件。',
         title: '指令',
         enable: '啟用指令',
+        groupDirect: '群組裡直接發指令就回覆',
+        groupDirectHint:
+          '群組裡直接發 {{example}} 就會回覆，不用 @ 機器人。黑白名單、限速和指令權限照常生效。',
         prefixHint: '系統指令和插件指令都用這些前綴，例如 {{example}}。',
         systemHint: 'LangBot 內建的指令，如 /help、/new、/stop。',
         pluginTitle: '插件指令',
@@ -2000,6 +2018,9 @@ const zhHant = {
     noMatchingAdapters: '找不到符合條件的適配器',
     legacyAdapters: '舊版適配器',
     legacyAdapterBadge: '過時',
+    communityMaintainedBadge: '社群維護',
+    communityMaintainedHint:
+      '由社群維護，LangBot 官方不負責維護，也不在官方測試範圍內。',
     legacyAdaptersHint:
       '舊版主要用於訊息收發，保留以相容現有機器人設定。\n新版是同一平台的事件驅動接入，除訊息外，也可處理平台支援的好友請求、群成員變化等事件，透過事件路由交給處理器。\n新建機器人優先選新版。現有機器人可繼續使用舊版；切換時請依新版要求檢查連線參數和事件路由，並非直接升級平台帳號。',
     adapterConfig: '適配器設定',
@@ -2081,6 +2102,7 @@ const zhHant = {
     targetAgent: 'Agent',
     targetPipeline: '聊天',
     targetDiscard: '丟棄',
+    targetCommand: '命令',
     selectTarget: '選擇處理器',
     searchTarget: '搜索處理器…',
     noTargetFound: '未找到兼容處理器',
@@ -2156,6 +2178,8 @@ const zhHant = {
       not_matched: '沒有已配置路由命中此事件。',
     },
     routeFailure: {
+      message_policy: '被訊息策略攔下：{{rule}}。',
+      unknown_filter_field: '條件裡用了這個事件沒有的欄位。',
       binding_disabled: '此路由已禁用。',
       event_pattern_mismatch: '事件與此路由不匹配。',
       filters_mismatch: '示例資料不滿足路由條件。',
@@ -2193,6 +2217,8 @@ const zhHant = {
     dryRunDiagnosticSelected: '已選擇{{route}}。',
     dryRunDiagnosticMatched: '{{route}}已命中。{{reason}}',
     dryRunDiagnosticSkipped: '{{route}}已跳過。{{reason}}',
+    dryRunGroupRulesBypassed:
+      '這是已註冊的命令，群組裡不用 @ 也會回覆（群組回應規則已略過）。',
     eventCustom: '自定義事件',
     eventWildcard: '全部事件',
     eventNamespaceWildcard: '{{namespace}}.*',

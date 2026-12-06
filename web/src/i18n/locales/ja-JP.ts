@@ -597,6 +597,13 @@ const jaJP = {
     error:
       'このターンは完了しませんでした。リソースと結果を確認してからメッセージを送って続けてください。変更は自動では再試行されません。',
     placeholder: '作りたいアプリを説明…',
+    addAttachment: '添付ファイルを追加',
+    removeAttachment: '添付ファイルを削除',
+    inspectAttachments: '添付ファイルを確認してください。',
+    dropFiles: 'ドロップして添付',
+    attachmentUnsupported:
+      'JSON、YAML、TXT、CSV、DOCX、XLSX、PDF、PNG、JPEG、GIF、WebP に対応しています',
+    attachmentTooLarge: '添付ファイルのサイズが上限を超えています',
     send: '送信',
   },
   sidebarGuide: {
@@ -1363,6 +1370,14 @@ const jaJP = {
     mcpGlobalKeyNote:
       'config.yaml にグローバル API キー（api.global_api_key）を設定すると、ログインなしで使用できます。',
     mcpClientConfigTitle: 'MCP クライアント設定の例',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'コマンドラインツール lbctl と API キーで、ターミナルから Bot、パイプライン、Agent、モデル、ナレッジベースを管理できます。Claude Code や Codex などの AI エージェントからの利用にも向いています。',
+    cliDownload: 'LangBot CLI をダウンロード',
+    cliQuickStartTitle: 'クイックスタート',
+    cliQuickStartDesc:
+      'lbctl をインストールしたら、上で作成した API キーを環境変数に設定して、このインスタンスに接続します：',
+    cliCreatedKeyHint: 'このキーは LangBot CLI（lbctl）でもそのまま使えます。',
     webhooks: 'Webhooks',
     createWebhook: 'Webhook を作成',
     webhookName: 'Webhook 名',
@@ -1978,6 +1993,9 @@ const jaJP = {
         hint: '受信メッセージのみが対象で、ルートより先に判定します。名前が重なる場合はシステムコマンドが優先され、次にリストの上にあるプラグインです。',
         title: 'コマンド',
         enable: 'コマンドを有効化',
+        groupDirect: 'グループでは @ なしでコマンドに応答',
+        groupDirectHint:
+          'グループで {{example}} を送るだけで、ボットを @ しなくても応答します。ブラック/ホワイトリスト、レート制限、コマンド権限はそのまま適用されます。',
         prefixHint:
           'システムコマンドとプラグインコマンドは同じプレフィックスを使います（例：{{example}}）。',
         systemHint:
@@ -2128,6 +2146,9 @@ const jaJP = {
     noMatchingAdapters: '一致するアダプターが見つかりません',
     legacyAdapters: '旧式アダプター',
     legacyAdapterBadge: '旧式',
+    communityMaintainedBadge: 'コミュニティ',
+    communityMaintainedHint:
+      'コミュニティが保守しています。LangBot チームは保守せず、公式テストの対象外です。',
     legacyAdaptersHint:
       '旧版は主にメッセージ送受信用で、既存の設定との互換性のために残されています。\n新版は同じプラットフォームにイベント方式で接続し、対応する友達申請やグループの変化も処理器へ振り分けます。\n新規ボットには新版を推奨します。既存ボットは旧版を継続利用できます。切り替え時は接続設定とイベントルートを確認してください。アカウントの更新ではありません。',
     adapterConfig: 'アダプター設定',
@@ -2217,6 +2238,7 @@ const jaJP = {
     targetAgent: 'Agent',
     targetPipeline: 'チャット',
     targetDiscard: '破棄',
+    targetCommand: 'コマンド',
     selectTarget: 'プロセッサーを選択',
     searchTarget: 'プロセッサーを検索…',
     noTargetFound: '対応するプロセッサーが見つかりません',
@@ -2295,6 +2317,9 @@ const jaJP = {
       not_matched: '設定済みルートに一致しませんでした。',
     },
     routeFailure: {
+      message_policy: 'メッセージポリシーで止められました：{{rule}}。',
+      unknown_filter_field:
+        'このイベントにないフィールドが条件に使われています。',
       binding_disabled: 'このルートは無効です。',
       event_pattern_mismatch: 'イベントがこのルートに一致しません。',
       filters_mismatch: 'サンプルデータがルート条件を満たしていません。',
@@ -2334,6 +2359,8 @@ const jaJP = {
     dryRunDiagnosticSelected: '{{route}}を選択しました。',
     dryRunDiagnosticMatched: '{{route}}が一致しました。{{reason}}',
     dryRunDiagnosticSkipped: '{{route}}をスキップしました。{{reason}}',
+    dryRunGroupRulesBypassed:
+      '登録済みのコマンドのため、グループでも @ なしで応答します（グループ応答ルールはスキップ）。',
     eventCustom: 'カスタムイベント',
     eventWildcard: 'すべてのイベント',
     eventNamespaceWildcard: '{{namespace}}.*',

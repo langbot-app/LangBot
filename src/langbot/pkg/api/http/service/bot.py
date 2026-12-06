@@ -10,7 +10,12 @@ import sqlalchemy
 from ....core import app
 from ....discover import engine
 from ....command import processor as command_processor
-from ....command.permissions import PERMISSION_FIELDS, normalize_permissions
+from ....command.permissions import (
+    GROUP_BYPASS_FIELD,
+    RETAINED_FIELDS,
+    commands_bypass_group_rules,
+    normalize_permissions,
+)
 from ....entity.persistence import agent as persistence_agent
 from ....entity.persistence import bot as persistence_bot
 from ....entity.persistence import pipeline as persistence_pipeline
@@ -237,8 +242,16 @@ class BotService:
                 return str(val)
         return None
 
-    @staticmethod
-    def _build_dry_run_event(event_type: str, event_data: typing.Any, context: typing.Any) -> dict[str, typing.Any]:
+    @classmethod
+    def _build_dry_run_event(
+        cls, event_type: str, event_data: typing.Any, context: typing.Any, bot_uuid: str = ''
+    ) -> dict[str, typing.Any]:
+        """Turn preview input into the event data runtime route filters see.
+
+        A ``message.received`` sample may give only ``message_text`` (and
+        ``is_at_bot``); it gets the ``message_chain`` a real event carries, so
+        ``_augment_event_data`` derives the virtual fields exactly as at runtime.
+        """
         event: dict[str, typing.Any] = {}
         if isinstance(event_data, dict):
             event.update(event_data)
@@ -246,11 +259,18 @@ class BotService:
             raise ValueError('event_data must be an object')
         event['type'] = event_type
 
-        if context is None:
-            return event
-        if not isinstance(context, dict):
+        if context is not None and not isinstance(context, dict):
             raise ValueError('context must be an object')
-        event['context'] = context
+        if event_type == 'message.received' and not event.get('message_chain'):
+            chain: list[dict[str, typing.Any]] = []
+            if event.get('is_at_bot'):
+                account = cls._extract_dry_run_bot_account_id(context, event) or bot_uuid
+                event['bot_account_id'] = account
+                chain.append({'type': 'At', 'target': account})
+            chain.append({'type': 'Plain', 'text': str(event.get('message_text') or '')})
+            event['message_chain'] = chain
+        if context is not None:
+            event['context'] = context
         return event
 
     @staticmethod
@@ -363,7 +383,7 @@ class BotService:
             raise Exception('Bot not found')
 
         try:
-            event = self._build_dry_run_event(event_type, event_data, context)
+            event = self._build_dry_run_event(event_type, event_data, context, bot_uuid)
             bindings = (
                 self._normalize_dry_run_bindings(event_bindings)
                 if event_bindings is not None
@@ -390,19 +410,35 @@ class BotService:
             bindings,
             event,
             event_type,
-            bot_account_id=self._extract_dry_run_bot_account_id(context, event_data),
+            bot_account_id=self._extract_dry_run_bot_account_id(context, event),
+            strict_fields=True,
         )
         if event_type == 'message.received' and (bot.get('message_policy') or (selected_binding or {}).get('policy')):
-            blocked, command = await self._preview_message_policy(
+            blocked, command, bypassed = await self._preview_message_policy(
                 tenant_context, bot_uuid, bot, selected_binding, event
             )
+            command_name = None
             if command:
-                selected_binding = dict(selected_binding or {}, target_type='plugin_command', target_uuid=command)
+                command = dict(command)
+                command_name = command.pop('target_name', None)
+                selected_binding = dict(selected_binding or {}, **command)
+            if bypassed:
+                diagnostic_steps = [
+                    *diagnostic_steps,
+                    {
+                        'step': 'message_policy',
+                        'matched': True,
+                        'group_rules': 'bypassed_by_command',
+                        'reason': 'Group respond rules skipped: registered command '
+                        '(command_settings.group_bypass_respond_rules)',
+                    },
+                ]
             if blocked:
                 reason = message_policy_schema.drop_reason(bot_uuid, selected_binding, blocked)
                 return self._diagnostic_result(
                     matched=False,
                     binding=selected_binding,
+                    target_name=command_name,
                     failure_code='message_policy',
                     reason=reason,
                     diagnostic_steps=[
@@ -416,13 +452,25 @@ class BotService:
                     ],
                 )
             if command:
-                return self._diagnostic_result(
+                result = self._diagnostic_result(
                     matched=True,
                     binding=selected_binding,
+                    target_name=command_name,
                     reason='Registered command matched',
                     diagnostic_steps=diagnostic_steps,
                 )
+                if bypassed:
+                    result['group_rules'] = 'bypassed_by_command'
+                return result
         if selected_binding is None:
+            unknown = [step for step in diagnostic_steps if step.get('failure_code') == 'unknown_filter_field']
+            if unknown:
+                return self._diagnostic_result(
+                    matched=False,
+                    failure_code='unknown_filter_field',
+                    reason=unknown[0]['reason'],
+                    diagnostic_steps=diagnostic_steps,
+                )
             return self._diagnostic_result(
                 matched=False,
                 failure_code=self.FAILURE_ROUTE_NOT_FOUND,
@@ -646,11 +694,18 @@ class BotService:
         existing binding by id but omits ``policy`` keeps the stored override,
         so clients unaware of policies cannot drop one by saving routes; an
         explicit ``null`` removes it.
+
+        Filters may only name fields the route's events have
+        (``RuntimeBot.route_filter_fields``); a stored route whose filters are
+        unchanged is accepted as is.
         """
+        from ....platform.botmgr import RuntimeBot
+
         if not bindings:
             return []
 
         current_policies: dict[str, typing.Any] = {}
+        current_filters: dict[str, typing.Any] = {}
         if isinstance(current_bindings, str):
             try:
                 current_bindings = json.loads(current_bindings)
@@ -659,6 +714,8 @@ class BotService:
         for binding in current_bindings if isinstance(current_bindings, list) else []:
             if isinstance(binding, dict) and binding.get('id') and isinstance(binding.get('policy'), dict):
                 current_policies[str(binding['id'])] = binding['policy']
+            if isinstance(binding, dict) and binding.get('id'):
+                current_filters[str(binding['id'])] = binding.get('filters') or []
 
         pipeline_uuids = set()
         agent_uuids = set()
@@ -736,12 +793,21 @@ class BotService:
                 raise ValueError(f'Unsupported event binding target type: {target_type}')
 
             binding_id = raw_binding.get('id') or str(uuid.uuid4())
+            filters = raw_binding.get('filters') or []
+            unknown = RuntimeBot.unknown_filter_fields({'event_pattern': event_pattern, 'filters': filters})
+            # A stored route saved before filter fields were checked stays
+            # writable while its filters are unchanged.
+            if unknown and current_filters.get(str(binding_id)) != filters:
+                raise ValueError(
+                    f'event_bindings[{index}].filters: '
+                    + RuntimeBot.describe_unknown_filter_fields(unknown, event_pattern)
+                )
             item = {
                 'id': binding_id,
                 'event_pattern': event_pattern,
                 'target_type': target_type,
                 'target_uuid': target_uuid,
-                'filters': raw_binding.get('filters') or [],
+                'filters': filters,
                 'priority': int(raw_binding.get('priority') or 0),
                 'enabled': bool(raw_binding.get('enabled', True)),
                 'description': raw_binding.get('description') or '',
@@ -908,7 +974,10 @@ class BotService:
         command = None
         text = None
         settings = bot.get('command_settings') or {}
-        if settings.get('enabled', True) and str(chain).startswith(tuple(settings.get('prefixes') or ['/'])):
+        # Commands match on the plain text, so ``@bot /help`` still counts (same as runtime).
+        plain = ''.join(item.text for item in chain if isinstance(item, message.Plain)).strip()
+        prefixes = tuple(p for p in (settings.get('prefixes') or ['/']) if isinstance(p, str) and p) or ('/',)
+        if settings.get('enabled', True) and plain.startswith(prefixes):
             live_bot = self.ap.platform_mgr.find_runtime_bot(query._execution_context, bot_uuid)
             if live_bot is not None:
                 sample = MessageReceivedEvent(
@@ -920,13 +989,30 @@ class BotService:
                 query._listener_plugins = message_policy_schema.enabled_plugins(policy)
                 object.__setattr__(sample, '_entry_query', query)
                 await self.ap.plugin_connector.require_workspace_context(context)
+                # Same order as runtime: system and plugin commands, then workflow commands.
                 match = await live_bot._match_plugin_command(sample)
                 if match:
-                    command, text = f'{match[0]}/{match[1]}', match[2]
+                    command = {
+                        'target_type': 'plugin_command',
+                        'target_uuid': f'{match[0]}/{match[1]}',
+                        'target_name': f'/{match[1]}',
+                    }
+                    text = match[2]
+                else:
+                    workflow_match = await live_bot._match_workflow_command(sample)
+                    if workflow_match:
+                        workflow, trigger, text, _ = workflow_match
+                        command = {
+                            'id': f'command:{trigger["name"]}',
+                            'target_type': 'workflow',
+                            'target_uuid': workflow['uuid'],
+                            'target_name': f'/{trigger["name"]}',
+                        }
         if not command and binding.get('target_type') not in {'agent', 'pipeline', 'workflow'}:
-            return None, None
-        async with runtime.admit(query, text, preview=True) as blocked:
-            return blocked, command
+            return None, None, False
+        skip = bool(command) and commands_bypass_group_rules(settings)
+        async with runtime.admit(query, text, preview=True, skip_group_rules=skip) as blocked:
+            return blocked, command, bool(not blocked and getattr(query, '_group_rules_bypassed', False))
 
     async def get_plugin_registrations(self, context, bot_uuid, route_id=None, *, include_disabled=False):
         """Return the events and commands each plugin registers.
@@ -1239,6 +1325,9 @@ class BotService:
             bot_data['event_bindings'] = await self._normalize_event_bindings(context, bot_data['event_bindings'])
         bot_data.setdefault('plugin_processors', [])
         bot_data.setdefault('command_settings', {'enabled': True, 'prefixes': ['/'], 'processors': []})
+        # New bots answer group commands without @; bots created before the
+        # setting existed have no key and keep requiring the group rules.
+        bot_data['command_settings'].setdefault(GROUP_BYPASS_FIELD, True)
         bot_data.setdefault('message_policy', message_policy_schema.default_policy())
         # The column is NOT NULL; a caller that omits the optional description
         # must not get a 500 from the database constraint.
@@ -1271,7 +1360,7 @@ class BotService:
             current_bindings = (stored or {}).get('event_bindings')
             if isinstance(bot_data.get('command_settings'), dict):
                 existing = (stored or {}).get('command_settings') or {}
-                retained = {key: existing[key] for key in PERMISSION_FIELDS if key in existing}
+                retained = {key: existing[key] for key in RETAINED_FIELDS if key in existing}
                 bot_data = {**bot_data, 'command_settings': retained | bot_data['command_settings']}
             if 'message_policy' in bot_data:
                 bot_data = {
@@ -1426,7 +1515,7 @@ class BotService:
             raise ApplicationAPIException(conflict)
         before = matches[0]
         changed = dict(before, target_type=target_type, target_uuid=target_uuid.strip())
-        if not await self._normalize_event_bindings(context, [changed]):
+        if not await self._normalize_event_bindings(context, [changed], current_bindings=routes):
             raise ValueError('Invalid event binding')
         different = changed != before
         if different and not dry_run:

@@ -1099,7 +1099,7 @@ async def test_plugin_handler_forwards_runner_tool_envelope():
                 "tool_name": "weather",
                 "parameters": {"city": "Shanghai"},
             },
-            180.0,
+            86400.0,
         )
     ]
 
@@ -1236,6 +1236,69 @@ async def test_tool_cancellation_reaches_box_only_for_run_calls(
         for task in (target, sibling):
             task.cancel()
         await asyncio.gather(target, sibling, return_exceptions=True)
+        actions = [task for handler in handlers for task in handler._action_tasks]
+        for task in actions:
+            task.cancel()
+        await asyncio.gather(*actions, return_exceptions=True)
+        for task in loops:
+            task.cancel()
+        await asyncio.gather(*loops, return_exceptions=True)
+
+
+@pytest.mark.parametrize("deadline", [True, False])
+async def test_runner_tool_call_outlives_legacy_ceiling_within_run_deadline(
+    monkeypatch, deadline
+):
+    """Plugin proxy -> Runtime relay -> Host over real protocol connections.
+
+    The legacy 180s ceilings are shrunk to 0.3s and the Host tool takes 0.8s:
+    a run with a longer deadline must still get the result (#2162), while a
+    run without a deadline keeps the legacy ceiling.
+    """
+    from langbot_plugin.api.proxies.runner import resources as runner_resources
+
+    monkeypatch.setattr(plugin_handler_module, "LONG_RUNNING_OPERATION_TIMEOUT", 0.3)
+    monkeypatch.setattr(
+        runner_resources, "RUNNER_TOOL_CALL_TIMEOUT_WITHOUT_DEADLINE", 0.3
+    )
+    relay, _manager, _control = _handler()
+    caller, control, host = (Handler(ProtocolConnection()) for _ in range(3))
+    relay.context.control_handler = control
+    handlers = [caller, relay, control, host]
+    for left, right in ((caller, relay), (control, host)):
+        left.conn.send = right.conn.incoming.put
+        right.conn.send = left.conn.incoming.put
+
+    @host.action(PluginToRuntimeAction.CALL_TOOL)
+    async def call_tool(data):
+        await asyncio.sleep(0.8)
+        return ActionResponse.success({"result": {"done": data["tool_name"]}})
+
+    ctx = RunnerContext.model_validate(
+        {
+            "run_id": "run-long-tool",
+            "trigger": {"type": "user_message"},
+            "event": {
+                "event_id": "e",
+                "event_type": "message.received",
+                "source": "test",
+            },
+            "input": {"content": "test"},
+            "delivery": {"surface": "test"},
+            "runtime": {"deadline_at": time.time() + 5 if deadline else None},
+            "resources": {"tools": [{"tool_name": "slow", "operations": ["call"]}]},
+        }
+    )
+    proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=caller)
+    loops = [asyncio.create_task(handler.run()) for handler in handlers]
+    try:
+        call = asyncio.wait_for(proxy.call_tool("slow", {}), 3)
+        if deadline:
+            assert await call == {"done": "slow"}
+        else:
+            with pytest.raises(Exception):
+                await call
+    finally:
         actions = [task for handler in handlers for task in handler._action_tasks]
         for task in actions:
             task.cancel()

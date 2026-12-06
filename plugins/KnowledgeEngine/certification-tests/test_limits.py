@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from test_shared_state import load_plugin, bind, StorageFixture, CONNECTORS
+from test_shared_state import load_plugin, bind, StorageFixture
 
 
 @pytest.mark.asyncio
@@ -51,28 +51,6 @@ async def test_parser_rejects_oversized_input_before_decode():
     from components.knowledge_engine.parser import FileParser
     with pytest.raises(ValueError, match='limit'):
         await FileParser().parse(b'x' * (16 * 1024 * 1024 + 1), 'doc.txt')
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('name', CONNECTORS)
-async def test_connector_storage_failure_is_not_missing_and_refuses_mutations(name):
-    pc, ec = load_plugin(name)
-    store = StorageFixture()
-    engine = ec()
-    engine.plugin = bind(pc, store)
-    store.fail = True
-    # Unreadable fence state is "unknown", never "unfenced": the mutation is
-    # refused with the Host failure instead of being dispatched.
-    with pytest.raises(RuntimeError, match='offline'):
-        await engine.delete_document('kb', 'doc')
-    with pytest.raises(RuntimeError, match='offline'):
-        await engine.on_knowledge_base_create('kb', {})
-    assert not store.data
-    # The unreadable state is not cached either: once Host storage answers, the
-    # same mutation is retried and proceeds rather than staying refused.
-    store.fail = False
-    await engine.on_knowledge_base_create('kb', {})
-    assert store.data
 
 
 @pytest.mark.asyncio

@@ -7,6 +7,9 @@ import typing
 import asyncio
 import traceback
 import base64
+import html
+import re
+import urllib.parse
 import json
 import os
 from urllib.parse import urlparse
@@ -140,14 +143,45 @@ class MatrixMessageConverter(abstract_platform_adapter.AbstractMessageConverter)
         return components
 
     @staticmethod
+    def _bot_mention(event: nio.RoomMessageText, bot_user_id: str) -> tuple[bool, str]:
+        """Return whether ``event`` mentions the bot, and the pill display name when it has one.
+
+        Checked in order: ``m.mentions.user_ids``, a ``matrix.to`` link to the bot
+        in ``formatted_body`` (Element pills), then the MXID in the plain body.
+        """
+        if not bot_user_id:
+            return False, ''
+        content = (getattr(event, 'source', None) or {}).get('content') or {}
+        formatted = getattr(event, 'formatted_body', None) or content.get('formatted_body') or ''
+        spellings = {bot_user_id, urllib.parse.quote(bot_user_id, safe=':'), urllib.parse.quote(bot_user_id, safe='')}
+        targets = '|'.join(re.escape(value) for value in spellings)
+        link = re.search(
+            rf'<a\s[^>]*href=["\']https://matrix\.to/#/(?:{targets})["\'][^>]*>(.*?)</a>',
+            formatted,
+            re.IGNORECASE | re.DOTALL,
+        )
+        pill_name = html.unescape(re.sub(r'<[^>]+>', '', link.group(1))).strip() if link else ''
+        mentions = content.get('m.mentions')
+        user_ids = mentions.get('user_ids') if isinstance(mentions, dict) else None
+        mentioned = (
+            (isinstance(user_ids, list) and bot_user_id in user_ids) or link is not None or bot_user_id in event.body
+        )
+        return mentioned, pill_name
+
+    @staticmethod
     async def target2yiri(event: nio.RoomMessageText | nio.RoomMessageImage, client: nio.AsyncClient, bot_user_id: str):
         message_components = []
 
         if isinstance(event, nio.RoomMessageText):
             text = event.body
-            if bot_user_id and bot_user_id in text:
+            mentioned, pill_name = MatrixMessageConverter._bot_mention(event, bot_user_id)
+            if mentioned:
                 message_components.append(platform_message.At(target=bot_user_id))
-                text = text.replace(bot_user_id, '').strip()
+                if bot_user_id in text:
+                    text = text.replace(bot_user_id, '').strip()
+                elif pill_name and text.startswith(pill_name):
+                    # Element writes a mention pill as "<display name>: " in the plain body.
+                    text = text[len(pill_name) :].lstrip(':').strip()
             message_components.append(platform_message.Plain(text=text))
 
         elif isinstance(event, nio.RoomMessageImage):

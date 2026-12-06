@@ -575,6 +575,13 @@ const thTH = {
     error:
       'รอบนี้ไม่เสร็จ ตรวจสอบทรัพยากรและผลลัพธ์ก่อน แล้วส่งข้อความเพื่อทำต่อ ระบบจะไม่ลองเปลี่ยนแปลงซ้ำเอง',
     placeholder: 'อธิบายแอปที่คุณต้องการ…',
+    inspectAttachments: 'โปรดตรวจสอบไฟล์แนบ',
+    addAttachment: 'เพิ่มไฟล์แนบ',
+    removeAttachment: 'นำไฟล์แนบออก',
+    dropFiles: 'วางไฟล์เพื่อแนบ',
+    attachmentUnsupported:
+      'รองรับ JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF และ WebP',
+    attachmentTooLarge: 'ไฟล์แนบมีขนาดเกินกำหนด',
     send: 'ส่ง',
   },
   sidebarGuide: {
@@ -1330,6 +1337,14 @@ const thTH = {
     mcpGlobalKeyNote:
       'คุณยังตั้ง API key ส่วนกลางใน config.yaml (api.global_api_key) เพื่อใช้โดยไม่ต้องเข้าสู่ระบบได้',
     mcpClientConfigTitle: 'ตัวอย่างการตั้งค่าไคลเอนต์ MCP',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'ใช้เครื่องมือบรรทัดคำสั่ง lbctl กับ API Key เพื่อจัดการบอท ไปป์ไลน์ Agent โมเดล และฐานความรู้จากเทอร์มินัล และเหมาะกับเอเจนต์ AI อย่าง Claude Code และ Codex',
+    cliDownload: 'ดาวน์โหลด LangBot CLI',
+    cliQuickStartTitle: 'เริ่มต้นอย่างรวดเร็ว',
+    cliQuickStartDesc:
+      'หลังติดตั้ง lbctl ให้ใส่ API Key จากด้านบนในตัวแปรสภาพแวดล้อมเพื่อเชื่อมต่อกับอินสแตนซ์นี้:',
+    cliCreatedKeyHint: 'คุณสามารถใช้คีย์นี้กับ LangBot CLI (lbctl) ได้ด้วย',
     webhooks: 'Webhooks',
     createWebhook: 'สร้าง Webhook',
     webhookName: 'ชื่อ Webhook',
@@ -1933,6 +1948,9 @@ const thTH = {
         hint: 'เฉพาะข้อความที่ได้รับ และตรวจก่อนเส้นทาง ถ้าชื่อซ้ำ คำสั่งระบบมาก่อน แล้วจึงเป็นปลั๊กอินที่อยู่สูงกว่าในรายการ',
         title: 'คำสั่ง',
         enable: 'เปิดใช้คำสั่ง',
+        groupDirect: 'ตอบคำสั่งในกลุ่มโดยไม่ต้อง @',
+        groupDirectHint:
+          'ส่ง {{example}} ในกลุ่มได้เลยโดยไม่ต้อง @ บอท รายการอนุญาต/บล็อก การจำกัดอัตรา และสิทธิ์คำสั่งยังมีผลตามเดิม',
         prefixHint:
           'คำสั่งระบบและคำสั่งปลั๊กอินใช้คำนำหน้าเหล่านี้ เช่น {{example}}',
         systemHint: 'คำสั่งที่มีมาใน LangBot เช่น /help, /new และ /stop',
@@ -2078,6 +2096,9 @@ const thTH = {
     noMatchingAdapters: 'ไม่พบอะแดปเตอร์ที่ตรงกัน',
     legacyAdapters: 'อะแดปเตอร์รุ่นเก่า',
     legacyAdapterBadge: 'เก่า',
+    communityMaintainedBadge: 'ชุมชน',
+    communityMaintainedHint:
+      'ดูแลโดยชุมชน ไม่ได้ดูแลโดยทีม LangBot และไม่อยู่ในการทดสอบอย่างเป็นทางการ',
     legacyAdaptersHint:
       'อะแดปเตอร์รุ่นเก่าเน้นรับส่งข้อความ และคงไว้เพื่อรองรับการตั้งค่าบอทเดิม\nรุ่นใหม่เชื่อมต่อแพลตฟอร์มเดียวกันผ่านเหตุการณ์ ทั้งข้อความ คำขอเป็นเพื่อนหรือการเปลี่ยนแปลงกลุ่มที่รองรับ แล้วส่งให้ตัวประมวลผล\nแนะนำรุ่นใหม่สำหรับบอทใหม่ บอทเดิมยังใช้รุ่นเก่าได้ เมื่อเปลี่ยนให้ตรวจการเชื่อมต่อและเส้นทางเหตุการณ์ ไม่ใช่การอัปเกรดบัญชีแพลตฟอร์ม',
     adapterConfig: 'การกำหนดค่าอะแดปเตอร์',
@@ -2164,6 +2185,7 @@ const thTH = {
     targetAgent: 'Agent',
     targetPipeline: 'แชท',
     targetDiscard: 'ละทิ้ง',
+    targetCommand: 'คำสั่ง',
     selectTarget: 'เลือกตัวประมวลผล',
     searchTarget: 'ค้นหาตัวประมวลผล…',
     noTargetFound: 'ไม่พบตัวประมวลผลที่รองรับ',
@@ -2239,6 +2261,8 @@ const thTH = {
       not_matched: 'ไม่มีเส้นทางที่ตั้งค่าไว้ตรงกับเหตุการณ์',
     },
     routeFailure: {
+      message_policy: 'ถูกหยุดโดยนโยบายข้อความ: {{rule}}',
+      unknown_filter_field: 'เงื่อนไขใช้ฟิลด์ที่เหตุการณ์นี้ไม่มี',
       binding_disabled: 'เส้นทางนี้ปิดใช้งานอยู่',
       event_pattern_mismatch: 'เหตุการณ์ไม่ตรงกับเส้นทางนี้',
       filters_mismatch: 'ข้อมูลทดสอบไม่ตรงตามเงื่อนไขเส้นทาง',
@@ -2276,6 +2300,8 @@ const thTH = {
     dryRunDiagnosticSelected: 'เลือก {{route}} แล้ว',
     dryRunDiagnosticMatched: '{{route}} ตรงกัน {{reason}}',
     dryRunDiagnosticSkipped: 'ข้าม {{route}} แล้ว {{reason}}',
+    dryRunGroupRulesBypassed:
+      'เป็นคำสั่งที่ลงทะเบียนไว้ จึงตอบในกลุ่มได้โดยไม่ต้อง @ (ข้ามกฎการตอบในกลุ่ม)',
     eventCustom: 'เหตุการณ์กำหนดเอง',
     eventWildcard: 'ทุกเหตุการณ์',
     eventNamespaceWildcard: '{{namespace}}.*',

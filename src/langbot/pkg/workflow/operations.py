@@ -1,7 +1,6 @@
 import json
 import random
 import shlex
-import uuid
 from datetime import datetime, timedelta, timezone
 from textwrap import indent
 
@@ -38,10 +37,10 @@ async def code(config, ap, runtime):
     result = await box.execute_in_context(
         runtime.execution_context,
         {
-            'session_id': str(uuid.uuid4()),
             'timeout_sec': 10,
             'cmd': shlex.join(['python3', '-c', program, json.dumps(config.get('inputs', {}))]),
         },
+        ephemeral=True,
     )
     if not result.ok:
         raise ValueError(result.stderr.strip() or 'Box execution failed')

@@ -6,8 +6,6 @@ import asyncio
 import base64
 from types import SimpleNamespace
 
-import pytest
-
 from tests.test_native_parity_external import ctx, load_runner
 
 IMAGE = b"\x89PNG image bytes"
@@ -34,7 +32,7 @@ class HostContext:
         return SimpleNamespace(ref=attachment.ref, name=name, mime_type=mime_type, data=data)
 
 
-def host_context(*, with_report=True):
+def host_context():
     from langbot_plugin.api.entities.builtin.provider.message import ContentElement
     from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
 
@@ -44,12 +42,13 @@ def host_context(*, with_report=True):
     base.input.contents = [ContentElement.from_text("look"), ContentElement.from_image_base64(image_data_url)]
     base.input.attachments = [
         InputAttachment(ref="att-1", type="image", source="message", mime_type="image/png"),
+        InputAttachment(ref="att-2", type="file", source="message", name="report.pdf"),
         InputAttachment(ref="att-3", type="image", source="quote"),
     ]
-    files = {"att-1": (None, "image/png", IMAGE)}
-    if with_report:
-        base.input.attachments.insert(1, InputAttachment(ref="att-2", type="file", source="message", name="report.pdf"))
-        files["att-2"] = ("report.pdf", "application/pdf", REPORT)
+    files = {
+        "att-1": (None, "image/png", IMAGE),
+        "att-2": ("report.pdf", "application/pdf", REPORT),
+    }
     return HostContext(base, files)
 
 
@@ -73,42 +72,6 @@ def test_dify_uploads_each_attachment_once_named_by_ref():
         ("att-2_report.pdf", REPORT, "application/pdf"),
     ]
     assert [item["type"] for item in files] == ["image", "document"]
-
-
-@pytest.mark.parametrize(
-    "plugin,method,client_name",
-    [
-        ("coze-agent", "_build_additional_messages", "AsyncCozeClient"),
-        ("tbox-agent", "_upload_input_files", "AsyncTboxClient"),
-    ],
-)
-def test_coze_and_tbox_upload_host_bytes_once(plugin, method, client_name):
-    with load_runner(plugin) as (m, runner):
-        client = object.__new__(getattr(m, client_name))
-        uploads = []
-
-        async def upload(data, name):
-            uploads.append((name, data))
-            return "provider-upload"
-
-        client.upload_file = upload
-        # Tbox accepts images only; keep the input to the image it supports.
-        context = host_context(with_report=plugin == "coze-agent")
-        asyncio.run(getattr(runner, method)(context, client))
-
-    expected = [("att-1_image.png", IMAGE)]
-    if plugin == "coze-agent":
-        expected.append(("att-2_report.pdf", REPORT))
-    assert uploads == expected
-
-
-def test_deerflow_takes_images_from_contents_only():
-    with load_runner("deerflow-agent") as (_, runner):
-        context = host_context()
-        context._base.input.attachments[0].url = "https://example.invalid/image.png"
-        urls = runner._extract_image_urls(context)
-
-    assert urls == ["data:image/png;base64," + base64.b64encode(IMAGE).decode()]
 
 
 def test_n8n_payload_describes_attachments_by_ref():

@@ -555,6 +555,13 @@ const zhHans = {
     error:
       '本轮未完成。请先检查资源和操作结果，再发消息继续；系统不会自动重试变更。',
     placeholder: '描述你想构建的应用…',
+    addAttachment: '添加附件',
+    removeAttachment: '移除附件',
+    inspectAttachments: '请查看附件。',
+    dropFiles: '松开以添加附件',
+    attachmentUnsupported:
+      '支持 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 和 PNG/JPEG/GIF/WebP 图片',
+    attachmentTooLarge: '附件超出大小限制',
     send: '发送',
   },
   sidebarGuide: {
@@ -1282,6 +1289,14 @@ const zhHans = {
     mcpGlobalKeyNote:
       '也可在 config.yaml 中设置全局 API 密钥（api.global_api_key），无需登录即可使用。',
     mcpClientConfigTitle: 'MCP 客户端配置示例',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      '用 lbctl 命令行工具，凭 API 密钥在终端里管理 Bot、流水线、Agent、模型和知识库，也适合交给 Claude Code、Codex 等 AI 助手调用。',
+    cliDownload: '下载 LangBot CLI',
+    cliQuickStartTitle: '快速开始',
+    cliQuickStartDesc:
+      '安装 lbctl 后，把上方创建的 API 密钥放进环境变量，即可连接当前实例：',
+    cliCreatedKeyHint: '这个密钥也可以直接用于 LangBot CLI（lbctl）。',
     webhooks: 'Webhooks',
     createWebhook: '创建 Webhook',
     webhookName: 'Webhook 名称',
@@ -1869,6 +1884,9 @@ const zhHans = {
         hint: '只对收到的消息生效，先于路由规则匹配。同名时系统命令优先，其次是插件列表中靠前的插件。',
         title: '命令',
         enable: '启用命令',
+        groupDirect: '群里直接发命令就回复',
+        groupDirectHint:
+          '群里直接发 {{example}} 就会回复，不用 @ 机器人。黑白名单、限速和命令权限照常生效。',
         prefixHint: '系统命令和插件命令都用这些前缀，例如 {{example}}。',
         systemHint: 'LangBot 自带的命令，如 /help、/new、/stop。',
         pluginTitle: '插件命令',
@@ -2005,6 +2023,9 @@ const zhHans = {
     noMatchingAdapters: '未找到匹配的适配器',
     legacyAdapters: '旧版适配器',
     legacyAdapterBadge: '过时',
+    communityMaintainedBadge: '社区维护',
+    communityMaintainedHint:
+      '由社区维护，LangBot 官方不负责维护，也不在官方测试范围内。',
     legacyAdaptersHint:
       '旧版主要用于消息收发，保留用于兼容已有机器人配置。\n新版是同一平台的事件驱动接入，除消息外，还可处理该平台支持的好友请求、群成员变化等事件，并通过事件路由交给处理器。\n新建机器人优先选择新版。已有机器人可继续使用旧版；切换时请按新版接入要求重新检查连接参数和事件路由，并非直接升级平台账号。',
     adapterConfig: '适配器配置',
@@ -2085,6 +2106,7 @@ const zhHans = {
     targetAgent: 'Agent',
     targetPipeline: '聊天',
     targetDiscard: '丢弃',
+    targetCommand: '命令',
     selectTarget: '选择处理器',
     searchTarget: '搜索处理器…',
     noTargetFound: '未找到兼容处理器',
@@ -2160,6 +2182,8 @@ const zhHans = {
       not_matched: '没有已配置路由命中此事件。',
     },
     routeFailure: {
+      message_policy: '被消息策略拦下：{{rule}}。',
+      unknown_filter_field: '条件里用了这个事件没有的字段。',
       binding_disabled: '此路由已禁用。',
       event_pattern_mismatch: '事件与此路由不匹配。',
       filters_mismatch: '示例数据不满足路由条件。',
@@ -2197,6 +2221,8 @@ const zhHans = {
     dryRunDiagnosticSelected: '已选择{{route}}。',
     dryRunDiagnosticMatched: '{{route}}已命中。{{reason}}',
     dryRunDiagnosticSkipped: '{{route}}已跳过。{{reason}}',
+    dryRunGroupRulesBypassed:
+      '这是已注册的命令，群里不用 @ 也会回复（群响应规则已跳过）。',
     eventCustom: '自定义事件',
     eventWildcard: '全部事件',
     eventNamespaceWildcard: '{{namespace}}.*',

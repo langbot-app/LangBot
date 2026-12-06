@@ -460,14 +460,22 @@ def _plugin_monitoring_variables(
 
 
 def _resolve_remove_think(data: dict[str, Any], query: Any | None) -> bool:
-    """Resolve remove-think using explicit action override, then pipeline config."""
+    """Resolve remove-think from the caller, then the pipeline's selected Runner config.
+
+    ``remove-think`` lives only in the Runner config (e.g. LocalAgent's field).
+    Runners send their value explicitly; plugins that call the model from a
+    pipeline query without one inherit the selected Runner's setting.
+    """
     if 'remove_think' in data:
         return bool(data.get('remove_think'))
 
-    if query and getattr(query, 'pipeline_config', None):
-        return bool(query.pipeline_config.get('output', {}).get('misc', {}).get('remove-think', False))
-
-    return False
+    pipeline_config = getattr(query, 'pipeline_config', None) if query else None
+    if not isinstance(pipeline_config, dict):
+        return False
+    ai_config = pipeline_config.get('ai') or {}
+    runner_id = (ai_config.get('runner') or {}).get('id')
+    runner_config = (ai_config.get('runner_config') or {}).get(runner_id) if runner_id else None
+    return isinstance(runner_config, dict) and runner_config.get('remove-think') is True
 
 
 _merge_model_extra_args = capabilities.merge_model_extra_args

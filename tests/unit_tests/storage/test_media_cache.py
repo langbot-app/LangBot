@@ -129,6 +129,25 @@ class TestMediaCache:
             assert result[0]['base64'] is None
 
     @pytest.mark.asyncio
+    async def test_internalize_cached_model_image_reference(self):
+        raw = b'cached image bytes'
+        image = {
+            'type': 'image_base64',
+            'image_url': {'url': 'data:image/png;base64,' + base64.b64encode(raw).decode(), 'detail': 'auto'},
+        }
+        persisted = await self.media_cache.externalize_chain_dump(image)
+        self.mock_provider.exists.return_value = True
+        self.mock_storage_mgr._load_object_bounded.return_value = raw
+
+        restored = await self.media_cache.internalize_chain_dump(persisted)
+
+        assert restored['image_url'] == {
+            'url': 'data:image/png;base64,' + base64.b64encode(raw).decode(),
+            'detail': 'auto',
+        }
+        assert persisted['image_url']['url'].startswith('/api/v1/files/media/')
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         'image',
         [

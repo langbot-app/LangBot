@@ -585,6 +585,13 @@ const viVN = {
     error:
       'Lượt này chưa hoàn tất. Hãy kiểm tra tài nguyên và kết quả rồi nhắn để tiếp tục; thay đổi không được tự động thử lại.',
     placeholder: 'Mô tả ứng dụng của bạn…',
+    inspectAttachments: 'Vui lòng xem các tệp đính kèm.',
+    addAttachment: 'Thêm tệp đính kèm',
+    removeAttachment: 'Xóa tệp đính kèm',
+    dropFiles: 'Thả tệp để đính kèm',
+    attachmentUnsupported:
+      'Hỗ trợ JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF và WebP',
+    attachmentTooLarge: 'Tệp đính kèm vượt quá giới hạn kích thước',
     send: 'Gửi',
   },
   sidebarGuide: {
@@ -1353,6 +1360,14 @@ const viVN = {
     mcpGlobalKeyNote:
       'Bạn cũng có thể đặt API key toàn cục trong config.yaml (api.global_api_key) để dùng mà không cần đăng nhập.',
     mcpClientConfigTitle: 'Ví dụ cấu hình MCP client',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'Dùng công cụ dòng lệnh lbctl với API key để quản lý bot, pipeline, Agent, mô hình và cơ sở tri thức từ terminal. Cũng phù hợp cho các AI agent như Claude Code và Codex.',
+    cliDownload: 'Tải LangBot CLI',
+    cliQuickStartTitle: 'Bắt đầu nhanh',
+    cliQuickStartDesc:
+      'Sau khi cài lbctl, đặt một API key ở trên vào biến môi trường để kết nối tới phiên bản này:',
+    cliCreatedKeyHint: 'Bạn cũng có thể dùng key này với LangBot CLI (lbctl).',
     webhooks: 'Webhooks',
     createWebhook: 'Tạo Webhook',
     webhookName: 'Tên Webhook',
@@ -1966,6 +1981,9 @@ const viVN = {
         hint: 'Chỉ tin nhắn nhận được, khớp trước các tuyến. Nếu trùng tên, lệnh hệ thống được ưu tiên, sau đó là plugin cao hơn trong danh sách.',
         title: 'Lệnh',
         enable: 'Bật lệnh',
+        groupDirect: 'Trả lời lệnh trong nhóm không cần @',
+        groupDirectHint:
+          'Gửi {{example}} trong nhóm là được, không cần @ bot. Danh sách truy cập, giới hạn tần suất và quyền lệnh vẫn áp dụng.',
         prefixHint:
           'Lệnh hệ thống và lệnh plugin dùng chung các tiền tố này, ví dụ {{example}}.',
         systemHint: 'Lệnh có sẵn trong LangBot, như /help, /new và /stop.',
@@ -2114,6 +2132,9 @@ const viVN = {
     noMatchingAdapters: 'Không tìm thấy adapter phù hợp',
     legacyAdapters: 'Adapter cũ',
     legacyAdapterBadge: 'Cũ',
+    communityMaintainedBadge: 'Cộng đồng',
+    communityMaintainedHint:
+      'Do cộng đồng duy trì, không phải đội ngũ LangBot. Không nằm trong phạm vi kiểm thử chính thức.',
     legacyAdaptersHint:
       'Adapter cũ chủ yếu gửi và nhận tin nhắn, được giữ để tương thích với cấu hình bot hiện có.\nAdapter mới kết nối cùng nền tảng qua sự kiện, gồm tin nhắn và các yêu cầu kết bạn hoặc thay đổi nhóm được hỗ trợ, rồi chuyển đến bộ xử lý.\nƯu tiên bản mới khi tạo bot. Bot hiện có vẫn dùng được bản cũ. Khi chuyển đổi, kiểm tra kết nối và tuyến sự kiện; tài khoản nền tảng không được nâng cấp.',
     adapterConfig: 'Cấu hình Adapter',
@@ -2203,6 +2224,7 @@ const viVN = {
     targetAgent: 'Agent',
     targetPipeline: 'Chat',
     targetDiscard: 'Loại bỏ',
+    targetCommand: 'Lệnh',
     selectTarget: 'Chọn bộ xử lý',
     searchTarget: 'Tìm bộ xử lý…',
     noTargetFound: 'Không tìm thấy bộ xử lý tương thích',
@@ -2279,6 +2301,9 @@ const viVN = {
       not_matched: 'Không có tuyến đã cấu hình nào khớp sự kiện.',
     },
     routeFailure: {
+      message_policy: 'Bị chính sách tin nhắn chặn: {{rule}}.',
+      unknown_filter_field:
+        'Điều kiện dùng một trường mà sự kiện này không có.',
       binding_disabled: 'Tuyến này đã bị tắt.',
       event_pattern_mismatch: 'Sự kiện không khớp tuyến này.',
       filters_mismatch: 'Dữ liệu mẫu không đáp ứng điều kiện tuyến.',
@@ -2317,6 +2342,8 @@ const viVN = {
     dryRunDiagnosticSelected: 'Đã chọn {{route}}.',
     dryRunDiagnosticMatched: '{{route}} khớp. {{reason}}',
     dryRunDiagnosticSkipped: 'Đã bỏ qua {{route}}. {{reason}}',
+    dryRunGroupRulesBypassed:
+      'Lệnh đã đăng ký: trả lời trong nhóm mà không cần @ (bỏ qua quy tắc phản hồi nhóm).',
     eventCustom: 'Sự kiện tùy chỉnh',
     eventWildcard: 'Tất cả sự kiện',
     eventNamespaceWildcard: '{{namespace}}.*',

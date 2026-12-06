@@ -314,6 +314,10 @@ class BoxRuntime:
         self._session_operation_locks: weakref.WeakValueDictionary[
             str, asyncio.Lock
         ] = weakref.WeakValueDictionary()
+        self._durable_owner_locks: weakref.WeakValueDictionary[tuple, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
+        self._closing_sessions: dict[str, _RuntimeSession] = {}
         self._session_leases: collections.Counter[str] = collections.Counter()
         self._creating_session_tasks: dict[str, asyncio.Task] = {}
         self._failed_start_workspaces: dict[
@@ -2032,30 +2036,79 @@ done
             if cleanup_task is not None:
                 await self._wait_for_session_cleanup(session_id, cleanup_task)
 
+    def _durable_owner_key(
+        self, backend: BaseSandboxBackend, context: ActionContext, name: str
+    ) -> tuple:
+        config = getattr(backend, "connection_config", None)
+        # Templates and sandbox proxies share the service/account owner namespace.
+        return (
+            backend.name,
+            config.api_url
+            if config is not None
+            else getattr(backend, "_api_url", None),
+            config.api_key
+            if config is not None
+            else getattr(backend, "_api_key", None),
+            self._durable_owner(context, name),
+        )
+
+    def _durable_owner_lock(self, key: tuple) -> asyncio.Lock:
+        lock = self._durable_owner_locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._durable_owner_locks[key] = lock
+        return lock
+
     async def delete_durable_workspace(
         self, spec: BoxSpec, action_context: ActionContext
     ) -> None:
         """Delete a durable workspace with everything in it.
 
-        Only a backend can remove what its commands left behind, so the session is
-        started for it when there is none.
+        Remote backends can delete directly; local backends remove files in a session.
         """
         if not spec.durable_workspace:
             raise BoxValidationError("durable_workspace is required")
         self._validate_network_spec(spec, action_context)
         context = ActionContext.model_validate(action_context).without_installation()
+        backend = await self._get_backend(spec.backend, spec.e2b_config)
+        owner_key = self._durable_owner_key(backend, context, spec.durable_workspace)
+        async with self._durable_owner_lock(owner_key):
+            await self._delete_durable_workspace(spec, context, backend, owner_key)
+
+    async def _delete_durable_workspace(
+        self,
+        spec: BoxSpec,
+        context: ActionContext,
+        backend: BaseSandboxBackend,
+        owner_key: tuple,
+    ) -> None:
+        delete_workspace = getattr(backend, "delete_durable_workspace", None)
         async with self._lock:
-            others = [
-                session_id
-                for session_id in self._workspace_session_ids_locked(context)
-                if session_id != spec.session_id
-                and (session := self._sessions.get(session_id)) is not None
-                and session.info.durable_workspace == spec.durable_workspace
-            ]
-        for session_id in others:
-            with contextlib.suppress(BoxSessionNotFoundError):
-                await self.delete_session(session_id)
-        session = await self._get_or_create_session(spec, action_context=action_context)
+            matching = {
+                session_id: session
+                for session_id, session in {
+                    **self._sessions,
+                    **self._closing_sessions,
+                }.items()
+                if session.info.durable_workspace == spec.durable_workspace
+                and session.workspace_key
+                == (context.instance_uuid, context.workspace_uuid)
+                and self._durable_owner_key(
+                    session.backend, context, spec.durable_workspace
+                )
+                == owner_key
+            }
+            if delete_workspace is not None:
+                for session in matching.values():
+                    session.info._durable_purge = True
+        for session_id in matching:
+            if delete_workspace is not None or session_id != spec.session_id:
+                with contextlib.suppress(BoxSessionNotFoundError):
+                    await self.delete_session(session_id)
+        if delete_workspace is not None:
+            await delete_workspace(self._durable_owner(context, spec.durable_workspace))
+            return
+        session = await self._acquire_session(spec, backend, action_context=context)
         async with session.lock:
             if not session.closing and session.owned_workspace is not None:
                 # Files of another user go most surely the way they came.
@@ -2644,12 +2697,11 @@ done
         track_active_exec: bool = False,
         action_context: ActionContext | None = None,
     ) -> _RuntimeSession:
-        workspace_key = None
+        context = None
         if action_context is not None:
             context = ActionContext.model_validate(
                 action_context
             ).without_installation()
-            workspace_key = (context.instance_uuid, context.workspace_uuid)
         elif spec.workspace_max_sessions is not None:
             raise BoxValidationError(
                 "Workspace session limits require a trusted Workspace context"
@@ -2670,6 +2722,42 @@ done
                 )
         else:
             backend = await self._get_backend(spec.backend, spec.e2b_config)
+        if spec.durable_workspace:
+            owner_key = self._durable_owner_key(
+                backend, context, spec.durable_workspace
+            )
+            async with self._durable_owner_lock(owner_key):
+                return await self._acquire_session(
+                    spec,
+                    backend,
+                    track_active_exec=track_active_exec,
+                    action_context=action_context,
+                )
+        return await self._acquire_session(
+            spec,
+            backend,
+            track_active_exec=track_active_exec,
+            action_context=action_context,
+        )
+
+    async def _acquire_session(
+        self,
+        spec: BoxSpec,
+        backend: BaseSandboxBackend,
+        *,
+        track_active_exec: bool = False,
+        action_context: ActionContext | None = None,
+    ) -> _RuntimeSession:
+        context = (
+            ActionContext.model_validate(action_context).without_installation()
+            if action_context is not None
+            else None
+        )
+        workspace_key = (
+            (context.instance_uuid, context.workspace_uuid)
+            if context is not None
+            else None
+        )
         signature_spec = spec
         if backend.content_addressed_mounts:
             signature_spec = spec.model_copy(
@@ -3283,6 +3371,7 @@ done
             lambda task: task.exception() if not task.cancelled() else None
         )
         self._closing_session_tasks[session_id] = cleanup_task
+        self._closing_sessions[session_id] = runtime_session
         return cleanup_task
 
     async def _cleanup_session_resources(
@@ -3349,6 +3438,7 @@ done
                             session_id, runtime_session
                         )
                     self._closing_session_tasks.pop(session_id, None)
+                    self._closing_sessions.pop(session_id, None)
                     self._release_workspace_slot_locked(
                         runtime_session.workspace_key, session_id
                     )

@@ -84,7 +84,9 @@ class KeywordAlert(BasePlugin):
             if not bots:
                 logger.warning("No bots available to send alert")
                 return
-            bot_uuid = bots[0]
+            # get_bots() returns bot dicts, not bare UUIDs.
+            first = bots[0]
+            bot_uuid = first.get("uuid") if isinstance(first, dict) else first
 
         alert_text = (
             f"🔔 关键词告警\n"

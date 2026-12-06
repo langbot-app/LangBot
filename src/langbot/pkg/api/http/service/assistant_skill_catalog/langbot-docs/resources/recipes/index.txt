@@ -1,0 +1,39 @@
+# Integration Recipes
+
+> Short, task-focused guides for connecting Dify, n8n, Coze, Langflow, DeepSeek, OpenAI, Claude, Gemini, Qwen and Ollama to Telegram, Discord, Slack, Lark, DingTalk, WeCom, WeChat, QQ, LINE, KOOK, Mattermost and websites with LangBot.
+
+Each recipe covers one AI back end on one messaging platform: what to prepare, which fields to fill in, the network requirement and the usual mistakes. For the full reference, follow the links to the platform and runner guides.
+
+## Agent platforms
+
+### Dify
+Telegram · Discord · Slack · Lark (Feishu) · DingTalk · WeCom (internal app) · WeCom Intelligent Bot · WeCom Customer Service · WeChat Official Account · QQ Official Bot · LINE · KOOK · Mattermost · a website chat widget
+
+### n8n
+Telegram · Discord · Slack · Lark (Feishu) · DingTalk · WeCom (internal app) · WeCom Intelligent Bot · WeCom Customer Service · WeChat Official Account · QQ Official Bot · LINE · KOOK · Mattermost · a website chat widget
+
+### Coze
+Telegram · Discord · Slack · Lark (Feishu) · DingTalk · WeCom (internal app) · WeCom Intelligent Bot · WeCom Customer Service · WeChat Official Account · QQ Official Bot · LINE · KOOK · Mattermost · a website chat widget
+
+### Langflow
+Telegram · Discord · Slack · Lark (Feishu) · DingTalk · WeCom (internal app) · WeCom Intelligent Bot · WeCom Customer Service · WeChat Official Account · QQ Official Bot · LINE · KOOK · Mattermost · a website chat widget
+
+## Models (built-in Agent)
+
+### DeepSeek
+Telegram · Discord · Slack · Lark (Feishu) · DingTalk · WeCom (internal app) · WeCom Intelligent Bot · WeCom Customer Service · WeChat Official Account · QQ Official Bot · LINE · KOOK · Mattermost · a website chat widget
+
+### OpenAI (ChatGPT models)
+Telegram · Discord · Slack · Lark (Feishu) · DingTalk · WeCom (internal app) · WeCom Intelligent Bot · WeCom Customer Service · WeChat Official Account · QQ Official Bot · LINE · KOOK · Mattermost · a website chat widget
+
+### Claude
+Telegram · Discord · Slack · Lark (Feishu) · DingTalk · WeCom (internal app) · WeCom Intelligent Bot · WeCom Customer Service · WeChat Official Account · QQ Official Bot · LINE · KOOK · Mattermost · a website chat widget
+
+### Gemini
+Telegram · Discord · Slack · Lark (Feishu) · DingTalk · WeCom (internal app) · WeCom Intelligent Bot · WeCom Customer Service · WeChat Official Account · QQ Official Bot · LINE · KOOK · Mattermost · a website chat widget
+
+### Qwen
+Telegram · Discord · Slack · Lark (Feishu) · DingTalk · WeCom (internal app) · WeCom Intelligent Bot · WeCom Customer Service · WeChat Official Account · QQ Official Bot · LINE · KOOK · Mattermost · a website chat widget
+
+### Ollama
+Telegram · Discord · Slack · Lark (Feishu) · DingTalk · WeCom (internal app) · WeCom Intelligent Bot · WeCom Customer Service · WeChat Official Account · QQ Official Bot · LINE · KOOK · Mattermost · a website chat widget

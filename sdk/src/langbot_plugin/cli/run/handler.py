@@ -1097,10 +1097,17 @@ class PluginRuntimeHandler(Handler):
         # Dedicated workers have no shared slot. All subsequent calls must
         # match the exact installation binding; other bindings need a slot.
         if self.bound_action_context == action_context:
+            # A dedicated worker serves exactly one installation, so:
+            # - no config snapshot: ``get_config()`` reads the plugin's own
+            #   config, which INITIALIZE_PLUGIN writes *inside* this scope
+            #   (a snapshot taken here would be empty during initialize());
+            # - not revocable: background tasks started by initialize() or a
+            #   webhook keep calling Host APIs after the handler returns.
             with bind_invocation(
                 self,
-                config=self.plugin_container.plugin_config,
+                config=None,
                 binding=action_context,
+                revocable=False,
             ):
                 yield
             return

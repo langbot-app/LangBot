@@ -1,0 +1,29 @@
+# LangBot Articles
+
+> Product updates, engineering deep dives, tutorials, integrations, and announcements from the LangBot Blog.
+
+Product updates, engineering deep dives, tutorials, integrations, and announcements from the LangBot Blog.
+
+## Product Updates
+- LangBot 4.11: Event-Driven Agents, Plugin Runners, and a Workspace Assistant — 2026-10-15
+- The new LangBot Cloud is here — and multi-user Workspaces are now in open source — 2026-08-25
+
+## Engineering
+- LangBot v4.10.0: Agentic Sandbox & Skills — Letting Your Agent Work Like a Developer — 2026-06-04
+- LangBot v4.9.0: Full RAG Plugin Architecture — Knowledge Without Borders — 2026-03-10
+- Deep Dive into the LangBot Plugin System: Process Isolation, Event-Driven Hooks, and Component Architecture — 2026-02-23
+
+## Tutorials & Integrations
+- Turn GitHub Releases into Telegram Briefings with Dify and LangBot — 2026-09-16
+- Route Support Questions in Discord and LINE with Dify and LangBot — 2026-09-16
+- A Dify Writing Assistant for Discord and Telegram with GPT-6 Astra and LangBot — 2026-09-16
+- LangTARS: Open-Source AI Agent for Remote PC Control — Works with Dify, n8n & 10+ Messaging Platforms — 2026-03-23
+- How to Connect DeepSeek R1 to WeChat, Discord & Telegram in 5 Minutes (FREE) — 2026-02-21
+- Deploy Your Own AI Bot to Discord, Telegram & WeChat in 5 Minutes — 2026-02-17
+- Finally Got My Dify Agent Working in Discord, Telegram and Slack — 2025-12-11
+- How I Built a Multi-Platform AI Bot with Langflow's Drag-and-Drop Workflows — 2025-12-05
+- How I Built a Multi-Platform AI Chatbot with n8n and LangBot — 2025-12-03
+- LangBot 4.6.0 External Knowledge Base Tutorial: Integrating Dify with LangBot for RAG-powered Conversations — 2025-12-02
+
+## Announcements
+- Introducing the LangBot Blog — 2026-02-17

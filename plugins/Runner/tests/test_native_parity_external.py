@@ -227,177 +227,6 @@ def test_dify_unclosed_think_never_visible_on_pause():
         assert contents(results) == ["safe"]
 
 
-@pytest.mark.parametrize("key", ["api-key", "auth-header"])
-def test_deerflow_auth_bytes_and_precedence_survive_validator(key):
-    with load_runner("deerflow-agent") as (m, runner):
-        opaque = "  fixture opaque\t"
-        config = runner._validate_config(ctx({"api-base": "https://example.invalid/prefix/", key: opaque}))
-        client = m.AsyncDeerFlowClient(
-            api_base=config["api_base"], api_key=config["api_key"], auth_header=config["auth_header"]
-        )
-        assert client.headers["Authorization"] == (opaque if key == "auth-header" else "Bearer " + opaque)
-        assert m.AsyncDeerFlowClient(api_key="ignored", auth_header=opaque).headers["Authorization"] == opaque
-
-
-@pytest.mark.parametrize("assistant,model", [(" graph ", " model "), ("", ""), (" ", " ")])
-def test_deerflow_explicit_options_are_not_replaced(assistant, model):
-    with load_runner("deerflow-agent") as (m, runner):
-        config = runner._validate_config(
-            ctx(
-                {
-                    "api-base": "https://example.invalid",
-                    "assistant-id": assistant,
-                    "model-name": model,
-                    "thinking-enabled": True,
-                    "plan-mode": True,
-                    "subagent-enabled": True,
-                    "max-concurrent-subagents": 5,
-                    "recursion-limit": 77,
-                }
-            )
-        )
-        payload = runner._build_payload(config, "remote-thread", "hello", [])
-        assert payload["assistant_id"] == assistant
-        configurable = payload["config"]["configurable"]
-        assert configurable == payload["context"]
-        assert configurable.get("model_name", "") == model
-        assert configurable["thinking_enabled"] and configurable["is_plan_mode"] and configurable["subagent_enabled"]
-        assert configurable["max_concurrent_subagents"] == 5
-        assert payload["config"]["recursion_limit"] == 77
-
-
-@pytest.mark.parametrize(
-    "key,value",
-    [
-        ("api-key", None),
-        ("auth-header", 123),
-        ("assistant-id", None),
-        ("model-name", []),
-        ("thinking-enabled", "false"),
-        ("plan-mode", 1),
-        ("subagent-enabled", None),
-        ("timeout", 1.5),
-        ("recursion-limit", True),
-    ],
-)
-def test_deerflow_invalid_options_fail_safely(key, value):
-    with load_runner("deerflow-agent") as (m, runner):
-        results = collect(runner.run(ctx({"api-base": "https://example.invalid", key: value})))
-        assert len(results) == 1 and kind(results[0]) == "run.failed"
-        assert results[0].data["code"] == "deerflow.config_invalid"
-        assert key in results[0].data["error"]
-
-
-@pytest.mark.parametrize("bad", ['{"credential":"fixture-private"', "[1]", '"text"', "false", "1", [], 3, False])
-def test_langflow_invalid_tweaks_fail_without_logging_payload(bad, caplog):
-    with load_runner("langflow-agent") as (m, runner):
-        results = collect(runner.run(ctx({"api-key": "fixture", "flow-id": "flow", "tweaks": bad})))
-        assert len(results) == 1 and kind(results[0]) == "run.failed"
-        assert results[0].data["code"] == "langflow.config_invalid"
-        assert "tweaks" in results[0].data["error"]
-        assert "fixture-private" not in caplog.text + json.dumps(results[0].data)
-
-
-@pytest.mark.parametrize(
-    "config", [{}, {"tweaks": None}, {"tweaks": ""}, {"tweaks": "  \n"}, {"tweaks": "null"}, {"tweaks": "{}"}]
-)
-def test_langflow_empty_tweaks_and_new_persistent_history_are_retained(config):
-    with load_runner("langflow-agent") as (m, runner):
-        validated = runner._validate_config(ctx({"api-key": "fixture", "flow-id": "flow", **config}))
-        assert validated["tweaks"] == {}
-        assert runner._get_session_id(ctx(state={"external.session_id": "remote-session"})) == "remote-session"
-        assert validated["langbot_assets_enabled"] is False
-
-
-def test_langflow_nested_tweaks_and_io_reach_actual_run(monkeypatch):
-    with load_runner("langflow-agent") as (m, runner):
-        seen = []
-
-        class Client:
-            def __init__(self, **kwargs):
-                pass
-
-            async def run_flow(self, **kwargs):
-                seen.append(kwargs)
-                yield {"messages": [{"message": "ok"}]}
-
-        monkeypatch.setattr(m, "AsyncLangflowClient", Client)
-        tweaks = {"node": {"credential": " fixture ", "enabled": False, "count": 0, "nested": [None, "x"]}}
-        config = {
-            "api-key": "fixture",
-            "flow-id": "flow",
-            "input-type": "text",
-            "output-type": "debug",
-            "tweaks": json.dumps(tweaks),
-            "streaming": False,
-        }
-        results = collect(runner.run(ctx(config)))
-        state = {r.data["key"]: r.data["value"] for r in results if kind(r) == "state.updated"}
-        second = collect(runner.run(ctx(config, state)))
-        assert kind(second[-1]) == "run.completed"
-        assert seen[0]["session_id"] == seen[1]["session_id"]
-        assert seen[0]["tweaks"] == tweaks
-        assert (seen[0]["input_type"], seen[0]["output_type"]) == ("text", "debug")
-
-
-def test_langflow_nonstream_unknown_output_preserves_native_json_fallback(monkeypatch):
-    with load_runner("langflow-agent") as (m, runner):
-
-        class Client:
-            def __init__(self, **kwargs):
-                pass
-
-            async def run_flow(self, **kwargs):
-                yield {"result": {"value": 42}}
-
-        monkeypatch.setattr(m, "AsyncLangflowClient", Client)
-        results = collect(runner.run(ctx({"api-key": "fixture", "flow-id": "flow", "streaming": False})))
-        assert kind(results[-1]) == "run.completed"
-        assert json.loads(contents(results)[-1]) == {"result": {"value": 42}}
-
-
-@pytest.mark.parametrize("app,expected", [("chat", "builtin-quick-answer"), ("agent", "builtin-smart-reasoning")])
-@pytest.mark.parametrize("explicit", ["missing", "builtin-smart-reasoning", " custom ", "", None])
-def test_weknora_agent_defaults_and_exact_remote_ids_reach_client(monkeypatch, app, expected, explicit):
-    with load_runner("weknora-agent") as (m, runner):
-        captured = []
-        client = m.AsyncWeKnoraClient("fixture")
-
-        async def stream(**kwargs):
-            captured.append(kwargs)
-            yield {"response_type": "answer", "content": "ok", "done": True}
-
-        client._stream_json_lines = stream
-        monkeypatch.setattr(m, "AsyncWeKnoraClient", lambda **kwargs: client)
-        config = {
-            "base-url": "https://example.invalid/api/v1",
-            "api-key": "fixture",
-            "app-type": app,
-            "knowledge-base-ids": [" remote-kb ", "remote-kb", "remote-kb"],
-            "web-search-enabled": True,
-        }
-        if explicit != "missing":
-            config["agent-id"] = explicit
-        results = collect(runner.run(ctx(config, {"external.session_id": "remote-session"})))
-        assert kind(results[-1]) == "run.completed"
-        payload = captured[0]["payload"]
-        assert payload.get("agent_id") == (expected if explicit == "missing" else explicit or None)
-        assert payload["knowledge_base_ids"] == config["knowledge-base-ids"]
-        assert ("web_search_enabled" in payload) is (app == "agent")
-        assert captured[0]["path"] == (
-            "/knowledge-chat/remote-session" if app == "chat" else "/agent-chat/remote-session"
-        )
-
-
-@pytest.mark.parametrize("value", [[None], [5], [{}], [""], [" \t"], "remote-kb"])
-def test_weknora_invalid_remote_ids_are_not_stringified_or_dropped(value):
-    with load_runner("weknora-agent") as (m, runner):
-        with pytest.raises(m.WeKnoraConfigError, match="knowledge-base-ids"):
-            runner._validate_config(
-                ctx({"base-url": "https://example.invalid", "api-key": "fixture", "knowledge-base-ids": value})
-            )
-
-
 # HTTPX itself encodes requests and iterates real Response streams. No provider
 # socket is opened: every request is intercepted by an in-process MockTransport.
 def http_fixture(monkeypatch, module, payload, status=200, headers=None):
@@ -425,16 +254,11 @@ def client_module(plugin):
 
 
 def streamed_request(plugin, m):
-    if plugin == "dify-agent":
-        return m.AsyncDifyClient("fixture").chat_messages({}, "hi", "fixture-user")
-    if plugin == "deerflow-agent":
-        return m.AsyncDeerFlowClient().stream_run("fixture-thread", {})
-    if plugin == "langflow-agent":
-        return m.AsyncLangflowClient("fixture").run_flow("fixture-flow", "hi")
-    return m.AsyncWeKnoraClient("fixture").knowledge_chat("fixture-session", "hi", "fixture-user")
+    assert plugin == "dify-agent", plugin
+    return m.AsyncDifyClient("fixture").chat_messages({}, "hi", "fixture-user")
 
 
-@pytest.mark.parametrize("plugin", ["dify-agent", "deerflow-agent", "langflow-agent", "weknora-agent"])
+@pytest.mark.parametrize("plugin", ["dify-agent"])
 @pytest.mark.parametrize("oversize", ["line", "total", "error_body"])
 def test_native_client_limits_are_enforced_on_actual_http_stream(monkeypatch, plugin, oversize):
     with load_runner(plugin):
@@ -485,22 +309,13 @@ def test_dify_upload_native_size_limit_prevents_http(monkeypatch):
         assert not requests
 
 
-@pytest.mark.parametrize("plugin", ["dify-agent", "deerflow-agent", "langflow-agent", "weknora-agent"])
-def test_native_nonstream_response_limit(monkeypatch, plugin):
-    with load_runner(plugin):
-        m = client_module(plugin)
-        limit = (10 if plugin == "deerflow-agent" else 1) * 1024 * 1024
-        payload = b'{"data":{"id":"' + b"x" * limit + b'"}}'
+def test_native_nonstream_response_limit(monkeypatch):
+    with load_runner("dify-agent"):
+        m = client_module("dify-agent")
+        payload = b'{"data":{"id":"' + b"x" * (1024 * 1024) + b'"}}'
         http_fixture(monkeypatch, m, payload, 200)
         with pytest.raises(Exception, match="limit"):
-            if plugin == "dify-agent":
-                asyncio.run(m.AsyncDifyClient("fixture").upload_file("file", b"hi", "text/plain", "user"))
-            elif plugin == "deerflow-agent":
-                asyncio.run(m.AsyncDeerFlowClient().create_thread())
-            elif plugin == "langflow-agent":
-                collect(m.AsyncLangflowClient("fixture").run_flow("flow", "hi", stream=False))
-            else:
-                asyncio.run(m.AsyncWeKnoraClient("fixture").create_session())
+            asyncio.run(m.AsyncDifyClient("fixture").upload_file("file", b"hi", "text/plain", "user"))
 
 
 @pytest.mark.parametrize("method", ["chat_messages", "workflow_run", "workflow_submit"])
@@ -519,41 +334,15 @@ def test_dify_sse_done_sentinel_and_object_validation(monkeypatch, method):
         assert collect(stream) == [{"event": "message_end"}]
 
 
-@pytest.mark.parametrize("app", ["chat", "agent"])
-def test_weknora_native_generated_answer_limit(app):
-    with load_runner("weknora-agent") as (m, runner):
-
-        class Client:
-            async def agent_chat(self, **kwargs):
-                yield {"response_type": "answer", "content": "x" * (1024 * 1024 + 1), "done": True}
-
-            knowledge_chat = agent_chat
-
-        config = runner._validate_config(
-            ctx({"base-url": "https://example.invalid", "api-key": "fixture", "app-type": app})
-        )
-        fn = runner._run_runner_chat if app == "agent" else runner._run_knowledge_chat
-        with pytest.raises(m.WeKnoraAPIError, match="limit"):
-            collect(fn(ctx(), Client(), config, "session", "hello", "user"))
-
-
-@pytest.mark.parametrize("plugin", ["dify-agent", "deerflow-agent", "langflow-agent", "weknora-agent"])
-def test_bounded_nonstream_keeps_gzip_response_semantics(monkeypatch, plugin):
+def test_bounded_nonstream_keeps_gzip_response_semantics(monkeypatch):
     import gzip
 
-    with load_runner(plugin):
-        m = client_module(plugin)
+    with load_runner("dify-agent"):
+        m = client_module("dify-agent")
         data = {"id": "file", "thread_id": "thread", "data": {"id": "session"}}
         http_fixture(monkeypatch, m, gzip.compress(json.dumps(data).encode()), headers={"Content-Encoding": "gzip"})
-        if plugin == "dify-agent":
-            result = asyncio.run(m.AsyncDifyClient("fixture").upload_file("file", b"hi", "text/plain", "user"))
-            assert result["id"] == "session"
-        elif plugin == "deerflow-agent":
-            assert asyncio.run(m.AsyncDeerFlowClient().create_thread()) == data
-        elif plugin == "langflow-agent":
-            assert collect(m.AsyncLangflowClient("fixture").run_flow("flow", "hi", stream=False)) == [data]
-        else:
-            assert asyncio.run(m.AsyncWeKnoraClient("fixture").create_session()) == "session"
+        result = asyncio.run(m.AsyncDifyClient("fixture").upload_file("file", b"hi", "text/plain", "user"))
+        assert result["id"] == "session"
 
 
 @pytest.mark.parametrize("payload", [b"null", b"[]", b'"scalar"', b"not-json fixture-private"])
@@ -564,13 +353,6 @@ def test_dify_sse_nonobject_or_invalid_json_is_safe(monkeypatch, payload, caplog
         with pytest.raises(m.DifyAPIError) as error:
             collect(streamed_request("dify-agent", m))
         assert "fixture-private" not in str(error.value) + caplog.text
-
-
-def test_weknora_native_skips_nonobject_sse(monkeypatch):
-    with load_runner("weknora-agent"):
-        m = client_module("weknora-agent")
-        http_fixture(monkeypatch, m, b'data: []\ndata: null\ndata: {"response_type":"answer","content":"ok"}\n')
-        assert collect(streamed_request("weknora-agent", m)) == [{"response_type": "answer", "content": "ok"}]
 
 
 def test_dify_native_stream_emits_before_message_end():
@@ -635,7 +417,7 @@ def test_dify_resume_actual_http_preserves_form_action_and_user(monkeypatch):
         assert events == [{"event": "workflow_finished", "data": {}}]
 
 
-@pytest.mark.parametrize("plugin", ["dify-agent", "weknora-agent"])
+@pytest.mark.parametrize("plugin", ["dify-agent"])
 def test_native_sse_line_limit_counts_utf8_bytes(monkeypatch, plugin):
     with load_runner(plugin):
         m = client_module(plugin)
@@ -643,15 +425,6 @@ def test_native_sse_line_limit_counts_utf8_bytes(monkeypatch, plugin):
         http_fixture(monkeypatch, m, payload)
         with pytest.raises(Exception, match="limit"):
             collect(streamed_request(plugin, m))
-
-
-def test_deerflow_thread_response_keeps_native_10mib_budget(monkeypatch):
-    with load_runner("deerflow-agent"):
-        m = client_module("deerflow-agent")
-        data = {"thread_id": "thread", "metadata": {"padding": "x" * (2 * 1024 * 1024)}}
-        http_fixture(monkeypatch, m, json.dumps(data).encode())
-        result = asyncio.run(m.AsyncDeerFlowClient().create_thread())
-        assert result == data
 
 
 def test_dify_native_file_url_is_downloaded_and_uploaded(monkeypatch):
@@ -701,35 +474,25 @@ def test_dify_downloaded_file_keeps_native_upload_budget(monkeypatch):
             asyncio.run(runner._upload_input_files(context, m.AsyncDifyClient("fixture"), "user"))
 
 
-@pytest.mark.parametrize(
-    "plugin,method,client_name",
-    [
-        ("dify-agent", "_upload_input_files", "AsyncDifyClient"),
-        ("coze-agent", "_build_additional_messages", "AsyncCozeClient"),
-        ("tbox-agent", "_upload_input_files", "AsyncTboxClient"),
-    ],
-)
-def test_host_deduplicated_image_reference_uploads_inline_image_once(plugin, method, client_name):
+def test_host_deduplicated_image_reference_uploads_inline_image_once():
     from langbot_plugin.api.entities.builtin.provider.message import ContentElement
     from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
 
-    with load_runner(plugin) as (m, runner):
-        client = object.__new__(getattr(m, client_name))
+    with load_runner("dify-agent") as (m, runner):
+        client = object.__new__(m.AsyncDifyClient)
         uploads = []
 
         async def upload(*args):
             uploads.append(args)
-            return {"id": "provider-upload"} if plugin == "dify-agent" else "provider-upload"
+            return {"id": "provider-upload"}
 
         client.upload_file = upload
         context = ctx()
         context.input.contents = [ContentElement.from_image_base64("data:image/png;base64,aW1hZ2U=")]
         # The Host strips inline image payloads already present in contents and keeps only the ref.
         context.input.attachments = [InputAttachment(type="image", source="base64", content=None, ref="attachment-0")]
-        args = (context, client, "user") if plugin == "dify-agent" else (context, client)
-        asyncio.run(getattr(runner, method)(*args))
+        asyncio.run(runner._upload_input_files(context, client, "user"))
         assert len(uploads) == 1
         assert b"image" in uploads[0]
-        if plugin == "dify-agent":
-            # Dify derives the image format from the uploaded file name's extension.
-            assert uploads[0][0] == "image.png"
+        # Dify derives the image format from the uploaded file name's extension.
+        assert uploads[0][0] == "image.png"

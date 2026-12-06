@@ -53,6 +53,7 @@ import EventBindingsEditor, { type RouteDraft } from './EventBindingsEditor';
 import { useSearchParams } from 'react-router-dom';
 import EventRoutingHelp from './EventRoutingHelp';
 import LegacyAdapterHelp from './LegacyAdapterHelp';
+import CommunityMaintainedBadge from './CommunityMaintainedBadge';
 import PluginProcessorBindings from './PluginProcessorBindings';
 import WorkflowListeners, { isListener } from './WorkflowListeners';
 import RoutingLayer from './RoutingLayer';
@@ -97,6 +98,7 @@ import {
 } from '@/components/ui/card';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { CustomApiError } from '@/app/infra/entities/common';
+import { NEW_BOT_COMMAND_SETTINGS } from './command-processors';
 import {
   groupByCategory,
   getCategoryLabel,
@@ -205,6 +207,7 @@ const getFormSchema = (t: (key: string) => string) =>
       .object({
         enabled: z.boolean(),
         prefixes: z.array(z.string()),
+        group_bypass_respond_rules: z.boolean().optional(),
         platform_commands: z
           .object({ enabled: z.boolean(), selected: z.array(z.string()) })
           .optional(),
@@ -295,11 +298,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       enable: true,
       event_bindings: [],
       plugin_processors: [],
-      command_settings: {
-        enabled: true,
-        prefixes: ['/'],
-        processors: [],
-      },
+      command_settings: NEW_BOT_COMMAND_SETTINGS,
     },
   });
 
@@ -565,6 +564,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
           value: item.name,
           categories: item.spec.categories,
           legacy: item.spec.legacy,
+          communityMaintained: item.spec.community_maintained,
         };
       }),
     );
@@ -809,11 +809,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       enable: false,
       event_bindings: [],
       plugin_processors: [],
-      command_settings: form.getValues('command_settings') || {
-        enabled: true,
-        prefixes: ['/'],
-        processors: [],
-      },
+      command_settings:
+        form.getValues('command_settings') || NEW_BOT_COMMAND_SETTINGS,
     };
 
     try {
@@ -1071,6 +1068,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                               <span className="block truncate text-sm font-medium">
                                 {item.label}
                               </span>
+                              {item.communityMaintained && (
+                                <CommunityMaintainedBadge className="mt-1" />
+                              )}
                               <span className="mt-1 line-clamp-2 block text-xs leading-5 text-muted-foreground">
                                 {adapterDescriptionList[item.value]}
                               </span>
@@ -1140,6 +1140,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                                     {t('bots.legacyAdapterBadge')}
                                   </span>
                                 </span>
+                                {item.communityMaintained && (
+                                  <CommunityMaintainedBadge className="mt-1" />
+                                )}
                                 <span className="mt-1 line-clamp-2 block text-xs leading-5 text-muted-foreground">
                                   {adapterDescriptionList[item.value]}
                                 </span>
@@ -1222,6 +1225,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                                               {t('bots.legacyAdapterBadge')}
                                             </span>
                                           )}
+                                          {selectedAdapter?.communityMaintained && (
+                                            <CommunityMaintainedBadge />
+                                          )}
                                         </>
                                       );
                                     })()}
@@ -1258,6 +1264,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                                           <span className="min-w-0 truncate">
                                             {item.label}
                                           </span>
+                                          {item.communityMaintained && (
+                                            <CommunityMaintainedBadge className="ml-auto" />
+                                          )}
                                         </div>
                                       </SelectItem>
                                     ))}
@@ -1319,6 +1328,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                                                 <span className="ml-auto shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
                                                   {t('bots.legacyAdapterBadge')}
                                                 </span>
+                                                {item.communityMaintained && (
+                                                  <CommunityMaintainedBadge />
+                                                )}
                                               </div>
                                             </SelectItem>
                                           ))}

@@ -597,6 +597,13 @@ const esES = {
     error:
       'Este turno no terminó. Revisa los recursos y resultados y envía un mensaje para continuar; los cambios no se reintentan automáticamente.',
     placeholder: 'Describe tu aplicación…',
+    inspectAttachments: 'Revisa los archivos adjuntos.',
+    addAttachment: 'Añadir archivo adjunto',
+    removeAttachment: 'Quitar archivo adjunto',
+    dropFiles: 'Suelta los archivos para adjuntarlos',
+    attachmentUnsupported:
+      'Se admiten JSON, YAML, TXT, CSV, DOCX, XLSX, PDF, PNG, JPEG, GIF y WebP',
+    attachmentTooLarge: 'El archivo adjunto supera el tamaño máximo',
     send: 'Enviar',
   },
   sidebarGuide: {
@@ -1381,6 +1388,15 @@ const esES = {
     mcpGlobalKeyNote:
       'También puedes definir una clave de API global en config.yaml (api.global_api_key) para usarla sin iniciar sesión.',
     mcpClientConfigTitle: 'Ejemplo de configuración de cliente MCP',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'Usa la herramienta de línea de comandos lbctl con una clave API para gestionar bots, pipelines, Agents, modelos y bases de conocimiento desde la terminal. También es ideal para agentes de IA como Claude Code y Codex.',
+    cliDownload: 'Descargar LangBot CLI',
+    cliQuickStartTitle: 'Inicio rápido',
+    cliQuickStartDesc:
+      'Después de instalar lbctl, guarda una clave API de arriba en una variable de entorno para conectarte a esta instancia:',
+    cliCreatedKeyHint:
+      'También puedes usar esta clave con LangBot CLI (lbctl).',
     webhooks: 'Webhooks',
     createWebhook: 'Crear Webhook',
     webhookName: 'Nombre del Webhook',
@@ -2004,6 +2020,9 @@ const esES = {
         hint: 'Solo mensajes recibidos, antes que las rutas. Si coinciden nombres, ganan los comandos del sistema y luego los plugins más arriba en la lista.',
         title: 'Comandos',
         enable: 'Activar comandos',
+        groupDirect: 'Responder a comandos en grupos sin @',
+        groupDirectHint:
+          'Enviar {{example}} en un grupo funciona sin mencionar al bot. Las listas de acceso, los límites de frecuencia y los permisos de comandos se siguen aplicando.',
         prefixHint:
           'Los comandos del sistema y de plugins usan estos prefijos, p. ej. {{example}}.',
         systemHint: 'Comandos integrados en LangBot, como /help, /new y /stop.',
@@ -2153,6 +2172,9 @@ const esES = {
     noMatchingAdapters: 'No se encontraron adaptadores coincidentes',
     legacyAdapters: 'Adaptadores heredados',
     legacyAdapterBadge: 'Heredado',
+    communityMaintainedBadge: 'Comunidad',
+    communityMaintainedHint:
+      'Mantenido por la comunidad, no por el equipo de LangBot. No está cubierto por las pruebas oficiales.',
     legacyAdaptersHint:
       'Los adaptadores antiguos se centran en mensajes y conservan la compatibilidad con bots existentes.\nLos nuevos conectan la misma plataforma mediante eventos, incluidos mensajes y solicitudes de amistad o cambios de grupo compatibles.\nUsa los nuevos para bots nuevos. Los existentes pueden seguir con los antiguos. Al cambiar, revisa la conexión y las rutas; no se actualiza la cuenta de la plataforma.',
     adapterConfig: 'Configuración del adaptador',
@@ -2243,6 +2265,7 @@ const esES = {
     targetAgent: 'Agent',
     targetPipeline: 'Chat',
     targetDiscard: 'Descartar',
+    targetCommand: 'Comando',
     selectTarget: 'Seleccionar procesador',
     searchTarget: 'Buscar procesadores…',
     noTargetFound: 'No se encontraron procesadores compatibles',
@@ -2319,6 +2342,9 @@ const esES = {
       not_matched: 'Ninguna ruta configurada coincide con el evento.',
     },
     routeFailure: {
+      message_policy: 'Detenido por la política de mensajes: {{rule}}.',
+      unknown_filter_field:
+        'Una condición usa un campo que este evento no tiene.',
       binding_disabled: 'Esta ruta está desactivada.',
       event_pattern_mismatch: 'El evento no coincide con esta ruta.',
       filters_mismatch:
@@ -2360,6 +2386,8 @@ const esES = {
     dryRunDiagnosticSelected: 'Se seleccionó {{route}}.',
     dryRunDiagnosticMatched: '{{route}} coincide. {{reason}}',
     dryRunDiagnosticSkipped: 'Se omitió {{route}}. {{reason}}',
+    dryRunGroupRulesBypassed:
+      'Comando registrado: se responde en grupos sin @ (se omiten las reglas de respuesta de grupo).',
     eventCustom: 'Evento personalizado',
     eventWildcard: 'Todos los eventos',
     eventNamespaceWildcard: '{{namespace}}.*',

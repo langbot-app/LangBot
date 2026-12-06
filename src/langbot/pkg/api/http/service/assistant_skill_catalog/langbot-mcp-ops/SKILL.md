@@ -23,6 +23,8 @@ The WebUI calls the pipeline processor **Chat** (zh 聊天). Tool names, HTTP pa
 
 Route diagnostics (`list_bot_event_route_statuses`, HTTP `POST /api/v1/platform/bots/<uuid>/event-routes/dry-run`) report policy drops with `failure_code: "message_policy"` and a reason such as `route:r1: safety.rate-limit`.
 
+Route filters (`event_bindings[].filters`) are `{field, operator, value}` items. Operators: `eq`, `neq`, `contains`, `not_contains`, `starts_with`, `regex`. A field is a top-level key of the event; dotted paths such as `sender.id` are allowed. For `message.received` use `message_text` (plain text of the message — there is no `text` field), `message_element_types` (`Plain`, `At`, `Image`, ...), `is_at_bot` (bool), `chat_type` (`group` or `person`), `chat_id`, `sender`, `group` or `message_chain`. `create_bot`/`update_bot` reject a filter on a field the route's events do not have and list the available ones; a stored route whose filters are unchanged is still accepted. The dry-run builds the message from `event_data.message_text` like a real one and reports `failure_code: "unknown_filter_field"` for an unknown field instead of matching it.
+
 ```
 http://<langbot-host>:5300/mcp
 ```
@@ -163,7 +165,8 @@ Manage tables with `list_workflow_data_tables`, `get_workflow_data_table`, `crea
 `update_workflow_data_table_rows` and `delete_workflow_data_table_rows`. Limits: 100 tables, 50 columns, 10,000 rows.
 Test runs simulate tools and non-GET requests unless `simulate: false`; they read data tables for real but never
 write them, and do not wait at `delay`. `workflow.triggers` is derived from the
-starts; do not set it. Test a command by sending `/name args`.
+starts; do not set it. Test a command by sending `/name args`. A command start needs no bot route: commands are matched
+before routes. For group members to send it without @, enable the bot's `command_settings.group_bypass_respond_rules`.
 
 Slack quick setup: create a disabled `slack-omni` bot draft first, then use
 `start_slack_setup` with the user's App Configuration access/refresh tokens.
@@ -337,7 +340,7 @@ EventListener plugins are message lifecycle hooks on the bot and are enabled thr
 
 ## Command processors
 
-Read and update `command_settings` on the bot. `enabled` controls command matching; `prefixes` is an ordered list such as `["/", "!"]`. `builtin` maps system command names to `{enabled, permission}`. An enabled system command takes precedence over a plugin command of the same name. `plugin_permissions` maps `author/plugin/command` to `everyone` or `admins`. `denied_reply` is `silent` or `notice`. Grant bot administrator status in session monitoring, not in `command_settings`. Inspect available system commands with `GET /api/v1/platform/bots/_/builtin-commands`.
+Read and update `command_settings` on the bot. `enabled` controls command matching; `prefixes` is an ordered list such as `["/", "!"]`. `builtin` maps system command names to `{enabled, permission}`. An enabled system command takes precedence over a plugin command of the same name. `plugin_permissions` maps `author/plugin/command` to `everyone` or `admins`. `denied_reply` is `silent` or `notice`. Grant bot administrator status in session monitoring, not in `command_settings`. `group_bypass_respond_rules` (bool) lets group members send a registered system, plugin or workflow command without @ or a wake-up prefix: such a message skips the group respond rules (@, prefix, regexp, random) only; access control, ignore rules, rate limit, content filter and command permissions still apply, and unregistered `/xxx` or ordinary messages are unaffected. New bots are created with `true`; a bot without the key behaves as `false`, and `update_bot` keeps the stored value when the key is omitted. Never put a command name or keyword into `message_policy.trigger.group-respond-rules.prefix` to let commands through: a matched prefix is removed from the message, so a workflow condition on the text breaks. After changing it, confirm with the dry-run that an unmentioned group `/help` is matched. Inspect available system commands with `GET /api/v1/platform/bots/_/builtin-commands`.
 
 Telegram and Discord expose `spec.command_registration` in adapter metadata.
 Set `command_settings.platform_commands` to `{"enabled": true, "selected": ["draw"]}`

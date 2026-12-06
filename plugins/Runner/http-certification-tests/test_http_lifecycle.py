@@ -58,22 +58,12 @@ def test_gateway_actual_http_revocation_limits_and_close(name):
             asyncio.run(run(runner))
 
 
-@pytest.mark.parametrize("name", ["deerflow", "weknora", "dify", "langflow"])
-def test_total_deadline_includes_trickle_stream(name, monkeypatch):
+def test_total_deadline_includes_trickle_stream(monkeypatch):
     import httpx
 
     async def run():
-        with load(name):
-            mod = importlib.import_module("pkg." + name + "_client")
-            cls = getattr(
-                mod,
-                {
-                    "deerflow": "AsyncDeerFlowClient",
-                    "weknora": "AsyncWeKnoraClient",
-                    "dify": "AsyncDifyClient",
-                    "langflow": "AsyncLangflowClient",
-                }[name],
-            )
+        with load("dify"):
+            cls = importlib.import_module("pkg.dify_client").AsyncDifyClient
 
             class Trickle(httpx.AsyncByteStream):
                 closed = False
@@ -93,18 +83,8 @@ def test_total_deadline_includes_trickle_stream(name, monkeypatch):
                 transport=httpx.MockTransport(lambda request: httpx.Response(200, stream=body)),
             )
             monkeypatch.setattr(httpx, "AsyncClient", lambda *args, **kwargs: client)
-            if name == "deerflow":
-                c = cls(api_base="https://fixture.invalid")
-                gen = c.stream_run("thread", {}, timeout=0.08)
-            elif name == "weknora":
-                c = cls(api_key="fixture", base_url="https://fixture.invalid")
-                gen = c.knowledge_chat(session_id="session", query="hi", user="user", timeout=0.08)
-            elif name == "dify":
-                c = cls(api_key="fixture", base_url="https://fixture.invalid", timeout=0.08)
-                gen = c.chat_messages(inputs={}, query="hi", user="user")
-            else:
-                c = cls(api_key="fixture", base_url="https://fixture.invalid", timeout=0.08)
-                gen = c.run_flow(flow_id="flow", input_value="hi")
+            c = cls(api_key="fixture", base_url="https://fixture.invalid", timeout=0.08)
+            gen = c.chat_messages(inputs={}, query="hi", user="user")
             started = asyncio.get_running_loop().time()
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(anext(gen), 0.35)
@@ -168,10 +148,7 @@ def test_runner_cancellation_releases_gateway(name, monkeypatch):
         monkeypatch.setattr(
             module,
             {
-                "coze": "AsyncCozeClient",
-                "dashscope": "DashScopeClient",
                 "dify": "AsyncDifyClient",
-                "langflow": "AsyncLangflowClient",
                 "n8n": "AsyncN8nClient",
             }[name],
             Client,

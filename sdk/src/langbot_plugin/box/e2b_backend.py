@@ -11,6 +11,7 @@ import posixpath
 import re
 import shlex
 import uuid
+from dataclasses import dataclass
 from urllib.parse import quote
 
 import httpx
@@ -25,6 +26,7 @@ from .models import (
     BoxExecutionResult,
     BoxExecutionStatus,
     BoxHostMountMode,
+    BoxNetworkMode,
     BoxSessionInfo,
     BoxSpec,
     E2BConnectionConfig,
@@ -73,11 +75,23 @@ def _build_e2b_host_manifest(host_root: str) -> tuple[str, dict]:
 # We map /workspace to /home/user/workspace for compatibility
 E2B_DEFAULT_WORKDIR = "/home/user"
 E2B_WORKSPACE_DIR = "/home/user/workspace"
+_E2B_SANDBOX_USER = "user"
 
 # Lazy imports for e2b - only imported when actually needed
 _e2b_available: bool | None = None
 _AsyncSandbox = None
 _CommandResult = None
+
+
+@dataclass
+class _ActiveOperations:
+    active_count: int = 0
+    suppress_restore: bool = False
+    restore_timeout: int | None = None
+
+
+# Durable sessions and backend instances can share one remote sandbox.
+_active_operations: dict[tuple[str | None, str | None, str], _ActiveOperations] = {}
 
 
 def _check_e2b_available(force: bool = False) -> bool:
@@ -104,8 +118,15 @@ def _check_e2b_available(force: bool = False) -> bool:
 
 #: Marks the sandbox that keeps a durable workspace with whose it is.
 _DURABLE_METADATA = "langbot-durable-workspace"
+_DURABLE_NETWORK_METADATA = "langbot-durable-network"
 #: Without a Runtime to pause it, a durable sandbox pauses by itself after this long.
 _DURABLE_TIMEOUT_SEC = 900
+
+
+def _resolve_sandbox_timeout(spec: BoxSpec, *, durable: bool) -> int | None:
+    if spec.idle_ttl_sec is not None:
+        return spec.idle_ttl_sec
+    return _DURABLE_TIMEOUT_SEC if durable else None
 
 
 def _reset_e2b_cache() -> None:
@@ -114,6 +135,7 @@ def _reset_e2b_cache() -> None:
     _e2b_available = None
     _AsyncSandbox = None
     _CommandResult = None
+    _active_operations.clear()
 
 
 def _adapt_path_for_e2b(path: str) -> str:
@@ -364,12 +386,16 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 template=self._template or "base",
                 timeout=60,
                 request_timeout=15,
+                allow_internet_access=False,
                 **options,
             )
             stage = "template_execution_failed"
             marker = "langbot-template-" + uuid.uuid4().hex
             output = await sandbox.commands.run(
-                "printf " + marker, timeout=5, request_timeout=8
+                "printf " + marker,
+                timeout=5,
+                request_timeout=8,
+                user=_E2B_SANDBOX_USER,
             )
             if output.exit_code != 0 or output.stdout != marker:
                 result["reason"] = stage
@@ -409,6 +435,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         from e2b import SandboxQuery, SandboxState
 
         metadata = {_DURABLE_METADATA: owner}
+        timeout = _resolve_sandbox_timeout(spec, durable=True)
         try:
             found = await _AsyncSandbox.list(
                 query=SandboxQuery(
@@ -418,27 +445,36 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 limit=2,
                 **self._connection_kwargs(),
             ).next_items()
-            kept = next(
-                (
-                    item
-                    for item in found
-                    if item.metadata.get(_DURABLE_METADATA) == owner
-                ),
-                None,
-            )
+            matches = [
+                item for item in found if item.metadata.get(_DURABLE_METADATA) == owner
+            ]
+            if len(matches) > 1:
+                raise BoxValidationError(
+                    "Ambiguous duplicate durable sandboxes for this owner. "
+                    "Reset the durable workspace to clean them up."
+                )
+            kept = matches[0] if matches else None
             if kept is not None:
+                if kept.metadata.get(_DURABLE_NETWORK_METADATA) != spec.network.value:
+                    raise BoxValidationError(
+                        "The existing durable sandbox uses a different or unknown network "
+                        "policy. Reset the durable workspace before changing network access."
+                    )
                 # Connecting resumes a paused sandbox.
                 await _AsyncSandbox.connect(
                     sandbox_id=kept.sandbox_id,
-                    timeout=_DURABLE_TIMEOUT_SEC,
+                    timeout=timeout,
                     **self._connection_kwargs(kept.sandbox_id),
                 )
                 session = self._session_info(spec, kept.sandbox_id)
             else:
                 session = await self._create_session(
                     spec,
-                    metadata=metadata,
-                    timeout=_DURABLE_TIMEOUT_SEC,
+                    metadata={
+                        **metadata,
+                        _DURABLE_NETWORK_METADATA: spec.network.value,
+                    },
+                    timeout=timeout,
                     lifecycle={"on_timeout": "pause"},
                 )
         except BoxError:
@@ -447,14 +483,22 @@ class E2BSandboxBackend(BaseSandboxBackend):
             raise BoxError(
                 f"Failed to resume E2B sandbox: {self._safe_error(exc)}"
             ) from None
+        session._e2b_timeout_sec = timeout
         session._durable_owner = owner
         return session
 
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
-        return await self._create_session(spec)
+        return await self._create_session(
+            spec, timeout=_resolve_sandbox_timeout(spec, durable=False)
+        )
 
     async def _create_session(
-        self, spec: BoxSpec, *, metadata: dict | None = None, **options
+        self,
+        spec: BoxSpec,
+        *,
+        metadata: dict | None = None,
+        timeout: int | None = None,
+        **options,
     ) -> BoxSessionInfo:
         """Create a new E2B sandbox session.
 
@@ -474,6 +518,9 @@ class E2BSandboxBackend(BaseSandboxBackend):
 
         # Build create parameters
         create_kwargs = dict(options)
+        create_kwargs["allow_internet_access"] = spec.network == BoxNetworkMode.ON
+        if timeout is not None:
+            create_kwargs["timeout"] = timeout
 
         # Template - use spec.image if provided, otherwise configured template, otherwise E2B default
         if spec.image and spec.image != "rockchin/langbot-sandbox:latest":
@@ -503,10 +550,6 @@ class E2BSandboxBackend(BaseSandboxBackend):
         if metadata:
             create_kwargs["metadata"] = metadata
 
-        # Network mode - E2B uses allow_internet_access parameter
-        # Note: E2B SDK doesn't have this directly in create(), but CubeSandbox may support it
-        # For now, we rely on template configuration for network access
-
         self.logger.info(
             f"LangBot Box backend start_session: backend=e2b "
             f"session_id={spec.session_id} "
@@ -523,7 +566,9 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 f"Failed to create E2B sandbox: {self._safe_error(exc)}"
             ) from None
 
-        return self._session_info(spec, sandbox.sandbox_id)
+        session = self._session_info(spec, sandbox.sandbox_id)
+        session._e2b_timeout_sec = timeout
+        return session
 
     def _session_info(self, spec: BoxSpec, sandbox_id: str) -> BoxSessionInfo:
         now = dt.datetime.now(dt.timezone.utc)
@@ -597,6 +642,38 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 raise ValueError(message) from None
             raise BoxError(f"E2B file transfer failed: {message}") from None
 
+    def _begin_active_operation(
+        self, session: BoxSessionInfo, idle_timeout: int | None, active_timeout: int
+    ) -> tuple[str | None, str | None, str]:
+        key = (self._api_url, self._api_key, session.backend_session_id)
+        state = _active_operations.setdefault(key, _ActiveOperations())
+        state.active_count += 1
+        if idle_timeout is None:
+            state.suppress_restore = True
+        elif not state.suppress_restore and active_timeout > idle_timeout:
+            state.restore_timeout = max(state.restore_timeout or 0, idle_timeout)
+        return key
+
+    async def _end_active_operation(
+        self, key: tuple[str | None, str | None, str], sandbox
+    ) -> None:
+        state = _active_operations[key]
+        state.active_count -= 1
+        if state.active_count:
+            return
+        del _active_operations[key]
+        if (
+            sandbox is not None
+            and not state.suppress_restore
+            and state.restore_timeout is not None
+        ):
+            try:
+                await sandbox.set_timeout(state.restore_timeout)
+            except Exception as exc:
+                self.logger.debug(
+                    "Failed to restore E2B idle timeout: %s", self._safe_error(exc)
+                )
+
     async def _file_transfer_once(
         self,
         session: BoxSessionInfo,
@@ -620,17 +697,22 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 raise BoxError("Cannot upload into a read-only workspace")
             if len(content) > max_bytes:
                 raise ValueError("Workspace file exceeds the transfer size limit")
-        sandbox = await _AsyncSandbox.connect(
-            sandbox_id=session.backend_session_id,
-            request_timeout=30,
-            **self._connection_kwargs(session.backend_session_id),
-        )
+        connect_kwargs = self._connection_kwargs(session.backend_session_id)
+        if session._e2b_timeout_sec is not None:
+            connect_kwargs["timeout"] = max(session._e2b_timeout_sec, 30)
         staging = "/tmp/langbot-file-transfer-" + uuid.uuid4().hex
         payload = staging + "/payload"
         workspace = _adapt_path_for_e2b(session.mount_path)
         # The script contains only code and metadata; bytes use the native file API.
         script = inspect.getsource(file_io) + "\nimport hashlib\n"
+        sandbox = None
+        key = self._begin_active_operation(session, session._e2b_timeout_sec, 30)
         try:
+            sandbox = await _AsyncSandbox.connect(
+                sandbox_id=session.backend_session_id,
+                request_timeout=30,
+                **connect_kwargs,
+            )
             await self._run_e2b_checked(
                 sandbox,
                 "mkdir -m 0700 " + shlex.quote(staging),
@@ -648,7 +730,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
                     "    raise ValueError('Upload digest mismatch')\n"
                     # Read private staging before dropping privileges for publication.
                     "import pwd\n"
-                    "account = pwd.getpwnam('user')\n"
+                    f"account = pwd.getpwnam({_E2B_SANDBOX_USER!r})\n"
                     "os.initgroups(account.pw_name, account.pw_gid)\n"
                     "os.setgid(account.pw_gid)\n"
                     "os.setuid(account.pw_uid)\n"
@@ -691,19 +773,23 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 await stream.aclose()
             return bytes(body)
         finally:
-            cleanup = asyncio.create_task(
-                self._run_e2b_checked(
-                    sandbox,
-                    "rm -rf -- " + shlex.quote(staging),
-                    subject="clean file transfer staging",
-                    user="root",
-                )
-            )
             try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                await asyncio.gather(cleanup, return_exceptions=True)
-                raise
+                if sandbox is not None:
+                    cleanup = asyncio.create_task(
+                        self._run_e2b_checked(
+                            sandbox,
+                            "rm -rf -- " + shlex.quote(staging),
+                            subject="clean file transfer staging",
+                            user="root",
+                        )
+                    )
+                    try:
+                        await asyncio.shield(cleanup)
+                    except asyncio.CancelledError:
+                        await asyncio.gather(cleanup, return_exceptions=True)
+                        raise
+            finally:
+                await self._end_active_operation(key, sandbox)
 
     async def upload_file(
         self, session: BoxSessionInfo, path: str, content: bytes, max_bytes: int
@@ -738,6 +824,13 @@ class E2BSandboxBackend(BaseSandboxBackend):
 
         # Connect kwargs
         connect_kwargs = self._connection_kwargs(session.backend_session_id)
+        idle_timeout = (
+            spec.idle_ttl_sec
+            if spec.idle_ttl_sec is not None
+            else session._e2b_timeout_sec
+        )
+        if idle_timeout is not None:
+            connect_kwargs["timeout"] = max(idle_timeout, spec.timeout_sec)
 
         # Adapt workdir and logical /workspace command paths for E2B.
         workdir = _adapt_path_for_e2b(spec.workdir)
@@ -753,68 +846,74 @@ class E2BSandboxBackend(BaseSandboxBackend):
             f"env_keys={sorted(spec.env.keys())} cmd={cmd_preview}"
         )
 
+        sandbox = None
+        key = self._begin_active_operation(session, idle_timeout, spec.timeout_sec)
         try:
-            sandbox = await _AsyncSandbox.connect(
-                sandbox_id=session.backend_session_id, **connect_kwargs
-            )
-        except Exception as exc:
-            raise BoxError(
-                f"Failed to connect to E2B sandbox: {self._safe_error(exc)}"
-            ) from None
+            try:
+                sandbox = await _AsyncSandbox.connect(
+                    sandbox_id=session.backend_session_id, **connect_kwargs
+                )
+            except Exception as exc:
+                raise BoxError(
+                    f"Failed to connect to E2B sandbox: {self._safe_error(exc)}"
+                ) from None
 
-        await self._sync_mounts_to_e2b(sandbox, spec)
+            await self._sync_mounts_to_e2b(sandbox, spec)
 
-        # Run the command
-        # Note: E2B requires cwd to exist before running command. We create it
-        # as part of the command and then run from that directory.
-        run_kwargs = {
-            "cmd": f"mkdir -p {shlex.quote(workdir)} && cd {shlex.quote(workdir)} && {command}",
-            "timeout": spec.timeout_sec,
-        }
-        if spec.env:
-            run_kwargs["envs"] = spec.env
+            # Run the command
+            # Note: E2B requires cwd to exist before running command. We create it
+            # as part of the command and then run from that directory.
+            run_kwargs = {
+                "cmd": f"mkdir -p {shlex.quote(workdir)} && cd {shlex.quote(workdir)} && {command}",
+                "timeout": spec.timeout_sec,
+                "user": _E2B_SANDBOX_USER,
+            }
+            if spec.env:
+                run_kwargs["envs"] = spec.env
 
-        try:
-            result = await sandbox.commands.run(**run_kwargs)
-        except Exception as exc:
-            # Check if it's a timeout
+            try:
+                result = await sandbox.commands.run(**run_kwargs)
+            except Exception as exc:
+                # Check if it's a timeout
+                duration_ms = int(
+                    (dt.datetime.now(dt.timezone.utc) - start).total_seconds() * 1000
+                )
+                error_msg = str(exc)
+                if "timeout" in error_msg.lower() or "timed out" in error_msg.lower():
+                    return BoxExecutionResult(
+                        session_id=session.session_id,
+                        backend_name=self.name,
+                        status=BoxExecutionStatus.TIMED_OUT,
+                        exit_code=None,
+                        stdout="",
+                        stderr=f"Command timed out after {spec.timeout_sec} seconds.",
+                        duration_ms=duration_ms,
+                    )
+                raise BoxError(
+                    f"E2B command execution failed: {self._safe_error(exc)}"
+                ) from None
+
+            await self._sync_mounts_from_e2b(sandbox, spec)
+
             duration_ms = int(
                 (dt.datetime.now(dt.timezone.utc) - start).total_seconds() * 1000
             )
-            error_msg = str(exc)
-            if "timeout" in error_msg.lower() or "timed out" in error_msg.lower():
-                return BoxExecutionResult(
-                    session_id=session.session_id,
-                    backend_name=self.name,
-                    status=BoxExecutionStatus.TIMED_OUT,
-                    exit_code=None,
-                    stdout="",
-                    stderr=f"Command timed out after {spec.timeout_sec} seconds.",
-                    duration_ms=duration_ms,
-                )
-            raise BoxError(
-                f"E2B command execution failed: {self._safe_error(exc)}"
-            ) from None
 
-        await self._sync_mounts_from_e2b(sandbox, spec)
+            # Process output - apply truncation if needed
+            stdout = self._truncate_output(result.stdout or "")
+            stderr = self._truncate_output(result.stderr or "")
 
-        duration_ms = int(
-            (dt.datetime.now(dt.timezone.utc) - start).total_seconds() * 1000
-        )
-
-        # Process output - apply truncation if needed
-        stdout = self._truncate_output(result.stdout or "")
-        stderr = self._truncate_output(result.stderr or "")
-
-        return BoxExecutionResult(
-            session_id=session.session_id,
-            backend_name=self.name,
-            status=BoxExecutionStatus.COMPLETED,
-            exit_code=result.exit_code,
-            stdout=stdout,
-            stderr=stderr,
-            duration_ms=duration_ms,
-        )
+            return BoxExecutionResult(
+                session_id=session.session_id,
+                backend_name=self.name,
+                status=BoxExecutionStatus.COMPLETED,
+                exit_code=result.exit_code,
+                stdout=stdout,
+                stderr=stderr,
+                duration_ms=duration_ms,
+            )
+        finally:
+            await self._end_active_operation(key, sandbox)
 
     async def check_workspace_quota(
         self, session: BoxSessionInfo, limit: int, max_entries: int, phase: str
@@ -828,14 +927,22 @@ class E2BSandboxBackend(BaseSandboxBackend):
             + f"used, _, exceeded = workspace_usage({root!r}, {limit}, {max_entries})\n"
             + f"print('entries' if exceeded else 'bytes' if used > {limit} else 'ok')\n"
         )
+        connect_kwargs = self._connection_kwargs(session.backend_session_id)
+        if session._e2b_timeout_sec is not None:
+            connect_kwargs["timeout"] = max(session._e2b_timeout_sec, 30)
+        sandbox = None
+        key = self._begin_active_operation(session, session._e2b_timeout_sec, 30)
         try:
             sandbox = await _AsyncSandbox.connect(
                 sandbox_id=session.backend_session_id,
                 request_timeout=30,
-                **self._connection_kwargs(session.backend_session_id),
+                **connect_kwargs,
             )
             result = await sandbox.commands.run(
-                "python3 -I -c " + shlex.quote(script), timeout=30, request_timeout=30
+                "python3 -I -c " + shlex.quote(script),
+                timeout=30,
+                request_timeout=30,
+                user=_E2B_SANDBOX_USER,
             )
             status = result.stdout.strip()
             if result.exit_code != 0 or status not in {"ok", "bytes", "entries"}:
@@ -844,6 +951,8 @@ class E2BSandboxBackend(BaseSandboxBackend):
             raise BoxValidationError(
                 f"Cannot enforce E2B workspace quota {phase}: {self._safe_error(exc)}"
             ) from None
+        finally:
+            await self._end_active_operation(key, sandbox)
         if status == "entries":
             raise BoxValidationError(f"E2B workspace entry limit exceeded {phase}")
         if status == "bytes":
@@ -1093,6 +1202,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
             f"rm -rf {shlex.quote(remote_root)} && "
             f"ln -s {shlex.quote(posixpath.join(ready_root, 'package'))} {shlex.quote(remote_root)}",
             subject="project immutable mount revision",
+            user=_E2B_SANDBOX_USER,
         )
 
     async def _verify_remote_manifest(
@@ -1205,9 +1315,13 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
                 return
             try:
                 if len(pending) == 1:
-                    await sandbox.files.write(pending[0]["path"], pending[0]["data"])
+                    await sandbox.files.write(
+                        pending[0]["path"], pending[0]["data"], user=_E2B_SANDBOX_USER
+                    )
                 else:
-                    await sandbox.files.write_files(list(pending))
+                    await sandbox.files.write_files(
+                        list(pending), user=_E2B_SANDBOX_USER
+                    )
                 synced_files += len(pending)
                 synced_bytes += pending_bytes
             except Exception as exc:
@@ -1216,7 +1330,9 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
                     # A failed batch must not prevent independent files from syncing.
                     for entry in pending:
                         try:
-                            await sandbox.files.write(entry["path"], entry["data"])
+                            await sandbox.files.write(
+                                entry["path"], entry["data"], user=_E2B_SANDBOX_USER
+                            )
                             synced_files += 1
                             synced_bytes += len(entry["data"])
                         except Exception as file_exc:
@@ -1246,7 +1362,9 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             )
             try:
                 await sandbox.commands.run(
-                    f"mkdir -p {shlex.quote(remote_dir)}", timeout=10
+                    f"mkdir -p {shlex.quote(remote_dir)}",
+                    timeout=10,
+                    user=_E2B_SANDBOX_USER,
                 )
             except Exception as exc:
                 self.logger.debug(
@@ -1448,14 +1566,44 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
                 ) from None
             self.logger.warning(f"Failed to stop E2B sandbox: {self._safe_error(exc)}")
 
+    async def delete_durable_workspace(self, owner: str) -> None:
+        if not _check_e2b_available():
+            raise BoxError("e2b package not installed")
+        from e2b import SandboxQuery, SandboxState
+
+        try:
+            pages = _AsyncSandbox.list(
+                query=SandboxQuery(
+                    metadata={_DURABLE_METADATA: owner},
+                    state=[SandboxState.RUNNING, SandboxState.PAUSED],
+                ),
+                **self._connection_kwargs(),
+            )
+            while pages.has_next:
+                for item in await pages.next_items():
+                    if item.metadata.get(_DURABLE_METADATA) == owner:
+                        await _AsyncSandbox.kill(
+                            sandbox_id=item.sandbox_id, **self._connection_kwargs()
+                        )
+        except Exception as exc:
+            raise BoxError(
+                f"Failed to delete E2B durable workspace: {self._safe_error(exc)}"
+            ) from None
+
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         """Probe the remote sandbox rather than trusting stale local metadata."""
         if not _check_e2b_available():
             return False
-        kwargs = self._connection_kwargs(session.backend_session_id)
+        from e2b import SandboxState
+
         try:
-            await _AsyncSandbox.connect(sandbox_id=session.backend_session_id, **kwargs)
-            return True
+            info = await _AsyncSandbox.get_info(
+                sandbox_id=session.backend_session_id, **self._connection_kwargs()
+            )
+            state = getattr(info, "state", None)
+            if state == SandboxState.PAUSED:
+                return session._durable_owner is not None
+            return state in (None, SandboxState.RUNNING)
         except Exception as exc:
             self.logger.info(
                 "E2B sandbox liveness probe failed for %s: %s",

@@ -47,6 +47,21 @@ def test_signed_command_policy(tmp_path):
             assert result['code'] == 0, result
             bot = result['data']['uuid']
 
+            def commands_skip_group_rules(on):
+                result = client.put(
+                    '/api/v1/platform/bots/' + bot,
+                    headers=headers,
+                    json={
+                        'command_settings': {
+                            'enabled': True,
+                            'prefixes': ['/'],
+                            'processors': [],
+                            'group_bypass_respond_rules': on,
+                        }
+                    },
+                ).json()
+                assert result['code'] == 0, result
+
             def configure(rules=None, scope='all', filtering=False, strategy='none'):
                 policy = {
                     'plugins': {'enable_all': False, 'plugins': []},
@@ -112,6 +127,9 @@ def test_signed_command_policy(tmp_path):
                         [] if strategy == 'none' else [strategy]
                     )
 
+            # Bots created through the API answer group commands without @ by
+            # default; turn that off so the group respond rules apply to them.
+            commands_skip_group_rules(False)
             for rules, mention, allowed in [
                 ({'at': True}, 'http_bot', True),
                 ({'at': True}, 'other', False),
@@ -135,5 +153,12 @@ def test_signed_command_policy(tmp_path):
                     )
             configure(rules={'random': 0})
             assert 'policyprobe' in send('person')[0][0]['text']
+
+            # With the switch on, a registered command skips only the group respond rules.
+            commands_skip_group_rules(True)
+            configure(rules={'at': True})
+            parts, metadata = send('group', mention='other')
+            assert parts and 'policyprobe' in parts[0]['text'], metadata
+            assert metadata['routes'][0]['status'] == 'delivered', metadata
     finally:
         proc.stop()

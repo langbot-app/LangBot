@@ -1,0 +1,221 @@
+"""BotService side of LANG-881: the group command switch and route filter fields."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.api.http.service.bot import BotService
+from langbot.pkg.message_policy import schema
+from langbot.pkg.message_policy.manager import MessagePolicyManager
+from tests.factories import FakeApp
+from tests.unit_tests.api.service.test_bot_message_policy import WORKSPACE, make_service, route, stored_values
+from tests.unit_tests.platform.test_group_command_bypass import WORKFLOW, group_command, policy_app
+from tests.unit_tests.platform.test_bot_command_routing import FakeCommandManifest, make_bot
+
+CONTEXT = ExecutionContext(instance_uuid='inst-1', workspace_uuid=WORKSPACE, placement_generation=1)
+TEXT_ROUTE = {'field': 'text', 'operator': 'starts_with', 'value': '/signup'}
+MESSAGE_TEXT_ROUTE = {'field': 'message_text', 'operator': 'starts_with', 'value': '/signup'}
+
+
+# ------------------------------------------------------------------ defaults
+
+
+async def test_new_bots_answer_group_commands_without_mention_unless_told_otherwise():
+    service = make_service(stored_bot={'enable': False})
+    base = {'name': 'Bot', 'adapter': 'onebot-v11', 'adapter_config': {}, 'event_bindings': [route('r1', 'discard')]}
+
+    await service.create_bot(WORKSPACE, dict(base))
+    assert stored_values(service)['command_settings']['group_bypass_respond_rules'] is True
+
+    await service.create_bot(
+        WORKSPACE, {**base, 'command_settings': {'prefixes': ['/'], 'group_bypass_respond_rules': False}}
+    )
+    assert stored_values(service)['command_settings']['group_bypass_respond_rules'] is False
+
+
+@pytest.mark.parametrize(('stored', 'expected'), [({}, None), ({'group_bypass_respond_rules': True}, True)])
+async def test_an_update_without_the_key_keeps_the_stored_value(stored, expected):
+    service = make_service(stored_bot={'uuid': 'bot', 'command_settings': {'prefixes': ['/'], **stored}})
+
+    await service.update_bot(WORKSPACE, 'bot', {'command_settings': {'prefixes': ['!']}})
+
+    saved = stored_values(service)['command_settings']
+    assert saved['prefixes'] == ['!']
+    # An old bot with no key stays without it, which means off.
+    assert saved.get('group_bypass_respond_rules') is expected
+
+
+async def test_the_switch_must_be_a_boolean():
+    service = BotService(SimpleNamespace())
+    with pytest.raises(ValueError, match='group_bypass_respond_rules must be a boolean'):
+        await service._normalize_command_settings(WORKSPACE, {'group_bypass_respond_rules': 'yes'})
+    normalized = await service._normalize_command_settings(WORKSPACE, {'group_bypass_respond_rules': True})
+    assert normalized['group_bypass_respond_rules'] is True
+
+
+# ------------------------------------------------------------ save validation
+
+
+async def test_saving_a_route_rejects_an_unknown_filter_field():
+    service = make_service()
+
+    with pytest.raises(ValueError, match=r'text.*message_text'):
+        await service._normalize_event_bindings(WORKSPACE, [route('r1', filters=[TEXT_ROUTE])])
+
+    saved = await service._normalize_event_bindings(
+        WORKSPACE,
+        [
+            route('r1', filters=[MESSAGE_TEXT_ROUTE]),
+            route('r2', filters=[{'field': 'sender.id', 'operator': 'eq', 'value': 'u1'}]),
+            route('r3', event_pattern='*', target_type='discard', filters=[{'field': 'member', 'operator': 'eq'}]),
+        ],
+    )
+    assert [item['filters'] for item in saved][:2] == [
+        [MESSAGE_TEXT_ROUTE],
+        [{'field': 'sender.id', 'operator': 'eq', 'value': 'u1'}],
+    ]
+
+
+async def test_a_stored_legacy_route_stays_writable_while_its_filters_are_unchanged():
+    service = make_service()
+    stored = [route('r1', filters=[TEXT_ROUTE])]
+
+    saved = await service._normalize_event_bindings(
+        WORKSPACE, [route('r1', filters=[TEXT_ROUTE], enabled=False)], current_bindings=stored
+    )
+    assert saved[0]['filters'] == [TEXT_ROUTE] and saved[0]['enabled'] is False
+
+    changed = {**TEXT_ROUTE, 'value': '/join'}
+    with pytest.raises(ValueError, match='Unknown route filter field'):
+        await service._normalize_event_bindings(WORKSPACE, [route('r1', filters=[changed])], current_bindings=stored)
+    with pytest.raises(ValueError, match='Unknown route filter field'):
+        await service._normalize_event_bindings(WORKSPACE, [route('r2', filters=[TEXT_ROUTE])], current_bindings=stored)
+
+
+# ------------------------------------------------------------------ preview
+
+
+def preview_service(bot, live_bot):
+    app = FakeApp()
+    app.sensitive_meta = policy_app().sensitive_meta
+    app.message_policy_mgr = MessagePolicyManager(app)
+    app.platform_mgr = SimpleNamespace(find_runtime_bot=Mock(return_value=live_bot))
+    app.plugin_connector = SimpleNamespace(require_workspace_context=AsyncMock())
+    app.workflow_service = SimpleNamespace(get_workflow=AsyncMock(return_value={**WORKFLOW, 'is_enabled': True}))
+    service = BotService(app)
+    service.get_bot = AsyncMock(return_value=bot)
+    return service
+
+
+def default_routes():
+    return [
+        route('private', filters=[{'field': 'chat_type', 'operator': 'eq', 'value': 'person'}]),
+        route(
+            'group',
+            filters=[
+                {'field': 'chat_type', 'operator': 'eq', 'value': 'group'},
+                {'field': 'is_at_bot', 'operator': 'eq', 'value': True},
+            ],
+        ),
+    ]
+
+
+GROUP_SAMPLE = {'chat_type': 'group', 'chat_id': 'g1', 'sender': {'id': 'u1'}}
+
+
+@pytest.mark.parametrize('text', ['/help', '/draw cat', '/signup Mia'])
+@pytest.mark.parametrize('bypass', [True, False])
+async def test_preview_and_runtime_agree_for_an_unmentioned_group_command(text, bypass):
+    settings = {
+        'enabled': True,
+        'prefixes': ['/'],
+        'processors': [{'plugin_id': 'author/example'}],
+        'group_bypass_respond_rules': bypass,
+    }
+    live_bot = make_bot(settings)
+    live_bot.ap.plugin_connector.list_commands.return_value = [FakeCommandManifest('author/example', 'draw')]
+    live_bot.ap.workflow_service = SimpleNamespace(command_workflows=AsyncMock(return_value=[WORKFLOW]))
+    bot = {'event_bindings': default_routes(), 'message_policy': schema.default_policy(), 'command_settings': settings}
+    service = preview_service(bot, live_bot)
+
+    preview = await service.dry_run_event_route(
+        CONTEXT, 'bot-123', 'message.received', {**GROUP_SAMPLE, 'message_text': text}
+    )
+    _, _, executed, _ = await group_command(text, bypass)
+
+    assert preview['matched'] is bool(executed)
+    if bypass:
+        assert preview['group_rules'] == 'bypassed_by_command'
+        assert any(step.get('group_rules') == 'bypassed_by_command' for step in preview['diagnostic_details'])
+    else:
+        assert preview['failure_code'] == 'message_policy'
+        assert preview['reason'].endswith('trigger.group-respond-rules')
+
+
+async def test_preview_keeps_an_unregistered_group_command_behind_the_group_rules():
+    settings = {'enabled': True, 'prefixes': ['/'], 'processors': [], 'group_bypass_respond_rules': True}
+    bot = {'event_bindings': default_routes(), 'message_policy': schema.default_policy(), 'command_settings': settings}
+    service = preview_service(bot, make_bot(settings))
+
+    preview = await service.dry_run_event_route(
+        CONTEXT, 'bot-123', 'message.received', {**GROUP_SAMPLE, 'message_text': '/unknown'}
+    )
+    assert preview['matched'] is False
+    assert 'group_rules' not in preview
+
+
+async def test_preview_reports_an_unknown_filter_field_instead_of_matching():
+    bot = {'event_bindings': [route('r1', 'discard', filters=[TEXT_ROUTE])]}
+    service = preview_service(bot, None)
+
+    # A sample naming the wrong field used to make the route look like it matched.
+    preview = await service.dry_run_event_route(
+        CONTEXT, 'bot-123', 'message.received', {'chat_type': 'group', 'text': '/signup Mia'}
+    )
+    assert preview['matched'] is False
+    assert preview['failure_code'] == 'unknown_filter_field'
+    assert 'text' in preview['reason'] and 'message_text' in preview['reason']
+    assert preview['diagnostic_details'][0]['unknown_fields'] == ['text']
+
+
+async def test_preview_builds_the_message_from_message_text():
+    bot = {'event_bindings': [route('r1', 'discard', filters=[MESSAGE_TEXT_ROUTE])]}
+    service = preview_service(bot, None)
+
+    preview = await service.dry_run_event_route(
+        CONTEXT, 'bot-123', 'message.received', {'chat_type': 'group', 'message_text': '/signup Mia'}
+    )
+    assert preview['matched'] is True and preview['binding_id'] == 'r1'
+
+    at_route = {'field': 'is_at_bot', 'operator': 'eq', 'value': True}
+    bot['event_bindings'] = [route('r2', 'discard', filters=[at_route])]
+    preview = await service.dry_run_event_route(
+        CONTEXT,
+        'bot-123',
+        'message.received',
+        {'chat_type': 'group', 'message_text': 'hi', 'is_at_bot': True},
+        context={'bot_account_id': 'acct'},
+    )
+    assert preview['matched'] is True
+
+
+async def test_preview_finds_a_command_behind_a_mention():
+    settings = {'enabled': True, 'prefixes': ['/'], 'processors': [], 'group_bypass_respond_rules': False}
+    bot = {'event_bindings': default_routes(), 'message_policy': schema.default_policy(), 'command_settings': settings}
+    service = preview_service(bot, make_bot(settings))
+
+    preview = await service.dry_run_event_route(
+        CONTEXT,
+        'bot-123',
+        'message.received',
+        {**GROUP_SAMPLE, 'message_text': '/help', 'is_at_bot': True},
+        context={'bot_account_id': 'acct'},
+    )
+    # Mentioned, so the group rules pass with the switch off; the command answers, not the Chat.
+    assert preview['matched'] is True
+    assert preview['target']['target_type'] == 'plugin_command'
+    assert preview['target']['target_name'] == '/help'

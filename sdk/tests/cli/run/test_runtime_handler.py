@@ -1032,3 +1032,125 @@ async def test_plugin_runtime_handler_webhook_request_reports_failures():
     assert uninitialized["data"] == {"error": "webhook_not_initialized"}
     assert broken["data"] == {"error": "webhook_handler_failed"}
     assert wrong_kind["data"] == {"error": "webhook_not_found"}
+
+
+def _dedicated_binding(installation_uuid="dedicated-1"):
+    return InstallationBinding(
+        instance_uuid="instance-1",
+        workspace_uuid="workspace-a",
+        placement_generation=2,
+        installation_uuid=installation_uuid,
+        runtime_revision=1,
+        artifact_digest="a" * 64,
+    )
+
+
+async def test_dedicated_initialize_reads_config_and_keeps_background_authority():
+    """LANG-877: a dedicated plugin's initialize() sees its config, and tasks it
+    starts keep Host authority after the action returns (one installation per
+    worker, nothing to isolate from)."""
+    from langbot_plugin.api.definition.plugin import BasePlugin
+
+    seen = {}
+    release = asyncio.Event()
+    done = asyncio.Event()
+
+    class Poller(BasePlugin):
+        async def initialize(self):
+            seen["initialize"] = self.get_config()
+            self.task = asyncio.create_task(self.loop())
+
+        async def loop(self):
+            await release.wait()
+            seen["background"] = self.get_config()
+            seen["binding"] = self.get_installation_binding()
+            try:
+                await self.plugin_runtime_handler.call_action(
+                    RuntimeToPluginAction.GET_PLUGIN_ICON, {}, timeout=0.05
+                )
+            except Exception as exc:  # noqa: BLE001 - only the authority check matters
+                seen["call"] = type(exc).__name__
+            done.set()
+
+    async def initialize(plugin_settings):
+        # Same steps as PluginRuntimeController._initialize_container.
+        container = handler.plugin_container
+        container.plugin_config = plugin_settings["plugin_config"]
+        plugin = Poller()
+        plugin.config = container.plugin_config
+        plugin.plugin_runtime_handler = handler
+        await plugin.initialize()
+
+    handler = PluginRuntimeHandler(ProtocolConnection(), initialize)
+    handler.plugin_container = FakePluginContainer()
+    handler.plugin_container.plugin_config = {}
+    binding = _dedicated_binding()
+    config = {"group_ids": "G", "bridge_token": "t"}
+
+    async with ProtocolSession(handler) as session:
+        response = await session.request(
+            RuntimeToPluginAction.INITIALIZE_PLUGIN.value,
+            {"plugin_settings": {"enabled": True, "plugin_config": config}},
+            action_context=binding,
+        )
+        assert response["code"] == 0
+        release.set()
+        await asyncio.wait_for(done.wait(), timeout=2)
+
+    assert seen["initialize"] == config
+    assert seen["background"] == config
+    assert seen["binding"] == binding
+    # The call reached the transport (no peer answers in this harness); it was
+    # not refused with "Plugin invocation has ended".
+    assert seen["call"] != "RuntimeError"
+
+
+async def test_dedicated_webhook_background_task_keeps_authority():
+    from langbot_plugin.api.proxies.invocation import invocation_capability
+
+    handler, _initialized = _handler()
+    binding = _dedicated_binding()
+    handler.bind_action_context(binding)
+    release = asyncio.Event()
+
+    async def detached():
+        await release.wait()
+        return invocation_capability(handler)
+
+    with handler.action_invocation_scope(
+        RuntimeToPluginAction.WEBHOOK_REQUEST.value,
+        binding,
+    ):
+        task = asyncio.create_task(detached())
+    release.set()
+    capability = await task
+    assert capability is not None and capability.binding == binding
+
+
+async def test_runner_invocation_inside_dedicated_worker_is_still_revoked():
+    from langbot_plugin.api.proxies.invocation import (
+        bind_invocation,
+        invocation_capability,
+    )
+
+    handler, _initialized = _handler()
+    binding = _dedicated_binding()
+    handler.bind_action_context(binding)
+    release = asyncio.Event()
+    outcomes = []
+
+    async def escaped():
+        await release.wait()
+        try:
+            invocation_capability(handler)
+        except RuntimeError as exc:
+            outcomes.append(str(exc))
+
+    with handler.action_invocation_scope(
+        RuntimeToPluginAction.GET_PLUGIN_ICON.value, binding
+    ):
+        with bind_invocation(handler, object(), config={}, binding=binding):
+            task = asyncio.create_task(escaped())
+    release.set()
+    await task
+    assert outcomes == ["Plugin invocation has ended"]
