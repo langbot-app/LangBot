@@ -196,6 +196,9 @@ class SandboxAdmissionController:
             await self._revoke_locked(context, candidate_revision=entitlement_revision)
 
 
+CLOUD_ALLOWED_BACKENDS = ('nsjail', 'e2b')
+
+
 def require_cloud_admission_policy(raw_policy: object) -> SandboxAdmissionPolicy:
     """Parse the Cloud Box policy without permitting an OSS downgrade."""
 
@@ -207,8 +210,9 @@ def require_cloud_admission_policy(raw_policy: object) -> SandboxAdmissionPolicy
         raise BoxAdmissionError('Cloud Box sandbox admission must be required')
     if policy.logical_session_id != 'global':
         raise BoxAdmissionError('Cloud Box sandbox session ID must be global')
-    if policy.required_backend != 'nsjail':
-        raise BoxAdmissionError('Cloud Box sandbox backend must be nsjail')
+    if policy.required_backend not in CLOUD_ALLOWED_BACKENDS:
+        allowed = ', '.join(CLOUD_ALLOWED_BACKENDS)
+        raise BoxAdmissionError(f'Cloud Box sandbox backend must be one of: {allowed}')
     if policy.max_sessions != 1 or policy.max_managed_processes != 0:
         raise BoxAdmissionError('Cloud Box sandbox policy must allow one session and zero managed processes')
     if policy.max_grant_ttl_sec > _MAX_GRANT_TTL_SEC:
