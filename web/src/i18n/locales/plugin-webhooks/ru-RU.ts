@@ -6,4 +6,14 @@ export default {
   prefixHint:
     'Префикс URL берётся из api.webhook_prefix; убедитесь, что он доступен внешним системам.',
   copy: 'Скопировать URL',
+  deliveries: 'Последние запросы',
+  noDeliveries: 'Запросов пока не было.',
+  stats24h: 'За 24 ч: успешно {{ok}} · ошибок {{failed}}',
+  lastAt: 'Последний запрос {{time}}',
+  refresh: 'Обновить',
+  loadMore: 'Загрузить ещё',
+  failedOnly: 'Только ошибки',
+  sentCount: 'Отправлено сообщений: {{count}}',
+  openInMonitoring: 'Открыть в мониторинге',
+  deliveriesFailed: 'Не удалось загрузить запросы',
 };

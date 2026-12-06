@@ -1253,8 +1253,16 @@ class MonitoringService(ExecutionDetailsMixin):
         MonitoringMessage = persistence_monitoring.MonitoringMessage
         conditions = [
             MonitoringMessage.workspace_uuid == workspace_uuid,
-            # Assistant replies are outputs of a query, not an execution of their own.
-            sqlalchemy.or_(MonitoringMessage.role.is_(None), MonitoringMessage.role != 'assistant'),
+            # Assistant replies are outputs of a query, not an execution of their
+            # own, except a plugin's proactive send, which nothing triggered.
+            sqlalchemy.or_(
+                MonitoringMessage.role.is_(None),
+                MonitoringMessage.role != 'assistant',
+                sqlalchemy.and_(
+                    MonitoringMessage.parent_message_id.is_(None),
+                    sqlalchemy.func.coalesce(MonitoringMessage.handled_by, '').like('plugin:%'),
+                ),
+            ),
             # A message a workflow handled is listed as that workflow's run.
             ~sqlalchemy.func.coalesce(MonitoringMessage.handled_by, '').like('workflow:%'),
         ]
@@ -1512,6 +1520,8 @@ class MonitoringService(ExecutionDetailsMixin):
             'platform': row.platform,
             'user_id': row.user_id,
             'user_name': row.user_name,
+            # A plugin's proactive send is listed as an execution of its own.
+            'proactive_send': row.role == 'assistant',
             **_pipeline_handling(getattr(row, 'handled_by', None)),
         }
 

@@ -65,6 +65,36 @@ export interface ExecutionRow {
   platform?: string | null;
   user_id?: string | null;
   user_name?: string | null;
+  /** A plugin's proactive send that no message triggered. */
+  proactive_send?: boolean;
+  /** Facts of a public plugin webhook request (`plugin.webhook.received`). */
+  webhook?: ExecutionWebhookFacts;
+}
+
+export interface ExecutionWebhookFacts {
+  plugin: string | null;
+  webhook_name: string | null;
+  method: string | null;
+  path: string | null;
+  /** HTTP status LangBot returned to the caller. */
+  response_status: number | null;
+  error_code: string | null;
+  request_bytes: number | null;
+  response_bytes: number | null;
+}
+
+/** Credential-free copy of a webhook request kept by LangBot. */
+export interface WebhookRequestPreview {
+  method?: string | null;
+  path?: string;
+  /** Parameter names only; values are always masked. */
+  query?: Record<string, string>;
+  /** Allowlisted headers (content type, user agent, event/delivery ids). */
+  headers?: Record<string, string>;
+  body_bytes?: number;
+  /** Text bodies only, truncated to 4 KB. */
+  body?: string;
+  body_truncated?: boolean;
 }
 
 export interface ExecutionOverview {

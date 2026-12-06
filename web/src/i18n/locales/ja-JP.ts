@@ -4568,6 +4568,33 @@ const jaJP = {
       },
     },
     execution: {
+      webhook: {
+        kindWebhook: 'Webhook',
+        kindProactive: '能動送信',
+        trigger: '外部 Webhook リクエスト',
+        proactiveTrigger: 'プラグインが自ら送信',
+        httpStatus: 'HTTP {{status}}',
+        commandReply: 'コマンドの返信',
+        request: 'Webhook リクエスト',
+        responseStatus: '返したステータス',
+        duration: '所要時間',
+        size: 'サイズ',
+        caller: '送信元',
+        headers: 'ヘッダー',
+        query: 'クエリパラメータ',
+        queryMasked: '値は保存しません',
+        body: 'ボディ',
+        bodyTruncated: '先頭 4 KB のみ表示',
+        bodyNotKept: 'テキスト以外のボディのため、サイズ（{{size}}）のみ記録',
+        noBody: 'ボディなし',
+        redactionHint:
+          'LangBot は認証情報を保存しません。認証・署名・Cookie ヘッダーとすべてのクエリ値は破棄されます。',
+        sends: 'プラグインが送信したメッセージ',
+        noSends:
+          'このリクエストの処理中にプラグインはメッセージを送信しませんでした。',
+        proactiveHint:
+          'このメッセージはユーザーのメッセージがきっかけではなく、Webhook やバックグラウンド処理などからプラグインが自ら送信したものです。',
+      },
       handling: {
         ai: 'AI',
         command: 'コマンド',

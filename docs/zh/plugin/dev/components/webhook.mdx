@@ -142,6 +142,17 @@ Webhook 地址无需登录即可访问，知道地址的人都可以调用。请
 - 返回给调用方的响应头只保留 `Content-Type`、`Cache-Control`、`ETag`、`Retry-After`、`Allow`、`WWW-Authenticate`、`Content-Language` 以及 `X-`、`Webhook-` 开头的头；`Set-Cookie`、`Location` 等会被丢弃。响应会强制加上沙箱 CSP，返回的 HTML 不能执行脚本。
 - 主动发消息受各平台规则限制，例如公众号只能在用户 48 小时内互动后发送客服消息。
 
+## 查看请求记录
+
+插件详情页的 **Webhook 地址** 卡片会显示每个地址近 24 小时的成功、失败次数，以及最近收到的请求。点开一条请求可以看到：
+
+- 请求方法、路径、LangBot 返回给调用方的状态码和耗时；
+- 请求头（只保留 `Content-Type`、`User-Agent` 和 `X-GitHub-Event` 这类事件 ID 头）、查询参数名和文本请求体的前 4 KB；
+- 插件处理出错时的异常信息（只记录在这里，不会返回给调用方）；
+- 插件在处理这次请求时发出的消息。
+
+LangBot 不会保存凭证：鉴权、签名、Cookie 请求头和所有查询参数的值都会被丢弃。同样的记录也会出现在 **监控 → 执行记录** 中（类型为 Webhook）；插件在没有用户消息触发时主动发送的消息，会作为「主动发送」单独列出。HTTP API：`GET /api/v1/plugins/<author>/<name>/webhooks/deliveries`；MCP 工具：`list_plugin_webhook_deliveries`。
+
 ## 查询地址
 
 除了插件详情页，也可以用下面的方式查询：

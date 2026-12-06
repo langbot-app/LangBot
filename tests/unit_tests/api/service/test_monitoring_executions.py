@@ -1760,3 +1760,167 @@ async def test_inflight_snapshot_with_only_workflow_runs(engine, service):
     # No Agent/Chat rows means no ledger links to look up.
     snapshot = await service.get_inflight_snapshot(WORKSPACE)
     assert [row['id'] for row in snapshot['items'] if row['source'] == 'workflow'] == ['run-live']
+
+
+# --- Command replies, webhook deliveries and proactive sends (LANG-902) ---
+
+
+async def _seed_lang902(engine):
+    import json
+    from langbot.pkg.entity.persistence.event_log import EventLog
+
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    command_event = 'platform:bot-1:in_command'
+
+    def message(identity, minutes, **fields):
+        return persistence_monitoring.MonitoringMessage(
+            id=identity,
+            workspace_uuid=fields.pop('workspace', WORKSPACE),
+            timestamp=now - datetime.timedelta(minutes=minutes),
+            bot_id='bot-1',
+            bot_name='Bot One',
+            pipeline_id='',
+            pipeline_name='',
+            session_id='person_u1',
+            message_content=json.dumps([{'type': 'Plain', 'text': identity}]),
+            status='success',
+            level='info',
+            role='assistant',
+            **fields,
+        )
+
+    async with AsyncSession(engine) as session:
+        session.add(
+            EventLog(
+                event_id=command_event,
+                event_type='message.received',
+                source='platform',
+                workspace_id=WORKSPACE,
+                bot_id='bot-1',
+                created_at=now - datetime.timedelta(minutes=9),
+                metadata_json=json.dumps(
+                    {
+                        'status': 'completed',
+                        'routes': [{'status': 'delivered', 'target_type': 'builtin_command', 'target_uuid': 'help'}],
+                    }
+                ),
+            )
+        )
+        for identity, minutes, status, name, extra in [
+            ('webhook:ok', 8, 'completed', 'orders', {'response_status': 202, 'duration_ms': 31}),
+            ('webhook:bad', 7, 'failed', 'orders', {'response_status': 502, 'error_code': 'webhook_handler_failed'}),
+            ('webhook:other', 6, 'completed', 'alerts', {'response_status': 200}),
+            ('webhook:old', 60 * 30, 'completed', 'orders', {'response_status': 200}),
+        ]:
+            session.add(
+                EventLog(
+                    event_id=identity,
+                    event_type='plugin.webhook.received',
+                    source='plugin_webhook',
+                    workspace_id=WORKSPACE,
+                    subject_type='plugin',
+                    subject_id='qa/Hooks',
+                    created_at=now - datetime.timedelta(minutes=minutes),
+                    input_summary=f'POST {name}/x',
+                    input_json=json.dumps({'method': 'POST', 'query': {'token': '***'}}),
+                    metadata_json=json.dumps(
+                        {
+                            'status': status,
+                            'handled_by': 'plugin:qa/Hooks',
+                            'plugin': 'qa/Hooks',
+                            'webhook_name': name,
+                            'method': 'POST',
+                            'path': '/x',
+                            'routes': [
+                                {
+                                    'status': 'delivered' if status == 'completed' else 'failed',
+                                    'target_type': 'plugin',
+                                    'target_uuid': 'plugin:qa/Hooks',
+                                }
+                            ],
+                            **extra,
+                        }
+                    ),
+                )
+            )
+        session.add_all(
+            [
+                # The trace stamps the ingress event on a command's reply.
+                message(
+                    'reply-help',
+                    9,
+                    event_id=command_event,
+                    parent_message_id=command_event,
+                    handled_by='command:help',
+                ),
+                message('send-webhook', 8, parent_message_id='webhook:ok', handled_by='plugin:qa/Hooks'),
+                message('send-proactive', 5, handled_by='plugin:qa/Hooks'),
+                message('send-foreign', 5, handled_by='plugin:qa/Hooks', workspace='other'),
+            ]
+        )
+        await session.commit()
+    return command_event
+
+
+@pytest.mark.asyncio
+async def test_command_reply_is_a_delivery_of_its_still_listed_event(engine, service):
+    command_event = await _seed_lang902(engine)
+
+    page = await service.get_executions(WORKSPACE, include_summary=False)
+    ids = [row['id'] for row in page['items']]
+    # The reply does not hide the command, and is not an execution of its own.
+    assert command_event in ids and 'reply-help' not in ids
+
+    detail = await service.get_execution_detail(WORKSPACE, 'event', command_event, section='overview')
+    assert [item['id'] for item in detail['pages']['deliveries']['items']] == ['reply-help']
+    assert detail['pages']['deliveries']['items'][0]['handled_by'] == 'command:help'
+
+
+@pytest.mark.asyncio
+async def test_webhook_deliveries_and_proactive_sends_are_executions(engine, service):
+    await _seed_lang902(engine)
+
+    page = await service.get_executions(WORKSPACE, include_summary=False, handling='plugin')
+    rows = {row['id']: row for row in page['items']}
+    assert {'webhook:ok', 'webhook:bad', 'webhook:other', 'send-proactive'} <= set(rows)
+    # A send made while handling a webhook belongs to that delivery.
+    assert 'send-webhook' not in rows and 'send-foreign' not in rows
+    assert rows['send-proactive']['proactive_send'] is True
+    hook = rows['webhook:ok']
+    assert (hook['title'], hook['input_preview'], hook['duration_ms']) == ('plugin.webhook.received', 'POST orders/x', 31)
+    assert hook['webhook']['response_status'] == 202 and hook['handled_by'] == 'plugin:qa/Hooks'
+    assert rows['webhook:bad']['status'] == 'failed'
+
+    failed = await service.get_executions(WORKSPACE, include_summary=False, source='event', statuses=['failed'])
+    assert [row['id'] for row in failed['items']] == ['webhook:bad']
+
+    detail = await service.get_execution_detail(WORKSPACE, 'event', 'webhook:ok', section='overview')
+    assert [item['id'] for item in detail['pages']['deliveries']['items']] == ['send-webhook']
+    assert detail['pages']['inputs']['items'][0]['content'] == {'method': 'POST', 'query': {'token': '***'}}
+
+    send = await service.get_execution_detail(WORKSPACE, 'auto', 'send-proactive', section='overview')
+    assert send['row']['id'] == 'send-proactive'
+    assert [item['id'] for item in send['pages']['deliveries']['items']] == ['send-proactive']
+
+
+@pytest.mark.asyncio
+async def test_plugin_webhook_delivery_list_is_scoped_filtered_and_counted(engine, service):
+    await _seed_lang902(engine)
+
+    result = await service.list_plugin_webhook_deliveries(WORKSPACE, plugin='qa/Hooks', limit=2)
+    assert [item['id'] for item in result['items']] == ['webhook:other', 'webhook:bad']
+    assert (result['total'], result['has_more']) == (4, True)
+    assert result['stats']['orders']['completed_24h'] == 1
+    assert result['stats']['orders']['failed_24h'] == 1
+    assert result['stats']['alerts']['completed_24h'] == 1
+
+    orders = await service.list_plugin_webhook_deliveries(WORKSPACE, plugin='qa/Hooks', webhook_name='orders')
+    assert [item['id'] for item in orders['items']] == ['webhook:bad', 'webhook:ok', 'webhook:old']
+    ok = next(item for item in orders['items'] if item['id'] == 'webhook:ok')
+    assert [send['id'] for send in ok['sends']] == ['send-webhook']
+    assert ok['request'] == {'method': 'POST', 'query': {'token': '***'}}
+
+    failed = await service.list_plugin_webhook_deliveries(WORKSPACE, plugin='qa/Hooks', status='failed')
+    assert [item['id'] for item in failed['items']] == ['webhook:bad']
+    assert (await service.list_plugin_webhook_deliveries('other', plugin='qa/Hooks'))['items'] == []
+    assert (await service.list_plugin_webhook_deliveries(WORKSPACE, plugin='qa/Other'))['total'] == 0

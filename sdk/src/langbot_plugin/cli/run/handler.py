@@ -434,9 +434,15 @@ class PluginRuntimeHandler(Handler):
                 try:
                     result = await component.component_instance.handle(request)
                     response = WebhookResponse.coerce(result).to_wire()
-                except Exception:
+                except Exception as exc:
                     logger.exception("Webhook %s failed", webhook_name)
-                    return ActionResponse.success({"error": "webhook_handler_failed"})
+                    # The detail is for the Workspace's monitoring, never the caller.
+                    return ActionResponse.success(
+                        {
+                            "error": "webhook_handler_failed",
+                            "error_detail": f"{type(exc).__name__}: {exc}"[:500],
+                        }
+                    )
                 return ActionResponse.success({"response": response})
             return ActionResponse.success({"error": "webhook_not_found"})
 

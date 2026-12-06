@@ -356,3 +356,180 @@ def test_admission_caps_in_flight_and_refills():
     with admission.admit('a'):
         pass
     assert admission._in_flight == {}
+
+
+# --- Delivery observability (LANG-902) ---
+
+
+def _observed_connector(**kwargs):
+    connector = _connector(**kwargs)
+    connector.ap.monitoring_service = SimpleNamespace(record_plugin_webhook_delivery=AsyncMock())
+    return connector
+
+
+def _request(body: bytes = b'{"order": 7}', **headers):
+    return {
+        'method': 'POST',
+        'path': '/orders/created',
+        'query': {'token': 'super-secret', 'mode': 'send'},
+        'headers': {'content-type': 'application/json', **headers},
+        'body_base64': base64.b64encode(body).decode(),
+        'remote_addr': '203.0.113.9',
+    }
+
+
+def _recorded(connector):
+    return connector.ap.monitoring_service.record_plugin_webhook_delivery.await_args
+
+
+async def test_delivery_is_recorded_with_response_facts_and_logged():
+    connector = _observed_connector()
+    connector.handler.handle_webhook_request.return_value = {
+        'response': {'status': 202, 'body_base64': base64.b64encode(b'{"ok":1}').decode()}
+    }
+
+    await connector.handle_public_webhook(INSTALLATION, 'orders', _request())
+
+    call = _recorded(connector)
+    context, kwargs = call.args[0], call.kwargs
+    assert context.workspace_uuid == 'workspace'
+    assert kwargs['event_id'].startswith('webhook:')
+    assert kwargs['summary'] == 'POST orders/orders/created'
+    metadata = kwargs['metadata']
+    assert metadata['status'] == 'completed'
+    assert metadata['handled_by'] == 'plugin:author/notifier'
+    assert (metadata['response_status'], metadata['response_bytes'], metadata['request_bytes']) == (202, 8, 12)
+    assert metadata['error_code'] is None and metadata['reason'] is None
+    assert metadata['routes'][0]['target_type'] == 'plugin'
+    connector.ap.logger.info.assert_called()
+    assert 'status=202' in connector.ap.logger.info.call_args.args[0]
+
+
+@pytest.mark.parametrize(
+    'result, side_effect, code, status, reason',
+    [
+        (
+            {'error': 'webhook_handler_failed', 'error_detail': 'RuntimeError: boom'},
+            None,
+            'webhook_handler_failed',
+            502,
+            'webhook_handler_failed: RuntimeError: boom',
+        ),
+        (None, ActionCallTimeoutError('slow'), 'webhook_timeout', 504, 'webhook_timeout: ActionCallTimeoutError: slow'),
+        ({'error': 'webhook_not_found'}, None, 'webhook_not_found', 404, 'webhook_not_found'),
+        ({'response': {'status': 401}}, None, None, 401, 'plugin responded HTTP 401'),
+    ],
+)
+async def test_failed_deliveries_keep_the_reason(result, side_effect, code, status, reason):
+    connector = _observed_connector()
+    connector.handler.handle_webhook_request = AsyncMock(return_value=result, side_effect=side_effect)
+
+    if side_effect is None:
+        await connector.handle_public_webhook(INSTALLATION, 'orders', _request())
+    else:
+        with pytest.raises(type(side_effect)):
+            await connector.handle_public_webhook(INSTALLATION, 'orders', _request())
+
+    metadata = _recorded(connector).kwargs['metadata']
+    assert (metadata['status'], metadata['error_code'], metadata['response_status']) == ('failed', code, status)
+    assert metadata['reason'] == reason
+    connector.ap.logger.warning.assert_called()
+
+
+async def test_disabled_plugin_delivery_is_recorded():
+    connector = _observed_connector(enabled=False)
+
+    assert await connector.handle_public_webhook(INSTALLATION, 'orders', _request()) == {'error': 'plugin_disabled'}
+    assert _recorded(connector).kwargs['metadata']['response_status'] == 403
+
+
+async def test_unknown_installation_is_not_recorded():
+    connector = _observed_connector()
+
+    assert await connector.handle_public_webhook('22222222-2222-4222-8222-222222222222', 'orders', {}) is None
+    connector.ap.monitoring_service.record_plugin_webhook_delivery.assert_not_awaited()
+
+
+async def test_recording_failure_never_changes_the_response():
+    connector = _observed_connector()
+    connector.ap.monitoring_service.record_plugin_webhook_delivery.side_effect = RuntimeError('db down')
+
+    assert await connector.handle_public_webhook(INSTALLATION, 'orders', _request()) == {'response': {'status': 200}}
+    assert 'db down' in connector.ap.logger.warning.call_args.args[0]
+
+
+async def test_delivery_is_tracked_only_while_the_handler_runs():
+    connector = _observed_connector()
+    seen = []
+
+    async def handle(*_args):
+        seen.append(connector.webhook_deliveries.sole_delivery(INSTALLATION))
+        return {'response': {}}
+
+    connector.handler.handle_webhook_request = handle
+    await connector.handle_public_webhook(INSTALLATION, 'orders', _request())
+
+    assert seen == [_recorded(connector).kwargs['event_id']]
+    assert connector.webhook_deliveries.sole_delivery(INSTALLATION) is None
+
+
+def test_request_preview_keeps_no_credentials():
+    from langbot.pkg.plugin.webhook_ingress import webhook_request_preview
+
+    request = _request(
+        authorization='Bearer leak',
+        **{
+            'x-hub-signature-256': 'sha256=abc',
+            'x-api-key': 'k',
+            'x-github-event': 'push',
+            'x-github-delivery': 'd-1',
+            'user-agent': 'GitHub-Hookshot',
+        },
+    )
+    body = b'{"order": 7}'
+
+    preview = webhook_request_preview(request, body)
+
+    assert preview['headers'] == {
+        'content-type': 'application/json',
+        'x-github-event': 'push',
+        'x-github-delivery': 'd-1',
+        'user-agent': 'GitHub-Hookshot',
+    }
+    assert preview['query'] == {'token': '***', 'mode': '***'}
+    assert preview['body'] == '{"order": 7}' and preview['body_truncated'] is False
+    assert 'leak' not in str(preview) and 'super-secret' not in str(preview)
+
+
+def test_request_preview_truncates_text_and_drops_binary_bodies():
+    from langbot.pkg.plugin.webhook_ingress import WEBHOOK_BODY_PREVIEW_BYTES, webhook_request_preview
+
+    text = webhook_request_preview(_request(), b'a' * (WEBHOOK_BODY_PREVIEW_BYTES + 10))
+    assert len(text['body']) == WEBHOOK_BODY_PREVIEW_BYTES and text['body_truncated'] is True
+    binary = webhook_request_preview({'headers': {'content-type': 'application/octet-stream'}}, b'\x00\x01')
+    assert binary['body_bytes'] == 2 and 'body' not in binary
+
+
+def test_delivery_tracker_attributes_only_an_unambiguous_delivery():
+    from langbot.pkg.plugin.webhook_ingress import WebhookDeliveryTracker
+
+    tracker = WebhookDeliveryTracker()
+    with tracker.track('install', 'a'):
+        assert tracker.sole_delivery('install') == 'a'
+        with tracker.track('install', 'b'):
+            assert tracker.sole_delivery('install') is None
+        assert tracker.sole_delivery('install') == 'a'
+        assert tracker.sole_delivery('other') is None
+    assert tracker.sole_delivery('install') is None
+
+
+async def test_rejected_requests_are_logged_once_per_minute_and_not_dispatched():
+    application, client, _ = await _client(resolved=None)
+
+    for _ in range(3):
+        response = await client.post(f'/plugins/webhooks/{INSTALLATION}/orders')
+        assert response.status_code == 404
+
+    assert application.logger.warning.call_count == 1
+    assert 'reason=unknown_installation' in application.logger.warning.call_args.args[0]
+    application.plugin_connector.handle_public_webhook.assert_not_awaited()

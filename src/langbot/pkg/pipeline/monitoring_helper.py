@@ -549,6 +549,7 @@ class MonitoringHelper:
         parent_message_id: str | None = None,
         error: BaseException | None = None,
         error_type: str = 'PluginDeliveryError',
+        run_id: str | None = None,
     ) -> str:
         """Record a message a plugin delivered itself (``ctx.reply``/``send_message``).
 
@@ -574,6 +575,7 @@ class MonitoringHelper:
                 role='assistant',
                 parent_message_id=parent_message_id,
                 handled_by=plugin,
+                run_id=run_id,
             )
             if error is not None:
                 await ap.monitoring_service.record_error(
@@ -619,6 +621,57 @@ class MonitoringHelper:
             parent_message_id=variables.get('_monitoring_message_id'),
             error=error,
             error_type='PluginReplyError',
+        )
+
+    @staticmethod
+    async def record_command_reply(
+        ap: app.Application,
+        query: typing.Any,
+        message_chain: typing.Any,
+        *,
+        handled_by: str,
+        run_id: str | None = None,
+        error: BaseException | None = None,
+    ) -> str:
+        """Record a reply a command (system, plugin or workflow) sent to its chat.
+
+        Commands answer outside the Pipeline, so without this the reply never
+        reached monitoring. The row is parented to the command's ingress event
+        and, for command processors, joins its run.
+        """
+        from ..telemetry import trace
+
+        variables = getattr(query, 'variables', None) or {}
+        trace_state = trace.current()
+        bot_id = monitoring_bot_id(query)
+        bot_name = variables.get('_monitoring_bot_name')
+        if not bot_name:
+            bot_name = 'Unknown'
+            workspace_uuid = str(getattr(query, 'workspace_uuid', '') or '')
+            if bot_id != 'unknown' and workspace_uuid:
+                try:
+                    bot = await ap.bot_service.get_bot(workspace_uuid, bot_id, include_secret=False)
+                    bot_name = (bot or {}).get('name') or bot_name
+                except Exception as exc:
+                    ap.logger.debug(f'Failed to resolve monitoring bot name: {exc}')
+        return await MonitoringHelper.record_plugin_message(
+            ap,
+            get_query_execution_context(query),
+            plugin=handled_by,
+            message_chain=message_chain,
+            bot_id=bot_id,
+            bot_name=bot_name,
+            pipeline_id=getattr(query, 'pipeline_uuid', None) or '',
+            pipeline_name=variables.get('_monitoring_pipeline_name') or '',
+            session_id=monitoring_session_id(query),
+            platform=monitoring_platform(query),
+            user_id=getattr(query, 'sender_id', None),
+            user_name=MonitoringHelper._extract_sender_name(query),
+            error=error,
+            # The ingress event is the execution a command reply belongs to.
+            parent_message_id=trace_state.event_id if trace_state else None,
+            error_type='CommandReplyError',
+            run_id=run_id,
         )
 
     @staticmethod

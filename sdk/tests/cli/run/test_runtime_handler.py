@@ -1030,7 +1030,11 @@ async def test_plugin_runtime_handler_webhook_request_reports_failures():
         )
 
     assert uninitialized["data"] == {"error": "webhook_not_initialized"}
-    assert broken["data"] == {"error": "webhook_handler_failed"}
+    # The exception reaches Core's delivery record, never the HTTP caller.
+    assert broken["data"] == {
+        "error": "webhook_handler_failed",
+        "error_detail": "RuntimeError: boom",
+    }
     assert wrong_kind["data"] == {"error": "webhook_not_found"}
 
 

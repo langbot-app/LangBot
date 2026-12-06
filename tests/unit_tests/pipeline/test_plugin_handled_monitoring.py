@@ -21,6 +21,7 @@ from langbot.pkg.pipeline.monitoring_helper import (
     monitoring_session_id,
 )
 from langbot.pkg.pipeline.pool import get_query_execution_context
+from langbot.pkg.plugin.webhook_ingress import WebhookDeliveryTracker
 from tests.unit_tests.plugin.test_handler_actions import make_handler
 from tests.utils.plugin_installations import installed_legacy_plugin  # noqa: F401
 
@@ -218,6 +219,7 @@ def _handler_app(service):
     app.query_pool = Mock()
     app.query_pool.cached_queries = {}
     app._test_plugin_identity = 'a/waifu'
+    app.plugin_connector.webhook_deliveries = WebhookDeliveryTracker()
     return app
 
 
@@ -311,6 +313,44 @@ class TestPluginActions:
             assert kwargs['pipeline_id'] == ''
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('in_flight', [0, 1, 2])
+    async def test_send_during_a_webhook_is_attributed_to_its_delivery(self, sample_query, in_flight):
+        service = _monitoring_service()
+        app = _handler_app(service)
+        app.platform_mgr.get_bot_by_uuid = AsyncMock(
+            return_value=SimpleNamespace(
+                adapter=SimpleNamespace(send_message=AsyncMock(return_value=None)),
+                bot_entity=SimpleNamespace(uuid='bot', name='QQ Bot'),
+            )
+        )
+        app.persistence_mgr.execute_async = AsyncMock(
+            return_value=SimpleNamespace(first=Mock(return_value=SimpleNamespace(uuid='bot')))
+        )
+        runtime_handler = make_handler(app)
+        _, identity = await runtime_handler._require_plugin_action_context()
+        tracker = app.plugin_connector.webhook_deliveries
+        data = {
+            'bot_uuid': 'bot',
+            'target_type': 'group',
+            'target_id': 'g-1',
+            'message_chain': [{'type': 'Plain', 'text': 'order shipped'}],
+        }
+
+        import contextlib
+
+        with contextlib.ExitStack() as stack:
+            for index in range(in_flight):
+                stack.enter_context(tracker.track(identity.installation_uuid, f'webhook:{index}'))
+            response = await runtime_handler.actions[PluginToRuntimeAction.SEND_MESSAGE.value](data)
+
+        assert response.code == 0, response.message
+        # Only an unambiguous delivery claims the send; otherwise it stays a proactive send.
+        expected = 'webhook:0' if in_flight == 1 else None
+        assert service.record_message.await_args.kwargs['parent_message_id'] == expected
+        log = app.logger.info.call_args.args[0]
+        assert 'Plugin send plugin=a/waifu' in log and 'target=group:g-1' in log and 'result=ok' in log
+
+    @pytest.mark.asyncio
     async def test_unknown_origin_is_ignored(self, sample_query):
         service = _monitoring_service()
         app = _handler_app(service)
@@ -322,3 +362,67 @@ class TestPluginActions:
         )
 
         assert ORIGIN_VAR not in plugin_query.variables
+
+
+class TestCommandReplyRecording:
+    """Command replies are kept in monitoring under the command's ingress event (LANG-902)."""
+
+    def _runtime(self, service):
+        from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+
+        ap = SimpleNamespace(
+            monitoring_service=service,
+            logger=Mock(),
+            bot_service=SimpleNamespace(get_bot=AsyncMock(return_value={'name': 'QA Bot'})),
+        )
+        runtime = MessagePolicyRuntime(ap, {})
+        runtime.prepare_reply_chain = AsyncMock(side_effect=lambda _query, chain: chain)
+        return runtime
+
+    @pytest.mark.asyncio
+    async def test_reply_is_recorded_under_the_ingress_event(self, sample_query, sample_message_chain):
+        from langbot.pkg.telemetry import trace
+
+        service = _monitoring_service()
+        runtime = self._runtime(service)
+        object.__setattr__(sample_query, 'workspace_uuid', 'workspace-a')
+        binding = trace.bind('platform:bot:in_1')
+        try:
+            await runtime.send_command_reply(
+                sample_query, sample_message_chain, handled_by='command:help', run_id='command:run-1'
+            )
+        finally:
+            trace.unbind(binding)
+
+        sample_query.adapter.reply_message.assert_awaited_once()
+        kwargs = service.record_message.await_args.kwargs
+        assert kwargs['role'] == 'assistant'
+        assert kwargs['handled_by'] == 'command:help'
+        assert kwargs['parent_message_id'] == 'platform:bot:in_1'
+        assert kwargs['run_id'] == 'command:run-1'
+        assert kwargs['bot_name'] == 'QA Bot'
+        assert kwargs['status'] == 'success'
+        service.record_error.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_failed_reply_still_raises_and_is_recorded(self, sample_query, sample_message_chain):
+        service = _monitoring_service()
+        runtime = self._runtime(service)
+        sample_query.adapter.reply_message.side_effect = RuntimeError('platform rejected')
+
+        with pytest.raises(RuntimeError, match='platform rejected'):
+            await runtime.send_command_reply(sample_query, sample_message_chain, handled_by='command:whoami')
+
+        assert service.record_message.await_args.kwargs['status'] == 'error'
+        assert service.record_error.await_args.kwargs['error_type'] == 'CommandReplyError'
+
+    @pytest.mark.asyncio
+    async def test_monitoring_failure_never_breaks_the_reply(self, sample_query, sample_message_chain):
+        service = _monitoring_service()
+        service.record_message.side_effect = RuntimeError('database down')
+        runtime = self._runtime(service)
+
+        await runtime.send_command_reply(sample_query, sample_message_chain)
+
+        sample_query.adapter.reply_message.assert_awaited_once()
+        assert service.record_message.await_args.kwargs['handled_by'] == 'command'

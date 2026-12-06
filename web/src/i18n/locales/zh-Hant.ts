@@ -4276,6 +4276,32 @@ const zhHant = {
       },
     },
     execution: {
+      webhook: {
+        kindWebhook: 'Webhook',
+        kindProactive: '主動傳送',
+        trigger: '外部 Webhook 請求',
+        proactiveTrigger: '插件主動發起',
+        httpStatus: 'HTTP {{status}}',
+        commandReply: '命令回覆',
+        request: 'Webhook 請求',
+        responseStatus: '回傳狀態',
+        duration: '耗時',
+        size: '大小',
+        caller: '來源',
+        headers: '請求標頭',
+        query: '查詢參數',
+        queryMasked: '參數值不保存',
+        body: '請求內容',
+        bodyTruncated: '僅顯示前 4 KB',
+        bodyNotKept: '非文字請求內容，只記錄大小（{{size}}）',
+        noBody: '無請求內容',
+        redactionHint:
+          'LangBot 不會保存任何憑證：驗證、簽章、Cookie 標頭及所有查詢參數的值都會被丟棄。',
+        sends: '插件傳送的訊息',
+        noSends: '插件處理這次請求時沒有傳送訊息。',
+        proactiveHint:
+          '這則訊息不是由使用者訊息觸發，而是插件主動傳送的，例如來自 Webhook 或背景任務。',
+      },
       handling: {
         ai: 'AI 處理',
         command: '命令',

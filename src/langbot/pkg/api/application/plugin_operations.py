@@ -128,6 +128,13 @@ class ReadmeInput(PluginInput):
     language: str = 'en'
 
 
+class WebhookDeliveriesInput(PluginInput):
+    webhook_name: str | None = None
+    status: Literal['completed', 'failed'] | None = None
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+
+
 class LogsInput(PluginInput):
     limit: int = Field(default=200, ge=1)
     level: str | None = None
@@ -310,6 +317,18 @@ async def readme(ap, context, payload):
 async def webhooks(ap, context, payload):
     await _get(ap, context, payload)
     return {'webhooks': await ap.plugin_connector.list_plugin_webhooks(payload.author, payload.plugin_name)}
+
+
+async def webhook_deliveries(ap, context, payload):
+    await _get(ap, context, payload)
+    return await ap.monitoring_service.list_plugin_webhook_deliveries(
+        context,
+        plugin=f'{payload.author}/{payload.plugin_name}',
+        webhook_name=payload.webhook_name,
+        status=payload.status,
+        limit=payload.limit,
+        offset=payload.offset,
+    )
 
 
 async def logs(ap, context, payload):
@@ -776,6 +795,7 @@ def operations() -> list[Operation]:
         Operation('plugin.config.update', manage, update_config, ConfigInput, dict, side_effect=True),
         Operation('plugin.readme', view, readme, ReadmeInput, ReadmeResult),
         Operation('plugin.webhooks', view, webhooks, PluginInput, WebhooksResult),
+        Operation('plugin.webhooks.deliveries', view, webhook_deliveries, WebhookDeliveriesInput, dict),
         Operation('plugin.logs', Permission.AUDIT_VIEW, logs, LogsInput, dict),
         Operation('plugin.icon', view, icon, PluginInput, BinaryResult),
         Operation('plugin.asset', view, asset, AssetInput, BinaryResult),

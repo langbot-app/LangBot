@@ -1004,6 +1004,20 @@ class RuntimeConnectionHandler(handler.Handler):
         origin_variables = (getattr(origin, 'variables', None) or {}) if origin is not None else {}
         target_type_value = getattr(target_type, 'value', target_type)
         bot_entity = getattr(bot, 'bot_entity', None)
+        parent_message_id = origin_variables.get('_monitoring_message_id')
+        if origin is None and plugin_identity is not None:
+            # A send without a triggering message most likely answers the
+            # plugin's webhook request still in progress, when there is one.
+            deliveries = getattr(getattr(self.ap, 'plugin_connector', None), 'webhook_deliveries', None)
+            if deliveries is not None:
+                parent_message_id = deliveries.sole_delivery(plugin_identity.installation_uuid)
+        log = self.ap.logger.warning if error is not None else self.ap.logger.info
+        log(
+            f'Plugin send plugin={_plugin_handler_ref(plugin_identity).removeprefix("plugin:")} '
+            f'bot={getattr(bot_entity, "uuid", None)} target={target_type_value}:{target_id} '
+            f'origin={getattr(origin, "query_uuid", None) or parent_message_id or "none"} '
+            f'result={f"error({type(error).__name__}: {error})" if error is not None else "ok"}'
+        )
         await MonitoringHelper.record_plugin_message(
             self.ap,
             execution_context,
@@ -1016,7 +1030,7 @@ class RuntimeConnectionHandler(handler.Handler):
             session_id=f'{target_type_value}_{target_id}',
             platform=str(target_type_value),
             user_id=str(target_id) if target_type_value == 'person' else None,
-            parent_message_id=origin_variables.get('_monitoring_message_id'),
+            parent_message_id=parent_message_id,
             error=error,
             error_type='PluginSendError',
         )

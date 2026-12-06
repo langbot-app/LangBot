@@ -4629,6 +4629,34 @@ const esES = {
       },
     },
     execution: {
+      webhook: {
+        kindWebhook: 'Webhook',
+        kindProactive: 'Envío proactivo',
+        trigger: 'Solicitud de webhook externa',
+        proactiveTrigger: 'Enviado por el plugin por iniciativa propia',
+        httpStatus: 'HTTP {{status}}',
+        commandReply: 'Respuesta del comando',
+        request: 'Solicitud de webhook',
+        responseStatus: 'Estado devuelto',
+        duration: 'Duración',
+        size: 'Tamaño',
+        caller: 'Origen',
+        headers: 'Cabeceras',
+        query: 'Parámetros de consulta',
+        queryMasked: 'valores no guardados',
+        body: 'Cuerpo',
+        bodyTruncated: 'Se muestran los primeros 4 KB',
+        bodyNotKept:
+          'No es un cuerpo de texto; solo se guarda su tamaño ({{size}})',
+        noBody: 'Sin cuerpo',
+        redactionHint:
+          'LangBot nunca guarda credenciales: se descartan las cabeceras de autorización, firma y cookies y todos los valores de consulta.',
+        sends: 'Mensajes enviados por el plugin',
+        noSends:
+          'El plugin no envió ningún mensaje al gestionar esta solicitud.',
+        proactiveHint:
+          'Ningún mensaje provocó este envío: el plugin lo envió por su cuenta, por ejemplo desde un webhook o una tarea en segundo plano.',
+      },
       handling: {
         ai: 'IA',
         command: 'Comando',

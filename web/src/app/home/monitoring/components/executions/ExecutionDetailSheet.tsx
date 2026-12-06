@@ -47,10 +47,13 @@ import {
   executionStatusLabel,
   ExecutionHandlingBadge,
   eventRowTitle,
+  isWebhookExecution,
   useWorkflowName,
   PluginHandledBadge,
 } from './ExecutionTable';
 import PolicyTimeline from './PolicyTimeline';
+import WebhookRequestView from './WebhookRequestView';
+import type { WebhookRequestPreview } from '@/app/infra/entities/api/monitoring-executions';
 
 export type ExecutionSelection = Pick<ExecutionRow, 'id'> & {
   source: ExecutionRow['source'] | 'auto';
@@ -455,8 +458,13 @@ export default function ExecutionDetailSheet({
       </div>
     );
   };
-  const sectionHeading = (section: ExecutionSection, index: number) => {
-    const { label, count } = pageTitle(section);
+  const sectionHeading = (
+    section: ExecutionSection,
+    index: number,
+    override?: string,
+  ) => {
+    const { label: defaultLabel, count } = pageTitle(section);
+    const label = override ?? defaultLabel;
     return (
       <h3 className="flex items-center gap-2 text-sm font-semibold">
         <span className="flex size-5 items-center justify-center rounded-full bg-muted text-[11px] text-muted-foreground">
@@ -474,7 +482,38 @@ export default function ExecutionDetailSheet({
   // One inbound event is usually journaled several times (platform ingress,
   // pipeline query, legacy summary). Show the richest copy as the trigger and
   // keep every raw record one click away instead of repeating the message.
+  // A webhook delivery's input is the HTTP request itself, kept without
+  // credentials; a proactive send has no input at all.
+  const renderWebhookRequest = () => {
+    const page = visible?.pages.inputs;
+    const webhook = visible?.row.webhook;
+    if (!page || !webhook) return null;
+    const ingress = page.items[0];
+    return (
+      <section className="space-y-2">
+        {sectionHeading('inputs', 1, t('monitoring.execution.webhook.request'))}
+        <WebhookRequestView
+          request={ingress?.content as WebhookRequestPreview | undefined}
+          webhookName={webhook.webhook_name}
+          responseStatus={webhook.response_status}
+          durationMs={visible?.row.duration_ms}
+          requestBytes={webhook.request_bytes}
+          remoteAddr={ingress?.actor_id}
+          userAgent={ingress?.actor_name}
+        />
+      </section>
+    );
+  };
   const renderTrigger = () => {
+    const row = visible?.row;
+    if (row && isWebhookExecution(row)) return renderWebhookRequest();
+    if (row?.proactive_send) {
+      return (
+        <p className="rounded-lg border border-dashed px-3 py-3 text-sm text-muted-foreground">
+          {t('monitoring.execution.webhook.proactiveHint')}
+        </p>
+      );
+    }
     const page = visible?.pages.inputs;
     if (!page) return null;
     const items = page.items;
@@ -597,6 +636,20 @@ export default function ExecutionDetailSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDiagnostic, diagnostic, visible]);
   const record = visible?.row;
+  // Webhook deliveries and proactive sends have no model output, and a
+  // command answers with its replies (deliveries), never a model.
+  const showOutputs = Boolean(
+    record &&
+    visible?.pages.outputs &&
+    !isWebhookExecution(record) &&
+    !record.proactive_send &&
+    !(
+      record.handling === 'command' && visible.pages.outputs.items.length === 0
+    ),
+  );
+  // Sections are numbered in reading order, skipping the hidden ones.
+  const deliveriesIndex =
+    (record?.proactive_send ? 0 : 1) + (showOutputs ? 1 : 0) + 1;
   const href = record?.target_id
     ? record.target_kind === 'pipeline'
       ? `/home/pipelines?id=${encodeURIComponent(record.target_id)}`
@@ -607,7 +660,8 @@ export default function ExecutionDetailSheet({
   // Where the event came from: bot, chat (with the exact ID routing rules
   // match) and sender. Group chats lead with the group, not the sender.
   const renderChat = () => {
-    if (!record) return null;
+    // A webhook caller is shown with its request, not as a chat.
+    if (!record || isWebhookExecution(record)) return null;
     const chat = visible?.chat;
     const isGroup = chat?.type === 'group';
     const senderName = chat?.sender_name || record.user_name;
@@ -772,10 +826,12 @@ export default function ExecutionDetailSheet({
                   )}
                 </div>
                 {renderChat()}
-                <PolicyTimeline
-                  record={record}
-                  inputs={visible?.pages.inputs?.items}
-                />
+                {!isWebhookExecution(record) && !record.proactive_send && (
+                  <PolicyTimeline
+                    record={record}
+                    inputs={visible?.pages.inputs?.items}
+                  />
+                )}
                 <div className="grid grid-cols-3 divide-x rounded-lg border bg-muted/20">
                   {[
                     [
@@ -830,7 +886,7 @@ export default function ExecutionDetailSheet({
                   </section>
                 )}
                 {renderTrigger()}
-                {visible?.pages.outputs && (
+                {showOutputs && (
                   <section className="space-y-2">
                     {sectionHeading('outputs', 2)}
                     {renderList('outputs')}
@@ -838,8 +894,21 @@ export default function ExecutionDetailSheet({
                 )}
                 {visible?.pages.deliveries && (
                   <section className="space-y-2">
-                    {sectionHeading('deliveries', 3)}
-                    {renderList('deliveries')}
+                    {isWebhookExecution(record)
+                      ? sectionHeading(
+                          'deliveries',
+                          deliveriesIndex,
+                          t('monitoring.execution.webhook.sends'),
+                        )
+                      : sectionHeading('deliveries', deliveriesIndex)}
+                    {isWebhookExecution(record) &&
+                    visible.pages.deliveries.items.length === 0 ? (
+                      <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
+                        {t('monitoring.execution.webhook.noSends')}
+                      </p>
+                    ) : (
+                      renderList('deliveries')
+                    )}
                   </section>
                 )}
                 <section className="space-y-3 border-t pt-4">

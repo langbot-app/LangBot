@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy, Info, Webhook } from 'lucide-react';
 import { backendClient } from '@/app/infra/http';
-import type { PluginWebhook } from '@/app/infra/entities/plugin';
+import type {
+  PluginWebhook,
+  PluginWebhookDeliveryStats,
+} from '@/app/infra/entities/plugin';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { copyToClipboard } from '@/app/utils/clipboard';
 import { Button } from '@/components/ui/button';
@@ -15,6 +18,31 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Separator } from '@/components/ui/separator';
+import { formatDateTime } from '@/app/home/monitoring/utils/dateUtils';
+import PluginWebhookDeliveries from './PluginWebhookDeliveries';
+
+function DeliveryStats({ stats }: { stats?: PluginWebhookDeliveryStats }) {
+  const { t } = useTranslation();
+  if (!stats) return null;
+  return (
+    <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+      <span>
+        {t('pluginWebhooks.stats24h', {
+          ok: stats.completed_24h,
+          failed: stats.failed_24h,
+        })}
+      </span>
+      {stats.last_at_ms && (
+        <span>
+          {t('pluginWebhooks.lastAt', {
+            time: formatDateTime(new Date(stats.last_at_ms)),
+          })}
+        </span>
+      )}
+    </p>
+  );
+}
 
 function CopyableUrl({ url }: { url: string }) {
   const { t } = useTranslation();
@@ -65,6 +93,9 @@ export default function PluginWebhooks({
   const { t } = useTranslation();
   const [webhooks, setWebhooks] = useState<PluginWebhook[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [stats, setStats] = useState<
+    Record<string, PluginWebhookDeliveryStats>
+  >({});
 
   useEffect(() => {
     let cancelled = false;
@@ -122,6 +153,7 @@ export default function PluginWebhooks({
                   {description}
                 </p>
               )}
+              <DeliveryStats stats={stats[webhook.name]} />
             </div>
           );
         })}
@@ -130,6 +162,16 @@ export default function PluginWebhooks({
             <Info className="mt-0.5 size-3.5 shrink-0" />
             <span>{t('pluginWebhooks.prefixHint')}</span>
           </p>
+        )}
+        {webhooks && webhooks.length > 0 && (
+          <>
+            <Separator />
+            <PluginWebhookDeliveries
+              pluginAuthor={pluginAuthor}
+              pluginName={pluginName}
+              onStats={setStats}
+            />
+          </>
         )}
       </CardContent>
     </Card>
