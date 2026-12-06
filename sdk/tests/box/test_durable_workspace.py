@@ -308,20 +308,60 @@ async def test_e2b_durable_parameters(
         assert options["allow_internet_access"] is (network == BoxNetworkMode.ON)
 
 
-@pytest.mark.parametrize(
-    "old,new", [("off", "on"), ("on", "off"), (None, "on"), (None, "off")]
-)
+@pytest.mark.parametrize("old,new", [("off", "on"), ("on", "off")])
 async def test_e2b_durable_network_requires_reset(backend, mock_e2b_module, old, new):  # noqa: F811
-    metadata = {e2b_backend._DURABLE_METADATA: "owner"}
-    if old is not None:
-        metadata[e2b_backend._DURABLE_NETWORK_METADATA] = old
+    metadata = {
+        e2b_backend._DURABLE_METADATA: "owner",
+        e2b_backend._DURABLE_NETWORK_METADATA: old,
+    }
     listing(mock_e2b_module, SimpleNamespace(sandbox_id="legacy", metadata=metadata))
     with pytest.raises(
-        BoxValidationError, match="Reset.*before changing network access"
+        BoxValidationError, match="Back up its files before using Reset"
     ):
         await backend.start_durable_session(
             spec(context(), network=BoxNetworkMode(new)), "owner"
         )
+    mock_e2b_module.connect.assert_not_awaited()
+    mock_e2b_module.create.assert_not_awaited()
+    mock_e2b_module.kill.assert_not_awaited()
+
+
+@pytest.mark.parametrize("wanted", [BoxNetworkMode.ON, BoxNetworkMode.OFF])
+@pytest.mark.parametrize("reported", [True, False, None])
+async def test_e2b_legacy_durable_resume(backend, mock_e2b_module, reported, wanted):  # noqa: F811
+    listing(
+        mock_e2b_module,
+        SimpleNamespace(
+            sandbox_id="legacy", metadata={e2b_backend._DURABLE_METADATA: "owner"}
+        ),
+    )
+    mock_e2b_module.get_info.return_value = SimpleNamespace(
+        allow_internet_access=reported
+    )
+    request = spec(context(), network=wanted)
+    if reported is (wanted == BoxNetworkMode.ON):
+        session = await backend.start_durable_session(request, "owner")
+        assert session.backend_session_id == "legacy"
+        assert mock_e2b_module.connect.await_args.kwargs["sandbox_id"] == "legacy"
+    else:
+        with pytest.raises(BoxValidationError, match="files.*Reset"):
+            await backend.start_durable_session(request, "owner")
+        mock_e2b_module.connect.assert_not_awaited()
+    assert mock_e2b_module.get_info.await_args.kwargs["sandbox_id"] == "legacy"
+    mock_e2b_module.create.assert_not_awaited()
+    mock_e2b_module.kill.assert_not_awaited()
+
+
+async def test_e2b_legacy_probe_error(backend, mock_e2b_module):  # noqa: F811
+    listing(
+        mock_e2b_module,
+        SimpleNamespace(
+            sandbox_id="legacy", metadata={e2b_backend._DURABLE_METADATA: "owner"}
+        ),
+    )
+    mock_e2b_module.get_info.side_effect = RuntimeError("unavailable")
+    with pytest.raises(BoxError, match="unavailable.*Reset deletes"):
+        await backend.start_durable_session(spec(context()), "owner")
     mock_e2b_module.connect.assert_not_awaited()
     mock_e2b_module.create.assert_not_awaited()
     mock_e2b_module.kill.assert_not_awaited()
