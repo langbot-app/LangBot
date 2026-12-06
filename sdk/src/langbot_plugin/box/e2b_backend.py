@@ -455,10 +455,34 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 )
             kept = matches[0] if matches else None
             if kept is not None:
-                if kept.metadata.get(_DURABLE_NETWORK_METADATA) != spec.network.value:
+                network = kept.metadata.get(_DURABLE_NETWORK_METADATA)
+                if network is None:
+                    # Older LangBot versions left network policy to the provider.
+                    try:
+                        info = await _AsyncSandbox.get_info(
+                            sandbox_id=kept.sandbox_id, **self._connection_kwargs()
+                        )
+                    except Exception as exc:
+                        raise BoxError(
+                            "Could not inspect the existing durable sandbox before resuming: "
+                            f"{self._safe_error(exc)}. Reset deletes the remote sandbox."
+                        ) from None
+                    internet = getattr(info, "allow_internet_access", None)
+                    if not isinstance(internet, bool):
+                        raise BoxValidationError(
+                            "Cannot verify the existing durable sandbox's network policy. "
+                            "Recover its files through your E2B provider before using Reset, "
+                            "which deletes the remote sandbox."
+                        )
+                    network = (
+                        BoxNetworkMode.ON.value
+                        if internet
+                        else BoxNetworkMode.OFF.value
+                    )
+                if network != spec.network.value:
                     raise BoxValidationError(
                         "The existing durable sandbox uses a different or unknown network "
-                        "policy. Reset the durable workspace before changing network access."
+                        "policy. Back up its files before using Reset to change network access."
                     )
                 # Connecting resumes a paused sandbox.
                 await _AsyncSandbox.connect(
