@@ -1415,7 +1415,7 @@ export class BackendClient extends BaseHttpClient {
     name: string,
     limit: number = 200,
     level?: string,
-  ): Promise<{ logs: PluginLogEntry[] }> {
+  ): Promise<{ logs: PluginLogEntry[]; supported?: boolean | null }> {
     const params = new URLSearchParams();
     params.set('limit', String(limit));
     if (level) {

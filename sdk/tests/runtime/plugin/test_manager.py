@@ -248,6 +248,7 @@ class FakeConnection:
 
 class FakeLogBuffer:
     has_active_reader = False
+    captures_output = True
 
     def __init__(self):
         self.entries = []
@@ -1750,6 +1751,7 @@ async def test_shared_plugin_resource_transfers_use_exact_installation_binding()
 async def test_plugin_logs_and_resource_methods_handle_missing_connections():
     manager = _manager()
     assert await manager.get_plugin_logs("tester", "missing") == []
+    assert await manager.get_plugin_logs_supported("tester", "missing") is None
     assert await manager.get_plugin_readme("tester", "missing") == b""
     assert await manager.get_plugin_assets_file("tester", "missing", "asset.txt") == (
         b"",
@@ -1772,6 +1774,9 @@ async def test_plugin_logs_and_resource_methods_handle_missing_connections():
     assert await manager.get_plugin_logs("tester", "demo", limit=3, level="INFO") == [
         {"limit": 3, "level": "INFO", "text": "ready"}
     ]
+    assert await manager.get_plugin_logs_supported("tester", "demo") is True
+    handler.log_buffer.captures_output = False
+    assert await manager.get_plugin_logs_supported("tester", "demo") is False
 
 
 @pytest.mark.asyncio

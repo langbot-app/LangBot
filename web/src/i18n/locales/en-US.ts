@@ -3451,6 +3451,7 @@ const enUS = {
     noReadme: 'This plugin does not provide README documentation',
     tabDocs: 'Documentation',
     tabLogs: 'Logs',
+    logsCount: '{{count}} lines',
     logsLevelAll: 'All levels',
     logsRefresh: 'Refresh',
     logsAutoRefresh: 'Auto-refresh',

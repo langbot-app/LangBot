@@ -3437,17 +3437,38 @@ class PluginManager:
         Each entry: {"ts": float, "level": str, "text": str}.
         Returns an empty list if the plugin is not running.
         """
+        log_buffer = self._plugin_log_buffer(plugin_author, plugin_name)
+        if log_buffer is not None:
+            return log_buffer.get_logs(limit=limit, level=level)
+        return []
+
+    async def get_plugin_logs_supported(
+        self, plugin_author: str, plugin_name: str
+    ) -> bool | None:
+        """Whether this plugin's output is captured for the logs view.
+
+        Plugins attached over WebSocket (``lbp run`` debug sessions) and shared
+        worker slots have no per-plugin stderr reader, so the UI hides the logs
+        tab for them instead of showing a permanently empty pane. Returns None
+        when the plugin is not connected, so callers can keep their default.
+        """
+        log_buffer = self._plugin_log_buffer(plugin_author, plugin_name)
+        if log_buffer is None:
+            return None
+        return bool(getattr(log_buffer, "captures_output", False))
+
+    def _plugin_log_buffer(
+        self, plugin_author: str, plugin_name: str
+    ) -> typing.Any | None:
         binding = self._current_control_binding()
         if binding is not None:
             runtime = self._installations.get(binding)
             if runtime is not None and runtime.log_buffer is not None:
-                return runtime.log_buffer.get_logs(limit=limit, level=level)
+                return runtime.log_buffer
         plugin = self.find_plugin(plugin_author, plugin_name)
         if plugin is not None and plugin._runtime_plugin_handler is not None:
-            log_buffer = getattr(plugin._runtime_plugin_handler, "log_buffer", None)
-            if log_buffer is not None:
-                return log_buffer.get_logs(limit=limit, level=level)
-        return []
+            return getattr(plugin._runtime_plugin_handler, "log_buffer", None)
+        return None
 
     async def get_plugin_assets_file(
         self, plugin_author: str, plugin_name: str, file_key: str

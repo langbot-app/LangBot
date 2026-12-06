@@ -3374,6 +3374,7 @@ const thTH = {
     noReadme: 'ปลั๊กอินนี้ไม่มีเอกสาร README',
     tabDocs: 'เอกสาร',
     tabLogs: 'บันทึก',
+    logsCount: '{{count}} บรรทัด',
     logsLevelAll: 'ทุกระดับ',
     logsRefresh: 'รีเฟรช',
     logsAutoRefresh: 'รีเฟรชอัตโนมัติ',
