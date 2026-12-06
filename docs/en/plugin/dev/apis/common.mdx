@@ -47,15 +47,21 @@ langbot_version = await self.plugin.get_langbot_version()
 
 ### Get Configured Bot List
 
-Returns a list of all bot UUIDs.
+Returns information about every bot in the Workspace. Each item is a dict with fields such as `uuid`, `name`, `adapter` and `enable` (adapter secrets are excluded); use `bot["uuid"]` when you need the UUID.
 
 ```python
-async def get_bots(self) -> list[str]:
+async def get_bots(self) -> list[dict[str, typing.Any]]:
     """Get all bots"""
 
 # Usage example
 bots = await self.plugin.get_bots()
+bot_uuids = [bot["uuid"] for bot in bots]
+enabled = [bot["uuid"] for bot in bots if bot.get("enable")]
 ```
+
+<Info>
+Earlier docs said this returns a list of UUID strings. That was wrong: it has always returned dicts. Do not pass list items straight to `get_bot_info` or `send_message`; take `["uuid"]` first.
+</Info>
 
 ### Get Bot Information
 
