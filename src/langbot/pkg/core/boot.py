@@ -5,11 +5,13 @@ import contextlib
 import logging
 import os
 import sys
+import time
 
 from langbot_plugin.utils.log import ServiceFormatter
 
 from . import app
 from . import stage
+from .startup_timing import StartupTimer
 from ..utils import constants, importutil
 
 # Import startup stage implementation to register
@@ -35,6 +37,7 @@ async def make_app(loop: asyncio.AbstractEventLoop) -> app.Application:
     ap = app.Application()
 
     ap.event_loop = loop
+    ap.startup_timer = StartupTimer()
 
     try:
         # Execute startup stage
@@ -42,7 +45,12 @@ async def make_app(loop: asyncio.AbstractEventLoop) -> app.Application:
             stage_cls = stage.preregistered_stages[stage_name]
             stage_inst = stage_cls()
 
+            stage_started_at = time.monotonic()
+            ap.startup_timer.restart_lap()
             await stage_inst.run(ap)
+            if stage_name == 'SetupLoggerStage':
+                ap.startup_timer.attach_logger(ap.logger)
+            ap.startup_timer.record(stage_name, time.monotonic() - stage_started_at)
 
         await ap.initialize()
     except BaseException:

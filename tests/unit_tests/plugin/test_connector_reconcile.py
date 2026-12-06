@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
 import hashlib
 import io
@@ -325,11 +326,52 @@ async def test_shared_reconcile_logs_workspace_installation_counts_and_elapsed_t
         for call in connector.ap.logger.info.call_args_list
         if call.args
         and call.args[0]
-        == 'Shared plugin runtime reconcile completed: workspaces=%d desired_installations=%d elapsed_seconds=%.3f'
+        == (
+            'Shared plugin runtime reconcile completed: workspaces=%d desired_installations=%d '
+            'elapsed_seconds=%.3f core_load_seconds=%.3f runtime_apply_seconds=%.3f'
+        )
     ]
     assert len(matching_calls) == 1
     assert matching_calls[0].args[1:3] == (2, 2)
-    assert matching_calls[0].args[3] >= 0
+    elapsed, core_load, runtime_apply = matching_calls[0].args[3:6]
+    assert elapsed >= core_load >= 0
+    assert runtime_apply >= 0
+
+
+@pytest.mark.asyncio
+async def test_shared_reconcile_reads_each_workspace_in_one_tenant_transaction_and_keeps_order():
+    workspaces = [f'workspace-{index:02d}' for index in range(12)]
+    bindings = [execution_binding(workspace) for workspace in workspaces]
+    settings = {
+        workspace: [plugin_setting(f'{index:02d}', f'{index:x}' * 64)] for index, workspace in enumerate(workspaces)
+    }
+    connector = shared_connector([bindings], settings)
+    entered: list[str] = []
+    active: set[str] = set()
+    max_active = 0
+
+    @contextlib.asynccontextmanager
+    async def tenant_uow(workspace_uuid):
+        nonlocal max_active
+        entered.append(workspace_uuid)
+        active.add(workspace_uuid)
+        max_active = max(max_active, len(active))
+        try:
+            await asyncio.sleep(0)
+            yield SimpleNamespace()
+        finally:
+            active.discard(workspace_uuid)
+
+    connector.ap.persistence_mgr = SimpleNamespace(tenant_uow=tenant_uow)
+    handler = runtime_handler()
+    connector.handler = handler
+    await connector._prepare_connected_runtime()
+
+    # Validation and the settings read share one transaction per Workspace.
+    assert sorted(entered) == sorted(workspaces)
+    assert 1 < max_active <= 4
+    desired = handler.reconcile_plugin_installations.await_args.args[0]
+    assert [state.binding.workspace_uuid for state in desired] == workspaces
 
 
 @pytest.mark.asyncio

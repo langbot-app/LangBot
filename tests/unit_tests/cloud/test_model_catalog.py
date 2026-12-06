@@ -455,7 +455,7 @@ async def test_partial_workspace_failure_reloads_already_committed_changes() -> 
     service = CloudModelCatalogSyncService(app, _CatalogProvider(_snapshot()), INSTANCE_UUID)
     calls = 0
 
-    async def sync_workspace(*_args):
+    async def sync_workspace(*_args, **_kwargs):
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -492,7 +492,7 @@ async def test_failed_runtime_reload_is_retried_after_noop_sync() -> None:
     service = CloudModelCatalogSyncService(app, _CatalogProvider(_snapshot()), INSTANCE_UUID)
     calls = 0
 
-    async def sync_workspace(*_args):
+    async def sync_workspace(*_args, **_kwargs):
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -549,7 +549,7 @@ async def test_incremental_sync_only_reconciles_workspaces_whose_desired_state_c
     synced: list[str] = []
     fail_workspace: str | None = None
 
-    async def sync_workspace(workspace_uuid, *_args):
+    async def sync_workspace(workspace_uuid, *_args, **_kwargs):
         if workspace_uuid == fail_workspace:
             raise RuntimeError('reconcile failed')
         synced.append(workspace_uuid)
@@ -623,3 +623,72 @@ async def test_run_uses_incremental_passes_until_the_full_interval_elapses(monke
         with pytest.raises(asyncio.CancelledError):
             await task
     assert calls == [True, True, False]
+
+
+async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_path) -> None:
+    """A restart must not reload ~50 model rows per Workspace when nothing changed.
+
+    The persisted marker lets boot skip unchanged Workspaces; a changed catalog
+    is still applied at boot, and the regular full pass still repairs drift.
+    """
+
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "model-catalog-boot.db"}')
+    manager = PersistenceManager(object(), mode=PersistenceMode.CLOUD_RUNTIME)
+    manager.db = SimpleNamespace(get_engine=lambda: engine)
+    bindings = [
+        SimpleNamespace(instance_uuid=INSTANCE_UUID, workspace_uuid=WORKSPACE_A, placement_generation=1),
+        SimpleNamespace(instance_uuid=INSTANCE_UUID, workspace_uuid=WORKSPACE_B, placement_generation=1),
+    ]
+    app = SimpleNamespace(
+        persistence_mgr=manager,
+        workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
+        model_mgr=SimpleNamespace(load_models_from_db=_AsyncCounter()),
+        logger=logging.getLogger(__name__),
+    )
+    provider = _CatalogProvider(_snapshot())
+
+    def new_process() -> CloudModelCatalogSyncService:
+        # A fresh service has no in-memory digests, exactly like a restart.
+        return CloudModelCatalogSyncService(app, provider, INSTANCE_UUID)
+
+    chat_model_a = system_model_uuid(WORKSPACE_A, 'chat', 'upstream-chat')
+
+    async def chat_model_names() -> list[str]:
+        async with engine.connect() as connection:
+            rows = await connection.execute(sqlalchemy.select(LLMModel.name).where(LLMModel.uuid == chat_model_a))
+            return list(rows.scalars())
+
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+            await connection.execute(
+                sqlalchemy.insert(Workspace),
+                [
+                    {'uuid': ws, 'instance_uuid': INSTANCE_UUID, 'name': ws, 'slug': ws, 'source': 'cloud_projection'}
+                    for ws in (WORKSPACE_A, WORKSPACE_B)
+                ],
+            )
+
+        first_boot = new_process()
+        await first_boot.initialize()
+        assert await chat_model_names() == ['gpt-test']
+
+        # Drift that only a full pass may repair: boot must trust the marker
+        # and therefore not even read this Workspace's model rows.
+        async with engine.begin() as connection:
+            await connection.execute(sqlalchemy.delete(LLMModel).where(LLMModel.uuid == chat_model_a))
+        second_boot = new_process()
+        await second_boot.initialize()
+        assert await chat_model_names() == []
+
+        full_pass = await second_boot.sync_once(reload_runtime=False)
+        assert full_pass['created'] == 1
+        assert await chat_model_names() == ['gpt-test']
+
+        # A catalog change is applied at boot even with markers present.
+        provider.snapshot = _snapshot(model_id='gpt-test-2')
+        third_boot = new_process()
+        await third_boot.initialize()
+        assert await chat_model_names() == ['gpt-test-2']
+    finally:
+        await engine.dispose()
