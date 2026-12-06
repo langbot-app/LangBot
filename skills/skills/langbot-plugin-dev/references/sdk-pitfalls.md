@@ -113,7 +113,19 @@ execution:
     attr: Translator
 ```
 
-### 10. BasePlugin import path
+### 10. get_bots() returns bot dicts, not UUIDs
+
+```python
+# ❌ WRONG — each item is a dict; passing it as bot_uuid fails silently or errors
+bot_uuid = (await self.plugin.get_bots())[0]
+
+# ✅ CORRECT
+bots = await self.plugin.get_bots()
+bot_uuid = bots[0]["uuid"]
+# Prefer a `bot-selector` config field and `self.get_config()["bot"]` over guessing.
+```
+
+### 11. BasePlugin import path
 
 ```python
 # ❌ WRONG
@@ -317,3 +329,4 @@ class AlertWebhook(Webhook):
 | `RuntimeError: Plugin invocation has ended` from a background task | Runtime SDK < 0.7.30, or a certified (shared) plugin doing background work |
 | External system gets `404` from the webhook | Plugin was reinstalled; the installation UUID in the URL changed |
 | External system gets `401`/`403` | The plugin's own caller check failed (missing `?token=` etc.) |
+| "No bot found for this group" although the Workspace has a bot | Code treats `get_bots()` items as UUID strings; they are dicts (`bot["uuid"]`) |

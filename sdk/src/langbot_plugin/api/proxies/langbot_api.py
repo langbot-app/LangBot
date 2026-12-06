@@ -259,8 +259,12 @@ class LangBotAPIProxy:
         )["version"]
 
     @run_scoped
-    async def get_bots(self) -> list[str]:
-        """Get all bots"""
+    async def get_bots(self) -> list[dict[str, Any]]:
+        """Get all bots of the Workspace.
+
+        Each item is a bot dict (``uuid``, ``name``, ``adapter``, ``enable``,
+        ...; adapter secrets excluded), not a bare UUID string.
+        """
         return (
             await self.plugin_runtime_handler.call_action(
                 PluginToRuntimeAction.GET_BOTS, {}

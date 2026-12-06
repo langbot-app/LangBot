@@ -47,15 +47,21 @@ langbot_version = await self.plugin.get_langbot_version()
 
 ### 設定済みBotリストの取得
 
-すべてのBot UUIDのリストを返します。
+ワークスペース内のすべての Bot の情報リストを返します。各要素は `uuid`、`name`、`adapter`、`enable` などのフィールドを持つ辞書です（アダプターの秘密情報は含みません）。UUID が必要な場合は `bot["uuid"]` を使います。
 
 ```python
-async def get_bots(self) -> list[str]:
+async def get_bots(self) -> list[dict[str, typing.Any]]:
     """すべてのBotを取得する"""
 
 # 使用例
 bots = await self.plugin.get_bots()
+bot_uuids = [bot["uuid"] for bot in bots]
+enabled = [bot["uuid"] for bot in bots if bot.get("enable")]
 ```
+
+<Info>
+以前のドキュメントでは UUID 文字列のリストを返すと記載していましたが、誤りです。このインターフェースは常に辞書を返します。リストの要素をそのまま `get_bot_info` や `send_message` に渡さず、先に `["uuid"]` を取り出してください。
+</Info>
 
 ### Bot情報の取得
 

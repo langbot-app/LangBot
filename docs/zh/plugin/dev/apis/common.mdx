@@ -47,15 +47,21 @@ langbot_version = await self.plugin.get_langbot_version()
 
 ### 获取已配置的机器人列表
 
-返回由所有机器人 UUID 组成的列表。
+返回工作区内所有机器人的信息列表。每一项是一个字典，包含 `uuid`、`name`、`adapter`、`enable` 等字段（不含适配器密钥）；需要 UUID 时取 `bot["uuid"]`。
 
 ```python
-async def get_bots(self) -> list[str]:
+async def get_bots(self) -> list[dict[str, typing.Any]]:
     """Get all bots"""
 
 # 调用示例
 bots = await self.plugin.get_bots()
+bot_uuids = [bot["uuid"] for bot in bots]
+enabled = [bot["uuid"] for bot in bots if bot.get("enable")]
 ```
+
+<Info>
+更早的文档曾写成返回 UUID 字符串列表，这是错误的：此接口一直返回字典。不要把列表项直接传给 `get_bot_info` 或 `send_message`，先取 `["uuid"]`。
+</Info>
 
 ### 获取机器人信息
 

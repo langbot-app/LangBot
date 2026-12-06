@@ -51,7 +51,8 @@ class FlatHost:
             self.sent.append(data)
             return {"result": "ok"}
         if action == Action.GET_BOTS:
-            return {"bots": ["fallback-bot"]}
+            # Real Host shape: bot dicts, not bare UUIDs.
+            return {"bots": [{"uuid": "fallback-bot", "name": "Bot", "adapter": "aiocqhttp", "enable": True}]}
         raise AssertionError(f"unexpected Host action: {action}")
 
 
@@ -183,5 +184,20 @@ def test_dedicated_binding_less_invocation_keeps_its_cooldown():
         with bind_invocation(host, config=CONFIG):
             await handler(group_message("urgent again"))
         assert len(host.sent) == 1  # the legacy cooldown still suppresses the repeat
+
+    asyncio.run(scenario())
+
+
+def test_fallback_bot_uses_uuid_from_bot_dict():
+    """LANG-877: without a configured bot the alert falls back to get_bots(),
+    which returns bot dicts; the relay must carry the bot's uuid, not the dict."""
+
+    async def scenario():
+        _plugin, host, handler = build_graph()
+        config = {**CONFIG, "bot": ""}
+        with bind_invocation(host, config=config, binding=binding("installation-a")):
+            await handler(group_message("this is urgent"))
+        assert len(host.sent) == 1
+        assert host.sent[0]["bot_uuid"] == "fallback-bot"
 
     asyncio.run(scenario())
