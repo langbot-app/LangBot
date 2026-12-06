@@ -15,6 +15,7 @@ import base64
 from mcp import types as mcp_types
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 
 from ..application import ApplicationAPI, ApplicationAPIException
 from ..application.artifact_operations import MAX_ARTIFACT_BYTES
@@ -56,6 +57,15 @@ class LangBotMCPServer:
             instructions=INSTRUCTIONS,
             stateless_http=True,
             json_response=True,
+            # FastMCP defaults ``host`` to 127.0.0.1 and then enables DNS
+            # rebinding protection with a localhost-only Host allowlist, so
+            # every request reaching LangBot through a public domain, LAN IP
+            # or reverse proxy (e.g. cloud.langbot.app) is rejected with
+            # "421 Invalid Host header". LangBot serves /mcp on whatever host
+            # the HTTP API uses, and MCPMount authenticates every request
+            # with an explicit API key header before it reaches this app, so
+            # a rebinding page cannot act with ambient credentials.
+            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
         )
         self._register_tools()
 
