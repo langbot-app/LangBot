@@ -917,8 +917,11 @@ function AgentFormComponent(
           className="mb-2 flex h-full min-h-0 min-w-0 flex-1 flex-col"
         >
           {/* relative: contain absolutely positioned form internals (hidden
-              native inputs) so they cannot stretch the page frame. */}
-          <div className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-none">
+              native inputs) so they cannot stretch the page frame. Only on
+              wide screens is the card a fixed height that scrolls here; on a
+              phone the card grows and the page scrolls, so this must not be a
+              scroll container there or it swallows the swipe (LANG-894). */}
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-x-clip lg:overflow-x-hidden lg:overflow-y-auto lg:overscroll-none">
             <div
               className="mx-auto w-full min-w-0 max-w-5xl space-y-6 pb-8"
               data-testid="agent-config"
