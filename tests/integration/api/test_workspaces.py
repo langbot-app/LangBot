@@ -825,6 +825,7 @@ async def test_api_key_context_returns_bound_identity_without_workspace_permissi
             'provider.list',
             'provider.get',
             'plugin.webhooks',
+            'plugin.webhooks.deliveries',
             'provider.create',
             'provider.update',
             'provider.delete',

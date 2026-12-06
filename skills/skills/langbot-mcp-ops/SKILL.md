@@ -195,6 +195,7 @@ with `enable_all_plugins=false` denies its AI-callable tools, while allowing its
 | `list_plugin_commands` | List commands provided by installed plugins in the current Workspace |
 | `list_bot_event_route_statuses` | Inspect bot event-route runtime status |
 | `list_plugin_webhooks` | List the public URLs of an installed plugin's Webhook components (`author`, `plugin_name`) for configuring external systems |
+| `list_plugin_webhook_deliveries` | Recent requests an installed plugin's webhooks received (`author`, `plugin_name`, optional `webhook_name`, `status`): returned status, error, duration, credential-free request preview, messages the plugin sent, 24 h totals |
 | `list_bot_plugin_registrations` | Inspect bot or route plugin commands and Chat event hooks |
 | `list_message_upgrade_checks` | List message-policy upgrade checks and migration reports |
 | `sync_bot_platform_commands` | Synchronize the running bot’s platform command menu |

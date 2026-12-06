@@ -47,6 +47,7 @@ MCP_EXPOSURES: tuple[MCPExposure, ...] = tuple(
         'artifact.release': 'release_artifact',
         'artifact.delete': 'delete_artifact',
         'plugin.webhooks': 'list_plugin_webhooks',
+        'plugin.webhooks.deliveries': 'list_plugin_webhook_deliveries',
         'plugin.permissions.get': 'get_plugin_permissions',
         'plugin.permissions.update': 'revoke_plugin_permissions',
         'workspace.language.get': 'get_workspace_message_language',

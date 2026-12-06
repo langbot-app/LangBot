@@ -4281,6 +4281,32 @@ const zhHans = {
       },
     },
     execution: {
+      webhook: {
+        kindWebhook: 'Webhook',
+        kindProactive: '主动发送',
+        trigger: '外部 Webhook 请求',
+        proactiveTrigger: '插件主动发起',
+        httpStatus: 'HTTP {{status}}',
+        commandReply: '命令回复',
+        request: 'Webhook 请求',
+        responseStatus: '返回状态',
+        duration: '耗时',
+        size: '大小',
+        caller: '来源',
+        headers: '请求头',
+        query: '查询参数',
+        queryMasked: '参数值不保存',
+        body: '请求体',
+        bodyTruncated: '仅显示前 4 KB',
+        bodyNotKept: '非文本请求体，只记录大小（{{size}}）',
+        noBody: '无请求体',
+        redactionHint:
+          'LangBot 不会保存任何凭证：鉴权、签名、Cookie 请求头和所有查询参数的值都会被丢弃。',
+        sends: '插件发出的消息',
+        noSends: '插件处理这次请求时没有发送消息。',
+        proactiveHint:
+          '这条消息不是由用户消息触发的，而是插件主动发送的，例如来自 Webhook 或后台任务。',
+      },
       handling: {
         ai: 'AI 处理',
         command: '命令',

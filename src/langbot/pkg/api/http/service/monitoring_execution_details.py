@@ -17,6 +17,7 @@ from ....entity.persistence.transcript import Transcript
 from ....entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
 from ....entity.persistence import monitoring as models
 from ....persistence.dialect import json_text
+from ....plugin.webhook_ingress import WEBHOOK_DELIVERY_EVENT_TYPE, WEBHOOK_DELIVERY_SOURCE
 from .tenant import require_workspace_uuid
 
 
@@ -596,6 +597,137 @@ class ExecutionDetailsMixin:
                     ingress_summary_change(workspace, event),
                 )
 
+    async def record_plugin_webhook_delivery(self, context, *, event_id, summary, preview, metadata):
+        """Keep one public plugin Webhook request in the Workspace event log.
+
+        ``preview`` is already stripped of credentials by the ingress.
+        """
+        from ....agent.runner.event_log_store import EventLogStore
+
+        workspace = self._require_write_context(context)
+        store = EventLogStore(self.ap.persistence_mgr.get_db_engine())
+        async with self._summary_write_session(workspace, 'monitoring.plugin_webhook') as session:
+            await store.append_event(
+                event_id=event_id,
+                event_type=WEBHOOK_DELIVERY_EVENT_TYPE,
+                source=WEBHOOK_DELIVERY_SOURCE,
+                workspace_id=workspace,
+                actor_type='external',
+                actor_id=metadata.get('remote_addr'),
+                actor_name=metadata.get('user_agent'),
+                subject_type='plugin',
+                subject_id=metadata.get('plugin'),
+                input_summary=summary[:1000],
+                input_json=preview,
+                metadata=metadata,
+                session=session,
+            )
+
+    async def list_plugin_webhook_deliveries(
+        self, context, *, plugin, webhook_name=None, status=None, limit=20, offset=0
+    ):
+        """Recent public Webhook requests of one plugin, newest first.
+
+        Each delivery carries the messages the plugin sent while handling it,
+        plus per-webhook totals for the last 24 hours.
+        """
+        workspace = require_workspace_uuid(context)
+        limit, offset = self.normalize_page_window(limit, offset)
+        limit = min(limit, 100)
+        webhook_column = self._execution_json_text(EventLog.metadata_json, 'webhook_name')
+        status_column = self._execution_json_text(EventLog.metadata_json, 'status')
+        scope = [
+            EventLog.workspace_id == workspace,
+            EventLog.event_type == WEBHOOK_DELIVERY_EVENT_TYPE,
+            EventLog.subject_id == plugin,
+        ]
+        conditions = list(scope)
+        if webhook_name:
+            conditions.append(webhook_column == webhook_name)
+        if status:
+            conditions.append(status_column == status)
+        total = (
+            await self._execution_query(workspace, sa.select(sa.func.count()).select_from(EventLog).where(*conditions))
+        ).scalar_one()
+        rows = await self._execution_rows(
+            workspace,
+            sa.select(EventLog)
+            .where(*conditions)
+            .order_by(EventLog.created_at.desc(), EventLog.id.desc())
+            .offset(offset)
+            .limit(limit),
+        )
+        sends: dict[str, list] = {}
+        if rows:
+            messages = await self._execution_rows(
+                workspace,
+                sa.select(models.MonitoringMessage)
+                .where(
+                    models.MonitoringMessage.workspace_uuid == workspace,
+                    models.MonitoringMessage.parent_message_id.in_([row.event_id for row in rows]),
+                    models.MonitoringMessage.role == 'assistant',
+                )
+                .order_by(models.MonitoringMessage.timestamp.asc(), models.MonitoringMessage.id.asc()),
+            )
+            for message in messages:
+                sends.setdefault(message.parent_message_id, []).append(
+                    {
+                        **message_item(message),
+                        'bot_id': message.bot_id,
+                        'bot_name': message.bot_name,
+                        'session_id': message.session_id,
+                    }
+                )
+        items = []
+        for row in rows:
+            metadata = parsed(row.metadata_json, {})
+            items.append(
+                {
+                    'id': row.event_id,
+                    'created_at_ms': epoch(row.created_at),
+                    'status': metadata.get('status'),
+                    'request': parsed(row.input_json, {}),
+                    'sends': sends.get(row.event_id, []),
+                    **{
+                        key: metadata.get(key)
+                        for key in (
+                            'webhook_name',
+                            'method',
+                            'path',
+                            'response_status',
+                            'error_code',
+                            'reason',
+                            'duration_ms',
+                            'request_bytes',
+                            'response_bytes',
+                            'remote_addr',
+                            'user_agent',
+                        )
+                    },
+                }
+            )
+        since = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - datetime.timedelta(hours=24)
+        stats: dict[str, dict] = {}
+        for name, state, count, last in (
+            await self._execution_query(
+                workspace,
+                sa.select(webhook_column, status_column, sa.func.count(), sa.func.max(EventLog.created_at))
+                .where(*scope, EventLog.created_at >= since)
+                .group_by(webhook_column, status_column),
+            )
+        ).all():
+            entry = stats.setdefault(name or '', {'completed_24h': 0, 'failed_24h': 0, 'last_at_ms': None})
+            entry['completed_24h' if state == 'completed' else 'failed_24h'] += count
+            entry['last_at_ms'] = max(entry['last_at_ms'] or 0, epoch(last) or 0) or None
+        return {
+            'items': items,
+            'total': total,
+            'limit': limit,
+            'offset': offset,
+            'has_more': total > offset + len(items),
+            'stats': stats,
+        }
+
     async def _execution_query(self, workspace, statement):
         tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
         if callable(tenant_uow):
@@ -707,6 +839,8 @@ class ExecutionDetailsMixin:
                 sa.select(models.MonitoringMessage.id).where(
                     models.MonitoringMessage.workspace_uuid == workspace,
                     models.MonitoringMessage.event_id == EventLog.event_id,
+                    # A command's reply is an output of the event, not its processor.
+                    sa.func.coalesce(models.MonitoringMessage.parent_message_id, '') != EventLog.event_id,
                 )
             ),
         ]
@@ -721,6 +855,7 @@ class ExecutionDetailsMixin:
     def _serialize_event_execution(self, row):
         metadata = parsed(row.metadata_json, {})
         status = metadata.get('status', 'ignored')
+        webhook = row.event_type == WEBHOOK_DELIVERY_EVENT_TYPE
         return {
             'source': 'event',
             'id': row.event_id,
@@ -728,14 +863,17 @@ class ExecutionDetailsMixin:
             'status': status,
             'status_group': status,
             'title': row.event_type,
-            'input_preview': event_preview(parsed(row.input_json), row.input_summary, row.event_type),
+            'input_preview': row.input_summary
+            if webhook
+            else event_preview(parsed(row.input_json), row.input_summary, row.event_type),
             'target_kind': 'event',
             'target_id': None,
             'target_name': None,
             'handled_by': metadata.get('handled_by'),
             'bot_id': row.bot_id,
             'bot_name': metadata.get('bot_name'),
-            'platform': metadata.get('platform') or row.source,
+            # A webhook caller is not a chat platform.
+            'platform': None if webhook else metadata.get('platform') or row.source,
             'user_id': row.actor_id,
             'user_name': row.actor_name,
             'conversation_id': row.conversation_id,
@@ -743,7 +881,7 @@ class ExecutionDetailsMixin:
             'created_at_ms': epoch(row.created_at),
             'started_at_ms': None,
             'finished_at_ms': None,
-            'duration_ms': None,
+            'duration_ms': metadata.get('duration_ms') if webhook else None,
             'usage': None,
             'cost': None,
             'queue_name': None,
@@ -760,6 +898,25 @@ class ExecutionDetailsMixin:
             )
             or None,
             **event_handling(metadata),
+            **(
+                {
+                    'webhook': {
+                        key: metadata.get(key)
+                        for key in (
+                            'plugin',
+                            'webhook_name',
+                            'method',
+                            'path',
+                            'response_status',
+                            'error_code',
+                            'request_bytes',
+                            'response_bytes',
+                        )
+                    }
+                }
+                if webhook
+                else {}
+            ),
         }
 
     async def enrich_execution_rows(self, workspace, items, *, summary_only=False):
@@ -998,6 +1155,8 @@ class ExecutionDetailsMixin:
         message_scope = [models.MonitoringMessage.workspace_uuid == workspace]
         related_message = sa.or_(
             models.MonitoringMessage.id == message.id if message else sa.false(),
+            # Command replies and webhook-triggered sends hang off their event.
+            models.MonitoringMessage.parent_message_id == event.event_id if event else sa.false(),
             models.MonitoringMessage.parent_message_id == (message.id if message else run_id)
             if message or run_id
             else sa.false(),

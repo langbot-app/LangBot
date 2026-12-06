@@ -7,6 +7,8 @@ import {
   CircleDashed,
   ShieldAlert,
   SquareTerminal,
+  Send,
+  Webhook,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -24,6 +26,7 @@ import { eventPatternLabel } from '@/app/home/components/event-patterns/event-pa
 import { formatRunDuration } from '@/app/home/agents/components/processor-run-timing';
 import { formatDateTime } from '../../utils/dateUtils';
 import { SidebarDataContext } from '@/app/home/components/home-sidebar/sidebarDataStore';
+import { HttpStatusBadge } from './WebhookRequestView';
 
 interface ExecutionTableProps {
   rows: ExecutionRow[];
@@ -65,7 +68,16 @@ const KIND_GROUPS = [
   'event',
 ];
 
+/** A public request to a plugin's Webhook component. */
+export function isWebhookExecution(row: ExecutionRow): boolean {
+  return row.source === 'event' && !!row.webhook;
+}
+
 export function executionKindLabel(row: ExecutionRow, t: TFunction): string {
+  if (isWebhookExecution(row))
+    return t('monitoring.execution.webhook.kindWebhook');
+  if (row.proactive_send)
+    return t('monitoring.execution.webhook.kindProactive');
   if (KIND_GROUPS.includes(row.target_kind)) {
     if (row.target_kind === 'event_processor')
       return t('monitoring.execution.kind.processor');
@@ -90,6 +102,11 @@ export function eventRowTitle(
   t: TFunction,
   workflowName?: (uuid: string) => string | undefined,
 ): string {
+  if (row.webhook) {
+    return [row.webhook.plugin, row.webhook.webhook_name]
+      .filter(Boolean)
+      .join(' · ');
+  }
   const workflow = workflowHandlerId(row.handled_by);
   if (workflow) return workflowName?.(workflow) || t('workflows.title');
   if (row.handling === 'command' && row.command_name)
@@ -121,8 +138,28 @@ export function useWorkflowName(): (uuid: string) => string | undefined {
     )?.name;
 }
 
+const PLUGIN_BADGE =
+  'border-violet-200/70 bg-violet-50/70 text-violet-700 dark:border-violet-800/50 dark:bg-violet-950/30 dark:text-violet-300';
+
 export function ExecutionKindBadge({ row }: { row: ExecutionRow }) {
   const { t } = useTranslation();
+  if (isWebhookExecution(row) || row.proactive_send) {
+    const Icon = row.proactive_send ? Send : Webhook;
+    return (
+      <Badge
+        variant="outline"
+        className={`gap-1 whitespace-nowrap ${PLUGIN_BADGE}`}
+        data-testid={
+          row.proactive_send
+            ? 'execution-kind-proactive-send'
+            : 'execution-kind-webhook'
+        }
+      >
+        <Icon className="size-3 shrink-0" aria-hidden="true" />
+        {executionKindLabel(row, t)}
+      </Badge>
+    );
+  }
   if (
     row.target_kind === 'workflow' ||
     (row.target_kind === 'event' && workflowHandlerId(row.handled_by))
@@ -183,6 +220,9 @@ export function ExecutionKindBadge({ row }: { row: ExecutionRow }) {
 }
 
 export function executionTargetLabel(row: ExecutionRow, t: TFunction): string {
+  if (isWebhookExecution(row)) return t('monitoring.execution.webhook.trigger');
+  if (row.proactive_send)
+    return t('monitoring.execution.webhook.proactiveTrigger');
   if (row.source !== 'pipeline') {
     return eventPatternLabel(row.title, t);
   }
@@ -193,6 +233,7 @@ export function executionTargetLabel(row: ExecutionRow, t: TFunction): string {
 // The processor the row ran: the Agent or Pipeline that handled it. A run whose
 // Agent was deleted still names the Runner that executed it.
 export function executionProcessorLabel(row: ExecutionRow): string {
+  if (row.proactive_send) return pluginHandlerName(row.handled_by) || '—';
   return row.target_name || row.runner_id || row.target_id || '—';
 }
 
@@ -242,6 +283,13 @@ export function PluginHandledBadge({
   const { t } = useTranslation();
   const stage = filteredStageName(handledBy);
   if (stage !== null) return <FilteredStageBadge stage={stage} />;
+  if (handledBy === 'command' || handledBy?.startsWith('command:')) {
+    return (
+      <Badge variant="outline" className={COMMAND_BADGE}>
+        {t('monitoring.execution.webhook.commandReply')}
+      </Badge>
+    );
+  }
   const plugin = pluginHandlerName(handledBy);
   if (plugin === null) return null;
   const name =
@@ -286,6 +334,9 @@ const DENIED_BADGE =
  */
 export function ExecutionHandlingBadge({ row }: { row: ExecutionRow }) {
   const { t } = useTranslation();
+  if (row.webhook) {
+    return <HttpStatusBadge status={row.webhook.response_status} />;
+  }
   if (row.handling === 'policy' && (row.policy_item || row.policy_layer)) {
     return (
       <Badge

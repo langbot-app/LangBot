@@ -1,3 +1,4 @@
+import type { WebhookRequestPreview } from '@/app/infra/entities/api/monitoring-executions';
 import { ComponentManifest, I18nObject } from '@/app/infra/entities/common';
 
 export interface Plugin {
@@ -36,6 +37,54 @@ export interface PluginWebhook {
   webhook_url: string;
   webhook_full_url: string;
   extra_webhook_full_url: string;
+}
+
+/** A message a plugin sent while handling one webhook request. */
+export interface PluginWebhookDeliverySend {
+  id: string;
+  timestamp_ms: number | null;
+  content: unknown;
+  status: string;
+  bot_id: string;
+  bot_name: string;
+  session_id: string;
+}
+
+/** One public request received by a plugin's Webhook component. */
+export interface PluginWebhookDelivery {
+  id: string;
+  created_at_ms: number | null;
+  status: 'completed' | 'failed' | string;
+  webhook_name: string | null;
+  method: string | null;
+  path: string | null;
+  /** HTTP status LangBot returned to the caller. */
+  response_status: number | null;
+  error_code: string | null;
+  reason: string | null;
+  duration_ms: number | null;
+  request_bytes: number | null;
+  response_bytes: number | null;
+  remote_addr: string | null;
+  user_agent: string | null;
+  request: WebhookRequestPreview;
+  sends: PluginWebhookDeliverySend[];
+}
+
+export interface PluginWebhookDeliveryStats {
+  completed_24h: number;
+  failed_24h: number;
+  last_at_ms: number | null;
+}
+
+export interface PluginWebhookDeliveries {
+  items: PluginWebhookDelivery[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  /** Keyed by webhook name. */
+  stats: Record<string, PluginWebhookDeliveryStats>;
 }
 
 // A single log line captured from a running plugin's stderr.

@@ -1418,7 +1418,7 @@ class RuntimeBot:
             if not allowed:
                 chain = platform_message.MessageChain([platform_message.Plain(text=t('Permission denied'))])
                 if runtime is not None:
-                    await runtime.send_command_reply(query, chain)
+                    await runtime.send_command_reply(query, chain, handled_by=f'command:{cmd_name}')
                 else:
                     await adapter.reply_message(
                         message_source=event.to_legacy_event(), message=chain, quote_origin=False
@@ -1539,7 +1539,9 @@ class RuntimeBot:
                 monitoring_helper.mark_plugin_handled(query, ctx)
                 owner = monitoring_helper.get_handled_by(query)
                 if ctx.event.reply_message_chain is not None:
-                    await query._message_policy.send_command_reply(query, ctx.event.reply_message_chain)
+                    await query._message_policy.send_command_reply(
+                        query, ctx.event.reply_message_chain, handled_by=owner
+                    )
                 return await self._record_event_route_trace(
                     event_type=event.type,
                     binding=getattr(event, '_selected_route', None),
@@ -1556,7 +1558,7 @@ class RuntimeBot:
                 text = await execute_builtin(self, event, adapter, command_name, command_text, query, session, is_admin)
                 chain = platform_message.MessageChain([platform_message.Plain(text=text)])
                 if query is not None:
-                    await query._message_policy.send_command_reply(query, chain)
+                    await query._message_policy.send_command_reply(query, chain, handled_by=f'command:{command_name}')
                 else:
                     await adapter.reply_message(message_source=legacy_event, message=chain, quote_origin=False)
             except Exception:
@@ -1635,7 +1637,9 @@ class RuntimeBot:
                         if query is None:
                             await adapter.reply_message(message_source=legacy_event, message=chain, quote_origin=False)
                         else:
-                            await query._message_policy.send_command_reply(query, chain)
+                            await query._message_policy.send_command_reply(
+                                query, chain, handled_by=f'command:{command_name}', run_id=run_recorder.run_id
+                            )
         except Exception as exc:
             await self._record_event_route_trace(
                 event_type=event_type,
@@ -2170,7 +2174,9 @@ class RuntimeBot:
 
             monitoring_helper.mark_plugin_handled(query, ctx)
             if ctx.event.reply_message_chain is not None:
-                await runtime.send_command_reply(query, ctx.event.reply_message_chain)
+                await runtime.send_command_reply(
+                    query, ctx.event.reply_message_chain, handled_by=monitoring_helper.get_handled_by(query)
+                )
             return (
                 event,
                 None,
@@ -2421,7 +2427,7 @@ class RuntimeBot:
         async def answer(text):
             chain = platform_message.MessageChain([platform_message.Plain(text=text)])
             if runtime is not None:
-                await runtime.send_command_reply(query, chain)
+                await runtime.send_command_reply(query, chain, handled_by=f'command:{trigger["name"]}')
             else:
                 await adapter.reply_message(message_source=event.to_legacy_event(), message=chain, quote_origin=False)
 

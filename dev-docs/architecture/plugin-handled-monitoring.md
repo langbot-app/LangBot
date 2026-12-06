@@ -60,3 +60,40 @@ Monitoring writes never change delivery: recording errors are logged and swallow
   `ExecutionModelInput` / `ExecutionSendInput` accept the optional field. The Host resolves it
   with `_resolve_query`, i.e. only live Queries in the caller's own Workspace generation.
   It is used for attribution only, never for authorization.
+
+## Webhook deliveries, proactive sends and command replies (LANG-902)
+
+Owner code: `pkg/plugin/connector.py` (`_record_webhook_delivery`), `pkg/plugin/webhook_ingress.py`,
+`pkg/message_policy/runtime.py` (`send_command_reply`), `MonitoringHelper.record_command_reply`.
+
+- **Webhook deliveries.** Every public request that resolves to an installation of the Workspace
+  (including disabled plugins, timeouts and handler failures) becomes one `event_log` row:
+  `event_type='plugin.webhook.received'`, `source='plugin_webhook'`, `event_id='webhook:<uuid>'`,
+  `subject_id='<author>/<name>'`. `metadata_json` holds `status` (`completed` when the caller got
+  < 400, else `failed`), `handled_by='plugin:<author>/<name>'`, `webhook_name`, `method`, `path`,
+  `response_status` (what LangBot returned), `error_code`, `reason`, `duration_ms`, byte counts and a
+  one-route `routes` entry with `target_type='plugin'`, so the existing event branch lists it with
+  `handling='plugin'`. `input_json` is `webhook_request_preview()`: allowlisted headers only (no
+  header containing auth/token/secret/signature/key/cookie), query parameter names with masked
+  values, and text bodies truncated to 4 KB. Unknown installations, `413` and `429` are not stored
+  (a flood must not become writes); they get a warning log throttled to one per minute per key.
+  The SDK runtime adds `error_detail` (`<Exception>: <message>`, 500 chars) to
+  `webhook_handler_failed`; Core keeps it in `reason` and never returns it to the caller. Older
+  runtimes omit it and older Cores ignore it.
+- **Sends during a webhook.** The SDK sends no webhook identity with `send_message`. While a
+  delivery runs, `WebhookDeliveryTracker` holds its id per installation; a send without an origin
+  Query is parented (`parent_message_id`) to the delivery only when exactly one is in flight for
+  that installation. Concurrent or background sends stay unattributed.
+- **Proactive sends.** A plugin `assistant` row with no parent is listed as its own execution
+  (`proactive_send: true`); the pipeline branch otherwise still excludes assistant rows.
+- **Command replies.** `send_command_reply` records each reply (system, plugin, workflow commands,
+  permission notices, `CommandSent` interceptions) as an `assistant` row with `handled_by`
+  `command:<name>` (or the intercepting plugin), `parent_message_id` = the ingress `event_id` from
+  the trace and, for command processors, the command `run_id`. The event detail's deliveries include
+  rows parented to the event, and such rows no longer hide their event from the list.
+- **Logs.** One `Plugin webhook delivery=...` line per delivery (info, warning when failed) and one
+  `Plugin send plugin=... target=... origin=... result=...` line per plugin `send_message`; neither
+  contains bodies or header values.
+- **Read API.** Workspace operation `plugin.webhooks.deliveries` (read, exposure `assistant`, HTTP
+  `GET /api/v1/plugins/<author>/<name>/webhooks/deliveries`, MCP `list_plugin_webhook_deliveries`)
+  returns recent deliveries with their sends and 24-hour per-webhook totals. Not exposed to plugins.

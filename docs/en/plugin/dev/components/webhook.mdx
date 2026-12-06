@@ -142,6 +142,17 @@ Webhook URLs are public: anyone who knows the URL can call it. Verify every call
 - Only `Content-Type`, `Cache-Control`, `ETag`, `Retry-After`, `Allow`, `WWW-Authenticate`, `Content-Language` and headers starting with `X-` or `Webhook-` are returned; `Set-Cookie`, `Location` and others are dropped. Responses always carry a sandbox CSP, so returned HTML cannot run scripts.
 - Proactive messages are subject to each platform's rules; for example, WeChat Official Accounts can only send customer-service messages within 48 hours of the user's last interaction.
 
+## Viewing Requests
+
+The **Webhook URLs** card on the plugin detail page shows each URL's successes and failures over the last 24 hours, plus the most recent requests. Opening a request shows:
+
+- the method, path, the status LangBot returned to the caller and the duration;
+- the headers (only `Content-Type`, `User-Agent` and event ID headers such as `X-GitHub-Event`), the query parameter names and the first 4 KB of a text body;
+- the exception when the handler failed (kept only here, never returned to the caller);
+- the messages the plugin sent while handling the request.
+
+LangBot never keeps credentials: authorization, signature and cookie headers and all query values are dropped. The same records appear in **Monitoring → Executions** (kind Webhook), and messages a plugin sends without a triggering user message are listed there as **Proactive send**. HTTP API: `GET /api/v1/plugins/<author>/<name>/webhooks/deliveries`; MCP tool: `list_plugin_webhook_deliveries`.
+
 ## Looking Up URLs
 
 Besides the plugin detail page:

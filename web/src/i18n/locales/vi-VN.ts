@@ -4525,6 +4525,33 @@ const viVN = {
       },
     },
     execution: {
+      webhook: {
+        kindWebhook: 'Webhook',
+        kindProactive: 'Gửi chủ động',
+        trigger: 'Yêu cầu webhook bên ngoài',
+        proactiveTrigger: 'Plugin tự gửi',
+        httpStatus: 'HTTP {{status}}',
+        commandReply: 'Phản hồi lệnh',
+        request: 'Yêu cầu webhook',
+        responseStatus: 'Trạng thái trả về',
+        duration: 'Thời gian',
+        size: 'Kích thước',
+        caller: 'Nguồn gọi',
+        headers: 'Header',
+        query: 'Tham số truy vấn',
+        queryMasked: 'không lưu giá trị',
+        body: 'Nội dung',
+        bodyTruncated: 'Chỉ hiển thị 4 KB đầu',
+        bodyNotKept:
+          'Không phải nội dung văn bản; chỉ lưu kích thước ({{size}})',
+        noBody: 'Không có nội dung',
+        redactionHint:
+          'LangBot không lưu thông tin xác thực: header xác thực, chữ ký, cookie và mọi giá trị truy vấn đều bị loại bỏ.',
+        sends: 'Tin nhắn plugin đã gửi',
+        noSends: 'Plugin không gửi tin nhắn nào khi xử lý yêu cầu này.',
+        proactiveHint:
+          'Không có tin nhắn nào kích hoạt lần gửi này: plugin tự gửi, ví dụ từ webhook hoặc tác vụ nền.',
+      },
       handling: {
         ai: 'AI',
         command: 'Lệnh',

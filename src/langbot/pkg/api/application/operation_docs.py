@@ -1684,6 +1684,14 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='read',
         exposure='all',
     ),
+    'plugin.webhooks.deliveries': OperationDoc(
+        domain='plugin',
+        label={'zh_Hans': '插件 Webhook 投递记录', 'en_US': 'Plugin Webhook Deliveries'},
+        summary="List recent requests received by a plugin's webhooks.",
+        description="List the recent public requests an installed plugin's Webhook components received, newest first: method, path, the status returned to the caller, error, duration, a credential-free request preview and the messages the plugin sent while handling it, plus per-webhook totals for the last 24 hours. Filter by webhook_name or status (completed/failed). Prerequisites: Call plugin.list to obtain author and plugin_name.",
+        risk='read',
+        exposure='assistant',
+    ),
     'plugin.commands.list': OperationDoc(
         domain='plugin',
         label={'zh_Hans': '列出插件命令', 'en_US': 'List Plugin Commands'},

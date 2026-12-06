@@ -4451,6 +4451,32 @@ const thTH = {
       },
     },
     execution: {
+      webhook: {
+        kindWebhook: 'Webhook',
+        kindProactive: 'ส่งเชิงรุก',
+        trigger: 'คำขอ Webhook ภายนอก',
+        proactiveTrigger: 'ปลั๊กอินส่งเอง',
+        httpStatus: 'HTTP {{status}}',
+        commandReply: 'คำตอบของคำสั่ง',
+        request: 'คำขอ Webhook',
+        responseStatus: 'สถานะที่ส่งกลับ',
+        duration: 'ระยะเวลา',
+        size: 'ขนาด',
+        caller: 'ผู้เรียก',
+        headers: 'ส่วนหัว',
+        query: 'พารามิเตอร์คิวรี',
+        queryMasked: 'ไม่เก็บค่า',
+        body: 'เนื้อหา',
+        bodyTruncated: 'แสดงเฉพาะ 4 KB แรก',
+        bodyNotKept: 'ไม่ใช่เนื้อหาข้อความ เก็บเฉพาะขนาด ({{size}})',
+        noBody: 'ไม่มีเนื้อหา',
+        redactionHint:
+          'LangBot ไม่เก็บข้อมูลรับรองใด ๆ: ส่วนหัวการยืนยันตัวตน ลายเซ็น คุกกี้ และค่าคิวรีทั้งหมดจะถูกทิ้ง',
+        sends: 'ข้อความที่ปลั๊กอินส่ง',
+        noSends: 'ปลั๊กอินไม่ได้ส่งข้อความขณะจัดการคำขอนี้',
+        proactiveHint:
+          'ไม่มีข้อความใดกระตุ้นการส่งนี้ ปลั๊กอินส่งเอง เช่น จาก Webhook หรืองานเบื้องหลัง',
+      },
       handling: {
         ai: 'AI',
         command: 'คำสั่ง',

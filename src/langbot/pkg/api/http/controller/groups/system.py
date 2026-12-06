@@ -77,6 +77,7 @@ SYSTEM_CAPABILITY_OPERATIONS = (
     'plugin.config.update',
     'plugin.logs',
     'plugin.webhooks',
+    'plugin.webhooks.deliveries',
     'plugin.delete',
     'provider.list',
     'provider.get',

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import contextvars
 import copy
@@ -81,7 +82,12 @@ from ..entity.persistence import bstorage as persistence_bstorage
 from ..entity.persistence import plugin as persistence_plugin
 from ..api.http.context import ExecutionContext
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
-from .webhook_ingress import WEBHOOK_NAME_PATTERN
+from .webhook_ingress import (
+    WEBHOOK_NAME_PATTERN,
+    WebhookDeliveryTracker,
+    webhook_error_status,
+    webhook_request_preview,
+)
 from ..workspace.errors import WorkspaceError, WorkspaceNotFoundError
 
 
@@ -355,6 +361,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             default=None,
         )
         self._known_desired_states: dict[str, PluginInstallationDesiredState] = {}
+        self.webhook_deliveries = WebhookDeliveryTracker()
         self._workspace_installations: dict[str, set[str]] = {}
         self._installation_failures: dict[str, dict[str, str]] = {}
         self._workspace_sync_revision = 0
@@ -3340,18 +3347,149 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         setting = next((item for item in settings if item.installation_uuid == installation_uuid), None)
         if setting is None:
             return None
-        if not setting.enabled:
-            return {'error': 'plugin_disabled'}
-
-        binding = await self._target_binding(setting.plugin_author, setting.plugin_name)
-        runtime_handler = self._runtime_handler()
-        with runtime_handler.installation_scope(binding):
-            return await runtime_handler.handle_webhook_request(
-                setting.plugin_author,
-                setting.plugin_name,
-                webhook_name,
-                request,
+        delivery_id = f'webhook:{uuid.uuid4()}'
+        started = time.monotonic()
+        result: dict[str, Any] | None = None
+        error: BaseException | None = None
+        try:
+            if not setting.enabled:
+                result = {'error': 'plugin_disabled'}
+                return result
+            binding = await self._target_binding(setting.plugin_author, setting.plugin_name)
+            runtime_handler = self._runtime_handler()
+            with (
+                runtime_handler.installation_scope(binding),
+                self.webhook_deliveries.track(installation_uuid, delivery_id),
+            ):
+                result = await runtime_handler.handle_webhook_request(
+                    setting.plugin_author,
+                    setting.plugin_name,
+                    webhook_name,
+                    request,
+                )
+            return result
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            await self._record_webhook_delivery(
+                execution_context,
+                setting,
+                delivery_id=delivery_id,
+                webhook_name=webhook_name,
+                request=request,
+                result=result,
+                error=error,
+                duration_ms=int((time.monotonic() - started) * 1000),
             )
+
+    async def _record_webhook_delivery(
+        self,
+        execution_context: ExecutionContext,
+        setting: Any,
+        *,
+        delivery_id: str,
+        webhook_name: str,
+        request: dict[str, Any],
+        result: dict[str, Any] | None,
+        error: BaseException | None,
+        duration_ms: int,
+    ) -> None:
+        """Log one delivery and keep it in the Workspace event log.
+
+        Observability never changes the webhook response: failures are logged.
+        """
+        from langbot_plugin.entities.io.errors import ActionCallTimeoutError
+
+        plugin = f'{setting.plugin_author}/{setting.plugin_name}'
+        response = (result or {}).get('response') or {}
+        error_code = None
+        detail = f'{type(error).__name__}: {error}'[:500] if error is not None else ''
+        if isinstance(error, asyncio.CancelledError):
+            # The caller went away (or Core is stopping) before the plugin answered.
+            error_code, detail = 'webhook_cancelled', 'request cancelled before the plugin answered'
+        elif error is not None:
+            error_code = (
+                'webhook_timeout'
+                if isinstance(error, (ActionCallTimeoutError, TimeoutError, asyncio.TimeoutError))
+                else 'webhook_handler_failed'
+            )
+        elif result is None:
+            error_code = 'webhook_not_found'
+        elif result.get('error'):
+            error_code = str(result['error'])
+            detail = str(result.get('error_detail') or '')[:500]
+        if error_code:
+            response_status = webhook_error_status(error_code)
+        else:
+            try:
+                response_status = int(response.get('status', 200))
+            except (TypeError, ValueError):
+                response_status = webhook_error_status('webhook_handler_failed')
+        try:
+            body = base64.b64decode(request.get('body_base64') or '')
+        except (ValueError, TypeError):
+            body = b''
+        try:
+            response_bytes = len(base64.b64decode(response.get('body_base64') or ''))
+        except (ValueError, TypeError):
+            response_bytes = 0
+        status = 'completed' if not error_code and response_status < 400 else 'failed'
+        if status == 'failed' and not error_code:
+            # The plugin itself answered with an error status.
+            detail = f'plugin responded HTTP {response_status}'
+        method = str(request.get('method') or '')
+        path = str(request.get('path') or '')
+        log = self.ap.logger.info if status == 'completed' else self.ap.logger.warning
+        log(
+            f'Plugin webhook delivery={delivery_id} plugin={plugin} webhook={webhook_name} '
+            f'method={method} path={path or "/"} status={response_status} '
+            f'{f"error={error_code} " if error_code else ""}duration_ms={duration_ms} bytes={len(body)}'
+            f'{f" detail={detail!r}" if detail else ""}'
+        )
+        monitoring = getattr(self.ap, 'monitoring_service', None)
+        if monitoring is None:
+            return
+        headers = request.get('headers') or {}
+        handled_by = f'plugin:{plugin}'
+        metadata = {
+            'status': status,
+            'handled_by': handled_by,
+            'plugin': plugin,
+            'installation_uuid': setting.installation_uuid,
+            'webhook_name': webhook_name,
+            'method': method,
+            'path': path,
+            'response_status': response_status,
+            'error_code': error_code,
+            'reason': ': '.join(filter(None, (error_code, detail))) or None,
+            'duration_ms': duration_ms,
+            'request_bytes': len(body),
+            'response_bytes': response_bytes,
+            'content_type': headers.get('content-type'),
+            'user_agent': headers.get('user-agent'),
+            'remote_addr': request.get('remote_addr'),
+            'routes': [
+                {
+                    'status': 'delivered' if status == 'completed' else 'failed',
+                    'target_type': 'plugin',
+                    'target_uuid': handled_by,
+                    'failure_code': error_code,
+                    'reason': ': '.join(filter(None, (error_code, detail))) or None,
+                    'route_ref': f'webhook:{webhook_name}',
+                }
+            ],
+        }
+        try:
+            await monitoring.record_plugin_webhook_delivery(
+                execution_context,
+                event_id=delivery_id,
+                summary=f'{method} {webhook_name}{path}',
+                preview=webhook_request_preview(request, body),
+                metadata=metadata,
+            )
+        except Exception as exc:
+            self.ap.logger.warning(f'Failed to record plugin webhook delivery {delivery_id}: {exc}')
 
     async def list_plugin_webhooks(self, plugin_author: str, plugin_name: str) -> list[dict[str, Any]]:
         """Describe the public webhook URLs of one installed plugin."""

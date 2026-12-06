@@ -413,13 +413,28 @@ class MessagePolicyRuntime:
         await self.finish_output(query, delay, len(chain) != length)
         return chain
 
-    async def send_command_reply(self, query, chain, quote_origin=False):
+    async def send_command_reply(self, query, chain, quote_origin=False, *, handled_by=None, run_id=None):
+        """Send a command's reply and keep it in monitoring.
+
+        ``handled_by`` names who answered (``command:<name>``, or the plugin that
+        intercepted the command); ``run_id`` links a command processor run.
+        """
+        from ..pipeline.monitoring_helper import MonitoringHelper
+
         chain = await self.prepare_reply_chain(query, chain)
         if chain is None:
             return
-        await query.adapter.reply_message(
-            message_source=query.message_event, message=chain, quote_origin=quote_origin or self.quote_origin
-        )
+        handled_by = handled_by or 'command'
+        try:
+            await query.adapter.reply_message(
+                message_source=query.message_event, message=chain, quote_origin=quote_origin or self.quote_origin
+            )
+        except Exception as exc:
+            await MonitoringHelper.record_command_reply(
+                self.ap, query, chain, handled_by=handled_by, run_id=run_id, error=exc
+            )
+            raise
+        await MonitoringHelper.record_command_reply(self.ap, query, chain, handled_by=handled_by, run_id=run_id)
 
     async def send_reply(self, query: pipeline_query.Query) -> None:
         """Send the latest reply chain of a query back to its conversation."""

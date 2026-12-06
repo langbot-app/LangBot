@@ -143,6 +143,7 @@ import {
   Plugin,
   PluginCompatibility,
   PluginWebhook,
+  PluginWebhookDeliveries,
 } from '@/app/infra/entities/plugin';
 import type {
   PluginLogEntry,
@@ -1363,6 +1364,22 @@ export class BackendClient extends BaseHttpClient {
     name: string,
   ): Promise<{ webhooks: PluginWebhook[] }> {
     return this.get(`/api/v1/plugins/${author}/${name}/webhooks`);
+  }
+
+  public getPluginWebhookDeliveries(
+    author: string,
+    name: string,
+    params: {
+      webhook_name?: string;
+      status?: 'completed' | 'failed';
+      limit?: number;
+      offset?: number;
+    } = {},
+  ): Promise<PluginWebhookDeliveries> {
+    return this.get(
+      `/api/v1/plugins/${author}/${name}/webhooks/deliveries`,
+      params,
+    );
   }
 
   public getPluginConfig(

@@ -4583,6 +4583,32 @@ const ruRU = {
       },
     },
     execution: {
+      webhook: {
+        kindWebhook: 'Webhook',
+        kindProactive: 'Проактивная отправка',
+        trigger: 'Внешний webhook-запрос',
+        proactiveTrigger: 'Отправлено плагином самостоятельно',
+        httpStatus: 'HTTP {{status}}',
+        commandReply: 'Ответ команды',
+        request: 'Webhook-запрос',
+        responseStatus: 'Возвращённый статус',
+        duration: 'Длительность',
+        size: 'Размер',
+        caller: 'Источник',
+        headers: 'Заголовки',
+        query: 'Параметры запроса',
+        queryMasked: 'значения не сохраняются',
+        body: 'Тело',
+        bodyTruncated: 'Показаны первые 4 КБ',
+        bodyNotKept: 'Не текстовое тело; сохранён только размер ({{size}})',
+        noBody: 'Без тела',
+        redactionHint:
+          'LangBot не хранит учётные данные: заголовки авторизации, подписи и cookie, а также все значения параметров отбрасываются.',
+        sends: 'Сообщения, отправленные плагином',
+        noSends: 'Плагин не отправил сообщений при обработке этого запроса.',
+        proactiveHint:
+          'Эту отправку не вызвало сообщение пользователя: плагин отправил её сам, например из webhook или фоновой задачи.',
+      },
       handling: {
         ai: 'ИИ',
         command: 'Команда',

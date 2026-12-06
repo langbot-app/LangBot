@@ -4551,6 +4551,32 @@ const enUS = {
       },
     },
     execution: {
+      webhook: {
+        kindWebhook: 'Webhook',
+        kindProactive: 'Proactive send',
+        trigger: 'External webhook request',
+        proactiveTrigger: 'Sent by the plugin on its own',
+        httpStatus: 'HTTP {{status}}',
+        commandReply: 'Command reply',
+        request: 'Webhook request',
+        responseStatus: 'Returned',
+        duration: 'Duration',
+        size: 'Size',
+        caller: 'Caller',
+        headers: 'Headers',
+        query: 'Query parameters',
+        queryMasked: 'values not kept',
+        body: 'Body',
+        bodyTruncated: 'Showing the first 4 KB',
+        bodyNotKept: 'Not a text body; only its size ({{size}}) is kept',
+        noBody: 'No body',
+        redactionHint:
+          'LangBot never keeps credentials: authorization, signature and cookie headers and all query values are dropped.',
+        sends: 'Messages the plugin sent',
+        noSends: 'The plugin sent no message while handling this request.',
+        proactiveHint:
+          'No message triggered this send: the plugin sent it on its own, for example from a webhook or a background task.',
+      },
       handling: {
         ai: 'AI',
         command: 'Command',
