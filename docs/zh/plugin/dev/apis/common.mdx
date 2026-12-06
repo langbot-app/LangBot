@@ -33,6 +33,24 @@ config = self.plugin.get_config()
 `get_config()` 返回当前安装的配置。普通插件（专属运行，未认证插件默认如此）在 `initialize()` 和自己启动的后台任务里都能读取；用户保存配置后插件会重启，`initialize()` 会重新执行。[认证插件](/zh/plugin/certified-plugins)以共享方式运行，`initialize()` 是进程级初始化，没有"当前安装"，只能在处理函数里读取配置。需要 Plugin Runtime 使用 `langbot-plugin` 0.7.30 及以上；更早版本中，专属插件在 `initialize()` 里会读到空配置。
 </Info>
 
+组件中也可以用 `self.get_plugin_config()` 读取同一份配置，效果与 `self.plugin.get_config()` 相同；运行器还可以直接读 `ctx.config`（当前 Agent 或处理器的配置，不是插件级配置）。
+
+### 获取当前安装绑定
+
+```python
+def get_installation_binding(self) -> InstallationBinding | None:
+    """Return the active installation binding, if any."""
+
+# 调用示例（插件类或组件中均可）
+binding = self.get_installation_binding()
+if binding is not None:
+    cache_key = binding.installation_uuid
+```
+
+返回当前这次调用所属的插件安装，包含 `installation_uuid`、`workspace_uuid`、`instance_uuid`、`runtime_revision` 和 `artifact_digest`。不在任何调用中（例如[认证插件](/zh/plugin/certified-plugins)的 `initialize()`）时返回 `None`。
+
+它主要用于在共享运行的插件里给进程内缓存分区：以 `installation_uuid` 为键，并在 `on_installation_revoked(binding)` 中按同一个键释放。不要把它当作鉴权依据，也不要把它保存到 `self` 上跨调用使用。
+
 ### 获取 LangBot 版本
 
 获取 LangBot 版本号，返回格式为字符串`v<major>.<minor>.<patch>`。
@@ -179,6 +197,93 @@ class FeedPlugin(BasePlugin):
 - `target_id` 是消息平台的原始会话 ID（QQ 群号、QQ 官方机器人的群 openid 等），可以在目标群里用一个命令回复 `context.session.launcher_id` 让用户复制。
 - 主动消息受消息平台规则约束，部分平台（例如 QQ 官方机器人）对主动推送有限制。上线前先向目标会话发一条测试消息，确认平台放行。
 - 需要 Plugin Runtime 使用 `langbot-plugin` 0.7.30 及以上；更早版本中，专属插件的后台任务调用 LangBot API 会报 `Plugin invocation has ended`。
+
+按固定时间运行的任务，更推荐下面的插件定时任务：由 LangBot 负责计时，插件重启不会丢失计划，认证插件也可以使用。
+
+### 插件定时任务
+
+插件可以把一个异步方法注册为定时任务处理函数，再通过 `self.plugin.schedules` 创建属于自己的定时任务。到点时 LangBot 调用该处理函数，处理函数里可以像在其他处理函数中一样使用 `self.plugin` 的 API。
+
+```python
+from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.api.entities.schedule import ScheduledTaskContext
+
+
+class DigestPlugin(BasePlugin):
+    async def initialize(self):
+        # upsert 按 key 幂等：已存在则更新，不会重复创建
+        result = await self.schedules.upsert(
+            "daily-digest",
+            schedule_type="cron",
+            cron_expression="0 9 * * *",  # 每天 09:00（工作区时区）
+            payload={"group_id": "123456"},
+        )
+        if not result["ok"]:
+            print(result["error"]["message"])
+
+    @BasePlugin.schedule_handler("daily-digest")
+    async def send_digest(self, context: ScheduledTaskContext):
+        group_id = context.payload["group_id"]
+        ...  # 拉取数据、调用 send_message 等
+        return {"sent": True}  # 返回值会作为本次运行的摘要
+```
+
+**声明权限**：这些操作属于[工作区操作](/zh/plugin/dev/permissions#声明权限)，需要在 `manifest.yaml` 的 `spec.permissions.workspace_operations` 中声明，例如逐项列出 `schedule.self.upsert`、`schedule.self.get`，或用 `schedule.self.*` 一次申请全部。授予者需要 `resource.manage`（只读的 `list`、`get`、`preview` 需要 `resource.view`）。`schedule.*` 会包含仅供成员使用的操作，因此不能用。
+
+**处理函数**：用 `@BasePlugin.schedule_handler(key)` 装饰插件类（`BasePlugin` 子类）上的 `async` 方法。`key` 不能为空，同一插件内唯一。处理函数接收 `ScheduledTaskContext`：
+
+| 属性 | 说明 |
+| --- | --- |
+| `task_uuid` | 定时任务 UUID |
+| `run_uuid` | 本次运行的 UUID |
+| `occurrence_key` | 本次触发的唯一标识，可用于去重 |
+| `handler_key` | 被调用的处理函数 key |
+| `payload` | 创建任务时传入的 `payload` |
+| `trigger_source` | `schedule`（到点触发）、`manual`（手动触发）或 `retry`（失败重试） |
+| `scheduled_for` | 计划触发时间 |
+| `attempt` | 第几次尝试，从 1 开始 |
+
+处理函数返回的值会被转成字符串，作为运行摘要显示在定时任务的运行记录中。抛出异常或超时则本次运行失败；按 `retry_policy` 重试时 `attempt` 递增。重试和手动触发可能让同一时间点执行多次，有副作用的操作请用 `occurrence_key` 去重。
+
+**管理方法**：`self.plugin.schedules` 只能管理当前插件安装自己的任务，看不到其他插件或成员创建的任务。所有方法都返回[工作区 API](/zh/plugin/dev/apis/workspace#返回结果与错误) 的 `{"ok": ..., "result": ...}` 结构，不会因业务错误抛出异常。
+
+| 方法 | 操作 ID | 说明 |
+| --- | --- | --- |
+| `upsert(key, **schedule_data)` | `schedule.self.upsert` | 按 `key` 创建或更新任务，返回任务记录 |
+| `schedule_once(key, **schedule_data)` | `schedule.self.schedule_once` | 同 `upsert`，但固定为一次性任务，需要传 `run_at` |
+| `list(status=None)` | `schedule.self.list` | 列出本安装的任务，可按状态过滤 |
+| `get(key)` | `schedule.self.get` | 读取一个任务，不存在时 `result` 为 `None` |
+| `pause(key)` / `resume(key, run_at=None)` | `schedule.self.pause` / `schedule.self.resume` | 暂停或恢复任务 |
+| `trigger(key)` | `schedule.self.trigger` | 立即运行一次，`trigger_source` 为 `manual` |
+| `delete(key)` | `schedule.self.delete` | 删除任务，返回是否删除成功 |
+| `preview(**schedule_data)` | `schedule.self.preview` | 预览接下来的几次触发时间，不创建任务 |
+
+`key` 最长 128 个字符。`schedule_data` 支持以下字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `schedule_type` | 必填：`cron`、`interval` 或 `once` |
+| `cron_expression` | `cron` 类型必填，5 段标准 cron 表达式 |
+| `interval_seconds` | `interval` 类型必填，至少 60 |
+| `run_at` | `once` 类型必填，ISO 8601 时间，必须晚于当前时间 |
+| `timezone` | IANA 时区名，例如 `Asia/Shanghai`；创建时不传则使用工作区时区 |
+| `handler_key` | 要调用的处理函数，默认与 `key` 相同 |
+| `payload` | 传给处理函数的字典，默认为空 |
+| `name`、`description` | 在定时任务页面显示的名称和说明，`name` 默认为 `key` |
+| `enabled` | 是否启用 |
+| `timeout_seconds` | 单次运行超时，10–3600 秒，默认 300 |
+| `retry_policy` | 例如 `{"max_attempts": 2}`，`max_attempts` 为 0–3，默认 0（不重试） |
+| `misfire_policy` | LangBot 停机错过触发时间后的处理：`skip`（默认，跳过）或 `fire_once`（补跑一次） |
+| `jitter_seconds` | 为 `cron` 任务加入的随机延迟上限，用于错开大量任务同时触发 |
+| `remaining_runs` | 剩余运行次数，用完后任务结束；不传表示不限 |
+
+注意事项：
+
+- 插件的定时任务会出现在工作区的定时任务页面，成员可以暂停、修改或手动触发。成员修改过触发时间后，插件之后的 `upsert` 不会覆盖成员设置的时间，其他字段照常更新。
+- 只能在插件自己的调用中使用：命令、事件、工具等处理函数，定时任务处理函数本身，以及专属插件的 `initialize()`。认证插件的 `initialize()` 没有当前安装，请改在处理函数中调用。不能在运行器的 `run(ctx)` 内调用。
+- 插件停用时到点的运行会被跳过；插件卸载后运行失败。插件升级后如果找不到对应的处理函数，任务会进入 `needs_rebind` 状态并通知工作区，需要恢复处理函数或删除任务。
+- 定时任务处理函数是插件级方法。`self.plugin.workspace.call("schedule.self.upsert", key=..., schedule_data={...})` 与 `self.plugin.schedules.upsert(...)` 等价；这些操作不在生成的类型化方法 `self.plugin.workspace.schedule.*` 中。
+- 需要 LangBot 4.12.0 及以上，以及 `langbot-plugin` 0.7.29 及以上。
 
 ### 获取已配置的 LLM 模型列表
 
@@ -817,6 +922,17 @@ commands = await self.plugin.list_commands()
 ```
 
 两个方法均不需要参数，分别返回宿主提供的插件清单列表和命令列表。
+
+### 底层调用入口
+
+`self.plugin.execution` 按动作名直接调用 Plugin Runtime 的底层动作，本页的类型化方法就是建立在这些动作之上的。运行器中的 `ctx.api.execution` 会自动带上当前运行的 `run_id`。
+
+```python
+result = await self.plugin.execution.invoke("list_commands")
+commands = result["commands"]
+```
+
+`invoke(operation_id, **arguments)` 用于一次性返回的动作，`stream(operation_id, **arguments)` 返回异步迭代器，用于流式动作；动作名前的 `execution.` 前缀可以省略。参数和返回值是原始传输结构（例如上例返回 `{"commands": [...]}`，而 `list_commands()` 直接返回列表），没有类型校验，也可能随版本调整。它不会绕过授权：调用仍按[插件能力](/zh/plugin/dev/permissions#插件能力)和运行授权检查。能用类型化方法时请优先使用类型化方法，只在 SDK 还没有封装某个动作时才使用这个入口。
 
 ### Box 沙箱
 

@@ -7,12 +7,12 @@ Bots receive message events from messaging platforms and hand them to a Chat, an
 ## Event routing, plugins and message policy
 The "Event routing" area of a bot has three tabs:
 - **Routes**: decide which processor handles each kind of event. Incoming messages and other platform events can go to a Chat (formerly Pipeline), an Agent, a workflow or a plugin processor. You can add conditional routes; when none matches, the default route applies.
-- **Plugins & commands**: choose the plugins enabled on this bot ("Enable all plugins" or a manual selection), and configure built-in system commands and plugin commands (enable/disable, command prefix defaulting to `/`, and `everyone` / `admins` permissions; enabled system commands take priority over same-named plugin commands). Enabling a plugin enables both its commands and its chat event hooks (formerly EventListener). New bots enable all plugins. A single route can use its own selection. Each plugin shows whether its hooks apply to the processor of the selected route; for example `PromptPreProcessing` only applies to Chats.
+- **Plugins & commands**: choose the plugins enabled on this bot ("Enable all plugins" or a manual selection), and configure built-in system commands and plugin commands (enable/disable, command prefix defaulting to `/`, and `everyone` / `admins` permissions; enabled system commands take priority over same-named plugin commands). With **Reply to commands in groups without @** on, an enabled command such as `/help` sent in a group is answered without @-mentioning the bot (on for new bots). Enabling a plugin enables both its commands and its chat event hooks (formerly EventListener). New bots enable all plugins. A single route can use its own selection. Each plugin shows whether its hooks apply to the processor of the selected route; for example `PromptPreProcessing` only applies to Chats.
 - **Message policy**: the trigger, safety and general output settings that used to live in the pipeline now belong to the bot and apply to Chats, Agents and plugin commands. The bot has a default policy; a single route can override it.
 The message policy covers:
 | Category | Settings |
 | --- | --- |
-| Trigger | Group response rules (@mention, prefix, regex, random), access control (blacklist / whitelist), ignore rules, message aggregation, combine quoted messages |
+| Trigger | Group response rules (@mention, prefix, regex, random; a matched prefix is removed from the message, so do not use a command name or a keyword a workflow checks as the prefix), access control (blacklist / whitelist), ignore rules, message aggregation, combine quoted messages |
 | Safety | Content filter, rate limit |
 | General output | Long text, forced delay, @sender, quote the original message, exception handling and notice texts |
 Notes:

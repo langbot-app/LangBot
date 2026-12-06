@@ -50,8 +50,8 @@ A workspace operation entry may end in `.*` to request every operation under a p
 Some operations can never be granted to plugins: streaming operations, operations reserved for other callers (for example ones only a signed-in member may call), and operations not exposed through the API at all. Declaring one of them, or an unknown ID, makes the declaration invalid. The same applies to a wildcard whose prefix contains such an operation, so `bot.*`, `agent.*`, `pipeline.*`, `plugin.*` and `monitoring.*` are rejected; list those operations individually or use a narrower prefix.
 These wildcards are valid today:
 - Whole domains: `adapter.*`, `extension.*`, `knowledge.*`, `model.*`, `requester.*`, `stats.*`, `tool.*`, `web.*`
-- Narrower prefixes: `agent.runs.*`, `bot.group_filter.*`, `bot.message.*`, `bot.routes.*`, `bot.runtime.*`, `mcp.resource.*`, `monitoring.execution.*`, `monitoring.feedback.*`, `monitoring.message.*`, `monitoring.session.*`, `pipeline.chat.*`, `pipeline.extensions.*`, `plugin.github.*`, `plugin.marketplace.*`, `provider.models.*`, `skill.file.*`, and every prefix under `knowledge.` and `model.`
-The Workspace API reference lists every operation a plugin can request.
+- Narrower prefixes: `agent.runs.*`, `bot.group_filter.*`, `bot.message.*`, `bot.routes.*`, `bot.runtime.*`, `mcp.resource.*`, `monitoring.execution.*`, `monitoring.feedback.*`, `monitoring.message.*`, `monitoring.session.*`, `pipeline.chat.*`, `pipeline.extensions.*`, `plugin.github.*`, `plugin.marketplace.*`, `provider.models.*`, `schedule.self.*`, `skill.file.*`, and every prefix under `knowledge.` and `model.`
+The Workspace API reference lists every operation a plugin can request. A separate plugin-only set, `schedule.self.*`, manages the plugin's own schedules; see Plugin scheduled tasks.
 
 ## Capabilities
 Each capability unlocks a group of SDK methods. The member confirming it needs the Workspace permissions in the third column; the last column tells them what they are approving.

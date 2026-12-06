@@ -179,6 +179,50 @@ event_type = ctx.event.event_type
 
 `reply_stream().update(text)` には、その時点の完全なテキストを渡します。プラットフォームがストリーミングに対応しない場合、終了時に完全なメッセージを 1 件送信します。デバッグモードでは送信をシミュレートします。
 
+### 構造化インタラクション
+
+Runner は実行中にユーザーへフォーム・確認・選択を表示し、送信を待ってから処理を続けられます。たとえば危険な操作の前に確認を求める場合に使います。
+
+| メソッド | 戻り値 | 説明 |
+| --- | --- | --- |
+| `await ctx.request_interaction(request, *, timeout=600, on_unsupported="error", responders="actor", target_type=None, target_id=None)` | `InteractionResult` | `InteractionRequest` を送信し、送信・タイムアウト・キャンセルを待つ |
+
+Runner のマニフェストで機能と権限の両方を宣言する必要があります。
+
+```yaml
+spec:
+  capabilities:
+    interactions: true
+  permissions:
+    interactions: [request]
+```
+
+インタラクションを要求できるのは Agent とチャットでの実行だけです。プラグインプロセッサー（`usages: [event]`）での実行では使えません。
+
+`InteractionRequest`（`langbot_plugin.api.entities.builtin.runner.interaction`）の主なフィールド：
+
+| フィールド | 説明 |
+| --- | --- |
+| `kind` | `form`（既定）、`confirmation`、`choice` |
+| `title`、`description` | タイトルと説明 |
+| `fields` | フォームフィールド（最大 50）。`type` は `text`、`textarea`、`select`、`multiselect`、`number`、`boolean`、`file`。`select` 系は `options` で選択肢を指定 |
+| `actions` | ボタン（最大 20）。`style` は `default`、`primary`、`danger` |
+| `fallback_text` | プラットフォームがカードを表示できないときに送るテキスト。既定は `title` |
+| `interaction_id` | 既定で自動生成 |
+
+`fields` と `actions` は同時に使えません。確認や選択には `actions`、入力には `fields` を使います。
+
+パラメーター：
+
+- `timeout`：待機秒数（最大 86400）。待機中は実行の期限が延長されます。
+- `responders`：送信できる人。`"actor"`（既定）は実行を起こしたユーザーのみ、`"any"` は会話内の誰でも、またはユーザー ID のリストを渡します。
+- `on_unsupported`：プラットフォームにネイティブのインタラクションがない、フィールドの種類に対応していない、フィールドやボタンの数が上限を超える場合の扱い。`"error"`（既定）は `InteractionNotSupportedError` を送出し、`"degrade"` はテキストに切り替え、ユーザーは番号または選択肢の文字列を返信して送信します。テキストに切り替えられるのは、ファイル・複数選択以外の単一フィールドか、ボタンの組だけです。ボタンのスタイル、プレースホルダー、既定値など表示できない細部は常に省略され、非対応とはみなされません。
+- `target_type`、`target_id`：別の会話に送る場合に両方を指定します。既定は現在の返信先です。
+
+`InteractionResult.status` は `submitted`、`timeout`、`cancelled` のいずれかです。送信時は `submission.action_id` が押されたボタン、`submission.values` が各フィールドの値で、`degraded` に縮退した部分が列挙されます。
+
+現在のプラットフォームの対応状況は `ctx.delivery.interactions`（`field_types`、`action_styles`、`max_fields`、`max_actions` など）にあります。Telegram、Discord、Lark（飛書）、DingTalk、WeCom インテリジェントボット、QQ 公式ボットのアダプターはネイティブのインタラクションカードに対応しています。その他のプラットフォームでは `on_unsupported="degrade"` のときだけテキストでやり取りできます。
+
 ### 利用可能なツール
 
 | メソッド | 戻り値 | 説明 |
@@ -296,7 +340,9 @@ Box の有効化、取得、再利用方針は Runner が決めます。リソ�
 
 Runner の実行中に `self.plugin` から呼び出すモデル、ツール、ナレッジベース、ストレージ、プラットフォーム API は、自動的に現在の実行へ関連付けられ、`ctx.resources` に基づいて再検証されます。`run_id` を渡す必要はありません。ハンドラー終了後にバックグラウンドタスクからこのコンテキストや実行に紐づく呼び出しを使用しないでください。
 
-`ctx.api` は低レベルの実行スコーププロキシです。通常のコンポーネントコードでは、このページに記載した `ctx` メソッドと、LangBot API 用の `self.plugin` を使用してください。
+次のメソッドも実行中に `self.plugin` または `ctx.api` から呼び出せます。これらは特定の実行に紐づかないため、インストールに付与された[プラグインの機能](/ja/plugin/dev/permissions#機能)で認可され、`ctx.resources` の制限は受けません：`get_bots`、`get_bot_info`、`get_config_file`、`list_plugins_manifest`、`list_commands`、`vector_upsert`、`vector_search`、`vector_delete`、`vector_list`、`get_knowledge_file_stream`、`list_parsers`、`invoke_parser`。実行中の `send_message` も `timeout` を受け付けますが、実行の期限を超えることはありません。省略時の既定は 180 秒です。`langbot-plugin` 0.7.31 以降が必要です。それ以前のバージョンでは、実行中にこれらのメソッドを呼ぶと `AttributeError` になります。
+
+`ctx.api` は低レベルの実行スコーププロキシです。通常のコンポーネントコードでは、このページに記載した `ctx` メソッドと、LangBot API 用の `self.plugin` を使用してください。このほか同期メソッド `ctx.api.get_allowed_models()`、`ctx.api.get_allowed_tools()`、`ctx.api.get_allowed_knowledge_bases()` があり、この実行に許可されたリソースのコピーを返します。内容は `ctx.resources.models`、`ctx.resources.tools`、`ctx.resources.knowledge_bases` と同じです。
 
 ## データ専用コンテキスト
 
