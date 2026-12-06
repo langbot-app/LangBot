@@ -132,6 +132,7 @@ import {
   usePluginInstallTasks,
 } from '@/app/home/plugins/components/plugin-install-task';
 import { FeedbackPopoverContent } from './FeedbackPopover';
+import SidebarQuickActions from '@/app/home/components/quick-actions/SidebarQuickActions';
 import {
   type WorkspaceQuotaItem,
   useWorkspaceQuotaStatus,
@@ -2282,6 +2283,8 @@ export default function HomeSidebar({
             )}
           </div>
         )}
+
+        <SidebarQuickActions onOpenSettings={openSettings} />
 
         {/* Navigation items grouped by section */}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">

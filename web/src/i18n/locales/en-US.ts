@@ -1187,6 +1187,21 @@ const enUS = {
     scrollToBottom: 'Scroll to bottom',
     editionCommunity: 'Community',
     editionCloud: 'Cloud',
+    search: 'Search',
+    create: 'New',
+    createItem: 'New {{name}}',
+    createPlugin: 'Plugin',
+    searchPlaceholder:
+      'Search bots, processors, knowledge, extensions, settings…',
+    searchEmpty: 'No matching results',
+    searchDisabled: 'Disabled',
+    searchKeySelect: 'Select',
+    searchKeyOpen: 'Open',
+    searchKeyClose: 'Close',
+    searchGroups: {
+      recent: 'Recent',
+      page: 'Go to',
+    },
   },
   common: {
     refresh: 'Refresh',

@@ -1205,6 +1205,21 @@ const esES = {
     scrollToBottom: 'Desplazar al final',
     editionCommunity: 'Comunidad',
     editionCloud: 'Cloud',
+    search: 'Buscar',
+    create: 'Nuevo',
+    createItem: 'Nuevo: {{name}}',
+    createPlugin: 'Plugin',
+    searchPlaceholder:
+      'Buscar bots, procesadores, conocimiento, extensiones, ajustes…',
+    searchEmpty: 'No hay resultados',
+    searchDisabled: 'Desactivado',
+    searchKeySelect: 'Seleccionar',
+    searchKeyOpen: 'Abrir',
+    searchKeyClose: 'Cerrar',
+    searchGroups: {
+      recent: 'Recientes',
+      page: 'Ir a',
+    },
   },
   common: {
     refresh: 'Actualizar',
