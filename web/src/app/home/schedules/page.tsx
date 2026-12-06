@@ -114,12 +114,22 @@ export default function SchedulesPage() {
 
   // Deep links (e.g. from a workflow's schedule start) open one task.
   useEffect(() => {
+    // The sidebar "New" menu links here to start a new schedule.
+    if (searchParams.get('action') === 'create') {
+      if (!workspace) return;
+      if (canManage) {
+        setEditing(null);
+        setEditorOpen(true);
+      }
+      setSearchParams({}, { replace: true });
+      return;
+    }
     const task = searchParams.get('task');
     if (!task) return;
     setSheetTab(searchParams.get('tab') === 'runs' ? 'runs' : 'overview');
     setOpenId(task);
     setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, workspace, canManage]);
 
   // Next-run times and run dots move on their own; keep them fresh.
   useEffect(() => {

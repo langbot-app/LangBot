@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Building2, Settings } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -12,6 +13,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
@@ -23,10 +25,19 @@ export function requestWorkspaceSettings(): void {
   window.dispatchEvent(new Event(OPEN_WORKSPACE_SETTINGS_EVENT));
 }
 
+/**
+ * Workspace picker. The caller supplies the trigger (the sidebar header shows
+ * the LangBot logo with the current Workspace name) and optional extra items
+ * such as plan upgrade or release notes.
+ */
 export default function WorkspaceSwitcher({
-  className,
+  trigger,
+  footer,
+  side = 'bottom',
 }: {
-  className?: string;
+  trigger: ReactNode;
+  footer?: ReactNode;
+  side?: 'bottom' | 'right';
 }) {
   const { t } = useTranslation();
   const currentWorkspace = useCurrentWorkspace();
@@ -36,20 +47,13 @@ export default function WorkspaceSwitcher({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          className={cn('h-9 min-w-0 gap-1.5 px-2.5 text-sm', className)}
-          aria-label={t('workspace.switchWorkspace')}
-        >
-          <Building2 className="size-4 shrink-0" />
-          <span className="max-w-[6rem] truncate">
-            {currentWorkspace.workspace.name}
-          </span>
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64 p-1.5">
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent
+        side={side}
+        align="start"
+        sideOffset={side === 'right' ? 8 : 4}
+        className="w-64 p-1.5"
+      >
         <DropdownMenuLabel className="px-3 py-2 text-sm">
           {t('workspace.switchWorkspace')}
         </DropdownMenuLabel>
@@ -93,6 +97,12 @@ export default function WorkspaceSwitcher({
             </DropdownMenuItem>
           );
         })}
+        {footer && (
+          <>
+            <DropdownMenuSeparator />
+            {footer}
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

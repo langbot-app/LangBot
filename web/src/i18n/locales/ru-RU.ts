@@ -1194,6 +1194,21 @@ const ruRU = {
     scrollToBottom: 'Прокрутить вниз',
     editionCommunity: 'Сообщество',
     editionCloud: 'Cloud',
+    search: 'Поиск',
+    create: 'Создать',
+    createItem: 'Создать: {{name}}',
+    createPlugin: 'Плагин',
+    searchPlaceholder:
+      'Поиск ботов, обработчиков, знаний, расширений, настроек…',
+    searchEmpty: 'Ничего не найдено',
+    searchDisabled: 'Отключён',
+    searchKeySelect: 'Выбрать',
+    searchKeyOpen: 'Открыть',
+    searchKeyClose: 'Закрыть',
+    searchGroups: {
+      recent: 'Недавние',
+      page: 'Перейти',
+    },
   },
   common: {
     refresh: 'Обновить',
