@@ -1793,6 +1793,7 @@ const esES = {
           blacklistSummary: '{{count}} chat(s) bloqueados',
           whitelistSummary: 'Solo {{count}} chat(s)',
           whitelistEmpty: 'La lista está vacía: ningún chat recibe respuesta',
+          note: 'Nota (opcional)',
           format:
             'Formato: person_<id de usuario> para chats privados, group_<id de grupo> para grupos; person_* / group_* = todos los privados / todos los grupos.',
         },
