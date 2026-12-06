@@ -1777,6 +1777,7 @@ const ruRU = {
           blacklistSummary: 'Заблокировано чатов: {{count}}',
           whitelistSummary: 'Только чатов: {{count}}',
           whitelistEmpty: 'Список пуст: бот никому не отвечает',
+          note: 'Примечание (необязательно)',
           format:
             'Формат: person_<id пользователя> для личных чатов, group_<id группы> для групп; person_* / group_* — все личные чаты / все группы.',
         },

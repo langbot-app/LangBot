@@ -56,6 +56,19 @@ function num(value: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+type AccessNote = { entry: string; note: string };
+
+function accessNotes(value: unknown): AccessNote[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is AccessNote =>
+      item != null &&
+      typeof item === 'object' &&
+      typeof item.entry === 'string' &&
+      typeof item.note === 'string',
+  );
+}
+
 /** Chips plus an input; Enter or the add button appends a value. */
 function ListInput({
   value,
@@ -208,6 +221,7 @@ export default function PolicySettings({
   streamingNote: string;
 }) {
   const { t } = useTranslation();
+  const [editingEmptyBlacklist, setEditingEmptyBlacklist] = useState(false);
   const stage = (section: MessagePolicySectionName, name: string): Values => ({
     ...((neutral[section]?.[name] as Values) ?? {}),
     ...((policy[section]?.[name] as Values) ?? {}),
@@ -259,10 +273,14 @@ export default function PolicySettings({
   const accessMode = String(access.mode ?? 'blacklist');
   const blacklist = list(access.blacklist);
   const whitelist = list(access.whitelist);
+  const activeList = accessMode === 'whitelist' ? whitelist : blacklist;
+  const notesKey =
+    accessMode === 'whitelist' ? 'whitelist-notes' : 'blacklist-notes';
+  const notes = accessNotes(access[notesKey]);
   const accessChoice =
     accessMode === 'whitelist'
       ? 'whitelist'
-      : blacklist.length
+      : blacklist.length || editingEmptyBlacklist
         ? 'blacklist'
         : 'everyone';
   const accessSummary =
@@ -406,8 +424,13 @@ export default function PolicySettings({
             disabled={disabled}
             onValueChange={(value) => {
               if (!value) return;
+              setEditingEmptyBlacklist(value === 'blacklist');
               if (value === 'everyone')
-                setAccess({ mode: 'blacklist', blacklist: [] });
+                setAccess({
+                  mode: 'blacklist',
+                  blacklist: [],
+                  'blacklist-notes': [],
+                });
               else setAccess({ mode: value });
             }}
           >
@@ -428,17 +451,45 @@ export default function PolicySettings({
               </p>
               <ListInput
                 mono
-                value={accessChoice === 'whitelist' ? whitelist : blacklist}
+                value={activeList}
                 disabled={disabled}
                 placeholder="group_123456"
                 onChange={(next) =>
-                  setAccess(
-                    accessChoice === 'whitelist'
-                      ? { whitelist: next }
-                      : { blacklist: next },
-                  )
+                  setAccess({
+                    [accessChoice]: next,
+                    [notesKey]: notes.filter((item) =>
+                      next.includes(item.entry),
+                    ),
+                  })
                 }
               />
+              {activeList.map((entry) => (
+                <div key={entry} className="flex max-w-md items-center gap-2">
+                  <Label
+                    className="min-w-0 flex-1 truncate font-mono text-xs"
+                    htmlFor={`access-note-${entry}`}
+                  >
+                    {entry}
+                  </Label>
+                  <Input
+                    id={`access-note-${entry}`}
+                    aria-label={`${t(k('access.note'))}: ${entry}`}
+                    placeholder={t(k('access.note'))}
+                    className="h-8 flex-1 text-sm"
+                    disabled={disabled}
+                    value={
+                      notes.find((item) => item.entry === entry)?.note ?? ''
+                    }
+                    onChange={(event) => {
+                      const rest = notes.filter((item) => item.entry !== entry);
+                      const note = event.target.value;
+                      setAccess({
+                        [notesKey]: note ? [...rest, { entry, note }] : rest,
+                      });
+                    }}
+                  />
+                </div>
+              ))}
             </div>
           )}
         </SettingRow>

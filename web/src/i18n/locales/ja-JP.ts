@@ -1768,6 +1768,7 @@ const jaJP = {
           blacklistSummary: '{{count}} 件の会話をブロック',
           whitelistSummary: '{{count}} 件の会話のみ',
           whitelistEmpty: 'リストが空のため、どの会話にも返信しません',
+          note: 'メモ（任意）',
           format:
             '会話の形式：個別チャットは person_ユーザーID、グループは group_グループID。person_* / group_* はすべての個別チャット / グループ。',
         },

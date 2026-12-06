@@ -21,6 +21,8 @@ The message policy covers:
 | Safety | Content filter, rate limit |
 | General output | Long text, forced delay, @sender, quote the original message, exception handling and notice texts |
 
+Access-control entries can have optional notes. Notes are only labels and do not change matching; removing an entry in the WebUI also removes its note.
+
 Notes:
 
 - The policy applies only to incoming messages (`message.received`); other platform events are not affected.

@@ -38,6 +38,16 @@ def test_check_access_applies_list_mode_and_wildcards(mode, entries, launcher, l
         assert f'{launcher}_{launcher_id}' in verdict.console_notice
 
 
+@pytest.mark.parametrize('mode', ['blacklist', 'whitelist'])
+def test_access_notes_do_not_change_matching(mode):
+    policy = schema.neutral_policy()
+    access = policy['trigger']['access-control']
+    access.update({'mode': mode, mode: ['person_7'], f'{mode}-notes': [{'entry': 'person_7', 'note': 'group_*'}]})
+    guard = runtime(policy)
+    assert guard.check_access('person', 7, 7).allowed is (mode == 'whitelist')
+    assert guard.check_access('group', 42, 7).allowed is (mode == 'blacklist')
+
+
 def test_attach_overlays_policy_without_mutating_pipeline_config():
     policy = schema.neutral_policy()
     policy['plugins'] = {'enable_all': False, 'plugins': [{'author': 'a', 'name': 'p'}]}
