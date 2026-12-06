@@ -33,7 +33,7 @@ async def test_dry_run_reports_live_policy_item_without_charging_rate_limit():
     bot = {'event_bindings': [binding]}
     service.get_bot = AsyncMock(return_value=bot)
     sample = {'chat_id': 'person-1', 'message_text': 'hello', 'user_id': 'person-1'}
-    assert await service._preview_message_policy(context, 'bot', bot, binding, sample) == (None, None)
+    assert await service._preview_message_policy(context, 'bot', bot, binding, sample) == (None, None, False)
     runtime = await app.message_policy_mgr.compile(policy, bot_uuid='bot')
     query = text_query('hello', sender_id='person-1', pipeline_uuid=None, bot_uuid='bot')
     object.__setattr__(query, '_execution_context', context)

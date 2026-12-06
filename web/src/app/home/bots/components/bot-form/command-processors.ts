@@ -12,6 +12,12 @@ export const DEFAULT_COMMAND_SETTINGS: BotCommandSettings = {
   processors: [],
 };
 
+/** Settings for a bot created in the WebUI: group commands need no @. */
+export const NEW_BOT_COMMAND_SETTINGS: BotCommandSettings = {
+  ...DEFAULT_COMMAND_SETTINGS,
+  group_bypass_respond_rules: true,
+};
+
 /** Plugin id (`author/name`) a command processor instance belongs to. */
 export function commandProcessorPluginId(agent?: Agent): string {
   const ref = agent?.component_ref ?? '';

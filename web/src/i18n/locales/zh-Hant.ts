@@ -1871,6 +1871,9 @@ const zhHant = {
         hint: '只對收到的訊息生效，先於路由規則比對。同名時系統指令優先，其次是插件列表中靠前的插件。',
         title: '指令',
         enable: '啟用指令',
+        groupDirect: '群組裡直接發指令就回覆',
+        groupDirectHint:
+          '群組裡直接發 {{example}} 就會回覆，不用 @ 機器人。黑白名單、限速和指令權限照常生效。',
         prefixHint: '系統指令和插件指令都用這些前綴，例如 {{example}}。',
         systemHint: 'LangBot 內建的指令，如 /help、/new、/stop。',
         pluginTitle: '插件指令',
@@ -2091,6 +2094,7 @@ const zhHant = {
     targetAgent: 'Agent',
     targetPipeline: '聊天',
     targetDiscard: '丟棄',
+    targetCommand: '命令',
     selectTarget: '選擇處理器',
     searchTarget: '搜索處理器…',
     noTargetFound: '未找到兼容處理器',
@@ -2166,6 +2170,8 @@ const zhHant = {
       not_matched: '沒有已配置路由命中此事件。',
     },
     routeFailure: {
+      message_policy: '被訊息策略攔下：{{rule}}。',
+      unknown_filter_field: '條件裡用了這個事件沒有的欄位。',
       binding_disabled: '此路由已禁用。',
       event_pattern_mismatch: '事件與此路由不匹配。',
       filters_mismatch: '示例資料不滿足路由條件。',
@@ -2203,6 +2209,8 @@ const zhHant = {
     dryRunDiagnosticSelected: '已選擇{{route}}。',
     dryRunDiagnosticMatched: '{{route}}已命中。{{reason}}',
     dryRunDiagnosticSkipped: '{{route}}已跳過。{{reason}}',
+    dryRunGroupRulesBypassed:
+      '這是已註冊的命令，群組裡不用 @ 也會回覆（群組回應規則已略過）。',
     eventCustom: '自定義事件',
     eventWildcard: '全部事件',
     eventNamespaceWildcard: '{{namespace}}.*',

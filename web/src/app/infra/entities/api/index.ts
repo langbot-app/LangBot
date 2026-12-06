@@ -520,6 +520,11 @@ export interface BotCommandSettings {
   plugin_permissions?: Record<string, CommandPermission>;
   /** What a sender without permission gets: nothing, or a notice. */
   denied_reply?: 'silent' | 'notice';
+  /**
+   * In groups, a registered command is answered without @ or a wake-up
+   * prefix. Missing means off (bots created before this setting).
+   */
+  group_bypass_respond_rules?: boolean;
 }
 
 export interface BuiltinCommandDescriptor {
@@ -615,7 +620,8 @@ export interface BotRouteDryRunRequest {
 }
 
 export interface BotRouteDryRunTarget {
-  target_type: EventBinding['target_type'];
+  /** `plugin_command`: a registered system or plugin command answers the message. */
+  target_type: EventBinding['target_type'] | 'plugin_command';
   target_uuid?: string | null;
   target_name?: string | null;
   kind?: AgentKind | 'discard' | null;
@@ -634,6 +640,8 @@ export interface BotRouteDryRunResult {
   diagnostic_details?: Array<Record<string, unknown>>;
   matched_binding_id?: string | null;
   matched_binding_index?: number | null;
+  /** Set when a group command skipped the group respond rules. */
+  group_rules?: 'bypassed_by_command' | null;
 }
 
 export interface BotEventRouteStatus {

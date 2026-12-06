@@ -109,12 +109,14 @@ import {
   EventBinding,
   Agent,
   BotRouteDryRunResult,
+  BotRouteDryRunTarget,
   BotEventRouteStatus,
   BotRouteCounts,
 } from '@/app/infra/entities/api';
 import { backendClient } from '@/app/infra/http';
 import AgentCreateContent from '@/app/home/agents/components/AgentCreateContent';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
+import { policyItemLabel } from '@/app/home/monitoring/components/executions/ExecutionTable';
 import { toast } from 'sonner';
 import {
   eventGroupLabel,
@@ -354,9 +356,10 @@ function targetLabel(agent: Agent) {
 }
 
 function targetTypeLabel(
-  type: EventBinding['target_type'] | undefined,
+  type: BotRouteDryRunTarget['target_type'] | undefined,
   t: TFunction,
 ) {
+  if (type === 'plugin_command') return t('bots.targetCommand');
   if (type === 'pipeline') return t('bots.targetPipeline');
   if (type === 'workflow') return t('workflows.title');
   if (type === 'discard') return t('bots.targetDiscard');
@@ -388,15 +391,31 @@ function routeStatusBadgeClass(
   return 'border-border bg-muted/40 text-muted-foreground';
 }
 
+/** Policy rule name from a drop reason such as `bot:<uuid>: trigger.group-respond-rules`. */
+function policyReasonLabel(reason: string | null | undefined, t: TFunction) {
+  const item = (reason ?? '').split(': ').pop()?.split('.').slice(1).join('.');
+  return policyItemLabel(item || reason, t);
+}
+
 function localizedFailureReason(
   failureCode: string | null | undefined,
   fallback: string | null | undefined,
   t: TFunction,
 ) {
   if (!failureCode) return fallback || '';
+  if (failureCode === 'message_policy') {
+    return t('bots.routeFailure.message_policy', {
+      rule: policyReasonLabel(fallback, t),
+    });
+  }
   const key = `bots.routeFailure.${failureCode}`;
   const label = t(key);
-  return label === key ? fallback || failureCode : label;
+  if (label === key) return fallback || failureCode;
+  // The backend lists the fields the event does have.
+  if (failureCode === 'unknown_filter_field' && fallback) {
+    return `${label} ${fallback}`;
+  }
+  return label;
 }
 
 function routeStatusDetail(
@@ -426,6 +445,16 @@ function diagnosticDetailLabel(
       : typeof detail.order === 'number'
         ? detail.order
         : fallbackIndex;
+  if (detail.step === 'message_policy') {
+    if (detail.group_rules === 'bypassed_by_command') {
+      return t('bots.dryRunGroupRulesBypassed');
+    }
+    return localizedFailureReason(
+      'message_policy',
+      typeof detail.reason === 'string' ? detail.reason : null,
+      t,
+    );
+  }
   const route = t('bots.dryRunRuleIndex', { index: order + 1 });
   if (detail.selected) {
     return t('bots.dryRunDiagnosticSelected', { route });

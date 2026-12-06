@@ -7,6 +7,25 @@ BUILTIN_GROUPS = {
     'admin': ('model', 'tools', 'plugins', 'version'),
 }
 PERMISSION_FIELDS = ('builtin', 'plugin_permissions', 'denied_reply')
+# In groups, a registered command is admitted without the group respond rules
+# (@, wake-up prefix, regexp, random). Missing means off: bots created before
+# the setting keep requiring them. New bots are created with it on.
+GROUP_BYPASS_FIELD = 'group_bypass_respond_rules'
+# Command settings an update keeps when the client did not send them.
+RETAINED_FIELDS = (*PERMISSION_FIELDS, GROUP_BYPASS_FIELD)
+
+
+def commands_bypass_group_rules(settings) -> bool:
+    """Whether registered commands skip the group respond rules for these command settings.
+
+    The single source of truth for the switch: runtime admission and
+    ``bot.routes.preview`` both decide through this function.
+    """
+    return (
+        isinstance(settings, dict)
+        and settings.get('enabled', True) is not False
+        and settings.get(GROUP_BYPASS_FIELD) is True
+    )
 
 
 def builtin_settings(settings, name):
@@ -40,6 +59,10 @@ def normalize_permissions(settings):
                 if not isinstance(config['enabled'], bool) or config['permission'] not in ('everyone', 'admins'):
                     raise invalid()
                 result['builtin'][name] = {key: config[key] for key in ('enabled', 'permission')}
+    if GROUP_BYPASS_FIELD in settings:
+        if not isinstance(settings[GROUP_BYPASS_FIELD], bool):
+            raise ValueError(t('command_settings.group_bypass_respond_rules must be a boolean'))
+        result[GROUP_BYPASS_FIELD] = settings[GROUP_BYPASS_FIELD]
     if 'denied_reply' in settings:
         if settings['denied_reply'] not in ('silent', 'notice'):
             raise invalid()

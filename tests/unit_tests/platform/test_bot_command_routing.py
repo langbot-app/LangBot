@@ -252,7 +252,7 @@ async def test_permission_notice_requires_group_admission(admitted):
     bot._execute_matched_plugin_command = AsyncMock()
 
     @asynccontextmanager
-    async def admit(query, text):
+    async def admit(query, text, **_):
         yield None if admitted else 'trigger.group-respond-rules'
 
     runtime = SimpleNamespace(admit=admit, send_command_reply=AsyncMock())

@@ -1940,6 +1940,9 @@ const thTH = {
         hint: 'เฉพาะข้อความที่ได้รับ และตรวจก่อนเส้นทาง ถ้าชื่อซ้ำ คำสั่งระบบมาก่อน แล้วจึงเป็นปลั๊กอินที่อยู่สูงกว่าในรายการ',
         title: 'คำสั่ง',
         enable: 'เปิดใช้คำสั่ง',
+        groupDirect: 'ตอบคำสั่งในกลุ่มโดยไม่ต้อง @',
+        groupDirectHint:
+          'ส่ง {{example}} ในกลุ่มได้เลยโดยไม่ต้อง @ บอท รายการอนุญาต/บล็อก การจำกัดอัตรา และสิทธิ์คำสั่งยังมีผลตามเดิม',
         prefixHint:
           'คำสั่งระบบและคำสั่งปลั๊กอินใช้คำนำหน้าเหล่านี้ เช่น {{example}}',
         systemHint: 'คำสั่งที่มีมาใน LangBot เช่น /help, /new และ /stop',
@@ -2174,6 +2177,7 @@ const thTH = {
     targetAgent: 'Agent',
     targetPipeline: 'แชท',
     targetDiscard: 'ละทิ้ง',
+    targetCommand: 'คำสั่ง',
     selectTarget: 'เลือกตัวประมวลผล',
     searchTarget: 'ค้นหาตัวประมวลผล…',
     noTargetFound: 'ไม่พบตัวประมวลผลที่รองรับ',
@@ -2249,6 +2253,8 @@ const thTH = {
       not_matched: 'ไม่มีเส้นทางที่ตั้งค่าไว้ตรงกับเหตุการณ์',
     },
     routeFailure: {
+      message_policy: 'ถูกหยุดโดยนโยบายข้อความ: {{rule}}',
+      unknown_filter_field: 'เงื่อนไขใช้ฟิลด์ที่เหตุการณ์นี้ไม่มี',
       binding_disabled: 'เส้นทางนี้ปิดใช้งานอยู่',
       event_pattern_mismatch: 'เหตุการณ์ไม่ตรงกับเส้นทางนี้',
       filters_mismatch: 'ข้อมูลทดสอบไม่ตรงตามเงื่อนไขเส้นทาง',
@@ -2286,6 +2292,8 @@ const thTH = {
     dryRunDiagnosticSelected: 'เลือก {{route}} แล้ว',
     dryRunDiagnosticMatched: '{{route}} ตรงกัน {{reason}}',
     dryRunDiagnosticSkipped: 'ข้าม {{route}} แล้ว {{reason}}',
+    dryRunGroupRulesBypassed:
+      'เป็นคำสั่งที่ลงทะเบียนไว้ จึงตอบในกลุ่มได้โดยไม่ต้อง @ (ข้ามกฎการตอบในกลุ่ม)',
     eventCustom: 'เหตุการณ์กำหนดเอง',
     eventWildcard: 'ทุกเหตุการณ์',
     eventNamespaceWildcard: '{{namespace}}.*',
