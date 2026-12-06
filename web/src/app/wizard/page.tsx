@@ -50,6 +50,7 @@ import {
   parseDynamicFormItemType,
 } from '@/app/home/components/dynamic-form/DynamicFormItemConfig';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
+import { withNewChatRunnerDefaults } from '@/app/home/pipelines/new-chat-runner-defaults';
 import { BotLogListComponent } from '@/app/home/bots/components/bot-log/view/BotLogListComponent';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import {
@@ -517,7 +518,12 @@ export default function WizardPage() {
     ) => {
       setSelectedRunner(runner);
       const configStage = configTab?.stages.find((s) => s.name === runner);
-      const defaults = configStage ? getDefaultValues(configStage.config) : {};
+      const defaults = configStage
+        ? withNewChatRunnerDefaults(
+            getDefaultValues(configStage.config),
+            configStage.config,
+          )
+        : {};
       setRunnerConfig(defaults);
       saveProgress({ step: 2, selected_runner: runner });
     },
@@ -884,7 +890,10 @@ export default function WizardPage() {
         Record<string, unknown>
       >;
       const localConfig = {
-        ...getDefaultValues(localStage.config),
+        ...withNewChatRunnerDefaults(
+          getDefaultValues(localStage.config),
+          localStage.config,
+        ),
         ...configs[LOCAL_AGENT_RUNNER_ID],
       };
       const model = localConfig.model as { primary?: string } | undefined;
