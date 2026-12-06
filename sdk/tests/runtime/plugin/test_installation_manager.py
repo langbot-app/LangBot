@@ -100,7 +100,9 @@ def _manager(tmp_path) -> tuple[RuntimeContext, PluginManager]:
     return context, manager
 
 
-async def _prepare_environment(store, artifact, *, execution_mode=None):
+async def _prepare_environment(
+    store, artifact, *, execution_mode=None, install_gate=None
+):
     root = store.base_path / "test-shared-environment"
     site_packages = root / "site-packages"
     site_packages.mkdir(parents=True, exist_ok=True)
@@ -206,7 +208,7 @@ async def test_certified_same_digest_installations_share_one_pool_worker(
     binding_b = _binding("installation-b", digest, workspace_uuid="workspace-b")
     scheduled = []
 
-    async def prepare(store, artifact, *, execution_mode=None):
+    async def prepare(store, artifact, *, execution_mode=None, install_gate=None):
         root = store.base_path / "shared-environment"
         site_packages = root / "site-packages"
         site_packages.mkdir(parents=True, exist_ok=True)
@@ -1612,15 +1614,18 @@ async def test_installation_lifecycle_runs_dependency_preparation_concurrently_b
     active_prepares = 0
     max_active_prepares = 0
 
-    async def prepare(store, artifact, *, execution_mode=None):
+    async def prepare(store, artifact, *, execution_mode=None, install_gate=None):
         nonlocal active_prepares, max_active_prepares
-        active_prepares += 1
-        max_active_prepares = max(max_active_prepares, active_prepares)
-        first_prepare_started.set()
-        try:
-            await release_prepare.wait()
-        finally:
-            active_prepares -= 1
+        # Like the real store, a cache miss installs inside the gate.
+        assert install_gate is not None
+        async with install_gate:
+            active_prepares += 1
+            max_active_prepares = max(max_active_prepares, active_prepares)
+            first_prepare_started.set()
+            try:
+                await release_prepare.wait()
+            finally:
+                active_prepares -= 1
         root = store.base_path / "serialized-environment"
         site_packages = root / "site-packages"
         site_packages.mkdir(parents=True, exist_ok=True)
@@ -2023,7 +2028,7 @@ async def test_shared_apply_prepares_dependency_environment_before_worker_launch
     )
     order: list[str] = []
 
-    async def prepare(store, artifact, *, execution_mode=None):
+    async def prepare(store, artifact, *, execution_mode=None, install_gate=None):
         order.append("prepare")
         root = store.base_path / "test-environment"
         site_packages = root / "site-packages"
@@ -2073,7 +2078,7 @@ async def test_shared_dependency_failure_is_explicit_and_same_revision_can_retry
     )
     launch_count = 0
 
-    async def fail_prepare(store, artifact, *, execution_mode=None):
+    async def fail_prepare(store, artifact, *, execution_mode=None, install_gate=None):
         raise DependencyEnvironmentPreparationError("dependency download failed")
 
     def schedule(runtime):
@@ -2105,7 +2110,9 @@ async def test_shared_dependency_failure_is_explicit_and_same_revision_can_retry
     assert runtime.launch_task is None
     assert runtime.dependency_environment is None
 
-    async def successful_prepare(store, artifact, *, execution_mode=None):
+    async def successful_prepare(
+        store, artifact, *, execution_mode=None, install_gate=None
+    ):
         root = store.base_path / "retry-environment"
         site_packages = root / "site-packages"
         site_packages.mkdir(parents=True)
@@ -2148,7 +2155,7 @@ async def test_reconcile_reports_dependency_failure_without_worker_launch(
         enabled=False,
     )
 
-    async def fail_prepare(store, artifact, *, execution_mode=None):
+    async def fail_prepare(store, artifact, *, execution_mode=None, install_gate=None):
         raise DependencyEnvironmentPreparationError("dependency download failed")
 
     monkeypatch.setattr(
@@ -2264,7 +2271,7 @@ async def test_oss_desired_state_prepares_environment_before_worker_launch(
     )
     order: list[str] = []
 
-    async def prepare(store, artifact, *, execution_mode=None):
+    async def prepare(store, artifact, *, execution_mode=None, install_gate=None):
         order.append("prepare")
         root = store.base_path / "test-environment"
         site_packages = root / "site-packages"
@@ -3731,3 +3738,61 @@ async def test_stop_installation_worker_stdio_eof_during_shutdown_emits_no_loop_
         in caplog.text
     )
     assert not any(record.levelname == "ERROR" for record in caplog.records)
+
+
+async def test_reconcile_slow_install_does_not_stall_other_installations(
+    tmp_path,
+    monkeypatch,
+):
+    """A slow (or eventually failing) dependency build must not block the replay.
+
+    The default policy allows one concurrent lifecycle operation; reconcile used
+    to apply installations in fixed batches of that size, so a single slow
+    install held every later installation.
+    """
+
+    _, manager = _manager(tmp_path)
+    package_a = _package(body="VALUE = 1")
+    package_b = _package(body="VALUE = 2")
+    digest_a = hashlib.sha256(package_a).hexdigest()
+    digest_b = hashlib.sha256(package_b).hexdigest()
+    binding_a = _binding("installation-a", digest_a, workspace_uuid="workspace-a")
+    binding_b = _binding("installation-b", digest_b, workspace_uuid="workspace-b")
+    await manager.apply_plugin_installation(
+        binding_a, artifact_package=package_a, enabled=False
+    )
+    await manager.apply_plugin_installation(
+        binding_b, artifact_package=package_b, enabled=False
+    )
+    release_a = asyncio.Event()
+    prepared_b = asyncio.Event()
+
+    async def prepare(store, artifact, *, execution_mode=None, install_gate=None):
+        if artifact.digest == digest_a:
+            await release_a.wait()
+        else:
+            prepared_b.set()
+        return await _prepare_environment(
+            store, artifact, execution_mode=execution_mode, install_gate=install_gate
+        )
+
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", prepare
+    )
+    monkeypatch.setattr(manager, "_schedule_installation_worker", lambda _r: None)
+
+    reconcile = asyncio.create_task(
+        manager.reconcile_plugin_installations(
+            (
+                PluginInstallationDesiredState(binding=binding_a),
+                PluginInstallationDesiredState(binding=binding_b),
+            )
+        )
+    )
+    await asyncio.wait_for(prepared_b.wait(), timeout=1)
+    assert not reconcile.done()
+
+    release_a.set()
+    result = await asyncio.wait_for(reconcile, timeout=1)
+    assert result["applied"] == ["installation-a", "installation-b"]
+    assert result["failed_installations"] == []
