@@ -73,6 +73,7 @@ A declaration is an application, not approval. It grants no badge and does not c
 - Reach storage, files, credentials, logs, models and other platform capabilities through the SDK Host APIs. Authority is resolved per call; do not cache it yourself.
 - Durable tenant state belongs in Host services. Runners use `ctx.state_get()` / `ctx.state_set()` and friends (this requires `ctx.context.available_apis.state` to be `true`). In-process caches may hold artifact-level public data only; if you must cache tenant data, the key has to include the complete installation identity and must be cleaned up when the installation is removed.
 - Do not start tenant-bearing background tasks or threads: the SDK does **not** track ownership of work you create. If you must detach work, keep a registry keyed by the installation binding and stop it in `on_installation_revoked()`. Once a handler returns, that invocation's context and run-associated calls are no longer valid.
+- Regular (dedicated) plugins are not bound by the rule above and may start background tasks in `initialize()`; see Background Tasks and Scheduled Pushes.
 
 ### One installation, many usages
 A Workspace installs each plugin once, but that single installation is reused by **several product objects**:

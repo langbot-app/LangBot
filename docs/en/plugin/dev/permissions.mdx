@@ -67,9 +67,9 @@ Some operations can never be granted to plugins: streaming operations, operation
 These wildcards are valid today:
 
 - Whole domains: `adapter.*`, `extension.*`, `knowledge.*`, `model.*`, `requester.*`, `stats.*`, `tool.*`, `web.*`
-- Narrower prefixes: `agent.runs.*`, `bot.group_filter.*`, `bot.message.*`, `bot.routes.*`, `bot.runtime.*`, `mcp.resource.*`, `monitoring.execution.*`, `monitoring.feedback.*`, `monitoring.message.*`, `monitoring.session.*`, `pipeline.chat.*`, `pipeline.extensions.*`, `plugin.github.*`, `plugin.marketplace.*`, `provider.models.*`, `skill.file.*`, and every prefix under `knowledge.` and `model.`
+- Narrower prefixes: `agent.runs.*`, `bot.group_filter.*`, `bot.message.*`, `bot.routes.*`, `bot.runtime.*`, `mcp.resource.*`, `monitoring.execution.*`, `monitoring.feedback.*`, `monitoring.message.*`, `monitoring.session.*`, `pipeline.chat.*`, `pipeline.extensions.*`, `plugin.github.*`, `plugin.marketplace.*`, `provider.models.*`, `schedule.self.*`, `skill.file.*`, and every prefix under `knowledge.` and `model.`
 
-The [Workspace API reference](/en/plugin/dev/apis/workspace#operation-reference) lists every operation a plugin can request.
+The [Workspace API reference](/en/plugin/dev/apis/workspace#operation-reference) lists every operation a plugin can request. A separate plugin-only set, `schedule.self.*`, manages the plugin's own schedules; see [Plugin scheduled tasks](/en/plugin/dev/apis/common#plugin-scheduled-tasks).
 
 ## Capabilities
 

@@ -94,6 +94,20 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | 适配器详情 | `adapter.get`<br/>`workspace.adapter.get()` | 读 | `resource.view` |
 | 适配器列表 | `adapter.list`<br/>`workspace.adapter.list()` | 读 | `resource.view` |
 
+### 资产 (`artifact`)
+
+只能逐项申请，不能用 `artifact.*`（原因见本页开头）。插件通常通过[类型化 Artifact 辅助接口](/zh/plugin/dev/apis/common#类型化-artifact-辅助接口)调用，它返回解码后的内容并在失败时抛出 `ArtifactOperationError`；下表的生成方法返回本页的 `ok`/`result` 结构。
+
+| 操作 | ID 与方法 | 风险 | 授予者需要 |
+| --- | --- | --- | --- |
+| 创建资产 | `artifact.create`<br/>`workspace.artifact.create()` | 写 | `resource.manage` |
+| 删除资产 | `artifact.delete`<br/>`workspace.artifact.delete()` | 高危 | `resource.manage` |
+| 查看资产 | `artifact.get`<br/>`workspace.artifact.get()` | 读 | `resource.view` |
+| 读取资产 | `artifact.read`<br/>`workspace.artifact.read()` | 读 | `resource.view` |
+| 读取资产内容 | `artifact.read_content`<br/>`workspace.artifact.read_content()` | 读 | `resource.view` |
+| 释放资产 | `artifact.release`<br/>`workspace.artifact.release()` | 写 | `resource.manage` |
+| 保留资产 | `artifact.retain`<br/>`workspace.artifact.retain()` | 写 | `resource.manage` |
+
 ### 智能体 (`agent`)
 
 | 操作 | ID 与方法 | 风险 | 授予者需要 |
@@ -278,6 +292,8 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | 请求器列表 | `requester.list`<br/>`workspace.requester.list()` | 读 | `resource.view` |
 
 ### 定时任务 (`schedule`)
+
+下表是管理工作区全部定时任务的操作。插件只管理自己的定时任务时，应改用 `schedule.self.*`，见[插件定时任务](/zh/plugin/dev/apis/common#插件定时任务)。
 
 | 操作 | ID 与方法 | 风险 | 授予者需要 |
 | --- | --- | --- | --- |

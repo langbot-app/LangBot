@@ -18,6 +18,21 @@ def get_config(self) -> dict[str, typing.Any]:
 # Usage example
 config = self.plugin.get_config()
 ```
+`get_config()` returns the current installation's config. Regular plugins (dedicated mode, the default for uncertified plugins) can read it in `initialize()` and in background tasks they start; when a user saves the config the plugin restarts and `initialize()` runs again. Certified plugins run shared: their `initialize()` is process-level and has no "current installation", so read config inside handlers only. Requires a Plugin Runtime on `langbot-plugin` 0.7.30 or later; on earlier versions a dedicated plugin reads an empty config in `initialize()`.
+Components can read the same config with `self.get_plugin_config()`, which is equivalent to `self.plugin.get_config()`. A Runner can also read `ctx.config`, which is the config of the current Agent or processor, not the plugin-level config.
+
+### Get the current installation binding
+```python
+def get_installation_binding(self) -> InstallationBinding | None:
+    """Return the active installation binding, if any."""
+
+# Usage example (in the plugin class or a component)
+binding = self.get_installation_binding()
+if binding is not None:
+    cache_key = binding.installation_uuid
+```
+Returns the plugin installation the current call belongs to, with `installation_uuid`, `workspace_uuid`, `instance_uuid`, `runtime_revision` and `artifact_digest`. Outside any call (for example in a certified plugin's `initialize()`) it returns `None`.
+Use it to partition in-process caches in shared plugins: key them by `installation_uuid` and release the same key in `on_installation_revoked(binding)`. Do not use it for authorization, and do not keep it on `self` across calls.
 
 ### Get LangBot Version
 Get the LangBot version number, returned as a string in format `v<major>.<minor>.<patch>`.
@@ -30,14 +45,17 @@ langbot_version = await self.plugin.get_langbot_version()
 ```
 
 ### Get Configured Bot List
-Returns a list of all bot UUIDs.
+Returns information about every bot in the Workspace. Each item is a dict with fields such as `uuid`, `name`, `adapter` and `enable` (adapter secrets are excluded); use `bot["uuid"]` when you need the UUID.
 ```python
-async def get_bots(self) -> list[str]:
+async def get_bots(self) -> list[dict[str, typing.Any]]:
     """Get all bots"""
 
 # Usage example
 bots = await self.plugin.get_bots()
+bot_uuids = [bot["uuid"] for bot in bots]
+enabled = [bot["uuid"] for bot in bots if bot.get("enable")]
 ```
+Earlier docs said this returns a list of UUID strings. That was wrong: it has always returned dicts. Do not pass list items straight to `get_bot_info` or `send_message`; take `["uuid"]` first.
 
 ### Get Bot Information
 Get bot information.
@@ -99,6 +117,115 @@ await self.plugin.send_message(
 ```
 `timeout` is how many seconds the plugin waits for LangBot to finish sending. It defaults to 60 seconds, must be passed as a keyword argument, and must be a positive number; otherwise `ValueError` is raised. Images, files and voice messages are uploaded to the platform before they are sent and can take longer, so raise it when needed. A timeout only means the plugin stops waiting: it does not cancel a send already in progress in LangBot, so do not resend right away after a timeout, or the message may be delivered twice.
 Requires a `langbot-plugin` release after 0.7.22: plugins need that SDK version to pass `timeout`, and the Plugin Runtime needs it to apply the 60-second default and the plugin's timeout. Version 0.7.22 and earlier wait a fixed 15 seconds.
+
+### Background Tasks and Scheduled Pushes
+To poll an external source on a timer and push to a group (for example a ticket or feedback queue), start a background task in `initialize()`:
+```python
+import asyncio
+import logging
+from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.api.entities.builtin.platform import message as platform_message
+logger = logging.getLogger(__name__)
+class FeedPlugin(BasePlugin):
+    async def initialize(self):
+        # Keep a reference so the task is not garbage-collected
+        self._poll_task = asyncio.create_task(self._poll_loop())
+    async def _poll_loop(self):
+        while True:
+            config = self.get_config()  # re-read every round
+            try:
+                for text in await fetch_new_items(config):  # your own fetch logic
+                    await self.send_message(
+                        bot_uuid=config["bot"],  # a bot-selector config item
+                        target_type="group",
+                        target_id=config["group_id"],
+                        message_chain=platform_message.MessageChain(
+                            [platform_message.Plain(text=text)]
+                        ),
+                    )
+            except Exception:
+                # Log and keep going; one failure must not end the loop
+                logger.exception("poll failed")
+            await asyncio.sleep(int(config.get("interval_seconds", 300)))
+```
+Notes:
+- Regular (dedicated) plugins only. Certified plugins run shared and cannot call LangBot APIs once a handler returns, so do not start background tasks there.
+- The task ends with the plugin process when the plugin is disabled, uninstalled, upgraded or reconfigured, and starts again on the next `initialize()`. No cleanup is needed.
+- Wrap every round in `try/except`; otherwise one network error ends the loop for good.
+- `target_id` is the platform's own session ID (a QQ group number, a QQ Official bot group openid, ...). A command that replies with `context.session.launcher_id` in the target group lets users copy it.
+- Proactive messages follow the messaging platform's rules, and some platforms (for example QQ Official bots) restrict them. Send one test message to the target session before going live.
+- Requires a Plugin Runtime on `langbot-plugin` 0.7.30 or later; on earlier versions LangBot API calls from a dedicated plugin's background task fail with `Plugin invocation has ended`.
+For jobs that run at fixed times, prefer plugin scheduled tasks below: LangBot keeps the timer, schedules survive plugin restarts, and certified plugins can use them too.
+
+### Plugin scheduled tasks
+A plugin can register an async method as a scheduled-task handler and create its own schedules through `self.plugin.schedules`. When a schedule is due, LangBot calls the handler, which can use the `self.plugin` APIs like any other handler.
+```python
+from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.api.entities.schedule import ScheduledTaskContext
+class DigestPlugin(BasePlugin):
+    async def initialize(self):
+        # upsert is idempotent per key: it updates an existing schedule instead of adding another
+        result = await self.schedules.upsert(
+            "daily-digest",
+            schedule_type="cron",
+            cron_expression="0 9 * * *",  # every day at 09:00 (Workspace time zone)
+            payload={"group_id": "123456"},
+        )
+        if not result["ok"]:
+            print(result["error"]["message"])
+    @BasePlugin.schedule_handler("daily-digest")
+    async def send_digest(self, context: ScheduledTaskContext):
+        group_id = context.payload["group_id"]
+        ...  # fetch data, call send_message, ...
+        return {"sent": True}  # the return value becomes the run summary
+```
+**Permissions**: these are Workspace operations. Declare them under `spec.permissions.workspace_operations` in `manifest.yaml`, either one by one (`schedule.self.upsert`, `schedule.self.get`, ...) or all at once with `schedule.self.*`. The granting member needs `resource.manage` (`resource.view` for the read-only `list`, `get` and `preview`). `schedule.*` cannot be used because it includes member-only operations.
+**Handlers**: decorate an `async` method of the plugin class (a `BasePlugin` subclass) with `@BasePlugin.schedule_handler(key)`. The key must be non-empty and unique within the plugin. The handler receives a `ScheduledTaskContext`:
+| Attribute | Description |
+| --- | --- |
+| `task_uuid` | Schedule UUID |
+| `run_uuid` | UUID of this run |
+| `occurrence_key` | Unique ID of this occurrence; use it for deduplication |
+| `handler_key` | Key of the handler being called |
+| `payload` | The `payload` given when the schedule was created |
+| `trigger_source` | `schedule` (due), `manual` (triggered by hand) or `retry` |
+| `scheduled_for` | Planned fire time |
+| `attempt` | Attempt number, starting at 1 |
+The handler's return value is converted to a string and shown as the run summary in the schedule's run history. Raising or timing out fails the run; retries under `retry_policy` increase `attempt`. Retries and manual triggers can run the same occurrence more than once, so deduplicate side effects with `occurrence_key`.
+**Management methods**: `self.plugin.schedules` only manages the current installation's own schedules and cannot see schedules of other plugins or members. Every method returns the Workspace API `{"ok": ..., "result": ...}` envelope and does not raise on business errors.
+| Method | Operation ID | Description |
+| --- | --- | --- |
+| `upsert(key, **schedule_data)` | `schedule.self.upsert` | Create or update the schedule for `key`; returns the schedule record |
+| `schedule_once(key, **schedule_data)` | `schedule.self.schedule_once` | Same as `upsert`, but always a one-off schedule; requires `run_at` |
+| `list(status=None)` | `schedule.self.list` | List this installation's schedules, optionally by status |
+| `get(key)` | `schedule.self.get` | Read one schedule; `result` is `None` if it does not exist |
+| `pause(key)` / `resume(key, run_at=None)` | `schedule.self.pause` / `schedule.self.resume` | Pause or resume a schedule |
+| `trigger(key)` | `schedule.self.trigger` | Run once now, with `trigger_source` `manual` |
+| `delete(key)` | `schedule.self.delete` | Delete a schedule; returns whether it was deleted |
+| `preview(**schedule_data)` | `schedule.self.preview` | Preview the next fire times without creating a schedule |
+`key` is at most 128 characters. `schedule_data` accepts:
+| Field | Description |
+| --- | --- |
+| `schedule_type` | Required: `cron`, `interval` or `once` |
+| `cron_expression` | Required for `cron`; a standard 5-field cron expression |
+| `interval_seconds` | Required for `interval`; at least 60 |
+| `run_at` | Required for `once`; an ISO 8601 time in the future |
+| `timezone` | IANA time zone such as `Asia/Shanghai`; defaults to the Workspace time zone on creation |
+| `handler_key` | Handler to call; defaults to `key` |
+| `payload` | Dict passed to the handler; empty by default |
+| `name`, `description` | Name and description shown on the schedules page; `name` defaults to `key` |
+| `enabled` | Whether the schedule is enabled |
+| `timeout_seconds` | Timeout per run, 10–3600 seconds, default 300 |
+| `retry_policy` | For example `{"max_attempts": 2}`; `max_attempts` is 0–3, default 0 (no retry) |
+| `misfire_policy` | What to do with a fire time missed while LangBot was down: `skip` (default) or `fire_once` (run once to catch up) |
+| `jitter_seconds` | Upper bound of a random delay added to `cron` schedules to spread many schedules out |
+| `remaining_runs` | Runs left before the schedule ends; omit for no limit |
+Notes:
+- Plugin schedules appear on the Workspace schedules page, where members can pause, edit or trigger them. Once a member changes the timing, later `upsert` calls from the plugin keep the member's timing and update the other fields as usual.
+- Call these methods only from the plugin's own calls: command, event, tool and other handlers, scheduled-task handlers, and a dedicated plugin's `initialize()`. A certified plugin's `initialize()` has no current installation, so call them from a handler instead. They cannot be called inside a Runner's `run(ctx)`.
+- Runs due while the plugin is disabled are skipped; after uninstalling, runs fail. If an upgraded plugin no longer has the handler, the schedule moves to `needs_rebind` and the Workspace is notified; restore the handler or delete the schedule.
+- Scheduled-task handlers are plugin-level methods. `self.plugin.workspace.call("schedule.self.upsert", key=..., schedule_data={...})` is equivalent to `self.plugin.schedules.upsert(...)`; these operations are not among the generated typed methods `self.plugin.workspace.schedule.*`.
+- Requires LangBot 4.12.0 or later and `langbot-plugin` 0.7.29 or later.
 
 ### Get Configured LLM Model List
 Returns a list of UUIDs for all configured LLM models.
@@ -633,6 +760,14 @@ manifests = await self.plugin.list_plugins_manifest()
 commands = await self.plugin.list_commands()
 ```
 Both methods take no arguments and return the Host-provided plugin manifest list and command list respectively.
+
+### Low-level call entry
+`self.plugin.execution` calls Plugin Runtime actions directly by name; the typed methods on this page are built on these actions. In a Runner, `ctx.api.execution` adds the current `run_id` automatically.
+```python
+result = await self.plugin.execution.invoke("list_commands")
+commands = result["commands"]
+```
+`invoke(operation_id, **arguments)` is for actions that return once; `stream(operation_id, **arguments)` returns an async iterator for streaming actions. The `execution.` prefix on the action name is optional. Arguments and results are raw wire payloads (the example returns `{"commands": [...]}`, while `list_commands()` returns the list itself), are not type-checked and may change between versions. It does not bypass authorization: calls are still checked against plugin capabilities and run grants. Prefer the typed methods and use this entry only for actions the SDK does not wrap yet.
 
 ### Box sandbox
 These methods use `self.plugin` and the current Workspace. Runner calls automatically retain invocation authorization.

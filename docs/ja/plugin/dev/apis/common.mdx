@@ -33,6 +33,24 @@ config = self.plugin.get_config()
 `get_config()` は現在のインストールの設定を返します。通常のプラグイン（専用モード、未認証プラグインの既定）は `initialize()` でも、自分で起動したバックグラウンドタスクでも読み取れます。ユーザーが設定を保存するとプラグインは再起動し、`initialize()` が再実行されます。[認証プラグイン](/ja/plugin/certified-plugins)は共有モードで動作し、`initialize()` はプロセス単位の初期化で「現在のインストール」がないため、設定はハンドラー内でのみ読み取ってください。Plugin Runtime が `langbot-plugin` 0.7.30 以降である必要があります。それ以前のバージョンでは、専用プラグインが `initialize()` で空の設定を読み取ります。
 </Info>
 
+コンポーネントでは `self.get_plugin_config()` でも同じ設定を読み取れます。`self.plugin.get_config()` と同等です。Runner では `ctx.config` も使えますが、これは現在の Agent またはプロセッサーの設定で、プラグインレベルの設定ではありません。
+
+### 現在のインストールバインディングの取得
+
+```python
+def get_installation_binding(self) -> InstallationBinding | None:
+    """Return the active installation binding, if any."""
+
+# 使用例（プラグインクラスでもコンポーネントでも可）
+binding = self.get_installation_binding()
+if binding is not None:
+    cache_key = binding.installation_uuid
+```
+
+現在の呼び出しが属するプラグインのインストールを返します。`installation_uuid`、`workspace_uuid`、`instance_uuid`、`runtime_revision`、`artifact_digest` を含みます。呼び出しの外（例：[認証プラグイン](/ja/plugin/certified-plugins)の `initialize()`）では `None` を返します。
+
+主に共有モードで動作するプラグインで、プロセス内キャッシュをインストールごとに分けるために使います。`installation_uuid` をキーにし、`on_installation_revoked(binding)` で同じキーを解放してください。認可の根拠には使わず、呼び出しをまたいで `self` に保持しないでください。
+
 ### LangBotバージョンの取得
 
 LangBotのバージョン番号を取得します。`v<major>.<minor>.<patch>`形式の文字列として返されます。
@@ -180,6 +198,93 @@ class FeedPlugin(BasePlugin):
 - プロアクティブメッセージはメッセージプラットフォームの規則に従い、一部のプラットフォーム（QQ 公式ボットなど）では制限があります。本番運用の前に、対象セッションへテストメッセージを 1 件送って確認してください。
 - Plugin Runtime が `langbot-plugin` 0.7.30 以降である必要があります。それ以前のバージョンでは、専用プラグインのバックグラウンドタスクから LangBot API を呼ぶと `Plugin invocation has ended` で失敗します。
 
+決まった時刻に実行する処理には、次のプラグインのスケジュールタスクをおすすめします。タイマーは LangBot が管理するため、プラグインが再起動しても予定は失われず、認証プラグインでも使えます。
+
+### プラグインのスケジュールタスク
+
+プラグインは非同期メソッドをスケジュールタスクのハンドラーとして登録し、`self.plugin.schedules` で自分のスケジュールを作成できます。時刻になると LangBot がハンドラーを呼び出し、ハンドラー内では他のハンドラーと同様に `self.plugin` の API を使えます。
+
+```python
+from langbot_plugin.api.definition.plugin import BasePlugin
+from langbot_plugin.api.entities.schedule import ScheduledTaskContext
+
+
+class DigestPlugin(BasePlugin):
+    async def initialize(self):
+        # upsert はキーごとに冪等：既存のスケジュールを更新し、重複して作成しない
+        result = await self.schedules.upsert(
+            "daily-digest",
+            schedule_type="cron",
+            cron_expression="0 9 * * *",  # 毎日 09:00（ワークスペースのタイムゾーン）
+            payload={"group_id": "123456"},
+        )
+        if not result["ok"]:
+            print(result["error"]["message"])
+
+    @BasePlugin.schedule_handler("daily-digest")
+    async def send_digest(self, context: ScheduledTaskContext):
+        group_id = context.payload["group_id"]
+        ...  # データの取得、send_message の呼び出しなど
+        return {"sent": True}  # 戻り値は実行のサマリーになる
+```
+
+**権限**：これらは[ワークスペース操作](/ja/plugin/dev/permissions#権限を宣言する)です。`manifest.yaml` の `spec.permissions.workspace_operations` で宣言します。`schedule.self.upsert`、`schedule.self.get` のように個別に並べるか、`schedule.self.*` でまとめて申請してください。付与するメンバーには `resource.manage` が必要です（読み取り専用の `list`、`get`、`preview` は `resource.view`）。`schedule.*` はメンバー専用の操作を含むため使えません。
+
+**ハンドラー**：プラグインクラス（`BasePlugin` のサブクラス）の `async` メソッドを `@BasePlugin.schedule_handler(key)` で修飾します。キーは空にできず、プラグイン内で一意である必要があります。ハンドラーは `ScheduledTaskContext` を受け取ります。
+
+| 属性 | 説明 |
+| --- | --- |
+| `task_uuid` | スケジュールの UUID |
+| `run_uuid` | 今回の実行の UUID |
+| `occurrence_key` | 今回の発火を一意に示す ID。重複排除に使えます |
+| `handler_key` | 呼び出されたハンドラーのキー |
+| `payload` | スケジュール作成時に渡した `payload` |
+| `trigger_source` | `schedule`（定刻）、`manual`（手動実行）、`retry`（再試行） |
+| `scheduled_for` | 予定された発火時刻 |
+| `attempt` | 試行回数（1 から） |
+
+ハンドラーの戻り値は文字列に変換され、スケジュールの実行履歴にサマリーとして表示されます。例外やタイムアウトで実行は失敗し、`retry_policy` による再試行では `attempt` が増えます。再試行や手動実行で同じ発火が複数回実行されることがあるため、副作用のある処理は `occurrence_key` で重複排除してください。
+
+**管理メソッド**：`self.plugin.schedules` が扱えるのは現在のインストール自身のスケジュールだけで、他のプラグインやメンバーのスケジュールは見えません。すべてのメソッドは[ワークスペース API](/ja/plugin/dev/apis/workspace#戻り値とエラー) の `{"ok": ..., "result": ...}` 形式を返し、業務エラーで例外を送出しません。
+
+| メソッド | 操作 ID | 説明 |
+| --- | --- | --- |
+| `upsert(key, **schedule_data)` | `schedule.self.upsert` | `key` のスケジュールを作成または更新し、スケジュールのレコードを返す |
+| `schedule_once(key, **schedule_data)` | `schedule.self.schedule_once` | `upsert` と同じだが常に 1 回限り。`run_at` が必要 |
+| `list(status=None)` | `schedule.self.list` | このインストールのスケジュール一覧。状態で絞り込み可 |
+| `get(key)` | `schedule.self.get` | スケジュールを 1 件取得。存在しなければ `result` は `None` |
+| `pause(key)` / `resume(key, run_at=None)` | `schedule.self.pause` / `schedule.self.resume` | 一時停止・再開 |
+| `trigger(key)` | `schedule.self.trigger` | 今すぐ 1 回実行（`trigger_source` は `manual`） |
+| `delete(key)` | `schedule.self.delete` | 削除し、削除できたかどうかを返す |
+| `preview(**schedule_data)` | `schedule.self.preview` | スケジュールを作らずに次の発火時刻を確認 |
+
+`key` は最大 128 文字です。`schedule_data` には次のフィールドを指定できます。
+
+| フィールド | 説明 |
+| --- | --- |
+| `schedule_type` | 必須：`cron`、`interval`、`once` |
+| `cron_expression` | `cron` で必須。5 フィールドの標準 cron 式 |
+| `interval_seconds` | `interval` で必須。60 以上 |
+| `run_at` | `once` で必須。未来の ISO 8601 時刻 |
+| `timezone` | `Asia/Tokyo` などの IANA タイムゾーン。作成時に省略するとワークスペースのタイムゾーン |
+| `handler_key` | 呼び出すハンドラー。既定は `key` |
+| `payload` | ハンドラーに渡す辞書。既定は空 |
+| `name`、`description` | スケジュール画面に表示する名前と説明。`name` の既定は `key` |
+| `enabled` | 有効かどうか |
+| `timeout_seconds` | 1 回の実行のタイムアウト。10〜3600 秒、既定 300 |
+| `retry_policy` | 例：`{"max_attempts": 2}`。`max_attempts` は 0〜3、既定 0（再試行なし） |
+| `misfire_policy` | LangBot の停止中に過ぎた発火時刻の扱い：`skip`（既定）または `fire_once`（1 回だけ追いつき実行） |
+| `jitter_seconds` | 多数のスケジュールの発火を分散させるため `cron` に加えるランダム遅延の上限 |
+| `remaining_runs` | 終了までの残り実行回数。省略すると無制限 |
+
+注意事項：
+
+- プラグインのスケジュールはワークスペースのスケジュール画面に表示され、メンバーが一時停止・編集・手動実行できます。メンバーが発火時刻を変更した後は、プラグインが `upsert` してもメンバーの時刻設定は上書きされず、その他のフィールドだけが更新されます。
+- 呼び出せるのはプラグイン自身の呼び出しの中だけです：コマンド・イベント・ツールなどのハンドラー、スケジュールタスクのハンドラー、専用プラグインの `initialize()`。認証プラグインの `initialize()` には現在のインストールがないため、ハンドラー内で呼び出してください。Runner の `run(ctx)` 内では呼び出せません。
+- プラグインが無効な間に来た実行はスキップされ、アンインストール後の実行は失敗します。アップグレード後にハンドラーが見つからない場合、スケジュールは `needs_rebind` になりワークスペースに通知されます。ハンドラーを戻すか、スケジュールを削除してください。
+- スケジュールタスクのハンドラーはプラグインレベルのメソッドです。`self.plugin.workspace.call("schedule.self.upsert", key=..., schedule_data={...})` は `self.plugin.schedules.upsert(...)` と同等です。これらの操作は生成された型付きメソッド `self.plugin.workspace.schedule.*` には含まれません。
+- LangBot 4.12.0 以降と `langbot-plugin` 0.7.29 以降が必要です。
+
 ### 設定済みLLMモデルリストの取得
 
 設定されたすべてのLLMモデルのUUIDのリストを返します。
@@ -204,6 +309,8 @@ async def invoke_llm(
     funcs: list[resource_tool.LLMTool] = [],
     extra_args: dict[str, Any] = {},
     timeout: float | None = None,
+    *,
+    reasoning_level: ReasoningLevel | None = None,
 ) -> provider_message.Message:
     """LLMモデルを呼び出す"""
 
@@ -217,13 +324,33 @@ llm_message = await self.plugin.invoke_llm(
 ```
 
 
+### 思考レベル
+
+上記のモデル呼び出しメソッドはいずれも、キーワード専用の任意引数 `reasoning_level` を受け付けます。
+
+```python
+response = await self.plugin.invoke_llm(
+    llm_model_uuid=model_uuid,
+    messages=[provider_message.Message(role="user", content="この問題を分析して")],
+    reasoning_level="medium",
+)
+```
+
+指定できる値は `provider_default`、`disabled`、`enabled`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` で、使えるレベルはモデルによって異なります。LangBot が対応を確認してプロバイダーのパラメーターに変換し、対応していないレベルはエラーになります。
+
+- 省略または `None`：従来どおり、モデル設定と `extra_args` を使います。
+- `provider_default`：思考レベルを明示的に指定しません。
+- その他のレベル：この呼び出しにだけ適用されます。プロバイダー固有の思考パラメーターを `extra_args` で重ねて指定しないでください。
+
+Runner は自身の設定を読み、フォールバックモデルやツール呼び出し後の続きも含め、呼び出しごとに適切なレベルを明示的に渡してください。LangBot は Runner の設定から思考レベルを読み取りません。既存のプラグインは変更不要です。新しい引数を明示的に使い、Host が対応していない場合は、モデル呼び出しの前に SDK がアップグレードを求めます。
+
 ### モデルのストリーミングと使用量
 
 | メソッド | 戻り値 |
 | --- | --- |
-| `invoke_llm_with_usage(llm_model_uuid, messages, funcs=[], extra_args={}, timeout=None)` | `LLMInvokeResult` |
-| `invoke_llm_stream(llm_model_uuid, messages, funcs=[], extra_args={})` | `MessageChunk` の非同期イテレーター |
-| `invoke_llm_stream_events(llm_model_uuid, messages, funcs=[], extra_args={})` | `LLMStreamEvent` の非同期イテレーター |
+| `invoke_llm_with_usage(llm_model_uuid, messages, funcs=[], extra_args={}, timeout=None, *, reasoning_level=None)` | `LLMInvokeResult` |
+| `invoke_llm_stream(llm_model_uuid, messages, funcs=[], extra_args={}, *, reasoning_level=None)` | `MessageChunk` の非同期イテレーター |
+| `invoke_llm_stream_events(llm_model_uuid, messages, funcs=[], extra_args={}, *, reasoning_level=None)` | `LLMStreamEvent` の非同期イテレーター |
 
 
 引数は `invoke_llm` と同じです。`timeout` は秒数で、非ストリーミング呼び出しの既定値は 120 秒です。トークン使用量が必要な場合は `invoke_llm_with_usage` を使用します：
@@ -795,6 +922,17 @@ commands = await self.plugin.list_commands()
 ```
 
 いずれも引数なしで、ホストが提供するプラグインのマニフェスト一覧とコマンド一覧を返します。
+
+### 低レベルの呼び出し口
+
+`self.plugin.execution` は Plugin Runtime のアクションを名前で直接呼び出します。このページの型付きメソッドはこれらのアクションの上に作られています。Runner の `ctx.api.execution` は現在の `run_id` を自動的に付けます。
+
+```python
+result = await self.plugin.execution.invoke("list_commands")
+commands = result["commands"]
+```
+
+`invoke(operation_id, **arguments)` は 1 回で結果を返すアクション用、`stream(operation_id, **arguments)` はストリーミングアクション用で非同期イテレーターを返します。アクション名の `execution.` 接頭辞は省略できます。引数と戻り値は生の伝送形式で（上の例は `{"commands": [...]}` を返しますが、`list_commands()` はリストそのものを返します）、型チェックはなく、バージョンによって変わる可能性があります。権限は回避されず、[プラグインの機能](/ja/plugin/dev/permissions#機能)と実行の権限で引き続きチェックされます。型付きメソッドがある場合はそちらを使い、SDK がまだラップしていないアクションにだけこの入口を使ってください。
 
 ### Box サンドボックス
 

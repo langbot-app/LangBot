@@ -179,6 +179,50 @@ Prefer the stable properties in this table. `event.data` and `adapter.extra` car
 
 Each `reply_stream().update(text)` call supplies the complete current text. If the platform does not support streaming, LangBot sends one complete message when the stream finishes. Debug mode only simulates delivery.
 
+### Structured interactions
+
+A Runner can show the user a form, confirmation or choice during a run and continue after the user submits, for example to confirm a risky action.
+
+| Method | Returns | Description |
+| --- | --- | --- |
+| `await ctx.request_interaction(request, *, timeout=600, on_unsupported="error", responders="actor", target_type=None, target_id=None)` | `InteractionResult` | Send an `InteractionRequest` and wait for a submission, timeout or cancellation |
+
+The Runner manifest must declare both the capability and the permission:
+
+```yaml
+spec:
+  capabilities:
+    interactions: true
+  permissions:
+    interactions: [request]
+```
+
+Only runs in Agents and Chats can request interactions; runs in plugin processors (`usages: [event]`) cannot.
+
+Main `InteractionRequest` fields (`langbot_plugin.api.entities.builtin.runner.interaction`):
+
+| Field | Description |
+| --- | --- |
+| `kind` | `form` (default), `confirmation` or `choice` |
+| `title`, `description` | Title and description |
+| `fields` | Form fields, up to 50; `type` is `text`, `textarea`, `select`, `multiselect`, `number`, `boolean` or `file`; `select` fields list `options` |
+| `actions` | Buttons, up to 20; `style` is `default`, `primary` or `danger` |
+| `fallback_text` | Text sent when the platform cannot show an interaction card; defaults to `title` |
+| `interaction_id` | Generated automatically by default |
+
+`fields` and `actions` cannot be combined: use `actions` for confirmations and choices, and `fields` for input.
+
+Parameters:
+
+- `timeout`: seconds to wait, at most 86400. The run deadline is extended while waiting.
+- `responders`: who may submit. `"actor"` (default) allows only the user who triggered the run, `"any"` allows anyone in the conversation, or pass a list of user IDs.
+- `on_unsupported`: what to do when the platform has no native interactions, does not support a field type, or has fewer fields or buttons than requested. `"error"` (default) raises `InteractionNotSupportedError`; `"degrade"` sends text instead, and the user submits by replying with a number or option text. Only a single non-file, non-multiselect field or a set of buttons can fall back to text. Details the platform cannot show, such as button styles, placeholders and defaults, are always dropped and do not count as unsupported.
+- `target_type`, `target_id`: send to another conversation; pass both. Defaults to the current reply target.
+
+`InteractionResult.status` is `submitted`, `timeout` or `cancelled`. On submission, `submission.action_id` is the clicked button and `submission.values` holds the field values; `degraded` lists what was degraded.
+
+The current platform's interaction support is in `ctx.delivery.interactions` (`field_types`, `action_styles`, `max_fields`, `max_actions`, ...). The Telegram, Discord, Lark, DingTalk, WeCom intelligent bot and QQ Official adapters provide native interaction cards; on other platforms interactions only work as text with `on_unsupported="degrade"`.
+
 ### Available tools
 
 | Method | Return value | Description |
@@ -296,7 +340,7 @@ Use `ctx.context.available_apis` to check whether prompt, history, event, state,
 
 During Runner execution, model, tool, knowledge-base, storage, and platform calls through `self.plugin` are automatically associated with the current run and validated against `ctx.resources`. Do not pass `run_id`. After the handler returns, do not use this context or its run-bound calls from background tasks.
 
-`ctx.api` is the lower-level run-scoped proxy. Normal component code should prefer the `ctx` methods listed on this page and use `self.plugin` for LangBot APIs.
+`ctx.api` is the lower-level run-scoped proxy. Normal component code should prefer the `ctx` methods listed on this page and use `self.plugin` for LangBot APIs. It also has three synchronous methods, `ctx.api.get_allowed_models()`, `ctx.api.get_allowed_tools()` and `ctx.api.get_allowed_knowledge_bases()`, which return copies of the resources granted to this run, the same as `ctx.resources.models`, `ctx.resources.tools` and `ctx.resources.knowledge_bases`.
 
 ## Data-only contexts
 

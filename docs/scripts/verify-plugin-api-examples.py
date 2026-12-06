@@ -37,7 +37,7 @@ class Host:
         self.calls = []
         self.closed_streams = 0
 
-    async def call_action(self, action, data, timeout=15):
+    async def call_action(self, action, data, timeout=15, **_options):
         name = action.value
         self.calls.append((name, data))
         responses = {
@@ -74,7 +74,7 @@ class Host:
             raise AssertionError(f"Unexpected Host action: {name}")
         return responses[name]
 
-    async def call_action_generator(self, action, data, timeout=15):
+    async def call_action_generator(self, action, data, timeout=15, **_options):
         assert action.value == "invoke_llm_stream"
         self.calls.append((action.value, data))
         try:

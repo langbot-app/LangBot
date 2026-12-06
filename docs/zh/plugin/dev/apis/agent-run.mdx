@@ -181,6 +181,50 @@ event_type = ctx.event.event_type
 
 `reply_stream()` 的 `update(text)` 接收当前完整文本。平台不支持流式时，LangBot 会在结束时发送一条完整消息；调试模式只模拟发送。
 
+### 结构化交互
+
+运行器可以在运行中向用户发起一个表单、确认或选择，并等待用户提交后继续执行，例如在执行有风险的操作前请用户确认。
+
+| 方法 | 返回值 | 说明 |
+| --- | --- | --- |
+| `await ctx.request_interaction(request, *, timeout=600, on_unsupported="error", responders="actor", target_type=None, target_id=None)` | `InteractionResult` | 发送 `InteractionRequest` 并等待提交、超时或取消 |
+
+使用前，运行器清单需要同时声明能力和权限：
+
+```yaml
+spec:
+  capabilities:
+    interactions: true
+  permissions:
+    interactions: [request]
+```
+
+只有 Agent 和聊天中的运行才能发起交互，插件处理器（`usages: [event]`）中的运行不支持。
+
+`InteractionRequest`（`langbot_plugin.api.entities.builtin.runner.interaction`）的主要字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `kind` | `form`（默认）、`confirmation` 或 `choice` |
+| `title`、`description` | 标题和说明 |
+| `fields` | 表单字段，最多 50 个；`type` 为 `text`、`textarea`、`select`、`multiselect`、`number`、`boolean` 或 `file`，`select` 类字段用 `options` 列出选项 |
+| `actions` | 按钮，最多 20 个，`style` 为 `default`、`primary` 或 `danger` |
+| `fallback_text` | 平台无法显示交互卡片时发送的文本，默认使用 `title` |
+| `interaction_id` | 默认自动生成 |
+
+`fields` 和 `actions` 不能同时使用：确认和选择用 `actions`，填写内容用 `fields`。
+
+参数说明：
+
+- `timeout`：等待秒数，最长 86400。等待期间本次运行的截止时间会相应顺延。
+- `responders`：谁可以提交。`"actor"`（默认）只允许触发本次运行的用户，`"any"` 允许会话中的任何人，也可以传入用户 ID 列表。
+- `on_unsupported`：平台没有原生交互、不支持某类字段，或字段、按钮数量超过平台上限时的处理。`"error"`（默认）抛出 `InteractionNotSupportedError`；`"degrade"` 改为发送文本，用户回复序号或选项文字即可提交。只有单个非文件、非多选字段或一组按钮可以降级为文本。按钮样式、占位符、默认值等平台不支持的细节总是直接省略，不算不支持。
+- `target_type`、`target_id`：发到其他会话，必须同时传入；默认发到当前回复目标。
+
+返回的 `InteractionResult.status` 为 `submitted`、`timeout` 或 `cancelled`。提交时 `submission.action_id` 是被点击的按钮，`submission.values` 是各字段的值；`degraded` 列出降级了哪些部分。
+
+当前平台支持的交互能力在 `ctx.delivery.interactions` 中（`field_types`、`action_styles`、`max_fields`、`max_actions` 等）。Telegram、Discord、飞书、钉钉、企业微信智能机器人和 QQ 官方机器人的适配器提供原生交互卡片；其他平台只能在 `on_unsupported="degrade"` 时以文本方式交互。
+
 ### 可用工具
 
 | 方法 | 返回值 | 说明 |
@@ -298,7 +342,7 @@ Box 是否启用、何时创建以及如何复用，由运行器决定。获取�
 
 运行器执行期间，通过 `self.plugin` 发起的模型、工具、知识库、存储和平台调用会自动关联当前运行，并按 `ctx.resources` 再次校验，无需传入 `run_id`。处理函数结束后，不要继续在后台任务中使用本次上下文或这些运行关联调用。
 
-`ctx.api` 是底层的运行级代理。普通组件代码应优先使用本页列出的 `ctx` 方法，并通过 `self.plugin` 调用 LangBot API。
+`ctx.api` 是底层的运行级代理。普通组件代码应优先使用本页列出的 `ctx` 方法，并通过 `self.plugin` 调用 LangBot API。它额外提供三个同步方法 `ctx.api.get_allowed_models()`、`ctx.api.get_allowed_tools()` 和 `ctx.api.get_allowed_knowledge_bases()`，返回本次运行被授权的资源列表副本，内容与 `ctx.resources.models`、`ctx.resources.tools`、`ctx.resources.knowledge_bases` 相同。
 
 ## 数据型上下文
 

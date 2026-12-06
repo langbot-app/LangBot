@@ -94,6 +94,20 @@ This reference covers every operation a plugin can request in the current LangBo
 | Get Adapter<br/>Get configuration schema and requirements for an adapter. | `adapter.get`<br/>`workspace.adapter.get()` | Read | `resource.view` |
 | List Adapters<br/>List available chat platform adapters in the workspace. | `adapter.list`<br/>`workspace.adapter.list()` | Read | `resource.view` |
 
+### Artifact (`artifact`)
+
+Request these one by one; `artifact.*` is rejected (see the top of this page). Plugins usually call them through the [typed Artifact helpers](/en/plugin/dev/apis/common#typed-artifact-helpers), which return decoded content and raise `ArtifactOperationError` on failure; the generated methods below return the `ok`/`result` envelope described on this page.
+
+| Operation | ID and method | Risk | Granting member needs |
+| --- | --- | --- | --- |
+| Create Artifact<br/>Create a temporary caller-owned file. | `artifact.create`<br/>`workspace.artifact.create()` | Write | `resource.manage` |
+| Delete Artifact<br/>Delete an unpinned owned file. | `artifact.delete`<br/>`workspace.artifact.delete()` | High risk | `resource.manage` |
+| Get Artifact<br/>Get authorized file metadata without reading bytes. | `artifact.get`<br/>`workspace.artifact.get()` | Read | `resource.view` |
+| Read Artifact<br/>Read an owned file within the requested byte limit. | `artifact.read`<br/>`workspace.artifact.read()` | Read | `resource.view` |
+| Read Artifact content<br/>Read bounded text or structured media from an owned asset. | `artifact.read_content`<br/>`workspace.artifact.read_content()` | Read | `resource.view` |
+| Release Artifact<br/>Release the caller-owned persistent pin. | `artifact.release`<br/>`workspace.artifact.release()` | Write | `resource.manage` |
+| Retain Artifact<br/>Retain an owned file until its pin is released. | `artifact.retain`<br/>`workspace.artifact.retain()` | Write | `resource.manage` |
+
 ### Agent (`agent`)
 
 | Operation | ID and method | Risk | Granting member needs |
@@ -278,6 +292,8 @@ This reference covers every operation a plugin can request in the current LangBo
 | List Requesters<br/>List HTTP request client adapters used for model calls. | `requester.list`<br/>`workspace.requester.list()` | Read | `resource.view` |
 
 ### Scheduled Task (`schedule`)
+
+These operations manage every schedule in the Workspace. A plugin that only manages its own schedules should use `schedule.self.*` instead; see [Plugin scheduled tasks](/en/plugin/dev/apis/common#plugin-scheduled-tasks).
 
 | Operation | ID and method | Risk | Granting member needs |
 | --- | --- | --- | --- |

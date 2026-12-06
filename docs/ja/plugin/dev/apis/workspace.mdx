@@ -94,6 +94,20 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | Get Adapter<br/>Get configuration schema and requirements for an adapter. | `adapter.get`<br/>`workspace.adapter.get()` | 読み取り | `resource.view` |
 | List Adapters<br/>List available chat platform adapters in the workspace. | `adapter.list`<br/>`workspace.adapter.list()` | 読み取り | `resource.view` |
 
+### Artifact (`artifact`)
+
+1 つずつ申請してください。`artifact.*` は拒否されます（理由はこのページの冒頭を参照）。通常は[型付き Artifact ヘルパー](/ja/plugin/dev/apis/common#型付き-artifact-ヘルパー)から呼び出します。ヘルパーはデコード済みの内容を返し、失敗時に `ArtifactOperationError` を送出します。下表の生成メソッドはこのページで説明した `ok`/`result` 形式を返します。
+
+| 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
+| --- | --- | --- | --- |
+| Create Artifact<br/>Create a temporary caller-owned file. | `artifact.create`<br/>`workspace.artifact.create()` | 書き込み | `resource.manage` |
+| Delete Artifact<br/>Delete an unpinned owned file. | `artifact.delete`<br/>`workspace.artifact.delete()` | 高リスク | `resource.manage` |
+| Get Artifact<br/>Get authorized file metadata without reading bytes. | `artifact.get`<br/>`workspace.artifact.get()` | 読み取り | `resource.view` |
+| Read Artifact<br/>Read an owned file within the requested byte limit. | `artifact.read`<br/>`workspace.artifact.read()` | 読み取り | `resource.view` |
+| Read Artifact content<br/>Read bounded text or structured media from an owned asset. | `artifact.read_content`<br/>`workspace.artifact.read_content()` | 読み取り | `resource.view` |
+| Release Artifact<br/>Release the caller-owned persistent pin. | `artifact.release`<br/>`workspace.artifact.release()` | 書き込み | `resource.manage` |
+| Retain Artifact<br/>Retain an owned file until its pin is released. | `artifact.retain`<br/>`workspace.artifact.retain()` | 書き込み | `resource.manage` |
+
 ### Agent (`agent`)
 
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
@@ -278,6 +292,8 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | List Requesters<br/>List HTTP request client adapters used for model calls. | `requester.list`<br/>`workspace.requester.list()` | 読み取り | `resource.view` |
 
 ### スケジュール (`schedule`)
+
+以下はワークスペース内のすべてのスケジュールを管理する操作です。プラグイン自身のスケジュールだけを管理する場合は `schedule.self.*` を使用してください。[プラグインのスケジュールタスク](/ja/plugin/dev/apis/common#プラグインのスケジュールタスク)を参照してください。
 
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
 | --- | --- | --- | --- |
