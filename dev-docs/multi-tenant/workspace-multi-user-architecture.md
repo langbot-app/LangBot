@@ -605,7 +605,7 @@ data/plugin-runtime/
 ```
 
 - 同插件同版本只有在 package digest 完全相同且完整性已验证时才共享只读代码。
-- dependency environment key 包含 artifact/requirements digest、Python ABI、Runtime version 和 installer schema。
+- dependency environment key 包含 artifact/requirements digest、Python ABI、Runtime profile 和 installer schema；不含 Runtime SDK 版本（插件依赖树从不安装 Runtime 自带的 SDK，SDK 升级不应触发全量重装，LANG-901）。
 - installation 进程、配置、secret、home、tmp、data 和日志永不合并。
 - namespace、private `/proc`、mount、PID、IPC、UTS、cgroup 与 rlimit 阻止读取其他文件、枚举或 signal 其他进程。
 - Cloud 不从 artifact 自动加载 `.env`；secret 只由可信控制面按 installation 注入。

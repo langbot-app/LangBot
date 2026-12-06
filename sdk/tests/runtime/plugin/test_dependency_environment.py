@@ -404,3 +404,49 @@ async def test_dependency_environment_rejects_total_size_limit(tmp_path, monkeyp
         )
 
     assert list(store.environments_path.iterdir()) == []
+
+
+class _RecordingGate:
+    def __init__(self):
+        self.entered = 0
+
+    async def __aenter__(self):
+        self.entered += 1
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+
+async def test_ready_environment_skips_install_gate(tmp_path):
+    """The ready marker is the "already installed" flag: no install queueing."""
+
+    artifact = _artifact(tmp_path)
+    store = PluginDependencyEnvironmentStore(tmp_path / "plugin-runtime")
+    gate = _RecordingGate()
+    install_count = 0
+
+    async def installer(staging, requirements):
+        nonlocal install_count
+        install_count += 1
+        _publish_fake_distribution(staging, requirements)
+
+    first = await store.prepare(
+        artifact,
+        runtime_fingerprint="runtime-v1",
+        installer=installer,
+        install_gate=gate,
+    )
+    assert gate.entered == 1
+    assert install_count == 1
+
+    for _ in range(3):
+        again = await store.prepare(
+            artifact,
+            runtime_fingerprint="runtime-v1",
+            installer=installer,
+            install_gate=gate,
+        )
+        assert again == first
+    assert gate.entered == 1
+    assert install_count == 1

@@ -69,6 +69,12 @@ class BuildAppStage(stage.BootingStage):
 
     async def run(self, ap: app.Application):
         """Build LangBot application"""
+        timer = getattr(ap, 'startup_timer', None)
+
+        def lap(name: str) -> None:
+            if timer is not None:
+                timer.lap(name)
+
         # Multi-Workspace mode is selected only by an installed closed
         # bootstrap that returns a verified Manifest receipt. Mutable values
         # such as system.edition are intentionally absent from this boundary.
@@ -76,6 +82,7 @@ class BuildAppStage(stage.BootingStage):
             instance_uuid=constants.instance_id,
             instance_config=ap.instance_config.data,
         )
+        lap('resolve_deployment')
         ap.deployment = deployment
         ap.deployment_admission = cloud_bootstrap.DeploymentAdmissionGuard(
             constants.instance_id,
@@ -105,6 +112,7 @@ class BuildAppStage(stage.BootingStage):
         discover = discover_engine.ComponentDiscoveryEngine(ap)
         discover.discover_blueprint('templates/components.yaml')
         ap.discover = discover
+        lap('discover_blueprint')
 
         space_service_inst = space_service.SpaceService(ap)
         ap.space_service = space_service_inst
@@ -159,6 +167,7 @@ class BuildAppStage(stage.BootingStage):
         skill_service_inst = skill_service.SkillService(ap)
         ap.skill_service = skill_service_inst
         ap.application_api = ApplicationAPI(ap)
+        lap('construct_services')
 
         proxy_mgr = proxy.ProxyManager(ap)
         await proxy_mgr.initialize()
@@ -167,6 +176,7 @@ class BuildAppStage(stage.BootingStage):
         ver_mgr = version.VersionManager(ap)
         await ver_mgr.initialize()
         ap.ver_mgr = ver_mgr
+        lap('proxy_and_version')
 
         log_cache = logcache.LogCache()
         ap.log_cache = log_cache
@@ -174,6 +184,7 @@ class BuildAppStage(stage.BootingStage):
         storage_mgr_inst = storagemgr.StorageMgr(ap)
         ap.storage_mgr = storage_mgr_inst
         await storage_mgr_inst.initialize()
+        lap('storage')
 
         from ...storage.artifacts import ArtifactService
         from ...storage.artifact_publication import ArtifactPublicationService
@@ -187,6 +198,7 @@ class BuildAppStage(stage.BootingStage):
         )
         ap.persistence_mgr = persistence_mgr_inst
         await persistence_mgr_inst.initialize()
+        lap('persistence')
         schedule_repository = SchedulerRepository(ap.persistence_mgr)
         ap.schedule_service = schedule_service.ScheduleService(ap, repository=schedule_repository)
 
@@ -200,6 +212,7 @@ class BuildAppStage(stage.BootingStage):
                 limits=directory_projection_limits_from_config(ap.instance_config.data),
             )
             await directory_projection_service.initialize()
+            lap('directory_projection')
             ap.directory_projection_service = directory_projection_service
             # Startup continues for a while after the first snapshot: platform
             # ports reconnect, knowledge bases and pipelines reload, and a cold
@@ -222,12 +235,14 @@ class BuildAppStage(stage.BootingStage):
             await workspace_service_inst.ensure_singleton_workspace()
         ap.workspace_service = workspace_service_inst
         await bot_command_migration.migrate_global_command_config(ap)
+        lap('workspace_service')
         if workspace_policy.multi_workspace_enabled:
             # Directory refresh starts in Application.run(), after this serial
             # build graph. Share one validated immutable binding snapshot
             # across model/platform/pipeline/RAG/plugin initialization instead
             # of repeating tenant validation for every manager.
             await workspace_service_inst.prime_startup_execution_bindings()
+            lap('startup_execution_bindings')
 
             if not isinstance(deployment, cloud_bootstrap.VerifiedCloudDeployment):
                 raise RuntimeError('Multi-Workspace runtime requires a verified Cloud deployment')
@@ -237,6 +252,7 @@ class BuildAppStage(stage.BootingStage):
                 constants.instance_id,
             )
             await cloud_model_catalog_service.initialize()
+            lap('cloud_model_catalog')
             ap.cloud_model_catalog_service = cloud_model_catalog_service
 
         # Persistence and the Workspace directory are both ready now. Open the
@@ -292,10 +308,12 @@ class BuildAppStage(stage.BootingStage):
         cmd_mgr_inst = cmdmgr.CommandManager(ap)
         await cmd_mgr_inst.initialize()
         ap.cmd_mgr = cmd_mgr_inst
+        lap('telemetry_survey_commands')
 
         llm_model_mgr_inst = llm_model_mgr.ModelManager(ap)
         ap.model_mgr = llm_model_mgr_inst
         await llm_model_mgr_inst.initialize()
+        lap('model_manager')
 
         llm_session_mgr_inst = llm_session_mgr.SessionManager(ap)
         await llm_session_mgr_inst.initialize()
@@ -304,6 +322,7 @@ class BuildAppStage(stage.BootingStage):
         box_service_inst = box_service.BoxService(ap)
         ap.box_service = box_service_inst
         await box_service_inst.initialize()
+        lap('session_and_box')
 
         # No HTTP, plugin or bot writer may observe a partially imported catalog.
         from ...skill.migration import initialize_skill_migration
@@ -316,10 +335,12 @@ class BuildAppStage(stage.BootingStage):
         await initialize_storage_migration(
             ap, source_required=config.get('storage', {}).get('migration', {}).get('require_source', False)
         )
+        lap('skill_and_storage_migrations')
 
         llm_tool_mgr_inst = llm_tool_mgr.ToolManager(ap)
         ap.tool_mgr = llm_tool_mgr_inst
         await llm_tool_mgr_inst.initialize()
+        lap('tool_manager')
 
         # Bot message policies are compiled lazily; routing and Messaging stages share this.
         from ...message_policy import manager as message_policy_manager
@@ -329,6 +350,7 @@ class BuildAppStage(stage.BootingStage):
         im_mgr_inst = im_mgr.PlatformManager(ap=ap)
         ap.platform_mgr = im_mgr_inst
         await im_mgr_inst.initialize()
+        lap('platform_manager')
 
         # Initialize webhook pusher
         webhook_pusher_inst = WebhookPusher(ap)
@@ -337,6 +359,7 @@ class BuildAppStage(stage.BootingStage):
         pipeline_mgr = pipelinemgr.PipelineManager(ap)
         await pipeline_mgr.initialize()
         ap.pipeline_mgr = pipeline_mgr
+        lap('pipeline_manager')
 
         # Initialize message aggregator (after pipeline_mgr, as it needs pipeline config)
         msg_aggregator_inst = message_aggregator.MessageAggregator(ap)
@@ -346,10 +369,12 @@ class BuildAppStage(stage.BootingStage):
         skill_mgr_inst = skill_mgr.SkillManager(ap)
         await skill_mgr_inst.initialize()
         ap.skill_mgr = skill_mgr_inst
+        lap('skill_manager')
 
         rag_mgr_inst = rag_mgr.RAGManager(ap)
         await rag_mgr_inst.initialize()
         ap.rag_mgr = rag_mgr_inst
+        lap('rag_manager')
 
         # Initialize RAG Runtime Service for plugins
         ap.rag_runtime_service = RAGRuntimeService(ap)
@@ -361,6 +386,7 @@ class BuildAppStage(stage.BootingStage):
         http_ctrl = http_controller.HTTPController(ap)
         ap.http_ctrl = http_ctrl
         await http_ctrl.initialize()
+        lap('http_controller')
 
         monitoring_service_inst = monitoring_service.MonitoringService(ap)
         ap.monitoring_service = monitoring_service_inst
@@ -435,3 +461,4 @@ class BuildAppStage(stage.BootingStage):
 
         ctrl = controller.Controller(ap)
         ap.ctrl = ctrl
+        lap('finalize')

@@ -96,6 +96,10 @@ _PLUGIN_ARTIFACT_KEY = 'package.lbpkg'
 _PLUGIN_ARTIFACT_STORAGE_MARKER = 'tenant_binary_storage_v1'
 _GITHUB_PLUGIN_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024
 _MARKETPLACE_METADATA_MAX_BYTES = 1024 * 1024
+# Workspaces read concurrently during a shared reconcile replay. Reads are
+# mostly Python-bound, so a small value gets the I/O overlap without
+# starving the shared connection pool during boot.
+_RECONCILE_WORKSPACE_READ_CONCURRENCY = 4
 _MARKETPLACE_PLUGIN_DOWNLOAD_MAX_BYTES = 64 * 1024 * 1024
 _MARKETPLACE_SKILL_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024
 _GITHUB_PLUGIN_DOWNLOAD_MAX_REDIRECTS = 5
@@ -1165,11 +1169,10 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         async with self._state_lock:
             all_states: dict[str, PluginInstallationDesiredState] = {}
             workspace_installations: dict[str, set[str]] = {}
-            workspace_count = 0
-            for context in contexts:
-                workspace_count += 1
-                execution_context = await self._validate_execution_context(context)
-                states = await self._load_workspace_desired_states(execution_context)
+            context_list = list(contexts)
+            workspace_count = len(context_list)
+            loaded = await self._load_projected_workspaces(context_list)
+            for execution_context, states in loaded:
                 installation_ids = {state.binding.installation_uuid for state in states}
                 if installation_ids:
                     # A newly registered Cloud Workspace normally has no
@@ -1182,10 +1185,12 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             reconcile_timeout_seconds = max(
                 300.0, self._runtime_connect_timeout(self.ap.instance_config.data.get('plugin', {}))
             )
+            load_seconds = time.monotonic() - started_at
             result = await runtime_handler.reconcile_plugin_installations(
                 tuple(all_states.values()),
                 timeout=reconcile_timeout_seconds,
             )
+            runtime_seconds = time.monotonic() - started_at - load_seconds
             await self._repair_reconcile_missing_artifacts(all_states, result)
             self._record_reconcile_failures(all_states, result)
             self._record_reconcile_outcome(
@@ -1201,12 +1206,49 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             self._invalidate_workspace_caches()
             self.ap.logger.info(
                 'Shared plugin runtime reconcile completed: workspaces=%d desired_installations=%d '
-                'elapsed_seconds=%.3f',
+                'elapsed_seconds=%.3f core_load_seconds=%.3f runtime_apply_seconds=%.3f',
                 workspace_count,
                 len(all_states),
                 time.monotonic() - started_at,
+                load_seconds,
+                runtime_seconds,
             )
             return result
+
+    async def _load_projected_workspaces(
+        self,
+        contexts: list[ExecutionContext],
+    ) -> list[tuple[ExecutionContext, tuple[PluginInstallationDesiredState, ...]]]:
+        """Validate and read every projected Workspace for one reconcile.
+
+        Each Workspace is validated and read inside a single tenant transaction
+        (both helpers join it) instead of two, and a few Workspaces are read
+        concurrently. Results keep the caller's order so duplicate detection
+        and the desired-state replay stay deterministic.
+        """
+
+        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
+        limiter = asyncio.Semaphore(_RECONCILE_WORKSPACE_READ_CONCURRENCY)
+
+        async def load_one(
+            context: ExecutionContext,
+        ) -> tuple[ExecutionContext, tuple[PluginInstallationDesiredState, ...]]:
+            async with limiter:
+                workspace_uuid = require_workspace_uuid(context)
+                scope = tenant_uow(workspace_uuid) if callable(tenant_uow) else contextlib.nullcontext()
+                async with scope:
+                    execution_context = await self._validate_execution_context(context)
+                    states = await self._load_workspace_desired_states(execution_context)
+                return execution_context, states
+
+        tasks = [asyncio.create_task(load_one(context)) for context in contexts]
+        try:
+            return list(await asyncio.gather(*tasks))
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
     async def _validate_execution_context(self, context: TenantContext) -> ExecutionContext:
         workspace_uuid = require_workspace_uuid(context)

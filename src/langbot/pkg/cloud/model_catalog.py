@@ -11,10 +11,14 @@ import sqlalchemy
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from ..entity.persistence import model as persistence_model
+from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 
 
 LANGBOT_MODELS_PROVIDER_REQUESTER = 'space-chat-completions'
 LANGBOT_MODELS_PROVIDER_NAME = 'LangBot Models'
+# WorkspaceMetadata key recording the catalog last committed to a Workspace.
+APPLIED_CATALOG_MARKER_KEY = 'cloud_model_catalog.applied'
+_APPLIED_CATALOG_MARKER_VERSION = 'v1'
 _MODEL_RESOURCE_NAMESPACE = uuid.UUID('94c703ca-1df5-4e91-bcd3-74ac65cb7921')
 SUPPORTED_MODEL_CATEGORIES = ('chat', 'embedding', 'rerank', 'tts', 'asr')
 _SUPPORTED_CATEGORIES = set(SUPPORTED_MODEL_CATEGORIES)
@@ -171,7 +175,10 @@ class CloudModelCatalogSyncService:
         return self._workspace_credits.get(str(uuid.UUID(workspace_uuid)))
 
     async def initialize(self) -> None:
-        await self.sync_once(reload_runtime=False)
+        # Boot trusts each Workspace's persisted applied-catalog marker, so a
+        # restart only rewrites Workspaces whose catalog or billing changed.
+        # The hourly full pass in ``run`` still reconciles every Workspace.
+        await self.sync_once(reload_runtime=False, trust_persisted_markers=True)
 
     def _full_sync_due(self) -> bool:
         return (
@@ -199,11 +206,20 @@ class CloudModelCatalogSyncService:
                 # including provider API keys. Log only the exception class.
                 self.ap.logger.warning(f'Cloud model catalog synchronization failed ({type(exc).__name__})')
 
-    async def sync_once(self, *, reload_runtime: bool = True, incremental: bool = False) -> dict[str, int]:
+    async def sync_once(
+        self,
+        *,
+        reload_runtime: bool = True,
+        incremental: bool = False,
+        trust_persisted_markers: bool = False,
+    ) -> dict[str, int]:
         """Reconcile the catalog into Workspaces.
 
         ``incremental`` skips Workspaces whose desired state is unchanged since
         their last committed reconcile; a full pass reconciles every Workspace.
+        ``trust_persisted_markers`` (boot only) additionally skips Workspaces
+        whose durable applied-catalog marker already matches, without loading
+        their ~50 model rows.
         """
         summary = {'workspaces': 0, 'created': 0, 'updated': 0, 'deleted': 0}
         full_pass_started_at = None if incremental else time.monotonic()
@@ -239,6 +255,8 @@ class CloudModelCatalogSyncService:
                     binding.workspace_uuid,
                     snapshot,
                     billing_by_workspace[binding.workspace_uuid],
+                    desired_digest=desired_digest,
+                    skip_if_marker_matches=trust_persisted_markers,
                 )
                 summary['workspaces'] += 1
                 workspace_changed = any(counts[key] > 0 for key in ('created', 'updated', 'deleted'))
@@ -287,12 +305,23 @@ class CloudModelCatalogSyncService:
         workspace_uuid: str,
         snapshot: CloudModelCatalogSnapshot,
         billing: CloudWorkspaceModelBilling,
+        *,
+        desired_digest: str | None = None,
+        skip_if_marker_matches: bool = False,
     ) -> dict[str, int]:
         counts = {'created': 0, 'updated': 0, 'deleted': 0}
         provider_uuid = system_provider_uuid(workspace_uuid)
         desired_keys = [billing.api_key.get_secret_value()] if billing.api_key is not None else []
+        marker = self._applied_marker(desired_digest) if desired_digest is not None else None
 
         async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+            applied = (
+                await get_workspace_metadata(uow, workspace_uuid, APPLIED_CATALOG_MARKER_KEY)
+                if marker is not None
+                else None
+            )
+            if skip_if_marker_matches and marker is not None and applied == marker:
+                return counts
             provider = await uow.session.scalar(
                 sqlalchemy.select(persistence_model.ModelProvider).where(
                     persistence_model.ModelProvider.uuid == provider_uuid
@@ -338,7 +367,26 @@ class CloudModelCatalogSyncService:
                         await uow.session.delete(entity)
                         counts['deleted'] += 1
 
+            if marker is not None and applied != marker:
+                # Same transaction as the rows above: the marker can never claim
+                # a catalog that was not committed.
+                await upsert_workspace_metadata(
+                    uow,
+                    workspace_uuid,
+                    APPLIED_CATALOG_MARKER_KEY,
+                    marker,
+                    target=self.ap.persistence_mgr,
+                )
+
         return counts
+
+    @staticmethod
+    def _applied_marker(desired_digest: str) -> str:
+        # Hash again so the stored value is not the in-memory digest that
+        # folds in the Workspace API key; bump the version when
+        # ``_sync_workspace``/``_model_values`` change what a catalog writes.
+        payload = f'{_APPLIED_CATALOG_MARKER_VERSION}\0{desired_digest}'
+        return f'{_APPLIED_CATALOG_MARKER_VERSION}:{hashlib.sha256(payload.encode()).hexdigest()}'
 
     @staticmethod
     def _catalog_digest(snapshot: CloudModelCatalogSnapshot) -> str:

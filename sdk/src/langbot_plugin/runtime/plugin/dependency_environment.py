@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import importlib.metadata
 import json
@@ -142,7 +143,16 @@ class PluginDependencyEnvironmentStore:
         runtime_fingerprint: str,
         installer: DependencyInstaller,
         execution_mode: str | None = None,
+        install_gate: typing.AsyncContextManager[typing.Any] | None = None,
     ) -> PluginDependencyEnvironment:
+        """Return the sealed environment, installing it only when missing.
+
+        The ready marker is the "dependencies already installed" flag: a hit
+        returns immediately without touching ``install_gate``. Only a real
+        install enters ``install_gate`` (the Runtime lifecycle limiter), so a
+        restart or reconnect replay of thousands of already-prepared
+        installations never queues behind slow dependency builds.
+        """
         requirements, requirements_digest = self._read_requirements(
             artifact, execution_mode=execution_mode
         )
@@ -164,7 +174,7 @@ class PluginDependencyEnvironmentStore:
             return ready
 
         lock = self._prepare_locks.setdefault(digest, asyncio.Lock())
-        async with lock:
+        async with lock, install_gate or contextlib.nullcontext():
             ready = self.get_ready(digest, expected=expected)
             if ready is not None:
                 self._record_cache_hit()

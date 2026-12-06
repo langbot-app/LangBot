@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import importlib.metadata
 import json
 import logging
 import os
@@ -12,6 +11,7 @@ import re
 import shutil
 import sys
 import tempfile
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any, Callable, Coroutine, Literal, Sequence
 
@@ -318,8 +318,13 @@ class PluginWorkerLauncher:
         artifact: PluginArtifact,
         *,
         execution_mode: str | None = None,
+        install_gate: AbstractAsyncContextManager[Any] | None = None,
     ) -> PluginDependencyEnvironment:
-        """Prepare artifact dependencies before issuing a worker capability."""
+        """Prepare artifact dependencies before issuing a worker capability.
+
+        ``install_gate`` is entered only when the environment is not already
+        published (see ``PluginDependencyEnvironmentStore.prepare``).
+        """
 
         _, profile = self._require_configuration()
         installer = (
@@ -332,23 +337,29 @@ class PluginWorkerLauncher:
             runtime_fingerprint=self.dependency_runtime_fingerprint(),
             installer=installer,
             execution_mode=execution_mode,
+            install_gate=install_gate,
         )
 
     def dependency_runtime_fingerprint(self) -> str:
-        """Key environments by the worker ABI and Runtime dependency contract."""
+        """Key environments by the worker ABI and the installer contract.
+
+        The Runtime SDK version is deliberately not part of the key. Plugin
+        trees are installed with ``pip --ignore-installed --target`` and never
+        contain the Runtime-provided SDK (its requirement is validated against
+        the running SDK on every prepare, see ``_read_requirements``), so the
+        installed tree does not depend on the SDK version. Keying on it made
+        every SDK release reinstall every plugin's dependencies on the next
+        Runtime start. Bump ``_DEPENDENCY_INSTALLER_SCHEMA_VERSION`` when the
+        installer itself changes in a way that affects the produced tree.
+        """
 
         _, profile = self._require_configuration()
-        try:
-            sdk_version = importlib.metadata.version("langbot-plugin")
-        except importlib.metadata.PackageNotFoundError:  # pragma: no cover - dev tree
-            sdk_version = "uninstalled"
         payload = {
             "installer_schema": _DEPENDENCY_INSTALLER_SCHEMA_VERSION,
             "python_cache_tag": sys.implementation.cache_tag,
             "python_implementation": sys.implementation.name,
             "python_version": f"{sys.version_info.major}.{sys.version_info.minor}",
             "runtime_profile": profile,
-            "sdk_version": sdk_version,
         }
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")

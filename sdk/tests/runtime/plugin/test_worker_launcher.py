@@ -579,6 +579,7 @@ async def test_prepare_dependency_environment_selects_profile_installer(
             runtime_fingerprint,
             installer,
             execution_mode=None,
+            install_gate=None,
         ):
             captured.update(
                 artifact=artifact,
@@ -611,6 +612,28 @@ async def test_prepare_dependency_environment_selects_profile_installer(
     assert oss_result is launch_spec.dependency_environment
     assert captured["installer"] == oss._install_dependency_environment_direct
     assert captured["runtime_fingerprint"] != shared_fingerprint
+
+
+def test_dependency_fingerprint_is_stable_across_sdk_releases(monkeypatch):
+    """An SDK upgrade must not invalidate every plugin dependency environment."""
+
+    import importlib.metadata
+
+    launcher = PluginWorkerLauncher(cgroup_v2_available=False, platform="darwin")
+    launcher.configure(_policy(require_hard_limits=False), "oss_dev")
+    real_version = importlib.metadata.version
+
+    def fake_version(name, release):
+        return release if name == "langbot-plugin" else real_version(name)
+
+    monkeypatch.setattr(
+        importlib.metadata, "version", lambda name: fake_version(name, "0.7.30")
+    )
+    before = launcher.dependency_runtime_fingerprint()
+    monkeypatch.setattr(
+        importlib.metadata, "version", lambda name: fake_version(name, "0.7.31")
+    )
+    assert launcher.dependency_runtime_fingerprint() == before
 
 
 @pytest.mark.parametrize("uv_available", [False, True])
