@@ -277,6 +277,7 @@ const WIDTH_DEFAULT = 400;
 const WIDTH_MAX = 720;
 // Beside the application; on smaller screens it lies over it instead.
 const BESIDE = '(min-width: 1024px)';
+const FINE_POINTER = '(pointer: fine)';
 
 const QR_PLATFORMS = new Set<string>([
   'qqofficial',
@@ -482,7 +483,10 @@ function AssistantPanel({
     }
     setOpening(true);
     setOpen(true);
-    window.requestAnimationFrame(() => input.current?.focus());
+    // On touch screens focus raises the keyboard over the history, and mobile
+    // browsers then stop scrolling the messages until the input loses focus.
+    if (window.matchMedia(FINE_POINTER).matches)
+      window.requestAnimationFrame(() => input.current?.focus());
   }
 
   useEffect(
