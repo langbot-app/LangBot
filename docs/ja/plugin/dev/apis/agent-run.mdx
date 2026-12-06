@@ -340,6 +340,8 @@ Box の有効化、取得、再利用方針は Runner が決めます。リソ�
 
 Runner の実行中に `self.plugin` から呼び出すモデル、ツール、ナレッジベース、ストレージ、プラットフォーム API は、自動的に現在の実行へ関連付けられ、`ctx.resources` に基づいて再検証されます。`run_id` を渡す必要はありません。ハンドラー終了後にバックグラウンドタスクからこのコンテキストや実行に紐づく呼び出しを使用しないでください。
 
+次のメソッドも実行中に `self.plugin` または `ctx.api` から呼び出せます。これらは特定の実行に紐づかないため、インストールに付与された[プラグインの機能](/ja/plugin/dev/permissions#機能)で認可され、`ctx.resources` の制限は受けません：`get_bots`、`get_bot_info`、`get_config_file`、`list_plugins_manifest`、`list_commands`、`vector_upsert`、`vector_search`、`vector_delete`、`vector_list`、`get_knowledge_file_stream`、`list_parsers`、`invoke_parser`。実行中の `send_message` も `timeout` を受け付けますが、実行の期限を超えることはありません。省略時の既定は 180 秒です。`langbot-plugin` 0.7.31 以降が必要です。それ以前のバージョンでは、実行中にこれらのメソッドを呼ぶと `AttributeError` になります。
+
 `ctx.api` は低レベルの実行スコーププロキシです。通常のコンポーネントコードでは、このページに記載した `ctx` メソッドと、LangBot API 用の `self.plugin` を使用してください。このほか同期メソッド `ctx.api.get_allowed_models()`、`ctx.api.get_allowed_tools()`、`ctx.api.get_allowed_knowledge_bases()` があり、この実行に許可されたリソースのコピーを返します。内容は `ctx.resources.models`、`ctx.resources.tools`、`ctx.resources.knowledge_bases` と同じです。
 
 ## データ専用コンテキスト

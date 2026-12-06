@@ -3,6 +3,7 @@
 import time
 from typing import Any
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain
+from langbot_plugin.api.proxies.langbot_api import resolve_send_message_timeout
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.api.entities.builtin.runner.interaction import (
     InteractionRequest,
@@ -67,6 +68,15 @@ class RunnerPlatformAPIMixin:
     async def call_platform_api(
         self, bot_uuid: str, action: str, params: dict[str, Any] | None = None
     ) -> Any:
+        return await self._call_platform_api(bot_uuid, action, params)
+
+    async def _call_platform_api(
+        self,
+        bot_uuid: str,
+        action: str,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> Any:
         response = await self._api.plugin_runtime_handler.call_action(
             PluginToRuntimeAction.CALL_PLATFORM_API,
             {
@@ -75,7 +85,7 @@ class RunnerPlatformAPIMixin:
                 "action": action,
                 "params": params or {},
             },
-            self._bounded_timeout(default=180.0),
+            self._bounded_timeout(default=180.0, requested=timeout),
         )
         return self._expect_key(
             response, "result", PluginToRuntimeAction.CALL_PLATFORM_API
@@ -87,8 +97,18 @@ class RunnerPlatformAPIMixin:
         target_type: str,
         target_id: str,
         message_chain: MessageChain,
+        *,
+        timeout: float | None = None,
     ) -> Any:
-        return await self.call_platform_api(
+        """Send a message through a bot granted to this run.
+
+        ``timeout`` matches ``LangBotAPIProxy.send_message``: it must be a
+        positive number when given and is still capped by the run deadline.
+        Omitted, the run default (180s) applies.
+        """
+        if timeout is not None:
+            timeout = resolve_send_message_timeout(timeout)
+        return await self._call_platform_api(
             bot_uuid,
             "send_message",
             {
@@ -96,6 +116,7 @@ class RunnerPlatformAPIMixin:
                 "target_id": target_id,
                 "message": message_chain.model_dump(mode="json"),
             },
+            timeout,
         )
 
     async def reply_message(

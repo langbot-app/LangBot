@@ -6,6 +6,9 @@ from langbot_plugin.api.proxies.runner.box import RunnerBoxAPIMixin
 
 from langbot_plugin.api.proxies.runner.common import AgentRunProxyBase
 from langbot_plugin.api.proxies.runner.context import RunnerContextAPIMixin
+from langbot_plugin.api.proxies.runner.installation import (
+    RunnerInstallationAPIMixin,
+)
 from langbot_plugin.api.proxies.runner.ledger import AgentRunLedgerAPIMixin
 from langbot_plugin.api.proxies.runner.resources import AgentRunResourceAPIMixin
 from langbot_plugin.api.proxies.runner.reply_stream import (
@@ -20,6 +23,7 @@ from langbot_plugin.api.proxies.runner.platform import RunnerPlatformAPIMixin
 class RunnerAPIProxy(
     RunnerBoxAPIMixin,
     RunnerPlatformAPIMixin,
+    RunnerInstallationAPIMixin,
     AgentRunReplyStreamAPIMixin,
     AgentRunResourceAPIMixin,
     RunnerContextAPIMixin,

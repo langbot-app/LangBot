@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import argparse
 import ast
+import base64
+import hashlib
 import inspect
 import re
 from pathlib import Path
@@ -36,10 +38,39 @@ class Host:
     def __init__(self):
         self.calls = []
         self.closed_streams = 0
+        self.artifacts = {}
+
+    def workspace_operation(self, data):
+        """Emulate the artifact.* Workspace operations used by the typed helpers."""
+        operation = data["operation_id"]
+        arguments = data["arguments"]
+        if operation == "artifact.create":
+            content = base64.b64decode(arguments["content_base64"])
+            metadata = {
+                "id": f"artifact-{len(self.artifacts) + 1}",
+                "name": arguments["filename"],
+                "mime_type": arguments["mime_type"],
+                "size": len(content),
+                "digest": hashlib.sha256(content).hexdigest(),
+                "source": "plugin",
+                "lifecycle": "temporary",
+            }
+            self.artifacts[metadata["id"]] = (metadata, content)
+            return {"ok": True, "result": metadata}
+        metadata, content = self.artifacts[arguments["artifact_id"]]
+        if operation == "artifact.read":
+            encoded = base64.b64encode(content[: arguments["max_bytes"]]).decode()
+            return {"ok": True, "result": {"metadata": metadata, "content_base64": encoded}}
+        if operation == "artifact.delete":
+            del self.artifacts[arguments["artifact_id"]]
+            return {"ok": True, "result": {"deleted": True}}
+        raise AssertionError(f"Unexpected Workspace operation: {operation}")
 
     async def call_action(self, action, data, timeout=15, **_options):
         name = action.value
         self.calls.append((name, data))
+        if name == "call_application_operation":
+            return self.workspace_operation(data)
         responses = {
             "invoke_llm": {
                 "message": {"role": "assistant", "content": "Hello!"},
@@ -128,6 +159,14 @@ def snippets(locale, page):
         end = source.index("\n### ", start + len(headings[0]))
         source = source[start:end] + source[source.index(headings[1]) :]
     return re.findall(r"^```python\n(.*?)^```", source, re.M | re.S)
+
+
+def without_comments(blocks):
+    """Comments are translated per locale; the code itself must match."""
+    return [
+        "\n".join(re.sub(r"\s+#(?![^\"']*[\"']).*$", "", line) for line in block.splitlines())
+        for block in blocks
+    ]
 
 
 def verify_context_reference():
@@ -229,7 +268,9 @@ async def main(pages):
     for page in pages:
         blocks = snippets("zh", page)
         for locale in ("en", "ja"):
-            assert blocks == snippets(locale, page), f"{page}: {locale} code differs"
+            assert without_comments(blocks) == without_comments(
+                snippets(locale, page)
+            ), f"{page}: {locale} code differs"
         for block in blocks:
             host = Host()
             ctx = context()
@@ -262,6 +303,8 @@ async def main(pages):
                 "collection_id": "collection",
                 "storage_path": "files/guide.pdf",
                 "bot_uuid": "bot",
+                "group_id": "docs-group",
+                "attachment": "att-1",
                 "print": lambda *args: None,
             }
             with bind_invocation(host, api):
@@ -305,7 +348,8 @@ async def main(pages):
                 assert ctx.log.await_count == 2
             total += 1
     print(
-        f"{total} API examples passed; all three locales have identical code. Host delivery is mocked."
+        f"{total} API examples passed; all three locales have identical code "
+        "(comments aside). Host delivery is mocked."
     )
 
 

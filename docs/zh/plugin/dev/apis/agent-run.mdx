@@ -342,6 +342,8 @@ Box 是否启用、何时创建以及如何复用，由运行器决定。获取�
 
 运行器执行期间，通过 `self.plugin` 发起的模型、工具、知识库、存储和平台调用会自动关联当前运行，并按 `ctx.resources` 再次校验，无需传入 `run_id`。处理函数结束后，不要继续在后台任务中使用本次上下文或这些运行关联调用。
 
+以下方法在运行中同样可以通过 `self.plugin` 或 `ctx.api` 调用，但它们不针对某次运行，因此按安装获得的[插件能力](/zh/plugin/dev/permissions#插件能力)授权，不受 `ctx.resources` 限制：`get_bots`、`get_bot_info`、`get_config_file`、`list_plugins_manifest`、`list_commands`、`vector_upsert`、`vector_search`、`vector_delete`、`vector_list`、`get_knowledge_file_stream`、`list_parsers` 和 `invoke_parser`。在运行中调用 `send_message` 也可以传 `timeout`，但不会超过本次运行的截止时间；不传时默认 180 秒。需要 `langbot-plugin` 0.7.31 及以上，更早的版本在运行中调用这些方法会报 `AttributeError`。
+
 `ctx.api` 是底层的运行级代理。普通组件代码应优先使用本页列出的 `ctx` 方法，并通过 `self.plugin` 调用 LangBot API。它额外提供三个同步方法 `ctx.api.get_allowed_models()`、`ctx.api.get_allowed_tools()` 和 `ctx.api.get_allowed_knowledge_bases()`，返回本次运行被授权的资源列表副本，内容与 `ctx.resources.models`、`ctx.resources.tools`、`ctx.resources.knowledge_bases` 相同。
 
 ## 数据型上下文

@@ -105,15 +105,20 @@ class _TracedRunAPI:
             lambda: self._api.call_platform_api(bot_uuid, action, params),
         )
 
-    async def send_message(self, bot_uuid, target_type, target_id, message_chain):
-        return await self.call_platform_api(
-            bot_uuid,
-            "send_message",
-            {
-                "target_type": target_type,
-                "target_id": target_id,
-                "message": message_chain.model_dump(mode="json"),
-            },
+    async def send_message(
+        self, bot_uuid, target_type, target_id, message_chain, *, timeout=None
+    ):
+        params = {
+            "target_type": target_type,
+            "target_id": target_id,
+            "message": message_chain.model_dump(mode="json"),
+        }
+        return await self._platform_call(
+            "platform_send_message",
+            {"bot_uuid": bot_uuid, **params},
+            lambda: self._api.send_message(
+                bot_uuid, target_type, target_id, message_chain, timeout=timeout
+            ),
         )
 
     async def reply_message(self, message_chain, quote_origin=False):

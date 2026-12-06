@@ -136,14 +136,25 @@ def create_mock_context(
 class TestRunnerAPIProxyRestrictedAPISurface:
     """Tests to verify RunnerAPIProxy does NOT expose unrestricted global APIs."""
 
-    def test_does_not_expose_get_bots(self):
-        """RunnerAPIProxy should NOT have get_bots method."""
+    def test_exposes_installation_apis_for_run_scoped_plugin_calls(self):
+        """Run-scoped plugin calls such as self.plugin.get_bots() resolve here.
+
+        These installation-level APIs are authorized by plugin capabilities
+        rather than frozen run resources; see test_runner_installation_api.py.
+        """
         ctx = create_mock_context()
         proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=MagicMock())
 
-        assert not hasattr(proxy, "get_bots"), (
-            "RunnerAPIProxy should not expose get_bots (use RunnerResult.action_requested)"
-        )
+        for name in (
+            "get_bots",
+            "get_bot_info",
+            "get_config_file",
+            "vector_upsert",
+            "vector_search",
+            "vector_delete",
+            "vector_list",
+        ):
+            assert callable(getattr(proxy, name, None)), name
 
     def test_standard_interaction_callback_round_trips(self):
         event = InteractionCallbackEvent(
@@ -255,24 +266,6 @@ class TestRunnerAPIProxyRestrictedAPISurface:
             "RunnerAPIProxy should expose get_tool_detail() for authorized function calling"
         )
 
-    def test_does_not_expose_vector_upsert(self):
-        """RunnerAPIProxy should NOT have vector_upsert method."""
-        ctx = create_mock_context()
-        proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=MagicMock())
-
-        assert not hasattr(proxy, "vector_upsert"), (
-            "RunnerAPIProxy should not expose vector_upsert (no vector resources defined)"
-        )
-
-    def test_does_not_expose_vector_search(self):
-        """RunnerAPIProxy should NOT have vector_search method."""
-        ctx = create_mock_context()
-        proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=MagicMock())
-
-        assert not hasattr(proxy, "vector_search"), (
-            "RunnerAPIProxy should not expose vector_search (no vector resources defined)"
-        )
-
     async def test_invoke_embedding_rejects_ungranted_model(self):
         ctx = create_mock_context()
         handler = MagicMock()
@@ -294,15 +287,6 @@ class TestRunnerAPIProxyRestrictedAPISurface:
         proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
         assert await proxy.list_knowledge_bases() == []
         handler.call_action.assert_not_called()
-
-    def test_does_not_expose_get_config_file(self):
-        """RunnerAPIProxy should NOT have get_config_file method."""
-        ctx = create_mock_context()
-        proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=MagicMock())
-
-        assert not hasattr(proxy, "get_config_file"), (
-            "RunnerAPIProxy should not expose get_config_file (use sandbox file tools)"
-        )
 
     def test_does_not_expose_get_file(self):
         """RunnerAPIProxy should NOT have Host file methods."""
