@@ -155,6 +155,35 @@ async def test_local_chroma_fts5_ranks_late_documents_without_insertion_truncati
 
 
 @pytest.mark.asyncio
+async def test_filtered_fulltext_finds_match_below_global_cutoff(tmp_path):
+    backend = _make_backend(tmp_path)
+    try:
+        for tag, text, count in [('excluded', 'needle needle', 500), ('included', 'unrelated', 499)]:
+            await backend.add_embeddings(
+                'docs',
+                [f'{tag}-{i}' for i in range(count)],
+                [[1.0, 0.0]] * count,
+                [{'tag': tag}] * count,
+                [text] * count,
+            )
+        await backend.add_embeddings(
+            'docs', ['target'], [[1.0, 0.0]], [{'tag': 'included'}], ['needle in a much longer document']
+        )
+
+        async def filtered_ids():
+            result = await backend.search(
+                'docs', [], k=1, search_type='full_text', query_text='needle', filter={'tag': 'included'}
+            )
+            return result['ids'][0]
+
+        assert await filtered_ids() == ['target']  # 500 allowed IDs
+        await backend.add_embeddings('docs', ['extra'], [[1.0, 0.0]], [{'tag': 'included'}], ['unrelated'])
+        assert await filtered_ids() == ['target']  # 501 allowed IDs
+    finally:
+        await backend.close()
+
+
+@pytest.mark.asyncio
 async def test_local_chroma_fts5_lazily_backfills_preexisting_collection(tmp_path):
     chroma_dir = tmp_path / 'chroma'
     raw_client = chromadb.PersistentClient(path=str(chroma_dir))
