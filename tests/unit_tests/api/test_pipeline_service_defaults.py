@@ -125,3 +125,74 @@ async def test_default_pipeline_config_hides_thinking_by_default():
 
     assert 'remove-think' not in config['output']['misc']
     assert config['ai']['runner_config'][local_agent.id] == {'timeout': 300, 'remove-think': True}
+
+
+@pytest.mark.asyncio
+async def test_new_chat_runner_defaults_hide_thinking_for_any_runner():
+    schema = [
+        {'name': 'api-key', 'type': 'string', 'default': ''},
+        {'name': 'remove-think', 'type': 'boolean', 'default': False},
+    ]
+    assert PipelineService.new_chat_runner_defaults(schema) == {'api-key': '', 'remove-think': True}
+    assert PipelineService.new_chat_runner_defaults(schema[:1]) == {'api-key': ''}
+
+
+async def _configure_local_agent(ap, ai):
+    from unittest.mock import AsyncMock
+
+    service = PipelineService(ap)
+    service.get_pipeline = AsyncMock(return_value={'config': {'ai': ai}, 'extensions_preferences': {}})
+    service.update_pipeline = AsyncMock()
+    ap.model_mgr = SimpleNamespace(get_model_by_uuid=AsyncMock())
+    await service.configure_local_agent('workspace-test', 'p1', 'm1', 'Help.', [])
+    return service.update_pipeline.await_args.args[2]['config']['ai']['runner_config']
+
+
+@pytest.mark.asyncio
+async def test_configure_local_agent_on_runnerless_chat_starts_from_new_chat_defaults():
+    """LANG-898: a Chat created before LocalAgent was installed, then configured
+    through pipeline.configure_local_agent, must still hide thinking."""
+    local_agent = make_runner(
+        'plugin:langbot-team/LocalAgent/default',
+        [
+            {'name': 'timeout', 'type': 'integer', 'default': 300},
+            {'name': 'remove-think', 'type': 'boolean', 'default': False},
+        ],
+    )
+    ap = SimpleNamespace(logger=FakeLogger(), runner_registry=FakeRegistry([local_agent]))
+
+    configs = await _configure_local_agent(ap, {'runner': {'id': '', 'expire-time': 0}, 'runner_config': {}})
+    local = configs[local_agent.id]
+    assert local['timeout'] == 300 and local['remove-think'] is True
+    assert local['model']['primary'] == 'm1'
+
+    # Registry unavailable: still hide thinking.
+    ap = SimpleNamespace(logger=FakeLogger(), runner_registry=None)
+    configs = await _configure_local_agent(ap, {'runner': {'id': ''}, 'runner_config': {}})
+    assert configs[local_agent.id]['remove-think'] is True
+
+
+@pytest.mark.asyncio
+async def test_configure_local_agent_keeps_existing_remove_think_choice():
+    runner_id = 'plugin:langbot-team/LocalAgent/default'
+    ap = SimpleNamespace(logger=FakeLogger(), runner_registry=FakeRegistry([]))
+    configs = await _configure_local_agent(
+        ap, {'runner': {'id': runner_id}, 'runner_config': {runner_id: {'remove-think': False}}}
+    )
+    assert configs[runner_id]['remove-think'] is False
+
+
+@pytest.mark.asyncio
+async def test_configure_local_agent_keeps_group_context():
+    from unittest.mock import AsyncMock
+
+    runner_id = 'plugin:langbot-team/LocalAgent/default'
+    ap = SimpleNamespace(logger=FakeLogger(), runner_registry=FakeRegistry([]), model_mgr=None)
+    service = PipelineService(ap)
+    ai = {'runner': {'id': runner_id, 'group-context': 'group'}, 'runner_config': {runner_id: {}}}
+    service.get_pipeline = AsyncMock(return_value={'config': {'ai': ai}, 'extensions_preferences': {}})
+    service.update_pipeline = AsyncMock()
+    ap.model_mgr = SimpleNamespace(get_model_by_uuid=AsyncMock())
+    await service.configure_local_agent('workspace-test', 'p1', 'm1', 'Help.', [])
+    runner = service.update_pipeline.await_args.args[2]['config']['ai']['runner']
+    assert runner == {'id': runner_id, 'group-context': 'group', 'expire-time': 0}

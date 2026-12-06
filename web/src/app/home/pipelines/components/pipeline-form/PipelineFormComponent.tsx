@@ -21,6 +21,7 @@ import { systemInfo } from '@/app/infra/http';
 import { GetPipelineResponseData, Pipeline } from '@/app/infra/entities/api';
 import { PipelineConfigTab } from '@/app/infra/entities/pipeline';
 import { getDefaultValues } from '@/app/home/components/dynamic-form/DynamicFormItemConfig';
+import { withNewChatRunnerDefaults } from '@/app/home/pipelines/new-chat-runner-defaults';
 import { Button } from '@/components/ui/button';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -522,7 +523,10 @@ const PipelineFormComponent = forwardRef<
         if (runnerStage) {
           nextValues.runner_config = {
             ...runnerConfigs,
-            [selectedRunner]: getDefaultValues(runnerStage.config),
+            [selectedRunner]: withNewChatRunnerDefaults(
+              getDefaultValues(runnerStage.config),
+              runnerStage.config,
+            ),
           };
         }
       }

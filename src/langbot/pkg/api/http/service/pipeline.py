@@ -57,6 +57,21 @@ class PipelineService:
     ) -> dict[str, typing.Any]:
         return {item['name']: item['default'] for item in config_schema if item.get('name') and 'default' in item}
 
+    @classmethod
+    def new_chat_runner_defaults(
+        cls,
+        config_schema: list[dict[str, typing.Any]],
+    ) -> dict[str, typing.Any]:
+        """Runner values for a newly created Chat: schema defaults, thinking hidden.
+
+        New Chats hide model thinking whatever the Runner schema declares; the
+        Runner config is the only place this setting lives (LANG-877).
+        """
+        values = cls._get_default_values_from_schema(config_schema)
+        if any(item.get('name') == 'remove-think' for item in config_schema):
+            values['remove-think'] = True
+        return values
+
     async def get_default_pipeline_config(
         self,
         context: TenantContext,
@@ -93,12 +108,7 @@ class PipelineService:
         runner_config = ai_config.setdefault('runner', {})
         runner_config['id'] = selected.id
         runner_config.setdefault('expire-time', 0)
-        runner_defaults = self._get_default_values_from_schema(selected.config_schema)
-        if 'remove-think' in runner_defaults:
-            # New Chats hide model thinking by default. The Runner config is the
-            # only place this setting lives.
-            runner_defaults['remove-think'] = True
-        ai_config['runner_config'] = {selected.id: runner_defaults}
+        ai_config['runner_config'] = {selected.id: self.new_chat_runner_defaults(selected.config_schema)}
         ai_config['runner_config'][selected.id] = await self.ap.llm_model_service.apply_default_model(
             context,
             selected.config_schema,
@@ -270,6 +280,17 @@ class PipelineService:
 
         return pipeline_data['uuid']
 
+    async def _new_chat_runner_values(self, context: TenantContext, runner_id: str) -> dict[str, typing.Any]:
+        registry = getattr(self.ap, 'runner_registry', None)
+        if registry is not None:
+            try:
+                descriptor = await registry.get(context, runner_id)
+            except Exception as exc:
+                self.ap.logger.warning(f'Failed to load Runner {runner_id} defaults: {exc}')
+            else:
+                return self.new_chat_runner_defaults(descriptor.config_schema)
+        return {'remove-think': True}
+
     async def configure_local_agent(
         self,
         context: TenantContext,
@@ -295,7 +316,12 @@ class PipelineService:
         ai = copy.deepcopy(section(pipeline['config'], 'ai'))
         runner = section(ai, 'runner')
         configs = section(ai, 'runner_config')
-        local = section(configs, runner_id)
+        if isinstance(configs.get(runner_id), dict):
+            local = configs[runner_id]
+        else:
+            # A Chat created before LocalAgent was installed has no LocalAgent
+            # values yet: start from the same defaults a new Chat gets.
+            local = await self._new_chat_runner_values(context, runner_id)
         model = section(local, 'model')
         local['model'] = {
             'primary': model_uuid,
@@ -304,7 +330,7 @@ class PipelineService:
         }
         local['prompt'] = [{'role': 'system', 'content': system_prompt}]
         local['knowledge-bases'] = knowledge_base_uuids
-        ai['runner'] = {'id': runner_id, 'expire-time': runner.get('expire-time', 0)}
+        ai['runner'] = {**runner, 'id': runner_id, 'expire-time': runner.get('expire-time', 0)}
         ai['runner_config'] = {**configs, runner_id: local}
         ai.pop('local-agent', None)
         update = {'config': {'ai': ai}}
