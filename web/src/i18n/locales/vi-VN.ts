@@ -1360,6 +1360,14 @@ const viVN = {
     mcpGlobalKeyNote:
       'Bạn cũng có thể đặt API key toàn cục trong config.yaml (api.global_api_key) để dùng mà không cần đăng nhập.',
     mcpClientConfigTitle: 'Ví dụ cấu hình MCP client',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'Dùng công cụ dòng lệnh lbctl với API key để quản lý bot, pipeline, Agent, mô hình và cơ sở tri thức từ terminal. Cũng phù hợp cho các AI agent như Claude Code và Codex.',
+    cliDownload: 'Tải LangBot CLI',
+    cliQuickStartTitle: 'Bắt đầu nhanh',
+    cliQuickStartDesc:
+      'Sau khi cài lbctl, đặt một API key ở trên vào biến môi trường để kết nối tới phiên bản này:',
+    cliCreatedKeyHint: 'Bạn cũng có thể dùng key này với LangBot CLI (lbctl).',
     webhooks: 'Webhooks',
     createWebhook: 'Tạo Webhook',
     webhookName: 'Tên Webhook',

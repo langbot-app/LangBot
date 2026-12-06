@@ -1388,6 +1388,15 @@ const esES = {
     mcpGlobalKeyNote:
       'También puedes definir una clave de API global en config.yaml (api.global_api_key) para usarla sin iniciar sesión.',
     mcpClientConfigTitle: 'Ejemplo de configuración de cliente MCP',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'Usa la herramienta de línea de comandos lbctl con una clave API para gestionar bots, pipelines, Agents, modelos y bases de conocimiento desde la terminal. También es ideal para agentes de IA como Claude Code y Codex.',
+    cliDownload: 'Descargar LangBot CLI',
+    cliQuickStartTitle: 'Inicio rápido',
+    cliQuickStartDesc:
+      'Después de instalar lbctl, guarda una clave API de arriba en una variable de entorno para conectarte a esta instancia:',
+    cliCreatedKeyHint:
+      'También puedes usar esta clave con LangBot CLI (lbctl).',
     webhooks: 'Webhooks',
     createWebhook: 'Crear Webhook',
     webhookName: 'Nombre del Webhook',

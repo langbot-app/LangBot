@@ -1284,6 +1284,14 @@ const zhHant = {
     mcpGlobalKeyNote:
       '也可在 config.yaml 中設定全域 API 金鑰（api.global_api_key），無需登入即可使用。',
     mcpClientConfigTitle: 'MCP 用戶端設定範例',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      '使用 lbctl 命令列工具，憑 API 金鑰在終端機中管理 Bot、流程、Agent、模型和知識庫，也適合交給 Claude Code、Codex 等 AI 助手呼叫。',
+    cliDownload: '下載 LangBot CLI',
+    cliQuickStartTitle: '快速開始',
+    cliQuickStartDesc:
+      '安裝 lbctl 後，將上方建立的 API 金鑰放入環境變數，即可連線目前實例：',
+    cliCreatedKeyHint: '這個金鑰也可以直接用於 LangBot CLI（lbctl）。',
     webhooks: 'Webhooks',
     createWebhook: '建立 Webhook',
     webhookName: 'Webhook 名稱',

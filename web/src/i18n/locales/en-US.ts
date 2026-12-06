@@ -1366,6 +1366,14 @@ const enUS = {
     mcpGlobalKeyNote:
       'You can also set a global API key in config.yaml (api.global_api_key) to use without logging in.',
     mcpClientConfigTitle: 'Example MCP client config',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'Use the lbctl command-line tool with an API key to manage bots, pipelines, Agents, models and knowledge bases from a terminal. It also works well for AI agents such as Claude Code and Codex.',
+    cliDownload: 'Download LangBot CLI',
+    cliQuickStartTitle: 'Quick start',
+    cliQuickStartDesc:
+      'After installing lbctl, put an API key from above in an environment variable to connect to this instance:',
+    cliCreatedKeyHint: 'You can also use this key with LangBot CLI (lbctl).',
     webhooks: 'Webhooks',
     createWebhook: 'Create Webhook',
     webhookName: 'Webhook Name',
