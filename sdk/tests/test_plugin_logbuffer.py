@@ -170,3 +170,21 @@ async def test_attach_stream_recovers_after_clipping_and_keeps_utf8():
     )
     assert (following["level"], following["text"]) == ("WARNING", next_line)
     assert buf.get_logs(limit=1, level="WARNING") == [following]
+
+
+@pytest.mark.anyio
+async def test_captures_output_tracks_reader_and_entries():
+    no_reader = PluginLogBuffer()
+    assert no_reader.captures_output is False
+    no_reader.add_entry("ERROR", "diagnostic")
+    assert no_reader.captures_output is True
+
+    reader = asyncio.StreamReader()
+    reader.feed_eof()
+    with_reader = PluginLogBuffer()
+    with_reader.start_reader(reader)
+    assert with_reader.captures_output is True
+    await asyncio.sleep(0)
+    with_reader.stop_reader()
+    # The process exited but its pane stays available.
+    assert with_reader.captures_output is True

@@ -3223,6 +3223,7 @@ const zhHant = {
     noReadme: '該插件沒有提供 README 文件',
     tabDocs: '文件',
     tabLogs: '日誌',
+    logsCount: '{{count}} 條',
     logsLevelAll: '全部級別',
     logsRefresh: '重新整理',
     logsAutoRefresh: '自動重新整理',

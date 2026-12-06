@@ -136,6 +136,10 @@ class FakePluginManager:
         self.calls.append(("get_plugin_logs", author, plugin_name, limit, level))
         return [{"level": level, "text": "ready"}]
 
+    async def get_plugin_logs_supported(self, author, plugin_name):
+        self.calls.append(("get_plugin_logs_supported", author, plugin_name))
+        return True
+
     async def notify_plugin_diagnostic(self, diagnostic):
         self.calls.append(("notify_plugin_diagnostic", diagnostic))
 
@@ -763,8 +767,14 @@ async def test_control_handler_get_plugin_logs_delegates_limit_and_level():
             },
         )
 
-    assert manager.calls == [("get_plugin_logs", "tester", "demo", 5, "INFO")]
-    assert response["data"] == {"logs": [{"level": "INFO", "text": "ready"}]}
+    assert manager.calls == [
+        ("get_plugin_logs", "tester", "demo", 5, "INFO"),
+        ("get_plugin_logs_supported", "tester", "demo"),
+    ]
+    assert response["data"] == {
+        "logs": [{"level": "INFO", "text": "ready"}],
+        "supported": True,
+    }
 
 
 async def test_control_handler_plugin_diagnostic_delegates_to_plugin_manager():

@@ -3467,6 +3467,7 @@ const ruRU = {
     noReadme: 'Этот плагин не предоставляет документацию README',
     tabDocs: 'Документация',
     tabLogs: 'Журналы',
+    logsCount: 'Строк: {{count}}',
     logsLevelAll: 'Все уровни',
     logsRefresh: 'Обновить',
     logsAutoRefresh: 'Автообновление',

@@ -3490,6 +3490,7 @@ const esES = {
     noReadme: 'Este plugin no proporciona documentación README',
     tabDocs: 'Documentación',
     tabLogs: 'Registros',
+    logsCount: '{{count}} líneas',
     logsLevelAll: 'Todos los niveles',
     logsRefresh: 'Actualizar',
     logsAutoRefresh: 'Auto-actualizar',

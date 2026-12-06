@@ -3237,6 +3237,18 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         with runtime_handler.installation_scope(binding):
             return await runtime_handler.get_plugin_logs(plugin_author, plugin_name, limit, level)
 
+    async def get_plugin_logs_snapshot(
+        self,
+        plugin_author: str,
+        plugin_name: str,
+        limit: int = 200,
+        level: str | None = None,
+    ) -> dict[str, Any]:
+        runtime_handler = self._runtime_handler()
+        binding = await self._target_binding(plugin_author, plugin_name)
+        with runtime_handler.installation_scope(binding):
+            return await runtime_handler.get_plugin_logs_snapshot(plugin_author, plugin_name, limit, level)
+
     async def get_plugin_assets(self, plugin_author: str, plugin_name: str, filepath: str) -> dict[str, Any]:
         runtime_handler = self._runtime_handler()
         binding = await self._target_binding(plugin_author, plugin_name)

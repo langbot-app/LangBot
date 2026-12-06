@@ -3451,6 +3451,7 @@ const jaJP = {
     noReadme: 'このプラグインはREADMEドキュメントを提供していません',
     tabDocs: 'ドキュメント',
     tabLogs: 'ログ',
+    logsCount: '{{count}} 件',
     logsLevelAll: 'すべてのレベル',
     logsRefresh: '更新',
     logsAutoRefresh: '自動更新',
