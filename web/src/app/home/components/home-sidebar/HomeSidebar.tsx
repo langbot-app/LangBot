@@ -74,6 +74,7 @@ import { Button } from '@/components/ui/button';
 import WorkspaceSwitcher, {
   OPEN_WORKSPACE_SETTINGS_EVENT,
 } from '@/app/home/components/workspace-settings/WorkspaceSwitcher';
+import WorkspacePlanBadge from '@/app/home/components/workspace-settings/WorkspacePlanBadge';
 const CloudPlansDialog = lazy(
   () => import('@/app/home/components/workspace-settings/CloudPlansDialog'),
 );
@@ -1896,7 +1897,7 @@ export default function HomeSidebar({
   const location = useLocation();
   const pathname = location.pathname;
   const [searchParams] = useSearchParams();
-  const { isMobile } = useSidebar();
+  const { isMobile, state: sidebarState } = useSidebar();
 
   useEffect(() => {
     handleRouteChange(pathname);
@@ -2188,100 +2189,170 @@ export default function HomeSidebar({
   return (
     <>
       <Sidebar collapsible="icon">
-        {/* Header: Logo using sidebar-07 team-switcher pattern */}
-        <SidebarHeader>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                size="lg"
-                className="cursor-default hover:bg-transparent active:bg-transparent"
-                tooltip="LangBot"
-              >
-                <img
-                  src={langbotIcon}
-                  alt="LangBot"
-                  className="size-8 rounded-lg"
-                />
-                <div className="grid flex-1 text-left text-sm leading-tight">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate font-semibold">LangBot</span>
-                    <Badge
-                      variant="secondary"
-                      className={`shrink-0 px-1 py-0 h-3.5 text-[0.55rem] font-medium ${
-                        systemInfo?.edition === 'cloud'
-                          ? 'border-transparent bg-blue-500 text-white'
-                          : ''
-                      }`}
+        {/* Header: sidebar-07 team-switcher pattern. With several Workspaces
+            (or on Cloud) the logo block itself is the Workspace switcher, so
+            the quick-action row below stays the only button row. */}
+        {showWorkspaceSwitcher ? (
+          <SidebarHeader>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <WorkspaceSwitcher
+                  side={
+                    sidebarState === 'collapsed' && !isMobile
+                      ? 'right'
+                      : 'bottom'
+                  }
+                  trigger={
+                    <SidebarMenuButton
+                      size="lg"
+                      tooltip={currentWorkspace?.workspace.name}
+                      aria-label={t('workspace.switchWorkspace')}
+                      data-testid="sidebar-workspace-switcher"
+                      className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
                     >
-                      {systemInfo?.edition === 'cloud'
-                        ? t('sidebar.editionCloud')
-                        : t('sidebar.editionCommunity')}
-                    </Badge>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {systemInfo?.edition !== 'cloud' &&
-                    changelogReleases.length > 0 ? (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        title={t('version.whatsNewInCurrent')}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setVersionDialogOpen(true);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
+                      <span className="relative shrink-0">
+                        <img
+                          src={langbotIcon}
+                          alt="LangBot"
+                          className="size-8 rounded-lg"
+                        />
+                        {hasNewVersion && (
+                          <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-sidebar bg-red-500" />
+                        )}
+                      </span>
+                      <div className="grid min-w-0 flex-1 text-left text-sm leading-tight">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate font-semibold">
+                            {currentWorkspace?.workspace.name}
+                          </span>
+                          {currentWorkspace?.workspace.source ===
+                            'cloud_projection' && (
+                            <span className="shrink-0 [&>*]:h-4 [&>*]:px-1 [&>*]:py-0 [&>*]:text-[0.6rem]">
+                              <WorkspacePlanBadge
+                                planName={currentWorkspace.plan_name}
+                              />
+                            </span>
+                          )}
+                        </div>
+                        <span className="truncate text-xs text-muted-foreground">
+                          LangBot{' '}
+                          {systemInfo?.edition === 'cloud'
+                            ? t('sidebar.editionCloud')
+                            : t('sidebar.editionCommunity')}
+                          {systemInfo?.version
+                            ? ` · ${systemInfo.version}`
+                            : ''}
+                        </span>
+                      </div>
+                      <ChevronsUpDown className="ml-auto size-4 shrink-0 text-muted-foreground" />
+                    </SidebarMenuButton>
+                  }
+                  footer={
+                    <>
+                      {currentWorkspace?.workspace.source ===
+                        'cloud_projection' && (
+                        <DropdownMenuItem
+                          className="gap-2 px-2"
+                          onClick={() => setCloudPlansOpen(true)}
+                        >
+                          <ArrowUp className="size-4" />
+                          {t('workspace.upgradePlan')}
+                        </DropdownMenuItem>
+                      )}
+                      {systemInfo?.edition !== 'cloud' &&
+                        (changelogReleases.length > 0 || hasNewVersion) && (
+                          <DropdownMenuItem
+                            className="gap-2 px-2"
+                            onClick={() => setVersionDialogOpen(true)}
+                          >
+                            <Sparkles className="size-4" />
+                            <span className="flex-1">
+                              {t('version.whatsNewInCurrent')}
+                            </span>
+                            {hasNewVersion && (
+                              <Badge className="h-4 bg-red-500 px-1 py-0 text-[0.6rem] text-white">
+                                {t('plugins.new')}
+                              </Badge>
+                            )}
+                          </DropdownMenuItem>
+                        )}
+                    </>
+                  }
+                />
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarHeader>
+        ) : (
+          <SidebarHeader>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  size="lg"
+                  className="cursor-default hover:bg-transparent active:bg-transparent"
+                  tooltip="LangBot"
+                >
+                  <img
+                    src={langbotIcon}
+                    alt="LangBot"
+                    className="size-8 rounded-lg"
+                  />
+                  <div className="grid flex-1 text-left text-sm leading-tight">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate font-semibold">LangBot</span>
+                      <Badge
+                        variant="secondary"
+                        className={`shrink-0 px-1 py-0 h-3.5 text-[0.55rem] font-medium ${
+                          systemInfo?.edition === 'cloud'
+                            ? 'border-transparent bg-blue-500 text-white'
+                            : ''
+                        }`}
+                      >
+                        {systemInfo?.edition === 'cloud'
+                          ? t('sidebar.editionCloud')
+                          : t('sidebar.editionCommunity')}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {systemInfo?.edition !== 'cloud' &&
+                      changelogReleases.length > 0 ? (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          title={t('version.whatsNewInCurrent')}
+                          onClick={(e) => {
                             e.stopPropagation();
                             setVersionDialogOpen(true);
-                          }
-                        }}
-                        className="truncate text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline cursor-pointer"
-                      >
-                        {systemInfo?.version}
-                      </span>
-                    ) : (
-                      <span className="truncate text-xs text-muted-foreground">
-                        {systemInfo?.version}
-                      </span>
-                    )}
-                    {hasNewVersion && (
-                      <Badge
-                        onClick={() => setVersionDialogOpen(true)}
-                        className="bg-red-500 hover:bg-red-600 text-white text-[0.55rem] px-1 py-0 h-3.5 cursor-pointer"
-                      >
-                        {t('plugins.new')}
-                      </Badge>
-                    )}
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setVersionDialogOpen(true);
+                            }
+                          }}
+                          className="truncate text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline cursor-pointer"
+                        >
+                          {systemInfo?.version}
+                        </span>
+                      ) : (
+                        <span className="truncate text-xs text-muted-foreground">
+                          {systemInfo?.version}
+                        </span>
+                      )}
+                      {hasNewVersion && (
+                        <Badge
+                          onClick={() => setVersionDialogOpen(true)}
+                          className="bg-red-500 hover:bg-red-600 text-white text-[0.55rem] px-1 py-0 h-3.5 cursor-pointer"
+                        >
+                          {t('plugins.new')}
+                        </Badge>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarHeader>
-
-        {showWorkspaceSwitcher && (
-          <div className="flex items-center gap-1 px-2 group-data-[collapsible=icon]:px-0">
-            <WorkspaceSwitcher className="min-w-0 flex-1 group-data-[collapsible=icon]:min-w-0 group-data-[collapsible=icon]:px-2" />
-            {currentWorkspace?.workspace.source === 'cloud_projection' && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="size-9 shrink-0 group-data-[collapsible=icon]:hidden"
-                    aria-label={t('workspace.upgradePlan')}
-                    onClick={() => setCloudPlansOpen(true)}
-                  >
-                    <ArrowUp className="size-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="right">
-                  {t('workspace.upgradePlan')}
-                </TooltipContent>
-              </Tooltip>
-            )}
-          </div>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarHeader>
         )}
 
         <SidebarQuickActions onOpenSettings={openSettings} />
