@@ -115,7 +115,9 @@ async def plugin_security_api(plugin_module):
             'expires_at': '2026-08-04T12:00:00Z',
         }
     )
-    application.plugin_connector.get_plugin_logs = AsyncMock(return_value=['private runtime line'])
+    application.plugin_connector.get_plugin_logs_snapshot = AsyncMock(
+        return_value={'logs': ['private runtime line'], 'supported': True}
+    )
     application.plugin_connector.set_plugin_config = AsyncMock()
 
     persistence_result = Mock()
@@ -267,7 +269,7 @@ async def test_viewer_cannot_read_plugin_runtime_logs(plugin_security_api):
 
     assert response.status_code == 403
     assert (await response.get_json())['code'] == 'permission_denied'
-    application.plugin_connector.get_plugin_logs.assert_not_awaited()
+    application.plugin_connector.get_plugin_logs_snapshot.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -51,6 +51,7 @@ class PluginLogBuffer:
         self._forwarded = 0
         self._suppressed = 0
         self._reader_task: asyncio.Task | None = None
+        self._had_reader = False
 
     def add_line(self, raw_line: str) -> None:
         """Parse and append a single raw stderr line to the buffer."""
@@ -121,6 +122,17 @@ class PluginLogBuffer:
         """Whether this buffer is currently reading a plugin stderr stream."""
         return self._reader_task is not None and not self._reader_task.done()
 
+    @property
+    def captures_output(self) -> bool:
+        """Whether this buffer has anything to show for its plugin.
+
+        True once a stderr reader was attached (even if the process has since
+        exited, its last lines stay viewable) or any entry was recorded.
+        Buffers for debug/WebSocket plugins and shared-worker slots never get
+        a reader, so they report False until a diagnostic is appended.
+        """
+        return self._had_reader or bool(self._buffer)
+
     def get_logs(
         self,
         limit: int = 200,
@@ -190,6 +202,7 @@ class PluginLogBuffer:
         """Spawn a background task reading the given stream into the buffer."""
         if self._reader_task is not None and not self._reader_task.done():
             return
+        self._had_reader = True
         self._reader_task = asyncio.create_task(self.attach_stream(stream))
 
     def stop_reader(self) -> None:

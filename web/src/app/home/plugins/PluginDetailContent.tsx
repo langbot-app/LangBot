@@ -166,6 +166,29 @@ export default function PluginDetailContent({ id }: { id: string }) {
     };
   }, [pluginAuthor, pluginName, loadAttempt]);
 
+  // Whether the runtime captures this plugin's output at all. Debug
+  // (WebSocket) plugins and shared-worker slots have no per-plugin stderr,
+  // so their logs tab would stay empty forever. `null` = runtime predates the
+  // flag; fall back to hiding logs for debug plugins only.
+  const [logsSupportedByRuntime, setLogsSupportedByRuntime] = useState<
+    boolean | null
+  >(null);
+  useEffect(() => {
+    let cancelled = false;
+    setLogsSupportedByRuntime(null);
+    httpClient
+      .getPluginLogs(pluginAuthor, pluginName, 1)
+      .then((res) => {
+        if (!cancelled && typeof res.supported === 'boolean') {
+          setLogsSupportedByRuntime(res.supported);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pluginAuthor, pluginName, panelsKey]);
+
   // Confirming permissions starts the plugin in the background; poll until it
   // is initialized instead of showing a half-loaded page until a manual refresh.
   async function reloadUntilMounted() {
@@ -377,6 +400,18 @@ export default function PluginDetailContent({ id }: { id: string }) {
   // Only a plugin that is not loaded at all is "starting"; once mounted its
   // own panels report their state (runtime: unmounted → mounted → initialized).
   const pluginReady = !awaitingPermission && pluginInfo.status !== 'unmounted';
+  const logsSupported = logsSupportedByRuntime ?? !pluginInfo.debug;
+
+  const docsPanel = pluginReady ? (
+    <PluginReadme
+      key={`readme-${panelsKey}`}
+      pluginAuthor={pluginAuthor}
+      pluginName={pluginName}
+    />
+  ) : (
+    <PluginNotReady awaitingPermission={awaitingPermission} />
+  );
+
   const hasWebhooks = pluginInfo.components.some(
     (component) => component.manifest.manifest.kind === 'Webhook',
   );
@@ -468,40 +503,41 @@ export default function PluginDetailContent({ id }: { id: string }) {
           </div>
           <div className="hidden w-px shrink-0 bg-border md:block" />
           <div className="flex min-w-0 flex-1 flex-col pb-6 md:min-h-0 md:overflow-hidden">
-            <Tabs defaultValue="docs" className="flex min-h-0 flex-1 flex-col">
-              <TabsList className="mb-2 shrink-0">
-                <TabsTrigger value="docs" className="flex-none px-4">
-                  {t('plugins.tabDocs')}
-                </TabsTrigger>
-                <TabsTrigger value="logs" className="flex-none px-4">
-                  {t('plugins.tabLogs')}
-                </TabsTrigger>
-              </TabsList>
-              <TabsContent
-                value="docs"
-                className="min-h-0 flex-1 md:overflow-y-auto md:overflow-x-hidden md:overscroll-none"
+            {logsSupported ? (
+              <Tabs
+                defaultValue="docs"
+                className="flex min-h-0 flex-1 flex-col"
               >
-                {pluginReady ? (
-                  <PluginReadme
-                    key={`readme-${panelsKey}`}
+                <TabsList className="mb-2 shrink-0">
+                  <TabsTrigger value="docs" className="flex-none px-4">
+                    {t('plugins.tabDocs')}
+                  </TabsTrigger>
+                  <TabsTrigger value="logs" className="flex-none px-4">
+                    {t('plugins.tabLogs')}
+                  </TabsTrigger>
+                </TabsList>
+                <TabsContent
+                  value="docs"
+                  className="min-h-0 flex-1 md:overflow-y-auto md:overflow-x-hidden md:overscroll-none"
+                >
+                  {docsPanel}
+                </TabsContent>
+                <TabsContent
+                  value="logs"
+                  className="min-h-0 flex-1 md:overflow-hidden"
+                >
+                  <PluginLogs
+                    key={`logs-${panelsKey}`}
                     pluginAuthor={pluginAuthor}
                     pluginName={pluginName}
                   />
-                ) : (
-                  <PluginNotReady awaitingPermission={awaitingPermission} />
-                )}
-              </TabsContent>
-              <TabsContent
-                value="logs"
-                className="min-h-0 flex-1 md:overflow-hidden"
-              >
-                <PluginLogs
-                  key={`logs-${panelsKey}`}
-                  pluginAuthor={pluginAuthor}
-                  pluginName={pluginName}
-                />
-              </TabsContent>
-            </Tabs>
+                </TabsContent>
+              </Tabs>
+            ) : (
+              <div className="min-h-0 flex-1 md:overflow-y-auto md:overflow-x-hidden md:overscroll-none">
+                {docsPanel}
+              </div>
+            )}
           </div>
         </div>
       </div>

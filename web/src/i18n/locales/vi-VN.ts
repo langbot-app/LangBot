@@ -3433,6 +3433,7 @@ const viVN = {
     noReadme: 'Plugin này không cung cấp tài liệu README',
     tabDocs: 'Tài liệu',
     tabLogs: 'Nhật ký',
+    logsCount: '{{count}} dòng',
     logsLevelAll: 'Tất cả cấp độ',
     logsRefresh: 'Làm mới',
     logsAutoRefresh: 'Tự động làm mới',

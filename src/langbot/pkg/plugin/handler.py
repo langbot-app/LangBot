@@ -3213,6 +3213,21 @@ class RuntimeConnectionHandler(handler.Handler):
         level: str | None = None,
     ) -> list[dict[str, Any]]:
         """Get recent log lines captured from the plugin's stderr."""
+        result = await self.get_plugin_logs_snapshot(plugin_author, plugin_name, limit, level)
+        return result['logs']
+
+    async def get_plugin_logs_snapshot(
+        self,
+        plugin_author: str,
+        plugin_name: str,
+        limit: int = 200,
+        level: str | None = None,
+    ) -> dict[str, Any]:
+        """Get recent log lines plus whether the runtime captures them at all.
+
+        ``supported`` is None when the runtime predates the flag; callers then
+        fall back to their own heuristics (e.g. hide logs for debug plugins).
+        """
         try:
             result = await self.call_action(
                 LangBotToRuntimeAction.GET_PLUGIN_LOGS,
@@ -3226,9 +3241,13 @@ class RuntimeConnectionHandler(handler.Handler):
             )
         except Exception:
             self.ap.logger.exception('Failed to read plugin logs for %s/%s', plugin_author, plugin_name)
-            return []
+            return {'logs': [], 'supported': None}
 
-        return result.get('logs', [])
+        supported = result.get('supported')
+        return {
+            'logs': result.get('logs', []),
+            'supported': supported if isinstance(supported, bool) else None,
+        }
 
     async def get_plugin_assets(self, plugin_author: str, plugin_name: str, filepath: str) -> dict[str, Any]:
         """Get plugin assets"""

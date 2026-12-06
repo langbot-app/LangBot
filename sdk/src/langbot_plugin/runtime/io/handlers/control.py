@@ -284,7 +284,12 @@ class ControlConnectionHandler(handler.Handler):
             logs = await self.context.plugin_mgr.get_plugin_logs(
                 author, plugin_name, limit=limit, level=level
             )
-            return handler.ActionResponse.success({"logs": logs})
+            supported = await self.context.plugin_mgr.get_plugin_logs_supported(
+                author, plugin_name
+            )
+            return handler.ActionResponse.success(
+                {"logs": logs, "supported": supported}
+            )
 
         @self.action(LangBotToRuntimeAction.GET_PLUGIN_ASSETS_FILE)
         async def get_plugin_assets_file(

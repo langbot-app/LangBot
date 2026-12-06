@@ -3241,6 +3241,7 @@ const zhHans = {
     noReadme: '该插件没有提供 README 文档',
     tabDocs: '文档',
     tabLogs: '日志',
+    logsCount: '{{count}} 条',
     logsLevelAll: '全部级别',
     logsRefresh: '刷新',
     logsAutoRefresh: '自动刷新',
