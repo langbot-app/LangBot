@@ -22,7 +22,6 @@ import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import LoadErrorState from '@/components/LoadErrorState';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import ProcessorDetailWorkbench from '@/app/home/components/processor-detail/ProcessorDetailWorkbench';
 import EntityTitleEditButton from '@/app/home/components/entity-basic-info/EntityTitleEditButton';
 import AgentDebugPanel from './components/AgentDebugPanel';
@@ -375,7 +374,7 @@ export default function PluginProcessorDetailContent({
   }
 
   const logsContent = (
-    <div className="flex h-full min-h-0 flex-col gap-4 p-4">
+    <div className="flex flex-col gap-4 p-4 lg:h-full lg:min-h-0">
       {failed && (
         <LoadErrorState
           compact
@@ -398,7 +397,7 @@ export default function PluginProcessorDetailContent({
           {t('agents.eventProcessor.refresh')}
         </Button>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[18rem_minmax(0,1fr)]">
         {runs.length > 0 && (
           <ProcessorRunList
             className="max-h-64 overflow-y-auto rounded-lg border lg:max-h-none lg:h-full"
@@ -419,7 +418,8 @@ export default function PluginProcessorDetailContent({
             }
           />
         )}
-        <ScrollArea className="min-h-0 flex-1">
+        {/* Phones scroll the page, not a box inside it (LANG-894). */}
+        <div className="min-w-0 lg:min-h-0 lg:overflow-y-auto">
           <div className="space-y-4 pr-2">
             {!selected ? (
               <Alert>
@@ -504,7 +504,7 @@ export default function PluginProcessorDetailContent({
               </>
             )}
           </div>
-        </ScrollArea>
+        </div>
       </div>
     </div>
   );

@@ -22,7 +22,6 @@ import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import EntityLoadState from '@/components/EntityLoadState';
 import ProcessorDetailWorkbench from '@/app/home/components/processor-detail/ProcessorDetailWorkbench';
 import EntityTitleEditButton from '@/app/home/components/entity-basic-info/EntityTitleEditButton';
@@ -236,7 +235,7 @@ export default function CommandProcessorDetailContent({
     .map((event) => event.data as CommandOutput);
 
   const logsContent = (
-    <div className="flex h-full min-h-0 flex-col gap-4 p-4">
+    <div className="flex flex-col gap-4 p-4 lg:h-full lg:min-h-0">
       <div className="flex shrink-0 items-center justify-between gap-2">
         <span className="text-sm font-medium">
           {t('agents.eventProcessor.runs')}{' '}
@@ -252,7 +251,7 @@ export default function CommandProcessorDetailContent({
           {t('agents.eventProcessor.refresh')}
         </Button>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[18rem_minmax(0,1fr)]">
         {runs.length > 0 && (
           <ProcessorRunList
             className="max-h-64 overflow-y-auto rounded-lg border lg:max-h-none lg:h-full"
@@ -273,7 +272,8 @@ export default function CommandProcessorDetailContent({
             }
           />
         )}
-        <ScrollArea className="min-h-0 flex-1">
+        {/* Phones scroll the page, not a box inside it (LANG-894). */}
+        <div className="min-w-0 lg:min-h-0 lg:overflow-y-auto">
           <div className="space-y-4 pr-2">
             {!selected ? (
               <Alert>
@@ -346,7 +346,7 @@ export default function CommandProcessorDetailContent({
               </>
             )}
           </div>
-        </ScrollArea>
+        </div>
       </div>
     </div>
   );

@@ -249,7 +249,7 @@ export default function AgentMonitoringTab({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col gap-4"
+      className="flex flex-col gap-4 lg:min-h-0 lg:flex-1"
       data-testid="agent-monitoring"
     >
       <div className="flex shrink-0 items-center justify-between gap-3">
@@ -275,9 +275,9 @@ export default function AgentMonitoringTab({
           onRetry={refresh}
         />
       )}
-      <div className="grid min-h-0 flex-1 gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
+      <div className="grid gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <section
-          className="flex min-h-0 min-w-0 flex-col gap-2"
+          className="flex min-w-0 flex-col gap-2 lg:min-h-0"
           aria-label={t('agents.eventProcessor.runs')}
         >
           <p className="text-sm font-medium">
@@ -345,7 +345,7 @@ export default function AgentMonitoringTab({
         </section>
         <section
           aria-label={t('agents.monitoring.execution')}
-          className="min-h-0 min-w-0 space-y-4 overflow-y-auto lg:pr-2"
+          className="min-w-0 space-y-4 lg:min-h-0 lg:overflow-y-auto lg:pr-2"
         >
           {loadingTrace ? (
             <p role="status">{t('common.loading')}</p>

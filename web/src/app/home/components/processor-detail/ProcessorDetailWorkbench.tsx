@@ -339,12 +339,16 @@ export default function ProcessorDetailWorkbench({
       {monitoring && (
         <TabsContent
           value="monitoring"
-          className={cn('mt-0 min-h-0 flex-1 overflow-hidden', canvas && 'p-4')}
+          className={cn(
+            // Phones scroll the whole log page; wide screens scroll inside it.
+            'mt-0 min-h-0 flex-1 overflow-y-auto lg:overflow-hidden',
+            canvas && 'p-4',
+          )}
         >
           <Card
             role="region"
             aria-label={monitoring.label}
-            className="h-full min-h-0 overflow-y-auto gap-0 p-4"
+            className="min-h-full gap-0 p-4 lg:h-full lg:min-h-0 lg:overflow-y-auto"
           >
             {monitoring.content}
           </Card>
