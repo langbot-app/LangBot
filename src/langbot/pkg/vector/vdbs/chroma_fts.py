@@ -341,48 +341,38 @@ class SQLiteFTSIndex:
         with self._lock:
             if not self.available or self._conn is None:
                 return []
-            if allowed_ids is not None:
-                if not allowed_ids:
-                    return []
-                if len(allowed_ids) <= _FTS_SQL_IN_LIMIT:
-                    placeholders = ','.join('?' for _ in allowed_ids)
-                    rows = self._conn.execute(
-                        f"""
-                        SELECT e.doc_id, bm25(fts_docs) AS score
-                        FROM fts_docs
-                        JOIN fts_entries e ON e.rowid = fts_docs.rowid
-                        WHERE fts_docs MATCH ? AND e.collection = ? AND e.doc_id IN ({placeholders})
-                        ORDER BY score ASC
-                        LIMIT ?
-                        """,
-                        [fts_query, collection, *allowed_ids, limit],
-                    ).fetchall()
-                    return [(doc_id, -float(score)) for doc_id, score in rows]
-                allowed_set = set(allowed_ids)
-                overfetch = max(limit * 20, 500)
+            if allowed_ids == []:
+                return []
+
+            predicate = ''
+            params: list[Any] = [fts_query, collection]
+            with self._conn:
+                if allowed_ids is not None:
+                    if len(allowed_ids) <= _FTS_SQL_IN_LIMIT:
+                        placeholders = ','.join('?' for _ in allowed_ids)
+                        predicate = f' AND e.doc_id IN ({placeholders})'
+                        params.extend(allowed_ids)
+                    else:
+                        # A connection-local table avoids SQLite's bound-parameter limit.
+                        self._conn.execute(
+                            'CREATE TEMP TABLE IF NOT EXISTS fts_allowed_ids (doc_id TEXT PRIMARY KEY) WITHOUT ROWID'
+                        )
+                        self._conn.executemany(
+                            'INSERT OR IGNORE INTO fts_allowed_ids VALUES (?)', ((doc_id,) for doc_id in allowed_ids)
+                        )
+                        predicate = ' AND e.doc_id IN (SELECT doc_id FROM fts_allowed_ids)'
+
                 rows = self._conn.execute(
-                    """
+                    f"""
                     SELECT e.doc_id, bm25(fts_docs) AS score
                     FROM fts_docs
                     JOIN fts_entries e ON e.rowid = fts_docs.rowid
-                    WHERE fts_docs MATCH ? AND e.collection = ?
+                    WHERE fts_docs MATCH ? AND e.collection = ?{predicate}
                     ORDER BY score ASC
                     LIMIT ?
                     """,
-                    (fts_query, collection, overfetch),
+                    [*params, limit],
                 ).fetchall()
-                filtered = [(doc_id, -float(score)) for doc_id, score in rows if doc_id in allowed_set]
-                return filtered[:limit]
-
-            rows = self._conn.execute(
-                """
-                SELECT e.doc_id, bm25(fts_docs) AS score
-                FROM fts_docs
-                JOIN fts_entries e ON e.rowid = fts_docs.rowid
-                WHERE fts_docs MATCH ? AND e.collection = ?
-                ORDER BY score ASC
-                LIMIT ?
-                """,
-                (fts_query, collection, limit),
-            ).fetchall()
+                if allowed_ids is not None and len(allowed_ids) > _FTS_SQL_IN_LIMIT:
+                    self._conn.execute('DELETE FROM fts_allowed_ids')
             return [(doc_id, -float(score)) for doc_id, score in rows]
