@@ -5,7 +5,9 @@ import { toast } from 'sonner';
 import {
   Copy,
   Check,
+  Download,
   KeyRound,
+  SquareTerminal,
   Trash2,
   Plus,
   Webhook as WebhookIcon,
@@ -43,6 +45,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import * as AlertDialogPrimitive from '@radix-ui/react-alert-dialog';
 import { backendClient } from '@/app/infra/http';
+import { getBackendBaseUrl } from '@/app/infra/http/backendUrl';
 import {
   PanelLoading,
   PanelToolbar,
@@ -76,6 +79,17 @@ interface Webhook {
   created_at: string;
 }
 
+// Official LangBot CLI (lbctl) download page on langbot.app (zh / en / ja).
+export function getCliDownloadUrl(language: string | undefined): string {
+  const lang = (language || '').toLowerCase();
+  const locale = lang.startsWith('zh')
+    ? 'zh'
+    : lang.startsWith('ja')
+      ? 'ja'
+      : 'en';
+  return `https://langbot.app/${locale}/cli`;
+}
+
 interface ApiIntegrationPanelProps {
   // True when this panel is the active section and the dialog is open.
   active: boolean;
@@ -84,7 +98,7 @@ interface ApiIntegrationPanelProps {
 export default function ApiIntegrationPanel({
   active,
 }: ApiIntegrationPanelProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [activeTab, setActiveTab] = useState('apikeys');
   const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
   const [webhooks, setWebhooks] = useState<Webhook[]>([]);
@@ -111,6 +125,16 @@ export default function ApiIntegrationPanel({
   // the MCP server at /mcp on the same host/port as the HTTP API + web UI.
   const mcpEndpoint =
     typeof window !== 'undefined' ? `${window.location.origin}/mcp` : '/mcp';
+
+  // LangBot CLI quick start: the Service API lives on the backend base URL.
+  const cliDownloadUrl = getCliDownloadUrl(i18n.language);
+  const cliEndpoint =
+    typeof window !== 'undefined'
+      ? getBackendBaseUrl()
+      : 'http://localhost:5300';
+  const cliQuickStart = `export LANGBOT_API_KEY='<your-api-key>'
+lbctl --endpoint ${cliEndpoint} whoami
+lbctl --endpoint ${cliEndpoint} bot list`;
 
   // 清理 body 样式，防止嵌套对话框关闭后页面无法交互
   useEffect(() => {
@@ -368,6 +392,55 @@ export default function ApiIntegrationPanel({
               </Table>
             )}
           </SettingsGroup>
+
+          <SettingsGroup
+            title={t('common.cliTitle')}
+            description={t('common.cliHint')}
+            actions={
+              <Button variant="outline" size="sm" className="gap-2" asChild>
+                <a
+                  href={cliDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Download className="size-4" />
+                  {t('common.cliDownload')}
+                </a>
+              </Button>
+            }
+          >
+            <div className="space-y-2 px-4 py-3.5">
+              <div className="flex items-center gap-2">
+                <SquareTerminal className="size-4 text-muted-foreground" />
+                <p className="text-sm font-medium">
+                  {t('common.cliQuickStartTitle')}
+                </p>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {t('common.cliQuickStartDesc')}
+              </p>
+              <div className="relative">
+                <pre className="overflow-auto rounded-md bg-muted py-2 pl-3 pr-11 text-xs">
+                  {cliQuickStart}
+                </pre>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="absolute right-1 top-1 size-7"
+                  type="button"
+                  onClick={() => handleCopyKey(cliQuickStart)}
+                  title={t('common.copy')}
+                  aria-label={t('common.copy')}
+                >
+                  {copiedKey === cliQuickStart ? (
+                    <Check className="size-3.5 text-green-600" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )}
+                </Button>
+              </div>
+            </div>
+          </SettingsGroup>
         </TabsContent>
 
         {/* Webhooks Tab */}
@@ -576,6 +649,17 @@ Authorization: Bearer <your-api-key>`}
                 </Button>
               </div>
             </div>
+            <p className="text-xs text-muted-foreground">
+              {t('common.cliCreatedKeyHint')}{' '}
+              <a
+                href={cliDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-primary underline-offset-4 hover:underline"
+              >
+                {t('common.cliDownload')}
+              </a>
+            </p>
           </div>
           <DialogFooter>
             <Button onClick={() => setCreatedKey(null)}>

@@ -1337,6 +1337,14 @@ const thTH = {
     mcpGlobalKeyNote:
       'คุณยังตั้ง API key ส่วนกลางใน config.yaml (api.global_api_key) เพื่อใช้โดยไม่ต้องเข้าสู่ระบบได้',
     mcpClientConfigTitle: 'ตัวอย่างการตั้งค่าไคลเอนต์ MCP',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'ใช้เครื่องมือบรรทัดคำสั่ง lbctl กับ API Key เพื่อจัดการบอท ไปป์ไลน์ Agent โมเดล และฐานความรู้จากเทอร์มินัล และเหมาะกับเอเจนต์ AI อย่าง Claude Code และ Codex',
+    cliDownload: 'ดาวน์โหลด LangBot CLI',
+    cliQuickStartTitle: 'เริ่มต้นอย่างรวดเร็ว',
+    cliQuickStartDesc:
+      'หลังติดตั้ง lbctl ให้ใส่ API Key จากด้านบนในตัวแปรสภาพแวดล้อมเพื่อเชื่อมต่อกับอินสแตนซ์นี้:',
+    cliCreatedKeyHint: 'คุณสามารถใช้คีย์นี้กับ LangBot CLI (lbctl) ได้ด้วย',
     webhooks: 'Webhooks',
     createWebhook: 'สร้าง Webhook',
     webhookName: 'ชื่อ Webhook',

@@ -1370,6 +1370,14 @@ const jaJP = {
     mcpGlobalKeyNote:
       'config.yaml にグローバル API キー（api.global_api_key）を設定すると、ログインなしで使用できます。',
     mcpClientConfigTitle: 'MCP クライアント設定の例',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'コマンドラインツール lbctl と API キーで、ターミナルから Bot、パイプライン、Agent、モデル、ナレッジベースを管理できます。Claude Code や Codex などの AI エージェントからの利用にも向いています。',
+    cliDownload: 'LangBot CLI をダウンロード',
+    cliQuickStartTitle: 'クイックスタート',
+    cliQuickStartDesc:
+      'lbctl をインストールしたら、上で作成した API キーを環境変数に設定して、このインスタンスに接続します：',
+    cliCreatedKeyHint: 'このキーは LangBot CLI（lbctl）でもそのまま使えます。',
     webhooks: 'Webhooks',
     createWebhook: 'Webhook を作成',
     webhookName: 'Webhook 名',

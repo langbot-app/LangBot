@@ -1374,6 +1374,14 @@ const ruRU = {
     mcpGlobalKeyNote:
       'Также можно задать глобальный API-ключ в config.yaml (api.global_api_key), чтобы использовать его без входа.',
     mcpClientConfigTitle: 'Пример конфигурации клиента MCP',
+    cliTitle: 'LangBot CLI',
+    cliHint:
+      'Инструмент командной строки lbctl с API-ключом позволяет управлять ботами, пайплайнами, Agent, моделями и базами знаний из терминала. Подходит и для ИИ-агентов, таких как Claude Code и Codex.',
+    cliDownload: 'Скачать LangBot CLI',
+    cliQuickStartTitle: 'Быстрый старт',
+    cliQuickStartDesc:
+      'После установки lbctl сохраните API-ключ из списка выше в переменной окружения, чтобы подключиться к этому экземпляру:',
+    cliCreatedKeyHint: 'Этот ключ можно использовать и в LangBot CLI (lbctl).',
     webhooks: 'Вебхуки',
     createWebhook: 'Создать вебхук',
     webhookName: 'Имя вебхука',
