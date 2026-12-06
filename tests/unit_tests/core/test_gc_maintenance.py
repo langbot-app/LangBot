@@ -158,3 +158,22 @@ def test_invalid_intervals_are_rejected(value):
         GarbageCollectionMaintainer(freeze_after_seconds=value)
     with pytest.raises(ValueError):
         GarbageCollectionMaintainer(collect_interval_seconds=value)
+
+
+def test_collect_once_invokes_trim_memory_and_tolerates_trim_errors():
+    calls = []
+    maintainer = GarbageCollectionMaintainer(
+        collect=lambda generation: calls.append(('collect', generation)) or 4,
+        trim_memory=lambda: calls.append(('trim', None)) or True,
+    )
+
+    assert maintainer.collect_once() == 4
+    assert calls == [('collect', 2), ('trim', None)]
+    assert maintainer.snapshot()['trims_total'] == 1
+
+    failing_maintainer = GarbageCollectionMaintainer(
+        collect=lambda generation: 2,
+        trim_memory=Mock(side_effect=RuntimeError('trim unsupported')),
+    )
+    assert failing_maintainer.collect_once() == 2
+    assert failing_maintainer.snapshot()['trims_total'] == 0

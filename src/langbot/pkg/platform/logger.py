@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import typing
 import mimetypes
 import time
@@ -91,38 +92,31 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
         self.owner = owner
         self.logs = []
         self.seq_id_inc = 0
+        self._lock = asyncio.Lock()
 
     async def get_logs(self, from_seq_id: int, max_count: int) -> typing.Tuple[list[EventLog], int]:
-        """
-        获取日志，从 from_seq_id 开始获取 max_count 条历史日志
-
-        Args:
-            from_seq_id: 起始序号，-1 表示末尾
-            max_count: 最大数量
-
-        Returns:
-            Tuple[list[EventLog], int]: 日志列表，日志总数
-        """
-        if len(self.logs) == 0:
+        """Return up to ``max_count`` historical logs ending at ``from_seq_id``."""
+        logs = list(self.logs)
+        if len(logs) == 0:
             return [], 0
 
         if from_seq_id <= -1:
-            from_seq_id = self.logs[-1].seq_id
+            from_seq_id = logs[-1].seq_id
 
-        min_seq_id_in_logs = self.logs[0].seq_id
-        max_seq_id_in_logs = self.logs[-1].seq_id
+        min_seq_id_in_logs = logs[0].seq_id
+        max_seq_id_in_logs = logs[-1].seq_id
 
-        if from_seq_id < min_seq_id_in_logs:  # 需要的整个范围都已经被删除
-            return [], len(self.logs)
+        if from_seq_id < min_seq_id_in_logs:  # Requested range was already evicted
+            return [], len(logs)
 
         if (
             from_seq_id > max_seq_id_in_logs and from_seq_id - max_count > max_seq_id_in_logs
-        ):  # 需要的整个范围都还没生成
-            return [], len(self.logs)
+        ):  # Requested range has not been generated yet
+            return [], len(logs)
 
         end_index = 1
 
-        for i, log in enumerate(self.logs):
+        for i, log in enumerate(logs):
             if log.seq_id >= from_seq_id:
                 end_index = i + 1
                 break
@@ -130,20 +124,42 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
         start_index = max(0, end_index - max_count)
 
         if max_count > 0:
-            return self.logs[start_index:end_index], len(self.logs)
+            return logs[start_index:end_index], len(logs)
         else:
-            return [], len(self.logs)
+            return [], len(logs)
+
+    @staticmethod
+    async def _read_image_bytes(img: platform_message.Image) -> tuple[bytes, str]:
+        """Read image bytes without sending local ``file://`` URLs to httpx."""
+        url = str(img.url) if img.url else ''
+        if url.startswith(('http://', 'https://')):
+            return await img.get_bytes()
+        if img.base64:
+            return await platform_message.Image(base64=img.base64).get_bytes()
+        local_path = str(img.path) if img.path else (url[7:] if url.startswith('file://') else '')
+        if local_path:
+            data, default_mime = await platform_message.Image(path=local_path).get_bytes()
+            guessed_mime = mimetypes.guess_type(local_path)[0]
+            return data, guessed_mime or default_mime
+        return await img.get_bytes()
+
+    async def _delete_evicted_images(self, evicted: list[EventLog]) -> None:
+        for entry in evicted:
+            for image_key in entry.images or []:
+                await self.ap.storage_mgr.delete_scoped_object_key(
+                    self.execution_context,
+                    image_key,
+                    expected_owner_type='bot_log',
+                )
 
     async def _truncate_logs(self):
-        if len(self.logs) > MAX_LOG_COUNT:
-            for i in range(DELETE_COUNT_PER_TIME):
-                for image_key in self.logs[i].images or []:
-                    await self.ap.storage_mgr.delete_scoped_object_key(
-                        self.execution_context,
-                        image_key,
-                        expected_owner_type='bot_log',
-                    )
-            self.logs = self.logs[DELETE_COUNT_PER_TIME:]
+        evicted: list[EventLog] = []
+        async with self._lock:
+            if len(self.logs) > MAX_LOG_COUNT:
+                evicted = self.logs[:DELETE_COUNT_PER_TIME]
+                self.logs = self.logs[DELETE_COUNT_PER_TIME:]
+        if evicted:
+            await self._delete_evicted_images(evicted)
 
     async def _add_log(
         self,
@@ -171,7 +187,7 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
                 message_session_id = str(message_session_id)
 
             for img in images:
-                img_bytes, mime_type = await img.get_bytes()
+                img_bytes, mime_type = await self._read_image_bytes(img)
                 extension = mimetypes.guess_extension(mime_type)
                 if extension is None:
                     extension = '.jpg'
@@ -185,20 +201,26 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
                 )
                 image_keys.append(image_key)
 
-            self.logs.append(
-                EventLog(
-                    seq_id=self.seq_id_inc,
-                    timestamp=int(time.time()),
-                    level=level,
-                    text=text,
-                    images=image_keys,
-                    message_session_id=message_session_id,
-                    metadata=metadata,
+            evicted: list[EventLog] = []
+            async with self._lock:
+                self.logs.append(
+                    EventLog(
+                        seq_id=self.seq_id_inc,
+                        timestamp=int(time.time()),
+                        level=level,
+                        text=text,
+                        images=image_keys,
+                        message_session_id=message_session_id,
+                        metadata=metadata,
+                    )
                 )
-            )
-            self.seq_id_inc += 1
+                self.seq_id_inc += 1
+                if len(self.logs) > MAX_LOG_COUNT:
+                    evicted = self.logs[:DELETE_COUNT_PER_TIME]
+                    self.logs = self.logs[DELETE_COUNT_PER_TIME:]
 
-            await self._truncate_logs()
+            if evicted:
+                await self._delete_evicted_images(evicted)
 
         except Exception as e:
             if not no_throw:

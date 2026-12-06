@@ -23,6 +23,7 @@ services:
     restart: on-failure
     environment:
       - TZ=Asia/Shanghai
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
       # Optional. Leave unset on both OSS services, or set the same value on
       # both to protect the control WebSocket. Generate with: openssl rand -hex 32
       - LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN=${LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN:-}
@@ -107,6 +108,7 @@ services:
     restart: on-failure
     environment:
       - TZ=Asia/Shanghai
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
       # Optional. Leave unset on both OSS services, or match plugin Runtime.
       - LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN=${LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN:-}
       # When set, this must match langbot_box. If both ends leave it unset,
