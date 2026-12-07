@@ -1,0 +1,132 @@
+src/langbot/pkg/utils/execution_lease.py
+  s_91e8d5ffbb1da0::t_306a5779b5a083 99-102,331-332
+  s_91e8d5ffbb1da0::t_152bf11b63c7e6 271
+  s_91e8d5ffbb1da0::t_28a614fb4014a8 26,31,58-61,77,88-98,103-121,124-126,249
+  s_91e8d5ffbb1da0::t_6f309583eb6ef2 169
+  s_91e8d5ffbb1da0::t_74257e0a41ba9f 38,167
+  s_91e8d5ffbb1da0::t_4f358a5d749e0b 206-207,221,229-230,251,324-325,329
+  s_91e8d5ffbb1da0::t_537a357422772c 83-86
+  s_91e8d5ffbb1da0::t_6052fc7a8a3d9e 80-82,189-197,201-202,211-219,225-226
+  s_91e8d5ffbb1da0::t_fe8c90d8b5bd32 168,170
+  s_91e8d5ffbb1da0::t_61b3af854d2647 27,78-79,122-123
+  s_91e8d5ffbb1da0::t_93ce47a2b47818 35,62-76,87,185-188,198-200,203-205,208-210,220,222-224,227-228,232,272-274
+  s_91e8d5ffbb1da0::t_2de00654ffa265 231
+src/langbot/pkg/agent/runner/run_recovery.py
+  s_91e8d5ffbb1da0::t_28a614fb4014a8 20,278-279
+tests/unit_tests/agent/test_event_log_transcript.py
+  s_91e8d5ffbb1da0::t_e57d4d70371841 99
+  s_91e8d5ffbb1da0::t_a912c698b0677e 76,84-96,98,100-101,106,114-127,129-132
+  s_91e8d5ffbb1da0::t_fe8c90d8b5bd32 650-685
+tests/unit_tests/persistence/test_write_admission.py
+  s_91e8d5ffbb1da0::t_537a357422772c 4,265,274-314
+  s_91e8d5ffbb1da0::t_61b3af854d2647 10,121,150,152-198,200-202,204-210
+  s_91e8d5ffbb1da0::t_fe8c90d8b5bd32 151,199,203
+  s_91e8d5ffbb1da0::t_f1d8c6e3e4b364 136-149
+  s_91e8d5ffbb1da0::t_6052fc7a8a3d9e 211-264,266-273
+  s_91e8d5ffbb1da0::t_2ffae21695a0c6 74-76
+  s_91e8d5ffbb1da0::t_1614efa9252c18 1-3,5-9,11-73,77-120,122-135
+src/langbot/pkg/persistence/dialect.py
+  s_91e8d5ffbb1da0::t_614b27f447cc0a 17
+  s_91e8d5ffbb1da0::t_a912c698b0677e 18-19
+src/langbot/pkg/persistence/write_admission.py
+  s_91e8d5ffbb1da0::t_2ffae21695a0c6 274-283
+  s_91e8d5ffbb1da0::t_301efc821cf33f 5,10,12,17,141-142,145,147-153,157-158,207,221-235,253,255-256,261,268,273,285,291,309-313,315,317-318,321,339,358,360,362
+  s_91e8d5ffbb1da0::t_f1d8c6e3e4b364 1,286-290
+  s_91e8d5ffbb1da0::t_6052fc7a8a3d9e 215-216,219,293-296,324,329,331,333,349,351
+  s_91e8d5ffbb1da0::t_1e51c9f1d51316 242,249,352-357
+  s_91e8d5ffbb1da0::t_61b3af854d2647 330
+  s_91e8d5ffbb1da0::t_1614efa9252c18 8,314,334-336
+  s_91e8d5ffbb1da0::t_28a614fb4014a8 263,265-267
+  s_91e8d5ffbb1da0::t_306a5779b5a083 247
+  s_91e8d5ffbb1da0::t_6f309583eb6ef2 4,15,132,137-138,143-144,154-156,159-175,179,183,193-198,200-201,204-206,208-211,217,220,254,270,284,292,297,301-308,319-320,340-341,359,361
+  s_91e8d5ffbb1da0::t_bccfe334b0d5f3 176-178,180-182,184-192,199,202-203,212-214,218,298-300,337-338,342-343
+  s_91e8d5ffbb1da0::t_c3f7aea86346ee 11,146,238-239,241,243-246,248,250-252,257-260,262,264,269,271-272,316,322-323,344-348
+  s_6913cbf6eca578::t_0083fe6ad9f12b 236-237,240,325-328,332,350
+tests/integration/persistence/test_sqlite_run_ledger_consistency.py
+  s_91e8d5ffbb1da0::t_8f865533cf5d2c 17,76,83-84
+  s_91e8d5ffbb1da0::t_2ffae21695a0c6 1-5,7-13,16,20-26,28-31,33-49,68-75,77-82,91-92
+  s_91e8d5ffbb1da0::t_1e51c9f1d51316 18
+  s_91e8d5ffbb1da0::t_fe8c90d8b5bd32 59-61,65-67
+  s_91e8d5ffbb1da0::t_5ce2a231c687e8 85-90
+  s_91e8d5ffbb1da0::t_61b3af854d2647 6,19,27,32,57-58,62-64
+  s_91e8d5ffbb1da0::t_6a2bbc116b99aa 14-15,50-56
+tests/unit_tests/agent/test_runner_ledger_hardening.py
+  s_91e8d5ffbb1da0::t_61b3af854d2647 17,362-366,373,375,382-386,388-395
+  s_91e8d5ffbb1da0::t_2ffae21695a0c6 332-344
+  s_91e8d5ffbb1da0::t_614b27f447cc0a 19,345-346,350-361
+  s_91e8d5ffbb1da0::t_6f309583eb6ef2 387
+  s_6913cbf6eca578::t_0083fe6ad9f12b 419-433
+  s_91e8d5ffbb1da0::t_6a2bbc116b99aa 18,347-349,367-372
+  s_91e8d5ffbb1da0::t_6052fc7a8a3d9e 396-413,415-418,434-441
+  s_91e8d5ffbb1da0::t_4f358a5d749e0b 414
+  s_91e8d5ffbb1da0::t_fe8c90d8b5bd32 374,376-381
+src/langbot/pkg/agent/runner/orchestrator.py
+  s_6913cbf6eca578::t_0083fe6ad9f12b 647
+  s_91e8d5ffbb1da0::t_6f79bf4c07e530 63,435-443,487-492,499,501-503,507-510,627-631,648-654,662-667,796-802,1379-1380
+  s_91e8d5ffbb1da0::t_fe8c90d8b5bd32 879-886,1382-1389
+  s_91e8d5ffbb1da0::t_614b27f447cc0a 27,815,819,875
+  s_91e8d5ffbb1da0::t_93ce47a2b47818 52,622
+  s_91e8d5ffbb1da0::t_6052fc7a8a3d9e 897-899
+  s_91e8d5ffbb1da0::t_28a614fb4014a8 51,677,765,807,817,843,876-878,887,890,1369,1381,1390
+  s_91e8d5ffbb1da0::t_6f309583eb6ef2 413-416,420,896
+  s_91e8d5ffbb1da0::t_74257e0a41ba9f 417-419,421,425-431,433-434,486,498,505-506,626,661
+  s_91e8d5ffbb1da0::t_9442692a9059e9 623-624
+src/langbot/pkg/agent/runner/event_log_store.py
+  s_91e8d5ffbb1da0::t_b6cd2f6ad84523 141,146,268,311,317,366,403,417,453,584
+  s_91e8d5ffbb1da0::t_2ffae21695a0c6 142-145,267,305-310,316,347-353,365,400-402,416,447-452,583,590-595
+  s_91e8d5ffbb1da0::t_a912c698b0677e 16
+  s_91e8d5ffbb1da0::t_a2782b8708572a 596
+tests/integration/persistence/test_runner_timestamps_postgres.py
+  s_91e8d5ffbb1da0::t_306a5779b5a083 320-325,331-338,345,347-353
+  s_91e8d5ffbb1da0::t_6052fc7a8a3d9e 354-381
+  s_91e8d5ffbb1da0::t_1e51c9f1d51316 326-330,339-344,346
+src/langbot/pkg/agent/runner/persistent_state_store.py
+  s_ffa2aec0c1decd::t_d8ddffb57be1ce 27,241-243,266,322-324,347,361-362,367
+  s_ffa2aec0c1decd::t_38d696c37a7d8d 368
+src/langbot/pkg/agent/runner/run_ledger_store.py
+  s_91e8d5ffbb1da0::t_b6cd2f6ad84523 133-137,164-165,168,193,195-204,206,222-223,264,266-270,281-282,290,292-296,309-310,324,326-330,345,370-371,388-389,392-393,396,400,405,409,436,438-439,441,444,483-484,508-509,522-523,561,565,568-569,571-575,598-599,607,609-613,628-629,659,661-665,672-673,682,714,716-719,729-730,738-739,752-753,755,769,791,813,815-816,818-819,841-842,861-863,876-877,902-903,991-992,1005
+  s_91e8d5ffbb1da0::t_28a614fb4014a8 15,35-36
+  s_6913cbf6eca578::t_0083fe6ad9f12b 24,418,421-435
+  s_91e8d5ffbb1da0::t_2ffae21695a0c6 16,194,265,291,325,437,570,608,660,715,814
+  s_6913cbf6eca578::t_3b0c95b2a213e4 37-38,1006
+src/langbot/pkg/agent/runner/transcript_store.py
+  s_91e8d5ffbb1da0::t_5ce2a231c687e8 15,314-315
+  s_91e8d5ffbb1da0::t_6f309583eb6ef2 322-323
+  s_91e8d5ffbb1da0::t_2ffae21695a0c6 123-125,312,343-345,403,410-415,420
+  s_91e8d5ffbb1da0::t_74257e0a41ba9f 334-337,339-340
+  s_91e8d5ffbb1da0::t_a912c698b0677e 121,417,419,421-423
+  s_91e8d5ffbb1da0::t_b6cd2f6ad84523 100,313,346,404
+  s_91e8d5ffbb1da0::t_92946b69e0ee3e 416
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "17379840e27c5c5ec7befaf376c5bcfe553e1c8a",
+  "prompts": {},
+  "sessions": {
+    "s_6913cbf6eca578": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2353c-db27-7230-ac61-20a776e620f9",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_91e8d5ffbb1da0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23502-f821-7c20-a980-1d6a628c1495",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_ffa2aec0c1decd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23540-4006-79c3-80a7-733730532dba",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

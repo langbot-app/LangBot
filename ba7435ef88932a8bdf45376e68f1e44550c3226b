@@ -1,0 +1,46 @@
+src/langbot/pkg/api/application/operation_docs.py
+  s_655d5dd4bd2adf::t_61a7e93f02fec9 1436-1531
+src/langbot/pkg/box/schedule_executor.py
+  s_655d5dd4bd2adf::t_d02297c26de89c 6,24,27-30,45-46,66,72,114,129-130,208
+  s_655d5dd4bd2adf::t_5bfb819666b251 1-5,7-22,25-26,31-44,47-65,67-71,73-113,115-128,131-166,176-187,191-198,203-207,210,214-215,220-224
+  s_655d5dd4bd2adf::t_ea75e931629bb5 23,167-175,188-190,199-202,209,211-213,216-219
+src/langbot/pkg/persistence/repositories/schedule.py
+  s_655d5dd4bd2adf::t_a45aeb6710edb8 790-832
+src/langbot/pkg/api/mcp/server.py
+  s_655d5dd4bd2adf::t_7c5ecb51ed9f91 25,341,343-345
+  s_655d5dd4bd2adf::t_90646d3096d647 48,100
+  s_655d5dd4bd2adf::t_845f0ba5a4017c 283-340,342,346-378
+  s_655d5dd4bd2adf::t_7658bb1f11f0d7 101-103
+tests/unit_tests/schedule/test_pr6_box_mcp_workflow.py
+  s_655d5dd4bd2adf::t_abf891bc23f95e 1-7,9-88,109-175,180-191
+  s_655d5dd4bd2adf::t_115212045d8a17 8,89-108
+  s_655d5dd4bd2adf::t_ea75e931629bb5 176-179
+src/langbot/pkg/core/stages/build_app.py
+  s_655d5dd4bd2adf::t_a8c94bb6e8744b 401,406
+src/langbot/pkg/schedule/reconciler.py
+  s_655d5dd4bd2adf::t_146f5b16ad26df 131
+  s_655d5dd4bd2adf::t_147d8eec2e86ca 1-130,132-226
+src/langbot/pkg/schedule/__init__.py
+  s_655d5dd4bd2adf::t_2aecd24960ca9c 10,65
+skills/skills/langbot-mcp-ops/SKILL.md
+  s_655d5dd4bd2adf::t_da0c0b66650493 159-162
+  s_655d5dd4bd2adf::t_afb3141d2646e3 96-112
+tests/unit_tests/api/test_operation_docs.py
+  s_655d5dd4bd2adf::t_3c66b9d052152f 67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ba7435ef88932a8bdf45376e68f1e44550c3226b",
+  "prompts": {},
+  "sessions": {
+    "s_655d5dd4bd2adf": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22b2f-e523-79e3-ae99-8888489807ac",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

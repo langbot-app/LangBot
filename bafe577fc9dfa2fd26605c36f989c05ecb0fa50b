@@ -1,0 +1,14 @@
+src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py
+  h_646b9ba2de3fc4 9-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bafe577fc9dfa2fd26605c36f989c05ecb0fa50b",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

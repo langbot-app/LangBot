@@ -1,0 +1,14 @@
+tests/integration/api/test_workspaces.py
+  h_646b9ba2de3fc4 862-873
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "75ef8d02915fa155b0a4e24c0a2593b68917c663",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+sdk/src/langbot_plugin/box/e2b_backend.py
+  h_646b9ba2de3fc4 458-482,485
+sdk/tests/box/test_durable_workspace.py
+  h_646b9ba2de3fc4 311,313-316,319,325-365
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "864ed26ff3e2a15794e91ff899ed52ba7f0202c9",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

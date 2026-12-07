@@ -1,0 +1,16 @@
+sdk/src/langbot_plugin/runtime/plugin/mgr.py
+  h_646b9ba2de3fc4 3012
+src/langbot/pkg/api/application/granted_operations.py
+  h_646b9ba2de3fc4 14,183-185,283-286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bdf261e6a16ca2d983629649d8f59f7a38436cd3",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

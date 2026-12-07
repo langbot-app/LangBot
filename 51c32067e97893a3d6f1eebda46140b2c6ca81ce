@@ -1,0 +1,16 @@
+.github/workflows/run-tests.yml
+  h_646b9ba2de3fc4 582-647,652
+tools/ci_core_tests.py
+  h_646b9ba2de3fc4 30,68,151-173,180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "51c32067e97893a3d6f1eebda46140b2c6ca81ce",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

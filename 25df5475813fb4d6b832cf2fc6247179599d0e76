@@ -1,0 +1,22 @@
+sdk/src/langbot_plugin/entities/io/actions/enums.py
+  h_646b9ba2de3fc4 256-258
+sdk/src/langbot_plugin/runtime/io/handlers/control.py
+  h_646b9ba2de3fc4 81,323-329
+sdk/src/langbot_plugin/runtime/io/handlers/plugin.py
+  h_646b9ba2de3fc4 1440-1452
+sdk/src/langbot_plugin/runtime/plugin/mgr.py
+  h_646b9ba2de3fc4 3567-3587
+src/langbot/pkg/plugin/connector.py
+  h_646b9ba2de3fc4 527
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "25df5475813fb4d6b832cf2fc6247179599d0e76",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
