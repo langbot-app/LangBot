@@ -60,6 +60,8 @@ def test_fields_next_to_operation_id_are_folded_into_arguments():
     with pytest.raises(ValidationError) as missing:
         WorkspaceCall.model_validate({'pipeline_uuid': 'p'})
     assert 'operation_id is missing' in str(missing.value)
+    with pytest.raises(ValidationError):
+        WorkspaceCall.model_validate({'operation_id': 'bot.list', 'workspace_uuid': 'other', 'limit': 1})
 
 
 def explain(app, arguments, raw=None):

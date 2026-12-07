@@ -55,6 +55,11 @@ class WorkspaceDescribe(Arguments):
     )
 
 
+_IDENTITY_FIELDS = frozenset(
+    {'workspace_uuid', 'workspace_id', 'account_uuid', 'instance_uuid', 'principal', 'context', 'session_id'}
+)
+
+
 class WorkspaceCall(Arguments):
     """Execute an authorized workspace operation. Write operations require interactive approval."""
 
@@ -83,6 +88,9 @@ class WorkspaceCall(Arguments):
                 '"arguments": {<the operation\'s own fields>}}'
             )
         extra = {key: data.pop(key) for key in list(data) if key not in ('operation_id', 'arguments')}
+        if _IDENTITY_FIELDS & set(extra):
+            # Who acts comes from the request alone; such a call is refused, never repaired.
+            raise ValueError('workspace_call takes only operation_id and arguments')
         if extra:
             arguments = data.get('arguments')
             if isinstance(arguments, str):
