@@ -408,20 +408,30 @@ def test_acp_run_drains_steering() -> None:
     runner._plugin_config = {}
     runner._plugin_runtime_handler = None
     calls = _patch_turn(runner, "_run_acp_turn", module.ACP_SESSION_STATE_KEY)
+    record_turn = runner._run_acp_turn
+    append_tool_hints = []
+
+    def observe_turn(ctx, config, *args):
+        append_tool_hints.append(config["append_run_scope_prompt"])
+        return record_turn(ctx, config, *args)
+
+    runner._run_acp_turn = observe_turn
     api = _FakeRunApi([["second message"], []])
     runner.get_run_api = lambda ctx: api
 
     ctx = _ctx(
         steering=True,
         config={
-            "provider": "claude-code",
+            "provider": "opencode",
             "location": "local",
             "workspace": "/tmp",
-            "append-run-scope-prompt": False,
+            "langbot-assets-mode": "gateway",
+            "append-run-scope-prompt": True,
         },
     )
     results = asyncio.run(_collect(runner.run(ctx)))
 
     assert [prompt for prompt, _ in calls] == ["hello", "second message"]
+    assert append_tool_hints == [True, False]
     assert calls[1][1] == "session-xyz"  # follow-up resumes captured session id
     assert [_type(r) for r in results].count("run.completed") == 1

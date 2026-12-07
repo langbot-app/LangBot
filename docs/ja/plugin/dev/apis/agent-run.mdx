@@ -358,9 +358,11 @@ Runner の実行中に `self.plugin` から呼び出すモデル、ツール、�
 
 ## ACP daemon のファイル返信
 
-LangBot アセットを有効にすると、ACP daemon の MCP ブリッジと SDK Asset Gateway は `initialize.instructions` にツールの検索方法と Box の利用手順を返します。daemon モードでは、OpenCode に元のユーザーメッセージが渡されます。MCP の `tools/list` でブリッジのツールを確認し、`langbot_list_assets` で利用が許可されたアセットを検索できます。ACP セッションを再利用する場合も、ブリッジは各呼び出しを現在の LangBot run に結び付けます。
+LangBot アセットを有効にすると、ACP daemon の MCP ブリッジと SDK Asset Gateway は `initialize.instructions` にツールの検索方法と Box の利用手順を返します。OpenCode v1.17.10 以降の安定版はこのフィールドを読み取り、いずれの接続でも元のユーザーメッセージを受け取ります。daemon モードでこの動作を有効にするには、ACPAgentRunner プラグインとホスト上の daemon スクリプトの両方を更新してください。
 
-`append-run-scope-prompt` も有効にすると、ローカルとリモート SSH モードの一時 MCP ブリッジでは、同じ簡潔なツール検索方法と Box の利用手順がユーザープロンプトの先頭に追加されます。Claude Code には、フォアグラウンドでツールを呼び出して結果を待ち、拒否された場合は呼び出しを中止して報告するよう短い指示も追加されます。
+`append-run-scope-prompt` の既定値は `true` で、LangBot アセットが有効な場合に適用されます。一時 MCP ブリッジを利用する場合や、旧版やプレリリース版の OpenCode など、MCP 指示への対応を確認できない ACP Agent を利用する場合は、LangBot run ごとに最初のユーザーメッセージの先頭に簡潔なガイダンスを追加します。Claude Code には、フォアグラウンドでツールを呼び出して結果を待ち、拒否された場合は呼び出しを中止して報告するよう短い指示も追加します。`false` に設定すると、すべてのモードで元のユーザーメッセージを送信します。
+
+MCP の `tools/list` でブリッジのツールを確認し、`langbot_list_assets` で利用が許可されたツールやナレッジベースを検索できます。一覧に `langbot_call_tool` がある場合は、それを使って通常のツールを呼び出せます。`langbot_get_tool_detail` も一覧にある場合は、先にそのツールで引数を確認してください。一覧に `langbot_retrieve_knowledge` がある場合は、ナレッジベースの検索に使用できます。ACP セッションを再利用する場合も、ブリッジは各呼び出しを現在の LangBot run に結び付けます。
 
 Box が利用可能で `event_reply` が許可されている場合、Box をバインドしてファイルを生成し、`langbot_export_box_files` で選択した絶対パスをエクスポートしてから、返された ID を `langbot_reply_files` に渡します。メディアのアップロードと配信はプラットフォームアダプターが担当し、ACP Agent にプラットフォーム認証情報は不要です。
 

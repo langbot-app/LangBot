@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import mimetypes
+import re
 import typing
 import urllib.parse
 
@@ -177,6 +178,27 @@ def prompt_capabilities(initialize_result: dict[str, typing.Any]) -> dict[str, b
         "audio": bool(prompt_caps.get("audio")),
         "embedded_context": bool(prompt_caps.get("embeddedContext") or prompt_caps.get("embedded_context")),
     }
+
+
+def with_mcp_instruction_fallback(
+    prompt_text: str,
+    initialize_result: dict[str, typing.Any],
+    instructions: str,
+) -> str:
+    """Add a short prompt when the ACP agent's MCP instruction support is unverified."""
+    agent_info = initialize_result.get("agentInfo")
+    if isinstance(agent_info, dict) and str(agent_info.get("name", "")).strip().casefold() == "opencode":
+        version = str(agent_info.get("version", "")).strip()
+        stable = re.fullmatch(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:\+[0-9A-Za-z.-]+)?", version)
+        if stable:
+            # ACP advertises MCP transports but has no server-instructions capability.
+            # OpenCode added model-facing MCP instructions in v1.17.10 (upstream #32490).
+            try:
+                if tuple(map(int, stable.groups())) >= (1, 17, 10):
+                    return prompt_text
+            except ValueError:
+                pass
+    return f"{instructions}\n\n{prompt_text}"
 
 
 def _resource_block_from_attachment(

@@ -35,12 +35,14 @@ DEFAULT_DAEMON_HUB_PORT = 8766
 DEFAULT_DAEMON_CONNECT_TIMEOUT = 30.0
 DAEMON_MCP_SERVER_INFO = {"name": "langbot-agent-daemon", "version": "0.1.0"}
 LANGBOT_MCP_INSTRUCTIONS = (
-    "Use this server's advertised LangBot MCP tools. For indirect assets, use langbot_list_assets, "
-    "then inspect the tool with langbot_get_tool_detail and invoke it with langbot_call_tool. "
+    "Use this server's advertised LangBot MCP tools. Discover authorized assets with langbot_list_assets. "
+    "For ordinary and platform tools, inspect with langbot_get_tool_detail and invoke with langbot_call_tool "
+    "only when the corresponding MCP tool is listed. For knowledge bases, use langbot_retrieve_knowledge "
+    "with the kb_id from langbot_list_assets when the retrieval tool is listed. "
     "LangBot binds and authorizes calls for the current run. Follow the tool schemas and stop and report rejected calls. "
-    "For Box work, select or acquire a Box, then bind it before using its tools. Write deliverable files to the "
-    "outbox returned by binding, creating the directory if needed. Export the selected files, then reply with the "
-    "resulting file handles when permitted."
+    "When Box tools are listed, select or acquire a Box and bind it before use. Write deliverable files to the "
+    "returned outbox, creating it if needed. Export the selected files, then reply with the resulting handles "
+    "when permitted."
 )
 
 

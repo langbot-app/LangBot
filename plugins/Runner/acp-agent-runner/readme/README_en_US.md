@@ -300,8 +300,15 @@ Runner code should import the SDK proxy from
 
 The daemon's MCP bridge provides tool discovery and Box guidance in
 `initialize.instructions`. Use `tools/list` to see bridge tools and
-`langbot_list_assets` to find authorized assets. OpenCode receives the original
-user message in daemon mode.
+`langbot_list_assets` to find authorized tools and knowledge bases. Call an
+underlying tool with `langbot_call_tool` when it is listed. If
+`langbot_get_tool_detail` is also listed, use it first to check the arguments.
+Use `langbot_retrieve_knowledge` when it is listed to search a knowledge base.
+
+Stable OpenCode releases from v1.17.10 onward read MCP server instructions and
+receive the original user message with the daemon bridge or SDK Asset Gateway.
+Update both ACPAgentRunner and the host daemon script to enable this behavior
+in daemon mode.
 
 To test the long-lived HTTP MCP gateway path with ACP, set:
 
@@ -350,7 +357,7 @@ In addition to the common fields described above, the current runner exposes:
 - `startup-timeout` and `initialize-timeout` for ACP process startup and handshake deadlines.
 - `create-session-if-missing` for recovery fallback behavior.
 - `streaming` for incremental output.
-- `append-run-scope-prompt` defaults to `true` and applies when LangBot assets are enabled. In local and remote SSH modes, the ephemeral bridge uses a brief user prompt prefix for tool discovery and Box guidance because it does not return `initialize.instructions`. The option adds a separate hint for Claude Code in every mode to call tools in the foreground, wait for results, and stop and report a rejected call.
+- `append-run-scope-prompt` defaults to `true` and applies when LangBot assets are enabled. It adds brief discovery and Box guidance to the first user message of each LangBot run when using an ephemeral bridge or an ACP agent whose support for MCP instructions is unconfirmed, including older and prerelease OpenCode versions. Claude Code also receives a short hint to call tools in the foreground, wait for results, and stop and report a rejected call. Set it to `false` to send the original user message in every mode.
 - `mcp-servers-json` for additional MCP server configuration.
 
 ## Scope

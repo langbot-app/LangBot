@@ -28,7 +28,7 @@ from pkg.daemon_relay import (
     agent_runtime_daemon_config_from_plugin_config,
     get_agent_runtime_daemon_hub,
 )
-from pkg.prompt import acp_prompt_blocks, has_acp_prompt_input, prompt_capabilities
+from pkg.prompt import acp_prompt_blocks, has_acp_prompt_input, prompt_capabilities, with_mcp_instruction_fallback
 from pkg.runtime_support import local_workspace
 from pkg.session import CLAUDE_ENV_VARS_TO_UNSET, apply_session_selection, build_session_params, mcp_server_to_acp
 from pkg.session_management import read_json, runner_session_identity, storage_key, write_json
@@ -831,6 +831,7 @@ class DefaultRunner(Runner):
                 "stored_session_id": stored_session_id,
                 "mcp_servers": config["mcp_servers"],
                 "langbot_assets_enabled": config["mcp_bridge_enabled"],
+                "append_run_scope_prompt": config["append_run_scope_prompt"],
                 "mcp_request_timeout": config["mcp_bridge_request_timeout"],
             },
         }
@@ -906,12 +907,15 @@ class DefaultRunner(Runner):
         # The first turn carries the original multimodal input. The Host queues
         # plain-text steering follow-ups for the same agent session.
         first_turn = {"value": True}
+        steering_config = {**config, "append_run_scope_prompt": False}
 
         def run_turn(turn_prompt: str, resume_session_id: str) -> typing.AsyncGenerator[RunnerResult, None]:
             if first_turn["value"]:
                 first_turn["value"] = False
                 return self._run_acp_turn(ctx, config, turn_prompt, resume_session_id, ctx.input)
-            return self._run_acp_turn(ctx, config, turn_prompt, resume_session_id, AgentInput(text=turn_prompt))
+            return self._run_acp_turn(
+                ctx, steering_config, turn_prompt, resume_session_id, AgentInput(text=turn_prompt)
+            )
 
         managed_session_id = await self._managed_session_id(ctx, config)
         initial_resume = managed_session_id or (self._stored_session_id(ctx) if config["reuse_session"] else "")
@@ -980,6 +984,14 @@ class DefaultRunner(Runner):
                 )
                 await self._record_managed_session(ctx, session_id)
 
+                if (
+                    access is not None
+                    and config["langbot_assets_mode"] == "gateway"
+                    and config["append_run_scope_prompt"]
+                ):
+                    prompt_text = with_mcp_instruction_fallback(
+                        prompt_text, initialize_result, LANGBOT_MCP_INSTRUCTIONS
+                    )
                 prompt_blocks = acp_prompt_blocks(prompt_text, agent_input, prompt_capabilities(initialize_result))
                 async for result in self._stream_prompt_results(
                     client,

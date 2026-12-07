@@ -474,8 +474,8 @@ spec:
         en_US: LangBot Tool Guidance Fallback
         zh_Hans: LangBot 工具调用兼容提示
       description:
-        en_US: Add brief tool guidance for per-run MCP bridges and a foreground tool-call hint for Claude Code.
-        zh_Hans: 为临时 MCP 桥接添加简短的工具发现提示，并引导 Claude Code 在前台调用工具。
+        en_US: Add brief guidance when MCP instructions are unavailable or client support is unverified, plus a foreground hint for Claude Code.
+        zh_Hans: MCP 说明不可用或客户端支持未验证时添加简短引导，并提示 Claude Code 在前台调用工具。
       type: boolean
       required: false
       default: true

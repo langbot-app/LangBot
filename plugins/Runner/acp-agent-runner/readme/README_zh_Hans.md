@@ -77,10 +77,12 @@ ACP Runner 用于把兼容 Agent Client Protocol（ACP）的编码 Agent 接入 
 - `langbot-assets-gateway-host`、`langbot-assets-gateway-port`、`langbot-assets-gateway-public-url`、`langbot-assets-token-ttl`：Asset Gateway 地址、端口、公开 URL 和 token TTL。
 - `startup-timeout`、`initialize-timeout`：ACP 进程启动与 initialize 握手超时。
 - `create-session-if-missing`：session 恢复失败时是否自动创建新 session。
-- `append-run-scope-prompt`：默认为 `true`，启用 LangBot 资产时生效。本地和远程 SSH 模式下的临时 MCP 桥通过简短的用户提示前缀提供工具发现和 Box 操作指引。此选项也会在各模式下为 Claude Code 添加独立的短提示，要求在前台调用工具、等待结果，并在调用被拒绝时停止并报告。
+- `append-run-scope-prompt`：默认为 `true`，启用 LangBot 资产时生效。使用临时 MCP 桥，或 ACP Agent 对 MCP 指令的支持尚未确认时，Runner 会在每个 LangBot run 的首条用户消息前添加简短的工具发现和 Box 操作指引。旧版和预发布版 OpenCode 也走这条路径。Claude Code 还会收到一段短提示，要求在前台调用工具、等待结果，并在调用被拒绝时停止并报告。设为 `false` 后，各模式均发送原始用户消息。
 - `mcp-servers-json`：额外 MCP server JSON 配置。
 
-daemon 的 MCP 桥和 SDK Asset Gateway 会在 `initialize.instructions` 中提供工具发现和 Box 操作指引。通过 `tools/list` 查看桥接工具，通过 `langbot_list_assets` 查找已授权的资产。OpenCode 在 daemon 模式下收到原始用户消息。
+daemon 的 MCP 桥和 SDK Asset Gateway 会在 `initialize.instructions` 中提供工具发现和 Box 操作指引。从 v1.17.10 起，OpenCode 的稳定版本可读取该字段，并在使用这两种连接时收到原始用户消息。daemon 模式需要同时更新 ACPAgentRunner 插件和宿主机上的 daemon 脚本，才能启用此行为。
+
+通过 `tools/list` 查看桥接工具，通过 `langbot_list_assets` 查找已授权的工具和知识库。桥接工具列表提供 `langbot_call_tool` 时，可以用它调用普通工具。如果列表也提供 `langbot_get_tool_detail`，先用它查看参数。列表提供 `langbot_retrieve_knowledge` 时，可以用它检索知识库。
 
 ## 会话恢复
 

@@ -1875,6 +1875,25 @@ def test_acp_user_prompt_only_adds_compatibility_tool_hints_when_needed() -> Non
     ]
 
 
+def test_acp_mcp_instruction_fallback_uses_advertised_agent_version() -> None:
+    module = _load_plugin_module("acp-agent-runner", "pkg/prompt.py", "prompt")
+    user_input = "  Look up the forecast.\nKeep this second line.  "
+    discovery_hint = "Use langbot_list_assets."
+    with_hint = f"{discovery_hint}\n\n{user_input}"
+
+    for version in ("1.2.27", "1.17.9", "1.17.10-beta.1", "unknown"):
+        handshake = {"agentInfo": {"name": "OpenCode", "version": version}}
+        assert module.with_mcp_instruction_fallback(user_input, handshake, discovery_hint) == with_hint
+
+    for version in ("1.17.10", "v1.17.10+build.2", "2.4.4"):
+        handshake = {"agentInfo": {"name": "OpenCode", "version": version}}
+        assert module.with_mcp_instruction_fallback(user_input, handshake, discovery_hint) == user_input
+
+    assert module.with_mcp_instruction_fallback(user_input, {}, discovery_hint) == with_hint
+    unknown_agent = {"agentInfo": {"name": "Other Agent", "version": "2.4.4"}}
+    assert module.with_mcp_instruction_fallback(user_input, unknown_agent, discovery_hint) == with_hint
+
+
 def test_multimodal_runners_decode_data_url_attachments_and_derive_from_contents() -> None:
     for plugin_dir in ("dify-agent",):
         module = _load_runner_module(plugin_dir)
