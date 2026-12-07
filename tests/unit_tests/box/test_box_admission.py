@@ -380,6 +380,19 @@ async def test_cloud_managed_e2b_redacts_deployment_endpoints(monkeypatch):
     assert custom.api_url == 'https://api.e2b.example'
     assert custom.api_key == 'e2b_user_key'
 
+    # Omitting or leaving URLs/template blank fills official E2B defaults without inheriting deployment api_key.
+    omitted_defaults = await service._prepare_e2b_config(_CONTEXT, {'api_key': 'e2b_user_key'})
+    assert omitted_defaults.api_url == 'https://api.e2b.app'
+    assert omitted_defaults.sandbox_url == 'https://sandbox.e2b.app'
+    assert omitted_defaults.template == 'base'
+    blank_defaults = await service._prepare_e2b_config(
+        _CONTEXT,
+        {'api_url': '', 'sandbox_url': '  ', 'api_key': 'e2b_user_key', 'template': ''},
+    )
+    assert blank_defaults.api_url == 'https://api.e2b.app'
+    assert blank_defaults.sandbox_url == 'https://sandbox.e2b.app'
+    assert blank_defaults.template == 'base'
+
     # Omitting api_key must fail rather than silently inheriting platform deployment api_key.
     with pytest.raises(Exception, match='API key'):
         await service._prepare_e2b_config(

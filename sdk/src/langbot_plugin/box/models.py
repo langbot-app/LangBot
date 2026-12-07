@@ -334,9 +334,17 @@ class BoxMountSpec(pydantic.BaseModel):
         return self
 
 
+DEFAULT_E2B_API_URL = "https://api.e2b.app"
+DEFAULT_E2B_SANDBOX_URL = "https://sandbox.e2b.app"
+
+
 class E2BConnectionConfig(pydantic.BaseModel):
-    api_url: str = pydantic.Field(min_length=1, max_length=2048)
-    sandbox_url: str = pydantic.Field(min_length=1, max_length=2048)
+    api_url: str = pydantic.Field(
+        default=DEFAULT_E2B_API_URL, min_length=1, max_length=2048
+    )
+    sandbox_url: str = pydantic.Field(
+        default=DEFAULT_E2B_SANDBOX_URL, min_length=1, max_length=2048
+    )
     api_key: str = pydantic.Field(min_length=1, max_length=8192, repr=False)
     template: str = pydantic.Field(default="base", max_length=255)
     model_config = pydantic.ConfigDict(extra="forbid")

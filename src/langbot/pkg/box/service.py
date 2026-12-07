@@ -1605,14 +1605,34 @@ class BoxService:
         if not isinstance(draft, dict) or set(draft) - {'api_url', 'sandbox_url', 'api_key', 'template'}:
             raise BoxValidationError('Invalid E2B connection configuration')
         entry = (await get_settings(self.ap, context.workspace_uuid))['e2b']
+        from langbot_plugin.box.models import DEFAULT_E2B_API_URL, DEFAULT_E2B_SANDBOX_URL
+
         if entry:
             current = entry['config']
-        elif self._cloud_managed:
-            # Never inherit platform-managed deployment credentials into a tenant workspace draft.
-            current = {'api_url': '', 'sandbox_url': '', 'api_key': '', 'template': 'base'}
+            config = {**current, **draft}
         else:
-            current = self._deployment_e2b_config()
-        config = {**current, **draft}
+            if self._cloud_managed:
+                # Never inherit platform-managed deployment credentials into a tenant workspace draft.
+                current = {
+                    'api_url': DEFAULT_E2B_API_URL,
+                    'sandbox_url': DEFAULT_E2B_SANDBOX_URL,
+                    'api_key': '',
+                    'template': 'base',
+                }
+            else:
+                dep = self._deployment_e2b_config()
+                current = {
+                    'api_url': dep.get('api_url') or DEFAULT_E2B_API_URL,
+                    'sandbox_url': dep.get('sandbox_url') or DEFAULT_E2B_SANDBOX_URL,
+                    'api_key': dep.get('api_key', ''),
+                    'template': dep.get('template') or 'base',
+                }
+            config = {**current}
+            for key in ('api_url', 'sandbox_url', 'template'):
+                if isinstance(draft.get(key), str) and draft[key].strip():
+                    config[key] = draft[key].strip()
+            if 'api_key' in draft:
+                config['api_key'] = draft['api_key']
         if not draft.get('api_key'):
             if any(
                 str(config.get(key, '')).strip().rstrip('/') != str(current.get(key, '')).strip().rstrip('/')

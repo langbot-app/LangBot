@@ -1516,7 +1516,8 @@ def test_workspace_template_overrides_task_image():
         ("building", False, "not_ready", "template_not_ready"),
         ("disabled", True, "unsupported", None),
         ("not_found", False, "not_found", "template_not_found"),
-        ("forbidden", False, "failed", "permission_denied"),
+        ("forbidden", True, "unsupported", None),
+        ("forbidden_template", True, "unsupported", None),
     ],
 )
 async def test_lightweight_template_check_never_creates(
@@ -1549,6 +1550,10 @@ async def test_lightweight_template_check_never_creates(
             return httpx.Response(
                 200, json={"templateID": "resolved-id", "public": False}
             )
+        if case == "forbidden_template":
+            return httpx.Response(
+                403, json={"message": "private-key provider diagnostic"}
+            )
         if case == "not_found":
             return httpx.Response(404, json={"message": "Template not found"})
         return httpx.Response(
@@ -1576,6 +1581,31 @@ async def test_lightweight_template_check_never_creates(
         assert paths[-1] == (
             "/templates/chosen" if case == "disabled" else "/templates/resolved-id"
         )
+
+
+@pytest.mark.asyncio
+async def test_lightweight_check_still_reports_sandbox_list_403(
+    logger, mock_e2b_module
+):
+    from e2b.exceptions import SandboxException
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    config = E2BConnectionConfig(
+        api_url="https://api.test",
+        sandbox_url="https://proxy.test",
+        api_key="private-key",
+        template="base",
+    )
+    backend = E2BSandboxBackend(logger, connection_config=config)
+    await backend.initialize()
+    mock_e2b_module.list.return_value.next_items = mock.AsyncMock(
+        side_effect=SandboxException("403: private-key forbidden")
+    )
+    result = await backend.inspect_template(validate=False)
+    assert result["available"] is False
+    assert result["reason"] == "permission_denied"
+    assert result["template_validation"] == "failed"
+    assert "private-key" not in json.dumps(result)
 
 
 @pytest.mark.parametrize(

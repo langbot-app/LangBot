@@ -127,7 +127,7 @@ Host MVP は `sh` を備えた POSIX システム（Linux / macOS）をサポー
 | `e2b.api_url` | 空 | セルフホスト E2B のエンドポイント。環境変数 `E2B_API_URL` でも設定可 |
 | `e2b.template` | 空 | 既定の E2B テンプレート ID |
 
-E2B はホスト側に Docker や Nsjail を必要とせず、毎回の実行をリモートサンドボックスで行います。
+E2B はホスト側に Docker や Nsjail を必要とせず、毎回の実行をリモートサンドボックスで行います。LangBot Cloud で BYO E2B を設定する場合、API URL（既定 `https://api.e2b.app`）とサンドボックスプロキシ URL（既定 `https://sandbox.e2b.app`）はカスタムプロバイダー向けに上書きできます。
 
 LangBot Cloud で E2B を利用する場合、ワークスペースには独自の API キーと、公開 HTTPS の API URL およびサンドボックス URL を設定できます。設定画面にはワークスペース自身のキーの保存状況が表示され、接続テストにはその認証情報が使われます。認証情報を変更した後は、グローバル Box を再取得して新しい接続でセッションを開始してください。
 

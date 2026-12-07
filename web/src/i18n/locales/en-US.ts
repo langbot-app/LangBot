@@ -158,7 +158,7 @@ const enUS = {
       apiUrl:
         'E2B control-plane API URL used to create and manage sandboxes (E2B_API_URL). For E2B Cloud this is typically https://api.e2b.app; for self-hosted or compatible providers, check your provider dashboard or deployment docs.',
       sandboxUrl:
-        'Sandbox proxy endpoint used to run commands and transfer files (E2B_SANDBOX_URL). Obtain this from your provider console or self-hosted proxy configuration.',
+        'Sandbox proxy endpoint used to run commands and transfer files (E2B_SANDBOX_URL). Defaults to https://sandbox.e2b.app for E2B Cloud; for self-hosted or compatible providers, obtain it from your provider console or proxy configuration.',
       apiKey:
         'E2B API key for authentication, created in the E2B dashboard or your provider console. Stored keys are never returned; re-enter when changing service URLs.',
       template:

@@ -346,6 +346,12 @@ class E2BSandboxBackend(BaseSandboxBackend):
             template_id = selected
             if alias.status_code == 200:
                 template_id = alias.json()["templateID"]
+            elif alias.status_code == 403:
+                return {
+                    "available": True,
+                    "reason": None,
+                    "template_validation": "unsupported",
+                }
             elif alias.status_code in (400, 404, 405, 501):
                 pass
             else:
@@ -355,6 +361,12 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 params={"limit": 1},
                 headers=headers,
             )
+            if response.status_code == 403:
+                return {
+                    "available": True,
+                    "reason": None,
+                    "template_validation": "unsupported",
+                }
             if response.status_code in (404, 405, 501):
                 text = response.text[:2048].lower().replace("_", " ").replace("-", " ")
                 missing = (

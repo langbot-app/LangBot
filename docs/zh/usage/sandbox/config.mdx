@@ -149,7 +149,7 @@ Host 后端不提供 cgroup 内存隔离，因此该值不能限制 Host 上的 
 
 E2B 不需要本机 Docker 或 Nsjail，每次执行都走远程沙箱。
 
-LangBot Cloud 使用 E2B 后端时，工作区可以填写自己的 API Key，以及使用 HTTPS 的公网 API 地址和沙箱地址。设置页显示工作区是否已保存自己的 Key，测试连接使用工作区凭据。更换凭据后，重新获取全局 Box 即可用新连接启动会话。
+LangBot Cloud 使用 E2B 后端时，工作区可以填写自己的 API Key，以及使用 HTTPS 的公网 API 地址（默认 `https://api.e2b.app`）和沙箱代理地址（默认 `https://sandbox.e2b.app`，自建如 CubeSandbox 可覆盖）。设置页显示工作区是否已保存自己的 Key，测试连接使用工作区凭据。更换凭据后，重新获取全局 Box 即可用新连接启动会话。
 
 ## 纯网络传输与升级说明
 
