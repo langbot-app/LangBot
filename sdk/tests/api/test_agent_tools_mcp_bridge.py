@@ -876,10 +876,17 @@ def test_asset_gateway_guidance_for_knowledge_only_run() -> None:
             initialized = await request("initialize", {"protocolVersion": "2025-11-25"})
             instructions = initialized["instructions"]
             assert "langbot_list_assets" in instructions
-            assert "mcp_tools" in instructions
-            assert "langbot_retrieve_knowledge" in instructions
-            assert "knowledge_bases" in instructions
-            assert "kb_id" in instructions
+            assert (
+                "Use mcp_tools to check which bridge tools are authorized"
+                in instructions
+            )
+            assert (
+                "pass the kb_id from knowledge_bases to langbot_retrieve_knowledge"
+                in instructions
+            )
+            assert (
+                "For discovery, tools/list may show the full catalog." in instructions
+            )
 
             discovered = await request(
                 "tools/call",
@@ -1122,3 +1129,281 @@ async def test_external_export_requires_selected_files_before_host_call(argument
     with pytest.raises(pydantic.ValidationError):
         await tools.call_tool("langbot_export_box_files", arguments)
     api.export_box_files.assert_not_called()
+
+
+def test_mcp_initialize_version_negotiation_instructions_and_validation() -> None:
+    from langbot_plugin.api.agent_tools import mcp_stdio
+    from langbot_plugin.api.agent_tools.asset_gateway import (
+        LANGBOT_AGENT_GATEWAY_INSTRUCTIONS,
+    )
+    from langbot_plugin.api.agent_tools.mcp_protocol import (
+        DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
+        DEFAULT_MCP_PROTOCOL_VERSION,
+    )
+
+    async def run_probe() -> None:
+        api = FakeRunAPI()
+        ctx = _authorized_ctx()
+        tools = AgentRunExternalTools(api, ctx)
+        bridge = AgentRunMCPBridge(tools)
+        gateway = AgentAssetGateway()
+        try:
+            init_supported = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05"},
+            }
+            init_unknown = {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "initialize",
+                "params": {"protocolVersion": "1999-01-01-unknown"},
+            }
+
+            bridge_supported = await bridge.handle_http_mcp_request(init_supported)
+            bridge_unknown = await bridge.handle_http_mcp_request(init_unknown)
+            daemon_supported = await handle_agent_runtime_mcp_payload(
+                tools, init_supported
+            )
+            daemon_unknown = await handle_agent_runtime_mcp_payload(tools, init_unknown)
+            gateway_supported = gateway.handle_http_mcp_request(init_supported)
+            gateway_unknown = gateway.handle_http_mcp_request(init_unknown)
+            stdio_supported = mcp_stdio.handle_message(
+                init_supported, endpoint="http://127.0.0.1:1", token="t", timeout=1
+            )
+            stdio_unknown = mcp_stdio.handle_message(
+                init_unknown, endpoint="http://127.0.0.1:1", token="t", timeout=1
+            )
+
+            for resp in (
+                bridge_supported,
+                daemon_supported,
+                gateway_supported,
+                stdio_supported,
+            ):
+                assert resp["result"]["protocolVersion"] == "2024-11-05"
+
+            for resp in (
+                bridge_unknown,
+                daemon_unknown,
+                gateway_unknown,
+                stdio_unknown,
+            ):
+                assert resp["result"]["protocolVersion"] == DEFAULT_MCP_PROTOCOL_VERSION
+
+            instructions = bridge_supported["result"]["instructions"]
+            assert instructions == DEFAULT_LANGBOT_MCP_INSTRUCTIONS
+            assert (
+                "pass the kb_id from knowledge_bases to langbot_retrieve_knowledge"
+                in instructions
+            )
+            assert "run outbox returned by binding" in instructions
+            assert "langbot_export_box_files" in instructions
+            assert "langbot_reply_files" in instructions
+            assert (
+                daemon_supported["result"]["instructions"]
+                == DEFAULT_LANGBOT_MCP_INSTRUCTIONS
+            )
+            assert (
+                stdio_supported["result"]["instructions"]
+                == DEFAULT_LANGBOT_MCP_INSTRUCTIONS
+            )
+            assert (
+                gateway_supported["result"]["instructions"]
+                == LANGBOT_AGENT_GATEWAY_INSTRUCTIONS
+            )
+
+            # Notification semantics stay consistent across HTTP and stdio.
+            notif = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            assert await bridge.handle_http_mcp_request(notif) is None
+            assert gateway.handle_http_mcp_request(notif) is None
+            assert (
+                mcp_stdio.handle_message(
+                    notif, endpoint="http://127.0.0.1:1", token="t", timeout=1
+                )
+                is None
+            )
+
+            # Invalid jsonrpc, method, params, and tool arguments return proper codes.
+            bad_version = await bridge.handle_http_mcp_request(
+                {"jsonrpc": "1.0", "id": 3, "method": "ping"}
+            )
+            assert bad_version["error"]["code"] == -32600
+
+            missing_method = await bridge.handle_http_mcp_request(
+                {"jsonrpc": "2.0", "id": 4}
+            )
+            assert missing_method["error"]["code"] == -32600
+
+            non_dict_params = await bridge.handle_http_mcp_request(
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": ["bad"]}
+            )
+            assert non_dict_params["error"]["code"] == -32602
+
+            non_dict_args = await bridge.handle_http_mcp_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 6,
+                    "method": "tools/call",
+                    "params": {"name": "langbot_list_assets", "arguments": ["bad"]},
+                }
+            )
+            assert non_dict_args["error"]["code"] == -32602
+
+            empty_name = gateway.handle_http_mcp_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 7,
+                    "method": "tools/call",
+                    "params": {"name": "", "arguments": {}},
+                }
+            )
+            assert empty_name["error"]["code"] == -32602
+
+            stdio_bad_params = mcp_stdio.handle_message(
+                {"jsonrpc": "2.0", "id": 8, "method": "tools/list", "params": "bad"},
+                endpoint="http://127.0.0.1:1",
+                token="t",
+                timeout=1,
+            )
+            assert stdio_bad_params["error"]["code"] == -32602
+        finally:
+            gateway.stop()
+
+    asyncio.run(run_probe())
+
+
+def test_asset_gateway_filters_tools_list_by_header_token_and_rejects_invalid_token() -> (
+    None
+):
+    async def run_probe() -> None:
+        gateway = AgentAssetGateway()
+        restricted = gateway.register_run(
+            FakeRunAPI(), _ctx(), token="restricted-token"
+        )
+        authorized = gateway.register_run(
+            FakeRunAPI(), _authorized_ctx(), token="authorized-token"
+        )
+        try:
+            list_req = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/list",
+                "params": {},
+            }
+            # Restricted token sees only base discovery tools, not history/KB/box/call_tool.
+            restricted_resp = gateway.handle_http_mcp_request(
+                list_req, header_token="restricted-token"
+            )
+            restricted_names = {
+                tool["name"] for tool in restricted_resp["result"]["tools"]
+            }
+            assert restricted_names == {
+                "langbot_get_current_event",
+                "langbot_list_assets",
+            }
+
+            # Authorized token sees its authorized tools, still excluding unauthorized box tools.
+            authorized_resp = gateway.handle_http_mcp_request(
+                list_req, header_token="authorized-token"
+            )
+            authorized_names = {
+                tool["name"] for tool in authorized_resp["result"]["tools"]
+            }
+            assert authorized_names == {
+                "langbot_get_current_event",
+                "langbot_list_assets",
+                "langbot_history_page",
+                "langbot_retrieve_knowledge",
+                "langbot_get_tool_detail",
+                "langbot_call_tool",
+            }
+            assert "langbot_bind_box" not in authorized_names
+
+            # Unauthenticated discovery stays static for Dify-like tool caching.
+            static_resp = gateway.handle_http_mcp_request(list_req)
+            static_names = {tool["name"] for tool in static_resp["result"]["tools"]}
+            assert "langbot_bind_box" in static_names
+
+            # Invalid or expired token is explicitly rejected.
+            invalid_resp = gateway.handle_http_mcp_request(
+                list_req, header_token="bogus-token"
+            )
+            assert invalid_resp["error"]["code"] == -32000
+            assert "run_token" in invalid_resp["error"]["message"]
+
+            restricted.expires_at = time.monotonic() - 1
+            expired_resp = gateway.handle_http_mcp_request(
+                list_req, header_token="restricted-token"
+            )
+            assert expired_resp["error"]["code"] == -32000
+        finally:
+            restricted.stop()
+            authorized.stop()
+            gateway.stop()
+
+    asyncio.run(run_probe())
+
+
+def test_default_asset_gateway_raises_on_active_config_conflict_and_allows_idle_reconfig() -> (
+    None
+):
+    from langbot_plugin.api.agent_tools import asset_gateway as gateway_module
+
+    async def run_probe() -> None:
+        # Ensure clean global default gateway state before and after test.
+        if gateway_module._default_gateway is not None:
+            gateway_module._default_gateway.stop()
+            gateway_module._default_gateway = None
+        try:
+            gw = gateway_module.get_default_agent_asset_gateway(
+                host="127.0.0.1",
+                port=0,
+                request_timeout=30.0,
+                server_name="langbot_agent",
+            )
+            reg = gw.register_run(FakeRunAPI(), _authorized_ctx(), token="active-1")
+            try:
+                # Changing request_timeout alone is not a listener identity conflict.
+                same_gw = gateway_module.get_default_agent_asset_gateway(
+                    host="127.0.0.1",
+                    port=0,
+                    request_timeout=45.0,
+                    server_name="langbot_agent",
+                )
+                assert same_gw is gw
+                assert gw.request_timeout == 45.0
+
+                # Different port / server_name while active must fail visibly.
+                with pytest.raises(ValueError, match="active registrations"):
+                    gateway_module.get_default_agent_asset_gateway(
+                        host="127.0.0.1",
+                        port=18765,
+                        server_name="langbot_agent",
+                    )
+                with pytest.raises(ValueError, match="active registrations"):
+                    gateway_module.get_default_agent_asset_gateway(
+                        host="127.0.0.1",
+                        port=0,
+                        server_name="other_server",
+                    )
+            finally:
+                reg.stop()
+
+            # Once no active registrations remain, reconfiguration succeeds.
+            reconfigured = gateway_module.get_default_agent_asset_gateway(
+                host="127.0.0.1",
+                port=0,
+                request_timeout=20.0,
+                server_name="other_server",
+            )
+            assert reconfigured is not gw
+            assert reconfigured.server_name == "other_server"
+            assert reconfigured.active_handler_count == 0
+        finally:
+            if gateway_module._default_gateway is not None:
+                gateway_module._default_gateway.stop()
+                gateway_module._default_gateway = None
+
+    asyncio.run(run_probe())

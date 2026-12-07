@@ -1831,7 +1831,7 @@ def test_dify_runner_only_reuses_dify_uuid_conversation_id() -> None:
     assert runner._get_external_conversation_id(ctx) == ""
 
 
-def test_acp_user_prompt_only_adds_compatibility_tool_hints_when_needed() -> None:
+def test_acp_runner_only_prepends_foreground_guidance_for_claude_code() -> None:
     module = _load_runner_module("acp-agent-runner")
     runner = object.__new__(module.DefaultRunner)
     user_input = "  Look up the forecast.\nKeep this second line.  "
@@ -1857,41 +1857,27 @@ def test_acp_user_prompt_only_adds_compatibility_tool_hints_when_needed() -> Non
     assert runner._prompt_text(user_input, {**claude, "mcp_bridge_enabled": False}) == user_input
     assert runner._prompt_text(user_input, {**claude, "append_run_scope_prompt": False}) == user_input
 
-    local = {**config, "location": "local"}
-    ssh = {**config, "location": "remote-ssh", "langbot_assets_mode": "ephemeral"}
-    for ephemeral in (local, ssh):
-        hint, prompt_input = runner._prompt_text(user_input, ephemeral).split("\n\n", 1)
-        assert prompt_input == user_input
-        assert "langbot_list_assets" in hint
-        assert "outbox" in hint
-        assert "run_id" not in hint
-        assert runner._prompt_text(user_input, {**ephemeral, "langbot_assets_mode": "gateway"}) == user_input
-
-    local_claude = {**local, "provider": "claude-code"}
-    assert runner._prompt_text(user_input, local_claude).split("\n\n", 2) == [
-        runner._prompt_text(user_input, local).split("\n\n", 1)[0],
-        claude_hint,
-        user_input,
-    ]
-
 
 def test_acp_mcp_instruction_fallback_uses_advertised_agent_version() -> None:
     module = _load_plugin_module("acp-agent-runner", "pkg/prompt.py", "prompt")
     user_input = "  Look up the forecast.\nKeep this second line.  "
-    discovery_hint = "Use langbot_list_assets."
-    with_hint = f"{discovery_hint}\n\n{user_input}"
+    with_hint = f"{module.LANGBOT_MCP_INSTRUCTIONS}\n\n{user_input}"
+    assert "langbot_list_assets" in with_hint
+    assert "outbox" in with_hint
+    assert "run_id" not in with_hint
 
     for version in ("1.2.27", "1.17.9", "1.17.10-beta.1", "unknown"):
         handshake = {"agentInfo": {"name": "OpenCode", "version": version}}
-        assert module.with_mcp_instruction_fallback(user_input, handshake, discovery_hint) == with_hint
+        assert module.with_mcp_instruction_fallback(user_input, handshake) == with_hint
 
     for version in ("1.17.10", "v1.17.10+build.2", "2.4.4"):
         handshake = {"agentInfo": {"name": "OpenCode", "version": version}}
-        assert module.with_mcp_instruction_fallback(user_input, handshake, discovery_hint) == user_input
+        assert module.with_mcp_instruction_fallback(user_input, handshake) == user_input
+        assert module.with_mcp_instruction_fallback(user_input, handshake, bridge_has_instructions=False) == with_hint
 
-    assert module.with_mcp_instruction_fallback(user_input, {}, discovery_hint) == with_hint
+    assert module.with_mcp_instruction_fallback(user_input, {}) == with_hint
     unknown_agent = {"agentInfo": {"name": "Other Agent", "version": "2.4.4"}}
-    assert module.with_mcp_instruction_fallback(user_input, unknown_agent, discovery_hint) == with_hint
+    assert module.with_mcp_instruction_fallback(user_input, unknown_agent) == with_hint
 
 
 def test_multimodal_runners_decode_data_url_attachments_and_derive_from_contents() -> None:

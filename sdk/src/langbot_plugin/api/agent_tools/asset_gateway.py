@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
 from langbot_plugin.api.agent_tools.mcp_protocol import (
+    DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
     handle_mcp_payload_sync,
     jsonrpc_error,
     mcp_tool_error,
@@ -25,19 +26,10 @@ from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 LANGBOT_AGENT_GATEWAY_SERVER_NAME = "langbot_agent"
 LANGBOT_AGENT_GATEWAY_INFO = {"name": "langbot-agent-gateway", "version": "0.1.0"}
 LANGBOT_AGENT_GATEWAY_INSTRUCTIONS = (
-    "Use langbot_list_assets to discover run-authorized knowledge_bases, tools, "
-    "platform_tools, and mcp_tools. For knowledge retrieval, pass the kb_id from "
-    "knowledge_bases to langbot_retrieve_knowledge when it is authorized in mcp_tools. "
-    "For ordinary and platform tools, use langbot_get_tool_detail to inspect them "
-    "and langbot_call_tool to invoke them when the respective bridge tool is authorized "
-    "in mcp_tools. Event-level platform tools have Host-frozen targets. "
+    f"{DEFAULT_LANGBOT_MCP_INSTRUCTIONS} "
+    "For discovery, tools/list may show the full catalog. "
     "Tool calls are scoped by the MCP Authorization header or by the run_token "
-    "argument. When sandbox APIs are available, check langbot_get_box_status, "
-    "acquire or select a Box, and langbot_bind_box before calling sandbox tools. "
-    "Import attachments explicitly with langbot_import_box_attachments. Place "
-    "output files in the run outbox returned by binding, export them with "
-    "langbot_export_box_files, then explicitly deliver them with langbot_reply_files "
-    "when reply permission is available."
+    "argument."
 )
 DEFAULT_RUN_TOKEN_TTL_SECONDS = 3600.0
 MAX_HTTP_MCP_BODY_BYTES = 1024 * 1024
@@ -50,6 +42,11 @@ class _GatewayMCPResolver:
         self._header_token = header_token
 
     def list_tools(self) -> list[dict[str, typing.Any]]:
+        if self._header_token:
+            registration = self._gateway._registration_for_token(self._header_token)
+            if registration is None:
+                raise PermissionError("A valid LangBot run_token is required")
+            return registration.tools.mcp_tools(include_run_token=True)
         return AgentRunExternalTools.all_mcp_tools(include_run_token=True)
 
     def call_tool(
@@ -417,15 +414,18 @@ def get_default_agent_asset_gateway(
 ) -> AgentAssetGateway:
     global _default_gateway
     with _default_gateway_lock:
-        if (
-            _default_gateway is not None
-            and not _default_gateway.matches_config(
-                host=host,
-                port=port,
-                server_name=server_name,
-            )
-            and not _default_gateway.has_active_registrations()
+        if _default_gateway is not None and not _default_gateway.matches_config(
+            host=host,
+            port=port,
+            server_name=server_name,
         ):
+            if _default_gateway.has_active_registrations():
+                raise ValueError(
+                    "Default AgentAssetGateway is already running with active "
+                    f"registrations on {_default_gateway.host}:{_default_gateway.port} "
+                    f"(server_name={_default_gateway.server_name!r}); cannot "
+                    f"reconfigure to {host}:{port} (server_name={server_name!r})"
+                )
             _default_gateway.stop()
             _default_gateway = None
 

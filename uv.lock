@@ -2324,7 +2324,7 @@ dev = [
 
 [[package]]
 name = "langbot-plugin"
-version = "0.7.31"
+version = "0.7.32"
 source = { editable = "sdk" }
 dependencies = [
     { name = "aiofiles" },

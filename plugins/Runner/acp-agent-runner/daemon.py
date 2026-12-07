@@ -19,9 +19,9 @@ import time
 import typing
 
 from pkg.acp_client import AcpError, AcpStdioClient
-from pkg.daemon_relay import LANGBOT_MCP_INSTRUCTIONS, AgentRuntimeDaemonClient, LocalMCPProxy
+from pkg.daemon_relay import AgentRuntimeDaemonClient, LocalMCPProxy
 from pkg.prompt import acp_prompt_blocks, has_acp_prompt_input, prompt_capabilities, with_mcp_instruction_fallback
-from pkg.session import CLAUDE_ENV_VARS_TO_UNSET, apply_session_selection, build_session_params
+from pkg.session import CLAUDE_ENV_VARS_TO_UNSET, apply_session_selection, build_session_params, mcp_server_to_acp
 
 logger = logging.getLogger("langbot-acp-daemon")
 
@@ -197,7 +197,7 @@ class RunnerDaemon(AgentRuntimeDaemonClient):
             if config.get("langbot_assets_enabled", True):
                 proxy = self.create_mcp_proxy(job_id, request_timeout=float(config.get("mcp_request_timeout") or 60.0))
                 proxy.start()
-                mcp_servers.append(proxy.server_config())
+                mcp_servers.append(mcp_server_to_acp(proxy.mcp_server()))
 
             client = AcpStdioClient(
                 command=command_args[0],
@@ -235,9 +235,7 @@ class RunnerDaemon(AgentRuntimeDaemonClient):
                     ),
                 )
                 if proxy is not None and config.get("append_run_scope_prompt"):
-                    prompt_text = with_mcp_instruction_fallback(
-                        prompt_text, initialize_result, LANGBOT_MCP_INSTRUCTIONS
-                    )
+                    prompt_text = with_mcp_instruction_fallback(prompt_text, initialize_result)
                 prompt_blocks = acp_prompt_blocks(prompt_text, input_data, prompt_capabilities(initialize_result))
                 await self._stream_prompt_results(client, job_id, session_id, prompt_blocks, config)
         except asyncio.CancelledError:

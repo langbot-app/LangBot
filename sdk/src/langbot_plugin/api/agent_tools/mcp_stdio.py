@@ -9,31 +9,55 @@ import typing
 import urllib.error
 import urllib.request
 
+from langbot_plugin.api.agent_tools.mcp_protocol import (
+    DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
+    handle_mcp_message_sync,
+    handle_mcp_payload_sync,
+    jsonrpc_error,
+)
+
 SERVER_INFO = {"name": "langbot-agent", "version": "0.1.0"}
 
 
-def _write_message(message: dict[str, typing.Any]) -> None:
+def _write_message(
+    message: dict[str, typing.Any] | list[dict[str, typing.Any]],
+) -> None:
     sys.stdout.write(
         json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n"
     )
     sys.stdout.flush()
 
 
-def _result(
-    message_id: typing.Any, result: dict[str, typing.Any]
-) -> dict[str, typing.Any]:
-    return {"jsonrpc": "2.0", "id": message_id, "result": result}
+class _BridgeSyncResolver:
+    def __init__(self, *, endpoint: str, token: str, timeout: float) -> None:
+        self._endpoint = endpoint
+        self._token = token
+        self._timeout = timeout
 
+    def _call_bridge(
+        self, method: str, params: dict[str, typing.Any]
+    ) -> dict[str, typing.Any]:
+        response = _bridge_request(
+            endpoint=self._endpoint,
+            token=self._token,
+            method=method,
+            params=params,
+            timeout=self._timeout,
+        )
+        if response.get("ok"):
+            result = response.get("result")
+            return result if isinstance(result, dict) else {"result": result}
+        raise RuntimeError(str(response.get("error") or "LangBot MCP bridge error"))
 
-def _error(message_id: typing.Any, code: int, message: str) -> dict[str, typing.Any]:
-    return {
-        "jsonrpc": "2.0",
-        "id": message_id,
-        "error": {
-            "code": code,
-            "message": message,
-        },
-    }
+    def list_tools(self) -> list[dict[str, typing.Any]]:
+        result = self._call_bridge("tools/list", {})
+        tools = result.get("tools")
+        return list(tools) if isinstance(tools, list) else []
+
+    def call_tool(
+        self, name: str, arguments: dict[str, typing.Any]
+    ) -> dict[str, typing.Any]:
+        return self._call_bridge("tools/call", {"name": name, "arguments": arguments})
 
 
 def _bridge_request(
@@ -80,50 +104,13 @@ def handle_message(
     token: str,
     timeout: float,
 ) -> dict[str, typing.Any] | None:
-    message_id = message.get("id")
-    method = str(message.get("method") or "")
-    params = message.get("params") or {}
-    if not isinstance(params, dict):
-        params = {}
-
-    if message_id is None:
-        return None
-
-    if method == "initialize":
-        return _result(
-            message_id,
-            {
-                "protocolVersion": str(params.get("protocolVersion") or "2025-06-18"),
-                "capabilities": {
-                    "tools": {
-                        "listChanged": False,
-                    }
-                },
-                "serverInfo": SERVER_INFO,
-            },
-        )
-
-    if method == "ping":
-        return _result(message_id, {})
-
-    if method in {"tools/list", "tools/call"}:
-        response = _bridge_request(
-            endpoint=endpoint,
-            token=token,
-            method=method,
-            params=params,
-            timeout=timeout,
-        )
-        if response.get("ok"):
-            result = response.get("result")
-            return _result(
-                message_id, result if isinstance(result, dict) else {"result": result}
-            )
-        return _error(
-            message_id, -32000, str(response.get("error") or "LangBot MCP bridge error")
-        )
-
-    return _error(message_id, -32601, f"Method not found: {method}")
+    resolver = _BridgeSyncResolver(endpoint=endpoint, token=token, timeout=timeout)
+    return handle_mcp_message_sync(
+        message,
+        resolver,
+        server_info=SERVER_INFO,
+        instructions=DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
+    )
 
 
 def main() -> int:
@@ -148,15 +135,26 @@ def main() -> int:
         try:
             message = json.loads(line)
         except json.JSONDecodeError as e:
-            _write_message(_error(None, -32700, f"Parse error: {e}"))
+            _write_message(jsonrpc_error(None, -32700, f"Parse error: {e}"))
             continue
-        if not isinstance(message, dict):
-            _write_message(_error(None, -32600, "Invalid request"))
+        if isinstance(message, list):
+            resolver = _BridgeSyncResolver(
+                endpoint=endpoint, token=token, timeout=timeout
+            )
+            response = handle_mcp_payload_sync(
+                message,
+                resolver,
+                server_info=SERVER_INFO,
+                instructions=DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
+            )
+        elif isinstance(message, dict):
+            response = handle_message(
+                message, endpoint=endpoint, token=token, timeout=timeout
+            )
+        else:
+            _write_message(jsonrpc_error(None, -32600, "Invalid request"))
             continue
 
-        response = handle_message(
-            message, endpoint=endpoint, token=token, timeout=timeout
-        )
         if response is not None:
             _write_message(response)
 

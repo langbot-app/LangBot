@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import types
 from datetime import UTC
+from unittest.mock import AsyncMock
 
 import pytest
 from components.commands import session_commands
@@ -9,7 +10,7 @@ from components.commands.session_commands import _format_session_time
 from components.runner import default as runner_module
 from components.runner.default import DefaultRunner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
-from langbot_plugin.api.entities.builtin.runner import RunnerResult
+from langbot_plugin.api.entities.builtin.runner import AgentInput, RunnerResult
 
 
 @pytest.mark.parametrize(
@@ -106,3 +107,85 @@ async def test_run_daemon_emits_no_placeholder_when_daemon_is_offline(monkeypatc
             emitted.append(result)
 
     assert emitted == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "location",
+        "transport",
+        "assets_mode",
+        "sdk_has_instructions",
+        "agent_version",
+        "append_hint",
+        "expected_hint",
+    ),
+    [
+        pytest.param("local", "stdio", "ephemeral", False, "2.4.4", True, True, id="old-sdk"),
+        pytest.param("local", "stdio", "ephemeral", True, "2.4.4", True, False, id="supported-endpoints"),
+        pytest.param("local", "stdio", "ephemeral", True, "1.17.9", True, True, id="older-agent"),
+        pytest.param("remote-ssh", "stdio", "ephemeral", True, "2.4.4", True, True, id="remote-stdio"),
+        pytest.param("remote-ssh", "http", "ephemeral", True, "2.4.4", True, False, id="remote-http"),
+        pytest.param("local", "http", "gateway", False, "2.4.4", True, False, id="gateway-with-old-sdk"),
+        pytest.param("local", "http", "gateway", True, "1.17.9", True, True, id="gateway-with-older-agent"),
+        pytest.param("local", "stdio", "ephemeral", False, "1.17.9", False, False, id="hint-disabled"),
+        pytest.param("local", None, "ephemeral", False, "1.17.9", True, False, id="assets-disabled"),
+    ],
+)
+async def test_acp_turn_only_includes_needed_mcp_fallback(
+    monkeypatch, location, transport, assets_mode, sdk_has_instructions, agent_version, append_hint, expected_hint
+):
+    capability = "DEFAULT_LANGBOT_MCP_INSTRUCTIONS"
+    if sdk_has_instructions:
+        monkeypatch.setattr(runner_module.mcp_protocol, capability, "Bridge instructions", raising=False)
+    else:
+        monkeypatch.delattr(runner_module.mcp_protocol, capability, raising=False)
+
+    client = AsyncMock()
+    client.initialize.return_value = {"agentInfo": {"name": "OpenCode", "version": agent_version}}
+    monkeypatch.setattr(runner_module, "AcpStdioClient", lambda **_kwargs: client)
+    runner = DefaultRunner()
+    access = (
+        types.SimpleNamespace(server_config=types.SimpleNamespace(transport=transport), stop=lambda: None)
+        if transport is not None
+        else None
+    )
+    monkeypatch.setattr(runner, "_mcp_servers", lambda *_args: (access, []))
+    monkeypatch.setattr(
+        runner, "_launch_config", lambda *_args: {"command": "opencode", "args": [], "cwd": None, "unset_env": ()}
+    )
+    monkeypatch.setattr(runner, "_create_or_resume_session", AsyncMock(return_value=("session-1", True)))
+    monkeypatch.setattr(runner, "_record_managed_session", AsyncMock())
+    captured = []
+
+    async def capture_prompt(_client, ctx, _session, prompt_blocks, **_kwargs):
+        captured.extend(block["text"] for block in prompt_blocks if block["type"] == "text")
+        yield RunnerResult.run_completed(ctx.run_id, finish_reason="stop")
+
+    monkeypatch.setattr(runner, "_stream_prompt_results", capture_prompt)
+    config = {
+        "location": location,
+        "langbot_assets_mode": assets_mode,
+        "append_run_scope_prompt": append_hint,
+        "reuse_session": False,
+        "env": {},
+        "permission_decision": "allow_once",
+        "startup_timeout": 1.0,
+        "initialize_timeout": 1.0,
+        "timeout": 1.0,
+        "streaming": False,
+    }
+    user_input = "  Look up the forecast.\nKeep this second line.  "
+    ctx = types.SimpleNamespace(run_id="run-1")
+    results = [
+        result async for result in runner._run_acp_turn(ctx, config, user_input, "", AgentInput(text=user_input))
+    ]
+
+    assert [r.type for r in results] == ["state.updated", "run.completed"]
+    assert len(captured) == 1
+    if expected_hint:
+        hint, original = captured[0].split("\n\n", 1)
+        assert "langbot_list_assets" in hint
+        assert original == user_input
+    else:
+        assert captured == [user_input]

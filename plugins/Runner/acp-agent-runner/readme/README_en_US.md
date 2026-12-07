@@ -306,7 +306,9 @@ underlying tool with `langbot_call_tool` when it is listed. If
 Use `langbot_retrieve_knowledge` when it is listed to search a knowledge base.
 
 Stable OpenCode releases from v1.17.10 onward read MCP server instructions and
-receive the original user message with the daemon bridge or SDK Asset Gateway.
+receive the original user message when the bridge sends instructions. This
+includes the daemon bridge, SDK Asset Gateway, and SDK ephemeral bridges that
+support server instructions.
 Update both ACPAgentRunner and the host daemon script to enable this behavior
 in daemon mode.
 
@@ -322,8 +324,10 @@ In gateway mode, the SDK starts one process-long HTTP MCP gateway and registers
 each LangBot run with a short-lived run token. The gateway provides tool
 discovery and Box guidance in `initialize.instructions`. ACP receives the
 gateway MCP URL and token through `mcpServers` headers, so the model can call
-stable LangBot gateway tools without seeing the token. The gateway tool list is
-stable and includes:
+LangBot gateway tools without seeing the token. With a valid run token in the
+`Authorization` header, `tools/list` lists only tools authorized for the current
+run. Without a token, it returns the full catalog for discovery. An invalid
+token is rejected. The full catalog includes:
 
 - `langbot_list_assets`
 - `langbot_get_current_event`
@@ -339,7 +343,7 @@ surface as `tool_type=platform` tools. Use `langbot_list_assets` with
 current run; platform-level actions may accept explicit target IDs. The ACP
 process never receives the platform adapter or its credentials directly.
 
-The stable tool list is intentionally compatible with platforms such as Dify
+The catalog available without a token is compatible with platforms such as Dify
 that cache MCP provider tools. For those platforms, the same gateway can accept
 the short-lived `run_token` as a tool argument instead of an HTTP header.
 Register the provider URL with the `/mcp` path, for example
@@ -357,7 +361,7 @@ In addition to the common fields described above, the current runner exposes:
 - `startup-timeout` and `initialize-timeout` for ACP process startup and handshake deadlines.
 - `create-session-if-missing` for recovery fallback behavior.
 - `streaming` for incremental output.
-- `append-run-scope-prompt` defaults to `true` and applies when LangBot assets are enabled. It adds brief discovery and Box guidance to the first user message of each LangBot run when using an ephemeral bridge or an ACP agent whose support for MCP instructions is unconfirmed, including older and prerelease OpenCode versions. Claude Code also receives a short hint to call tools in the foreground, wait for results, and stop and report a rejected call. Set it to `false` to send the original user message in every mode.
+- `append-run-scope-prompt` defaults to `true` and applies when LangBot assets are enabled. It adds brief discovery and Box guidance to the first user message of each LangBot run when the bridge omits server instructions or the ACP agent's support is unconfirmed, including older and prerelease OpenCode versions. Claude Code also receives a short hint to call tools in the foreground, wait for results, and stop and report a rejected call. Set it to `false` to send the original user message in every mode.
 - `mcp-servers-json` for additional MCP server configuration.
 
 ## Scope

@@ -52,11 +52,13 @@ Agent Client Protocol 対応のコーディングエージェントを LangBot R
 | `append-run-scope-prompt` | `boolean` | いいえ | true |
 | `mcp-servers-json` | `text` | いいえ | 空 |
 
-`append-run-scope-prompt` は LangBot アセットを有効にした場合に適用されます。一時 MCP ブリッジを利用する場合や、旧版やプレリリース版の OpenCode など、MCP 指示への対応を確認できない ACP Agent を利用する場合は、LangBot run ごとに最初のユーザーメッセージの先頭に簡潔なツール検索方法と Box の利用手順を追加します。Claude Code には、フォアグラウンドでツールを呼び出して結果を待ち、拒否された場合は呼び出しを中止して報告するよう短い指示も追加します。`false` に設定すると、すべてのモードで元のユーザーメッセージを送信します。
+`append-run-scope-prompt` は LangBot アセットを有効にした場合に適用されます。MCP ブリッジがサーバーからの指示を返さない場合や、旧版やプレリリース版の OpenCode など、MCP 指示への対応を確認できない ACP Agent を利用する場合は、LangBot run ごとに最初のユーザーメッセージの先頭に簡潔なツール検索方法と Box の利用手順を追加します。Claude Code には、フォアグラウンドでツールを呼び出して結果を待ち、拒否された場合は呼び出しを中止して報告するよう短い指示も追加します。`false` に設定すると、すべてのモードで元のユーザーメッセージを送信します。
 
-daemon の MCP ブリッジと SDK Asset Gateway は `initialize.instructions` にツールの検索方法と Box の利用手順を返します。OpenCode v1.17.10 以降の安定版はこのフィールドを読み取り、いずれの接続でも元のユーザーメッセージを受け取ります。daemon モードでこの動作を有効にするには、ACPAgentRunner プラグインとホスト上の daemon スクリプトの両方を更新してください。
+daemon の MCP ブリッジ、SDK Asset Gateway、およびサーバーからの指示に対応する SDK の一時 MCP ブリッジは、`initialize.instructions` にツールの検索方法と Box の利用手順を返します。OpenCode v1.17.10 以降の安定版はこのフィールドを読み取り、これらの接続で元のユーザーメッセージを受け取ります。daemon モードでこの動作を有効にするには、ACPAgentRunner プラグインとホスト上の daemon スクリプトの両方を更新してください。
 
 `tools/list` でブリッジのツールを確認し、`langbot_list_assets` で利用が許可されたツールやナレッジベースを検索できます。一覧に `langbot_call_tool` がある場合は、それを使って通常のツールを呼び出せます。`langbot_get_tool_detail` も一覧にある場合は、先にそのツールで引数を確認してください。一覧に `langbot_retrieve_knowledge` がある場合は、ナレッジベースの検索に使用できます。
+
+SDK Asset Gateway の `tools/list` は、`Authorization` ヘッダーに有効な run token がある場合、現在の run で許可されたツールだけを返します。run token がない場合は検索用の全カタログを返し、無効な token が指定された場合はリクエストを拒否します。
 
 ## Host 権限
 

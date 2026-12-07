@@ -11,6 +11,7 @@ import shlex
 import time
 import typing
 
+from langbot_plugin.api.agent_tools import mcp_protocol
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.mcp_access import AgentRunMCPAccess
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
@@ -23,7 +24,6 @@ from langbot_plugin.api.entities.builtin.runner import (
 )
 from pkg.acp_client import AcpError, AcpStdioClient
 from pkg.daemon_relay import (
-    LANGBOT_MCP_INSTRUCTIONS,
     AgentRuntimeDaemonError,
     agent_runtime_daemon_config_from_plugin_config,
     get_agent_runtime_daemon_hub,
@@ -455,19 +455,13 @@ class DefaultRunner(Runner):
         return ctx.input.to_text()
 
     def _prompt_text(self, input_text: str, config: dict[str, typing.Any]) -> str:
-        if not config["mcp_bridge_enabled"] or not config["append_run_scope_prompt"]:
-            return input_text
-
-        hints = []
-        if config["location"] != "daemon" and config["langbot_assets_mode"] != "gateway":
-            # The SDK's ephemeral bridge does not send MCP instructions.
-            hints.append(LANGBOT_MCP_INSTRUCTIONS)
-        if config["provider"] == "claude-code":
-            hints.append(
+        if config["mcp_bridge_enabled"] and config["append_run_scope_prompt"] and config["provider"] == "claude-code":
+            return (
                 "Call LangBot MCP tools in the foreground of this session. If an Agent is required, launch at most one "
                 "with run_in_background=false. Wait for tool results before replying. Stop and report rejected calls."
+                f"\n\n{input_text}"
             )
-        return "\n\n".join([*hints, input_text])
+        return input_text
 
     def _stored_session_id(self, ctx: RunnerContext) -> str:
         return str(ctx.state.conversation.get(ACP_SESSION_STATE_KEY) or "").strip()
@@ -984,13 +978,15 @@ class DefaultRunner(Runner):
                 )
                 await self._record_managed_session(ctx, session_id)
 
-                if (
-                    access is not None
-                    and config["langbot_assets_mode"] == "gateway"
-                    and config["append_run_scope_prompt"]
-                ):
+                mcp_server = access.server_config if access is not None else None
+                if mcp_server is not None and config["append_run_scope_prompt"]:
+                    # The remote ACP host can use a different SDK for stdio bridges.
+                    bridge_has_instructions = config["langbot_assets_mode"] == "gateway" or (
+                        hasattr(mcp_protocol, "DEFAULT_LANGBOT_MCP_INSTRUCTIONS")
+                        and (config["location"] == "local" or mcp_server.transport == "http")
+                    )
                     prompt_text = with_mcp_instruction_fallback(
-                        prompt_text, initialize_result, LANGBOT_MCP_INSTRUCTIONS
+                        prompt_text, initialize_result, bridge_has_instructions=bridge_has_instructions
                     )
                 prompt_blocks = acp_prompt_blocks(prompt_text, agent_input, prompt_capabilities(initialize_result))
                 async for result in self._stream_prompt_results(

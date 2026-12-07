@@ -63,9 +63,9 @@ async def test_mcp_instructions_guide_knowledge_only_run_to_retrieval():
 
     initialized = await handle(tools, {"jsonrpc": "2.0", "id": 1, "method": "initialize"})
     instructions = initialized["result"]["instructions"]
-    assert "For knowledge bases, use langbot_retrieve_knowledge with the kb_id" in instructions
+    assert "For knowledge retrieval, pass the kb_id from knowledge_bases to langbot_retrieve_knowledge" in instructions
     assert "For ordinary and platform tools, inspect with langbot_get_tool_detail" in instructions
-    assert "invoke with langbot_call_tool only when the corresponding MCP tool is listed" in instructions
+    assert "invoke with langbot_call_tool when the respective bridge tool is authorized" in instructions
 
     listed = await handle(tools, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert {tool["name"] for tool in listed["result"]["tools"]} == {
@@ -198,15 +198,31 @@ async def test_slow_mcp_request_does_not_block_connection(monkeypatch):
     assert response["payload"] == {"ok": True}
 
 
-def test_local_proxy_always_serializes_empty_http_headers():
+def test_local_proxy_serializes_authenticated_http_headers():
+    from pkg.session import mcp_server_to_acp
+
     proxy = daemon_relay.LocalMCPProxy(types.SimpleNamespace(), "job-1")
     proxy._server = types.SimpleNamespace(server_address=("127.0.0.1", 12345))
 
+    assert proxy.token
     assert proxy.server_config() == {
         "name": proxy.server_name,
         "type": "http",
+        "transport": "http",
         "url": "http://127.0.0.1:12345/mcp",
-        "headers": [],
+        "headers": {
+            "Authorization": f"Bearer {proxy.token}",
+            "X-LangBot-Agent-MCP-Token": proxy.token,
+        },
+    }
+    assert mcp_server_to_acp(proxy.mcp_server()) == {
+        "name": proxy.server_name,
+        "type": "http",
+        "url": "http://127.0.0.1:12345/mcp",
+        "headers": [
+            {"name": "Authorization", "value": f"Bearer {proxy.token}"},
+            {"name": "X-LangBot-Agent-MCP-Token", "value": proxy.token},
+        ],
     }
 
 

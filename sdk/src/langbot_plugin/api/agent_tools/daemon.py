@@ -19,6 +19,7 @@ import websockets
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
 from langbot_plugin.api.agent_tools.mcp_protocol import (
+    DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
     AgentToolsMCPResolver,
     handle_mcp_payload,
     jsonrpc_error,
@@ -123,6 +124,7 @@ async def handle_agent_runtime_mcp_payload(
         payload,
         AgentToolsMCPResolver(tools),
         server_info=DAEMON_MCP_SERVER_INFO,
+        instructions=DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
     )
 
 
