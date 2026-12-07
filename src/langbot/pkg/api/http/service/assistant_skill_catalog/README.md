@@ -8,6 +8,21 @@
 
 该目录随 LangBot 包一同发布。它是 Workspace Assistant 的只读内置目录，与仓库顶层 `skills/skills/` 的 Agent Skills、Workspace 用户管理的 Skills 以及 Agent Skill 绑定相互独立。运行时通过助手自己的 `assistant_skill_list` / `assistant_skill_read` 工具访问打包资源，不会从仓库顶层 Skills 目录读取内容。
 
+## 收录原则
+
+工作区助手运行在 LangBot 产品内部，面向正在使用这个工作区的成员。这里只放**在产品里完成某类任务的操作手册**：助手能用自己的工具（工作区操作、沙箱、网页）照着做完，且这些内容不适合写在单个操作的说明里。
+
+- 单个操作怎么调用、有哪些前提和常见错误：写在 `operation_docs.py` 该操作的说明里，不做成 Skill。
+- 面向仓库开发者的技能（Core/WebUI 开发、适配器开发、本地环境、测试、部署、技能仓库维护）以及通过 MCP 从外部操作实例的技能，放在仓库顶层 `skills/skills/`，**不要**复制到这里。
+
+当前内置：
+
+| Skill | 用途 |
+| --- | --- |
+| `im-bot-setup` | 在 IM 平台上搭建或修改机器人的完整流程 |
+| `langbot-docs` | 用随包的官方文档快照回答产品与使用问题 |
+| `langbot-plugin-dev` | 在沙箱里为用户编写、构建并安装插件；`resources/sdk-pitfalls.md` 取自仓库顶层同名 Skill |
+
 ## 助手如何使用
 
 助手可调用 `assistant_skill_list` 查看可用 Skill 的名称和简介，再调用 `assistant_skill_read` 按需读取指导。读取工具支持 `start_line` 和 `max_lines` 分页；完整内容较长时，可根据返回的 `next_line` 继续读取。Skill 是工作指导，不会替代系统默认提示词、用户确认、Workspace 权限或资源授权。
@@ -26,3 +41,18 @@
 `langbot-docs` 的 `resources/` 由 `docs/scripts/build-assistant-docs.py` 从 `docs/` 生成；更新文档后重新运行脚本并提交结果，不要手写或手工挑选文档内容。
 
 顶层 `skills/skills/<name>/SKILL.md` 可以作为内容来源，但必须将需要提供给工作区助手的内容复制到本目录；禁止在助手运行时直接读取顶层仓库目录。两份内容不会自动同步，更新来源 Skill 时应明确审阅并同步需要的变更。
+
+## `langbot-docs` 的来源与重新生成
+
+- Source: `LangBot/docs` (the `langbot-wiki` / `langbot-docs` repositories were
+  migrated there; see its README). This snapshot pins the `docs/` tree at
+  `8ea18dcbfc6c640e46c5b0fc9ae3cb0bd6501b89`.
+- Generator: `docs/scripts/build-assistant-docs.py` (standard library only).
+- Regenerate: from the repository root run
+  `python3 docs/scripts/build-assistant-docs.py`, then commit the `resources/`
+  changes; `--check` validates without writing.
+- Cleaning rules: drop frontmatter but keep the title/description; remove MDX
+  import/export, JSX tags, HTML comments; delete Markdown images, linked images,
+  `<img>`/`<video>`/`<iframe>` media tags and image paths; turn links into plain
+  text (external links keep their URL); keep code blocks and tables.
+- Current snapshot: 260 English pages, about 1.3 MiB of plain text.

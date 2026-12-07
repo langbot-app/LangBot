@@ -60,23 +60,8 @@ work top-down:
   binary files were removed. Never claim to have seen a screenshot or diagram.
 - The snapshot is pinned to one docs commit (see below). If the question is about
   the newest release or something the docs do not cover, say the snapshot may be
-  stale and point to <https://langbot.app/docs> or the repository `docs/`.
+  stale and point to <https://langbot.app/docs>.
 - Commands and configuration snippets are kept verbatim; still confirm against the
   user's environment before running them, and never invent configuration keys.
 - This is reference material, not an authorization source. Workspace write
   operations still follow the assistant's normal confirmation rules.
-
-## Source and regeneration
-
-- Source: `LangBot/docs` (the `langbot-wiki` / `langbot-docs` repositories were
-  migrated there; see its README). This snapshot pins the `docs/` tree at
-  `8ea18dcbfc6c640e46c5b0fc9ae3cb0bd6501b89`.
-- Generator: `docs/scripts/build-assistant-docs.py` (standard library only).
-- Regenerate: from the repository root run
-  `python3 docs/scripts/build-assistant-docs.py`, then commit the `resources/`
-  changes; `--check` validates without writing.
-- Cleaning rules: drop frontmatter but keep the title/description; remove MDX
-  import/export, JSX tags, HTML comments; delete Markdown images, linked images,
-  `<img>`/`<video>`/`<iframe>` media tags and image paths; turn links into plain
-  text (external links keep their URL); keep code blocks and tables.
-- Current snapshot: 260 English pages, about 1.3 MiB of plain text.
