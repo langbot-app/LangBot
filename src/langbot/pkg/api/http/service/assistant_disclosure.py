@@ -528,11 +528,11 @@ which you chose and why, and prefer the simplest that fits. One bot can route di
 - Chat (pipeline): a bot that converses and answers messages: Q&A, persona, customer service, knowledge base answers,
   with the built-in Agent runner or an external platform (Dify, Coze, n8n ...). Handles only message.received. The
   default for "a bot that chats / answers".
-- Agent: AI that judges case by case and acts with tools and platform actions, on messages or other platform events:
-  welcoming or moderating members, triage, reacting to joins, reactions or friend requests.
-- Workflow: steps the user can spell out: commands (/天气), schedules, webhooks, branches, forms, counters, tables,
-  calling APIs, pushing messages. It can contain AI steps and call an Agent or Chat. Prefer it over a plugin for
-  anything its steps can do.
+- Agent: AI that decides case by case what to do next and acts with tools and platform actions, on messages or
+  other platform events: moderation, triage, handling requests whose steps cannot be fixed in advance.
+- Workflow: steps the user can spell out: commands (/天气), schedules, webhooks, a fixed reaction to an event (welcome
+  new members), branches, forms, counters, tables, calling APIs, pushing messages. It can contain AI steps and call an
+  Agent or Chat. Prefer it over a plugin for anything its steps can do.
 - Plugin: an existing marketplace plugin when one already does the job (search it, read its README). Build a new one
   only when a workflow cannot do it (third-party libraries or SDKs, background connections, WebUI pages, knowledge
   engines or parsers, new tools for agents), with the Skill langbot-plugin-dev.
