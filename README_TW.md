@@ -38,17 +38,22 @@
 LangBot 是一個**開源的生產級平台**，用於建構 AI 驅動的即時通訊機器人。它將大語言模型（LLM）連接到各種聊天平台，幫助你創建能夠對話、執行任務、並整合到現有工作流程中的智能 Agent。
 
 <p align="center">
-<img src="res/dashboard-overview-zh.png" alt="LangBot Web 管理面板儀表板 — 即時監控訊息量、模型調用、成功率與活躍工作階段" width="720"/>
+<img src="res/workflow-assistant.png" alt="LangBot 工作區助手根據一句話在畫布上自動搭建工作流" width="720"/>
 </p>
 
 ### 核心能力
 
 - **AI 對話與 Agent** — 多輪對話、工具調用、多模態、流式輸出。自帶 RAG（知識庫），深度整合 [Dify](https://dify.ai)、[Coze](https://coze.com)、[n8n](https://n8n.io)、[Langflow](https://langflow.org)、 [Deerflow](https://deerflow.tech)、[Weknora](https://weknora.weixin.qq.com)等 LLMOps 平台。
+- **工作流（Beta）** — 在視覺化畫布上編排固定步驟：從訊息、指令、定時、平台事件或 Webhook 開始，再分類、調用模型、Agent 或 API、存資料、回覆。說一句需求，工作區助手就會在畫布上全自動搭好、自測並啟用。[了解更多](https://langbot.app/docs/zh/usage/workflows)
 - **全平台支援** — 一套程式碼，覆蓋 QQ、微信、企業微信、飛書、釘釘、Discord、Telegram、Slack、LINE、KOOK 等平台。
 - **生產就緒** — 存取控制、限速、敏感詞過濾、全面監控與異常處理，已被多家企業採用。
 - **外掛生態** — 數百個外掛，事件驅動架構，組件擴展，適配 [MCP 協議](https://modelcontextprotocol.io/)。
 - **Web 管理面板** — 透過瀏覽器直觀地配置、管理和監控機器人，無需手動編輯設定檔。
 - **多流水線架構** — 不同機器人用於不同場景，具備全面的監控和異常處理能力。
+
+<p align="center">
+<img src="res/dashboard-overview-zh.png" alt="LangBot Web 管理面板儀表板 — 即時監控訊息量、模型調用、成功率與活躍工作階段" width="720"/>
+</p>
 
 [→ 了解更多功能特性](https://langbot.app/docs/zh/insight/features)
 
