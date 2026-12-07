@@ -34,6 +34,13 @@ def test_assistant_skill_catalog_is_bundled_and_paginated():
     assert second['content'] != first['content']
 
 
+def test_paging_on_with_the_returned_resource_name_works():
+    # A result names its file SKILL.md; models pass that back for the next page (read_failed on Cloud, LANG-871).
+    first = read_builtin_skill('im-bot-setup', 1, 20)
+    again = read_builtin_skill('im-bot-setup', first['next_line'], 20, resource=first['resource'])
+    assert again['start_line'] == first['next_line'] and again['content']
+
+
 def test_assistant_skill_does_not_resolve_workspace_skills():
     result = read_builtin_skill('langbot-plugin-dev')
     assert result['name'] == 'langbot-plugin-dev'

@@ -39,7 +39,7 @@ class AssistantSkillRead(Arguments):
 
     name: str
     start_line: int = Field(default=1, ge=1)
-    max_lines: int = Field(default=60, ge=1, le=100)
+    max_lines: int = Field(default=80, ge=1, le=200)
     resource: str | None = Field(
         default=None,
         max_length=240,
