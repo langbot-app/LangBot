@@ -296,6 +296,11 @@ need a public IP or inbound port for this path.
 Runner code should import the SDK proxy from
 `langbot_plugin.api.proxies.runner`.
 
+The daemon's MCP bridge provides tool discovery and Box guidance in
+`initialize.instructions`. Use `tools/list` to see bridge tools and
+`langbot_list_assets` to find authorized assets. OpenCode receives the original
+user message in daemon mode.
+
 To test the long-lived HTTP MCP gateway path with ACP, set:
 
 ```text
@@ -305,10 +310,11 @@ langbot-assets-gateway-port = 8765
 ```
 
 In gateway mode, the SDK starts one process-long HTTP MCP gateway and registers
-each LangBot run with a short-lived run token. ACP receives the gateway MCP URL
-and token through `mcpServers` headers, so the model can call stable LangBot
-gateway tools without seeing the token. The gateway tool list is stable and
-includes:
+each LangBot run with a short-lived run token. The gateway provides tool
+discovery and Box guidance in `initialize.instructions`. ACP receives the
+gateway MCP URL and token through `mcpServers` headers, so the model can call
+stable LangBot gateway tools without seeing the token. The gateway tool list is
+stable and includes:
 
 - `langbot_list_assets`
 - `langbot_get_current_event`
@@ -331,8 +337,6 @@ Register the provider URL with the `/mcp` path, for example
 `http://<langbot-host>:8765/mcp` or the value configured in
 `langbot-assets-gateway-public-url`.
 
-The current LangBot `run_id` is included in the prompt for diagnostics only. ACP agents should follow MCP tool schemas exactly and should not add `run_id` to tool calls unless a specific tool schema asks for it.
-
 ## Complete configuration index
 
 In addition to the common fields described above, the current runner exposes:
@@ -344,7 +348,7 @@ In addition to the common fields described above, the current runner exposes:
 - `startup-timeout` and `initialize-timeout` for ACP process startup and handshake deadlines.
 - `create-session-if-missing` for recovery fallback behavior.
 - `streaming` for incremental output.
-- `append-run-scope-prompt` for adding LangBot run-scope guidance.
+- `append-run-scope-prompt` defaults to `true` and applies when LangBot assets are enabled. In local and remote SSH modes, the ephemeral bridge uses a brief user prompt prefix for tool discovery and Box guidance because it does not return `initialize.instructions`. The option adds a separate hint for Claude Code in every mode to call tools in the foreground, wait for results, and stop and report a rejected call.
 - `mcp-servers-json` for additional MCP server configuration.
 
 ## Scope

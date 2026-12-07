@@ -34,6 +34,14 @@ DEFAULT_DAEMON_HUB_HOST = "127.0.0.1"
 DEFAULT_DAEMON_HUB_PORT = 8766
 DEFAULT_DAEMON_CONNECT_TIMEOUT = 30.0
 DAEMON_MCP_SERVER_INFO = {"name": "langbot-agent-daemon", "version": "0.1.0"}
+LANGBOT_MCP_INSTRUCTIONS = (
+    "Use this server's advertised LangBot MCP tools. For indirect assets, use langbot_list_assets, "
+    "then inspect the tool with langbot_get_tool_detail and invoke it with langbot_call_tool. "
+    "LangBot binds and authorizes calls for the current run. Follow the tool schemas and stop and report rejected calls. "
+    "For Box work, select or acquire a Box, then bind it before using its tools. Write deliverable files to the "
+    "outbox returned by binding, creating the directory if needed. Export the selected files, then reply with the "
+    "resulting file handles when permitted."
+)
 
 
 async def _create_tenant_free_daemon_server(handler, host: str, port: int):
@@ -137,6 +145,7 @@ async def handle_agent_runtime_mcp_payload(
         payload,
         AgentToolsMCPResolver(tools),
         server_info=DAEMON_MCP_SERVER_INFO,
+        instructions=LANGBOT_MCP_INSTRUCTIONS,
     )
 
 

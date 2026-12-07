@@ -358,7 +358,11 @@ Runner の実行中に `self.plugin` から呼び出すモデル、ツール、�
 
 ## ACP daemon のファイル返信
 
-ACP daemon は LangBot の既存の run-scoped MCP ブリッジを使用します。Box が利用可能で `event_reply` が許可されている場合、Box をバインドしてファイルを生成し、`langbot_export_box_files` で選択した絶対パスをエクスポートしてから、返された ID を `langbot_reply_files` に渡します。メディアのアップロードと配信はプラットフォームアダプターが担当し、ACP Agent にプラットフォーム認証情報は不要です。
+LangBot アセットを有効にすると、ACP daemon の MCP ブリッジと SDK Asset Gateway は `initialize.instructions` にツールの検索方法と Box の利用手順を返します。daemon モードでは、OpenCode に元のユーザーメッセージが渡されます。MCP の `tools/list` でブリッジのツールを確認し、`langbot_list_assets` で利用が許可されたアセットを検索できます。ACP セッションを再利用する場合も、ブリッジは各呼び出しを現在の LangBot run に結び付けます。
+
+`append-run-scope-prompt` も有効にすると、ローカルとリモート SSH モードの一時 MCP ブリッジでは、同じ簡潔なツール検索方法と Box の利用手順がユーザープロンプトの先頭に追加されます。Claude Code には、フォアグラウンドでツールを呼び出して結果を待ち、拒否された場合は呼び出しを中止して報告するよう短い指示も追加されます。
+
+Box が利用可能で `event_reply` が許可されている場合、Box をバインドしてファイルを生成し、`langbot_export_box_files` で選択した絶対パスをエクスポートしてから、返された ID を `langbot_reply_files` に渡します。メディアのアップロードと配信はプラットフォームアダプターが担当し、ACP Agent にプラットフォーム認証情報は不要です。
 
 ファイル ID はエクスポート元の run の中でのみ有効です。フィルターが処理中のテキストを書き換えても、返信先は元の受信メッセージのままです。
 

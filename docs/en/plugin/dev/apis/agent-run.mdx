@@ -358,7 +358,11 @@ The following components receive task input rather than an EventListener or Runn
 
 ## ACP daemon file replies
 
-The ACP daemon uses the existing LangBot run-scoped MCP bridge. With Box available and `event_reply` authorized, bind a Box, generate the file there, export the selected absolute paths with `langbot_export_box_files`, and send the returned IDs with `langbot_reply_files`. The platform adapter owns media upload and delivery; the ACP agent does not need platform credentials.
+When LangBot assets are enabled, the ACP daemon's MCP bridge and the SDK Asset Gateway return tool discovery and Box guidance in `initialize.instructions`. OpenCode receives the original user message in daemon mode. Use MCP `tools/list` for bridge tools and `langbot_list_assets` to discover the underlying authorized assets. The bridge binds every call to the current LangBot run, including when the ACP session is reused.
+
+With `append-run-scope-prompt` enabled, the ephemeral bridge in local and remote SSH modes supplies the same brief discovery and Box guidance in the user prompt. For Claude Code, this option also adds a short hint to call tools in the foreground, wait for results, and stop and report a rejected call.
+
+With Box available and `event_reply` authorized, bind a Box, generate the file there, export the selected absolute paths with `langbot_export_box_files`, and send the returned IDs with `langbot_reply_files`. The platform adapter owns media upload and delivery; the ACP agent does not need platform credentials.
 
 File IDs are valid only within the run that exported them. Replies still target the original inbound message even when filters rewrite the working text.
 

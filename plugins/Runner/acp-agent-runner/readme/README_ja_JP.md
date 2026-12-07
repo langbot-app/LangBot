@@ -52,6 +52,10 @@ Agent Client Protocol 対応のコーディングエージェントを LangBot R
 | `append-run-scope-prompt` | `boolean` | いいえ | true |
 | `mcp-servers-json` | `text` | いいえ | 空 |
 
+`append-run-scope-prompt` は LangBot アセットを有効にした場合に適用されます。ローカルとリモート SSH モードの一時 MCP ブリッジでは、簡潔なツール検索方法と Box の利用手順がユーザープロンプトの先頭に追加されます。Claude Code にはどのモードでも、フォアグラウンドでツールを呼び出して結果を待ち、拒否された場合は呼び出しを中止して報告するよう別の短い指示が追加されます。
+
+daemon の MCP ブリッジと SDK Asset Gateway は `initialize.instructions` にツールの検索方法と Box の利用手順を返します。`tools/list` でブリッジのツールを確認し、`langbot_list_assets` で利用が許可されたアセットを検索できます。daemon モードでは、OpenCode に元のユーザーメッセージが渡されます。
+
 ## Host 権限
 
 - **`tools`**: `detail`, `call`

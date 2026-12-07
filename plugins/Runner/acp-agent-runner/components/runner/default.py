@@ -23,6 +23,7 @@ from langbot_plugin.api.entities.builtin.runner import (
 )
 from pkg.acp_client import AcpError, AcpStdioClient
 from pkg.daemon_relay import (
+    LANGBOT_MCP_INSTRUCTIONS,
     AgentRuntimeDaemonError,
     agent_runtime_daemon_config_from_plugin_config,
     get_agent_runtime_daemon_hub,
@@ -200,49 +201,6 @@ def _remote_shell_command(
     command = f"env {unset_prefix} {acp_command}" if unset_prefix else acp_command
     script_parts.append(f"exec {command}")
     return f"bash -lc {_posix_quote(' && '.join(script_parts))}"
-
-
-def _mcp_bridge_tool_names(ctx: RunnerContext) -> list[str]:
-    tool_names = ["langbot_get_current_event", "langbot_list_assets"]
-    if ctx.context.available_apis.history_page:
-        tool_names.append("langbot_history_page")
-    if ctx.resources.knowledge_bases:
-        tool_names.append("langbot_retrieve_knowledge")
-    if ctx.resources.tools:
-        tool_names.append("langbot_get_tool_detail")
-        tool_names.append("langbot_call_tool")
-    return tool_names
-
-
-def _resource_summary(ctx: RunnerContext) -> dict[str, typing.Any]:
-    ordinary_tools = [item for item in ctx.resources.tools if item.tool_type != "platform"]
-    platform_tools = [item for item in ctx.resources.tools if item.tool_type == "platform"]
-    return {
-        "knowledge_bases": [
-            {
-                "kb_id": item.kb_id,
-                "name": item.kb_name,
-                "type": item.kb_type,
-            }
-            for item in ctx.resources.knowledge_bases
-        ],
-        "tools": [
-            {
-                "tool_name": item.tool_name,
-                "type": item.tool_type,
-                "description": item.description,
-            }
-            for item in ordinary_tools
-        ],
-        "platform_tools": [
-            {
-                "tool_name": item.tool_name,
-                "description": item.description,
-            }
-            for item in platform_tools
-        ],
-        "mcp_bridge_tools": [{"tool_name": name} for name in _mcp_bridge_tool_names(ctx)],
-    }
 
 
 def _extract_session_id(result: typing.Any) -> str:
@@ -496,22 +454,20 @@ class DefaultRunner(Runner):
     def _input_text(self, ctx: RunnerContext) -> str:
         return ctx.input.to_text()
 
-    def _with_run_scope_prompt(self, ctx: RunnerContext, input_text: str) -> str:
-        resources = json.dumps(_resource_summary(ctx), ensure_ascii=True, separators=(",", ":"))
-        return (
-            "System instructions from LangBot:\n"
-            f"- Current LangBot run_id: {ctx.run_id}\n"
-            "- The injected LangBot MCP server is already scoped to this run. Follow its tool schemas exactly.\n"
-            "- Call LangBot MCP tools directly in this ACP session when possible.\n"
-            "- Do not launch background agents, workflows, or tasks. If this model can only call MCP tools through an Agent, "
-            "launch at most one Agent with run_in_background=false and wait for it to finish.\n"
-            "- Wait for each LangBot MCP tool result before replying to the user.\n"
-            "- Do not add run_id or other fields to MCP tool calls unless the tool schema asks for them.\n"
-            "- If a LangBot MCP call is rejected, stop and report the error.\n"
-            f"- Authorized LangBot resources and MCP bridge tools for this run: {resources}\n\n"
-            "User input:\n"
-            f"{input_text}"
-        )
+    def _prompt_text(self, input_text: str, config: dict[str, typing.Any]) -> str:
+        if not config["mcp_bridge_enabled"] or not config["append_run_scope_prompt"]:
+            return input_text
+
+        hints = []
+        if config["location"] != "daemon" and config["langbot_assets_mode"] != "gateway":
+            # The SDK's ephemeral bridge does not send MCP instructions.
+            hints.append(LANGBOT_MCP_INSTRUCTIONS)
+        if config["provider"] == "claude-code":
+            hints.append(
+                "Call LangBot MCP tools in the foreground of this session. If an Agent is required, launch at most one "
+                "with run_in_background=false. Wait for tool results before replying. Stop and report rejected calls."
+            )
+        return "\n\n".join([*hints, input_text])
 
     def _stored_session_id(self, ctx: RunnerContext) -> str:
         return str(ctx.state.conversation.get(ACP_SESSION_STATE_KEY) or "").strip()
@@ -945,11 +901,10 @@ class DefaultRunner(Runner):
             yield RunnerResult.run_failed(ctx.run_id, error="input text is required", code="acp.empty_input")
             return
 
-        prompt_text = self._with_run_scope_prompt(ctx, input_text) if config["append_run_scope_prompt"] else input_text
+        prompt_text = self._prompt_text(input_text, config)
 
-        # The first turn carries the run-scope system prompt and the original
-        # multimodal input; steering follow-ups are plain text resumed against the
-        # same agent session (the Host queues them while this run is active).
+        # The first turn carries the original multimodal input. The Host queues
+        # plain-text steering follow-ups for the same agent session.
         first_turn = {"value": True}
 
         def run_turn(turn_prompt: str, resume_session_id: str) -> typing.AsyncGenerator[RunnerResult, None]:

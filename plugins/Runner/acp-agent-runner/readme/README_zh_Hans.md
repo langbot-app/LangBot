@@ -77,8 +77,10 @@ ACP Runner 用于把兼容 Agent Client Protocol（ACP）的编码 Agent 接入 
 - `langbot-assets-gateway-host`、`langbot-assets-gateway-port`、`langbot-assets-gateway-public-url`、`langbot-assets-token-ttl`：Asset Gateway 地址、端口、公开 URL 和 token TTL。
 - `startup-timeout`、`initialize-timeout`：ACP 进程启动与 initialize 握手超时。
 - `create-session-if-missing`：session 恢复失败时是否自动创建新 session。
-- `append-run-scope-prompt`：是否追加本次 LangBot 运行范围说明。
+- `append-run-scope-prompt`：默认为 `true`，启用 LangBot 资产时生效。本地和远程 SSH 模式下的临时 MCP 桥通过简短的用户提示前缀提供工具发现和 Box 操作指引。此选项也会在各模式下为 Claude Code 添加独立的短提示，要求在前台调用工具、等待结果，并在调用被拒绝时停止并报告。
 - `mcp-servers-json`：额外 MCP server JSON 配置。
+
+daemon 的 MCP 桥和 SDK Asset Gateway 会在 `initialize.instructions` 中提供工具发现和 Box 操作指引。通过 `tools/list` 查看桥接工具，通过 `langbot_list_assets` 查找已授权的资产。OpenCode 在 daemon 模式下收到原始用户消息。
 
 ## 会话恢复
 

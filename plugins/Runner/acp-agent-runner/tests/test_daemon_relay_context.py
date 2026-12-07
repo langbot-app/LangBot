@@ -4,12 +4,41 @@ import asyncio
 import contextvars
 import json
 import types
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pkg import daemon_relay
 
 INVOCATION_MARKER: contextvars.ContextVar[str | None] = contextvars.ContextVar("invocation_marker", default=None)
+
+
+@pytest.mark.asyncio
+async def test_mcp_initialize_guidance_is_stable_and_tool_list_stays_run_scoped():
+    tool = {
+        "name": "langbot_list_assets",
+        "description": "List available assets",
+        "inputSchema": {"type": "object"},
+    }
+    request = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
+
+    available = types.SimpleNamespace(mcp_tools=Mock(return_value=[tool]))
+    restricted = types.SimpleNamespace(mcp_tools=Mock(return_value=[]))
+    initialized = await daemon_relay.handle_agent_runtime_mcp_payload(available, request)
+    restricted_init = await daemon_relay.handle_agent_runtime_mcp_payload(restricted, request)
+
+    assert initialized == restricted_init
+    instructions = initialized["result"]["instructions"]
+    assert "langbot_list_assets" in instructions
+    assert "langbot_get_tool_detail" in instructions
+    assert "langbot_call_tool" in instructions
+    assert "outbox" in instructions
+    assert "run_id" not in instructions
+
+    request = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+    available_list = await daemon_relay.handle_agent_runtime_mcp_payload(available, request)
+    restricted_list = await daemon_relay.handle_agent_runtime_mcp_payload(restricted, request)
+    assert available_list["result"] == {"tools": [tool]}
+    assert restricted_list["result"] == {"tools": []}
 
 
 @pytest.mark.asyncio
