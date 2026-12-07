@@ -7,6 +7,7 @@ conversation text, names, arguments, results or the user's feedback note.
 from __future__ import annotations
 
 import json
+import re
 
 from ....telemetry import usage
 from ...application.operation_docs import OPERATION_DOCS
@@ -50,6 +51,34 @@ def output_of(name, arguments, result) -> tuple[str, str, int] | None:
                 return kind, action, 1
             kind = f'{kind}.{segment}'
     return None
+
+
+# Refusals the assistant itself gives before a call runs, by the start of their message.
+_REFUSALS = (
+    ('Invalid tool arguments. operation_id', 'missing_operation'),
+    ('Invalid tool arguments.', 'invalid_arguments'),
+    ('Invalid or unauthorized tool arguments', 'invalid_arguments'),
+    ('The tool arguments are not valid JSON', 'invalid_json'),
+    ('Unknown operation', 'unknown_operation'),
+    ('Not executed: another call in this batch', 'batch_dropped'),
+    ('This address was not given', 'address_refused'),
+)
+
+
+def failure_kind(result) -> str:
+    """A code for why a tool call failed, from its result; never its content."""
+    if not isinstance(result, dict):
+        return 'failed'
+    error = result.get('error')
+    if isinstance(error, dict):
+        error = error.get('code') or error.get('message')
+    if isinstance(error, str):
+        for start, kind in _REFUSALS:
+            if error.startswith(start):
+                return kind
+        # Codes such as resource_not_found or read_failed; sentences become 'failed'.
+        return error if re.fullmatch(r'[a-z][a-z0-9_.]{0,63}', error) else 'failed'
+    return 'failed'
 
 
 def _loaded(text) -> dict:
@@ -113,10 +142,19 @@ def assistant_turn(ap, context, row, conversation, *, stopped, official) -> None
         name, arguments = function.get('name'), _loaded(function.get('arguments'))
         status = {'ok': 'ok', 'denied': 'denied'}.get(step['status'], 'failed')
         usage.inc(ap, workspace, 'assistant.tool', tool=name if name in TOOLS else 'other', outcome=status)
+        operation = arguments.get('operation_id') if name == 'workspace_call' else None
+        known = isinstance(operation, str) and operation in OPERATION_DOCS
         if name == 'workspace_call':
-            operation = arguments.get('operation_id')
-            known = isinstance(operation, str) and operation in OPERATION_DOCS
             usage.inc(ap, workspace, 'assistant.operation', operation=operation if known else 'other', outcome=status)
+        if status == 'failed':
+            usage.inc(
+                ap,
+                workspace,
+                'assistant.failure',
+                tool=name if name in TOOLS else 'other',
+                operation=operation if known else ('other' if name == 'workspace_call' else 'none'),
+                err=failure_kind(_loaded(results.get(step['call_id']))),
+            )
         if status != 'ok':
             continue
         if name == 'assistant_skill_read':

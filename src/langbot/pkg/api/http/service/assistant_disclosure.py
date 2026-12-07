@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from typing import Any, Literal
@@ -16,6 +17,7 @@ from ...application.granted_operations import (
 )
 from ...context import RequestContext
 from ..authz import Permission, require_permission
+from .assistant_signatures import signature
 
 
 class Arguments(BaseModel):
@@ -65,6 +67,32 @@ class WorkspaceCall(Arguments):
         default_factory=dict,
         description='Input arguments matching the operation schema.',
     )
+
+    @model_validator(mode='before')
+    @classmethod
+    def _fold_flat_arguments(cls, data: Any) -> Any:
+        """Models often put the operation's own fields next to operation_id; move them into arguments."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        if 'operation_id' not in data and isinstance(data.get('operation'), str):
+            data['operation_id'] = data.pop('operation')
+        if 'operation_id' not in data:
+            raise ValueError(
+                'operation_id is missing. Call it as {"operation_id": "<id from workspace_search>", '
+                '"arguments": {<the operation\'s own fields>}}'
+            )
+        extra = {key: data.pop(key) for key in list(data) if key not in ('operation_id', 'arguments')}
+        if extra:
+            arguments = data.get('arguments')
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except ValueError:
+                    arguments = None
+            arguments = dict(arguments) if isinstance(arguments, dict) else {}
+            data['arguments'] = {**extra, **arguments}
+        return data
 
     @field_validator('arguments', mode='before')
     @classmethod
@@ -124,6 +152,13 @@ def is_write(name: str, arguments: dict[str, Any] | None = None) -> bool:
     return name in TOOLS and bool(TOOLS[name][2])
 
 
+_STOP_WORDS = frozenset({'a', 'an', 'the', 'to', 'of', 'for', 'and', 'or', 'in', 'on', 'with', 'by'})
+
+
+def _tokens(text: str) -> list[str]:
+    return [token for token in re.split(r'[\s.,;:/_\-]+', text.lower()) if len(token) > 1 and token not in _STOP_WORDS]
+
+
 def workspace_search(
     ap: Any,
     context: RequestContext,
@@ -132,7 +167,7 @@ def workspace_search(
     domain: str | None = None,
     limit: int = 10,
 ) -> list[dict[str, Any]]:
-    """Search authorized operations matching query and/or domain."""
+    """Search authorized operations; each hit carries the signature to call it with."""
     require_permission(context, Permission.RESOURCE_VIEW)
     ops = list_granted(ap, context, consumer='assistant')
 
@@ -140,28 +175,73 @@ def workspace_search(
         d_lower = domain.strip().lower()
         ops = [op for op in ops if op.domain.lower() == d_lower]
 
-    if query:
+    if query and query.strip():
         q = query.strip().lower()
+        words = _tokens(q)
 
-        def _matches(op) -> bool:
-            if q in op.id.lower():
-                return True
-            if op.summary and q in op.summary.lower():
-                return True
-            if op.description and q in op.description.lower():
-                return True
-            if op.domain and q in op.domain.lower():
-                return True
-            if op.label:
-                for val in op.label.values():
-                    if q in str(val).lower():
-                        return True
-            return False
+        def _score(op) -> int:
+            name = op.id.lower()
+            text = ' '.join(
+                [name, op.domain or '', op.summary or '', op.description or '', *map(str, (op.label or {}).values())]
+            ).lower()
+            if q == name:
+                return 1000
+            hits = [word for word in words if word in text]
+            # Every word, or all but one of three or more; fewer is noise.
+            if not words or len(hits) < max(1, len(words) - (1 if len(words) >= 3 else 0)):
+                return 50 if q in name else 0
+            score = 10 * len(hits) + 5 * sum(word in _tokens(name) for word in words)
+            return score + (100 if len(hits) == len(words) else 0) + (50 if q in name else 0)
 
-        ops = [op for op in ops if _matches(op)]
+        if '.' in q and ' ' not in q and any(q in op.id.lower() for op in ops):
+            # An operation id, or the start of one: only those.
+            ops = [op for op in ops if q in op.id.lower()]
+        scored = [(score, index, op) for index, op in enumerate(ops) if (score := _score(op))]
+        ops = [op for _score_value, _index, op in sorted(scored, key=lambda item: (-item[0], item[1]))]
 
     limit = max(1, min(limit, 10))
-    return [{'id': op.id, 'summary': op.summary, 'risk': op.risk} for op in ops[:limit]]
+    return [
+        {'id': op.id, 'summary': op.summary, 'risk': op.risk, 'call': signature(op.id, op.input_schema)}
+        for op in ops[:limit]
+    ]
+
+
+def explain_invalid_call(ap: Any, context: RequestContext, name: str, arguments: Any, exc: Exception) -> dict:
+    """What the model needs to fix a call that was refused before it ran, never what was in it."""
+    from pydantic import ValidationError
+
+    from .assistant_tools import UnknownOperationError
+
+    if isinstance(exc, json.JSONDecodeError):
+        return {'error': 'The tool arguments are not valid JSON. Send one JSON object.'}
+    if isinstance(exc, UnknownOperationError):
+        granted = [op.id for op in list_granted(ap, context, consumer='assistant')]
+        problem = {
+            'error': f"Unknown operation '{exc.operation_id}', or one this member may not use.",
+            'hint': 'Find operations with workspace_search; never guess an id.',
+        }
+        close = difflib.get_close_matches(str(exc.operation_id), granted, n=3, cutoff=0.6)
+        if close:
+            problem['did_you_mean'] = close
+        return problem
+    if not isinstance(exc, ValidationError):
+        return {'error': 'Invalid or unauthorized tool arguments.'}
+    fields = '; '.join(
+        f'{".".join(map(str, item["loc"])) or name}: {item["msg"]}'
+        for item in exc.errors(include_input=False, include_url=False)[:6]
+    )
+    problem = {'error': f'Invalid tool arguments. {fields}'}
+    operation_id = arguments.get('operation_id') if name == 'workspace_call' and isinstance(arguments, dict) else None
+    if isinstance(operation_id, str):
+        for op in list_granted(ap, context, consumer='assistant'):
+            if op.id == operation_id:
+                problem['expected'] = signature(op.id, op.input_schema)
+                problem['hint'] = (
+                    'Put exactly these fields in "arguments"; ? marks optional ones. '
+                    'workspace_describe gives descriptions of every field.'
+                )
+                break
+    return problem
 
 
 def workspace_describe(
@@ -177,6 +257,7 @@ def workspace_describe(
         if op.id == operation_id:
             return {
                 'id': op.id,
+                'call': signature(op.id, op.input_schema),
                 'description': op.description,
                 'risk': op.risk,
                 'input_schema': op.input_schema,

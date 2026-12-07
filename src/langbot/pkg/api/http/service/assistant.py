@@ -13,7 +13,6 @@ import xml.etree.ElementTree as ET
 
 import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.provider.message import Message
-from pydantic import ValidationError
 
 from ....entity.persistence.assistant import AssistantConversation as Conversation
 from ....provider.modelmgr.errors import RequesterError
@@ -22,7 +21,7 @@ from ....telemetry import usage
 from ...application.operation_docs import get_operation_doc
 from ..authz import Permission, has_permission, require_permission
 from ..context import ExecutionContext, PrincipalType
-from .assistant_disclosure import PresentSetupPlan, build_system_prompt, is_write, sandbox_note
+from .assistant_disclosure import PresentSetupPlan, build_system_prompt, explain_invalid_call, is_write, sandbox_note
 from .assistant_context import model_context
 from .assistant_draft import DRAFT_TOOLS, advance
 from .assistant_pages import Viewers, describe, resolve
@@ -1137,6 +1136,7 @@ class AssistantService:
                         valid_calls = []
                         for call in calls:
                             function = call['function']
+                            arguments = None
                             try:
                                 arguments = json.loads(function['arguments'] or '{}')
                                 asked = arguments
@@ -1144,7 +1144,13 @@ class AssistantService:
                                     arguments = await expand_draft(
                                         self.ap, context, conversation['messages'], arguments
                                     )
-                                validate_proposal(self.ap, context, function['name'], arguments)
+                                checked = validate_proposal(self.ap, context, function['name'], arguments)
+                                if function['name'] == 'workspace_call' and set(arguments) - {
+                                    'operation_id',
+                                    'arguments',
+                                }:
+                                    # Fields sent next to operation_id were folded in; show and run that form.
+                                    arguments = {'operation_id': checked.operation_id, 'arguments': checked.arguments}
                                 if not self._may_access(function['name'], arguments, conversation['messages']):
                                     raise LookupError(
                                         'This address was not given by the user, a search or a page already read. '
@@ -1164,15 +1170,11 @@ class AssistantService:
                                 valid_calls.append(call)
                             except LookupError as exc:
                                 invalid_calls[call['id']] = {'error': str(exc)}
-                            except ValidationError as exc:
-                                # Which fields, never what was in them.
-                                fields = '; '.join(
-                                    f'{".".join(map(str, item["loc"]))}: {item["msg"]}'
-                                    for item in exc.errors(include_input=False, include_url=False)[:6]
+                            except Exception as exc:
+                                # Which fields and what shape is expected, never what was in them.
+                                invalid_calls[call['id']] = explain_invalid_call(
+                                    self.ap, context, function['name'], arguments, exc
                                 )
-                                invalid_calls[call['id']] = {'error': f'Invalid tool arguments. {fields}'}
-                            except Exception:
-                                invalid_calls[call['id']] = {'error': 'Invalid or unauthorized tool arguments.'}
                         if invalid_calls:
                             # What is confirmed is the whole batch, so a broken one is proposed again.
                             for call in list(valid_calls):
