@@ -197,7 +197,7 @@ class RunnerDaemon(AgentRuntimeDaemonClient):
             if config.get("langbot_assets_enabled", True):
                 proxy = self.create_mcp_proxy(job_id, request_timeout=float(config.get("mcp_request_timeout") or 60.0))
                 proxy.start()
-                mcp_servers.append(proxy.server_config())
+                mcp_servers.append(mcp_server_to_acp(proxy.mcp_server()))
 
             client = AcpStdioClient(
                 command=command_args[0],

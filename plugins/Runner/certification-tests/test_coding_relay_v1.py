@@ -384,3 +384,101 @@ async def test_cancel_pending_refuses_target_reuse():
         await asyncio.gather(task, *([second] if second is not None else []), return_exceptions=True)
         await ws.close()
         await hub.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("folder", FOLDERS)
+async def test_relay_local_proxy_auth_bounds_and_pending_cleanup(folder):
+    import http.client
+
+    m = load(folder)
+
+    class DummyClient(m.AgentRuntimeDaemonClient):
+        async def _send(self, message):
+            return None
+
+    client = DummyClient(url="ws://127.0.0.1:1", daemon_id="d1")
+    client.loop = asyncio.get_running_loop()
+    proxy = client.create_mcp_proxy("job-1", request_timeout=0.1)
+    proxy.start()
+    try:
+        port = proxy._server.server_address[1]
+        auth = {"Authorization": f"Bearer {proxy.token}"}
+
+        def raw_post(headers, body=b""):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            try:
+                conn.putrequest("POST", "/mcp")
+                for key, value in headers.items():
+                    conn.putheader(key, value)
+                conn.endheaders()
+                if body:
+                    conn.send(body)
+                resp = conn.getresponse()
+                return resp.status, resp.read()
+            finally:
+                conn.close()
+
+        ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode("utf-8")
+        status, raw = await asyncio.to_thread(
+            raw_post,
+            {"Content-Type": "application/json", "Content-Length": str(len(ping))},
+            ping,
+        )
+        assert status == 401
+        assert json.loads(raw.decode("utf-8"))["error"]["code"] == -32000
+
+        status, _ = await asyncio.to_thread(
+            raw_post,
+            {**auth, "Content-Length": str(1024 * 1024 + 1)},
+        )
+        assert status == 413
+
+        status, raw = await asyncio.to_thread(
+            raw_post,
+            {**auth, "Content-Length": "-1"},
+        )
+        assert status == 400
+        assert isinstance(json.loads(raw.decode("utf-8"))["error"], dict)
+
+        status, _ = await asyncio.to_thread(
+            raw_post,
+            {**auth, "Transfer-Encoding": "chunked"},
+            b"0\r\n\r\n",
+        )
+        assert status == 400
+
+        with pytest.raises(TimeoutError):
+            await asyncio.to_thread(client.request_mcp, "job-1", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, 0.05)
+        await asyncio.sleep(0.05)
+        assert client._pending_mcp == {}
+    finally:
+        proxy.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("folder", FOLDERS)
+async def test_relay_initialize_includes_instructions_and_tenant_free_listener(folder, monkeypatch):
+    import contextvars
+
+    m = load(folder)
+    marker = contextvars.ContextVar("relay_cert_marker", default=None)
+    observed = []
+
+    async def fake_serve(_handler, _host, _port):
+        observed.append(marker.get())
+        return object()
+
+    monkeypatch.setattr(m.websockets, "serve", fake_serve)
+    token = marker.set("tenant-a")
+    try:
+        await m._create_tenant_free_daemon_server(object(), "127.0.0.1", 0)
+    finally:
+        marker.reset(token)
+    assert observed == [None]
+
+    resp = await m.handle_agent_runtime_mcp_payload(
+        object(),
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+    )
+    assert resp["result"]["instructions"] == m.DEFAULT_DAEMON_MCP_INSTRUCTIONS
