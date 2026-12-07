@@ -248,6 +248,9 @@ def test_assistant_turn_counts_tools_operations_and_outputs():
     counts = counted()
     assert 'SECRET' not in str(counts)
     assert counts == {
+        # Why the two failed calls failed, as codes only (LANG-871).
+        ('assistant.failure', 'workspace_call', 'other', 'failed'): 1,
+        ('assistant.failure', 'other', 'none', 'failed'): 1,
         ('assistant.turn', 'approval', 'ready', 'ok', ''): 1,
         ('assistant.size', '<=5', '<=20', '<60s'): 1,
         ('assistant.ktokens', 'input'): 2501,

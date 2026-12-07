@@ -39,7 +39,7 @@ class AssistantSkillRead(Arguments):
 
     name: str
     start_line: int = Field(default=1, ge=1)
-    max_lines: int = Field(default=60, ge=1, le=100)
+    max_lines: int = Field(default=80, ge=1, le=200)
     resource: str | None = Field(
         default=None,
         max_length=240,
@@ -267,19 +267,22 @@ TOOLS = {
     ),
     'workspace_search': (
         WorkspaceSearch,
-        'Search granted workspace operations by keyword or domain filter. Returns [{id, summary, risk}].',
+        'Find workspace operations by words or domain. Each hit has "call": the operation id with its fields '
+        '(? marks optional ones). Usually you can call it right away.',
         False,
         None,
     ),
     'workspace_describe': (
         WorkspaceDescribe,
-        'Get documentation, risk level, and JSON input schema for an authorized operation. Returns {id, description, risk, input_schema}.',
+        'Full description and JSON schema of one operation, for when its "call" signature is not enough '
+        '(nested objects, what a field means).',
         False,
         None,
     ),
     'workspace_call': (
         WorkspaceCall,
-        'Execute an authorized workspace operation. Write and dangerous operations require user confirmation before execution.',
+        'Run one operation: {"operation_id": "<id>", "arguments": {<its fields>}}. '
+        'Writes and dangerous operations are confirmed by the user first.',
         False,
         None,
     ),
@@ -292,6 +295,14 @@ TOOLS = {
         None,
     ),
 }
+
+
+class UnknownOperationError(ValueError):
+    """workspace_call named an operation this member may not use, or one that does not exist."""
+
+    def __init__(self, operation_id: str):
+        self.operation_id = operation_id
+        super().__init__('Unknown or unauthorized operation')
 
 
 def _required_permission(writes: bool, extra: Permission | None) -> Permission:
@@ -321,7 +332,7 @@ def validate_proposal(ap, context, name: str, arguments: dict) -> Arguments:
     if isinstance(args, WorkspaceCall):
         spec = granted_operation(ap, context, args.operation_id, consumer='assistant')
         if spec is None:
-            raise ValueError('Unknown or unauthorized operation')
+            raise UnknownOperationError(args.operation_id)
         spec.input_type.model_validate({k: v for k, v in args.arguments.items() if k != 'include_secret'})
     return args
 

@@ -10,32 +10,40 @@ from langbot.pkg.api.http.service.assistant_builtin_skills import (
 )
 
 
+def test_im_bot_setup_carries_the_setup_playbook():
+    text = read_builtin_skill('im-bot-setup', 1, 100)['content']
+    for fact in (
+        'pipeline.configure_local_agent',
+        'plugin.permissions.update',
+        'present_setup_plan',
+        'bot.routes.preview',
+    ):
+        assert fact in text
+
+
 def test_assistant_skill_catalog_is_bundled_and_paginated():
     names = {item['name'] for item in list_builtin_skills()}
-    assert names == {
-        'langbot-deploy',
-        'langbot-dev',
-        'langbot-docs',
-        'langbot-eba-adapter-dev',
-        'langbot-env-setup',
-        'langbot-mcp-ops',
-        'langbot-plugin-dev',
-        'langbot-skills-maintenance',
-        'langbot-space-ops',
-        'langbot-testing',
-    }
+    # Only playbooks for tasks inside the product; developer skills live in skills/skills/ (LANG-871).
+    assert names == {'im-bot-setup', 'langbot-docs', 'langbot-plugin-dev'}
 
-    first = read_builtin_skill('langbot-mcp-ops', 1, 20)
+    first = read_builtin_skill('im-bot-setup', 1, 20)
     assert first['start_line'] == 1
     assert first['has_more'] is True
-    second = read_builtin_skill('langbot-mcp-ops', first['next_line'], 20)
+    second = read_builtin_skill('im-bot-setup', first['next_line'], 20)
     assert second['start_line'] == first['next_line']
     assert second['content'] != first['content']
 
 
+def test_paging_on_with_the_returned_resource_name_works():
+    # A result names its file SKILL.md; models pass that back for the next page (read_failed on Cloud, LANG-871).
+    first = read_builtin_skill('im-bot-setup', 1, 20)
+    again = read_builtin_skill('im-bot-setup', first['next_line'], 20, resource=first['resource'])
+    assert again['start_line'] == first['next_line'] and again['content']
+
+
 def test_assistant_skill_does_not_resolve_workspace_skills():
-    result = read_builtin_skill('langbot-dev')
-    assert result['name'] == 'langbot-dev'
+    result = read_builtin_skill('langbot-plugin-dev')
+    assert result['name'] == 'langbot-plugin-dev'
     assert result['resource'] == 'SKILL.md'
     assert 'description:' in result['content']
 
@@ -43,7 +51,10 @@ def test_assistant_skill_does_not_resolve_workspace_skills():
 def test_docs_skill_resources_are_listed_and_readable():
     skills = {item['name']: item for item in list_builtin_skills()}
     assert skills['langbot-docs']['resources'] > 200
-    assert skills['langbot-dev']['resources'] == 0
+    assert skills['im-bot-setup']['resources'] == 0
+    assert skills['langbot-plugin-dev']['resources'] == 1
+    pitfalls = read_builtin_skill('langbot-plugin-dev', resource='sdk-pitfalls.md')
+    assert 'MessageChain' in pitfalls['content']
 
     index = read_builtin_skill('langbot-docs', resource='INDEX.md')
     assert index['resource'] == 'INDEX.md'

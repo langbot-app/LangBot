@@ -20,6 +20,8 @@ class OperationDoc:
 # operations. tests/unit_tests/api/test_route_filter_docs.py keeps it in step
 # with the fields and operators in platform/botmgr.py.
 ROUTE_FILTER_GUIDE = (
+    ' Targets: a pipeline takes only message.received; bind other events (group.member_joined, ...) to an'
+    ' agent or a workflow.'
     ' Route filters: each event_bindings[].filters item is {field, operator, value}. Operators: eq, neq,'
     ' contains, not_contains, starts_with, regex. Fields are the top-level keys of the event (dotted paths'
     ' such as sender.id are allowed). For message.received use message_text (plain text of the message),'
@@ -1016,7 +1018,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='monitoring',
         label={'zh_Hans': '查询操作日志', 'en_US': 'Search operation logs'},
         summary='Find who viewed or changed Workspace resources and inspect their recorded changes.',
-        description='Search audit records by substring, exact action, resource type or actor account UUID. Returns bounded changes and integrity verdicts for the selected page.',
+        description='Search audit records by substring, exact action, resource type or actor account UUID. Returns bounded changes and integrity verdicts for the selected page. Answers who changed or viewed what with recorded before/after fields; always filter narrowly, and widen an empty filter once instead of repeating it.',
         risk='read',
         exposure='assistant',
     ),
@@ -1120,7 +1122,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='pipeline',
         label={'zh_Hans': '创建聊天', 'en_US': 'Create Chat'},
         summary='Create a new Chat (stored as a pipeline) in the workspace.',
-        description='Create and configure a new message processing pipeline. Provide pipeline_data containing nodes and flow definition. Side effect: Creates a new pipeline entity.',
+        description='Create a new message processing pipeline (Chat). pipeline_data takes name (required), description, emoji, extensions_preferences and optionally config; leave config out to get the default LocalAgent config, then set model, prompt and knowledge bases with pipeline.configure_local_agent. Nothing else goes into pipeline_data (no nodes or edges: those are workflows). For a new pipeline set extensions_preferences.enable_all_plugins, enable_all_mcp_servers and enable_all_skills to false and bind only the requested extensions. Returns the pipeline uuid. Side effect: Creates a new pipeline entity.',
         risk='write',
         exposure='all',
     ),
@@ -1544,7 +1546,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='plugin',
         label={'zh_Hans': '确认插件权限', 'en_US': 'Confirm Plugin Permissions'},
         summary='Set and confirm exact permissions for an installed plugin.',
-        description='Set only permissions declared by the plugin. Inspect plugin.permissions.get first. Pass the complete desired workspace_operations and capabilities lists; confirm=true activates the installation after the member reviews the exact grants in the assistant UI. Side effect: Changes plugin grants and may activate executable code.',
+        description='Set only permissions declared by the plugin. Inspect plugin.permissions.get first. Pass the complete desired workspace_operations and capabilities lists; confirm=true activates the installation after the member reviews the exact grants in the assistant UI. A compatibility-mode plugin (compatibility_mode true or no permission_declaration) must confirm all its legacy capabilities together: pass the complete capabilities list from plugin.permissions.get. Side effect: Changes plugin grants and may activate executable code.',
         risk='dangerous',
         exposure='assistant',
     ),

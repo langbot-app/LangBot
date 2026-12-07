@@ -87,7 +87,8 @@ def read_builtin_skill(
     skill = _SKILLS_BY_NAME.get(name)
     if skill is None:
         raise ValueError('Unknown built-in Skill')
-    if resource is None:
+    # Results name the main file "SKILL.md"; a model paging on passes that name back.
+    if resource is None or resource == 'SKILL.md':
         text = skill.instructions
         resource_name = 'SKILL.md'
     else:

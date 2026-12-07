@@ -110,7 +110,7 @@ When adding or changing a Workspace capability:
 2. Decide and state in the PR how each consumer supports it:
    - **HTTP** route and response mapping (`pkg/api/http/`);
    - **MCP** tool in `pkg/api/mcp/server.py` plus the `langbot-mcp-ops` skill;
-   - **Workspace assistant** and LocalAgent tools, including default tool sets for new Agents/Pipelines;
+   - **Workspace assistant** and LocalAgent tools, including default tool sets for new Agents/Pipelines. The assistant finds operations through `workspace_search`, whose hits carry a call signature generated from the input schema, so a new operation needs no assistant code. Put what a model must know to call it right (prerequisites, which fields matter, common mistakes) in its `operation_docs.py` description, and multi-step task playbooks in a built-in Skill under `assistant_skill_catalog/`, never in the assistant system prompt;
    - **Plugins**: exposure, principals, risk, wildcard eligibility, and the manifest permission a plugin must declare;
    - **Workflows**: Workspace operations with exposure `all` appear in the "Use LangBot" step; execution operations are added in `workflow_operations.py` on top of `capabilities.py`. Steps never call services or managers directly.
    - **`lbctl`** compatibility in `langbot-cli`.

@@ -1,86 +1,57 @@
 ---
 name: langbot-plugin-dev
-description: Develop, debug, test, and publish LangBot plugins. Use when creating or fixing a LangBot plugin or official plugin under plugins/, choosing component types (EventListener, Command, Tool, Runner, KnowledgeEngine, KnowledgeRetriever, Parser, Page, Webhook), receiving external webhooks or pushes in a plugin, calling the Workspace API, platform API or execution APIs from a plugin, persisting plugin data (storage APIs, never the filesystem), declaring plugin permissions, debugging with lbp run, or publishing to LangBot Space. Triggers on "langbot plugin", "lbp", "plugin permissions", "workspace api", "call_platform_api", "plugin debug".
+description: Build a LangBot plugin for the user in the sandbox and install it into this Workspace — when no marketplace plugin or workflow does what they need. Covers choosing components (EventListener, Command, Tool, Runner, KnowledgeEngine, KnowledgeRetriever, Parser, Page, Webhook), the plugin APIs (models, messages, platform, Workspace operations, storage), permissions, building the .lbpkg and installing it. Triggers on "写一个插件", "做个插件", "自定义插件", "build a plugin", "plugin that ...".
 ---
 
-# LangBot Plugin Development
+# Building a plugin for the user
 
-## Sources of Truth
+Use this only when the need cannot be met by an existing marketplace plugin (`plugin.marketplace.search`)
+or by a workflow. Say so first and let the user choose. Building needs the sandbox; without one, say
+that an administrator can enable it and offer what you can do without.
 
-| Need | Where |
-| --- | --- |
-| Author docs (canonical) | `docs/en/plugin/dev/` (also `zh`, `ja`): `tutor`, `basic-info`, `directory-structure`, `permissions`, `components/*`, `apis/*`, `publish/*` |
-| SDK, `lbp` CLI, Plugin Runtime | `sdk/` in the LangBot repo (`langbot_plugin`, PyPI `langbot-plugin`); release rules in `sdk/RELEASING.md` |
-| Working examples | `plugins/` in the LangBot repo, indexed by `plugins/catalog.json`; minimal: `plugins/misc/HelloPlugin`; full Runner: `plugins/Runner/LocalAgent` |
-| Official plugin rules | `plugins/AGENTS.md`, `plugins/RELEASING.md` |
-| Runtime debugging | `docs/en/develop/plugin-runtime.mdx` |
+## Flow
 
-Read the matching doc page before writing code; do not guess SDK signatures.
+1. **Agree on the behaviour**: what triggers it, what it does, which settings the user fills in later
+   (tokens and other secrets are settings, never code).
+2. **Read the docs you need** from the `langbot-docs` Skill before writing code; do not guess SDK
+   signatures. Start with `plugin/dev/tutor.txt`, `plugin/dev/directory-structure.txt`, the page of
+   each component under `plugin/dev/components/`, and the API pages under `plugin/dev/apis/`
+   (`common`, `messages`, `platform`, `workspace`, `pipeline-events`, `agent-run`). Then read this
+   Skill's `resources/sdk-pitfalls.md`: verified mistakes and working patterns.
+3. **Scaffold and write** in `/workspace/projects/<name>`:
+   `python3 -m venv .venv && . .venv/bin/activate && pip install langbot-plugin`, then `lbp init`
+   (its prompts are interactive: pass the answers through stdin). Fill in the manifest and components.
+4. **Check** what you can: `python -m py_compile` on every file, run pure functions with sample input.
+   You cannot run the plugin against this Workspace from the sandbox: say what you tested and what not.
+5. **Build and install**: `lbp build`, `export_files` the `.lbpkg`, check it with
+   `plugin.install.artifact.preview`, then propose `plugin.install.artifact`. After the install task,
+   the member confirms permissions (`plugin.permissions.get` / `plugin.permissions.update`); fill
+   non-secret settings with `plugin.config.update` and send the user to the plugin page for secrets.
+6. **Hand over**: the files stay in the sandbox; tell the user how to enable the plugin where it is used
+   (on the bot or pipeline) and how to try it.
 
 ## Components
 
-Declare components in `manifest.yaml` `spec.components`; each component has a `.yaml` (metadata) and a `.py` (implementation). Docs per type in `docs/en/plugin/dev/components/`:
+Declared in `manifest.yaml` `spec.components`; each has a `.yaml` (metadata) and a `.py`.
 
-- `EventListener`: Chat event hooks (聊天事件钩子). Enable the plugin on the bot or route, not in the Chat tool list. See [message lifecycle](references/sdk-pitfalls.md#chat-event-hooks) for command ordering and streaming limitations.
-- `Command`: `/command` handlers. `Tool`: LLM function-call tools.
-- `Runner`: an Agent runner/event processor (see LocalAgent and other `plugins/Runner/*`).
-- `KnowledgeEngine`, `KnowledgeRetriever`, `Parser`: RAG backends, retrieval and document parsing.
-- `Page`: plugin-provided WebUI pages.
-- `Webhook`: a public HTTP URL for pushes from external systems, for example to message users proactively. The URL needs no login, so `handle()` must verify the caller (token or HMAC over `request.body`). Do not open ports from a plugin or use `page-api` for this. See `components/webhook.mdx`; `references/testing.md` covers calling it locally.
+- `EventListener`: chat event hooks; enabled on the bot or route, not in a tool list.
+- `Command`: `/command` handlers. `Tool`: functions a model can call.
+- `Runner`: an agent runner or event processor.
+- `KnowledgeEngine`, `KnowledgeRetriever`, `Parser`: knowledge base backends, retrieval, document parsing.
+- `Page`: a page in the WebUI.
+- `Webhook`: a public URL for pushes from outside systems; it needs no login, so `handle()` must verify
+  the caller (token, or HMAC over `request.body`). Never open ports from a plugin.
 
-## API Surfaces
+## Rules that cause most broken plugins
 
-| Surface | Call | Docs |
-| --- | --- | --- |
-| Common plugin APIs (models, storage, bots, messages) | `self.plugin.invoke_llm(...)`, `self.plugin.send_message(...)`, ... | `apis/common.mdx`, `apis/messages.mdx`, `apis/llm-requests.mdx` |
-| Chat event context | `event_context.reply(...)`, `prevent_default()` | `apis/pipeline-events.mdx` |
-| Platform API | `self.plugin.call_platform_api(bot_uuid, action, params)`; standard actions first, adapter-specific actions via `action="call_platform_api"` | `apis/platform.mdx` |
-| Workspace API (Unified API) | `self.plugin.workspace.<domain>.<op>(...)` or `self.plugin.workspace.call("<op.id>", ...)`; Runners use `ctx.api.workspace` | `apis/workspace.mdx` |
-| Runner context | `ctx.api`, `ctx.resources` | `apis/agent-run.mdx`, `components/runner.mdx` |
-
-Workspace API rules:
-
-- Operations share IDs with LangBot's HTTP API, MCP and Workspace assistant (for example `pipeline.list`, `knowledge.base.retrieve`). The full list with risk levels is in `apis/workspace.mdx`; `await self.plugin.workspace.list()` returns the operations granted to this installation at runtime.
-- Calls return `{"ok": True, "result": ...}` or `{"ok": False, "error": {"code": ...}}`; check `ok`. Treat `permission_denied` as expected and explain what is missing.
-- A Runner that offers Workspace operations to a model must offer only `ctx.resources.workspace_operations`; none when it is empty.
-
-## Persistence
-
-Plugins must not write data they need to keep to the filesystem: no files under the plugin directory, `data/` or the working directory, and no self-managed SQLite/JSON stores. The Plugin Runtime's disk is not persistent (the plugin directory is replaced on upgrade or reinstall, and the Runtime may be a separate container or host), and local files are neither isolated per Workspace nor backed up. Everything that must persist goes through the APIs into Core's persistent database:
-
-- Plugin-private state: `self.plugin.set_plugin_storage` / `get_plugin_storage` / `get_plugin_storage_keys` / `delete_plugin_storage` (capability `storage.plugin`).
-- Data shared between plugins: the `*_workspace_storage` equivalents (capability `storage.workspace`).
-- Runner state: `ctx.state_get` / `ctx.state_set` with scope `conversation`, `actor`, `subject` or `runner`.
-- Vectors: `vector_upsert` / `vector_search` / `vector_delete`. User-uploaded config files: `get_config_file`.
-
-Values are bytes (serialize JSON yourself) and limited to 10 MiB each by default. Only scratch files may touch disk, through `tempfile`, deleted within the same call. When fixing or reviewing a plugin, treat `open(..., "w")`, `Path.write_*`, `sqlite3` and similar on non-temp paths as a bug and migrate it to the storage APIs. Details: "Persistence Rules" in `apis/common.mdx`.
-
-## Permissions
-
-Declare installation permissions in the plugin manifest `spec.permissions` (`workspace_operations` and `capabilities`). Request the minimum; high-risk operations are flagged to the confirming member. Runner component permissions do not accept workspace operation grants. An empty declaration denies global access; an absent declaration uses legacy compatibility mode and never grants Workspace operations. New installs, and permissions added by an upgrade, need member confirmation in WebUI; an API key cannot grant permissions. Details: `docs/en/plugin/dev/permissions.mdx`.
-
-## Workflow
-
-```bash
-lbp init MyPlugin        # scaffold (includes a GitHub release workflow)
-cd MyPlugin
-cp .env.example .env     # DEBUG_RUNTIME_WS_URL + PLUGIN_DEBUG_KEY from WebUI: Extensions -> Debug Info
-lbp run                  # attach to a running LangBot's Plugin Runtime
-lbp build                # package .lbpkg
-lbp login && lbp publish # upload to LangBot Space as a draft
-```
-
-The debug key is per Workspace and rotates every two hours. For test traffic, prefer Debug Chat or the Chat WebSocket in `references/testing.md`; drive instance setup through the `langbot-mcp-ops` skill.
-
-For official plugins under `plugins/`, keep each plugin's dependencies and tests independent, regenerate `plugins/catalog.json` with `python plugins/scripts/check_catalog.py --write`, and never add plugin dependencies to Core.
-
-## Marketplace README and i18n
-
-- Root `README.md` MUST be English (default and fallback on LangBot Space).
-- Other languages go in `readme/README_{lang}.md` for `zh_Hans`, `zh_Hant`, `ja_JP`, `th_TH`, `vi_VN`, `es_ES`, `ru_RU`.
-- `manifest.yaml` `metadata.label` / `metadata.description` carry the same eight locales; `repository` must be a live URL. The marketplace syncs from the manifest: edit and re-publish instead of patching live data.
-
-## References
-
-- `references/sdk-pitfalls.md`: verified SDK gotchas (MessageChain iteration, `invoke_llm` arguments, `prevent_default` vs `prevent_postorder`, component YAML shape, import paths), Chat event table, config field types, EventListener-only pattern.
-- `references/testing.md`: Chat WebSocket testing, group trigger rules, restart timing, debugging checklist.
+- **Persistence**: nothing that must be kept goes to the filesystem (the plugin directory is replaced on
+  upgrade and is not per Workspace). Use `set_plugin_storage` / `get_plugin_storage` (capability
+  `storage.plugin`), `*_workspace_storage` for data shared between plugins, Runner state
+  (`ctx.state_get` / `ctx.state_set`), and the vector APIs. Values are bytes, at most 10 MiB each.
+- **Workspace operations**: `self.plugin.workspace.<domain>.<op>(...)` or
+  `self.plugin.workspace.call("<op.id>", ...)` (Runners: `ctx.api.workspace`). They share ids with your
+  own workspace operations; results are `{"ok": ..., "result" | "error"}`: check `ok`.
+- **Permissions**: declare the minimum in `spec.permissions` (`workspace_operations`, `capabilities`);
+  an empty declaration grants nothing, a missing one means legacy compatibility mode. The member
+  confirms them after install.
+- **Manifest**: root `README.md` in English; `metadata.label` / `description` in the supported locales.

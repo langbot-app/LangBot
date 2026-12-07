@@ -55,6 +55,8 @@ SCHEMA = {
     'assistant.model': ('source', 'outcome', 'err'),
     'assistant.tool': ('tool', 'outcome'),
     'assistant.operation': ('operation', 'outcome'),
+    # Why a tool call failed: a refusal before it ran, or the error code of the operation.
+    'assistant.failure': ('tool', 'operation', 'err'),
     'assistant.skill': ('skill',),
     'assistant.output': ('type', 'action'),
     'assistant.approval': ('decision',),
