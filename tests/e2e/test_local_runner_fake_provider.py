@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -863,6 +864,59 @@ def test_local_runner_concurrent_tools_during_sqlite_image_refresh(
             'SELECT count(*) FROM agent_run_event JOIN agent_run USING (run_id) '
             "WHERE event_id LIKE 'e2e-sqlite-concurrent-%' AND type = 'tool.call.completed'"
         ).fetchone() == (4,)
+
+
+@pytest.mark.contract('agent_tools')
+def test_progress_renews_local_agent_tool_loop(local_agent_e2e_tmpdir, local_agent_runtime_process, monkeypatch):
+    from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester
+    from tools.runners.mock_llm import MockServer
+
+    monkeypatch.setenv('LITELLM_LOCAL_MODEL_COST_MAP', 'True')
+    call = {'name': E2E_TOOL_NAME, 'arguments': {'query': 'alpha'}}
+    scenario = {
+        'delay_seconds': 2,
+        'steps': [
+            {'tool_calls': [call]},
+            {'expect_tool_output': 'tool-result:alpha', 'tool_calls': [call]},
+            {'expect_tool_output': 'tool-result:alpha', 'content': 'RENEWED_OK'},
+        ],
+    }
+    with MockServer(('127.0.0.1', 0), {'gpt-4o': scenario}) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+
+        async def probe(ap):
+            requester = LiteLLMRequester(
+                ap,
+                {
+                    'requester_name': 'openai-chat-completions',
+                    'custom_llm_provider': 'openai',
+                    'base_url': f'http://127.0.0.1:{server.server_port}/v1',
+                },
+            )
+            await requester.initialize()
+            await _inject_llm_model(ap, requester, model_name='gpt-4o')
+            tools = _FakeToolManager()
+            for method in ('get_resolved_tool_catalog', 'get_tool_schema', 'get_tool_detail', 'execute_func_call'):
+                monkeypatch.setattr(ap.tool_mgr, method, getattr(tools, method))
+            event = _event(event_id='renewal', conversation_id='renewal', text='Look up alpha twice.')
+            binding = _binding(allowed_tool_names=[E2E_TOOL_NAME], runner_config={'timeout': 5})
+            started = time.time()
+            messages = await _run_runner(ap, event, binding)
+            assert _content_text(messages[-1].content) == 'RENEWED_OK'
+            assert len(tools.calls) == 2
+            assert time.time() > started + 5
+            with sqlite3.connect(local_agent_e2e_tmpdir / 'data/langbot.db') as conn:
+                status, deadline = conn.execute(
+                    "SELECT status, unixepoch(deadline_at) FROM agent_run WHERE event_id='renewal'"
+                ).fetchone()
+            assert status == 'completed' and deadline > started + 5
+
+        try:
+            _run_local_agent_probe(local_agent_e2e_tmpdir, probe)
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 @pytest.mark.contract('agent_tools')

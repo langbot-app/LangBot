@@ -378,6 +378,7 @@ class RunLedgerStore:
         data: dict[str, typing.Any] | None = None,
         usage: dict[str, typing.Any] | None = None,
         source: str = 'runner',
+        deadline_at: float | None = None,
         metadata: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any]:
         """Append one run result event.
@@ -415,9 +416,11 @@ class RunLedgerStore:
                 metadata_json=_json_dumps(metadata),
             )
             session.add(row)
-            if event_type == 'run.completed' or isinstance(usage, dict):
+            if deadline_at is not None or event_type == 'run.completed' or isinstance(usage, dict):
                 run = await self._get_run_row(session, run_id)
                 if run is not None:
+                    if deadline_at is not None:
+                        run.deadline_at = _epoch_to_datetime(deadline_at)
                     if (
                         event_type == 'run.completed'
                         and run.status == 'failed'

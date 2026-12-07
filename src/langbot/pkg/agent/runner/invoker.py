@@ -58,6 +58,13 @@ class RunnerInvoker:
                     except StopAsyncIteration:
                         break
                     next_result = None
+                    runtime = context.get('runtime') or {}
+                    renewed = result_dict.pop('renewed_deadline_at', None) if isinstance(result_dict, dict) else None
+                    if isinstance(renewed, (int, float)) and 'offered_idle_timeout' in runtime:
+                        bounded = min(
+                            renewed, runtime['hard_deadline_at'], time.time() + runtime['offered_idle_timeout']
+                        )
+                        runtime['deadline_at'] = max(runtime['deadline_at'] or bounded, bounded)
                     if not isinstance(result_dict, dict) or result_dict.get('type') not in (
                         'run.completed',
                         'run.failed',

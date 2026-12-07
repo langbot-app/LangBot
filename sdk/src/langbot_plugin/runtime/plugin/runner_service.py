@@ -146,6 +146,15 @@ class RunnerRuntimeService:
                 remaining := _remaining_deadline_seconds(context)
             ) is not None and remaining <= 0:
                 raise asyncio.TimeoutError
+            runtime = context.get("runtime") or {}
+            if "offered_idle_timeout" in runtime:
+                context = {
+                    **context,
+                    "runtime": {
+                        **runtime,
+                        "idle_timeout": runtime["offered_idle_timeout"],
+                    },
+                }
             gen = target_plugin._runtime_plugin_handler.call_action_generator(
                 RuntimeToPluginAction.RUN_RUNNER,
                 {

@@ -628,6 +628,7 @@ class AgentRunOrchestrator:
                                 result_dict=result_dict,
                                 run_id=run_id,
                                 sequence=sequence_int,
+                                deadline_at=context['runtime'].get('deadline_at'),
                             )
                         journal_ms = (time.monotonic() - journal_started) * 1000
 
