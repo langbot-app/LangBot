@@ -21,7 +21,7 @@ import typing
 from pkg.acp_client import AcpError, AcpStdioClient
 from pkg.daemon_relay import AgentRuntimeDaemonClient, LocalMCPProxy
 from pkg.prompt import acp_prompt_blocks, has_acp_prompt_input, prompt_capabilities
-from pkg.session import CLAUDE_ENV_VARS_TO_UNSET, apply_session_selection, build_session_params
+from pkg.session import CLAUDE_ENV_VARS_TO_UNSET, apply_session_selection, build_session_params, mcp_server_to_acp
 
 logger = logging.getLogger("langbot-acp-daemon")
 
@@ -197,7 +197,7 @@ class RunnerDaemon(AgentRuntimeDaemonClient):
             if config.get("langbot_assets_enabled", True):
                 proxy = self.create_mcp_proxy(job_id, request_timeout=float(config.get("mcp_request_timeout") or 60.0))
                 proxy.start()
-                mcp_servers.append(proxy.server_config())
+                mcp_servers.append(mcp_server_to_acp(proxy.mcp_server()))
 
             client = AcpStdioClient(
                 command=command_args[0],

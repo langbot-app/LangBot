@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import websockets
+from langbot_plugin.api.agent_tools import mcp_protocol as _mcp_protocol
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
 from langbot_plugin.api.agent_tools.mcp_protocol import (
@@ -26,14 +27,23 @@ from langbot_plugin.api.agent_tools.mcp_protocol import (
     jsonrpc_error,
 )
 
-from pkg.session import mcp_server_to_acp
-
 logger = logging.getLogger(__name__)
 
 DEFAULT_DAEMON_HUB_HOST = "127.0.0.1"
 DEFAULT_DAEMON_HUB_PORT = 8766
 DEFAULT_DAEMON_CONNECT_TIMEOUT = 30.0
 DAEMON_MCP_SERVER_INFO = {"name": "langbot-agent-daemon", "version": "0.1.0"}
+MAX_HTTP_MCP_BODY_BYTES = 1024 * 1024
+MAX_HTTP_MCP_RESPONSE_BYTES = 8 * 1024 * 1024
+DEFAULT_DAEMON_MCP_INSTRUCTIONS = getattr(
+    _mcp_protocol,
+    "DEFAULT_LANGBOT_MCP_INSTRUCTIONS",
+    (
+        "Use langbot_list_assets to discover run-authorized LangBot assets, including "
+        "platform_tools. Inspect a tool with langbot_get_tool_detail, then invoke it "
+        "with langbot_call_tool. Event-level platform tools have Host-frozen targets."
+    ),
+)
 
 
 async def _create_tenant_free_daemon_server(handler, host: str, port: int):
@@ -137,6 +147,7 @@ async def handle_agent_runtime_mcp_payload(
         payload,
         AgentToolsMCPResolver(tools),
         server_info=DAEMON_MCP_SERVER_INFO,
+        instructions=DEFAULT_DAEMON_MCP_INSTRUCTIONS,
     )
 
 
@@ -477,11 +488,16 @@ class LocalMCPProxy:
         *,
         request_timeout: float = 60.0,
         server_name: str = "langbot_agent",
+        max_body_bytes: int = MAX_HTTP_MCP_BODY_BYTES,
+        max_response_bytes: int = MAX_HTTP_MCP_RESPONSE_BYTES,
     ) -> None:
         self.daemon = daemon
         self.job_id = job_id
         self.request_timeout = request_timeout
         self.server_name = server_name
+        self.max_body_bytes = max_body_bytes
+        self.max_response_bytes = max_response_bytes
+        self.token = secrets.token_urlsafe(32)
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -503,6 +519,16 @@ class LocalMCPProxy:
         proxy = self
 
         class Handler(BaseHTTPRequestHandler):
+            def setup(self) -> None:
+                super().setup()
+                self.connection.settimeout(proxy.request_timeout)
+
+            def handle_one_request(self) -> None:
+                try:
+                    super().handle_one_request()
+                except (TimeoutError, OSError):
+                    self.close_connection = True
+
             def log_message(self, _format: str, *_args: typing.Any) -> None:
                 return
 
@@ -516,36 +542,74 @@ class LocalMCPProxy:
                 if self.path not in {"/mcp", "/mcp/http"}:
                     self.send_error(404)
                     return
-                payload = self._read_json_payload()
-                if isinstance(payload, Exception):
-                    self._write_json(400, {"jsonrpc": "2.0", "id": None, "error": str(payload)})
+                if not self._authorized():
+                    self._write_json(401, jsonrpc_error(None, -32000, "unauthorized"))
+                    return
+                status, payload = self._read_json_payload()
+                if status == 413:
+                    self._write_empty(413)
+                    return
+                if status != 200:
+                    self._write_json(status, jsonrpc_error(None, -32700, str(payload)))
                     return
                 try:
                     result = proxy.daemon.request_mcp(proxy.job_id, payload, proxy.request_timeout)
                 except Exception as exc:
-                    result = {
-                        "jsonrpc": "2.0",
-                        "id": None,
-                        "error": {"code": -32000, "message": str(exc)},
-                    }
+                    result = jsonrpc_error(None, -32000, str(exc))
                 if result is None:
                     self._write_empty(202)
                     return
                 self._write_json(200, result)
 
-            def _read_json_payload(self) -> typing.Any:
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                except ValueError:
+            def _authorized(self) -> bool:
+                token = self.headers.get("X-LangBot-Agent-MCP-Token", "")
+                authorization = self.headers.get("Authorization", "")
+                return hmac.compare_digest(token, proxy.token) or hmac.compare_digest(
+                    authorization,
+                    f"Bearer {proxy.token}",
+                )
+
+            def _read_json_payload(self) -> tuple[int, typing.Any]:
+                if self.headers.get("Transfer-Encoding"):
+                    self.close_connection = True
+                    return 400, "Transfer-Encoding is not supported"
+                raw_length = self.headers.get("Content-Length")
+                if raw_length is None:
                     length = 0
+                else:
+                    try:
+                        length = int(raw_length)
+                    except ValueError:
+                        return 400, "invalid Content-Length"
+                if length < 0:
+                    return 400, "invalid Content-Length"
+                if length > proxy.max_body_bytes:
+                    self.close_connection = True
+                    return 413, "request body too large"
+                if length == 0:
+                    return 200, {}
                 try:
-                    body = self.rfile.read(length).decode("utf-8")
-                    return json.loads(body) if body else {}
+                    raw = self.rfile.read(length)
+                except OSError:
+                    self.close_connection = True
+                    raise
+                if len(raw) < length:
+                    self.close_connection = True
+                    return 400, "incomplete request body"
+                try:
+                    body = raw.decode("utf-8")
+                    return 200, json.loads(body) if body else {}
                 except Exception as exc:
-                    return exc
+                    return 400, f"invalid JSON: {exc}"
 
             def _write_json(self, status: int, payload: typing.Any) -> None:
                 data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                if len(data) > proxy.max_response_bytes:
+                    status = 413
+                    data = json.dumps(
+                        jsonrpc_error(None, -32000, "response body too large"),
+                        ensure_ascii=False,
+                    ).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(data)))
@@ -580,10 +644,14 @@ class LocalMCPProxy:
         return AgentMCPServerConfig.http(
             name=self.server_name,
             url=self.http_mcp_endpoint,
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "X-LangBot-Agent-MCP-Token": self.token,
+            },
         )
 
     def server_config(self) -> dict[str, typing.Any]:
-        return mcp_server_to_acp(self.mcp_server())
+        return self.mcp_server().to_dict(include_type=True)
 
 
 class AgentRuntimeDaemonClient:
@@ -706,7 +774,11 @@ class AgentRuntimeDaemonClient:
             self._request_mcp_async(job_id, request_id, payload),
             self.loop,
         )
-        return future.result(timeout=timeout)
+        try:
+            return future.result(timeout=timeout)
+        except BaseException:
+            future.cancel()
+            raise
 
     async def _send(self, message: dict[str, typing.Any]) -> None:
         if self.websocket is None:
@@ -802,15 +874,18 @@ class AgentRuntimeDaemonClient:
         loop = asyncio.get_running_loop()
         future: asyncio.Future[typing.Any] = loop.create_future()
         self._pending_mcp[request_id] = future
-        await self._send(
-            {
-                "type": "mcp.request",
-                "request_id": request_id,
-                "job_id": job_id,
-                "payload": payload,
-            }
-        )
-        return await future
+        try:
+            await self._send(
+                {
+                    "type": "mcp.request",
+                    "request_id": request_id,
+                    "job_id": job_id,
+                    "payload": payload,
+                }
+            )
+            return await future
+        finally:
+            self._pending_mcp.pop(request_id, None)
 
 
 _global_hubs: dict[str, AgentRuntimeDaemonHub] = {}
