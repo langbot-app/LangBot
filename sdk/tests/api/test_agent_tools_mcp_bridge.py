@@ -1050,3 +1050,141 @@ async def test_external_export_requires_selected_files_before_host_call(argument
     with pytest.raises(pydantic.ValidationError):
         await tools.call_tool("langbot_export_box_files", arguments)
     api.export_box_files.assert_not_called()
+
+
+def test_mcp_initialize_version_negotiation_instructions_and_validation() -> None:
+    from langbot_plugin.api.agent_tools import mcp_stdio
+    from langbot_plugin.api.agent_tools.asset_gateway import (
+        LANGBOT_AGENT_GATEWAY_INSTRUCTIONS,
+    )
+    from langbot_plugin.api.agent_tools.mcp_protocol import (
+        DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
+        DEFAULT_MCP_PROTOCOL_VERSION,
+    )
+
+    async def run_probe() -> None:
+        api = FakeRunAPI()
+        ctx = _authorized_ctx()
+        tools = AgentRunExternalTools(api, ctx)
+        bridge = AgentRunMCPBridge(tools)
+        gateway = AgentAssetGateway()
+        try:
+            init_supported = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05"},
+            }
+            init_unknown = {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "initialize",
+                "params": {"protocolVersion": "1999-01-01-unknown"},
+            }
+
+            bridge_supported = await bridge.handle_http_mcp_request(init_supported)
+            bridge_unknown = await bridge.handle_http_mcp_request(init_unknown)
+            daemon_supported = await handle_agent_runtime_mcp_payload(
+                tools, init_supported
+            )
+            daemon_unknown = await handle_agent_runtime_mcp_payload(tools, init_unknown)
+            gateway_supported = gateway.handle_http_mcp_request(init_supported)
+            gateway_unknown = gateway.handle_http_mcp_request(init_unknown)
+            stdio_supported = mcp_stdio.handle_message(
+                init_supported, endpoint="http://127.0.0.1:1", token="t", timeout=1
+            )
+            stdio_unknown = mcp_stdio.handle_message(
+                init_unknown, endpoint="http://127.0.0.1:1", token="t", timeout=1
+            )
+
+            for resp in (
+                bridge_supported,
+                daemon_supported,
+                gateway_supported,
+                stdio_supported,
+            ):
+                assert resp["result"]["protocolVersion"] == "2024-11-05"
+
+            for resp in (
+                bridge_unknown,
+                daemon_unknown,
+                gateway_unknown,
+                stdio_unknown,
+            ):
+                assert resp["result"]["protocolVersion"] == DEFAULT_MCP_PROTOCOL_VERSION
+
+            assert (
+                bridge_supported["result"]["instructions"]
+                == DEFAULT_LANGBOT_MCP_INSTRUCTIONS
+            )
+            assert (
+                daemon_supported["result"]["instructions"]
+                == DEFAULT_LANGBOT_MCP_INSTRUCTIONS
+            )
+            assert (
+                stdio_supported["result"]["instructions"]
+                == DEFAULT_LANGBOT_MCP_INSTRUCTIONS
+            )
+            assert (
+                gateway_supported["result"]["instructions"]
+                == LANGBOT_AGENT_GATEWAY_INSTRUCTIONS
+            )
+
+            # Notification semantics stay consistent across HTTP and stdio.
+            notif = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            assert await bridge.handle_http_mcp_request(notif) is None
+            assert gateway.handle_http_mcp_request(notif) is None
+            assert (
+                mcp_stdio.handle_message(
+                    notif, endpoint="http://127.0.0.1:1", token="t", timeout=1
+                )
+                is None
+            )
+
+            # Invalid jsonrpc, method, params, and tool arguments return proper codes.
+            bad_version = await bridge.handle_http_mcp_request(
+                {"jsonrpc": "1.0", "id": 3, "method": "ping"}
+            )
+            assert bad_version["error"]["code"] == -32600
+
+            missing_method = await bridge.handle_http_mcp_request(
+                {"jsonrpc": "2.0", "id": 4}
+            )
+            assert missing_method["error"]["code"] == -32600
+
+            non_dict_params = await bridge.handle_http_mcp_request(
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": ["bad"]}
+            )
+            assert non_dict_params["error"]["code"] == -32602
+
+            non_dict_args = await bridge.handle_http_mcp_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 6,
+                    "method": "tools/call",
+                    "params": {"name": "langbot_list_assets", "arguments": ["bad"]},
+                }
+            )
+            assert non_dict_args["error"]["code"] == -32602
+
+            empty_name = gateway.handle_http_mcp_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 7,
+                    "method": "tools/call",
+                    "params": {"name": "", "arguments": {}},
+                }
+            )
+            assert empty_name["error"]["code"] == -32602
+
+            stdio_bad_params = mcp_stdio.handle_message(
+                {"jsonrpc": "2.0", "id": 8, "method": "tools/list", "params": "bad"},
+                endpoint="http://127.0.0.1:1",
+                token="t",
+                timeout=1,
+            )
+            assert stdio_bad_params["error"]["code"] == -32602
+        finally:
+            gateway.stop()
+
+    asyncio.run(run_probe())

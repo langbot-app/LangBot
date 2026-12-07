@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
 from langbot_plugin.api.agent_tools.mcp_protocol import (
+    DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
     AgentToolsMCPResolver,
     MCPMethodNotFoundError,
     handle_mcp_payload,
@@ -288,4 +289,5 @@ class AgentRunMCPBridge:
             payload,
             self._mcp_resolver,
             server_info=MCP_SERVER_INFO,
+            instructions=DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
         )
