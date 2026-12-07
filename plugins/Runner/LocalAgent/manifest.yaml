@@ -3,7 +3,7 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: LocalAgent
-  version: 0.2.19
+  version: 0.2.20
   compatibility:
     langbot:
       # schedule.*, workflow.* and web.* operations first ship in 4.12.0.
