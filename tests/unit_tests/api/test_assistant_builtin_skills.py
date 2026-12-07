@@ -10,9 +10,16 @@ from langbot.pkg.api.http.service.assistant_builtin_skills import (
 )
 
 
+def test_im_bot_setup_carries_the_setup_playbook():
+    text = read_builtin_skill('im-bot-setup', 1, 100)['content']
+    for fact in ('pipeline.configure_local_agent', 'plugin.permissions.update', 'present_setup_plan', 'bot.routes.preview'):
+        assert fact in text
+
+
 def test_assistant_skill_catalog_is_bundled_and_paginated():
     names = {item['name'] for item in list_builtin_skills()}
     assert names == {
+        'im-bot-setup',
         'langbot-deploy',
         'langbot-dev',
         'langbot-docs',

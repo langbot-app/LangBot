@@ -368,10 +368,11 @@ def test_domains_overview_and_system_prompt(mock_app):
     assert 'this experiment has no chat-test or upload tool yet' not in prompt
 
     # Progressive disclosure and dedicated tool guidance present
-    assert '先 search，再 describe，最后 call' in prompt
-    assert 'pipeline.configure_local_agent' in prompt
+    assert 'workspace_search' in prompt and '"operation_id": "<id>", "arguments"' in prompt
+    # Task playbooks and operation facts live in Skills and operation docs, not here (LANG-871).
+    assert 'im-bot-setup' in prompt and 'pipeline.configure_local_agent' not in prompt
     assert 'list_resources' not in prompt
-    assert 'monitoring.operation_logs' in prompt
+    assert len(assistant_disclosure.BASE_SYSTEM_PROMPT) < 10000
     assert 'Built-in Workspace Assistant Skills' in prompt
     assert 'langbot-mcp-ops' in prompt
     assert 'assistant_skill_read' in prompt
