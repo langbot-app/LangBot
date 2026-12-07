@@ -149,6 +149,8 @@ Configure after setting `backend: 'e2b'`:
 
 E2B doesn't need Docker or Nsjail on the host — every execution goes through the remote sandbox.
 
+When a LangBot Cloud deployment uses E2B, a workspace can supply its own API key and public HTTPS API and sandbox URLs. The settings page shows whether the workspace has saved its own key. Testing a connection uses the workspace credentials. After changing credentials, acquire the global Box again to start a session with the new connection.
+
 ## Network-Only Transfer and Upgrades
 
 Core and Box transfer all files (attachments, explicit output exports, Skill packages and drafts) exclusively over authenticated network RPC. Shared Core/Box directories, arbitrary `host_path` mounts, MCP stdio `host_path`, and `local_mounts` are no longer supported.

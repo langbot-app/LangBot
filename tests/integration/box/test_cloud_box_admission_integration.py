@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
+from langbot_plugin.box.nsjail_backend import NsjailBackend
 from langbot_plugin.box.backend import BaseSandboxBackend
 from langbot_plugin.box.client import ActionRPCBoxClient
 from langbot_plugin.box.errors import BoxAdmissionError, BoxValidationError
@@ -41,6 +42,8 @@ _UTC = dt.timezone.utc
 
 class _AdmissionBackend(BaseSandboxBackend):
     execution_scoped_mounts = True
+    strict_readiness_checks = NsjailBackend.strict_readiness_checks
+    requires_workspace_mount = True
     name = 'nsjail'
 
     def __init__(self, logger):

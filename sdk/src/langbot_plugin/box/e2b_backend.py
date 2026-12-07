@@ -178,6 +178,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
 
     content_addressed_mounts = True
     name = "e2b"
+    strict_readiness_checks = ("sdk_available",)
 
     def __init__(
         self,
@@ -268,6 +269,29 @@ class E2BSandboxBackend(BaseSandboxBackend):
             return False
 
         return True
+
+    async def get_readiness(
+        self,
+        *,
+        workspace_path: str | None = None,
+        strict: bool = False,
+    ) -> dict:
+        """Return E2B gateway readiness.
+
+        In strict managed-admission mode (BYO or platform E2B), the shared Box
+        Runtime only needs the E2B SDK installed to accept per-workspace E2B
+        credentials; deployment-level credentials are optional.
+        """
+        sdk_available = _check_e2b_available()
+        credentials_configured = bool(self._api_key)
+        return {
+            "available": sdk_available
+            if strict
+            else (sdk_available and credentials_configured),
+            "sdk_available": sdk_available,
+            "credentials_configured": credentials_configured,
+            "error": None if sdk_available else "e2b package not installed",
+        }
 
     async def probe_available(self) -> bool:
         if not await self.is_available():
@@ -1569,7 +1593,9 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
         )
 
         if not _check_e2b_available():
-            return  # Nothing to do if package not available
+            if session._admission_required:
+                raise BoxError("Cannot confirm E2B sandbox cleanup without the SDK")
+            return
 
         try:
             if session._durable_owner is not None and not session._durable_purge:
@@ -1584,6 +1610,12 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
                 **self._connection_kwargs(),
             )
         except Exception as exc:
+            if session._admission_required:
+                if getattr(exc, "status_code", None) == 404:
+                    return
+                raise BoxError(
+                    f"Failed to stop E2B sandbox: {self._safe_error(exc)}"
+                ) from None
             if session._durable_purge:
                 raise BoxError(
                     f"Failed to delete E2B sandbox: {self._safe_error(exc)}"

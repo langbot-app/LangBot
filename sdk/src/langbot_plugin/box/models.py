@@ -110,6 +110,7 @@ class SandboxAdmissionRevocation(pydantic.BaseModel):
     instance_uuid: str
     workspace_uuid: str
     entitlement_revision: int
+    only_if_installed: bool = False
 
     model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
 
@@ -149,7 +150,7 @@ class SandboxAdmissionPolicy(pydantic.BaseModel):
 
     required: bool = False
     logical_session_id: Literal["global"] = "global"
-    required_backend: Literal["nsjail"] = "nsjail"
+    required_backend: Literal["nsjail", "e2b"] = "nsjail"
     max_sessions: int = 1
     max_managed_processes: int = 0
     max_grant_ttl_sec: int = 300
@@ -604,6 +605,7 @@ BUILTIN_PROFILES: dict[str, BoxProfile] = {
 
 
 class BoxSessionInfo(pydantic.BaseModel):
+    _admission_required: bool = pydantic.PrivateAttr(default=False)
     _runtime_workspace_owner: tuple[str, int, int] | None = pydantic.PrivateAttr(
         default=None
     )

@@ -82,6 +82,17 @@ class NsjailBackend(BaseSandboxBackend):
 
     execution_scoped_mounts = True
     name = "nsjail"
+    requires_workspace_mount = True
+    strict_readiness_checks = (
+        "cgroup_v2",
+        "namespace_isolation",
+        "mount_isolation",
+        "network_isolation",
+        "hard_workspace_quota",
+        "hard_read_only_mount_quota",
+        "bounded_ephemeral_storage",
+        "inode_quota",
+    )
 
     def __init__(
         self,

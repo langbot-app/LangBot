@@ -26,7 +26,6 @@ if TYPE_CHECKING:
 _UTC = dt.timezone.utc
 _MANAGED_SANDBOX_FEATURE = 'managed_sandbox'
 _MANAGED_SANDBOX_SESSION_LIMIT = 'managed_sandbox_sessions'
-_MAX_GRANT_TTL_SEC = 300
 
 
 class SandboxAdmissionController:
@@ -83,21 +82,26 @@ class SandboxAdmissionController:
         context: ExecutionContext,
         *,
         candidate_revision: int = 0,
+        only_if_installed: bool = False,
     ) -> None:
         revision = self._revocation_revision(context, candidate_revision)
         revocation = SandboxAdmissionRevocation(
             instance_uuid=context.instance_uuid,
             workspace_uuid=context.workspace_uuid,
             entitlement_revision=revision,
+            only_if_installed=only_if_installed,
         )
         try:
             result = await self.client.revoke_sandbox_admission_grant(revocation)
             if (
                 not isinstance(result, dict)
-                or result.get('revoked') is not True
                 or result.get('workspace_uuid') != context.workspace_uuid
                 or result.get('entitlement_revision') != revision
             ):
+                raise BoxRuntimeUnavailableError('Box Runtime returned an invalid sandbox revocation receipt')
+            if only_if_installed and result.get('revoked') is False:
+                return
+            if result.get('revoked') is not True:
                 raise BoxRuntimeUnavailableError('Box Runtime returned an invalid sandbox revocation receipt')
         except Exception as exc:
             # The caller still fails closed even if the control connection is
@@ -118,14 +122,24 @@ class SandboxAdmissionController:
 
     def _grant_expiry(self, snapshot: EntitlementSnapshot) -> dt.datetime:
         now_epoch = int(self._wall_time())
-        ttl_sec = min(self.policy.max_grant_ttl_sec, _MAX_GRANT_TTL_SEC)
-        expires_epoch = min(snapshot.expires_at, now_epoch + ttl_sec)
+        expires_epoch = min(snapshot.expires_at, now_epoch + self.policy.max_grant_ttl_sec)
         if expires_epoch <= now_epoch:
             raise EntitlementUnavailableError('Workspace entitlement expired before sandbox admission')
         return dt.datetime.fromtimestamp(expires_epoch, tz=_UTC)
 
-    async def require(self, context: ExecutionContext) -> SandboxAdmissionGrant:
-        """Validate entitlement freshness and install/renew one Runtime grant."""
+    async def require(
+        self,
+        context: ExecutionContext,
+        *,
+        credential_source: str = 'none',
+    ) -> SandboxAdmissionGrant:
+        """Validate entitlement freshness and install/renew one Runtime grant.
+
+        With workspace credentials (Cloud mode with ``required_backend == 'e2b'``
+        and workspace-provided E2B credentials), the workspace entitlement
+        snapshot is still resolved and freshness-checked, but the paid
+        ``managed_sandbox`` feature is not required.
+        """
 
         resolver = getattr(self.ap, 'entitlement_resolver', None)
         if resolver is None:
@@ -154,14 +168,20 @@ class SandboxAdmissionController:
                     )
                 raise
 
-            try:
-                self._require_managed_sandbox(snapshot)
-            except EntitlementUnavailableError:
-                await self._revoke_locked(
-                    context,
-                    candidate_revision=snapshot.entitlement_revision,
-                )
-                raise
+            e2b = self.policy.required_backend == 'e2b'
+            if not (e2b and credential_source == 'workspace'):
+                try:
+                    self._require_managed_sandbox(snapshot)
+                except EntitlementUnavailableError:
+                    await self._revoke_locked(
+                        context,
+                        candidate_revision=snapshot.entitlement_revision,
+                        only_if_installed=(e2b and not snapshot.features.get(_MANAGED_SANDBOX_FEATURE)),
+                    )
+                    raise
+
+            if e2b and credential_source not in ('workspace', 'deployment'):
+                raise BoxAdmissionError('Configure workspace E2B connection settings to enable sandbox')
 
             grant = SandboxAdmissionGrant(
                 instance_uuid=context.instance_uuid,
@@ -194,25 +214,3 @@ class SandboxAdmissionController:
 
         async with self._workspace_lock(context.workspace_uuid):
             await self._revoke_locked(context, candidate_revision=entitlement_revision)
-
-
-def require_cloud_admission_policy(raw_policy: object) -> SandboxAdmissionPolicy:
-    """Parse the Cloud Box policy without permitting an OSS downgrade."""
-
-    try:
-        policy = SandboxAdmissionPolicy.model_validate(raw_policy)
-    except Exception as exc:
-        raise BoxAdmissionError('Cloud Box sandbox admission policy is invalid') from exc
-    if not policy.required:
-        raise BoxAdmissionError('Cloud Box sandbox admission must be required')
-    if policy.logical_session_id != 'global':
-        raise BoxAdmissionError('Cloud Box sandbox session ID must be global')
-    if policy.required_backend != 'nsjail':
-        raise BoxAdmissionError('Cloud Box sandbox backend must be nsjail')
-    if policy.max_sessions != 1 or policy.max_managed_processes != 0:
-        raise BoxAdmissionError('Cloud Box sandbox policy must allow one session and zero managed processes')
-    if policy.max_grant_ttl_sec > _MAX_GRANT_TTL_SEC:
-        raise BoxAdmissionError('Cloud Box sandbox admission grant TTL must not exceed 300 seconds')
-    if policy.workspace_quota_mb <= 0:
-        raise BoxAdmissionError('Cloud Box sandbox workspace quota must be a positive integer')
-    return policy

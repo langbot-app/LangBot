@@ -22,6 +22,7 @@ from langbot_plugin.box.errors import (
     BoxValidationError,
 )
 from langbot_plugin.box.models import (
+    SandboxAdmissionPolicy,
     BUILTIN_PROFILES,
     BoxExecutionResult,
     BoxExecutionStatus,
@@ -383,7 +384,8 @@ async def test_cloud_initialize_validation_failure_closes_connector_and_cancels_
     app.instance_config.data['box'].update(
         {
             'backend': 'nsjail',
-            'admission': {'required': True, 'workspace_quota_mb': 32},
+            'runtime': {'endpoint': 'ws://box:5410'},
+            'admission': SandboxAdmissionPolicy(required=True, workspace_quota_mb=32).model_dump(),
         }
     )
     connector = Mock()
@@ -436,9 +438,13 @@ async def test_cloud_initialize_succeeds_without_shared_volume(tmp_path):
     app.instance_config.data['box'].update(
         {
             'backend': 'nsjail',
-            'admission': {'required': True, 'workspace_quota_mb': 32},
+            'runtime': {'endpoint': 'ws://box:5410'},
+            'admission': SandboxAdmissionPolicy(required=True, workspace_quota_mb=32).model_dump(),
         }
     )
+    runtime.init(app.instance_config.data['box'])
+    backend.strict_readiness_checks = ('namespace_isolation',)
+    backend.get_readiness = AsyncMock(return_value={'available': True, 'namespace_isolation': True})
     service = BoxService(app, client=_InProcessBoxRuntimeClient(logger, runtime))
 
     await service.initialize()
@@ -505,7 +511,8 @@ def test_box_build_spec_ignores_local_env_in_multi_workspace_deployment():
     app.instance_config.data['box'].update(
         {
             'backend': 'nsjail',
-            'admission': {'required': True, 'workspace_quota_mb': 32},
+            'runtime': {'endpoint': 'ws://box:5410'},
+            'admission': SandboxAdmissionPolicy(required=True, workspace_quota_mb=32).model_dump(),
         }
     )
     app.instance_config.data['box']['local']['env'] = {'JENKINS_BASE_URL': 'https://jenkins.example.com'}
@@ -2238,6 +2245,7 @@ async def test_ephemeral_workflow_code_preserves_cloud_global_session():
     app.instance_config.data['box'] = {
         'enabled': True,
         'backend': 'nsjail',
+        'runtime': {'endpoint': 'ws://box:5410'},
         'admission': {
             'required': True,
             'logical_session_id': 'global',
@@ -2274,7 +2282,6 @@ async def test_ephemeral_workflow_code_preserves_cloud_global_session():
     service._available = True
     service._validated_execution_context = AsyncMock(return_value=_CONTEXT)
     service._require_validated_workspace_sandbox = AsyncMock()
-    service.resolve_workspace_selection = AsyncMock(return_value={'backend': 'nsjail', 'e2b': None, 'limits': {}})
     service._sync_runtime_max_sessions = AsyncMock()
     app.box_service = service
 
