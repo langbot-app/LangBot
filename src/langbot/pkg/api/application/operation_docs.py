@@ -20,6 +20,8 @@ class OperationDoc:
 # operations. tests/unit_tests/api/test_route_filter_docs.py keeps it in step
 # with the fields and operators in platform/botmgr.py.
 ROUTE_FILTER_GUIDE = (
+    ' Targets: a pipeline takes only message.received; bind other events (group.member_joined, ...) to an'
+    ' agent or a workflow.'
     ' Route filters: each event_bindings[].filters item is {field, operator, value}. Operators: eq, neq,'
     ' contains, not_contains, starts_with, regex. Fields are the top-level keys of the event (dotted paths'
     ' such as sender.id are allowed). For message.received use message_text (plain text of the message),'
