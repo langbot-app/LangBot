@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hmac
-import json
 import secrets
 import sys
 import threading
@@ -15,11 +15,17 @@ from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
 from langbot_plugin.api.agent_tools.mcp_protocol import (
     DEFAULT_LANGBOT_MCP_INSTRUCTIONS,
+    MAX_HTTP_MCP_BODY_BYTES,
+    MAX_HTTP_MCP_RESPONSE_BYTES,
     AgentToolsMCPResolver,
+    HTTPBodyError,
     MCPMethodNotFoundError,
+    encode_bounded_http_json,
     handle_mcp_payload,
     handle_mcp_tool_method,
     jsonrpc_error,
+    read_bounded_http_json,
+    run_coroutine_in_context_threadsafe,
 )
 from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
@@ -59,6 +65,8 @@ class AgentRunMCPBridge:
         port: int = 0,
         request_timeout: float = 60.0,
         server_name: str = LANGBOT_AGENT_MCP_SERVER_NAME,
+        max_body_bytes: int = MAX_HTTP_MCP_BODY_BYTES,
+        max_response_bytes: int = MAX_HTTP_MCP_RESPONSE_BYTES,
     ) -> None:
         self.tools = tools
         self._mcp_resolver = AgentToolsMCPResolver(tools)
@@ -66,10 +74,13 @@ class AgentRunMCPBridge:
         self.port = port
         self.request_timeout = request_timeout
         self.server_name = server_name
+        self.max_body_bytes = max_body_bytes
+        self.max_response_bytes = max_response_bytes
         self.token = secrets.token_urlsafe(32)
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._context: contextvars.Context | None = None
 
     @classmethod
     def from_run_api(
@@ -81,6 +92,8 @@ class AgentRunMCPBridge:
         port: int = 0,
         request_timeout: float = 60.0,
         server_name: str = LANGBOT_AGENT_MCP_SERVER_NAME,
+        max_body_bytes: int = MAX_HTTP_MCP_BODY_BYTES,
+        max_response_bytes: int = MAX_HTTP_MCP_RESPONSE_BYTES,
     ) -> "AgentRunMCPBridge":
         return cls(
             AgentRunExternalTools(api, ctx),
@@ -88,6 +101,8 @@ class AgentRunMCPBridge:
             port=port,
             request_timeout=request_timeout,
             server_name=server_name,
+            max_body_bytes=max_body_bytes,
+            max_response_bytes=max_response_bytes,
         )
 
     @property
@@ -106,9 +121,20 @@ class AgentRunMCPBridge:
             return
 
         self._loop = asyncio.get_running_loop()
+        self._context = contextvars.copy_context()
         bridge = self
 
         class Handler(BaseHTTPRequestHandler):
+            def setup(self) -> None:
+                super().setup()
+                self.connection.settimeout(bridge.request_timeout)
+
+            def handle_one_request(self) -> None:
+                try:
+                    super().handle_one_request()
+                except (TimeoutError, OSError):
+                    self.close_connection = True
+
             def log_message(self, _format: str, *_args: typing.Any) -> None:
                 return
 
@@ -126,21 +152,38 @@ class AgentRunMCPBridge:
                     self._write_json(401, {"ok": False, "error": "unauthorized"})
                     return
 
-                payload = self._read_json_payload()
-                if isinstance(payload, Exception):
-                    self._write_json(
-                        400, {"ok": False, "error": f"invalid JSON: {payload}"}
+                try:
+                    payload = read_bounded_http_json(
+                        self, max_bytes=bridge.max_body_bytes
                     )
+                except OSError:
+                    self.close_connection = True
+                    return
+                except HTTPBodyError as exc:
+                    if exc.status == 413:
+                        self._write_empty(413)
+                        return
+                    if self.path == "/mcp/http":
+                        self._write_json(
+                            exc.status, jsonrpc_error(None, -32700, exc.message)
+                        )
+                    else:
+                        self._write_json(
+                            exc.status, {"ok": False, "error": exc.message}
+                        )
                     return
 
+                assert bridge._loop is not None
+                assert bridge._context is not None
+
                 if self.path == "/mcp/http":
-                    assert bridge._loop is not None
-                    future = asyncio.run_coroutine_threadsafe(
-                        bridge.handle_http_mcp_request(payload),
-                        bridge._loop,
-                    )
                     try:
-                        result = future.result(timeout=bridge.request_timeout)
+                        result = run_coroutine_in_context_threadsafe(
+                            bridge.handle_http_mcp_request(payload),
+                            bridge._loop,
+                            bridge._context,
+                            bridge.request_timeout,
+                        )
                     except Exception as e:
                         self._write_json(500, jsonrpc_error(None, -32000, str(e)))
                         return
@@ -157,15 +200,15 @@ class AgentRunMCPBridge:
                     return
 
                 try:
-                    assert bridge._loop is not None
-                    future = asyncio.run_coroutine_threadsafe(
+                    result = run_coroutine_in_context_threadsafe(
                         bridge.handle_mcp_method(
                             str(payload.get("method") or ""),
                             payload.get("params") or {},
                         ),
                         bridge._loop,
+                        bridge._context,
+                        bridge.request_timeout,
                     )
-                    result = future.result(timeout=bridge.request_timeout)
                 except Exception as e:
                     self._write_json(500, {"ok": False, "error": str(e)})
                     return
@@ -179,20 +222,13 @@ class AgentRunMCPBridge:
                     f"Bearer {bridge.token}",
                 )
 
-            def _read_json_payload(self) -> typing.Any:
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                except ValueError:
-                    length = 0
-                try:
-                    body = self.rfile.read(length).decode("utf-8")
-                    return json.loads(body) if body else {}
-                except Exception as e:
-                    return e
-
             def _write_json(self, status: int, payload: typing.Any) -> None:
-                data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self.send_response(status)
+                response_status, data = encode_bounded_http_json(
+                    payload,
+                    status=status,
+                    max_bytes=bridge.max_response_bytes,
+                )
+                self.send_response(response_status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
