@@ -597,8 +597,20 @@ class DefaultRunner(Runner):
                     if data.get("conversation_id"):
                         final_conversation_id = data["conversation_id"]
 
+                elif event_type == "conversation.chat.failed":
+                    last_error = data.get("last_error") if isinstance(data, dict) else None
+                    detail = ""
+                    if isinstance(last_error, dict):
+                        detail = f"{last_error.get('code', '')} {last_error.get('msg', '')}".strip()
+                    yield RunnerResult.run_failed(
+                        ctx.run_id,
+                        error=f"Coze chat failed: {detail or 'no error detail'}",
+                        code="coze.chat_failed",
+                    )
+                    return
+
                 elif event_type == "error":
-                    error_msg = data.get("message", "Unknown Coze API error")
+                    error_msg = data.get("message") or data.get("msg") or "Unknown Coze API error"
                     yield RunnerResult.run_failed(
                         ctx.run_id,
                         error=f"Coze API error: {error_msg}",

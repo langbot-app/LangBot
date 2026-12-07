@@ -71,7 +71,7 @@
   },
   {
     "id": "langbot-team/CozeAgent",
-    "version": "0.2.6",
+    "version": "0.2.7",
     "category": "Runner",
     "path": "Runner/coze-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/coze-agent"

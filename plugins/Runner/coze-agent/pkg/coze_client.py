@@ -26,6 +26,24 @@ class CozeAPIError(Exception):
         super().__init__(message)
 
 
+def _json_error(body: bytes) -> CozeAPIError:
+    """Build an error from a non-stream JSON reply such as ``{"code": 4200, "msg": "..."}``."""
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        return CozeAPIError("Coze API returned an unexpected non-stream response")
+    code = payload.get("code")
+    message = str(payload.get("msg") or payload.get("message") or "").strip()[:500]
+    detail = payload.get("detail")
+    logid = detail.get("logid") if isinstance(detail, dict) else None
+    text = f"Coze API error {code}: {message or 'no message'}"
+    if logid:
+        text += f" (logid: {logid})"
+    return CozeAPIError(text)
+
+
 class CozeConfigError(Exception):
     """Coze configuration error."""
 
@@ -259,6 +277,12 @@ class AsyncCozeClient:
                         f"Coze API request failed: HTTP {response.status}",
                         code="coze.http_error",
                     )
+
+                # Coze reports request errors (unknown or unpublished bot, invalid
+                # parameters, exhausted quota...) as HTTP 200 with a JSON body
+                # instead of an event stream. Surface its code and message.
+                if response.content_type == "application/json":
+                    raise _json_error(await _bounded_body(response))
 
                 # Parse SSE stream
                 chunk_type = ""
