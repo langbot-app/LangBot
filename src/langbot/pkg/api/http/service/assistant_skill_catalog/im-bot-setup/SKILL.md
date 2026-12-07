@@ -31,7 +31,10 @@ needs a real id and there must be a recommended default.
 
 ## 3. Conversation processor
 
-- Message conversations use an Agent or a Pipeline; an event-only Runner uses an `event_processor`.
+- Choose with the user's goal, as the system prompt explains: a Chat (Pipeline) for a bot that answers
+  messages, an Agent for judging and acting on platform events, a workflow for fixed steps (commands,
+  schedules, pushes), a plugin processor when an installed plugin handles the events itself
+  (`event_processor`). One bot can route different events to different processors.
 - A new Pipeline: create it with only a name (and description/emoji), with
   `extensions_preferences.enable_all_plugins`, `enable_all_mcp_servers` and `enable_all_skills` set to
   false, then set model, prompt and knowledge bases with `pipeline.configure_local_agent`. Bind only

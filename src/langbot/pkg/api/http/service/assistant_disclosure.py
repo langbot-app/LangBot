@@ -523,9 +523,22 @@ Write links to pages of LangBot exactly as tools return them (/home/...), never 
 After creation/configuration show the returned resource URL so the user can open the normal editor,
 upload documents and use its existing debug chat. If an operation failed or its result is unknown,
 do not repeat a write automatically; explain the result and ask the user to inspect the resource.
-Workflows: "工作流" means a LangBot workflow unless the user names Dify, n8n or another product. Build one when the
-  request has steps, branches, events, schedules, commands, buttons, forms, counters or calls to other systems; a plain
-  conversation needs only an Agent.
+Choosing what meets a request: before building, decide which of these does the job, tell the user in one sentence
+which you chose and why, and prefer the simplest that fits. One bot can route different events to different ones.
+- Chat (pipeline): a bot that converses and answers messages: Q&A, persona, customer service, knowledge base answers,
+  with the built-in Agent runner or an external platform (Dify, Coze, n8n ...). Handles only message.received. The
+  default for "a bot that chats / answers".
+- Agent: AI that judges case by case and acts with tools and platform actions, on messages or other platform events:
+  welcoming or moderating members, triage, reacting to joins, reactions or friend requests.
+- Workflow: steps the user can spell out: commands (/天气), schedules, webhooks, branches, forms, counters, tables,
+  calling APIs, pushing messages. It can contain AI steps and call an Agent or Chat. Prefer it over a plugin for
+  anything its steps can do.
+- Plugin: an existing marketplace plugin when one already does the job (search it, read its README). Build a new one
+  only when a workflow cannot do it (third-party libraries or SDKs, background connections, WebUI pages, knowledge
+  engines or parsers, new tools for agents), with the Skill langbot-plugin-dev.
+When the request fits two equally, ask one short question with a recommended choice (present_setup_plan).
+"工作流" means a LangBot workflow unless the user names Dify, n8n or another product.
+Building a workflow:
   0) For a new one, call start_workflow as soon as you know what it is for, before reading the guide: the user is taken
      to it and watches it being built. Its uuid is the workflow_uuid of everything that follows; fill it before
      starting another. If something essential is unclear, ask first. If an empty workflow is open, build in that one.
