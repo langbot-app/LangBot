@@ -362,7 +362,7 @@ LangBot アセットを有効にすると、ACP daemon の MCP ブリッジと S
 
 `append-run-scope-prompt` の既定値は `true` で、LangBot アセットが有効な場合に適用されます。一時 MCP ブリッジを利用する場合や、旧版やプレリリース版の OpenCode など、MCP 指示への対応を確認できない ACP Agent を利用する場合は、LangBot run ごとに最初のユーザーメッセージの先頭に簡潔なガイダンスを追加します。Claude Code には、フォアグラウンドでツールを呼び出して結果を待ち、拒否された場合は呼び出しを中止して報告するよう短い指示も追加します。`false` に設定すると、すべてのモードで元のユーザーメッセージを送信します。
 
-MCP の `tools/list` でブリッジのツールを確認し、`langbot_list_assets` で利用が許可されたツールやナレッジベースを検索できます。一覧に `langbot_call_tool` がある場合は、それを使って通常のツールを呼び出せます。`langbot_get_tool_detail` も一覧にある場合は、先にそのツールで引数を確認してください。一覧に `langbot_retrieve_knowledge` がある場合は、ナレッジベースの検索に使用できます。ACP セッションを再利用する場合も、ブリッジは各呼び出しを現在の LangBot run に結び付けます。
+MCP の `tools/list` でブリッジツールの定義を確認できます。SDK Asset Gateway は固定のカタログを返します。現在の run で許可されたブリッジツールは、`langbot_list_assets` が返す `mcp_tools` で確認してください。通常のツールやプラットフォームツールを呼び出すには、許可された `langbot_call_tool` を使います。`langbot_get_tool_detail` も利用できる場合は、先に引数を確認してください。ナレッジベースを検索するには、`knowledge_bases` 内の `kb_id` を許可された `langbot_retrieve_knowledge` に渡します。ACP セッションを再利用する場合も、ブリッジは各呼び出しを現在の LangBot run に結び付けます。
 
 Box が利用可能で `event_reply` が許可されている場合、Box をバインドしてファイルを生成し、`langbot_export_box_files` で選択した絶対パスをエクスポートしてから、返された ID を `langbot_reply_files` に渡します。メディアのアップロードと配信はプラットフォームアダプターが担当し、ACP Agent にプラットフォーム認証情報は不要です。
 

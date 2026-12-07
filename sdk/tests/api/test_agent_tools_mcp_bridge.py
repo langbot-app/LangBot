@@ -854,6 +854,78 @@ def test_asset_gateway_uses_run_token_for_stable_mcp_tools() -> None:
     ]
 
 
+def test_asset_gateway_guidance_for_knowledge_only_run() -> None:
+    async def run_probe() -> None:
+        ctx = _ctx()
+        ctx.resources = AgentResources.model_validate(
+            {"knowledge_bases": [{"kb_id": "kb_1", "operations": ["list", "retrieve"]}]}
+        )
+        api = FakeRunAPI()
+        gateway = AgentAssetGateway()
+        registration = gateway.register_run(api, ctx)
+
+        async def request(method: str, params: dict) -> dict:
+            response = await asyncio.to_thread(
+                gateway.handle_http_mcp_request,
+                {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+                header_token=registration.token,
+            )
+            return response["result"]
+
+        try:
+            initialized = await request("initialize", {"protocolVersion": "2025-11-25"})
+            instructions = initialized["instructions"]
+            assert "langbot_list_assets" in instructions
+            assert "mcp_tools" in instructions
+            assert "langbot_retrieve_knowledge" in instructions
+            assert "knowledge_bases" in instructions
+            assert "kb_id" in instructions
+
+            discovered = await request(
+                "tools/call",
+                {
+                    "name": "langbot_list_assets",
+                    "arguments": {
+                        "asset_types": ["knowledge_bases", "mcp_tools", "tools"]
+                    },
+                },
+            )
+            assets = discovered["structuredContent"]
+            assert assets["tools"] == []
+            assert {tool["tool_name"] for tool in assets["mcp_tools"]} == {
+                "langbot_get_current_event",
+                "langbot_list_assets",
+                "langbot_retrieve_knowledge",
+            }
+            kb_id = assets["knowledge_bases"][0]["kb_id"]
+            retrieved = await request(
+                "tools/call",
+                {
+                    "name": "langbot_retrieve_knowledge",
+                    "arguments": {"kb_id": kb_id, "query_text": "onboarding"},
+                },
+            )
+            assert retrieved["structuredContent"] == {
+                "result": [{"content": "kb:onboarding"}]
+            }
+            assert api.calls == [
+                (
+                    "retrieve_knowledge",
+                    {
+                        "kb_id": "kb_1",
+                        "query_text": "onboarding",
+                        "top_k": 5,
+                        "filters": {},
+                    },
+                )
+            ]
+        finally:
+            registration.stop()
+            gateway.stop()
+
+    asyncio.run(run_probe())
+
+
 def test_asset_gateway_cleans_expired_registrations() -> None:
     async def run_probe() -> None:
         gateway = AgentAssetGateway()

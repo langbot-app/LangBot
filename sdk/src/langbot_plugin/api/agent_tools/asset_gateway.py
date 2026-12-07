@@ -25,9 +25,12 @@ from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 LANGBOT_AGENT_GATEWAY_SERVER_NAME = "langbot_agent"
 LANGBOT_AGENT_GATEWAY_INFO = {"name": "langbot-agent-gateway", "version": "0.1.0"}
 LANGBOT_AGENT_GATEWAY_INSTRUCTIONS = (
-    "Use langbot_list_assets to discover run-authorized LangBot assets, including "
-    "platform_tools. Inspect a tool with langbot_get_tool_detail, then invoke it "
-    "with langbot_call_tool. Event-level platform tools have Host-frozen targets. "
+    "Use langbot_list_assets to discover run-authorized knowledge_bases, tools, "
+    "platform_tools, and mcp_tools. For knowledge retrieval, pass the kb_id from "
+    "knowledge_bases to langbot_retrieve_knowledge when it is authorized in mcp_tools. "
+    "For ordinary and platform tools, use langbot_get_tool_detail to inspect them "
+    "and langbot_call_tool to invoke them when the respective bridge tool is authorized "
+    "in mcp_tools. Event-level platform tools have Host-frozen targets. "
     "Tool calls are scoped by the MCP Authorization header or by the run_token "
     "argument. When sandbox APIs are available, check langbot_get_box_status, "
     "acquire or select a Box, and langbot_bind_box before calling sandbox tools. "
