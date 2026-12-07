@@ -1188,3 +1188,138 @@ def test_mcp_initialize_version_negotiation_instructions_and_validation() -> Non
             gateway.stop()
 
     asyncio.run(run_probe())
+
+
+def test_asset_gateway_filters_tools_list_by_header_token_and_rejects_invalid_token() -> (
+    None
+):
+    async def run_probe() -> None:
+        gateway = AgentAssetGateway()
+        restricted = gateway.register_run(
+            FakeRunAPI(), _ctx(), token="restricted-token"
+        )
+        authorized = gateway.register_run(
+            FakeRunAPI(), _authorized_ctx(), token="authorized-token"
+        )
+        try:
+            list_req = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/list",
+                "params": {},
+            }
+            # Restricted token sees only base discovery tools, not history/KB/box/call_tool.
+            restricted_resp = gateway.handle_http_mcp_request(
+                list_req, header_token="restricted-token"
+            )
+            restricted_names = {
+                tool["name"] for tool in restricted_resp["result"]["tools"]
+            }
+            assert restricted_names == {
+                "langbot_get_current_event",
+                "langbot_list_assets",
+            }
+
+            # Authorized token sees its authorized tools, still excluding unauthorized box tools.
+            authorized_resp = gateway.handle_http_mcp_request(
+                list_req, header_token="authorized-token"
+            )
+            authorized_names = {
+                tool["name"] for tool in authorized_resp["result"]["tools"]
+            }
+            assert authorized_names == {
+                "langbot_get_current_event",
+                "langbot_list_assets",
+                "langbot_history_page",
+                "langbot_retrieve_knowledge",
+                "langbot_get_tool_detail",
+                "langbot_call_tool",
+            }
+            assert "langbot_bind_box" not in authorized_names
+
+            # Unauthenticated discovery stays static for Dify-like tool caching.
+            static_resp = gateway.handle_http_mcp_request(list_req)
+            static_names = {tool["name"] for tool in static_resp["result"]["tools"]}
+            assert "langbot_bind_box" in static_names
+
+            # Invalid or expired token is explicitly rejected.
+            invalid_resp = gateway.handle_http_mcp_request(
+                list_req, header_token="bogus-token"
+            )
+            assert invalid_resp["error"]["code"] == -32000
+            assert "run_token" in invalid_resp["error"]["message"]
+
+            restricted.expires_at = time.monotonic() - 1
+            expired_resp = gateway.handle_http_mcp_request(
+                list_req, header_token="restricted-token"
+            )
+            assert expired_resp["error"]["code"] == -32000
+        finally:
+            restricted.stop()
+            authorized.stop()
+            gateway.stop()
+
+    asyncio.run(run_probe())
+
+
+def test_default_asset_gateway_raises_on_active_config_conflict_and_allows_idle_reconfig() -> (
+    None
+):
+    from langbot_plugin.api.agent_tools import asset_gateway as gateway_module
+
+    async def run_probe() -> None:
+        # Ensure clean global default gateway state before and after test.
+        if gateway_module._default_gateway is not None:
+            gateway_module._default_gateway.stop()
+            gateway_module._default_gateway = None
+        try:
+            gw = gateway_module.get_default_agent_asset_gateway(
+                host="127.0.0.1",
+                port=0,
+                request_timeout=30.0,
+                server_name="langbot_agent",
+            )
+            reg = gw.register_run(FakeRunAPI(), _authorized_ctx(), token="active-1")
+            try:
+                # Changing request_timeout alone is not a listener identity conflict.
+                same_gw = gateway_module.get_default_agent_asset_gateway(
+                    host="127.0.0.1",
+                    port=0,
+                    request_timeout=45.0,
+                    server_name="langbot_agent",
+                )
+                assert same_gw is gw
+                assert gw.request_timeout == 45.0
+
+                # Different port / server_name while active must fail visibly.
+                with pytest.raises(ValueError, match="active registrations"):
+                    gateway_module.get_default_agent_asset_gateway(
+                        host="127.0.0.1",
+                        port=18765,
+                        server_name="langbot_agent",
+                    )
+                with pytest.raises(ValueError, match="active registrations"):
+                    gateway_module.get_default_agent_asset_gateway(
+                        host="127.0.0.1",
+                        port=0,
+                        server_name="other_server",
+                    )
+            finally:
+                reg.stop()
+
+            # Once no active registrations remain, reconfiguration succeeds.
+            reconfigured = gateway_module.get_default_agent_asset_gateway(
+                host="127.0.0.1",
+                port=0,
+                request_timeout=20.0,
+                server_name="other_server",
+            )
+            assert reconfigured is not gw
+            assert reconfigured.server_name == "other_server"
+            assert reconfigured.active_handler_count == 0
+        finally:
+            if gateway_module._default_gateway is not None:
+                gateway_module._default_gateway.stop()
+                gateway_module._default_gateway = None
+
+    asyncio.run(run_probe())

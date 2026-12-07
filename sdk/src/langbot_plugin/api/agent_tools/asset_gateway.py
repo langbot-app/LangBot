@@ -47,6 +47,11 @@ class _GatewayMCPResolver:
         self._header_token = header_token
 
     def list_tools(self) -> list[dict[str, typing.Any]]:
+        if self._header_token:
+            registration = self._gateway._registration_for_token(self._header_token)
+            if registration is None:
+                raise PermissionError("A valid LangBot run_token is required")
+            return registration.tools.mcp_tools(include_run_token=True)
         return AgentRunExternalTools.all_mcp_tools(include_run_token=True)
 
     def call_tool(
@@ -414,15 +419,18 @@ def get_default_agent_asset_gateway(
 ) -> AgentAssetGateway:
     global _default_gateway
     with _default_gateway_lock:
-        if (
-            _default_gateway is not None
-            and not _default_gateway.matches_config(
-                host=host,
-                port=port,
-                server_name=server_name,
-            )
-            and not _default_gateway.has_active_registrations()
+        if _default_gateway is not None and not _default_gateway.matches_config(
+            host=host,
+            port=port,
+            server_name=server_name,
         ):
+            if _default_gateway.has_active_registrations():
+                raise ValueError(
+                    "Default AgentAssetGateway is already running with active "
+                    f"registrations on {_default_gateway.host}:{_default_gateway.port} "
+                    f"(server_name={_default_gateway.server_name!r}); cannot "
+                    f"reconfigure to {host}:{port} (server_name={server_name!r})"
+                )
             _default_gateway.stop()
             _default_gateway = None
 
