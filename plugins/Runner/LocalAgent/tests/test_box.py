@@ -2,6 +2,7 @@ from types import SimpleNamespace as SimpleContext
 from unittest.mock import AsyncMock
 
 import pytest
+from langbot_plugin.api.entities.builtin.provider.message import ContentElement
 from langbot_plugin.api.entities.builtin.runner.box import BoxBinding, BoxFile, BoxSession, BoxStatus
 from langbot_plugin.api.entities.builtin.runner.input import AgentInput, InputAttachment
 
@@ -77,6 +78,32 @@ async def test_zero_remaining_still_attempts_reuse_and_imports_explicitly():
     assert ctx.input.attachments[0].path == "/in/run-1/input.txt"
     assert "/out/run-1/" in ctx.input.contents[-1].text
     ctx.reply_files.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_attachment_import_failure_does_not_abort_preparation():
+    # Telemetry LANG-924: "BoxValidationError: Failed to import input attachment att-1"
+    # used to fail the whole run (mostly WeCom Bot media that Core could not read).
+    ctx = context()
+    ctx.input.attachments = [InputAttachment(ref="att-1", name="photo.png")]
+    ctx.input.contents = [ContentElement.from_image_url("https://example.invalid/photo.png")]
+    ctx.import_box_attachments.side_effect = RuntimeError(
+        "ActionCallError: BoxValidationError: Failed to import input attachment att-1"
+    )
+    api = SimpleContext(
+        get_allowed_tools=lambda: [SimpleContext(tool_name="exec")],
+        get_box_status=AsyncMock(return_value=BoxStatus(enabled=True, available=True, remaining=1)),
+        acquire_box=AsyncMock(return_value=BoxSession(id="box", status="ready")),
+    )
+    box = LocalAgentBox(ctx, api)
+    await box.prepare()
+    assert box._prepared and box.binding is not None
+    assert ctx.input.attachments[0].path is None
+    # The original media stays in the model input and the model is told why.
+    assert ctx.input.contents[0].type == "image_url"
+    assert "/out/run-1/" in ctx.input.contents[-2].text
+    assert "could not be copied into the sandbox" in ctx.input.contents[-1].text
+    assert "att-1" in ctx.input.contents[-1].text
 
 
 @pytest.mark.asyncio

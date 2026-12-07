@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 from inspect import signature
 from string import Formatter
@@ -11,6 +12,8 @@ from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 
 from .agent_core.types import NonRetryableToolError
+
+logger = logging.getLogger(__name__)
 
 SANDBOX_TOOLS = frozenset({"exec", "read", "write", "edit", "glob", "grep"})
 
@@ -182,7 +185,18 @@ class LocalAgentBox:
             )
         box = await self.api.acquire_box(key)
         self.binding = await self.ctx.bind_box(box.id)
-        files = await self.ctx.import_box_attachments() if self.ctx.input.attachments else []
+        files = []
+        import_failure = None
+        if self.ctx.input.attachments:
+            try:
+                files = await self.ctx.import_box_attachments()
+            except Exception as exc:
+                # An attachment that cannot be copied into the sandbox (too large,
+                # expired URL, unreadable platform media...) must not abort the run:
+                # the model still receives it as input content, only without a
+                # sandbox path.
+                logger.warning("Input attachments were not imported into the sandbox: %s", exc)
+                import_failure = str(exc)[:300] or type(exc).__name__
         by_ref = {item.id: item for item in files}
         for attachment in self.ctx.input.attachments:
             if attachment.ref in by_ref:
@@ -191,3 +205,11 @@ class LocalAgentBox:
         if files:
             self.ctx.input.contents = [c for c in self.ctx.input.contents if c.type not in {"file_url", "file_base64"}]
         self.ctx.input.contents.append(ContentElement.from_text(self._instructions()))
+        if import_failure:
+            self.ctx.input.contents.append(
+                ContentElement.from_text(
+                    "The user's attachments could not be copied into the sandbox "
+                    f"({import_failure}); they have no sandbox path. Use them as provided in this message, "
+                    "or tell the user if a task needs the file inside the sandbox."
+                )
+            )
