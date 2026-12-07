@@ -36,7 +36,7 @@
 LangBot là một **nền tảng mã nguồn mở, cấp sản xuất** để xây dựng bot nhắn tin tức thời được hỗ trợ bởi AI. Nó kết nối các Mô hình Ngôn ngữ Lớn (LLM) với bất kỳ nền tảng chat nào, cho phép bạn tạo các agent thông minh có thể trò chuyện, thực hiện tác vụ và tích hợp với quy trình làm việc hiện có của bạn.
 
 <p align="center">
-<img src="res/workflow-assistant.png" alt="Trợ lý Workspace của LangBot tự dựng workflow trên canvas từ một câu mô tả" width="720"/>
+<img src="res/langbot-overview.png" alt="Bảng điều khiển web LangBot với khung chat gỡ lỗi trực tiếp — giám sát, mô hình và hội thoại ở một nơi" width="720"/>
 </p>
 
 ### Khả năng chính
@@ -48,10 +48,6 @@ LangBot là một **nền tảng mã nguồn mở, cấp sản xuất** để x�
 - **Hệ sinh thái Plugin** — Hàng trăm plugin, kiến trúc hướng sự kiện, mở rộng thành phần, và hỗ trợ [giao thức MCP](https://modelcontextprotocol.io/).
 - **Bảng quản lý Web** — Cấu hình, quản lý và giám sát bot thông qua giao diện trình duyệt trực quan. Không cần chỉnh sửa YAML.
 - **Kiến trúc đa Pipeline** — Các bot khác nhau cho các kịch bản khác nhau, với giám sát toàn diện và xử lý ngoại lệ.
-
-<p align="center">
-<img src="res/dashboard-overview.png" alt="Bảng điều khiển quản lý web LangBot — giám sát thời gian thực khối lượng tin nhắn, lệnh gọi mô hình, tỷ lệ thành công và phiên hoạt động" width="720"/>
-</p>
 
 [→ Tìm hiểu thêm về tất cả tính năng](https://langbot.app/docs/en/insight/features)
 

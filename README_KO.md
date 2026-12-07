@@ -36,7 +36,7 @@
 LangBot은 AI 기반 인스턴트 메시징 봇을 구축하기 위한 **오픈소스 프로덕션 등급 플랫폼**입니다. 대규모 언어 모델(LLM)을 모든 채팅 플랫폼에 연결하여 대화, 작업 실행, 기존 워크플로우와의 통합이 가능한 지능형 에이전트를 만들 수 있습니다.
 
 <p align="center">
-<img src="res/workflow-assistant.png" alt="LangBot 워크스페이스 어시스턴트가 한 문장으로 캔버스에서 워크플로를 자동으로 만드는 모습" width="720"/>
+<img src="res/langbot-overview.png" alt="LangBot 웹 관리 패널: 대시보드와 디버그 채팅 — 모니터링, 모델, 대화를 한곳에서" width="720"/>
 </p>
 
 ### 핵심 기능
@@ -48,10 +48,6 @@ LangBot은 AI 기반 인스턴트 메시징 봇을 구축하기 위한 **오픈�
 - **플러그인 생태계** — 수백 개의 플러그인, 이벤트 기반 아키텍처, 컴포넌트 확장, [MCP 프로토콜](https://modelcontextprotocol.io/) 지원.
 - **웹 관리 패널** — 직관적인 브라우저 인터페이스로 봇을 구성, 관리 및 모니터링. YAML 편집 불필요.
 - **멀티 파이프라인 아키텍처** — 다양한 시나리오에 맞는 다양한 봇 구성, 종합 모니터링 및 예외 처리.
-
-<p align="center">
-<img src="res/dashboard-overview.png" alt="LangBot 웹 관리 패널 대시보드 — 메시지 양, 모델 호출, 성공률, 활성 세션 실시간 모니터링" width="720"/>
-</p>
 
 [→ 모든 기능 자세히 보기](https://langbot.app/docs/en/insight/features)
 
