@@ -37,7 +37,7 @@
 LangBot 是一个**开源的生产级平台**，用于构建 AI 驱动的即时通信机器人。它将大语言模型（LLM）连接到各种聊天平台，帮助你创建能够对话、执行任务、并集成到现有工作流程中的智能 Agent。
 
 <p align="center">
-<img src="res/workflow-assistant.png" alt="LangBot 工作区助手根据一句话在画布上自动搭建工作流" width="720"/>
+<img src="res/langbot-overview-zh.png" alt="LangBot Web 管理面板：仪表盘与对话调试——监控、模型与对话一站式管理" width="720"/>
 </p>
 
 ### 核心能力
@@ -49,10 +49,6 @@ LangBot 是一个**开源的生产级平台**，用于构建 AI 驱动的即时�
 - **插件生态** — 数百个插件，跨进程的事件驱动架构，组件扩展，适配 [MCP 协议](https://modelcontextprotocol.io/)。
 - **Web 管理面板** — 通过浏览器直观地配置、管理和监控机器人，无需手动编辑配置文件。
 - **多流水线架构** — 不同机器人用于不同场景，具备全面的监控和异常处理能力。
-
-<p align="center">
-<img src="res/dashboard-overview-zh.png" alt="LangBot Web 管理面板仪表盘 — 实时监控消息量、模型调用、成功率与活跃会话" width="720"/>
-</p>
 
 [→ 了解更多功能特性](https://langbot.app/docs/zh/insight/features)
 

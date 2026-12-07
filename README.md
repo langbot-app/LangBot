@@ -37,7 +37,7 @@ English / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本�
 LangBot is an **open-source, production-grade platform** for building AI-powered instant messaging bots. It connects Large Language Models (LLMs) to any chat platform, enabling you to create intelligent agents that can converse, execute tasks, and integrate with your existing workflows.
 
 <p align="center">
-<img src="res/workflow-assistant.png" alt="LangBot Workspace assistant building a workflow on the canvas from one sentence" width="720"/>
+<img src="res/langbot-overview.png" alt="LangBot web dashboard with a live debug chat — monitoring, models and conversations in one place" width="720"/>
 </p>
 
 ### Key Capabilities
@@ -49,10 +49,6 @@ LangBot is an **open-source, production-grade platform** for building AI-powered
 - **Plugin Ecosystem** — Hundreds of plugins, event-driven architecture, component extensions, and [MCP protocol](https://modelcontextprotocol.io/) support.
 - **Web Management Panel** — Configure, manage, and monitor your bots through an intuitive browser interface. No YAML editing required.
 - **Multi-Pipeline Architecture** — Different bots for different scenarios, with comprehensive monitoring and exception handling.
-
-<p align="center">
-<img src="res/dashboard-overview.png" alt="LangBot web management dashboard — real-time monitoring of message volume, model calls, success rate and active sessions" width="720"/>
-</p>
 
 [→ Learn more about all features](https://langbot.app/docs/en/insight/features)
 
