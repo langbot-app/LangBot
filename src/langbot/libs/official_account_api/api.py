@@ -9,6 +9,7 @@ import hmac
 from typing import Callable
 from langbot.libs.official_account_api.access_token import AccessToken
 from langbot.libs.official_account_api.oaevent import OAEvent
+from langbot.libs.official_account_api.customer_service import describe_errcode
 
 import asyncio
 
@@ -643,7 +644,9 @@ class OAClientForLongerResponse(_InstantReplyMixin):
                 return False
             if code not in {48001, 45015, 45047, 43004}:
                 self.user_msg_queue.pop(from_user, None)
-                raise RuntimeError(f'OfficialAccount customer message rejected: errcode={code}')
+                hint = describe_errcode(code, getattr(self.customer_service, 'last_errmsg', ''))
+                suffix = f' ({hint})' if hint else ''
+                raise RuntimeError(f'OfficialAccount customer message rejected: errcode={code}{suffix}')
             await self.logger.info(
                 f'OfficialAccount customer message unavailable (errcode={code}); reply queued for next message'
             )
