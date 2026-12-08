@@ -13,6 +13,28 @@ from ...context import RequestContext
 from .. import group
 
 
+# Media URLs can contain user-supplied bytes. Only render passive media inline;
+# active or unrecognized types remain downloadable without executing on this origin.
+_INLINE_MEDIA_TYPES = frozenset(
+    {
+        'image/jpeg',
+        'image/png',
+        'image/gif',
+        'image/webp',
+        'image/avif',
+        'audio/mpeg',
+        'audio/wav',
+        'audio/x-wav',
+        'audio/ogg',
+        'audio/webm',
+        'audio/mp4',
+        'video/mp4',
+        'video/webm',
+        'video/ogg',
+    }
+)
+
+
 def _storage_owner(context: RequestContext) -> str:
     if context.principal.account_uuid:
         return f'account:{context.principal.account_uuid}'
@@ -60,7 +82,12 @@ class FilesRouterGroup(group.RouterGroup):
             media_bytes, mime_type = media
             headers = {
                 'Cache-Control': 'public, max-age=2592000, immutable',
+                'X-Content-Type-Options': 'nosniff',
+                'Content-Security-Policy': 'sandbox',
             }
+            if mime_type not in _INLINE_MEDIA_TYPES:
+                mime_type = 'application/octet-stream'
+                headers['Content-Disposition'] = 'attachment'
             return quart.Response(media_bytes, mimetype=mime_type, headers=headers)
 
         @self.route(

@@ -256,6 +256,58 @@ class TestMediaCache:
         assert await resp_200.get_data() == b'fake image data'
         assert 'public' in resp_200.headers.get('Cache-Control', '')
         assert 'image/png' in resp_200.headers.get('Content-Type', '')
+        assert resp_200.headers['X-Content-Type-Options'] == 'nosniff'
+        assert resp_200.headers['Content-Security-Policy'] == 'sandbox'
+
+        # Stored active content must not execute when visited directly. This
+        # also covers objects written before the response policy was added.
+        for mime in ('text/html', 'image/svg+xml', 'application/xhtml+xml'):
+            mock_cache.get_media.return_value = (b'<script>alert(1)</script>', mime)
+            response = await client.get('/api/v1/files/media/3f8a9b1c2d3e4f5a6b7c8d9e0f1a2b3c.html')
+            assert response.status_code == 200
+            assert response.content_type == 'application/octet-stream'
+            assert response.headers['Content-Disposition'] == 'attachment'
+            assert response.headers['X-Content-Type-Options'] == 'nosniff'
+            assert response.headers['Content-Security-Policy'] == 'sandbox'
+
+        mock_cache.get_media.return_value = (b'audio bytes', 'audio/mpeg')
+        response = await client.get('/api/v1/files/media/3f8a9b1c2d3e4f5a6b7c8d9e0f1a2b3c.mp3')
+        assert response.status_code == 200
+        assert response.content_type == 'audio/mpeg'
+        assert 'Content-Disposition' not in response.headers
+
+    @pytest.mark.asyncio
+    async def test_public_media_response_uses_safe_types_for_stored_content(self):
+        objects = {}
+        self.mock_storage_mgr.persistent_content = False
+        self.mock_provider.exists = AsyncMock(side_effect=lambda key: key in objects)
+
+        async def save(key, data):
+            objects[key] = data
+
+        self.mock_provider.save = AsyncMock(side_effect=save)
+        self.mock_storage_mgr._load_object_bounded = AsyncMock(side_effect=lambda key: objects[key])
+        self.mock_storage_mgr.media_cache = self.media_cache
+        self.mock_app.storage_mgr = self.mock_storage_mgr
+        quart_app = Quart(__name__)
+        await FilesRouterGroup(self.mock_app, quart_app).initialize()
+        client = quart_app.test_client()
+
+        for mime, expected, download in (
+            ('text/html', 'application/octet-stream', True),
+            ('image/svg+xml', 'application/octet-stream', True),
+            ('image/png', 'image/png', False),
+            ('audio/mpeg', 'audio/mpeg', False),
+        ):
+            payload = b'<script>alert(1)</script>'
+            _, key, _ = await self.media_cache.save_media(payload, mime)
+            response = await client.get('/api/v1/files/media/' + key.rsplit('/', 1)[1])
+            assert response.status_code == 200
+            assert await response.get_data() == payload
+            assert response.content_type == expected
+            assert (response.headers.get('Content-Disposition') == 'attachment') is download
+            assert response.headers['X-Content-Type-Options'] == 'nosniff'
+            assert response.headers['Content-Security-Policy'] == 'sandbox'
 
 
 class TestMonitoringServiceSanitization:
