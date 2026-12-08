@@ -602,3 +602,49 @@ async def test_workspace_backend_selection_cannot_override_managed_policy(tmp_pa
         runtime._normalize_admitted_spec(
             BoxSpec(session_id="global", backend="docker"), _context()
         )
+
+
+def _e2b_policy_runtime(tmp_path):
+    runtime, _ = _runtime(tmp_path)
+    runtime._admission_policy = runtime._admission_policy.model_copy(
+        update={"required_backend": "e2b"}
+    )
+    return runtime
+
+
+def test_byo_e2b_sandbox_keeps_profile_network_and_resources(tmp_path):
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    runtime = _e2b_policy_runtime(tmp_path)
+    policy = runtime._admission_policy
+    spec = runtime._normalize_admitted_spec(
+        BoxSpec(
+            session_id="global",
+            cmd="true",
+            network=BoxNetworkMode.ON,
+            cpus=1.0,
+            memory_mb=512,
+            backend="e2b",
+            e2b_config=E2BConnectionConfig(api_key="e2b_workspace_key"),
+        ),
+        _context(),
+    )
+    assert spec.network == BoxNetworkMode.ON
+    assert (spec.cpus, spec.memory_mb) == (1.0, 512)
+    assert spec.backend == "e2b"
+    assert spec.workspace_quota_mb == policy.workspace_quota_mb
+    assert spec.host_path is None and spec.extra_mounts == []
+
+
+def test_platform_e2b_sandbox_still_fails_closed_on_network(tmp_path):
+    runtime = _e2b_policy_runtime(tmp_path)
+    with pytest.raises(BoxAdmissionError, match="network access is disabled"):
+        runtime._normalize_admitted_spec(
+            BoxSpec(session_id="global", cmd="true", network=BoxNetworkMode.ON),
+            _context(),
+        )
+    spec = runtime._normalize_admitted_spec(
+        BoxSpec(session_id="global", cmd="true"), _context()
+    )
+    assert spec.network == BoxNetworkMode.OFF
+    assert spec.cpus == runtime._admission_policy.cpus

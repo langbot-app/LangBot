@@ -539,6 +539,8 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         execution = await service.execute_tool({'command': 'true'}, query)
         assert execution['stdout'] == 'first'
         assert remote.create.await_args.kwargs['api_key'] == 'key-a'
+        # BYO sandboxes keep the instance's default Box profile, which allows network access.
+        assert remote.create.await_args.kwargs['allow_internet_access'] is True
 
         await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_draft={**draft, 'api_key': 'key-b'})
         with pytest.raises(BoxSessionConflictError):
@@ -562,6 +564,8 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         managed = await service.create_session(_CONTEXT, {})
         assert managed['session_generation'] != second['session_generation']
         assert remote.create.await_args.kwargs['api_key'] == 'managed-key'
+        # Platform-managed sandboxes stay offline.
+        assert remote.create.await_args.kwargs['allow_internet_access'] is False
         assert remote.kill.await_args.kwargs['api_key'] == 'key-b'
         assert remote.kill.await_args.kwargs['sandbox_id'] == 'second'
         assert remote.create.await_count == 3
