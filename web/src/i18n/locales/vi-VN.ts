@@ -3702,6 +3702,12 @@ const viVN = {
       'Không thể kết nối tới máy chủ MCP. Hãy kiểm tra dịch vụ và kết nối mạng.',
     connectionTimeout:
       'Máy chủ MCP không phản hồi kịp thời. Hãy kiểm tra dịch vụ hoặc tăng thời gian chờ.',
+    headerMissingToken:
+      'Header Authorization chỉ có phần lược đồ (ví dụ "Bearer" / "OAuth"); hãy dán token vào sau.',
+    headerInvalidChar:
+      'Header của yêu cầu chứa ký tự xuống dòng hoặc ký tự điều khiển. Hãy nhập lại giá trị trên một dòng.',
+    headerNonAscii:
+      'Header của yêu cầu chứa ký tự không phải ASCII. Hãy chắc chắn giá trị là token thật, không phải văn bản mẫu.',
     connectionHttpError:
       'Máy chủ MCP trả về HTTP {{status}}. Hãy kiểm tra yêu cầu truy cập và nhật ký máy chủ.',
     oauthAuthorizationRequired: 'Yêu cầu ủy quyền OAuth',

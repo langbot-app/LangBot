@@ -3778,6 +3778,12 @@ const esES = {
       'No se puede acceder al servidor MCP. Compruebe que esté iniciado y accesible.',
     connectionTimeout:
       'El servidor MCP no respondió a tiempo. Compruebe el servicio o aumente el tiempo de espera.',
+    headerMissingToken:
+      'El encabezado Authorization solo contiene el esquema (p. ej. «Bearer» / «OAuth»); pegue el token después.',
+    headerInvalidChar:
+      'Un encabezado de la solicitud contiene saltos de línea o caracteres de control. Vuelva a escribir el valor en una sola línea.',
+    headerNonAscii:
+      'Un encabezado de la solicitud contiene caracteres no ASCII. Asegúrese de que el valor sea el token real y no un texto de ejemplo.',
     connectionHttpError:
       'El servidor MCP devolvió HTTP {{status}}. Compruebe los requisitos de acceso y los registros del servidor.',
     oauthAuthorizationRequired: 'Se requiere autorización OAuth',
