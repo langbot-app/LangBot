@@ -152,7 +152,7 @@ const zhHant = {
       apiUrl:
         'E2B 控制面 API 位址，用於建立與管理沙箱（對應 E2B_API_URL）。使用官方服務通常為 https://api.e2b.app；自建或第三方相容服務請從服務商主控台或部署文件取得。',
       sandboxUrl:
-        '沙箱代理入口位址，用於執行命令與傳輸檔案（對應 E2B_SANDBOX_URL）。可在服務商主控台或自建代理設定中取得。',
+        '沙箱代理入口位址，用於執行命令與傳輸檔案（對應 E2B_SANDBOX_URL）。E2B 官方服務預設為 https://sandbox.e2b.app；自建或第三方相容服務請從服務商主控台或代理設定取得。',
       apiKey:
         '用於驗證身分的 E2B API Key，可在 E2B 主控台或服務商後台建立。儲存後不回顯；修改服務位址時需重新填寫。',
       template:

@@ -172,6 +172,8 @@ class _RuntimeSession:
 
 def _compute_extra_mounts_key(
     spec: BoxSpec,
+    *,
+    content_addressed_mounts: bool = False,
 ) -> frozenset[tuple[str, str, str, str, str]]:
     """Signature of a spec's effective extra bind mounts.
 
@@ -184,7 +186,9 @@ def _compute_extra_mounts_key(
     key: set[tuple[str, str, str, str, str]] = set()
     for mount in spec.extra_mounts:
         mode_val = mount.mode.value if hasattr(mount.mode, "value") else str(mount.mode)
-        if mode_val == "none":
+        if mode_val == "none" or (
+            content_addressed_mounts and mount.is_content_addressed
+        ):
             continue
         key.add(
             (
@@ -984,6 +988,7 @@ done
         return spec.model_copy(
             update={
                 "session_id": namespace_session_id(context, policy.logical_session_id),
+                "backend": policy.required_backend,
                 "network": BoxNetworkMode.OFF,
                 "image": DEFAULT_BOX_IMAGE,
                 "host_path": None,
@@ -1237,6 +1242,13 @@ done
         key = revocation.workspace_key
         cleanup_tasks: list[asyncio.Task[None]] = []
         async with self._lock:
+            # The Runtime owns grant history across Core restarts and replicas.
+            if revocation.only_if_installed and key not in self._admission_revisions:
+                return {
+                    "revoked": False,
+                    "workspace_uuid": revocation.workspace_uuid,
+                    "entitlement_revision": revocation.entitlement_revision,
+                }
             if (
                 key not in self._admission_revisions
                 and len(self._admission_revisions) >= self.max_admission_records
@@ -1256,9 +1268,10 @@ done
             self._admission_revisions[key] = max(
                 highest_revision, revocation.entitlement_revision
             )
-            self._revoked_admission_revisions[key] = max(
-                revoked_revision, revocation.entitlement_revision
-            )
+            if not revocation.only_if_installed:
+                self._revoked_admission_revisions[key] = max(
+                    revoked_revision, revocation.entitlement_revision
+                )
             context = (
                 self._grant_context(active)
                 if active is not None
@@ -2337,104 +2350,62 @@ done
             self._backend = await self._select_backend()
         backend = self._backend
 
-        if not self.admission_required:
-            available = False
-            if backend is not None:
-                try:
-                    available = await backend.is_available()
-                except Exception:
-                    available = False
-            backend_info = {
-                "name": backend.name if backend is not None else None,
-                "available": available,
-            }
-            if backend is not None and getattr(
-                backend, "unsafe_direct_execution", False
-            ):
-                backend_info["unsafe_direct_execution"] = True
-            result = {
-                "ready": available,
-                "mode": "standard",
-                "backend": backend_info,
-                "checks": {"backend_available": available},
-            }
-            self._readiness_cache = (now_monotonic, result)
-            return dict(result)
-
-        checks: dict[str, bool] = {
-            "configuration": self._admission_config_error is None,
-            "required_backend": bool(
-                backend is not None
-                and backend.name == self._admission_policy.required_backend
-            ),
-            "workspace_mount": False,
-            "backend_available": False,
-            "cgroup_v2": False,
-            "namespace_isolation": False,
-            "mount_isolation": False,
-            "network_isolation": False,
-            "hard_workspace_quota": False,
-            "hard_read_only_mount_quota": False,
-            "bounded_ephemeral_storage": False,
-            "inode_quota": False,
-            "session_cap": self._admission_policy.max_sessions <= 1,
-            "managed_process_cap": self._admission_policy.max_managed_processes == 0,
-        }
-        workspace_path: str | None = None
+        strict = self.admission_required
+        checks = {}
         readiness_error = self._admission_config_error
-        try:
-            workspace_path = self._managed_workspace_root()
-            checks["workspace_mount"] = True
-        except BoxReadinessError as exc:
-            readiness_error = str(exc)
-
-        backend_readiness: dict = {}
-        if backend is not None and checks["required_backend"]:
+        workspace_path = None
+        if strict:
+            checks.update(
+                configuration=self._admission_config_error is None,
+                required_backend=backend is not None
+                and backend.name == self.admission_policy.required_backend,
+                session_cap=self.admission_policy.max_sessions == 1,
+                managed_process_cap=self.admission_policy.max_managed_processes == 0,
+            )
+        details = {}
+        if backend is not None and (not strict or checks["required_backend"]):
+            if strict and backend.requires_workspace_mount:
+                try:
+                    workspace_path = self._managed_workspace_root()
+                except BoxReadinessError as exc:
+                    readiness_error = str(exc)
+                checks["workspace_mount"] = workspace_path is not None
             try:
-                backend_readiness = await backend.get_readiness(
-                    workspace_path=workspace_path,
-                    strict=True,
+                details = await backend.get_readiness(
+                    workspace_path=workspace_path, strict=strict
                 )
             except Exception as exc:
                 readiness_error = str(exc)
-            checks["backend_available"] = bool(
-                backend_readiness.get("available", False)
-            )
-            for name in (
-                "cgroup_v2",
-                "namespace_isolation",
-                "mount_isolation",
-                "network_isolation",
-                "hard_workspace_quota",
-                "hard_read_only_mount_quota",
-                "bounded_ephemeral_storage",
-                "inode_quota",
-            ):
-                checks[name] = backend_readiness.get(name) is True
-            if self._unsafe_soft_storage_limits:
-                # Operator-only escape hatch for disposable integration hosts
-                # whose filesystem cannot provide project/subvolume quotas.
-                # Namespace, mount, network and cgroup checks still fail closed.
-                for name in (
-                    "hard_workspace_quota",
-                    "hard_read_only_mount_quota",
-                    "bounded_ephemeral_storage",
-                    "inode_quota",
-                ):
-                    checks[name] = True
-            readiness_error = backend_readiness.get("error") or readiness_error
-
+            if strict:
+                checks["backend_attestation"] = bool(backend.strict_readiness_checks)
+                for name in backend.strict_readiness_checks:
+                    checks[name] = details.get(name) is True
+                if self._unsafe_soft_storage_limits:
+                    for name in (
+                        "hard_workspace_quota",
+                        "hard_read_only_mount_quota",
+                        "bounded_ephemeral_storage",
+                        "inode_quota",
+                    ):
+                        if name in checks:
+                            checks[name] = True
+        checks["backend_available"] = details.get("available") is True
+        backend_info = {
+            "name": backend.name if backend else None,
+            "available": checks["backend_available"],
+        }
         result = {
             "ready": all(checks.values()),
-            "mode": "grant_enforced",
-            "backend": {
-                "name": backend.name if backend is not None else None,
-                "available": checks["backend_available"],
-                "details": backend_readiness,
-            },
+            "mode": "grant_enforced" if strict else "standard",
+            "backend": backend_info,
             "checks": checks,
-            "unsafe_soft_storage_limits": self._unsafe_soft_storage_limits,
         }
+        if strict:
+            backend_info["details"] = details
+            result["unsafe_soft_storage_limits"] = self._unsafe_soft_storage_limits
+        elif getattr(backend, "unsafe_direct_execution", False):
+            backend_info["unsafe_direct_execution"] = True
+        readiness_error = details.get("error") or readiness_error
         if readiness_error:
             result["error"] = readiness_error
         self._readiness_cache = (now_monotonic, result)
@@ -2478,13 +2449,29 @@ done
         }
 
     async def _probe_backend(
-        self, name: str, e2b_config: E2BConnectionConfig | None = None
+        self,
+        name: str,
+        e2b_config: E2BConnectionConfig | None = None,
+        *,
+        validate: bool = False,
     ) -> dict:
         if self.admission_required and name != self.admission_policy.required_backend:
             return {
                 "name": name,
                 "available": False,
                 "reason": "policy_restricted",
+                "limit_capabilities": self._limit_capabilities(name),
+            }
+        if (
+            name == "e2b"
+            and self.admission_required
+            and validate
+            and e2b_config is None
+        ):
+            return {
+                "name": name,
+                "available": False,
+                "reason": "missing_credentials",
                 "limit_capabilities": self._limit_capabilities(name),
             }
         backend = next(
@@ -2495,12 +2482,10 @@ done
             async def check():
                 nonlocal backend
                 backend = await self._get_backend(name, e2b_config)
-                if (
-                    name == "e2b"
-                    and not self.admission_required
-                    and hasattr(backend, "inspect_template")
+                if hasattr(backend, "inspect_template") and (
+                    e2b_config is not None or not self.admission_required
                 ):
-                    return await backend.inspect_template(validate=False)
+                    return await backend.inspect_template(validate=validate)
                 available = (
                     bool((await self.get_readiness()).get("ready"))
                     if self.admission_required
@@ -2508,7 +2493,11 @@ done
                 )
                 return available
 
-            available = await asyncio.wait_for(check(), timeout=8)
+            available = (
+                await check()
+                if validate
+                else await asyncio.wait_for(check(), timeout=8)
+            )
             if isinstance(available, dict):
                 return {
                     **available,
@@ -2549,25 +2538,17 @@ done
         validate_e2b_template: bool = False,
     ) -> list[dict]:
         """Probe on the execution host; draft E2B config never changes live backends."""
-        if validate_e2b_template:
-            items = await self.get_backends(refresh=refresh)
-            if self.admission_required:
-                return items
-            try:
-                backend = await self._get_backend("e2b", e2b_config)
-                e2b = await backend.inspect_template(validate=True)
-                e2b["limit_capabilities"] = self._limit_capabilities("e2b", backend)
-            except Exception:
-                e2b = {
-                    "name": "e2b",
-                    "available": False,
-                    "reason": "environment_unavailable",
-                }
-            return [e2b if item["name"] == "e2b" else item for item in items]
-        if e2b_config is not None:
-            items = await self.get_backends(refresh=refresh)
-            e2b = await self._probe_backend("e2b", e2b_config)
-            return [e2b if item["name"] == "e2b" else item for item in items]
+        cacheable = e2b_config is None and not validate_e2b_template
+
+        async def probe_all():
+            return await asyncio.gather(
+                self._probe_backend("docker"),
+                self._probe_backend("e2b", e2b_config, validate=validate_e2b_template),
+                self._probe_backend("nsjail"),
+            )
+
+        if not cacheable:
+            return await probe_all()
         async with self._backends_probe_lock:
             if (
                 not refresh
@@ -2575,9 +2556,7 @@ done
                 and time.monotonic() - self._backends_cache[0] < 15
             ):
                 return [dict(item) for item in self._backends_cache[1]]
-            results = await asyncio.gather(
-                *(self._probe_backend(name) for name in ("docker", "e2b", "nsjail"))
-            )
+            results = await probe_all()
             self._backends_cache = (time.monotonic(), results)
             return [dict(item) for item in results]
 
@@ -2706,36 +2685,27 @@ done
             raise BoxValidationError(
                 "Workspace session limits require a trusted Workspace context"
             )
-        existing_session = self._sessions.get(spec.session_id)
-        if existing_session is not None:
-            backend = existing_session.backend
-            if (
-                spec.e2b_config is not None
-                and getattr(backend, "connection_config", None) != spec.e2b_config
-            ):
-                raise BoxSessionConflictError(
-                    "E2B configuration cannot change after Box creation"
-                )
-            if spec.backend is not None and spec.backend != backend.name:
-                raise BoxSessionConflictError(
-                    "Box backend cannot change after creation"
-                )
-        else:
-            backend = await self._get_backend(spec.backend, spec.e2b_config)
         if spec.durable_workspace:
+            existing_session = self._sessions.get(spec.session_id)
+            if existing_session is not None and not (
+                self.admission_required
+                and existing_session.backend.name == "e2b"
+                and existing_session.backend.connection_config != spec.e2b_config
+            ):
+                owner_backend = existing_session.backend
+            else:
+                owner_backend = await self._get_backend(spec.backend, spec.e2b_config)
             owner_key = self._durable_owner_key(
-                backend, context, spec.durable_workspace
+                owner_backend, context, spec.durable_workspace
             )
             async with self._durable_owner_lock(owner_key):
                 return await self._acquire_session(
                     spec,
-                    backend,
                     track_active_exec=track_active_exec,
                     action_context=action_context,
                 )
         return await self._acquire_session(
             spec,
-            backend,
             track_active_exec=track_active_exec,
             action_context=action_context,
         )
@@ -2743,7 +2713,7 @@ done
     async def _acquire_session(
         self,
         spec: BoxSpec,
-        backend: BaseSandboxBackend,
+        backend: BaseSandboxBackend | None = None,
         *,
         track_active_exec: bool = False,
         action_context: ActionContext | None = None,
@@ -2758,18 +2728,6 @@ done
             if context is not None
             else None
         )
-        signature_spec = spec
-        if backend.content_addressed_mounts:
-            signature_spec = spec.model_copy(
-                update={
-                    "extra_mounts": [
-                        mount
-                        for mount in spec.extra_mounts
-                        if not mount.is_content_addressed
-                    ]
-                }
-            )
-        new_extra_mounts_key = _compute_extra_mounts_key(signature_spec)
         operation_lock = await self._get_session_operation_lock(spec.session_id)
 
         async with operation_lock:
@@ -2824,6 +2782,17 @@ done
                         existing = self._sessions.get(spec.session_id)
                         if existing is not None and existing.closing:
                             cleanup_task = self._drop_session_locked(spec.session_id)
+                        elif (
+                            existing is not None
+                            and self.admission_required
+                            and existing.backend.name == "e2b"
+                            and existing.backend.connection_config != spec.e2b_config
+                        ):
+                            if spec.expected_session_generation is not None:
+                                raise BoxSessionConflictError(
+                                    "Bound Box E2B credentials changed; acquire a new Box"
+                                )
+                            cleanup_task = self._drop_session_locked(spec.session_id)
                         elif existing is not None:
                             if (
                                 spec.backend is not None
@@ -2854,7 +2823,11 @@ done
                             self._assert_session_compatible(existing.info, comparison)
                             if (
                                 not backend.execution_scoped_mounts
-                                and existing.extra_mounts_key != new_extra_mounts_key
+                                and existing.extra_mounts_key
+                                != _compute_extra_mounts_key(
+                                    spec,
+                                    content_addressed_mounts=backend.content_addressed_mounts,
+                                )
                             ):
                                 raise BoxSessionConflictError(
                                     "Box mounts differ from this session's immutable mount set; "
@@ -2934,6 +2907,8 @@ done
                         )
                     continue
 
+                if backend is None:
+                    backend = await self._get_backend(spec.backend, spec.e2b_config)
                 async with self._lock:
                     if (
                         workspace_key is not None
@@ -2993,7 +2968,10 @@ done
                             update={"host_path": owned_workspace[0]}
                         )
 
+                    admission_error = None
+
                     async def start_session():
+                        nonlocal admission_error
                         info = (
                             await backend.start_durable_session(
                                 backend_spec,
@@ -3004,19 +2982,31 @@ done
                         )
                         info.durable_workspace = spec.durable_workspace
                         info.session_generation = uuid.uuid4().hex
+                        info._admission_required = self.admission_required
                         info._runtime_workspace_owner = owned_workspace
                         runtime_session = _RuntimeSession(
                             info=info,
                             backend=backend,
                             lock=asyncio.Lock(),
                             workspace_key=workspace_key,
-                            extra_mounts_key=new_extra_mounts_key,
+                            extra_mounts_key=_compute_extra_mounts_key(
+                                spec,
+                                content_addressed_mounts=backend.content_addressed_mounts,
+                            ),
                             liveness_checked_at=time.monotonic(),
                             idle_ttl_sec=spec.idle_ttl_sec,
                             owned_workspace=owned_workspace,
                         )
                         async with self._lock:
-                            runtime_session.closing = self._shutdown_in_progress
+                            if self.admission_required:
+                                try:
+                                    self._require_admission_locked(action_context)
+                                except (BoxAdmissionError, BoxReadinessError) as exc:
+                                    admission_error = exc
+                            runtime_session.closing = (
+                                self._shutdown_in_progress
+                                or admission_error is not None
+                            )
                             self._sessions[spec.session_id] = runtime_session
                             if (
                                 not runtime_session.info.persistent
@@ -3068,6 +3058,8 @@ done
                             )
                         if cancelled:
                             raise asyncio.CancelledError
+                        if admission_error is not None:
+                            raise admission_error
                         raise BoxRuntimeUnavailableError("Box runtime is shutting down")
                 except BaseException:
                     if (
@@ -3190,6 +3182,9 @@ done
         # auto-selected and must be requested explicitly.
         forced = (self._box_config.get("backend") or "").strip()
         source_label = "box.backend"
+        if not forced and self.admission_required:
+            forced = self._admission_policy.required_backend
+            source_label = "box.admission.required_backend"
 
         candidates: list[BaseSandboxBackend]
         if forced == "local":
@@ -3225,7 +3220,9 @@ done
         for backend in candidates:
             try:
                 await backend.initialize()
-                if await backend.is_available():
+                # Strict availability is checked once, with the backend's workspace context.
+                is_ready = self.admission_required or await backend.is_available()
+                if is_ready:
                     label = (
                         f"{backend.name} (forced via {source_label}={forced})"
                         if forced

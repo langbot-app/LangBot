@@ -9,6 +9,7 @@ from unittest import mock
 
 import pytest
 
+from langbot_plugin.box.nsjail_backend import NsjailBackend
 from langbot_plugin.box.backend import BaseSandboxBackend
 from langbot_plugin.box.errors import (
     BoxAdmissionError,
@@ -35,6 +36,8 @@ _UTC = dt.timezone.utc
 
 
 class AdmissionBackend(BaseSandboxBackend):
+    strict_readiness_checks = NsjailBackend.strict_readiness_checks
+    requires_workspace_mount = True
     name = "nsjail"
 
     def __init__(self, logger: logging.Logger):
@@ -191,6 +194,32 @@ async def test_missing_and_zero_session_grants_fail_closed(tmp_path):
     with pytest.raises(BoxAdmissionError, match="does not permit sessions"):
         await runtime.execute(BoxSpec(session_id="anything", cmd="true"), context)
     assert backend.started_specs == []
+
+
+@pytest.mark.anyio
+async def test_revocation_during_session_start_retires_new_session(
+    tmp_path, monkeypatch
+):
+    runtime, backend = _runtime(tmp_path)
+    context = _context()
+    await runtime.upsert_sandbox_admission_grant(_grant(context))
+    start = backend.start_session
+
+    async def revoked_during_start(spec):
+        await runtime.revoke_sandbox_admission_grant(
+            SandboxAdmissionRevocation(
+                instance_uuid=context.instance_uuid,
+                workspace_uuid=context.workspace_uuid,
+                entitlement_revision=2,
+            )
+        )
+        return await start(spec)
+
+    monkeypatch.setattr(backend, "start_session", revoked_during_start)
+    with pytest.raises(BoxAdmissionError, match="grant is missing"):
+        await runtime.create_session(BoxSpec(session_id="global"), context)
+    assert runtime.get_sessions() == []
+    assert len(backend.stopped_sessions) == 1
 
 
 @pytest.mark.anyio

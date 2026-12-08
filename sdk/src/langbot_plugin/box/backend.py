@@ -55,6 +55,10 @@ class BaseSandboxBackend(abc.ABC):
     execution_scoped_mounts: bool = False
     content_addressed_mounts: bool = False
 
+    # A backend must declare the checks it can attest before accepting grants.
+    strict_readiness_checks: tuple[str, ...] = ()
+    requires_workspace_mount = False
+
     def __init__(self, logger: logging.Logger):
         self.logger = logger
 
@@ -161,18 +165,7 @@ class BaseSandboxBackend(abc.ABC):
         cgroup/namespace/mount guarantees required by the managed nsjail mode.
         """
 
-        available = await self.is_available()
-        return {
-            "available": available,
-            "cgroup_v2": False if strict else None,
-            "namespace_isolation": False if strict else None,
-            "mount_isolation": False if strict else None,
-            "network_isolation": False if strict else None,
-            "hard_workspace_quota": False if strict else None,
-            "hard_read_only_mount_quota": False if strict else None,
-            "bounded_ephemeral_storage": False if strict else None,
-            "inode_quota": False if strict else None,
-        }
+        return {"available": await self.is_available()}
 
     async def start_managed_process(self, session: BoxSessionInfo, spec):
         raise BoxError(f"{self.name} backend does not support managed processes")

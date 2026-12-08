@@ -263,13 +263,7 @@ class AssistantSandbox:
     async def _spec(self, context):
         payload, selection = await self._payload(context)
         execution = await self.box.require_workspace_sandbox(context)
-        payload = await self.box._workspace_backend_payload(
-            execution,
-            payload,
-            backend=selection['backend'],
-            e2b_selection=selection['e2b'],
-            limits_selection=selection.get('limits', {}),
-        )
+        payload = self.box._workspace_backend_payload(payload, selection)
         return execution, self.box.build_spec(payload)
 
     async def _stop(self, context) -> None:

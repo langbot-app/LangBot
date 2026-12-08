@@ -10,6 +10,7 @@ import types
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine
 
 from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
@@ -403,7 +404,7 @@ def test_context_builder_mixed_media_attachments_keep_bytes_out_of_prompt_and_is
 
 
 @pytest.fixture(autouse=True)
-async def clean_agent_state():
+async def clean_agent_state(tmp_path):
     """Reset all singleton stores and create a test database engine."""
     from langbot.pkg.entity.persistence.base import Base
 
@@ -412,8 +413,11 @@ async def clean_agent_state():
     for session in await registry.list_active_runs():
         await registry.unregister(session['run_id'])
 
-    # Create in-memory SQLite engine for tests
-    test_engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    # Use a per-test file-backed SQLite database rather than anonymous :memory:.
+    # When a tight deadline cancels an aiosqlite write mid-flight, SQLAlchemy
+    # invalidates the connection; a fresh :memory: connection loses all tables,
+    # causing follow-up _finalize_run() writes to fail with "no such table".
+    test_engine = create_async_engine(URL.create('sqlite+aiosqlite', database=str(tmp_path / 'orchestrator_test.db')))
 
     # Create tables
     async with test_engine.begin() as conn:
@@ -1369,11 +1373,11 @@ async def test_orchestrator_enforces_total_runner_deadline(clean_agent_state):
                 'data': {'message': {'role': 'assistant', 'content': 'too late'}},
             }
         ],
-        delay=0.05,
+        delay=0.5,
     )
     orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(descriptor))
     query = make_query()
-    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['timeout'] = 0.01
+    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['timeout'] = 0.1
 
     with pytest.raises(RunnerExecutionError) as exc_info:
         [message async for message in orchestrator.run_from_query(query)]

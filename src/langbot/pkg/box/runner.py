@@ -230,7 +230,7 @@ class RunnerBoxService:
         return {'id': item['session_id'], 'status': item.get('status', 'idle')}
 
     async def _pin_selection(self, context, query):
-        if query is not None and not hasattr(query, '_sandbox_e2b_config'):
+        if not self.box.managed_admission_required and query is not None and not hasattr(query, '_sandbox_e2b_config'):
             selection = await self.box.resolve_workspace_selection(context)
             if not hasattr(query, '_sandbox_backend'):
                 object.__setattr__(query, '_sandbox_backend', selection['backend'])
@@ -290,6 +290,8 @@ class RunnerBoxService:
         )
         if item is None:
             raise BoxValidationError('Box not found in the current Workspace')
+        if self.box.managed_admission_required and box_id != 'global':
+            raise BoxValidationError('This deployment requires the global Box reuse key')
         backend = getattr(query, '_sandbox_backend', None)
         if backend is not None and item.get('backend_name') != backend:
             raise BoxValidationError('Box does not match the task sandbox backend')
@@ -303,18 +305,19 @@ class RunnerBoxService:
         spec = {key: item[key] for key in fields if key in item}
         if backend is not None:
             spec['backend'] = backend
-        limits = getattr(query, '_sandbox_limits', {}) or {}
-        if limits.get('config') and '-limits-' + limits['revision'] not in box_id:
-            raise BoxValidationError('Box does not match the task workspace limits')
-        if limits.get('config'):
-            spec = self.box._apply_workspace_limits(spec, limits)
-        selected_config = getattr(query, '_sandbox_e2b_config', None)
-        if item.get('backend_name') == 'e2b' and selected_config is not None:
-            suffix = '-backend-e2b' + ('-' + selected_config['revision'] if selected_config else '')
-            if not item['session_id'].endswith(suffix):
-                raise BoxValidationError('Box does not match the task E2B configuration')
-        if item.get('backend_name') == 'e2b' and selected_config:
-            spec['e2b_config'] = selected_config['config']
+        if not self.box.managed_admission_required:
+            limits = getattr(query, '_sandbox_limits', {}) or {}
+            if limits.get('config') and '-limits-' + limits['revision'] not in box_id:
+                raise BoxValidationError('Box does not match the task workspace limits')
+            if limits.get('config'):
+                spec = self.box._apply_workspace_limits(spec, limits)
+            selected_config = getattr(query, '_sandbox_e2b_config', None)
+            if item.get('backend_name') == 'e2b' and selected_config is not None:
+                suffix = '-backend-e2b' + ('-' + selected_config['revision'] if selected_config else '')
+                if not item['session_id'].endswith(suffix):
+                    raise BoxValidationError('Box does not match the task E2B configuration')
+            if item.get('backend_name') == 'e2b' and selected_config:
+                spec['e2b_config'] = selected_config['config']
         generation = item.get('session_generation')
         if not isinstance(generation, str) or not generation:
             raise BoxValidationError(
