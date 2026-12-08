@@ -156,10 +156,18 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             knowledge_base_uuid: str,
             request_context: RequestContext,
         ) -> str:
-            files = await self.ap.knowledge_service.get_files_by_knowledge_base(
-                request_context,
-                knowledge_base_uuid,
-            )
+            filters = {}
+            for key in ('upload_id', 'document_uuid'):
+                values = quart.request.args.getlist(key)
+                if values:
+                    if len(values) != 1 or not values[0].strip() or '\x00' in values[0]:
+                        return self.http_status(400, 'invalid_input', f'Expected one non-empty {key}')
+                    filters[key] = values[0]
+            service = self.ap.knowledge_service
+            if filters:
+                files = await service.query_knowledge_base_files(request_context, knowledge_base_uuid, **filters)
+            else:
+                files = await service.get_files_by_knowledge_base(request_context, knowledge_base_uuid)
             return self.success(data={'files': files})
 
         @self.route(

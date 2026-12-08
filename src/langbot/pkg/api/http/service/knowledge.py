@@ -564,6 +564,16 @@ class KnowledgeService(KnowledgeDocumentService):
 
     async def get_files_by_knowledge_base(self, context: TenantContext, kb_uuid: str) -> list[dict]:
         """获取知识库文件"""
+        return await self.query_knowledge_base_files(context, kb_uuid)
+
+    async def query_knowledge_base_files(
+        self,
+        context: TenantContext,
+        kb_uuid: str,
+        *,
+        upload_id: str | None = None,
+        document_uuid: str | None = None,
+    ) -> list[dict]:
         workspace_uuid = require_workspace_uuid(context)
         if await self.get_knowledge_base(context, kb_uuid) is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
@@ -572,15 +582,19 @@ class KnowledgeService(KnowledgeDocumentService):
             runtime_kb = await self.ap.rag_mgr.get_knowledge_base_by_uuid(execution_context, kb_uuid)
             if runtime_kb is not None:
                 await runtime_kb.reconcile_interrupted_ingestions(execution_context)
-        result = await self.ap.persistence_mgr.execute_async(
-            sqlalchemy.select(persistence_rag.File)
-            .where(persistence_rag.File.workspace_uuid == workspace_uuid)
-            .where(persistence_rag.File.kb_id == kb_uuid)
-        )
-        files = result.all()
+        file = persistence_rag.File
+        query = sqlalchemy.select(file).where(file.workspace_uuid == workspace_uuid, file.kb_id == kb_uuid)
+        if upload_id is not None:
+            query = query.where(file.file_name == upload_id)
+        if document_uuid is not None:
+            query = query.where(file.uuid == document_uuid)
+        if upload_id is not None or document_uuid is not None:
+            # Two matches distinguish an ambiguous upload from a unique document.
+            query = query.limit(2)
+        result = await self.ap.persistence_mgr.execute_async(query)
         return [
-            self.ap.persistence_mgr.serialize_model(persistence_rag.File, file, masked_columns=['index_generation'])
-            for file in files
+            self.ap.persistence_mgr.serialize_model(file, row, masked_columns=['index_generation'])
+            for row in result.all()
         ]
 
     async def rename_file(self, context: RequestContext, kb_uuid: str, file_id: str, file_name: str) -> dict:

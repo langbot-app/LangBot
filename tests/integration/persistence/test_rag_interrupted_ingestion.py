@@ -208,9 +208,30 @@ def make_service(runtime):
 
 
 @pytest.mark.asyncio
+async def test_exact_file_lookup_is_scoped_and_detects_multiple_matches(runtime):
+    for name in ('first', 'second', 'third'):
+        await seed(runtime, status='completed', file_id=name)
+    await seed(runtime, status='completed', file_id='same-workspace', kb='kb-other')
+    await seed(runtime, status='completed', file_id='foreign', workspace='workspace-b', kb='kb-b')
+    service = make_service(runtime)
+
+    async def lookup(**filters):
+        rows = await service.query_knowledge_base_files(CONTEXT, 'kb-a', **filters)
+        return {row['uuid'] for row in rows}
+
+    assert await lookup() == {'first', 'second', 'third'}
+    assert len(await lookup(upload_id='upload.txt')) == 2
+    assert await lookup(upload_id='upload.txt', document_uuid='second') == {'second'}
+    assert await lookup(document_uuid='first') == {'first'}
+    assert not await lookup(upload_id='%.txt', document_uuid='second')
+    assert not await lookup(document_uuid='same-workspace')
+    assert not await lookup(document_uuid='foreign')
+
+
+@pytest.mark.asyncio
 async def test_file_list_recovers_abandoned_task_without_restart(runtime):
     await seed(runtime, status='processing')
-    files = await make_service(runtime).get_files_by_knowledge_base(CONTEXT, 'kb-a')
+    files = await make_service(runtime).query_knowledge_base_files(CONTEXT, 'kb-a', upload_id='upload.txt')
     assert files[0]['status'] == 'interrupted'
     assert (await read_file_row(runtime))['status'] == 'interrupted'
 

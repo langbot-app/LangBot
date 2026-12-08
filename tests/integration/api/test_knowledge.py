@@ -286,6 +286,31 @@ class TestKnowledgeBaseFilesEndpoints:
         assert data['data']['files'] == [{'uuid': 'test-file-uuid', 'filename': 'test.pdf'}]
 
     @pytest.mark.asyncio
+    async def test_get_files_scoped_filters(self, quart_test_client, fake_knowledge_app):
+        url = '/api/v1/knowledge/bases/test-kb-uuid/files'
+        headers = {'Authorization': 'Bearer test_token'}
+        response = await quart_test_client.get(url, query_string={'_': 'cachebuster'}, headers=headers)
+        assert response.status_code == 200
+        fake_knowledge_app.knowledge_service.get_files_by_knowledge_base.assert_awaited_once()
+        query = fake_knowledge_app.knowledge_service.query_knowledge_base_files = AsyncMock(return_value=[])
+        for params, expected in (
+            ({'document_uuid': 'doc-123'}, {'document_uuid': 'doc-123'}),
+            (
+                {'upload_id': '上传 +%.md', 'document_uuid': 'doc-1'},
+                {'upload_id': '上传 +%.md', 'document_uuid': 'doc-1'},
+            ),
+        ):
+            result = await quart_test_client.get(url, query_string=params, headers=headers)
+            assert result.status_code == 200
+            assert query.await_args.kwargs == expected
+        query.reset_mock()
+        for raw in ('upload_id=', 'document_uuid=%20', 'upload_id=a&upload_id=b', 'upload_id=a&document_uuid=%00'):
+            result = await quart_test_client.get(f'{url}?{raw}', headers=headers)
+            assert result.status_code == 400
+            assert (await result.get_json())['code'] == 'invalid_input'
+        query.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_add_file_to_knowledge_base(self, quart_test_client, fake_knowledge_app):
         """POST /api/v1/knowledge/bases/{uuid}/files adds file."""
         response = await quart_test_client.post(
