@@ -602,8 +602,16 @@ class BoxService:
         spec_payload: dict,
         *,
         trusted_artifact_mounts: list[dict] | None = None,
+        workspace_credentials: bool = False,
     ) -> dict:
-        """Reject tenant-owned policy fields and apply the Cloud hard policy."""
+        """Reject tenant-owned policy fields and apply the Cloud hard policy.
+
+        ``workspace_credentials`` marks a Cloud E2B sandbox that runs on the
+        Workspace's own (BYO) E2B account. Those sandboxes keep the instance
+        Box profile defaults for network and resources (the ``default`` profile
+        allows network access); session, mount, timeout and quota policy still
+        apply.
+        """
 
         payload = dict(spec_payload)
         if payload.get('local_mounts'):
@@ -643,8 +651,9 @@ class BoxService:
         submitted_session_id = str(payload.get('session_id', '') or '').strip()
         if submitted_session_id and submitted_session_id != policy.logical_session_id:
             raise BoxAdmissionError('Managed sandbox session_id is runtime-owned')
+        byo = workspace_credentials and policy.required_backend == 'e2b'
         submitted_network = str(getattr(payload.get('network'), 'value', payload.get('network', 'off')) or 'off')
-        if submitted_network != 'off':
+        if submitted_network != 'off' and not byo:
             raise BoxAdmissionError('Managed sandbox network access is disabled')
         submitted_mount_path = str(payload.get('mount_path', '/workspace') or '/workspace')
         if submitted_mount_path != '/workspace':
@@ -656,19 +665,24 @@ class BoxService:
         payload.update(
             {
                 'session_id': policy.logical_session_id,
-                'network': 'off',
                 'host_path': None,
                 'mount_path': '/workspace',
                 'extra_mounts': [],
                 'persistent': True,
                 'timeout_sec': min(timeout, policy.max_timeout_sec),
-                'cpus': policy.cpus,
-                'memory_mb': policy.memory_mb,
-                'pids_limit': policy.pids_limit,
-                'read_only_rootfs': policy.read_only_rootfs,
                 'workspace_quota_mb': policy.workspace_quota_mb,
             }
         )
+        if not byo:
+            payload.update(
+                {
+                    'network': 'off',
+                    'cpus': policy.cpus,
+                    'memory_mb': policy.memory_mb,
+                    'pids_limit': policy.pids_limit,
+                    'read_only_rootfs': policy.read_only_rootfs,
+                }
+            )
         return payload
 
     def _reject_cloud_managed_process(self) -> None:
@@ -757,14 +771,15 @@ class BoxService:
             if '' in revisions:
                 raise BoxValidationError('Runtime artifacts require an explicit pinned revision')
             artifact_mounts = [{'content_digest': revision} for revision in revisions]
+        selected = await self.resolve_workspace_selection(execution_context) if self._cloud_managed else None
         spec_payload = self._managed_policy_payload(
             execution_context,
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
+            workspace_credentials=selected is not None and selected.credential_source == 'workspace',
         )
         limits_selection = getattr(query, '_sandbox_limits', {}) or {}
-        if self._cloud_managed:
-            selected = await self.resolve_workspace_selection(execution_context)
+        if selected is not None:
             await self._require_validated_workspace_sandbox(execution_context, selected)
             spec_payload = self._workspace_backend_payload(spec_payload, selected)
             limits_selection = selected.limits
@@ -922,9 +937,11 @@ class BoxService:
                 raw_payload['session_id'] = str(uuid.uuid4())
 
         execution_context = await self._validated_execution_context(context)
-        payload = self._managed_policy_payload(execution_context, raw_payload)
         selected = await self._execution_selection(
             execution_context, selected_backend, selected_e2b_config, selected_limits
+        )
+        payload = self._managed_policy_payload(
+            execution_context, raw_payload, workspace_credentials=selected.credential_source == 'workspace'
         )
         await self._require_validated_workspace_sandbox(execution_context, selected)
         payload = self._workspace_backend_payload(payload, selected)
@@ -1955,13 +1972,14 @@ class BoxService:
     ) -> dict:
         execution_context = await self._validated_execution_context(context)
         artifact_mounts = await self.prepare_execution_artifacts(query, execution_context)
+        selected = await self._execution_selection(
+            execution_context, selected_backend, selected_e2b_config, selected_limits
+        )
         spec_payload = self._managed_policy_payload(
             execution_context,
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
-        )
-        selected = await self._execution_selection(
-            execution_context, selected_backend, selected_e2b_config, selected_limits
+            workspace_credentials=selected.credential_source == 'workspace',
         )
         await self._require_validated_workspace_sandbox(execution_context, selected)
         spec_payload = self._workspace_backend_payload(spec_payload, selected)

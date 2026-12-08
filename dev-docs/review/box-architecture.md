@@ -228,6 +228,7 @@ Session 生命周期:
 - 全局 `_lock` 保护 `_sessions` dict 的读写
 - 兼容性检查：比较核心 spec 字段，`image` 字段对不支持自定义镜像的 backend（nsjail/E2B）会跳过
 - Cloud 使用 `box.admission.required_backend` 选择严格就绪检查，Core 只接受 `grant_enforced` Runtime。每次执行从同一份工作区配置决定准入与 E2B 连接。Free 工作区缺少自有凭据时，Runtime 仅对有准入记录的工作区写撤销记录。控制面明确撤销时始终写入记录。
+- Cloud 工作区自有（BYO）E2B 沙箱沿用实例 Box profile 的网络与资源默认值（`default` 可联网）。Core 与 Runtime 都以「携带工作区 `e2b_config`」判定 BYO。平台托管沙箱仍强制断网并使用 admission 资源上限。
 - Cloud 的逻辑会话 ID 固定为 `global`。更换 E2B 凭据后重新获取 Box 会替换原会话。已绑定的执行继续受原会话 generation 约束。
 
 **Backend 选择 (`_select_backend`)**: 优先级

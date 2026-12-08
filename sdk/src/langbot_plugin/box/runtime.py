@@ -957,7 +957,10 @@ done
             raise BoxAdmissionError("Backend is restricted by managed sandbox policy")
         context = ActionContext.model_validate(action_context).without_installation()
         policy = self._admission_policy
-        if spec.network != BoxNetworkMode.OFF:
+        # A Workspace-owned (BYO) E2B sandbox runs on the tenant's own E2B
+        # account: it keeps the Host's profile network and resource defaults.
+        byo_e2b = policy.required_backend == "e2b" and spec.e2b_config is not None
+        if spec.network != BoxNetworkMode.OFF and not byo_e2b:
             raise BoxAdmissionError("Managed sandbox network access is disabled")
         if spec.mount_path != DEFAULT_BOX_MOUNT_PATH:
             raise BoxAdmissionError("Managed sandbox mount_path is runtime-owned")
@@ -985,25 +988,29 @@ done
                 "Managed sandbox workdir must stay under /workspace or a referenced artifact"
             )
 
-        return spec.model_copy(
-            update={
-                "session_id": namespace_session_id(context, policy.logical_session_id),
-                "backend": policy.required_backend,
-                "network": BoxNetworkMode.OFF,
-                "image": DEFAULT_BOX_IMAGE,
-                "host_path": None,
-                "host_path_mode": BoxHostMountMode.READ_WRITE,
-                "mount_path": DEFAULT_BOX_MOUNT_PATH,
-                "extra_mounts": [],
-                "persistent": True,
-                "timeout_sec": min(spec.timeout_sec, policy.max_timeout_sec),
-                "cpus": policy.cpus,
-                "memory_mb": policy.memory_mb,
-                "pids_limit": policy.pids_limit,
-                "read_only_rootfs": policy.read_only_rootfs,
-                "workspace_quota_mb": policy.workspace_quota_mb,
-            }
-        )
+        update = {
+            "session_id": namespace_session_id(context, policy.logical_session_id),
+            "backend": policy.required_backend,
+            "image": DEFAULT_BOX_IMAGE,
+            "host_path": None,
+            "host_path_mode": BoxHostMountMode.READ_WRITE,
+            "mount_path": DEFAULT_BOX_MOUNT_PATH,
+            "extra_mounts": [],
+            "persistent": True,
+            "timeout_sec": min(spec.timeout_sec, policy.max_timeout_sec),
+            "workspace_quota_mb": policy.workspace_quota_mb,
+        }
+        if not byo_e2b:
+            update.update(
+                {
+                    "network": BoxNetworkMode.OFF,
+                    "cpus": policy.cpus,
+                    "memory_mb": policy.memory_mb,
+                    "pids_limit": policy.pids_limit,
+                    "read_only_rootfs": policy.read_only_rootfs,
+                }
+            )
+        return spec.model_copy(update=update)
 
     def _workspace_session_ids_locked(self, context: ActionContext) -> list[str]:
         context = ActionContext.model_validate(context).without_installation()
