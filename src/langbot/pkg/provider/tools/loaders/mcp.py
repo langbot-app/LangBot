@@ -240,6 +240,23 @@ class MCPOAuthChallenge:
     resource_metadata_url: str | None
 
 
+class MCPHeaderConfigError(ValueError):
+    """A configured remote MCP request header cannot be sent as-is.
+
+    ``public_code`` is a stable, secret-free category the WebUI can localize;
+    the message may name the header but never echoes its value.
+    """
+
+    def __init__(self, message: str, public_code: str):
+        super().__init__(message)
+        self.public_code = public_code
+
+
+# Authorization schemes users commonly type as a prefix before pasting a token.
+_AUTH_SCHEME_ONLY = re.compile(r'^(bearer|oauth|basic|token|apikey|api-key)$', re.IGNORECASE)
+_HEADER_CONTROL_CHARS = re.compile(r'[\x00-\x08\x0a-\x1f\x7f]')
+
+
 class _TransportReconnect(Exception):
     """Internal signal: the Box stdio WS transport dropped but the managed
     process is still alive. Triggers a lightweight transport reconnect that
@@ -495,7 +512,7 @@ class RuntimeMCPSession:
         sse_transport = await self.exit_stack.enter_async_context(
             sse_client(
                 self.server_config['url'],
-                headers=self.server_config.get('headers', {}),
+                headers=self._remote_headers(),
                 timeout=self.server_config.get('timeout', 10),
                 sse_read_timeout=self.server_config.get('ssereadtimeout', 30),
                 httpx_client_factory=httpx_client_factory,
@@ -533,7 +550,7 @@ class RuntimeMCPSession:
         client, which the MCP SDK deliberately does not close for callers.
         """
         async with httpx.AsyncClient(
-            headers=self.server_config.get('headers', {}),
+            headers=self._remote_headers(),
             timeout=self.server_config.get('timeout', 10),
             follow_redirects=True,
             trust_env=self._remote_http_trust_env(),
@@ -550,28 +567,52 @@ class RuntimeMCPSession:
     async def _init_streamable_http_server(self):
         self.session = await self.exit_stack.enter_async_context(self._streamable_http_session())
 
-    def _validate_remote_headers(self) -> None:
-        """Reject header names/values that HTTP cannot carry before connecting.
+    def _remote_headers(self) -> dict[str, str]:
+        """Configured request headers with surrounding whitespace removed.
 
-        HTTPX encodes headers as ASCII; a non-ASCII value (e.g. a pasted
-        placeholder in the user's language) otherwise fails deep in the
-        transport with a bare UnicodeEncodeError, gets retried, and surfaces as
-        "Connection failed, please check URL".
+        HTTP forbids leading/trailing whitespace in header values (h11 raises
+        ``LocalProtocolError: Illegal header value``), and it is almost always
+        an accidental space around a pasted token.
         """
         headers = self.server_config.get('headers') or {}
         if not isinstance(headers, dict):
-            return
-        for name, value in headers.items():
-            for part, label in ((str(name), 'name'), (str(value), 'value')):
+            return {}
+        return {str(name).strip(): str(value).strip() for name, value in headers.items()}
+
+    def _validate_remote_headers(self) -> None:
+        """Reject header names/values that HTTP cannot carry before connecting.
+
+        Otherwise the request fails deep in the transport (UnicodeEncodeError
+        or h11 LocalProtocolError), gets retried, and surfaces only as a
+        generic runtime failure. Errors never include the header value, which
+        usually carries a credential.
+        """
+        for name, value in self._remote_headers().items():
+            problem: tuple[str, str] | None = None
+            for part, label in ((name, 'name'), (value, 'value')):
                 try:
                     part.encode('ascii')
                 except UnicodeEncodeError:
-                    self.error_phase = MCPSessionErrorPhase.CONFIG_ERROR
-                    raise ValueError(
-                        f'MCP request header {label} for {str(name)!r} contains non-ASCII characters; '
+                    problem = (
+                        'header_non_ascii',
+                        f'MCP request header {label} for {name!r} contains non-ASCII characters; '
                         'HTTP headers only allow ASCII. Check that the header value is the real token, '
-                        'not placeholder text.'
-                    ) from None
+                        'not placeholder text.',
+                    )
+                    break
+            if problem is None and (_HEADER_CONTROL_CHARS.search(name) or _HEADER_CONTROL_CHARS.search(value)):
+                problem = (
+                    'header_invalid_char',
+                    f'MCP request header {name!r} contains line breaks or control characters.',
+                )
+            if problem is None and name.lower() == 'authorization' and _AUTH_SCHEME_ONLY.match(value):
+                problem = (
+                    'header_missing_token',
+                    f'MCP request header {name!r} only contains the auth scheme; the token after it is missing.',
+                )
+            if problem is not None:
+                self.error_phase = MCPSessionErrorPhase.CONFIG_ERROR
+                raise MCPHeaderConfigError(problem[1], problem[0])
 
     async def _init_remote_server(self):
         """Connect to a remote MCP server, auto-detecting the transport.
@@ -1023,6 +1064,8 @@ class RuntimeMCPSession:
     def _classify_public_error(exc: BaseException) -> str:
         """Expose a safe category without transport URLs, headers, or arguments."""
         for leaf in RuntimeMCPSession._iter_exception_leaves(exc):
+            if isinstance(leaf, MCPHeaderConfigError):
+                return leaf.public_code
             if isinstance(leaf, httpx.HTTPStatusError):
                 return f'http_{leaf.response.status_code}'
             if isinstance(leaf, (httpx.TimeoutException, TimeoutError)):

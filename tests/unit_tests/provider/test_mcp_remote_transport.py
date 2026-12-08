@@ -593,3 +593,47 @@ async def test_remote_transport_non_ascii_header_is_a_config_error():
             assert probe.streamable_posts == 0
         finally:
             await session.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('header_value', 'code'),
+    [
+        ('OAuth ', 'header_missing_token'),
+        ('Bearer', 'header_missing_token'),
+        ('Bearer abc\r\nX-Injected: 1', 'header_invalid_char'),
+        ('Bearer 在这里填写令牌', 'header_non_ascii'),
+    ],
+)
+async def test_remote_transport_invalid_header_exposes_safe_error_code(header_value, code):
+    """LANG-936: unusable headers fail fast with a localizable code and never echo the value."""
+    async with _transport_server(200) as (probe, url):
+        session = _session(url)
+        session.server_config['headers'] = {'Authorization': header_value}
+        backoff = AsyncMock()
+        session._sleep_with_execution_fence = backoff  # type: ignore[method-assign]
+        try:
+            with pytest.raises(Exception):
+                await session.start()
+            info = session.get_runtime_info_dict()
+            assert session.error_phase == MCPSessionErrorPhase.CONFIG_ERROR
+            assert info['error_code'] == code
+            assert header_value.strip() not in (session.error_message or '')
+            assert backoff.await_count == 0
+            assert probe.streamable_posts == 0
+        finally:
+            await session.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_remote_transport_strips_whitespace_around_header_values():
+    """LANG-936: a pasted token with surrounding spaces is sent trimmed instead of failing in h11."""
+    async with _transport_server(200) as (probe, url):
+        session = _session(url)
+        session.server_config['headers'] = {'Authorization': ' Bearer token-123 '}
+        try:
+            await session.start()
+            assert session.status == MCPSessionStatus.CONNECTED
+            assert probe.streamable_posts >= 1
+        finally:
+            await session.shutdown()

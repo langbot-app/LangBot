@@ -3737,6 +3737,12 @@ const jaJP = {
       'MCP サーバーに接続できません。起動状態とネットワークを確認してください。',
     connectionTimeout:
       'MCP サーバーの応答がタイムアウトしました。サービスを確認するか、待機時間を延長してください。',
+    headerMissingToken:
+      'Authorization ヘッダーに認証スキーム（「Bearer」「OAuth」など）しかありません。その後ろにトークンを貼り付けてください。',
+    headerInvalidChar:
+      'リクエストヘッダーに改行または制御文字が含まれています。ヘッダー値を 1 行で入力し直してください。',
+    headerNonAscii:
+      'リクエストヘッダーに ASCII 以外の文字が含まれています。プレースホルダーではなく実際のトークンか確認してください。',
     connectionHttpError:
       'MCP サーバーが HTTP {{status}} を返しました。アクセス要件とサーバーログを確認してください。',
     oauthAuthorizationRequired: 'OAuth 認可が必要です',

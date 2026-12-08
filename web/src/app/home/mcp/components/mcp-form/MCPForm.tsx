@@ -147,9 +147,15 @@ function StatusDisplay({
       ? t('mcp.connectionUnreachable')
       : runtimeInfo.error_code === 'connection_timeout'
         ? t('mcp.connectionTimeout')
-        : httpStatus
-          ? t('mcp.connectionHttpError', { status: httpStatus })
-          : runtimeInfo.error_message || t('mcp.unknownError');
+        : runtimeInfo.error_code === 'header_missing_token'
+          ? t('mcp.headerMissingToken')
+          : runtimeInfo.error_code === 'header_invalid_char'
+            ? t('mcp.headerInvalidChar')
+            : runtimeInfo.error_code === 'header_non_ascii'
+              ? t('mcp.headerNonAscii')
+              : httpStatus
+                ? t('mcp.connectionHttpError', { status: httpStatus })
+                : runtimeInfo.error_message || t('mcp.unknownError');
 
   return (
     <div className="space-y-1">

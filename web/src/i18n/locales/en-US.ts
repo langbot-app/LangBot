@@ -3723,6 +3723,12 @@ const enUS = {
       'Cannot reach the MCP server. Check that it is running and accessible.',
     connectionTimeout:
       'The MCP server did not respond in time. Check the service or increase the timeout.',
+    headerMissingToken:
+      'The Authorization header only has the auth scheme (e.g. "Bearer" / "OAuth"); paste the token after it.',
+    headerInvalidChar:
+      'A request header contains line breaks or control characters. Re-enter the header value on a single line.',
+    headerNonAscii:
+      'A request header contains non-ASCII characters. Make sure the value is the real token, not placeholder text.',
     connectionHttpError:
       'The MCP server returned HTTP {{status}}. Check its access requirements and server logs.',
     oauthAuthorizationRequired: 'OAuth authorization required',

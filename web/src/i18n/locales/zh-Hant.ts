@@ -3500,6 +3500,12 @@ const zhHant = {
     connectionUnreachable:
       '無法連接到 MCP 伺服器，請確認服務已啟動且網路可達。',
     connectionTimeout: 'MCP 伺服器回應逾時，請檢查服務狀態或增加逾時時間。',
+    headerMissingToken:
+      'Authorization 請求標頭只有認證前綴（如「Bearer」「OAuth」），缺少後面的權杖，請補全後儲存。',
+    headerInvalidChar:
+      '請求標頭中包含換行或控制字元，請將請求標頭的值重新填寫為單行。',
+    headerNonAscii:
+      '請求標頭中包含非 ASCII 字元，請確認填寫的是真實權杖而不是佔位文字。',
     connectionHttpError:
       'MCP 伺服器回傳 HTTP {{status}}，請檢查存取要求和伺服器日誌。',
     oauthAuthorizationRequired: '需要 OAuth 授權',
