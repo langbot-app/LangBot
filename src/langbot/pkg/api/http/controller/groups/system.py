@@ -64,6 +64,7 @@ SYSTEM_CAPABILITY_OPERATIONS = (
     'knowledge_base.file.store',
     'knowledge_base.file.delete',
     'knowledge_base.retrieve',
+    'knowledge.base.references',
     'file.document.upload',
     'plugin.install.github',
     'plugin.install.marketplace',

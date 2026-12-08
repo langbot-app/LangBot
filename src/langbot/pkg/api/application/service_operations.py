@@ -639,6 +639,16 @@ _BINDINGS = (
         _MANAGED_RESOURCE,
     ),
     (
+        'knowledge.base.references',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'list_knowledge_base_references',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
         'knowledge.base.create',
         'knowledge_service',
         'knowledge',
@@ -1327,6 +1337,8 @@ def _contract(operation_id, method):
             constraints = {'ge': 1, 'strict': True}
         elif operation_id == 'knowledge.file.chunks' and name == 'limit':
             constraints = {'ge': 1, 'le': 100}
+        elif operation_id == 'knowledge.base.references' and name == 'limit':
+            constraints = {'ge': 1, 'le': 200}
         elif name in {'limit', 'max_count', 'max_entries'}:
             constraints = {'ge': 1, 'le': 100_000 if '.export.' in operation_id else 1000}
         elif name in {'offset', 'from_index', 'after_sequence', 'before_id'}:
