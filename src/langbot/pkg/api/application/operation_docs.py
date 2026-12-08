@@ -664,7 +664,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         label={'zh_Hans': '知识库配置引用', 'en_US': 'Knowledge Base Configuration References'},
         summary='Find saved Chat, Agent and Workflow references to a knowledge base and their configured Bot routes.',
         description=(
-            'Inspect the selected Chat and independent Agent runners, current Workflow knowledge nodes and Bot event '
+            'Inspect selected Chat and independent Agent runners, current Workflow knowledge and inline Agent nodes, and Bot event '
             'routes in this Workspace. Unresolved runners and dynamic targets appear as uncertain rows. '
             'Includes disabled routes and workflows. This paged configuration snapshot cannot establish runtime usage '
             'or that removal is safe.'

@@ -35,21 +35,31 @@ from .secrets import redact_secrets, restore_secret_placeholders
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 
 
-def _workflow_references(graph, kb_uuid):
+def _is_template(value):
+    return isinstance(value, str) and any(marker in value for marker in ('{{', '{%', '{#'))
+
+
+async def _workflow_references(graph, kb_uuid, runner_reference):
     nodes = graph.get('nodes') if isinstance(graph, dict) else None
     if not isinstance(nodes, list):
         yield {'relation': 'uncertain', 'reason': 'invalid_configuration'}
         return
     for node in nodes:
-        if not isinstance(node, dict) or node.get('type') != 'knowledge':
+        if not isinstance(node, dict) or node.get('type') not in ('knowledge', 'agent'):
             continue
         config = node.get('config')
-        target = config.get('kb_uuid') if isinstance(config, dict) else None
-        location = {'node_id': node['id']} if isinstance(node.get('id'), str) else {}
-        if target == kb_uuid:
-            yield {**location, 'relation': 'direct'}
-        elif isinstance(target, str) and any(marker in target for marker in ('{{', '{%', '{#')):
-            yield {**location, 'relation': 'uncertain', 'reason': 'dynamic_target'}
+        if not isinstance(config, dict):
+            continue
+        match = None
+        if node['type'] == 'agent':
+            match = await runner_reference('workflow', config.get('agent'))
+        elif config.get('kb_uuid') == kb_uuid:
+            match = {'relation': 'direct'}
+        elif _is_template(config.get('kb_uuid')):
+            match = {'relation': 'uncertain', 'reason': 'dynamic_target'}
+        if match:
+            location = {'node_id': node['id']} if isinstance(node.get('id'), str) else {}
+            yield {**location, **match}
 
 
 class KnowledgeService(KnowledgeDocumentService):
@@ -144,60 +154,77 @@ class KnowledgeService(KnowledgeDocumentService):
             result = await self.ap.persistence_mgr.execute_async(
                 query if after is None else query.where(model.uuid > after)
             )
-            batch = result.all()
-            if not batch:
-                return
-            for row in batch:
+            count = 0
+            for count, row in enumerate(result, start=1):
+                after = row.uuid
                 yield row
-            if len(batch) < 16:
+            if count < 16:
                 return
-            after = batch[-1].uuid
 
     async def _knowledge_reference_rows(self, context, kb_uuid):
         from ....platform.botmgr import RuntimeBot
 
         descriptors = None
         targets = set()
+
+        async def runner_reference(kind, config):
+            nonlocal descriptors
+            if kind == 'workflow':
+                # Workflow templates are applied to values at runtime; never return their contents.
+                runner_id = RunnerConfigResolver.resolve_agent_id(config) if isinstance(config, dict) else None
+                if _is_template(config) or _is_template(runner_id):
+                    return {'relation': 'uncertain', 'reason': 'dynamic_target'}
+            try:
+                if kind == 'pipeline':
+                    RunnerConfigResolver.validate_pipeline_config(config)
+                    runner_id = RunnerConfigResolver.resolve_runner_id(config)
+                    selected = RunnerConfigResolver.resolve_runner_config(config, runner_id) if runner_id else {}
+                else:
+                    _, runner_id, selected = RunnerConfigResolver.resolve_agent_config(config)
+                    if runner_id:
+                        RunnerConfigResolver.validate_runner_id(runner_id)
+            except ValueError:
+                return {'relation': 'uncertain', 'reason': 'invalid_configuration'}
+            if not runner_id:
+                return None
+            if descriptors is None:
+                available = await self.ap.runner_registry.list_runners(context, bound_plugins=None, usage=None)
+                descriptors = {descriptor.id: descriptor for descriptor in available}
+            descriptor = descriptors.get(runner_id)
+            source = {'runner_id': runner_id}
+            if descriptor is None:
+                return {**source, 'relation': 'uncertain', 'reason': 'runner_unavailable'}
+            if not config_schema.uses_host_knowledge_bases(descriptor):
+                return None
+            selected_ids = config_schema.extract_knowledge_base_uuids(descriptor, selected)
+            if kind != 'pipeline':
+                if not {'list', 'retrieve'}.intersection(descriptor.permissions.knowledge_bases):
+                    return None
+                policy = ResourcePolicyProjector.from_runner_config(selected)
+                selected_ids.extend(policy.allowed_kb_uuids or [])
+            if kb_uuid in selected_ids:
+                return {**source, 'relation': 'direct'}
+            if kind == 'workflow':
+                fields = config_schema.declared_resource_selectors(descriptor).get('knowledge_bases', [])
+                if any(_is_template(value) for value in selected_ids) or any(
+                    _is_template(selected.get(field)) for field in ['knowledge-bases', *fields]
+                ):
+                    return {**source, 'relation': 'uncertain', 'reason': 'dynamic_target'}
+            return None
+
         for kind, model in (('pipeline', LegacyPipeline), ('agent', Agent)):
             criteria = (Agent.kind == 'agent',) if kind == 'agent' else ()
             async for uuid, name, config in self._reference_sources(context, model, model.config, criteria=criteria):
-                source = {'kind': kind, 'uuid': uuid, 'name': name}
-                try:
-                    if kind == 'agent':
-                        _, runner_id, selected = RunnerConfigResolver.resolve_agent_config(config)
-                    else:
-                        RunnerConfigResolver.validate_pipeline_config(config)
-                        runner_id = RunnerConfigResolver.resolve_runner_id(config)
-                        selected = RunnerConfigResolver.resolve_runner_config(config, runner_id) if runner_id else {}
-                except ValueError:
-                    yield {**source, 'relation': 'uncertain', 'reason': 'invalid_configuration'}
-                    continue
-                if not runner_id:
-                    continue
-                if descriptors is None:
-                    available = await self.ap.runner_registry.list_runners(context, bound_plugins=None, usage=None)
-                    descriptors = {descriptor.id: descriptor for descriptor in available}
-                descriptor = descriptors.get(runner_id)
-                source['runner_id'] = runner_id
-                if descriptor is None:
-                    yield {**source, 'relation': 'uncertain', 'reason': 'runner_unavailable'}
-                    continue
-                if not config_schema.uses_host_knowledge_bases(descriptor):
-                    continue
-                selected_ids = config_schema.extract_knowledge_base_uuids(descriptor, selected)
-                if kind == 'agent':
-                    if not {'list', 'retrieve'}.intersection(descriptor.permissions.knowledge_bases):
-                        continue
-                    policy = ResourcePolicyProjector.from_runner_config(selected)
-                    selected_ids.extend(policy.allowed_kb_uuids or [])
-                if kb_uuid in selected_ids:
-                    targets.add((kind, uuid))
-                    yield {**source, 'relation': 'direct'}
+                match = await runner_reference(kind, config)
+                if match:
+                    if match['relation'] == 'direct':
+                        targets.add((kind, uuid))
+                    yield {'kind': kind, 'uuid': uuid, 'name': name, **match}
 
         async for uuid, name, graph, enabled in self._reference_sources(
             context, Workflow, Workflow.graph, Workflow.is_enabled
         ):
-            for match in _workflow_references(graph, kb_uuid):
+            async for match in _workflow_references(graph, kb_uuid, runner_reference):
                 if match['relation'] == 'direct':
                     targets.add(('workflow', uuid))
                 yield {'kind': 'workflow', 'uuid': uuid, 'name': name, 'enabled': enabled, **match}
