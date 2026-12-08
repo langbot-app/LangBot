@@ -10,8 +10,11 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, runtime_checkable
 
+from langbot_plugin.box.errors import BoxAdmissionError
+
 from ..persistence.pgvector import SUPPORTED_PGVECTOR_DIMENSIONS
 from ..workspace.policy import CloudWorkspacePolicy, SingleWorkspacePolicy
+from .box_policy import cloud_box_policy
 from .directory import DirectoryProjectionProvider, directory_projection_limits_from_config
 from .entitlements import EntitlementProvider, OpenSourceEntitlementProvider
 from .model_catalog import CloudModelCatalogProvider
@@ -143,37 +146,11 @@ class VerifiedCloudDeployment:
         if plugin_worker.get('require_hard_limits') is not True:
             raise CloudBootstrapError('Cloud Runtime requires plugin.worker.require_hard_limits=true')
         box_config = config.get('box', {})
-        box_enabled = box_config.get('enabled')
-        if box_enabled is False:
-            # Explicitly disabling Box removes the sandbox surface entirely and
-            # therefore does not weaken tenant isolation. Validate the strict
-            # runtime/admission contract only when the surface is enabled.
-            return
-        if box_enabled is not True:
-            raise CloudBootstrapError('Cloud runtime requires box.enabled to be an explicit boolean')
-        if box_config.get('backend') != 'nsjail':
-            raise CloudBootstrapError('Cloud runtime requires box.backend=nsjail')
-        runtime_endpoint = str(box_config.get('runtime', {}).get('endpoint', '') or '').strip()
-        if not runtime_endpoint:
-            raise CloudBootstrapError('Cloud runtime requires a shared external box.runtime.endpoint')
-        admission = box_config.get('admission', {})
-        required_admission = {
-            'required': True,
-            'logical_session_id': 'global',
-            'required_backend': 'nsjail',
-            'max_sessions': 1,
-            'max_managed_processes': 0,
-        }
-        if any(admission.get(name) != value for name, value in required_admission.items()):
-            raise CloudBootstrapError(
-                'Cloud runtime requires grant-enforced Box admission with one global session and zero managed processes'
-            )
-        grant_ttl = admission.get('max_grant_ttl_sec')
-        if isinstance(grant_ttl, bool) or not isinstance(grant_ttl, int) or not 1 <= grant_ttl <= 300:
-            raise CloudBootstrapError('Cloud Box admission max_grant_ttl_sec must be between 1 and 300')
-        workspace_quota_mb = admission.get('workspace_quota_mb')
-        if isinstance(workspace_quota_mb, bool) or not isinstance(workspace_quota_mb, int) or workspace_quota_mb <= 0:
-            raise CloudBootstrapError('Cloud Box admission workspace_quota_mb must be a positive integer')
+        try:
+            if cloud_box_policy(box_config) is None:
+                return
+        except BoxAdmissionError as exc:
+            raise CloudBootstrapError(str(exc)) from exc
         logger = logging.getLogger(__name__)
         for deprecated_key in ('file_transfer_mode', 'workspace_mode', 'local_mounts'):
             if deprecated_key in box_config:

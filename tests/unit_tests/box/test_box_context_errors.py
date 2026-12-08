@@ -95,10 +95,11 @@ async def test_cloud_box_service_requires_admission_and_passes_context_to_admiss
     with pytest.raises(BoxAdmissionError, match='admission is unavailable'):
         await service.require_workspace_sandbox(_CONTEXT)
 
+    service.resolve_workspace_selection = AsyncMock(return_value=SimpleNamespace(credential_source='none'))
     admission = SimpleNamespace(require=AsyncMock())
     service._admission = admission
     assert await service.require_workspace_sandbox(_CONTEXT) == _CONTEXT
-    admission.require.assert_awaited_once_with(_CONTEXT)
+    admission.require.assert_awaited_once_with(_CONTEXT, credential_source='none')
 
 
 @pytest.mark.asyncio

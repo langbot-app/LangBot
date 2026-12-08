@@ -67,6 +67,9 @@ const SANDBOX_LABELS: Record<string, string> = {
   nsjail: 'nsjail',
 };
 
+const DEFAULT_E2B_API_URL = 'https://api.e2b.app';
+const DEFAULT_E2B_SANDBOX_URL = 'https://sandbox.e2b.app';
+
 function renderBackendIcon(name: string) {
   switch (name) {
     case 'docker':
@@ -98,8 +101,8 @@ export default function ExecutionEnvironmentPanel({
     WorkspaceSandboxSettings['backends']
   >([]);
   const [e2bDraft, setE2bDraft] = useState<E2BConfigInput>({
-    api_url: '',
-    sandbox_url: '',
+    api_url: DEFAULT_E2B_API_URL,
+    sandbox_url: DEFAULT_E2B_SANDBOX_URL,
     api_key: '',
     template: 'base',
   });
@@ -136,8 +139,8 @@ export default function ExecutionEnvironmentPanel({
       );
       setDetectedBackends(settings.backends);
       setE2bDraft({
-        api_url: settings.e2b?.api_url || '',
-        sandbox_url: settings.e2b?.sandbox_url || '',
+        api_url: settings.e2b?.api_url || DEFAULT_E2B_API_URL,
+        sandbox_url: settings.e2b?.sandbox_url || DEFAULT_E2B_SANDBOX_URL,
         template: settings.e2b?.template || 'base',
         api_key: '',
       });
@@ -223,8 +226,9 @@ export default function ExecutionEnvironmentPanel({
 
   const e2bDirty =
     draftBackend === 'e2b' &&
-    (e2bDraft.api_url !== (sandbox?.e2b?.api_url || '') ||
-      e2bDraft.sandbox_url !== (sandbox?.e2b?.sandbox_url || '') ||
+    (e2bDraft.api_url !== (sandbox?.e2b?.api_url || DEFAULT_E2B_API_URL) ||
+      e2bDraft.sandbox_url !==
+        (sandbox?.e2b?.sandbox_url || DEFAULT_E2B_SANDBOX_URL) ||
       e2bDraft.template !== (sandbox?.e2b?.template || 'base') ||
       Boolean(e2bDraft.api_key));
 
@@ -701,7 +705,7 @@ export default function ExecutionEnvironmentPanel({
                   id="e2b-api-url"
                   type="url"
                   value={e2bDraft.api_url}
-                  placeholder="https://api.example.com"
+                  placeholder={DEFAULT_E2B_API_URL}
                   onChange={(event) => editE2b('api_url', event.target.value)}
                   disabled={
                     savingSandbox ||
@@ -736,7 +740,7 @@ export default function ExecutionEnvironmentPanel({
                   id="e2b-sandbox-url"
                   type="url"
                   value={e2bDraft.sandbox_url}
-                  placeholder="https://sandbox.example.com"
+                  placeholder={DEFAULT_E2B_SANDBOX_URL}
                   onChange={(event) =>
                     editE2b('sandbox_url', event.target.value)
                   }

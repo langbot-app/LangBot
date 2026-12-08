@@ -80,9 +80,12 @@ def test_build_spec_always_defers_workspace_to_runtime(tmp_path, backend):
 def test_network_cloud_policy_does_not_require_a_core_workspace_mount(tmp_path):
     service, _ = make_service(tmp_path)
     service._cloud_managed = True
-    spec = service.build_spec({'session_id': 'global', 'backend': 'e2b'})
-    assert spec.host_path is None
-    assert spec.host_path_mode is BoxHostMountMode.READ_WRITE
+    e2b_spec = service.build_spec({'session_id': 'global', 'backend': 'e2b'})
+    assert e2b_spec.host_path is None
+    assert e2b_spec.host_path_mode is BoxHostMountMode.NONE
+    nsjail_spec = service.build_spec({'session_id': 'global', 'backend': 'nsjail'})
+    assert nsjail_spec.host_path is None
+    assert nsjail_spec.host_path_mode is BoxHostMountMode.READ_WRITE
 
 
 @pytest.mark.asyncio

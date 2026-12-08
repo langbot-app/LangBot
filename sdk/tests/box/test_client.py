@@ -261,7 +261,7 @@ async def test_revoke_sandbox_admission_grant_uses_monotonic_tombstone(client, h
     assert result == {"revoked": True}
     args, kwargs = handler.call_action.call_args
     assert args[0] is LangBotToBoxAction.REVOKE_SANDBOX_ADMISSION_GRANT
-    assert args[1] == revocation.model_dump(mode="json")
+    assert args[1] == revocation.model_dump(mode="json", exclude_defaults=True)
     assert kwargs["timeout"] == 30.0
     assert kwargs["action_context"] is None
 

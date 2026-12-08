@@ -1584,9 +1584,7 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
     )
     old = await box.resolve_workspace_selection(context)
     payload = {'session_id': 'snapshot', 'timeout_sec': 90}
-    before = await box._workspace_backend_payload(
-        context, payload, backend='docker', e2b_selection={}, limits_selection=old['limits']
-    )
+    before = box._workspace_backend_payload(payload, old)
     assert before['timeout_sec'] == 2 and before['workspace_max_sessions'] == 2
     assert before['cpus'] == 0.5 and before['idle_ttl_sec'] == 60
     response = await http.put(
@@ -1595,10 +1593,8 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
         json={'backend': 'docker', 'limits': {'timeout_sec': 1, 'max_sessions': 1}},
     )
     assert response.status_code == 200
-    again = await box._workspace_backend_payload(
-        context, payload, backend='docker', e2b_selection={}, limits_selection=old['limits']
-    )
-    after = await box._workspace_backend_payload(context, payload)
+    again = box._workspace_backend_payload(payload, old)
+    after = box._workspace_backend_payload(payload, await box.resolve_workspace_selection(context))
     assert before == again and after['session_id'] != before['session_id']
     assert after['timeout_sec'] == 1 and after['workspace_max_sessions'] == 1
     rpc.get_sessions = AsyncMock(return_value=[{'session_id': before['session_id'], 'backend_name': 'docker'}])
@@ -1639,4 +1635,6 @@ async def test_workspace_sandbox_requires_supported_sdk_without_exposing_draft(w
             instance_uuid='instance-workspace-api', workspace_uuid=current['workspace']['uuid'], placement_generation=1
         )
     )
-    assert selection == {'backend': None, 'e2b': {}, 'limits': {}}
+    assert selection.backend is None
+    assert selection['e2b'] == {}
+    assert selection['limits'] == {}

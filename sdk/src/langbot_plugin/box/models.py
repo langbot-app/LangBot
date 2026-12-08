@@ -110,6 +110,7 @@ class SandboxAdmissionRevocation(pydantic.BaseModel):
     instance_uuid: str
     workspace_uuid: str
     entitlement_revision: int
+    only_if_installed: bool = False
 
     model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
 
@@ -149,7 +150,7 @@ class SandboxAdmissionPolicy(pydantic.BaseModel):
 
     required: bool = False
     logical_session_id: Literal["global"] = "global"
-    required_backend: Literal["nsjail"] = "nsjail"
+    required_backend: Literal["nsjail", "e2b"] = "nsjail"
     max_sessions: int = 1
     max_managed_processes: int = 0
     max_grant_ttl_sec: int = 300
@@ -333,9 +334,17 @@ class BoxMountSpec(pydantic.BaseModel):
         return self
 
 
+DEFAULT_E2B_API_URL = "https://api.e2b.app"
+DEFAULT_E2B_SANDBOX_URL = "https://sandbox.e2b.app"
+
+
 class E2BConnectionConfig(pydantic.BaseModel):
-    api_url: str = pydantic.Field(min_length=1, max_length=2048)
-    sandbox_url: str = pydantic.Field(min_length=1, max_length=2048)
+    api_url: str = pydantic.Field(
+        default=DEFAULT_E2B_API_URL, min_length=1, max_length=2048
+    )
+    sandbox_url: str = pydantic.Field(
+        default=DEFAULT_E2B_SANDBOX_URL, min_length=1, max_length=2048
+    )
     api_key: str = pydantic.Field(min_length=1, max_length=8192, repr=False)
     template: str = pydantic.Field(default="base", max_length=255)
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -604,6 +613,7 @@ BUILTIN_PROFILES: dict[str, BoxProfile] = {
 
 
 class BoxSessionInfo(pydantic.BaseModel):
+    _admission_required: bool = pydantic.PrivateAttr(default=False)
     _runtime_workspace_owner: tuple[str, int, int] | None = pydantic.PrivateAttr(
         default=None
     )

@@ -753,6 +753,6 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     ) -> dict:
         return await self._call(
             LangBotToBoxAction.REVOKE_SANDBOX_ADMISSION_GRANT,
-            revocation.model_dump(mode="json"),
+            revocation.model_dump(mode="json", exclude_defaults=True),
             timeout=30.0,
         )
