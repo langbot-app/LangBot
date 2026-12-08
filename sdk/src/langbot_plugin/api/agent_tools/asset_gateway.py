@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import dataclasses
 import hmac
-import json
 import secrets
 import threading
 import time
@@ -15,9 +15,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
 from langbot_plugin.api.agent_tools.mcp_protocol import (
+    MAX_HTTP_MCP_BODY_BYTES,
+    MAX_HTTP_MCP_RESPONSE_BYTES,
+    HTTPBodyError,
+    encode_bounded_http_json,
     handle_mcp_payload_sync,
     jsonrpc_error,
     mcp_tool_error,
+    read_bounded_http_json,
+    run_coroutine_in_context_threadsafe,
 )
 from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
@@ -37,8 +43,6 @@ LANGBOT_AGENT_GATEWAY_INSTRUCTIONS = (
     "when reply permission is available."
 )
 DEFAULT_RUN_TOKEN_TTL_SECONDS = 3600.0
-MAX_HTTP_MCP_BODY_BYTES = 1024 * 1024
-_HTTP_BODY_TOO_LARGE = object()
 
 
 class _GatewayMCPResolver:
@@ -75,6 +79,9 @@ class AgentAssetGatewayRegistration:
     tools: AgentRunExternalTools
     loop: asyncio.AbstractEventLoop
     expires_at: float
+    context: contextvars.Context = dataclasses.field(
+        default_factory=contextvars.copy_context
+    )
 
     @property
     def server_name(self) -> str:
@@ -135,11 +142,15 @@ class AgentAssetGateway:
         port: int = 0,
         request_timeout: float = 60.0,
         server_name: str = LANGBOT_AGENT_GATEWAY_SERVER_NAME,
+        max_body_bytes: int = MAX_HTTP_MCP_BODY_BYTES,
+        max_response_bytes: int = MAX_HTTP_MCP_RESPONSE_BYTES,
     ) -> None:
         self.host = host
         self.port = port
         self.request_timeout = request_timeout
         self.server_name = server_name
+        self.max_body_bytes = max_body_bytes
+        self.max_response_bytes = max_response_bytes
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._registrations: dict[str, AgentAssetGatewayRegistration] = {}
@@ -197,15 +208,18 @@ class AgentAssetGateway:
                     return
 
                 try:
-                    payload = self._read_json_payload()
+                    payload = read_bounded_http_json(
+                        self, max_bytes=gateway.max_body_bytes
+                    )
                 except OSError:
                     self.close_connection = True
                     return
-                if payload is _HTTP_BODY_TOO_LARGE:
-                    return
-                if isinstance(payload, Exception):
+                except HTTPBodyError as exc:
+                    if exc.status == 413:
+                        self._write_empty(413)
+                        return
                     self._write_json(
-                        400, {"ok": False, "error": f"invalid JSON: {payload}"}
+                        exc.status, jsonrpc_error(None, -32700, exc.message)
                     )
                     return
 
@@ -250,28 +264,13 @@ class AgentAssetGateway:
                         return token
                 return ""
 
-            def _read_json_payload(self) -> typing.Any:
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                except ValueError:
-                    return ValueError("invalid Content-Length")
-                if length < 0:
-                    return ValueError("invalid Content-Length")
-                if length > MAX_HTTP_MCP_BODY_BYTES:
-                    self._write_empty(413)
-                    self.close_connection = True
-                    return _HTTP_BODY_TOO_LARGE
-                try:
-                    body = self.rfile.read(length).decode("utf-8")
-                    return json.loads(body) if body else {}
-                except TimeoutError:
-                    raise
-                except Exception as e:
-                    return e
-
             def _write_json(self, status: int, payload: typing.Any) -> None:
-                data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self.send_response(status)
+                response_status, data = encode_bounded_http_json(
+                    payload,
+                    status=status,
+                    max_bytes=gateway.max_response_bytes,
+                )
+                self.send_response(response_status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -319,6 +318,7 @@ class AgentAssetGateway:
             tools=AgentRunExternalTools(api, ctx),
             loop=asyncio.get_running_loop(),
             expires_at=time.monotonic() + max(1.0, ttl_seconds),
+            context=contextvars.copy_context(),
         )
         with self._lock:
             self._registrations[run_token] = registration
@@ -371,12 +371,13 @@ class AgentAssetGateway:
         if registration is None:
             return mcp_tool_error("A valid LangBot run_token is required")
 
-        future = asyncio.run_coroutine_threadsafe(
-            registration.tools.call_mcp_tool(name, arguments),
-            registration.loop,
-        )
         try:
-            return future.result(timeout=self.request_timeout)
+            return run_coroutine_in_context_threadsafe(
+                registration.tools.call_mcp_tool(name, arguments),
+                registration.loop,
+                registration.context,
+                self.request_timeout,
+            )
         except Exception as e:
             return mcp_tool_error(str(e))
 

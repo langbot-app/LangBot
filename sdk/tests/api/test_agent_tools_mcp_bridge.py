@@ -982,7 +982,10 @@ def test_agent_runtime_daemon_relay_round_trips_mcp_tools() -> None:
                         config.url,
                         data=json.dumps(message).encode("utf-8"),
                         method="POST",
-                        headers={"Content-Type": "application/json"},
+                        headers={
+                            "Content-Type": "application/json",
+                            **config.headers,
+                        },
                     )
                     with urllib.request.urlopen(request, timeout=10) as response:
                         return json.loads(response.read().decode("utf-8"))
@@ -1321,5 +1324,354 @@ def test_default_asset_gateway_raises_on_active_config_conflict_and_allows_idle_
             if gateway_module._default_gateway is not None:
                 gateway_module._default_gateway.stop()
                 gateway_module._default_gateway = None
+
+    asyncio.run(run_probe())
+
+
+def test_http_mcp_surfaces_enforce_bounds_chunked_batch_and_response_limits() -> None:
+    from langbot_plugin.api.agent_tools.mcp_protocol import MAX_MCP_BATCH_SIZE
+
+    def raw_post(
+        port: int,
+        path: str,
+        *,
+        headers: dict[str, str],
+        body: bytes = b"",
+    ) -> tuple[int, bytes]:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        try:
+            conn.putrequest("POST", path)
+            for key, value in headers.items():
+                conn.putheader(key, value)
+            conn.endheaders()
+            if body:
+                conn.send(body)
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        finally:
+            conn.close()
+
+    async def run_probe() -> None:
+        api = FakeRunAPI()
+        bridge = AgentRunMCPBridge.from_run_api(
+            api, _authorized_ctx(), max_response_bytes=256
+        )
+        gateway = AgentAssetGateway(max_response_bytes=256)
+        reg = gateway.register_run(api, _authorized_ctx(), token="gw-tok")
+
+        class DummyDaemon(AgentRuntimeDaemonClient):
+            async def run_job(self, job_id: str, payload: dict) -> None:
+                return None
+
+        daemon = DummyDaemon(url="ws://127.0.0.1:1", daemon_id="d1")
+        daemon.loop = asyncio.get_running_loop()
+        proxy = daemon.create_mcp_proxy("job-1", request_timeout=2)
+        proxy.max_response_bytes = 256
+        bridge.start()
+        proxy.start()
+        try:
+            assert bridge._server is not None
+            assert gateway._server is not None
+            assert proxy._server is not None
+            surfaces = [
+                (
+                    "bridge",
+                    bridge._server.server_address[1],
+                    "/mcp/http",
+                    {"Authorization": f"Bearer {bridge.token}"},
+                ),
+                (
+                    "gateway",
+                    gateway._server.server_address[1],
+                    "/mcp",
+                    {"Authorization": "Bearer gw-tok"},
+                ),
+                (
+                    "proxy",
+                    proxy._server.server_address[1],
+                    "/mcp",
+                    {"Authorization": f"Bearer {proxy.token}"},
+                ),
+            ]
+
+            for name, port, path, auth in surfaces:
+                # > 1 MiB body -> 413
+                status, _ = await asyncio.to_thread(
+                    raw_post,
+                    port,
+                    path,
+                    headers={**auth, "Content-Length": str(1024 * 1024 + 1)},
+                )
+                assert status == 413, name
+
+                # Negative Content-Length -> 400 JSON-RPC error object
+                status, raw = await asyncio.to_thread(
+                    raw_post,
+                    port,
+                    path,
+                    headers={**auth, "Content-Length": "-5"},
+                )
+                assert status == 400, name
+                err = json.loads(raw.decode("utf-8"))
+                assert isinstance(err["error"], dict) and err["error"]["code"] == -32700
+
+                # Non-integer Content-Length -> 400
+                status, _ = await asyncio.to_thread(
+                    raw_post,
+                    port,
+                    path,
+                    headers={**auth, "Content-Length": "abc"},
+                )
+                assert status == 400, name
+
+                # Transfer-Encoding: chunked -> 400
+                status, _ = await asyncio.to_thread(
+                    raw_post,
+                    port,
+                    path,
+                    headers={**auth, "Transfer-Encoding": "chunked"},
+                    body=b"0\r\n\r\n",
+                )
+                assert status == 400, name
+
+                # Malformed JSON -> 400 JSON-RPC error object
+                bad_json = b"{not-json"
+                status, raw = await asyncio.to_thread(
+                    raw_post,
+                    port,
+                    path,
+                    headers={
+                        **auth,
+                        "Content-Type": "application/json",
+                        "Content-Length": str(len(bad_json)),
+                    },
+                    body=bad_json,
+                )
+                assert status == 400, name
+                err = json.loads(raw.decode("utf-8"))
+                assert isinstance(err["error"], dict) and err["error"]["code"] == -32700
+
+            # LocalMCPProxy rejects unauthenticated POST with 401.
+            ping_bytes = json.dumps(
+                {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+            ).encode("utf-8")
+            status, raw = await asyncio.to_thread(
+                raw_post,
+                proxy._server.server_address[1],
+                "/mcp",
+                headers={
+                    "Content-Type": "application/json",
+                    "Content-Length": str(len(ping_bytes)),
+                },
+                body=ping_bytes,
+            )
+            assert status == 401
+            assert json.loads(raw.decode("utf-8"))["error"]["code"] == -32000
+
+            # Oversized batch (> MAX_MCP_BATCH_SIZE) -> -32600.
+            oversized_batch = [
+                {"jsonrpc": "2.0", "id": idx, "method": "ping"}
+                for idx in range(MAX_MCP_BATCH_SIZE + 1)
+            ]
+            batch_resp = await bridge.handle_http_mcp_request(oversized_batch)
+            assert batch_resp["error"]["code"] == -32600
+            gw_batch_resp = gateway.handle_http_mcp_request(oversized_batch)
+            assert gw_batch_resp["error"]["code"] == -32600
+
+            # Oversized response (> max_response_bytes=256) -> 413 on bridge & gateway.
+            list_bytes = json.dumps(
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+            ).encode("utf-8")
+            for _name, port, path, auth in surfaces[:2]:
+                status, raw = await asyncio.to_thread(
+                    raw_post,
+                    port,
+                    path,
+                    headers={
+                        **auth,
+                        "Content-Type": "application/json",
+                        "Content-Length": str(len(list_bytes)),
+                    },
+                    body=list_bytes,
+                )
+                assert status == 413
+                assert "response body too large" in raw.decode("utf-8")
+        finally:
+            proxy.stop()
+            reg.stop()
+            gateway.stop()
+            bridge.stop()
+
+    asyncio.run(run_probe())
+
+
+def test_http_timeout_cancels_underlying_tasks_and_cleans_pending_mcp() -> None:
+    async def run_probe() -> None:
+        bridge_cancelled = asyncio.Event()
+        gateway_cancelled = asyncio.Event()
+
+        class SlowAPI(FakeRunAPI):
+            def __init__(self, flag: asyncio.Event) -> None:
+                super().__init__()
+                self._flag = flag
+
+            async def call_tool(self, **kwargs):
+                try:
+                    await asyncio.sleep(10)
+                except asyncio.CancelledError:
+                    self._flag.set()
+                    raise
+
+        bridge = AgentRunMCPBridge.from_run_api(
+            SlowAPI(bridge_cancelled), _authorized_ctx(), request_timeout=0.15
+        )
+        gateway = AgentAssetGateway(request_timeout=0.15)
+        reg = gateway.register_run(
+            SlowAPI(gateway_cancelled), _authorized_ctx(), token="slow-tok"
+        )
+        bridge.start()
+        try:
+            call_body = json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "langbot_call_tool",
+                        "arguments": {"tool_name": "weather", "parameters": {}},
+                    },
+                }
+            ).encode("utf-8")
+
+            def post_json(url: str, headers: dict[str, str]) -> int:
+                req = urllib.request.Request(
+                    url,
+                    data=call_body,
+                    method="POST",
+                    headers={"Content-Type": "application/json", **headers},
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=2) as resp:
+                        return resp.status
+                except urllib.error.HTTPError as exc:
+                    code = exc.code
+                    exc.close()
+                    return code
+
+            bridge_cfg = bridge.http_mcp_server_config()
+            gw_cfg = reg.http_mcp_server_config()
+
+            bridge_status = await asyncio.to_thread(
+                post_json, bridge_cfg["url"], bridge_cfg["headers"]
+            )
+            assert bridge_status == 500
+            await asyncio.wait_for(bridge_cancelled.wait(), timeout=2)
+
+            gw_status = await asyncio.to_thread(
+                post_json, gw_cfg["url"], gw_cfg["headers"]
+            )
+            assert gw_status == 200
+            await asyncio.wait_for(gateway_cancelled.wait(), timeout=2)
+
+            # Daemon client request_mcp timeout cleans up _pending_mcp without leaking.
+            class StallingDaemon(AgentRuntimeDaemonClient):
+                async def _send(self, message: dict) -> None:
+                    return None
+
+            daemon = StallingDaemon(url="ws://127.0.0.1:1", daemon_id="stall")
+            daemon.loop = asyncio.get_running_loop()
+            with pytest.raises((TimeoutError, asyncio.TimeoutError)):
+                await asyncio.to_thread(
+                    daemon.request_mcp, "job-1", {"jsonrpc": "2.0", "id": 1}, 0.05
+                )
+            await asyncio.sleep(0.05)
+            assert daemon._pending_mcp == {}
+        finally:
+            reg.stop()
+            gateway.stop()
+            bridge.stop()
+
+    asyncio.run(run_probe())
+
+
+def test_mcp_bridge_and_gateway_propagate_and_isolate_contextvars() -> None:
+    import contextvars
+
+    marker: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+        "mcp_bridge_test_marker", default=None
+    )
+
+    class ContextRecordingAPI(FakeRunAPI):
+        async def call_tool(self, **kwargs):
+            return {"marker": marker.get(), "tool_name": kwargs["tool_name"]}
+
+    async def run_probe() -> None:
+        token_bridge = marker.set("bridge-run")
+        try:
+            bridge = AgentRunMCPBridge.from_run_api(
+                ContextRecordingAPI(), _authorized_ctx()
+            )
+            bridge.start()
+        finally:
+            marker.reset(token_bridge)
+
+        gateway = AgentAssetGateway()
+        token_a = marker.set("gateway-run-a")
+        try:
+            reg_a = gateway.register_run(
+                ContextRecordingAPI(), _authorized_ctx(), token="tok-a"
+            )
+        finally:
+            marker.reset(token_a)
+
+        token_b = marker.set("gateway-run-b")
+        try:
+            reg_b = gateway.register_run(
+                ContextRecordingAPI(), _authorized_ctx(), token="tok-b"
+            )
+        finally:
+            marker.reset(token_b)
+
+        try:
+            assert marker.get() is None
+
+            def call_tool(url: str, headers: dict[str, str]) -> dict:
+                payload = json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "langbot_call_tool",
+                            "arguments": {"tool_name": "weather", "parameters": {}},
+                        },
+                    }
+                ).encode("utf-8")
+                req = urllib.request.Request(
+                    url,
+                    data=payload,
+                    method="POST",
+                    headers={"Content-Type": "application/json", **headers},
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+
+            bridge_cfg = bridge.http_mcp_server_config()
+            res_bridge = await asyncio.to_thread(
+                call_tool, bridge_cfg["url"], bridge_cfg["headers"]
+            )
+            assert res_bridge["result"]["structuredContent"]["marker"] == "bridge-run"
+
+            cfg_a = reg_a.http_mcp_server_config()
+            cfg_b = reg_b.http_mcp_server_config()
+            res_a = await asyncio.to_thread(call_tool, cfg_a["url"], cfg_a["headers"])
+            res_b = await asyncio.to_thread(call_tool, cfg_b["url"], cfg_b["headers"])
+            assert res_a["result"]["structuredContent"]["marker"] == "gateway-run-a"
+            assert res_b["result"]["structuredContent"]["marker"] == "gateway-run-b"
+        finally:
+            reg_a.stop()
+            reg_b.stop()
+            gateway.stop()
+            bridge.stop()
 
     asyncio.run(run_probe())

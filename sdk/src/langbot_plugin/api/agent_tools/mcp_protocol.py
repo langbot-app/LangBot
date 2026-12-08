@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
+import contextvars
+import json
 import typing
+from http.server import BaseHTTPRequestHandler
 
 DEFAULT_MCP_PROTOCOL_VERSION = "2025-06-18"
+MAX_HTTP_MCP_BODY_BYTES = 1024 * 1024
+MAX_HTTP_MCP_RESPONSE_BYTES = 8 * 1024 * 1024
+MAX_MCP_BATCH_SIZE = 32
 SUPPORTED_MCP_PROTOCOL_VERSIONS: frozenset[str] = frozenset(
     {
         "2024-11-05",
@@ -32,6 +40,136 @@ class MCPMethodNotFoundError(Exception):
 
 class MCPInvalidParamsError(Exception):
     """Raised when JSON-RPC MCP method params are invalid."""
+
+
+class HTTPBodyError(Exception):
+    """Raised when an HTTP MCP request body violates framing or size bounds."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def read_bounded_http_json(
+    handler: BaseHTTPRequestHandler,
+    *,
+    max_bytes: int = MAX_HTTP_MCP_BODY_BYTES,
+) -> typing.Any:
+    """Read and parse a bounded JSON HTTP body, rejecting chunked or invalid framing."""
+    if handler.headers.get("Transfer-Encoding"):
+        handler.close_connection = True
+        raise HTTPBodyError(400, "Transfer-Encoding is not supported")
+
+    raw_length = handler.headers.get("Content-Length")
+    if raw_length is None:
+        length = 0
+    else:
+        try:
+            length = int(raw_length)
+        except ValueError as exc:
+            raise HTTPBodyError(400, "invalid Content-Length") from exc
+    if length < 0:
+        raise HTTPBodyError(400, "invalid Content-Length")
+    if length > max_bytes:
+        handler.close_connection = True
+        raise HTTPBodyError(413, "request body too large")
+
+    if length == 0:
+        return {}
+
+    raw = handler.rfile.read(length)
+    if len(raw) < length:
+        handler.close_connection = True
+        raise HTTPBodyError(400, "incomplete request body")
+
+    try:
+        body = raw.decode("utf-8")
+        return json.loads(body) if body else {}
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPBodyError(400, f"invalid JSON: {exc}") from exc
+
+
+def encode_bounded_http_json(
+    payload: typing.Any,
+    *,
+    status: int = 200,
+    max_bytes: int = MAX_HTTP_MCP_RESPONSE_BYTES,
+) -> tuple[int, bytes]:
+    """Encode a JSON HTTP response while enforcing a maximum response byte limit."""
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    if len(data) > max_bytes:
+        oversize = json.dumps(
+            jsonrpc_error(None, -32000, "response body too large"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+        return 413, oversize
+    return status, data
+
+
+def run_coroutine_in_context_threadsafe(
+    coro: typing.Coroutine[typing.Any, typing.Any, typing.Any],
+    loop: asyncio.AbstractEventLoop,
+    context: contextvars.Context,
+    timeout: float,
+) -> typing.Any:
+    """Run ``coro`` on ``loop`` inside ``context`` and cancel the task on timeout."""
+    result_future: concurrent.futures.Future[typing.Any] = concurrent.futures.Future()
+    task_holder: dict[str, asyncio.Task[typing.Any] | None] = {"task": None}
+
+    def _start() -> None:
+        if result_future.cancelled():
+            coro.close()
+            return
+        try:
+            task = context.run(asyncio.create_task, coro)
+        except Exception as exc:
+            coro.close()
+            if not result_future.done():
+                result_future.set_exception(exc)
+            return
+        task_holder["task"] = task
+
+        def _on_done(done_task: asyncio.Task[typing.Any]) -> None:
+            if result_future.done():
+                if not done_task.cancelled():
+                    done_task.exception()
+                return
+            try:
+                if done_task.cancelled():
+                    result_future.cancel()
+                else:
+                    exc = done_task.exception()
+                    if exc is not None:
+                        result_future.set_exception(exc)
+                    else:
+                        result_future.set_result(done_task.result())
+            except Exception as exc:
+                if not result_future.done():
+                    result_future.set_exception(exc)
+
+        task.add_done_callback(_on_done)
+
+    def _cancel_task() -> None:
+        task = task_holder["task"]
+        if task is not None and not task.done():
+            task.cancel()
+
+    try:
+        loop.call_soon_threadsafe(_start)
+    except RuntimeError:
+        coro.close()
+        raise
+
+    try:
+        return result_future.result(timeout=timeout)
+    except BaseException:
+        result_future.cancel()
+        try:
+            loop.call_soon_threadsafe(_cancel_task)
+        except RuntimeError:
+            pass
+        raise
 
 
 def negotiate_protocol_version(requested: typing.Any) -> str:
@@ -149,6 +287,12 @@ async def handle_mcp_payload(
     if isinstance(payload, list):
         if not payload:
             return jsonrpc_error(None, -32600, "Invalid request")
+        if len(payload) > MAX_MCP_BATCH_SIZE:
+            return jsonrpc_error(
+                None,
+                -32600,
+                f"Invalid request: batch size exceeds limit ({MAX_MCP_BATCH_SIZE})",
+            )
         responses: list[dict[str, typing.Any]] = []
         for item in payload:
             response = await handle_mcp_message(
@@ -228,6 +372,12 @@ def handle_mcp_payload_sync(
     if isinstance(payload, list):
         if not payload:
             return jsonrpc_error(None, -32600, "Invalid request")
+        if len(payload) > MAX_MCP_BATCH_SIZE:
+            return jsonrpc_error(
+                None,
+                -32600,
+                f"Invalid request: batch size exceeds limit ({MAX_MCP_BATCH_SIZE})",
+            )
         responses: list[dict[str, typing.Any]] = []
         for item in payload:
             response = handle_mcp_message_sync(
