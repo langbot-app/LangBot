@@ -211,7 +211,6 @@ class RepositoryTests(unittest.TestCase):
             ('build-fnos-fpk.yaml', 'build-fnos-fpk'),
             ('build-docker-image.yml', 'publish-docker-image'),
             ('publish-to-pypi.yml', 'build-and-publish'),
-            ('discord-release.yml', 'announce'),
         ):
             condition = workflow(filename)['jobs'][job]['if']
             self.assertIn("!startsWith(github.event.release.tag_name, 'plugins/')", condition)

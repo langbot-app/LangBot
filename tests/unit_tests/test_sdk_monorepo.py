@@ -53,7 +53,6 @@ def test_core_resolves_the_sdk_from_the_tree():
         ('build-fnos-fpk.yaml', 'build-fnos-fpk'),
         ('build-docker-image.yml', 'publish-docker-image'),
         ('publish-to-pypi.yml', 'build-and-publish'),
-        ('discord-release.yml', 'announce'),
     ],
 )
 def test_core_release_jobs_only_accept_core_tags(filename, job):
