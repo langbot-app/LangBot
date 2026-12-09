@@ -68,15 +68,13 @@ test('login preserves an explicit invitation email mismatch error', async ({
         code: 0,
         data: {
           invitation: {
-            uuid: 'mismatch-invitation',
-            workspace_uuid: 'workspace-playwright',
-            normalized_email: 'invited@example.com',
             role: 'viewer',
             status: 'pending',
+            expires_at: '2099-01-01T00:00:00',
           },
           workspace: {
-            uuid: 'workspace-playwright',
             name: 'Playwright Workspace',
+            slug: 'playwright-workspace',
           },
         },
         msg: 'ok',
@@ -142,15 +140,13 @@ test('an OAuth-only OSS instance registers the invited email with a local passwo
         code: 0,
         data: {
           invitation: {
-            uuid: 'oss-local-registration',
-            workspace_uuid: 'workspace-playwright',
-            normalized_email: 'invited@example.com',
             role: 'viewer',
             status: 'pending',
+            expires_at: '2099-01-01T00:00:00',
           },
           workspace: {
-            uuid: 'workspace-playwright',
             name: 'Playwright Workspace',
+            slug: 'playwright-workspace',
           },
         },
         msg: 'ok',
@@ -182,10 +178,8 @@ test('an OAuth-only OSS instance registers the invited email with a local passwo
   await expect(
     page.getByRole('button', { name: 'Login with LangBot Account' }),
   ).toHaveCount(0);
-  await expect(page.locator('#invite-email')).toHaveValue(
-    'invited@example.com',
-  );
-  await expect(page.locator('#invite-email')).toHaveAttribute('readonly', '');
+  await expect(page.locator('#invite-email')).toHaveValue('');
+  await page.locator('#invite-email').fill('invited@example.com');
   await expect(page.locator('#invite-password')).toBeVisible();
   await expect(page.locator('#invite-password-confirm')).toBeVisible();
   for (const inputId of ['invite-password', 'invite-password-confirm']) {
@@ -234,15 +228,13 @@ test('an authenticated OSS invitation requires logout before registration', asyn
         code: 0,
         data: {
           invitation: {
-            uuid: 'logout-invitation',
-            workspace_uuid: 'workspace-playwright',
-            normalized_email: 'invited@example.com',
             role: 'viewer',
             status: 'pending',
+            expires_at: '2099-01-01T00:00:00',
           },
           workspace: {
-            uuid: 'workspace-playwright',
             name: 'Playwright Workspace',
+            slug: 'playwright-workspace',
           },
         },
         msg: 'ok',
@@ -311,15 +303,13 @@ test('an authenticated Cloud Account can accept its invitation directly', async 
         code: 0,
         data: {
           invitation: {
-            uuid: 'cloud-invitation',
-            workspace_uuid: 'workspace-playwright',
-            normalized_email: 'invited@example.com',
             role: 'viewer',
             status: 'pending',
+            expires_at: '2099-01-01T00:00:00',
           },
           workspace: {
-            uuid: 'workspace-playwright',
             name: 'Playwright Workspace',
+            slug: 'playwright-workspace',
           },
         },
         msg: 'ok',

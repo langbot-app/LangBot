@@ -71,6 +71,21 @@ def _invitation_payload(invitation: WorkspaceInvitation) -> dict[str, typing.Any
     }
 
 
+def _invitation_preview_payload(invitation: WorkspaceInvitation) -> dict[str, typing.Any]:
+    return {
+        'role': invitation.role,
+        'status': invitation.status,
+        'expires_at': invitation.expires_at.isoformat(),
+    }
+
+
+def _workspace_preview_payload(workspace: Workspace) -> dict[str, typing.Any]:
+    return {
+        'name': workspace.name,
+        'slug': workspace.slug,
+    }
+
+
 @group.group_class('workspaces', '/api/v1/workspaces')
 class WorkspacesRouterGroup(group.RouterGroup):
     async def _run_in_workspace_uow(
@@ -551,8 +566,8 @@ class InvitationsRouterGroup(group.RouterGroup):
             )
             return self.success(
                 data={
-                    'invitation': _invitation_payload(invitation),
-                    'workspace': _workspace_payload(workspace),
+                    'invitation': _invitation_preview_payload(invitation),
+                    'workspace': _workspace_preview_payload(workspace),
                 }
             )
 

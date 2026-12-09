@@ -161,6 +161,8 @@ import type {
   MessageQuota,
   Workspace,
   WorkspaceInvitation,
+  WorkspaceInvitationPreview,
+  WorkspacePreview,
   WorkspaceInvitationDelivery,
   WorkspaceMembership,
   WorkspaceBootstrapResponse,
@@ -2541,9 +2543,10 @@ export class BackendClient extends BaseHttpClient {
     );
   }
 
-  public inspectWorkspaceInvitation(
-    token: string,
-  ): Promise<{ invitation: WorkspaceInvitation; workspace: Workspace }> {
+  public inspectWorkspaceInvitation(token: string): Promise<{
+    invitation: WorkspaceInvitationPreview;
+    workspace: WorkspacePreview;
+  }> {
     return this.post(
       '/api/v1/invitations/inspect',
       { token },

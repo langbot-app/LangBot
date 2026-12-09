@@ -463,12 +463,23 @@ class FuzzTests(unittest.TestCase):
                 return 404, {}, b'{"code":-1}'
             elif path.endswith('/invitations'):
                 if method == 'POST':
-                    invitations.append({'uuid': 'invite', 'normalized_email': body['email']})
+                    invitations.append(
+                        {
+                            'uuid': 'invite',
+                            'normalized_email': body['email'],
+                            'role': body['role'],
+                            'status': 'pending',
+                            'expires_at': '2099-01-01T00:00:00',
+                        }
+                    )
                     result = {'invitation': invitations[0], 'token': 'test-only', 'delivery': {'status': 'link_only'}}
                 else:
                     result = {'invitations': invitations}
             elif path == '/api/v1/invitations/inspect':
-                result = {'invitation': invitations[0]}
+                result = {
+                    'invitation': {key: invitations[0][key] for key in ('role', 'status', 'expires_at')},
+                    'workspace': {'name': 'Test Workspace', 'slug': 'test-workspace'},
+                }
             elif path.endswith('/invitations/invite'):
                 invitations.clear()
                 result = {'invitation': {'status': 'revoked'}}

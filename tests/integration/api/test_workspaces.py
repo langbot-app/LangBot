@@ -504,8 +504,12 @@ async def test_owner_invites_second_account_and_secret_is_not_persisted(workspac
     )
     assert inspect_response.status_code == 200
     inspected = (await inspect_response.get_json())['data']
-    assert inspected['workspace']['uuid'] == workspace_uuid
-    assert inspected['invitation']['normalized_email'] == 'member@example.com'
+    assert set(inspected['workspace']) == {'name', 'slug'}
+    assert inspected['workspace'] == {key: current['workspace'][key] for key in ('name', 'slug')}
+    assert set(inspected['invitation']) == {'role', 'status', 'expires_at'}
+    assert inspected['invitation']['role'] == 'viewer'
+    assert inspected['invitation']['status'] == 'pending'
+    assert inspected['invitation']['expires_at']
 
     accept_response = await client.post(
         '/api/v1/invitations/accept',

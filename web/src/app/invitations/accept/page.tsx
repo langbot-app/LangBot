@@ -17,8 +17,8 @@ import { Input } from '@/components/ui/input';
 import { LanguageSelector } from '@/components/ui/language-selector';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
 import type {
-  Workspace,
-  WorkspaceInvitation,
+  WorkspacePreview,
+  WorkspaceInvitationPreview,
 } from '@/app/infra/entities/workspace';
 import {
   backendClient,
@@ -30,8 +30,8 @@ import {
 } from '@/app/infra/http';
 
 type InvitationView = {
-  invitation: WorkspaceInvitation;
-  workspace: Workspace;
+  invitation: WorkspaceInvitationPreview;
+  workspace: WorkspacePreview;
 };
 
 const TERMINAL_INVITATION_ERROR_CODES = new Set([
@@ -89,6 +89,7 @@ export default function AcceptInvitationPage() {
     'loading' | 'ready' | 'submitting' | 'success' | 'error'
   >('loading');
   const [errorMessage, setErrorMessage] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [invitationRegistrationEnabled, setInvitationRegistrationEnabled] =
@@ -109,6 +110,7 @@ export default function AcceptInvitationPage() {
   useEffect(() => {
     setStatus('loading');
     setView(null);
+    setEmail('');
     setErrorMessage('');
     const invitationToken = captureInvitationTokenFromFragment();
     const deferredErrorCode = new URLSearchParams(window.location.search).get(
@@ -218,6 +220,10 @@ export default function AcceptInvitationPage() {
 
   function registerAndAccept() {
     if (!view) return;
+    if (!email.trim()) {
+      setErrorMessage(t('common.invalidEmail'));
+      return;
+    }
     if (password.length < 8) {
       setErrorMessage(t('workspace.passwordMinimum'));
       return;
@@ -227,7 +233,7 @@ export default function AcceptInvitationPage() {
       return;
     }
     void finishAcceptance({
-      email: view.invitation.normalized_email,
+      email,
       password,
     });
   }
@@ -354,8 +360,10 @@ export default function AcceptInvitationPage() {
                       <Mail className="absolute left-3 top-3 size-4 text-muted-foreground" />
                       <Input
                         id="invite-email"
-                        value={view.invitation.normalized_email}
-                        readOnly
+                        type="email"
+                        value={email}
+                        onChange={(event) => setEmail(event.target.value)}
+                        placeholder={t('common.enterEmail')}
                         className="pl-10"
                       />
                     </div>

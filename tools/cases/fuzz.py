@@ -573,7 +573,8 @@ def offline_invitation(client, path):
         require(created['delivery']['status'] == 'link_only', 'Unexpected invitation delivery')
         inspected = client.api('POST', '/api/v1/invitations/inspect', {'token': token})
         require(
-            inspected['invitation'] == created['invitation'] and inspected['invitation']['normalized_email'] == email,
+            inspected['invitation'] == {key: created['invitation'][key] for key in ('role', 'status', 'expires_at')}
+            and set(inspected['workspace']) == {'name', 'slug'},
             'Invitation inspection differs from the issued invitation',
         )
     finally:
