@@ -251,6 +251,11 @@ def verify_tree(root, entries, limit, quota, max_entries):
     validate(actual, quota=quota, max_entries=max_entries)
     if actual != entries:
         raise ValueError("Target workspace already exists and differs from checkpoint")
+    stage = root.with_suffix(".checkpoint-staging")
+    if (stage / "publishing").is_file():
+        # The final page holds the owner lock through rename. A surviving marker
+        # therefore belongs to a completed/interrupted final install, not a live transfer.
+        discard_stage(root, None)
 
 
 def discard_stage(root, attempt):
@@ -311,5 +316,6 @@ def hydrate(root: Path, payload, limit, quota, max_entries, attempt, first, last
         ):
             if entry["kind"] == "directory":
                 (staging / entry["path"]).chmod(entry["mode"])
+        (stage / "publishing").touch()
         os.rename(staging, root)
     discard_stage(root, attempt)
