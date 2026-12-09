@@ -425,6 +425,7 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.GET_SESSION.value,
             LangBotToBoxAction.GET_SESSIONS.value,
             LangBotToBoxAction.DELETE_SESSION.value,
+            LangBotToBoxAction.FINISH_DURABLE_TURN.value,
             LangBotToBoxAction.DELETE_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.GET_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.START_MANAGED_PROCESS.value,
@@ -793,6 +794,15 @@ class BoxServerHandler(Handler):
             physical_session_id = self._session_id(data["session_id"])
             await self._runtime.delete_session(physical_session_id)
             return ActionResponse.success({"deleted": data["session_id"]})
+
+        @self.action(LangBotToBoxAction.FINISH_DURABLE_TURN)
+        async def finish_durable_turn(data: dict[str, Any]) -> ActionResponse:
+            suspended = await self._runtime.finish_durable_turn(
+                self._session_id(data["session_id"]),
+                data["session_generation"],
+                data["turn_id"],
+            )
+            return ActionResponse.success({"suspended": suspended})
 
         @self.action(LangBotToBoxAction.DELETE_DURABLE_WORKSPACE)
         async def delete_durable_workspace(data: dict[str, Any]) -> ActionResponse:

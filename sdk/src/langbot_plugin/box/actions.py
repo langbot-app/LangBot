@@ -23,6 +23,7 @@ class LangBotToBoxAction(ActionType):
     GET_SESSION = "box_get_session"
     GET_SESSIONS = "box_get_sessions"
     DELETE_SESSION = "box_delete_session"
+    FINISH_DURABLE_TURN = "box_finish_durable_turn"
     DELETE_DURABLE_WORKSPACE = "box_delete_durable_workspace"
     GET_DURABLE_WORKSPACE = "box_get_durable_workspace"
     START_MANAGED_PROCESS = "box_start_managed_process"

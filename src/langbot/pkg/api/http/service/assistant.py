@@ -911,7 +911,9 @@ class AssistantService:
         attachments = _validate_attachments(attachments)
         if self._slots.locked():
             raise AssistantError('busy', 429)
-        async with self._slots:
+        box = getattr(self.ap, 'box_service', None)
+        sandbox_turn = box.assistant.turn() if box is not None else contextlib.nullcontext()
+        async with self._slots, sandbox_turn:
             conversation = await self._current(context, conversation_id)
             investigation_paused = conversation['error'] in {'round_limit', 'no_progress', 'time_budget'}
             model_error = conversation['error'] in {

@@ -526,6 +526,25 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             action_context=action_context,
         )
 
+    async def finish_durable_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+    ) -> bool:
+        result = await self._call(
+            LangBotToBoxAction.FINISH_DURABLE_TURN,
+            {
+                "session_id": session_id,
+                "session_generation": generation,
+                "turn_id": turn_id,
+            },
+            timeout=30.0,
+            action_context=action_context,
+        )
+        return result["suspended"]
+
     async def delete_durable_workspace(
         self, spec: BoxSpec, action_context: ActionContext | None = None
     ) -> None:
@@ -549,9 +568,13 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     async def create_session(
         self, spec: BoxSpec, action_context: ActionContext | None = None
     ) -> dict:
+        data = spec.model_dump(mode="json")
+        # Older peers reject unknown spec fields; only an opted-in create carries this ID.
+        if spec.durable_turn_id:
+            data["durable_turn_id"] = spec.durable_turn_id
         return await self._call(
             LangBotToBoxAction.CREATE_SESSION,
-            spec.model_dump(mode="json"),
+            data,
             # Backend session startup may run a full sandbox/container create
             # path. The Docker backend itself allows up to 30s, so the RPC
             # client must wait longer than the backend's own operation limit.
