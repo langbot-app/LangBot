@@ -10,6 +10,8 @@ on:
       - 'src/langbot/pkg/api/http/controller/groups/skills.py'
       - 'sdk/src/langbot_plugin/box/**'
       - 'tests/e2e/box_short_task_*.py'
+      - 'tests/e2e/test_skill_network_runtime.py'
+      - 'tests/unit_tests/box/test_stateless_skill_routing.py'
       - 'scripts/probes/box_short_task.py'
 
 permissions:
@@ -53,6 +55,12 @@ jobs:
           docker pull python:3.12-alpine
           uv sync --dev --frozen
           uv pip install --no-deps -e ./sdk
+      - name: Verify stateless Skill admission and routing
+        run: |
+          mkdir -p results
+          .venv/bin/python -m pytest tests/unit_tests/box/test_stateless_skill_routing.py \
+            -q --junitxml=results/routing.xml
+          .venv/bin/python tools/verify_junit.py results/routing.xml
       - name: Measure SDK starts and run authenticated short tasks
         env:
           LANGBOT_PERSISTENCE_CORE_POSTGRES_URL: postgresql+asyncpg://postgres:local-short-task-test@127.0.0.1:5432/short_skill

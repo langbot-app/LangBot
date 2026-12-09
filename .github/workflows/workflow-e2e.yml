@@ -9,6 +9,8 @@ on:
       - 'src/langbot/pkg/api/http/controller/groups/workflows/**'
       - 'src/langbot/pkg/api/application/workflow_operations.py'
       - 'src/langbot/pkg/schedule/**'
+      - 'src/langbot/pkg/persistence/databases/sqlite.py'
+      - 'tests/integration/persistence/test_sqlite_concurrency.py'
       - 'tests/unit_tests/workflow/**'
       - 'tests/unit_tests/platform/test_workflow_routing.py'
       - 'tests/integration/persistence/test_workflow_migration.py'
