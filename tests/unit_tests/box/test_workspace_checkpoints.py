@@ -379,3 +379,49 @@ def test_capture_pages_scan_once_and_reject_a_changed_tree(tmp_path, monkeypatch
         assert completed is None and same_entries == entries
         assert set(later).isdisjoint(sent) and len(later) == 2
     assert scanned == 1
+
+
+def test_matching_restore_reclaims_finished_stage_but_preserves_inflight_pages(tmp_path, monkeypatch):
+    from langbot_plugin.box import workspace_checkpoint as codec
+
+    source, target = tmp_path / 'source', tmp_path / 'target'
+    source.mkdir()
+    (source / 'note').write_bytes(b'first')
+    limit = 65536
+    packet = codec.capture(source, set(), limit, limit, 12)
+    manifest, _ = codec.decode(packet, limit, limit, 12)
+
+    def lost_after_install(*args):
+        raise RuntimeError('simulated stop after rename')
+
+    with monkeypatch.context() as fault:
+        fault.setattr(codec, 'discard_stage', lost_after_install)
+        with pytest.raises(RuntimeError, match='stop after rename'):
+            codec.hydrate(target, packet, limit, limit, 12, 'first', True, True)
+    stage = target.with_suffix('.checkpoint-staging')
+    assert stage.is_dir() and (target / 'note').read_bytes() == b'first'
+    codec.verify_tree(target, manifest, limit, limit, 12)
+    assert not stage.exists()
+    codec.hydrate(target, packet, limit, limit, 12, 'other', True, False)
+    codec.verify_tree(target, manifest, limit, limit, 12)
+    assert (stage / 'attempt').read_text() == 'other'
+
+
+def test_writer_identity_publication_can_retry_after_interruption(tmp_path, monkeypatch):
+    from langbot_plugin.box import workspace_checkpoint as codec
+
+    from pathlib import Path
+
+    stamp = tmp_path / 'writer'
+    with monkeypatch.context() as fault:
+
+        def interrupt(source, destination):
+            assert len(Path(source).read_text()) == 32
+            raise OSError('interrupted before publication')
+
+        fault.setattr(codec.os, 'link', interrupt)
+        with pytest.raises(OSError, match='interrupted before publication'):
+            codec.read_writer(stamp)
+    assert not stamp.exists()
+    writer = codec.read_writer(stamp)
+    assert len(writer) == 32 and codec.read_writer(stamp) == writer
