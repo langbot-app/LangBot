@@ -575,11 +575,20 @@ class AgentRunExternalTools:
 
     @agent_tool(
         name="langbot_acquire_box",
-        description="Create or reuse a sandbox by reuse_key. Honor required_reuse_key from status. Reusing an existing Box is allowed when capacity is full. Bind the returned Box before using sandbox tools.",
+        description=(
+            "Create or reuse a sandbox. reuse_key is optional; when omitted, the "
+            "status-provided required key or the current run id is used. Reusing an "
+            "existing Box is allowed when capacity is full. Bind the returned Box "
+            "before using sandbox tools."
+        ),
         args_model=BoxAcquireRequest,
     )
     async def acquire_box(self, args: BoxAcquireRequest):
-        return await self.api.acquire_box(args.reuse_key, options=args.options)
+        reuse_key = args.reuse_key
+        if not reuse_key:
+            status = await self.api.get_box_status()
+            reuse_key = status.required_reuse_key or f"run-{self.ctx.run_id}"
+        return await self.api.acquire_box(reuse_key, options=args.options)
 
     @agent_tool(
         name="langbot_bind_box",

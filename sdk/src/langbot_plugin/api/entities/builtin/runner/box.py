@@ -39,6 +39,6 @@ class BoxFile(pydantic.BaseModel):
 
 
 class BoxAcquireRequest(pydantic.BaseModel):
-    reuse_key: str = pydantic.Field(min_length=1, max_length=1024)
+    reuse_key: str | None = pydantic.Field(default=None, max_length=1024)
     options: dict[str, Any] = pydantic.Field(default_factory=dict)
     model_config = pydantic.ConfigDict(extra="forbid")

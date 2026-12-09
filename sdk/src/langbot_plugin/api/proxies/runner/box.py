@@ -35,8 +35,12 @@ class RunnerBoxAPIMixin:
         return [BoxSession.model_validate(item) for item in result["items"]]
 
     async def acquire_box(
-        self, reuse_key: str, options: dict | None = None
+        self, reuse_key: str | None = None, options: dict | None = None
     ) -> BoxSession:
+        """Acquire a Box, deriving a stable run-scoped key when none is given."""
+        if not reuse_key:
+            status = await self.get_box_status()
+            reuse_key = status.required_reuse_key or f"run-{self.run_id}"
         return BoxSession.model_validate(
             await self._box_call(
                 Action.ACQUIRE_BOX, reuse_key=reuse_key, options=options or {}

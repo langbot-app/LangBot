@@ -55,6 +55,30 @@ async def test_context_box_operations_carry_run_and_explicit_file_refs():
 
 
 @pytest.mark.asyncio
+async def test_context_acquire_box_derives_run_key_when_omitted():
+    ctx = create_mock_context()
+    handler = MagicMock()
+    handler.call_action = AsyncMock(
+        side_effect=[
+            {"available": True, "enabled": True, "required_reuse_key": None},
+            {"id": "box", "status": "ready"},
+        ]
+    )
+    proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
+
+    await proxy.acquire_box()
+
+    assert handler.call_action.await_args_list[-1].args[:2] == (
+        Action.ACQUIRE_BOX,
+        {
+            "run_id": ctx.run_id,
+            "reuse_key": f"run-{ctx.run_id}",
+            "options": {},
+        },
+    )
+
+
+@pytest.mark.asyncio
 async def test_resource_api_without_invocation_does_not_invent_a_run():
     handler = MagicMock()
     handler.call_action = AsyncMock(return_value={"items": []})
