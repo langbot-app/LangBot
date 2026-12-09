@@ -177,7 +177,7 @@ class AssistantSandbox:
         async with self._lock(context):
             return await self._transfer_checkpoint(context, restore=restore)
 
-    async def _transfer_checkpoint(self, context, *, restore, only_if_dirty=False):
+    async def _transfer_checkpoint(self, context, *, restore, only_if_dirty=False, expected_revision=None):
         from .checkpoints import WorkspaceCheckpoints
 
         execution, spec = await self._spec(context)
@@ -192,7 +192,7 @@ class AssistantSandbox:
 
         store = WorkspaceCheckpoints(self.ap)
         if restore:
-            return await store.restore(execution, spec, transfer)
+            return await store.restore(execution, spec, transfer, expected_revision=expected_revision)
         writer, info = await transfer(spec, identity=True)
         if only_if_dirty:
             _, head = await store.current(execution)
@@ -383,7 +383,7 @@ class AssistantSandbox:
                 ):
                     raise BoxValidationError('A different Runtime owns this checkpoint. Explicit restore is required')
                 if not kept.get('exists'):
-                    await self._transfer_checkpoint(context, restore=True)
+                    await self._transfer_checkpoint(context, restore=True, expected_revision=head['revision'])
         service = RunnerBoxService(self.box)
         item = await self.box.create_session(
             execution,
