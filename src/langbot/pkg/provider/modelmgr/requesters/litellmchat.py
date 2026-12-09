@@ -2063,7 +2063,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 custom_llm_provider=args.get('custom_llm_provider'),
                 api_base=args.get('api_base'),
             )[1]
-            if provider == 'openai':
+            if provider == 'openai' and not args.get('azure'):
                 retries = args.get('max_retries')
                 if retries is None:
                     retries = args.get('num_retries')

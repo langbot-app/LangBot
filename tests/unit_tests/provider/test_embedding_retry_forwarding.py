@@ -75,6 +75,19 @@ async def test_other_embedding_providers_keep_native_client(monkeypatch, provide
 
 
 @pytest.mark.asyncio
+async def test_azure_embedding_override_keeps_native_client(monkeypatch):
+    adapter = litellmchat.LiteLLMRequester(Mock(), {'custom_llm_provider': 'openai'})
+    embedding = AsyncMock(return_value=SimpleNamespace(data=[], usage=None))
+    monkeypatch.setattr(litellmchat, 'aembedding', embedding)
+    client = object()
+
+    await adapter.invoke_embedding(MockRuntimeEmbeddingModel(), ['hello'], extra_args={'azure': True, 'client': client})
+
+    assert embedding.await_args.kwargs['azure'] is True
+    assert embedding.await_args.kwargs['client'] is client
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('status', [200, 429, 503])
 @pytest.mark.parametrize('encoding_format', [None, 'float'])
 async def test_real_litellm_embedding_adapter_preserves_zero_sdk_retries(monkeypatch, status, encoding_format):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List
 
 from qdrant_client import AsyncQdrantClient, models
@@ -21,6 +22,9 @@ def _build_qdrant_filter(filter_dict: dict[str, Any]) -> models.Filter:
     must_not: list[models.Condition] = []
 
     for field, op, value in triples:
+        operands = value if op in ('$in', '$nin') else (value,)
+        if any(isinstance(item, float) and not math.isfinite(item) for item in operands):
+            raise ValueError(f'Qdrant filter {field} {op} requires finite float values')
         if op in ('$eq', '$ne'):
             (must if op == '$eq' else must_not).append(_qdrant_equality(field, value))
         elif op in ('$in', '$nin'):

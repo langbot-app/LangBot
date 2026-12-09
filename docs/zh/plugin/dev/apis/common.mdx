@@ -796,7 +796,7 @@ deleted = await self.plugin.vector_delete(
 <Info>
 `filters` 参数支持 Chroma 风格的 `where` 语法进行元数据过滤。多个顶层键之间为 AND 关系。支持的运算符：`$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$nin`。
 
-Chroma 对同一字段上的多个运算符也使用 AND 连接。Chroma 和 Valkey Search 中，空 `$in` 列表不匹配任何记录，空 `$nin` 列表不增加限制。在 Chroma 中，如果删除过滤条件匹配全部记录（例如只包含一个空 `$nin`），则会删除集合中的所有向量。Qdrant 对浮点数的相等和成员判断使用数值比较。 Valkey Search 的按过滤条件删除仍要求至少有一个可用条件。
+Chroma 对同一字段上的多个运算符也使用 AND 连接。在 Chroma 和 Valkey Search 中，空的 `$in` 列表不匹配任何记录，空的 `$nin` 列表不增加限制。在 Chroma 中，`{}` 和 `{"file_id": {"$nin": []}}` 在搜索和列出记录时均匹配全部记录。使用这两种过滤条件时，`delete_by_filter` 会返回 `0` 并保留所有记录。Valkey Search 按条件删除时也要求至少有一个有效条件。Qdrant 使用数值比较判断浮点数是否相等或属于给定列表，并拒绝过滤条件中的非有限浮点数。
 
 ```python
 # 隐式 $eq

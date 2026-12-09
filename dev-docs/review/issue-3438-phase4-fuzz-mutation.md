@@ -15,7 +15,7 @@ No sockets, providers or remote services were used.
 | Fresh OSS Workspace journey (account creation and login with real SQLite) | **1 passed, 72 warnings in 22.37s** |
 | Vector mutation baseline | **21 passed** |
 | AST mutation audit | **5 generated, 5 executed, 5 killed, 0 survived**, no timeouts/errors |
-| Ruff check and format check (three new Python files) | Passed; mutation script is 147 lines |
+| Ruff check and format check (three new Python files) | Passed |
 
 Ruff lint and format checks also passed on both Python files touched by the fix.
 
@@ -83,7 +83,7 @@ leaks were observed. Multi-engine/process contention and PostgreSQL are untested
 
 ## Targeted mutation audit
 
-The stdlib-only script walks AST nodes and generates one change at a time:
+The original Phase 4 script walked AST nodes and generated one change at a time:
 comparison boundaries (`==`/`!=`, `<`/`<=`, `>`/`>=`, and membership), `and`/`or`,
 removal of `not`, and boolean constants. Each candidate runs in a disposable
 symlink overlay with a private target module on PYTHONPATH. The original target
@@ -107,6 +107,8 @@ independent pytest process. Total baseline plus mutant subprocess time was about
 This is a bounded mutation audit, not proof that all high-risk boundary mutations
 or all vector behavior are covered. No test changes were needed in the existing
 vector suite.
+
+For new audits, use the repository’s [mutation runner](../../tools/runners/mutation_audit.py). It writes `mutation-report.json` and `mutation-report.md`. The table above records the original Phase 4 run.
 
 ## Reproduction and sandbox adaptation
 
@@ -137,9 +139,9 @@ Linux environments with working thread wakeups should run without it.
 PYTHONPATH=/tmp/issue-3438-phase4-env .venv/bin/pytest tests/unit_tests/api/test_api_contract_fuzz_hypothesis.py tests/unit_tests/persistence/test_skewed_load_guard.py -q
 PYTHONPATH=/tmp/issue-3438-phase4-env .venv/bin/pytest tests/unit_tests/api/test_user_reset_password.py tests/unit_tests/api/test_passkey_edition_gate.py tests/unit_tests/api/test_user_mcp_boundaries.py -q
 PYTHONPATH=/tmp/issue-3438-phase4-env .venv/bin/pytest tests/integration/api/test_fresh_oss_workspace_journey.py -q
-.venv/bin/python scripts/targeted_mutation_check.py --target src/langbot/pkg/vector/filter_utils.py --test-cmd '.venv/bin/pytest tests/unit_tests/vector/test_filter_utils.py -q' --output /tmp/issue-3438-phase4-mutation
-.venv/bin/ruff check src/langbot/pkg/api/http/controller/groups/user.py scripts/targeted_mutation_check.py tests/unit_tests/api/test_api_contract_fuzz_hypothesis.py tests/unit_tests/persistence/test_skewed_load_guard.py
-.venv/bin/ruff format --check src/langbot/pkg/api/http/controller/groups/user.py scripts/targeted_mutation_check.py tests/unit_tests/api/test_api_contract_fuzz_hypothesis.py tests/unit_tests/persistence/test_skewed_load_guard.py
+.venv/bin/python -m tools.runners.mutation_audit --target src/langbot/pkg/vector/filter_utils.py --test-cmd '.venv/bin/pytest tests/unit_tests/vector/test_filter_utils.py -q' --output /tmp/issue-3438-phase4-mutation
+.venv/bin/ruff check src/langbot/pkg/api/http/controller/groups/user.py tests/unit_tests/api/test_api_contract_fuzz_hypothesis.py tests/unit_tests/persistence/test_skewed_load_guard.py
+.venv/bin/ruff format --check src/langbot/pkg/api/http/controller/groups/user.py tests/unit_tests/api/test_api_contract_fuzz_hypothesis.py tests/unit_tests/persistence/test_skewed_load_guard.py
 ```
 
 Local evidence: `/tmp/issue-3438-phase4-pytest.log` and

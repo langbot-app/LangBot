@@ -407,22 +407,9 @@ class ChromaVectorDatabase(VectorDatabase):
 
     async def delete_by_filter(self, collection: str, filter: dict[str, Any]) -> int:
         where, matches_nothing = _build_chroma_where(filter)
-        if matches_nothing:
+        if matches_nothing or where is None:
             return 0
         col = await self.get_or_create_collection(collection)
-        if where is None:
-            # Chroma requires a selector for delete. Keep the collection and
-            # remove its records in client-supported batches.
-            ids = (await asyncio.to_thread(col.get, include=[]))['ids']
-            if not ids:
-                return 0
-            batch_size = await asyncio.to_thread(self.client.get_max_batch_size)
-            for start in range(0, len(ids), batch_size):
-                batch = ids[start : start + batch_size]
-                await asyncio.to_thread(col.delete, ids=batch)
-                if self._fts.available:
-                    await asyncio.to_thread(self._fts.delete_by_ids, collection, batch)
-            return len(ids)
 
         matching_ids: list[str] = []
         if self._fts.available:

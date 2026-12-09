@@ -32,7 +32,7 @@ from langbot.pkg.vector.vdbs.pgvector_db import (
     PgVectorScope,
     _build_pg_conditions,
 )
-from langbot.pkg.vector.vdbs.qdrant import QdrantVectorDatabase
+from langbot.pkg.vector.vdbs.qdrant import QdrantVectorDatabase, _build_qdrant_filter
 from langbot.pkg.vector.vdbs.valkey_search import ValkeySearchVectorDatabase
 
 FAST = settings(max_examples=20, deadline=None, derandomize=True)
@@ -160,8 +160,10 @@ async def exercise(db, rows, raw, operation='all'):
             assert {item['id'] for item in items} == expected
             assert total == -1 or total == len(expected)
         if operation in ('all', 'delete'):
-            # None is a query-only shape; {} exercises canonical match-all deletion.
-            await db.delete_by_filter(collection, raw or {})
+            deleted = await db.delete_by_filter(collection, raw or {})
+            if isinstance(db, ChromaVectorDatabase) and all(cond == {'$nin': []} for cond in (raw or {}).values()):
+                assert deleted == 0
+                expected = set()
             items, _ = await db.list_by_filter(collection, limit=len(rows) + 1)
             assert {item['id'] for item in items} == set(ids) - expected
     finally:
@@ -203,9 +205,17 @@ def test_canonical_edge_shapes(backend, operation, raw):
     run_async(exercise(backend, [{'file_id': 0}], raw, operation))
 
 
-@pytest.mark.parametrize('raw', [None, {}])
-def test_match_all_delete(backend, raw):
-    run_async(exercise(backend, [{'file_id': '0'}], raw, 'delete'))
+@pytest.mark.parametrize('raw', [{}, {'file_id': {'$nin': []}}])
+def test_match_all_filters(backend, raw):
+    run_async(exercise(backend, [{'file_id': 'a'}, {'file_id': 'b'}], raw))
+
+
+@pytest.mark.parametrize('op', OPS)
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), float('-inf')])
+def test_qdrant_rejects_non_finite_float(op, value):
+    operand = [1, value] if op in ('$in', '$nin') else value
+    with pytest.raises(ValueError, match='finite'):
+        _build_qdrant_filter({'score': {op: operand}})
 
 
 @pytest.mark.parametrize('op', ['$ne', '$nin'])
