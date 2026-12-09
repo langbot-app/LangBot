@@ -1,0 +1,84 @@
+dev-docs/review/issue-3438-filter-hypothesis.md
+  h_646b9ba2de3fc4 1-93
+dev-docs/review/issue-3438-phase2-state-machines.md
+  h_646b9ba2de3fc4 1-48
+dev-docs/review/issue-3438-phase3-faults-rag.md
+  h_646b9ba2de3fc4 1-187
+dev-docs/review/issue-3438-phase4-fuzz-mutation.md
+  h_646b9ba2de3fc4 1-17,18,19-85,86,87-110,111-112,113-141,142-144,145-151
+docs/en/plugin/dev/apis/common.mdx
+  h_646b9ba2de3fc4 799,800
+docs/ja/plugin/dev/apis/common.mdx
+  h_646b9ba2de3fc4 799,800
+docs/zh/plugin/dev/apis/common.mdx
+  h_646b9ba2de3fc4 799,800
+src/langbot/pkg/agent/runner/run_ledger_store.py
+  h_646b9ba2de3fc4 674-677
+src/langbot/pkg/api/http/controller/groups/user.py
+  h_646b9ba2de3fc4 125-129,140-141
+src/langbot/pkg/cloud/quota_warning.py
+  h_646b9ba2de3fc4 143
+src/langbot/pkg/provider/modelmgr/requesters/litellmchat.py
+  h_646b9ba2de3fc4 27,38-53,2051-2054,2061-2065,2066,2067-2099
+src/langbot/pkg/vector/vdbs/chroma.py
+  h_646b9ba2de3fc4 12,27-51,161-163,167,170,174,409,410,411,413,416,418,431-433,440-441,459
+src/langbot/pkg/vector/vdbs/qdrant.py
+  h_646b9ba2de3fc4 3,12-17,25-27,28-37
+src/langbot/pkg/vector/vdbs/valkey_search.py
+  h_646b9ba2de3fc4 286-289,305,310,326-327,331-332,494-496,678-680,707-709,715
+tests/unit_tests/agent/test_async_state_machines_hypothesis.py
+  h_646b9ba2de3fc4 1-818
+tests/unit_tests/api/test_api_contract_fuzz_hypothesis.py
+  h_646b9ba2de3fc4 1-209
+tests/unit_tests/persistence/test_skewed_load_guard.py
+  h_646b9ba2de3fc4 1-110
+tests/unit_tests/provider/test_embedding_retry_forwarding.py
+  h_646b9ba2de3fc4 1-76,77-89,90-141
+tests/unit_tests/provider/test_mock_llm_fault_amplification.py
+  h_646b9ba2de3fc4 1-276
+tests/unit_tests/rag/test_rag_edge_files_hypothesis.py
+  h_646b9ba2de3fc4 1-170
+tests/unit_tests/vector/test_vdb_filter_hypothesis.py
+  h_646b9ba2de3fc4 1-34,35,36-162,163-166,167-207,208-218,219-420
+dev-docs/event-based-agents/adapters/http_bot.md
+  h_646b9ba2de3fc4 14-17
+dev-docs/review/issue-3438-round2-box-blindspots.md
+  h_646b9ba2de3fc4 1-22
+dev-docs/review/issue-3438-round2-faults-webhook.md
+  h_646b9ba2de3fc4 1-92
+docs/en/usage/platforms/http-bot.mdx
+  h_646b9ba2de3fc4 66
+docs/ja/usage/platforms/http-bot.mdx
+  h_646b9ba2de3fc4 66
+docs/zh/usage/platforms/http-bot.mdx
+  h_646b9ba2de3fc4 66
+src/langbot/pkg/box/service.py
+  h_646b9ba2de3fc4 19,927,953-954
+src/langbot/pkg/box/workspace.py
+  h_646b9ba2de3fc4 126,129-132
+src/langbot/pkg/platform/adapters/http_bot/adapter.py
+  h_646b9ba2de3fc4 3,10,15,50-88
+tests/unit_tests/box/test_box_lifecycle_state_machine_hypothesis.py
+  h_646b9ba2de3fc4 1-326
+tests/unit_tests/pipeline/test_command_handler_and_recovery_paths.py
+  h_646b9ba2de3fc4 1-189
+tests/unit_tests/platform/test_webhook_duplicate_out_of_order_hypothesis.py
+  h_646b9ba2de3fc4 1-164
+tools/base/fake_llm.py
+  h_646b9ba2de3fc4 362,367-368,522,550,642-646,658-663,667-671,836-845,858-866
+tools/docs/mock-backends.md
+  h_646b9ba2de3fc4 88-102
+tools/tests/test_mock_llm.py
+  h_646b9ba2de3fc4 5,41,262-266,453-527
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "60d8810c2e6e97760790257d247e3254163a187a",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
