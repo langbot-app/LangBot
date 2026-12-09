@@ -94,6 +94,14 @@ It needs Docker, nsjail or E2B with `box.file_transfer_mode: network` and `box.w
 
 With Docker and nsjail the files are below `.langbot-durable-workspaces` in the working directory of Box Runtime: include it in backups, and keep it on a persistent volume in container deployments. With E2B they are in the paused sandbox.
 
+### Restore an assistant workspace on another Runtime
+
+On a self-hosted POSIX Docker or nsjail Runtime, enable `box.assistant_workspace_checkpoints: true`. Hourly maintenance saves recently used workspaces after their sessions have gone idle. A workspace administrator can also call `POST /api/v1/assistant/sandbox/checkpoint` while the workspace is asleep. The tenant's private ContentStore keeps the latest successful manifest and changed files. A hard shutdown can lose edits made after that checkpoint.
+
+On a new placement generation, the first assistant tool call restores a missing workspace. To transfer ownership manually within the same generation, call `POST /api/v1/assistant/sandbox/restore`. A destination with different local files rejects the restore. After takeover, the previous Runtime cannot publish a newer version. Reset and retention cleanup clear the saved contents as well. Checkpoints stay private to the workspace.
+
+The workspace quota covers the entire snapshot, with at most 16,384 entries. Each file plus the manifest must fit in one RPC transfer (20 MiB by default). Directories, empty directories, file permissions and safe relative links to existing files or directories inside the tree are supported. Hard links, external symlinks, special files and unreadable inputs cause the checkpoint to fail while preserving the local tree and previous revision. Restored files are owned by the destination Runtime user.
+
 ## Workspace sandbox settings
 
 Select Docker, E2B or nsjail in **Settings → Workspace → Execution** and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.

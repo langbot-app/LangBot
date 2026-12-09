@@ -167,20 +167,42 @@ class WorkspaceCheckpoints:
             raise
         return {'revision': revision, 'entries': len(entries), 'transfer_bytes': total, 'pages': len(pages)}
 
-    async def clear(self, context, writer, delete_local):
+    async def clear(self, context, writer, delete_local, *, idle_since=None):
+        from .assistant import LAST_USED_KEY
+
+        class WorkspaceBecameActive(Exception):
+            pass
+
         raw, head = await self.current(context)
-        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid):
-            await self._replace(
-                context,
-                raw,
-                dict(
-                    revision=uuid.uuid4().hex,
-                    writer=writer,
-                    generation=context.placement_generation,
-                    entries=[],
-                    blobs={},
-                ),
-            )
-            await delete_local()
-            for ref in head.get('blobs', {}).values():
-                await self.store.delete(context, ref)
+        try:
+            async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+                if idle_since is not None:
+                    claimed = await uow.execute(
+                        sa.update(WorkspaceMetadata)
+                        .where(
+                            WorkspaceMetadata.workspace_uuid == context.workspace_uuid,
+                            WorkspaceMetadata.key == LAST_USED_KEY,
+                            WorkspaceMetadata.value == idle_since.isoformat(),
+                        )
+                        .values(value='')
+                    )
+                    if claimed.rowcount != 1:
+                        return False
+                await self._replace(
+                    context,
+                    raw,
+                    dict(
+                        revision=uuid.uuid4().hex,
+                        writer=writer,
+                        generation=context.placement_generation,
+                        entries=[],
+                        blobs={},
+                    ),
+                )
+                if await delete_local() is False:
+                    raise WorkspaceBecameActive()
+                for ref in head.get('blobs', {}).values():
+                    await self.store.delete(context, ref)
+        except WorkspaceBecameActive:
+            return False
+        return True
