@@ -215,3 +215,11 @@ box:
 <Note>
 Don't set `BOX__*` on the `langbot_box` service — Box Runtime doesn't read them directly; its configuration arrives over INIT RPC from LangBot. `langbot_box` itself reads `LANGBOT_BOX_DATA_DIR`, `LANGBOT_BOX_INSTANCE_ID`, and `LANGBOT_BOX_CONTROL_TOKEN`.
 </Note>
+
+## Approved stateless Python Skills
+
+A self-hosted Workspace with Docker as its default can authorize an installed Skill revision to run as a fresh offline task. Save `nsjail_skill_revisions` in `PUT /api/v1/workspaces/current/sandbox` with `backend: "docker"`: the map keys are installed Skill names and each value is its full `sha256:…` revision. This requires `workspace.update`. A supplied map replaces previous approvals, an omitted map preserves them, and an empty map or sandbox settings reset revokes them.
+
+Call `POST /api/v1/skills/<name>/run-stateless` with `{"inputs":{"order":"A"}}`. The Application API operation is `skill.run_stateless`; the caller needs `runtime.operate` and `resource.view`. Its fixed entry is `scripts/main.py` in the read-only publication. It receives the JSON object as its first argument (up to 32 KiB). The response includes `output` (stdout), `revision`, actual `backend` and backend `execution_ms`. A new publication requires a new approval.
+
+The Host selects a backend once before execution. An available nsjail with CPU, memory and PID limits handles an eligible task; Docker handles the same task if these capabilities are unavailable or the caller sets `workspace_default: true`. Both use a private workspace, disabled network and read-only root filesystem. The caller cannot supply a command, image, backend or session ID. Existing Agent bindings retain their selected backend.

@@ -194,3 +194,11 @@ box:
 <Note>
 `langbot_box` サービス側には `BOX__*` を設定しないでください。Box Runtime はこれらを直接読みません——設定は LangBot から INIT RPC 経由で渡されます。`langbot_box` 自身が参照するのは `LANGBOT_BOX_DATA_DIR`、`LANGBOT_BOX_INSTANCE_ID`、`LANGBOT_BOX_CONTROL_TOKEN` です。
 </Note>
+
+## ステートレスな Python Skill の許可
+
+セルフホストで Docker を既定にしている Workspace では、インストール済み Skill の特定リビジョンを一回限りのオフライン実行に許可できます。`workspace.update` 権限で `PUT /api/v1/workspaces/current/sandbox` に `backend: "docker"` と `nsjail_skill_revisions` を指定します。キーは Skill 名、値は完全な `sha256:…` リビジョンです。マップを指定すると許可を置き換え、省略すると保持します。空のマップまたは設定のリセットで許可を解除します。
+
+`runtime.operate` と `resource.view` の両方を持つ利用者が `POST /api/v1/skills/<name>/run-stateless` に `{"inputs":{"order":"A"}}` を送信します。Application API 操作名は `skill.run_stateless` です。読み取り専用の公開パッケージ内の `scripts/main.py` が JSON（最大 32 KiB）を第一引数として受け取ります。応答には標準出力 `output`、`revision`、実際の `backend`、実行時間 `execution_ms` が含まれます。更新した Skill は再度許可してください。
+
+ホストは実行前にバックエンドを一度選びます。CPU・メモリ・PID 制限を提供できる nsjail が利用可能な場合は nsjail、それ以外または `workspace_default: true` の場合は Docker を使います。両方とも専用ワークスペース、ネットワーク無効、読み取り専用ルートで実行します。呼び出し側はコマンド、イメージ、バックエンド、セッション ID を指定できません。実行中の Agent の既存バインドは継続します。

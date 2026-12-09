@@ -215,3 +215,11 @@ box:
 <Note>
 不要在 `langbot_box` 服务上设置 `BOX__*` 变量；这些变量不会被 Box Runtime 直接读取——它的配置由 LangBot 通过 INIT RPC 下发。`langbot_box` 自身只使用 `LANGBOT_BOX_DATA_DIR`、`LANGBOT_BOX_INSTANCE_ID` 和 `LANGBOT_BOX_CONTROL_TOKEN`。
 </Note>
+
+## 为无状态 Python Skill 授权
+
+自托管工作区以 Docker 为默认后端时，可以批准某个已安装的 Skill 版本执行一次性离线任务。具有 `workspace.update` 权限的管理员调用 `PUT /api/v1/workspaces/current/sandbox`，传入 `backend: "docker"` 和 `nsjail_skill_revisions`。映射的键是 Skill 名称，值是完整的 `sha256:…` 版本号。提交映射会替换已有授权，省略字段保留授权；提交空映射或重置沙箱配置会撤销授权。
+
+调用 `POST /api/v1/skills/<name>/run-stateless`，请求体示例为 `{"inputs":{"order":"A"}}`。对应的 Application API 操作为 `skill.run_stateless`，调用方须具备 `runtime.operate` 和 `resource.view`。Host 从只读版本中执行固定的 `scripts/main.py`，脚本第一个参数是 JSON 输入，最大 32 KiB。响应包含 stdout（`output`）、`revision`、实际 `backend` 和后端执行耗时 `execution_ms`。更新 Skill 后需要重新授权。
+
+Host 在执行前选定后端。nsjail 就绪且支持 CPU、内存和 PID 限额时可执行该任务；能力不足或调用方传入 `workspace_default: true` 时使用默认 Docker。两种路径都使用私有工作区、关闭网络、只读根文件系统。请求无法指定命令、镜像、后端或会话 ID。已绑定的 Agent 继续使用原后端。
