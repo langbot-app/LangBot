@@ -102,9 +102,11 @@ async def fetch_latest_versions(space_url: str, plugin_ids: typing.Iterable[str]
                 continue
             try:
                 detail = response.json()['data']['plugin']
-                version = detail.get('compatible_version', detail.get('latest_version'))
-            except (KeyError, TypeError, json.JSONDecodeError):
+            except (KeyError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
                 continue
+            if not isinstance(detail, dict):
+                continue
+            version = detail.get('compatible_version', detail.get('latest_version'))
             if isinstance(version, str) and version:
                 latest[plugin_id] = version
     return latest
