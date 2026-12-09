@@ -2201,10 +2201,7 @@ done
                 nonlocal pending
                 # This token belongs to the private Runtime volume, outside the mounted workspace.
                 stamp = path.with_suffix(".checkpoint-writer")
-                if not stamp.exists():
-                    with stamp.open("x") as stream:
-                        stream.write(uuid.uuid4().hex)
-                writer = stamp.read_text()
+                writer = snapshots.read_writer(stamp)
                 if len(writer) != 32:
                     raise BoxError("Invalid checkpoint writer identity")
                 if abort:

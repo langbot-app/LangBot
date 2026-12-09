@@ -405,3 +405,23 @@ def test_matching_restore_reclaims_finished_stage_but_preserves_inflight_pages(t
     codec.hydrate(target, packet, limit, limit, 12, 'other', True, False)
     codec.verify_tree(target, manifest, limit, limit, 12)
     assert (stage / 'attempt').read_text() == 'other'
+
+
+def test_writer_identity_publication_can_retry_after_interruption(tmp_path, monkeypatch):
+    from langbot_plugin.box import workspace_checkpoint as codec
+
+    from pathlib import Path
+
+    stamp = tmp_path / 'writer'
+    with monkeypatch.context() as fault:
+
+        def interrupt(source, destination):
+            assert len(Path(source).read_text()) == 32
+            raise OSError('interrupted before publication')
+
+        fault.setattr(codec.os, 'link', interrupt)
+        with pytest.raises(OSError, match='interrupted before publication'):
+            codec.read_writer(stamp)
+    assert not stamp.exists()
+    writer = codec.read_writer(stamp)
+    assert len(writer) == 32 and codec.read_writer(stamp) == writer

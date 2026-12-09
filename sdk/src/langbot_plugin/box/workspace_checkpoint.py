@@ -12,12 +12,33 @@ import re
 import shutil
 import stat
 import tempfile
+import uuid
 import zipfile
 
 from .file_io import read_workspace_file
 
 MAX_CHECKPOINT_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 16384
+
+
+def read_writer(stamp: Path) -> str:
+    try:
+        return stamp.read_text()
+    except FileNotFoundError:
+        pass
+    # Publish a complete identity in one step. An interrupted first request
+    # must never leave an empty owner marker that prevents every future retry.
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=stamp.parent, prefix=".checkpoint-id-"
+    ) as tmp:
+        tmp.write(uuid.uuid4().hex)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        try:
+            os.link(tmp.name, stamp)
+        except FileExistsError:
+            pass
+    return stamp.read_text()
 
 
 def validate(entries, *, quota, max_entries):
