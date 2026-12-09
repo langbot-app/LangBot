@@ -1,16 +1,18 @@
 """Unified HTTP adapter with progress isolated from final reply transport.
 
-Reuse the frozen transport's signing, admission, callback retries and reset logic.
+Reuse the frozen transport's signing, callback retries and reset logic.
 The wire format and saved http_bot configurations remain compatible by default.
 """
 
 from datetime import datetime
 
 import pydantic
+import quart
 from langbot_plugin.api.definition.abstract.platform.adapter import AbstractPlatformAdapter
 from langbot_plugin.api.entities.builtin.platform import events
 
 from ...sources.http_bot import HttpBotAdapter as HttpTransport
+from ...sources.http_bot_signing import HEADER_IDEMPOTENCY
 from .event_converter import received
 
 
@@ -44,6 +46,45 @@ class HttpBotAdapter(HttpTransport, AbstractPlatformAdapter):
 
     def get_supported_events(self):
         return ['message.received']
+
+    async def _handle_inbound(self, request, sync: bool):
+        data, error = await self._read_and_verify(request)
+        if error is not None:
+            return error
+        if 'session_id' not in data or 'message' not in data:
+            return self._err('bad_request', 'session_id and message are required')
+
+        try:
+            event, session_id, _, message_id = self._build_event(data)
+        except Exception as exc:
+            return self._err('bad_request', f'failed to parse message: {exc}')
+        listener = self.listeners.get(type(event))
+        if listener is None:
+            return self._err('internal', 'no listener registered for event type')
+
+        key = request.headers.get(HEADER_IDEMPOTENCY)
+        if key:
+            reservation = self._reserve_idempotency_key(key)
+            if reservation == 'duplicate':
+                return self._err('duplicate', 'idempotency key already accepted')
+            if reservation == 'overloaded':
+                return self._err('overloaded', 'idempotency capacity reached; retry later')
+
+        if sync:
+            response, status = await self._run_sync(event, listener, session_id, message_id)
+            if key and status in (409, 503):
+                # Both responses are issued before a listener starts.
+                self.idempotency_cache.pop(key, None)
+            return response, status
+        if self._start_inbound_task(listener(event, self)) is None:
+            if key:
+                self.idempotency_cache.pop(key, None)
+            return self._err('overloaded', 'too many inbound messages are already being processed')
+        return quart.jsonify(
+            code=0,
+            msg='accepted',
+            data={'session_id': session_id, 'accepted_message_id': message_id, 'aggregating': True},
+        ), 202
 
     def _build_event(self, data):
         legacy, session_id, session_type, message_id = super()._build_event(data)
@@ -108,8 +149,6 @@ class HttpBotAdapter(HttpTransport, AbstractPlatformAdapter):
             if status == 200:
                 body = await response.get_json()
                 body['data']['activities'] = self._activities[key]
-                import quart
-
                 response = quart.jsonify(body)
             return response, status
         finally:

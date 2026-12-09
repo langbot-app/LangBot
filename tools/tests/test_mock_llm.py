@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import base64
-from http.client import IncompleteRead
+from http.client import HTTPResponse, IncompleteRead
 import json
 from io import BytesIO
 from pathlib import Path
@@ -38,6 +38,7 @@ class MockLLMTest(unittest.TestCase):
             'recover_after': 1,
             'steps': [{'content': 'RECOVERED'}],
         }
+        scenarios['test-partial-frame'] = {'steps': [{'content': 'ok'}], 'truncate_after_bytes': 12}
         cls.server = MockServer(('127.0.0.1', 0), scenarios, cls.record)
         cls.thread = threading.Thread(target=cls.server.serve_forever)
         cls.thread.start()
@@ -258,6 +259,11 @@ class MockLLMTest(unittest.TestCase):
         self.assertEqual(sorted(row['attempt'] for row in rows), list(range(1, 9)))
         self.assertEqual(self.release('same-scope')['released'], 1)
 
+    def test_stream_closes_mid_json(self):
+        with self.assertRaises(IncompleteRead) as caught:
+            self.post('test-partial-frame', stream=True)
+        self.assertEqual(caught.exception.partial, b'data: {"id":')
+
     def test_stream_disconnect_is_a_transport_failure_and_recovers(self):
         with self.assertRaises(IncompleteRead) as caught:
             self.post('mock-recover-stream-disconnect', stream=True, mock_scope='disconnect')
@@ -442,6 +448,81 @@ class MockLLMTest(unittest.TestCase):
             recorded = self.record.read_text()
         self.assertNotIn('must-not-be-recorded', recorded)
         self.assertIn('"request_id"', recorded)
+
+
+class ScenarioFaultTest(unittest.TestCase):
+    def server(self, scenario):
+        with patch.object(mock_llm.ThreadingHTTPServer, '__init__', return_value=None):
+            server = MockServer(('localhost', 0), {'model': scenario})
+        server.record = Mock()
+        return server
+
+    def request(self, server, *, embedding=False, stream=False):
+        body = {'model': 'model', 'mock_scope': 'one'}
+        if embedding:
+            path = '/v1/embeddings'
+            body['input'] = 'hello'
+        else:
+            path = '/v1/chat/completions'
+            body.update(messages=[{'role': 'user', 'content': 'hello'}], stream=stream)
+        payload = json.dumps(body).encode()
+        sock = Mock()
+        sock.makefile.return_value = BytesIO(
+            f'POST {path} HTTP/1.0\r\nContent-Length: {len(payload)}\r\n\r\n'.encode() + payload
+        )
+        mock_llm.Handler(sock, ('localhost', 1), server)
+        sock.makefile.return_value = BytesIO(b''.join(call.args[0] for call in sock.sendall.call_args_list))
+        response = HTTPResponse(sock)
+        response.begin()
+        self.addCleanup(response.close)
+        return response
+
+    def test_retry_after_is_only_on_injected_error(self):
+        for status, delay, embedding in ((429, 0, False), (503, 12, True)):
+            with self.subTest(status=status):
+                scenario = {'kind': 'embedding'} if embedding else {'steps': [{'content': 'ok'}]}
+                server = self.server(dict(scenario, status=status, retry_after=delay, recover_after=1))
+                response = self.request(server, embedding=embedding)
+                self.assertEqual(response.status, status)
+                self.assertEqual(response.getheader('Retry-After'), str(delay))
+                self.assertEqual(json.load(response)['error']['code'], str(status))
+                recovered = self.request(server, embedding=embedding)
+                self.assertEqual(recovered.status, 200)
+                self.assertIsNone(recovered.getheader('Retry-After'))
+
+    def test_truncate_inside_utf8_character_and_recover(self):
+        scenario = {'steps': [{'content': 'a雪b'}]}
+        with (
+            patch.object(mock_llm.uuid, 'uuid4', return_value=Mock(hex='fixed')),
+            patch.object(mock_llm.time, 'time', return_value=1800000000),
+        ):
+            full = self.request(self.server(scenario), stream=True).read()
+            for limit in (12, full.index('雪'.encode()) + 1):
+                server = self.server(dict(scenario, truncate_after_bytes=limit, recover_after=1))
+                self.assertEqual(self.request(server).status, 400)
+                response = self.request(server, stream=True)
+                self.assertTrue(response.chunked)
+                with self.assertRaises(IncompleteRead) as caught:
+                    response.read()
+                self.assertEqual(caught.exception.partial, full[:limit])
+                entry = server.record.call_args.args[0]
+                self.assertEqual(entry['faults'], [{'kind': 'stream_truncate', 'after_bytes': limit}])
+                self.assertTrue(entry['injected_disconnect'])
+                self.assertFalse(entry['response_complete'])
+                self.assertEqual(self.request(server, stream=True).read(), full)
+
+    def test_invalid_controls(self):
+        for controls in (
+            {'retry_after': 1},
+            {'status': 503, 'retry_after': -1},
+            {'status': 429, 'retry_after': True},
+            {'truncate_after_bytes': 0},
+            {'truncate_after_bytes': 1.5},
+            {'truncate_after_bytes': True},
+            {'kind': 'embedding', 'truncate_after_bytes': 1},
+        ):
+            with self.subTest(controls=controls), self.assertRaises(ValueError):
+                self.server({'steps': [{'content': 'ok'}], **controls})
 
 
 FIXTURE_PATH = Path(__file__).resolve().parents[1] / 'fixtures/mock_llm/e2e_local_agent.json'

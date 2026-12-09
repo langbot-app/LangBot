@@ -283,6 +283,10 @@ class ValkeySearchVectorDatabase(VectorDatabase):
         ``metadata_json``; this encoded form is only ever used for the indexed
         TAG.
         """
+        if value == '':
+            # The TAG index needs a nonempty token. Literal percent signs
+            # are encoded below, so this token cannot collide with a file ID.
+            return '%'
         out = []
         for ch in str(value):
             if ch in _FT_UNSAFE_TAG_CHARS:
@@ -298,12 +302,12 @@ class ValkeySearchVectorDatabase(VectorDatabase):
     # ------------------------------------------------------------------ #
     # Filter mapping (canonical triples -> FT query fragment)
     # ------------------------------------------------------------------ #
-    def _triples_to_ft(self, filter: dict[str, Any] | None) -> str:
+    def _triples_to_ft(self, filter: dict[str, Any] | None) -> str | None:
         """Translate a canonical filter dict into an FT filter expression.
 
         Only indexed fields (``file_id``) are filterable; unsupported fields
         are dropped with a warning (matching the Milvus / pgvector pattern).
-        Returns an empty string when there is no usable filter.
+        Returns None for match-none and an empty string for no usable predicate.
         """
         triples = normalize_filter(filter)
         if not triples:
@@ -319,9 +323,13 @@ class ValkeySearchVectorDatabase(VectorDatabase):
             elif op == '$ne':
                 fragments.append(f'-@{field}:{{{self._encode_and_escape_tag(value)}}}')
             elif op == '$in':
+                if isinstance(value, list) and not value:
+                    return None
                 joined = '|'.join(self._encode_and_escape_tag(v) for v in value)
                 fragments.append(f'@{field}:{{{joined}}}')
             elif op == '$nin':
+                if isinstance(value, list) and not value:
+                    continue
                 joined = '|'.join(self._encode_and_escape_tag(v) for v in value)
                 fragments.append(f'-@{field}:{{{joined}}}')
             elif op == '$gt':
@@ -483,6 +491,9 @@ class ValkeySearchVectorDatabase(VectorDatabase):
         filter: dict[str, Any] | None = None,
         vector_weight: float | None = None,
     ) -> dict[str, Any]:
+        filter_expr = self._triples_to_ft(filter)
+        if filter_expr is None:
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]]}
         client = await self._ensure_client()
         index = self._index_name(collection)
 
@@ -498,8 +509,6 @@ class ValkeySearchVectorDatabase(VectorDatabase):
                 'is ignored. See dev-docs/VALKEY_SEARCH_INTEGRATION.md.'
             )
             self._vector_weight_warned = True
-
-        filter_expr = self._triples_to_ft(filter)
 
         if search_type == SearchType.FULL_TEXT:
             if not query_text:
@@ -666,6 +675,9 @@ class ValkeySearchVectorDatabase(VectorDatabase):
         )
 
     async def delete_by_filter(self, collection: str, filter: dict[str, Any]) -> int:
+        query = self._triples_to_ft(filter)
+        if query is None:
+            return 0
         client = await self._ensure_client()
         index = self._index_name(collection)
         if not await self._index_exists(client, index):
@@ -675,7 +687,6 @@ class ValkeySearchVectorDatabase(VectorDatabase):
         # Guard against accidental mass deletion: a non-empty filter that maps
         # to no usable (indexed) conditions must NOT fall back to match-all and
         # wipe the whole collection.  Skip instead (matching Milvus / pgvector).
-        query = self._triples_to_ft(filter)
         if not query:
             self.ap.logger.warning(
                 "Valkey Search delete_by_filter on '%s': filter produced no usable conditions, skipping",
@@ -693,12 +704,15 @@ class ValkeySearchVectorDatabase(VectorDatabase):
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
+        filter_expr = self._triples_to_ft(filter)
+        if filter_expr is None:
+            return [], 0
         client = await self._ensure_client()
         index = self._index_name(collection)
         if not await self._index_exists(client, index):
             return [], 0
 
-        query = self._triples_to_ft(filter) or _MATCH_ALL
+        query = filter_expr or _MATCH_ALL
         options = FtSearchOptions(
             return_fields=[
                 ReturnField(field_identifier=_FIELD_DOCUMENT),
