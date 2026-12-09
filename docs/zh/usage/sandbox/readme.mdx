@@ -94,6 +94,14 @@ Host 会以 LangBot / Box Runtime 用户的权限直接执行命令，只能处�
 
 Docker 和 nsjail 的文件在 Box Runtime 工作目录的 `.langbot-durable-workspaces` 下，备份时请一并保留；容器部署要把这个目录挂载到持久卷。E2B 的文件在暂停的沙盒里。
 
+### 在另一个 Runtime 恢复助手工作区
+
+自托管 POSIX Docker 和 nsjail 可以显式配置 `box.assistant_workspace_checkpoints: true`。Core 把休眠工作区的文件清单和变化的文件保存到租户私有 ContentStore，保留最近一次成功提交。每小时维护会检查已使用并已休眠的工作区。工作区管理员也可以在休眠后调用 `POST /api/v1/assistant/sandbox/checkpoint`。活跃工作区要等会话释放后再提交。硬停机时，恢复点之后的修改仍可能丢失。
+
+切换到更高 placement generation 的新 Runtime 后，首次使用助手会恢复缺失的工作区。相同 generation 的人工迁移使用 `POST /api/v1/assistant/sandbox/restore` 显式接管。已有不同内容的目标会拒绝覆盖。恢复成功后源 Runtime 无权再更新快照；清空沙盒或到期清理会同时清除已保存的文件。检查点不会自动发布为用户可下载的制品。
+
+工作区配额适用于所有页，另有 16,384 个条目的上限。一个普通文件和文件清单必须能够放入单个 RPC 文件包（默认 20 MiB）。支持普通文件、执行权限、空目录及指向树内现有文件或目录的安全相对链接。硬链接、指向外部的符号链接、特殊文件和 Runtime 无法读取的文件会使提交失败，保留源目录和上一个恢复点。恢复文件归目标 Runtime 运行用户所有。
+
 ## 工作区沙箱配置
 
 在**设置 → 工作区 → 执行环境**中选择 Docker、E2B 或 nsjail，确认后保存。配置只应用于新任务；已运行的任务和 stdio MCP 连接保留原来的后端、E2B 凭据、模板和资源限制。新能力需要配套版本的 Core、SDK 和 Box Runtime；旧 SDK 可继续启动，但不能使用此配置入口。
