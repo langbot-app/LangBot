@@ -24,7 +24,7 @@ async def test_native_stream_receives_one_terminal_snapshot(platform):
         adapter.card_id_dict['response'] = 'card'
         adapter.card_sequence_dict['card'] = 0
         adapter._replace_streaming_card = AsyncMock()
-        source.source_platform_object = None
+        source.source_platform_object = SimpleNamespace(header=SimpleNamespace(tenant_key='tenant-a'))
     elif platform == 'dingtalk':
         adapter.card_instance_id_dict['response'] = ('card', 'id')
     elif platform == 'telegram':
@@ -66,7 +66,7 @@ async def test_native_stream_receives_one_terminal_snapshot(platform):
     assert count == 1
     adapter.reply_message.assert_not_awaited()
     if platform == 'lark':
-        adapter._replace_streaming_card.assert_awaited_once_with('card', 'hello', finished=True)
+        adapter._replace_streaming_card.assert_awaited_once_with('card', 'hello', finished=True, tenant_key='tenant-a')
         assert not adapter.card_id_dict
     elif platform == 'dingtalk':
         adapter.bot.send_card_message.assert_awaited_once_with('card', 'id', 'hello', True)
