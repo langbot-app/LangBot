@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 import uuid
@@ -74,7 +75,7 @@ async def _docker(*args):
 
 
 @pytest.fixture
-async def live_network_box(tmp_path, monkeypatch):
+async def live_network_box(tmp_path, monkeypatch, request):
     if _BACKEND not in {"docker", "nsjail", "e2b"}:
         pytest.fail("LANGBOT_FILE_TRANSFER_BACKEND must select docker, nsjail or e2b")
     monkeypatch.delenv("LANGBOT_BOX_CONFIG", raising=False)
@@ -222,6 +223,14 @@ async def live_network_box(tmp_path, monkeypatch):
         memory_mb=128,
         pids_limit=32,
     )
+    if getattr(request, "param", None) == "durable":
+        spec = spec.model_copy(
+            update={
+                "durable_workspace": "assistant",
+                "durable_turn_id": uuid.uuid4().hex,
+                "idle_ttl_sec": 600,
+            }
+        )
     try:
         await _step("initialize", runtime.initialize())
         if _BACKEND == "e2b":
@@ -252,7 +261,10 @@ async def live_network_box(tmp_path, monkeypatch):
                     tmp_path=tmp_path,
                 )
             finally:
-                if info is not None:
+                if (
+                    info is not None
+                    and namespace_session_id(context, "files") in runtime._sessions
+                ):
                     await _step(
                         "delete_exact_session",
                         client.delete_session("files", action_context=context),
@@ -387,3 +399,54 @@ async def test_single_sandbox_file_transfer(live_network_box, monkeypatch):
             )
 
     await _step("reject_oversize_upload", reject_oversize())
+
+
+@pytest.mark.skipif(_BACKEND != "docker", reason="requires the real Docker lifecycle")
+@pytest.mark.parametrize("live_network_box", ["durable"], indirect=True)
+async def test_durable_turn_sleeps_and_reopens_files(live_network_box):
+    box = live_network_box
+    client, ctx, spec = box.client, box.context, box.spec
+    first = await client.create_session(spec, ctx)
+    generation = first["session_generation"]
+    assert first["durable_turn_tracked"]
+    peer = spec.model_copy(update={"durable_turn_id": uuid.uuid4().hex})
+    assert (await client.create_session(peer, ctx))["session_generation"] == generation
+    content = bytes(range(128))
+    await client.upload_file(
+        spec.session_id,
+        "/workspace/resume.bin",
+        content,
+        ctx,
+        expected_session_generation=generation,
+    )
+    assert not await client.finish_durable_turn(
+        spec.session_id, generation, spec.durable_turn_id, ctx
+    )
+    assert (await client.get_status(ctx))["capacity"]["used"] == 1
+
+    started = time.perf_counter()
+    assert await client.finish_durable_turn(
+        spec.session_id, generation, peer.durable_turn_id, ctx
+    )
+    elapsed = time.perf_counter() - started
+    assert (await client.get_status(ctx))["capacity"]["used"] == 0
+    code, containers = await _docker(
+        "ps", "-aq", "--filter", f"name=^/{first['backend_session_id']}$"
+    )
+    assert code == 0 and not containers
+
+    started = time.perf_counter()
+    resumed = await client.create_session(spec, ctx)
+    data = await client.download_file(
+        spec.session_id,
+        "/workspace/resume.bin",
+        ctx,
+        expected_session_generation=resumed["session_generation"],
+    )
+    assert resumed["session_generation"] != generation
+    assert data == content
+    print(
+        f"Durable workspace: idle TTL={spec.idle_ttl_sec}s, release={elapsed:.3f}s, "
+        f"reopen and read={time.perf_counter() - started:.3f}s, bytes={len(data)}, capacity=1,0,1"
+    )
+    assert (await client.get_status(ctx))["capacity"]["used"] == 1

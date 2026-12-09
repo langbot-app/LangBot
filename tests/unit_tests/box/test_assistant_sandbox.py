@@ -229,3 +229,25 @@ async def test_settings_are_per_workspace_and_apply_to_the_next_command(box):
     await sandbox.update(context(), enabled=False)
     with pytest.raises(SandboxUnavailable, match='off'):
         await sandbox.call(context(), 'exec', {'command': 'ls'})
+
+
+@pytest.mark.parametrize('tracked', [True, False], ids=['new-runtime', 'old-runtime'])
+async def test_assistant_releases_once_at_turn_end(box, tracked):
+    sandbox = AssistantSandbox(box)
+    if tracked:
+        status(box, features=['durable_workspace', 'durable_turn_release'])
+    box.create_session.return_value = {**SESSION, 'durable_turn_tracked': tracked}
+    box.client.finish_durable_turn = AsyncMock()
+    caller = context()
+    async with sandbox.turn():
+        await sandbox.call(caller, 'exec', {'command': 'true'})
+        await sandbox.call(caller, 'exec', {'command': 'true'})
+        first, second = [call.args[1].get('durable_turn_id') for call in box.create_session.await_args_list]
+        assert first == second
+        assert bool(first) is tracked
+        box.client.finish_durable_turn.assert_not_awaited()
+    if tracked:
+        box.client.finish_durable_turn.assert_awaited_once()
+        assert box.client.finish_durable_turn.await_args.args[:3] == (SESSION['session_id'], 'g1', first)
+    else:
+        box.client.finish_durable_turn.assert_not_awaited()

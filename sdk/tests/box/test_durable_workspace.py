@@ -11,6 +11,7 @@ import pytest
 
 from langbot_plugin.box import e2b_backend
 from langbot_plugin.box.errors import (
+    BoxCapacityExceededError,
     BoxError,
     BoxSessionConflictError,
     BoxValidationError,
@@ -737,4 +738,107 @@ async def test_acquisition_waits_until_reset_finishes(
         await asyncio.gather(
             *[task for task in (reset, creation) if task], return_exceptions=True
         )
+        await stop(runtime)
+
+
+async def test_last_tracked_turn_releases_only_its_bound_generation(
+    tmp_path, monkeypatch
+):
+    runtime = await start(tmp_path, monkeypatch)
+    ctx = context()
+    try:
+        first = spec(ctx, durable_turn_id="a" * 32)
+        second = spec(ctx, durable_turn_id="b" * 32)
+        info = await runtime.create_session(first, ctx)
+        assert info["durable_turn_tracked"]
+        generation = info["session_generation"]
+        await runtime.create_session(second, ctx)
+        assert not await runtime.finish_durable_turn(
+            first.session_id, generation, first.durable_turn_id
+        )
+        assert (await runtime.get_capacity(ctx))["used"] == 1
+        assert not await runtime.finish_durable_turn(
+            second.session_id, "stale", second.durable_turn_id
+        )
+        assert await runtime.finish_durable_turn(
+            second.session_id, generation, second.durable_turn_id
+        )
+        assert (await runtime.get_capacity(ctx))["used"] == 0
+        reopened = await runtime.create_session(first, ctx)
+        assert reopened["session_generation"] != generation
+        assert not await runtime.finish_durable_turn(
+            first.session_id, generation, first.durable_turn_id
+        )
+    finally:
+        await stop(runtime)
+
+
+@pytest.mark.parametrize("busy", ["untracked", "command", "transfer", "process"])
+async def test_busy_durable_workspace_keeps_its_generation(tmp_path, monkeypatch, busy):
+    runtime = await start(tmp_path, monkeypatch)
+    ctx = context()
+    request = spec(ctx, durable_turn_id="a" * 32)
+    sid = request.session_id
+    assert "durable_turn_id" not in request.model_dump(mode="json")
+    try:
+        info = await runtime.create_session(request, ctx)
+        if busy == "untracked":
+            await runtime.create_session(spec(ctx), ctx)
+        elif busy == "command":
+            runtime._active_exec_counts[sid] += 1
+        elif busy == "transfer":
+            runtime._session_leases[sid] += 1
+        else:
+            runtime._sessions[sid].managed_processes["background"] = SimpleNamespace(
+                is_running=True
+            )
+        assert not await runtime.finish_durable_turn(
+            sid, info["session_generation"], request.durable_turn_id
+        )
+        assert (
+            runtime._sessions[sid].info.session_generation == info["session_generation"]
+        )
+    finally:
+        runtime._sessions[sid].managed_processes.clear()
+        await stop(runtime)
+
+
+async def test_failed_durable_pause_is_reported(backend, mock_e2b_module):  # noqa: F811
+    listing(mock_e2b_module)
+    session = await backend.start_durable_session(spec(context()), "owner")
+    mock_e2b_module.pause.side_effect = RuntimeError("busy")
+    with pytest.raises(BoxError, match="Failed to pause E2B"):
+        await backend.stop_session(session)
+    mock_e2b_module.kill.assert_not_awaited()
+
+
+async def test_failed_sleep_retains_the_workspace_capacity_until_cleanup_succeeds(
+    tmp_path, monkeypatch
+):
+    runtime = await start(tmp_path, monkeypatch)
+    ctx = context()
+    first = spec(ctx, workspace_max_sessions=1, durable_turn_id="a" * 32)
+    peer = spec(ctx, "another", durable_workspace="another", workspace_max_sessions=1)
+    try:
+        info = await runtime.create_session(first, ctx)
+        backend = runtime._sessions[first.session_id].backend
+        backend.stop_session.side_effect = RuntimeError("provider busy")
+        with pytest.raises(BoxError, match="provider busy"):
+            await runtime.finish_durable_turn(
+                first.session_id, info["session_generation"], first.durable_turn_id
+            )
+        assert (await runtime.get_capacity(ctx))["used"] == 1
+        with pytest.raises(BoxCapacityExceededError):
+            await runtime.create_session(peer, ctx)
+        backend.stop_session.side_effect = None
+        session = runtime._sessions[first.session_id]
+        session.info.last_used_at -= __import__("datetime").timedelta(
+            seconds=runtime.session_ttl_sec + 1
+        )
+        async with runtime._lock:
+            cleanup = await runtime._reap_expired_sessions_locked()
+        await runtime._wait_for_session_cleanups(cleanup)
+        assert (await runtime.get_capacity(ctx))["used"] == 0
+        await runtime.create_session(peer, ctx)
+    finally:
         await stop(runtime)

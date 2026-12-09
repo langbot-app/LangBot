@@ -396,6 +396,10 @@ class BoxSpec(pydantic.BaseModel):
     durable_workspace: str | None = pydantic.Field(
         default=None, pattern=r"^[a-z][a-z0-9-]{0,31}$"
     )
+    # Cooperative ownership for a turn using a named durable workspace.
+    durable_turn_id: str | None = pydantic.Field(
+        default=None, pattern=r"^[a-f0-9]{32}$", exclude=True
+    )
     workspace_max_sessions: int | None = pydantic.Field(
         default=None, ge=1, le=1024, strict=True
     )

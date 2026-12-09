@@ -8,6 +8,9 @@ nor bind it, and its ``/workspace`` outlives the session that happens to serve i
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
+import dataclasses
 import datetime
 import posixpath
 import uuid
@@ -17,6 +20,7 @@ from types import SimpleNamespace
 import pydantic
 from langbot_plugin.box.errors import BoxError, BoxValidationError
 from langbot_plugin.box.models import BoxSpec
+from langbot_plugin.entities.io.context import ActionContext
 
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
@@ -47,6 +51,16 @@ _PREPARE = (
 )
 
 
+@dataclasses.dataclass
+class _SandboxTurn:
+    id: str = dataclasses.field(default_factory=lambda: uuid.uuid4().hex)
+    # Releases are keyed by generation so retries and later uses release exactly once.
+    receipts: dict[tuple[str, str], ActionContext] = dataclasses.field(default_factory=dict)
+
+
+_current_turn = contextvars.ContextVar('_assistant_sandbox_turn', default=None)
+
+
 class Settings(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra='forbid')
     enabled: bool = True
@@ -64,6 +78,21 @@ class AssistantSandbox:
         self.box = box
         self.ap = box.ap
         self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    @contextlib.asynccontextmanager
+    async def turn(self):
+        turn = _SandboxTurn()
+        token = _current_turn.set(turn)
+        try:
+            yield
+        finally:
+            _current_turn.reset(token)
+            for (session_id, generation), action in turn.receipts.items():
+                try:
+                    await self.box.client.finish_durable_turn(session_id, generation, turn.id, action)
+                except Exception as exc:
+                    # All user-visible work is complete. The Runtime still has its idle timeout.
+                    self.ap.logger.warning('Could not put the assistant sandbox to sleep: %s', type(exc).__name__)
 
     async def settings(self, context) -> Settings:
         if getattr(self.ap, 'persistence_mgr', None) is None:
@@ -97,6 +126,8 @@ class AssistantSandbox:
             return {**result, 'state': 'unsafe'}
         if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in status.get('features', ()):
             return {**result, 'state': 'outdated'}
+        if 'durable_turn_release' in status.get('features', ()):
+            result['supports_turn_release'] = True
         if not settings.enabled:
             return {**result, 'state': 'off'}
         return result
@@ -301,6 +332,9 @@ class AssistantSandbox:
             _sandbox_limits=selection.get('limits', {}),
         )
         service = RunnerBoxService(self.box)
+        turn = _current_turn.get()
+        if turn is not None and state.get('supports_turn_release') and 'durable_turn_id' in BoxSpec.model_fields:
+            payload['durable_turn_id'] = turn.id
         item = await self.box.create_session(
             execution,
             payload,
@@ -309,6 +343,8 @@ class AssistantSandbox:
             selected_limits=selection.get('limits', {}),
             query=query,
         )
+        if turn is not None and item.get('durable_turn_tracked'):
+            turn.receipts[item['session_id'], item['session_generation']] = self.box._action_context(execution)
         await service.bind(execution, query, run_id, item['session_id'], durable=ASSISTANT_WORKSPACE)
         query._box_binding.spec.update(
             durable_workspace=ASSISTANT_WORKSPACE,

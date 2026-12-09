@@ -236,6 +236,8 @@ Session 生命周期:
 2. `local` (默认) → Docker / Podman / nsjail CLI 顺序探测
 3. `get_status` 调用时若当前 backend 不可用，会尝试重新选择 (commit `e5617c7`)
 
+自托管助手在创建具名工作区会话时可以登记轮次。最后一个已登记的轮次结束且无执行、传输、托管进程时，Runtime 回收该代会话并保留工作区。旧客户端参与的会话仍使用空闲超时。
+
 ### 3.2 Backend 系统
 
 #### CLISandboxBackend (`box/backend.py`, 411 行)

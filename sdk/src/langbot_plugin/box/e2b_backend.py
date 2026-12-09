@@ -1605,7 +1605,7 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
         )
 
         if not _check_e2b_available():
-            if session._admission_required:
+            if session._admission_required or session._durable_owner is not None:
                 raise BoxError("Cannot confirm E2B sandbox cleanup without the SDK")
             return
 
@@ -1631,6 +1631,12 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             if session._durable_purge:
                 raise BoxError(
                     f"Failed to delete E2B sandbox: {self._safe_error(exc)}"
+                ) from None
+            if session._durable_owner is not None:
+                if getattr(exc, "status_code", None) == 404:
+                    return
+                raise BoxError(
+                    f"Failed to pause E2B sandbox: {self._safe_error(exc)}"
                 ) from None
             self.logger.warning(f"Failed to stop E2B sandbox: {self._safe_error(exc)}")
 

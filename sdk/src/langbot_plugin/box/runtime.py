@@ -168,6 +168,17 @@ class _RuntimeSession:
     closing: bool = False
     idle_ttl_sec: int | None = None
     owned_workspace: tuple[str, int, int] | None = None
+    durable_turns: set[str] | None = None
+
+    def register_turn(self, turn_id: str | None) -> None:
+        if self.durable_turns is None or turn_id in self.durable_turns:
+            return
+        # Legacy users do not announce when they finish. Unreleased turn IDs
+        # (e.g. a lost Core) are bounded; the regular idle timeout still applies.
+        if not turn_id or len(self.durable_turns) >= 256:
+            self.durable_turns = None
+        else:
+            self.durable_turns.add(turn_id)
 
 
 def _compute_extra_mounts_key(
@@ -2028,7 +2039,7 @@ done
             owner,
         ):
             session = await self._get_or_create_session(
-                resolved, action_context=action_context
+                resolved, action_context=action_context, register_turn=True
             )
             async with session.lock:
                 if session.closing:
@@ -2038,7 +2049,43 @@ done
                 await self._pin_session_artifacts(
                     resolved.session_id, action_context, digests, owner
                 )
-                return self._session_to_dict(session.info)
+                result = self._session_to_dict(session.info)
+                if spec.durable_turn_id and spec.durable_turn_id in (
+                    session.durable_turns or ()
+                ):
+                    result["durable_turn_tracked"] = True
+                return result
+
+    async def finish_durable_turn(
+        self, session_id: str, generation: str, turn_id: str
+    ) -> bool:
+        """Release this turn's interest and sleep only an exclusively tracked, quiescent workspace."""
+        async with self._lock:
+            session = self._sessions.get(session_id)
+            if (
+                session is None
+                or session.info.session_generation != generation
+                or not session.durable_turns
+                or turn_id not in session.durable_turns
+            ):
+                return False
+            session.durable_turns.remove(turn_id)
+            if (
+                session.durable_turns
+                or session.closing
+                or session.lock.locked()
+                or self._active_exec_counts.get(session_id)
+                or self._session_leases.get(session_id)
+                or any(
+                    process.is_running for process in session.managed_processes.values()
+                )
+            ):
+                return False
+            cleanup = self._drop_session_locked(session_id)
+        if cleanup is None:
+            return False
+        await self._wait_for_session_cleanup(session_id, cleanup)
+        return True
 
     async def delete_session(self, session_id: str) -> None:
         # Serialize against a session that is still being created. Otherwise a
@@ -2664,7 +2711,7 @@ done
                 if mp.is_running
             ),
             "session_ttl_sec": self.session_ttl_sec,
-            "features": ["durable_workspace"]
+            "features": ["durable_workspace", "durable_turn_release"]
             if self.network_workspace and not self.admission_required
             else [],
             "limits": {
@@ -2681,6 +2728,7 @@ done
         spec: BoxSpec,
         *,
         track_active_exec: bool = False,
+        register_turn: bool = False,
         action_context: ActionContext | None = None,
     ) -> _RuntimeSession:
         context = None
@@ -2709,11 +2757,13 @@ done
                 return await self._acquire_session(
                     spec,
                     track_active_exec=track_active_exec,
+                    register_turn=register_turn,
                     action_context=action_context,
                 )
         return await self._acquire_session(
             spec,
             track_active_exec=track_active_exec,
+            register_turn=register_turn,
             action_context=action_context,
         )
 
@@ -2723,6 +2773,7 @@ done
         backend: BaseSandboxBackend | None = None,
         *,
         track_active_exec: bool = False,
+        register_turn: bool = False,
         action_context: ActionContext | None = None,
     ) -> _RuntimeSession:
         context = (
@@ -2889,6 +2940,13 @@ done
                         current = self._sessions.get(spec.session_id)
                         if current is existing and not existing.closing and alive:
                             existing.info.last_used_at = dt.datetime.now(_UTC)
+                            if (
+                                register_turn
+                                or spec.expected_session_generation is None
+                            ):
+                                existing.register_turn(
+                                    spec.durable_turn_id if register_turn else None
+                                )
                             if track_active_exec:
                                 self._active_exec_counts[spec.session_id] += 1
                             self.logger.info(
@@ -3003,6 +3061,13 @@ done
                             liveness_checked_at=time.monotonic(),
                             idle_ttl_sec=spec.idle_ttl_sec,
                             owned_workspace=owned_workspace,
+                            durable_turns=(
+                                {spec.durable_turn_id}
+                                if register_turn
+                                and spec.durable_workspace
+                                and spec.durable_turn_id
+                                else None
+                            ),
                         )
                         async with self._lock:
                             if self.admission_required:
@@ -3434,6 +3499,11 @@ done
                     if not cleaned_up:
                         # Retain the fence and resources for the next acquire/delete.
                         self._sessions[session_id] = runtime_session
+                        if (
+                            runtime_session.idle_ttl_sec is not None
+                            or not runtime_session.info.persistent
+                        ):
+                            self._expirable_session_ids.add(session_id)
                         if runtime_session.workspace_key is not None:
                             self._session_ids_by_workspace.setdefault(
                                 runtime_session.workspace_key, set()
@@ -3443,9 +3513,10 @@ done
                         )
                     self._closing_session_tasks.pop(session_id, None)
                     self._closing_sessions.pop(session_id, None)
-                    self._release_workspace_slot_locked(
-                        runtime_session.workspace_key, session_id
-                    )
+                    if cleaned_up:
+                        self._release_workspace_slot_locked(
+                            runtime_session.workspace_key, session_id
+                        )
 
     async def _wait_for_session_cleanups(
         self, cleanup_tasks: list[asyncio.Task[None]]
