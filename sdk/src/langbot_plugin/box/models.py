@@ -4,7 +4,7 @@ import datetime as dt
 import enum
 import ntpath
 import posixpath
-from typing import Literal
+from typing import Annotated, Literal
 
 import pydantic
 
@@ -712,6 +712,22 @@ class BoxExecutionResult(pydantic.BaseModel):
     @property
     def ok(self) -> bool:
         return self.status == BoxExecutionStatus.COMPLETED and self.exit_code == 0
+
+
+class BoxCheckpointRequest(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(extra="forbid", strict=True)
+
+    spec: BoxSpec
+    restore: bool
+    identity: bool = False
+    attempt: str = pydantic.Field(default="", pattern=r"^(?:[0-9a-f]{32})?$")
+    first: bool = True
+    last: bool = True
+    abort: bool = False
+    known: list[Annotated[str, pydantic.Field(pattern=r"^[0-9a-f]{64}$")]] = (
+        pydantic.Field(max_length=16384)
+    )
+    file_key: str = pydantic.Field(pattern=r"^ft1_[0-9a-f]{64}$")
 
 
 class BoxFileRequest(pydantic.BaseModel):

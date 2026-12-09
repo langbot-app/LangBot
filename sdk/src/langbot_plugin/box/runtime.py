@@ -720,6 +720,9 @@ class BoxRuntime:
         info = os.stat(path, follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode):
             raise BoxValidationError("Durable workspace is not a directory")
+        if self._box_config.get("assistant_workspace_checkpoints") is True:
+            # Changes between two sleeps share a single marker. It is never mounted in the sandbox.
+            path.with_suffix(".checkpoint-activity").write_text(uuid.uuid4().hex)
         return str(path), info.st_dev, info.st_ino
 
     @property
@@ -2109,7 +2112,7 @@ done
         config = getattr(backend, "connection_config", None)
         # Templates and sandbox proxies share the service/account owner namespace.
         return (
-            backend.name,
+            "local-files" if backend.name in {"docker", "nsjail"} else backend.name,
             config.api_url
             if config is not None
             else getattr(backend, "_api_url", None),
@@ -2126,6 +2129,89 @@ done
             self._durable_owner_locks[key] = lock
         return lock
 
+    async def workspace_checkpoint(
+        self,
+        spec,
+        context,
+        known,
+        payload=None,
+        *,
+        identity=False,
+        attempt="",
+        first=True,
+        last=True,
+        abort=False,
+    ):
+        """Capture or hydrate a sleeping local durable workspace under its acquisition lock."""
+        from . import workspace_checkpoint as snapshots
+
+        if (
+            not spec.durable_workspace
+            or os.name != "posix"
+            or not self._can_cleanup_orphans
+        ):
+            raise BoxValidationError(
+                "Checkpoint requires an exclusively owned POSIX Box data directory"
+            )
+        self._validate_network_spec(spec, context)
+        backend = await self._get_backend(spec.backend, spec.e2b_config)
+        if backend.name not in {"docker", "nsjail"}:
+            raise BoxValidationError(
+                "Checkpoint requires a Docker or nsjail durable workspace"
+            )
+        key = self._durable_owner_key(backend, context, spec.durable_workspace)
+        async with self._durable_owner_lock(key):
+            active = any(
+                s.workspace_key == (context.instance_uuid, context.workspace_uuid)
+                and s.info.durable_workspace == spec.durable_workspace
+                for sessions in (self._sessions, self._closing_sessions)
+                for s in sessions.values()
+            )
+            if active and not (identity or abort):
+                raise BoxValidationError(
+                    "Wait for the durable workspace to sleep before checkpoint or restore"
+                )
+            path = self._durable_path(context, spec.durable_workspace)
+            limit = min(self.max_rpc_file_bytes, snapshots.MAX_CHECKPOINT_BYTES)
+            quota = (spec.workspace_quota_mb or 64) * 1024 * 1024
+
+            def transfer():
+                # This token belongs to the private Runtime volume, outside the mounted workspace.
+                stamp = path.with_suffix(".checkpoint-writer")
+                if not stamp.exists():
+                    with stamp.open("x") as stream:
+                        stream.write(uuid.uuid4().hex)
+                writer = stamp.read_text()
+                if len(writer) != 32:
+                    raise BoxError("Invalid checkpoint writer identity")
+                if abort:
+                    snapshots.discard_stage(path, attempt)
+                if identity or abort:
+                    activity = path.with_suffix(".checkpoint-activity")
+                    return writer, dict(
+                        limit=limit,
+                        awake=active,
+                        exists=path.is_dir(),
+                        activity=activity.read_text() if activity.is_file() else None,
+                    )
+                if payload is None:
+                    return writer, snapshots.capture(
+                        path, known, limit, quota, self.max_workspace_entries
+                    )
+                snapshots.hydrate(
+                    path,
+                    payload,
+                    limit,
+                    quota,
+                    self.max_workspace_entries,
+                    attempt,
+                    first,
+                    last,
+                )
+                return writer, None
+
+            return await self._artifact_work(transfer)
+
     async def delete_durable_workspace(
         self, spec: BoxSpec, action_context: ActionContext
     ) -> None:
@@ -2141,6 +2227,12 @@ done
         owner_key = self._durable_owner_key(backend, context, spec.durable_workspace)
         async with self._durable_owner_lock(owner_key):
             await self._delete_durable_workspace(spec, context, backend, owner_key)
+            if backend.name in {"docker", "nsjail"}:
+                from .workspace_checkpoint import discard_stage
+
+                path = self._durable_path(context, spec.durable_workspace)
+                await self._artifact_work(discard_stage, path, None)
+                path.with_suffix(".checkpoint-activity").unlink(missing_ok=True)
 
     async def _delete_durable_workspace(
         self,

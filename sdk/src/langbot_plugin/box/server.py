@@ -428,6 +428,7 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.FINISH_DURABLE_TURN.value,
             LangBotToBoxAction.DELETE_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.GET_DURABLE_WORKSPACE.value,
+            LangBotToBoxAction.WORKSPACE_CHECKPOINT.value,
             LangBotToBoxAction.START_MANAGED_PROCESS.value,
             LangBotToBoxAction.GET_MANAGED_PROCESS.value,
             LangBotToBoxAction.STOP_MANAGED_PROCESS.value,
@@ -817,6 +818,51 @@ class BoxServerHandler(Handler):
             )
             await self._runtime.delete_durable_workspace(spec, self._action_context())
             return ActionResponse.success({})
+
+        @self.action(LangBotToBoxAction.WORKSPACE_CHECKPOINT)
+        async def workspace_checkpoint(data: dict[str, Any]) -> ActionResponse:
+            from .models import BoxCheckpointRequest
+
+            request = BoxCheckpointRequest.model_validate(data)
+            context = self._action_context()
+            if request.identity or request.abort:
+                writer, limit = await self._runtime.workspace_checkpoint(
+                    request.spec,
+                    context,
+                    (),
+                    identity=request.identity,
+                    attempt=request.attempt,
+                    abort=request.abort,
+                )
+                return ActionResponse.success({"writer": writer, "limit": limit})
+            if request.restore:
+                try:
+                    archive = await self.read_local_file(
+                        request.file_key, action_context=context
+                    )
+                    writer, _ = await self._runtime.workspace_checkpoint(
+                        request.spec,
+                        context,
+                        (),
+                        archive,
+                        attempt=request.attempt,
+                        first=request.first,
+                        last=request.last,
+                    )
+                finally:
+                    await self.delete_local_file(
+                        request.file_key, action_context=context
+                    )
+            else:
+                writer, archive = await self._runtime.workspace_checkpoint(
+                    request.spec, context, set(request.known)
+                )
+                await self.send_file(
+                    archive, "", action_context=context, file_key=request.file_key
+                )
+            return ActionResponse.success(
+                {"writer": writer, "sha256": hashlib.sha256(archive).hexdigest()}
+            )
 
         @self.action(LangBotToBoxAction.GET_DURABLE_WORKSPACE)
         async def get_durable_workspace(data: dict[str, Any]) -> ActionResponse:

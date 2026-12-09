@@ -555,6 +555,69 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             action_context=action_context,
         )
 
+    async def workspace_checkpoint(
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext,
+        *,
+        known=(),
+        archive=None,
+        identity=False,
+        attempt="",
+        first=True,
+        last=True,
+        abort=False,
+    ):
+        file_key = "ft1_" + uuid.uuid4().hex + uuid.uuid4().hex
+        restore = archive is not None
+        if identity or abort:
+            receipt = await self._call(
+                LangBotToBoxAction.WORKSPACE_CHECKPOINT,
+                {
+                    "spec": spec.model_dump(mode="json"),
+                    "restore": False,
+                    "identity": identity,
+                    "abort": abort,
+                    "attempt": attempt,
+                    "known": [],
+                    "file_key": file_key,
+                },
+                action_context=action_context,
+            )
+            return receipt["writer"], receipt["limit"]
+        try:
+            if restore:
+                await self.handler.send_file(
+                    archive, "", action_context=action_context, file_key=file_key
+                )
+            receipt = await self._call(
+                LangBotToBoxAction.WORKSPACE_CHECKPOINT,
+                {
+                    "spec": spec.model_dump(mode="json"),
+                    "known": list(known),
+                    "restore": restore,
+                    "attempt": attempt,
+                    "first": first,
+                    "last": last,
+                    "file_key": file_key,
+                },
+                action_context=action_context,
+                timeout=180.0,
+            )
+            if not restore:
+                archive = await self.handler.read_local_file(
+                    file_key, action_context=action_context
+                )
+            if receipt.get("sha256") != hashlib.sha256(archive).hexdigest():
+                raise BoxError(
+                    "Workspace checkpoint transfer failed integrity verification"
+                )
+            return receipt["writer"], archive
+        finally:
+            await self._cleanup_file_transfer(
+                file_key, action_context, local=not restore
+            )
+
     async def get_durable_workspace(
         self, name: str, action_context: ActionContext | None = None
     ) -> dict:

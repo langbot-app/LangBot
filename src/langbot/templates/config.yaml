@@ -530,6 +530,8 @@ box:
     # this many days, the hourly maintenance deletes those files. 0 keeps them.
     # Can be written via BOX__ASSISTANT_SANDBOX_RETENTION_DAYS.
     assistant_sandbox_retention_days: 30
+    # Enable private checkpoints and restore on first access after a placement hand-off.
+    assistant_workspace_checkpoints: false
     local:
         profile: 'default'  # Network enabled by default. Use 'offline' to disable network by default.
         image: ''  # Custom local sandbox image. Leave empty to use the profile default.

@@ -139,6 +139,18 @@ class AssistantRouterGroup(group.RouterGroup):
                 )
             )
 
+        @self.route('/sandbox/checkpoint', methods=['POST'], permission=Permission.WORKSPACE_UPDATE)
+        async def checkpoint_sandbox(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute('assistant.sandbox.checkpoint', request_context, {})
+            )
+
+        @self.route('/sandbox/restore', methods=['POST'], permission=Permission.WORKSPACE_UPDATE)
+        async def restore_sandbox(request_context: RequestContext):
+            return self.success(
+                data=await self.ap.application_api.execute('assistant.sandbox.restore', request_context, {})
+            )
+
         @self.route('/sandbox/reset', methods=['POST'], permission=Permission.WORKSPACE_UPDATE)
         async def reset_sandbox(request_context: RequestContext):
             return self.success(
