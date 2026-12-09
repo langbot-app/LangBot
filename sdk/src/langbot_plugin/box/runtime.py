@@ -2213,8 +2213,12 @@ done
             return await self._artifact_work(transfer)
 
     async def delete_durable_workspace(
-        self, spec: BoxSpec, action_context: ActionContext
-    ) -> None:
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext,
+        *,
+        only_if_asleep=False,
+    ) -> bool:
         """Delete a durable workspace with everything in it.
 
         Remote backends can delete directly; local backends remove files in a session.
@@ -2226,6 +2230,13 @@ done
         backend = await self._get_backend(spec.backend, spec.e2b_config)
         owner_key = self._durable_owner_key(backend, context, spec.durable_workspace)
         async with self._durable_owner_lock(owner_key):
+            if only_if_asleep and any(
+                s.workspace_key == (context.instance_uuid, context.workspace_uuid)
+                and s.info.durable_workspace == spec.durable_workspace
+                for sessions in (self._sessions, self._closing_sessions)
+                for s in sessions.values()
+            ):
+                return False
             await self._delete_durable_workspace(spec, context, backend, owner_key)
             if backend.name in {"docker", "nsjail"}:
                 from .workspace_checkpoint import discard_stage
@@ -2233,6 +2244,7 @@ done
                 path = self._durable_path(context, spec.durable_workspace)
                 await self._artifact_work(discard_stage, path, None)
                 path.with_suffix(".checkpoint-activity").unlink(missing_ok=True)
+            return True
 
     async def _delete_durable_workspace(
         self,

@@ -546,14 +546,22 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         return result["suspended"]
 
     async def delete_durable_workspace(
-        self, spec: BoxSpec, action_context: ActionContext | None = None
-    ) -> None:
-        await self._call(
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext | None = None,
+        *,
+        only_if_asleep=False,
+    ) -> bool:
+        payload = spec.model_dump(mode="json")
+        if only_if_asleep:
+            payload["only_if_asleep"] = True
+        result = await self._call(
             LangBotToBoxAction.DELETE_DURABLE_WORKSPACE,
-            spec.model_dump(mode="json"),
+            payload,
             timeout=180.0,
             action_context=action_context,
         )
+        return result.get("deleted", True)
 
     async def workspace_checkpoint(
         self,

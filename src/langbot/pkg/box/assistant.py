@@ -237,11 +237,14 @@ class AssistantSandbox:
                 return
         return await store.save(execution, spec, transfer, activity=info['activity'])
 
-    async def _delete_workspace(self, execution, spec):
+    async def _delete_workspace(self, execution, spec, *, idle_since=None):
         action = self.box._action_context(execution)
 
         async def delete_local():
+            if idle_since is not None and self._checkpoints_enabled() and spec.backend in ('docker', 'nsjail'):
+                return await self.box.client.delete_durable_workspace(spec, action_context=action, only_if_asleep=True)
             await self.box.client.delete_durable_workspace(spec, action_context=action)
+            return True
 
         if not self._checkpoints_enabled():
             if getattr(self.ap, 'storage_mgr', None) is None:
@@ -259,7 +262,7 @@ class AssistantSandbox:
             writer, _ = await identify(spec, action, identity=True)
         else:
             writer = uuid.uuid4().hex
-        await WorkspaceCheckpoints(self.ap).clear(execution, writer, delete_local)
+        return await WorkspaceCheckpoints(self.ap).clear(execution, writer, delete_local, idle_since=idle_since)
 
     async def cleanup_idle(self, context, *, now: datetime.datetime | None = None) -> bool:
         """Delete the files of a sandbox nobody used for the retention period; True when deleted.
@@ -290,8 +293,10 @@ class AssistantSandbox:
                     await self._transfer_checkpoint(context, restore=False, only_if_dirty=True)
                 return False
             execution, spec = await self._spec(context)
-            await self._delete_workspace(execution, spec)
-            await self._set_last_used(context.workspace_uuid, None)
+            if not await self._delete_workspace(execution, spec, idle_since=last_used):
+                return False
+            if not self._checkpoints_enabled():
+                await self._set_last_used(context.workspace_uuid, None)
         return True
 
     async def reset(self, context) -> dict:

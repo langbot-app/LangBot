@@ -808,7 +808,11 @@ class BoxServerHandler(Handler):
         @self.action(LangBotToBoxAction.DELETE_DURABLE_WORKSPACE)
         async def delete_durable_workspace(data: dict[str, Any]) -> ActionResponse:
             try:
-                spec = BoxSpec.model_validate(data)
+                payload = dict(data)
+                only_if_asleep = payload.pop("only_if_asleep", False)
+                if type(only_if_asleep) is not bool:
+                    raise ValueError("Invalid retention condition")
+                spec = BoxSpec.model_validate(payload)
             except (pydantic.ValidationError, ValueError):
                 return ActionResponse.error(
                     "BoxValidationError: Invalid durable workspace"
@@ -816,8 +820,10 @@ class BoxServerHandler(Handler):
             spec = spec.model_copy(
                 update={"session_id": self._session_id(spec.session_id)}
             )
-            await self._runtime.delete_durable_workspace(spec, self._action_context())
-            return ActionResponse.success({})
+            deleted = await self._runtime.delete_durable_workspace(
+                spec, self._action_context(), only_if_asleep=only_if_asleep
+            )
+            return ActionResponse.success({"deleted": deleted})
 
         @self.action(LangBotToBoxAction.WORKSPACE_CHECKPOINT)
         async def workspace_checkpoint(data: dict[str, Any]) -> ActionResponse:

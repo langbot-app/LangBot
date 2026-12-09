@@ -281,6 +281,21 @@ async def test_reset_fences_first_inflight_capture(tmp_path, artifact_store):
     current = (await store.current(context))[1]
     assert current['writer'] == 'writer-b' and current['entries'] == []
 
+    from datetime import UTC, datetime, timedelta
+    from langbot.pkg.box.assistant import LAST_USED_KEY
+    from langbot.pkg.persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
+
+    expired = datetime.now(UTC) - timedelta(days=31)
+    refreshed = datetime.now(UTC).isoformat()
+    async with ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+        await upsert_workspace_metadata(
+            uow, context.workspace_uuid, LAST_USED_KEY, refreshed, target=ap.persistence_mgr
+        )
+    assert not await store.clear(context, 'writer-b', remove_local, idle_since=expired)
+    async with ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+        assert await get_workspace_metadata(uow, context.workspace_uuid, LAST_USED_KEY) == refreshed
+    assert (await store.current(context))[1]['revision'] == current['revision']
+
 
 def test_checkpoint_limits_and_unsafe_tree_keep_source(tmp_path):
     from langbot_plugin.box import workspace_checkpoint as codec
