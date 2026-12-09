@@ -9,6 +9,7 @@ import chromadb.errors
 from chromadb import PersistentClient
 
 from langbot.pkg.core import app
+from langbot.pkg.vector.filter_utils import normalize_filter
 from langbot.pkg.vector.vdb import (
     SearchType,
     VectorDatabase,
@@ -21,6 +22,31 @@ from langbot.pkg.vector.vdbs.chroma_fts import SQLiteFTSIndex, build_fts_query
 _RRF_K = 60
 _FTS_DB_FILENAME = 'fulltext_fts5.sqlite3'
 _FTS_BACKFILL_BATCH = 1000
+
+
+def _build_chroma_where(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
+    """Return (where, matches_nothing); None alone represents match-all."""
+    if isinstance(raw, dict) and len(raw) == 1:
+        field, condition = next(iter(raw.items()))
+        # These are native Chroma predicates outside the canonical vocabulary.
+        if field in ('$and', '$or') or (
+            isinstance(condition, dict) and set(condition) in ({'$contains'}, {'$not_contains'})
+        ):
+            return raw, False
+    if isinstance(raw, dict) and any(condition == {} for condition in raw.values()):
+        raise ValueError('Filter operator expression must not be empty')
+    predicates = []
+    for field, op, value in normalize_filter(raw):
+        if isinstance(value, list) and not value:
+            if op == '$in':
+                return None, True
+            if op == '$nin':
+                continue
+        condition = raw[field]
+        predicates.append({field: {op: value} if isinstance(condition, dict) else condition})
+    if len(predicates) > 1:
+        return {'$and': predicates}, False
+    return (predicates[0] if predicates else None), False
 
 
 class ChromaVectorDatabase(VectorDatabase):
@@ -132,17 +158,20 @@ class ChromaVectorDatabase(VectorDatabase):
         filter: dict[str, Any] | None = None,
         vector_weight: float | None = None,
     ) -> dict[str, Any]:
+        where, matches_nothing = _build_chroma_where(filter)
+        if matches_nothing:
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
         col = await self.get_or_create_collection(collection)
 
         if search_type == SearchType.FULL_TEXT:
-            return await self._full_text_search(col, collection, k, query_text, filter)
+            return await self._full_text_search(col, collection, k, query_text, where)
         elif search_type == SearchType.HYBRID:
             return await self._hybrid_search(
-                col, collection, query_embedding, k, query_text, filter, vector_weight=vector_weight
+                col, collection, query_embedding, k, query_text, where, vector_weight=vector_weight
             )
 
         # Default: vector search
-        return await self._vector_search(col, collection, query_embedding, k, filter)
+        return await self._vector_search(col, collection, query_embedding, k, where)
 
     async def _vector_search(
         self,
@@ -377,12 +406,29 @@ class ChromaVectorDatabase(VectorDatabase):
         self.ap.logger.info(f"Deleted embeddings from Chroma collection '{collection}' with file_id: {file_id}")
 
     async def delete_by_filter(self, collection: str, filter: dict[str, Any]) -> int:
+        where, matches_nothing = _build_chroma_where(filter)
+        if matches_nothing:
+            return 0
         col = await self.get_or_create_collection(collection)
+        if where is None:
+            # Chroma requires a selector for delete. Keep the collection and
+            # remove its records in client-supported batches.
+            ids = (await asyncio.to_thread(col.get, include=[]))['ids']
+            if not ids:
+                return 0
+            batch_size = await asyncio.to_thread(self.client.get_max_batch_size)
+            for start in range(0, len(ids), batch_size):
+                batch = ids[start : start + batch_size]
+                await asyncio.to_thread(col.delete, ids=batch)
+                if self._fts.available:
+                    await asyncio.to_thread(self._fts.delete_by_ids, collection, batch)
+            return len(ids)
+
         matching_ids: list[str] = []
         if self._fts.available:
-            matching = await asyncio.to_thread(col.get, where=filter, include=[])
+            matching = await asyncio.to_thread(col.get, where=where, include=[])
             matching_ids = matching.get('ids', []) or []
-        await asyncio.to_thread(col.delete, where=filter)
+        await asyncio.to_thread(col.delete, where=where)
         if self._fts.available and matching_ids:
             await asyncio.to_thread(self._fts.delete_by_ids, collection, matching_ids)
         self.ap.logger.info(f"Deleted embeddings from Chroma collection '{collection}' by filter")
@@ -395,14 +441,17 @@ class ChromaVectorDatabase(VectorDatabase):
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
+        where, matches_nothing = _build_chroma_where(filter)
+        if matches_nothing:
+            return [], 0
         col = await self.get_or_create_collection(collection)
         get_kwargs: dict[str, Any] = dict(
             include=['metadatas', 'documents'],
             limit=limit,
             offset=offset,
         )
-        if filter:
-            get_kwargs['where'] = filter
+        if where is not None:
+            get_kwargs['where'] = where
         results = await asyncio.to_thread(col.get, **get_kwargs)
 
         ids = results.get('ids', [])
@@ -420,7 +469,7 @@ class ChromaVectorDatabase(VectorDatabase):
             )
 
         # Chroma col.count() gives total in collection; filtered count not available
-        total = await asyncio.to_thread(col.count) if not filter else -1
+        total = await asyncio.to_thread(col.count) if where is None else -1
         return items, total
 
     async def delete_collection(self, collection: str):

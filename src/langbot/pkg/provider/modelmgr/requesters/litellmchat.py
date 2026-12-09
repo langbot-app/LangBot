@@ -24,6 +24,7 @@ import litellm
 import litellm.exceptions as litellm_exceptions
 from litellm import acompletion, aembedding, arerank, atranscription, aspeech
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
+from litellm.llms.openai.openai import OpenAIChatCompletion
 from litellm.secret_managers.main import get_secret, get_secret_bool
 
 from .. import errors, reasoning, requester
@@ -32,6 +33,22 @@ from ....utils import httpclient, image
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
+
+
+class _EmbeddingRetryClient:
+    """Keep LiteLLM's embedding default from overwriting SDK retry settings.
+
+    LiteLLM replaces zero with its default and assigns that value to the
+    supplied client's max_retries. Keep that assignment on this request-local
+    facade; requests still use the SDK client's explicitly configured budget.
+    """
+
+    def __init__(self, client):
+        self._client = client
+        self.max_retries = client.max_retries
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
 
 
 class _LeasedHTTPHandler(AsyncHTTPHandler):
@@ -2031,12 +2048,55 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         }
         self._build_common_args(args, include_retry_params=False)
 
+        args['num_retries'] = self.requester_cfg['num_retries']
+        if self.requester_cfg.get('max_retries') is not None:
+            args['max_retries'] = self.requester_cfg['max_retries']
+
         if model.model_entity.extra_args:
             args.update(model.model_entity.extra_args)
 
         args.update(extra_args)
 
         try:
+            provider = litellm.get_llm_provider(
+                model=args['model'],
+                custom_llm_provider=args.get('custom_llm_provider'),
+                api_base=args.get('api_base'),
+            )[1]
+            if provider == 'openai':
+                retries = args.get('max_retries')
+                if retries is None:
+                    retries = args.get('num_retries')
+                if retries is None:
+                    retries = 0
+                sdk = args.get('client')
+                if sdk is None:
+                    # Use LiteLLM's client factory to retain its TLS, session,
+                    # credential and cached-transport behavior.
+                    sdk = OpenAIChatCompletion().get_openai_client(
+                        is_async=True,
+                        api_key=args.get('api_key')
+                        or litellm.api_key
+                        or litellm.openai_key
+                        or get_secret('OPENAI_API_KEY'),
+                        api_base=(
+                            args.get('api_base')
+                            or litellm.api_base
+                            or get_secret('OPENAI_BASE_URL')
+                            or get_secret('OPENAI_API_BASE')
+                            or 'https://api.openai.com/v1'
+                        ),
+                        timeout=args.get('timeout', 120),
+                        max_retries=retries,
+                        organization=args.get('organization') or litellm.organization,
+                        shared_session=args.get('shared_session'),
+                        litellm_params=args,
+                    )
+                else:
+                    # Copy SDK options without changing a caller-owned client
+                    # or taking ownership of its HTTP transport.
+                    sdk = sdk.with_options(max_retries=retries)
+                args['client'] = _EmbeddingRetryClient(sdk)
             response = await aembedding(**args)
 
             # LiteLLM returns response.data entries either as objects with an
