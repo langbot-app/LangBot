@@ -11,6 +11,10 @@ The adapter reuses the frozen HTTP transport and its message-chain converter;
 `source_platform_object` carries the per-request activity opt-in through legacy
 message views. No native callback object is passed into business logic.
 
+The unified adapter owns inbound admission. It retains a key once it dispatches
+the event. A busy sync session or full listener queue leaves the rejected
+delivery eligible for retry with the same key.
+
 Acceptance evidence for this change:
 - Unit/policy boundary: progress opt-in, callback ordering, final-signal and
   answer-content isolation, bounded storage, cancellation and session isolation.

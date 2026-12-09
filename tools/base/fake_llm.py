@@ -359,11 +359,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
-    def json_response(self, status, payload):
+    def json_response(self, status, payload, *, retry_after=None):
         data = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(data)))
+        if retry_after is not None:
+            self.send_header('Retry-After', str(retry_after))
         self.end_headers()
         self.wfile.write(data)
 
@@ -517,7 +519,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 message = select_message(body, scenario)
                 if not body.get('stream') and (
-                    'disconnect_after_chunks' in scenario or 'stall_after_chunks' in scenario
+                    scenario.keys() & {'disconnect_after_chunks', 'stall_after_chunks', 'truncate_after_bytes'}
                 ):
                     raise ValueError('this fault scenario requires stream=true')
             if config is None:
@@ -545,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
                             'code': 'fake_provider_fault',
                         }
                     }
-                self.json_response(status, entry['response'])
+                self.json_response(status, entry['response'], retry_after=controls.get('retry_after'))
                 entry['response_complete'] = True
                 return
             if embedding:
@@ -637,8 +639,11 @@ class Handler(BaseHTTPRequestHandler):
             and not calls
             and (config['fail_after_first_chunk'] or base['model'] in config['fail_after_first_chunk_models'])
         )
-        chunked = 'disconnect_after_chunks' in scenario or bool(
-            mid_stream_fault and config['fail_after_first_chunk_mode'] == 'disconnect'
+        remaining = scenario.get('truncate_after_bytes')
+        chunked = (
+            remaining is not None
+            or 'disconnect_after_chunks' in scenario
+            or bool(mid_stream_fault and config['fail_after_first_chunk_mode'] == 'disconnect')
         )
         if chunked:
             self.protocol_version = 'HTTP/1.1'
@@ -650,10 +655,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
         def write(data):
-            if chunked:
+            nonlocal remaining
+            truncated = remaining is not None and len(data) > remaining
+            if remaining is not None:
+                data = data[:remaining]
+                remaining -= len(data)
+            if chunked and data:
                 data = f'{len(data):x}\r\n'.encode() + data + b'\r\n'
             self.wfile.write(data)
             self.wfile.flush()
+            if truncated:
+                entry['faults'].append({'kind': 'stream_truncate', 'after_bytes': scenario['truncate_after_bytes']})
+                self.close_connection = True
+                self.connection.shutdown(socket.SHUT_RDWR)
+                raise StreamDisconnected
 
         def send(delta, reason=None):
             if record is not None:
@@ -818,6 +833,16 @@ def validate_scenarios(scenarios):
                     raise ValueError(f'{name}: tool_calls need a name and arguments object')
         if type(scenario.get('status', 200)) is not int or scenario.get('status', 200) not in (200, 401, 429, 500, 503):
             raise ValueError(f'{name}: unsupported injected HTTP status')
+        if 'retry_after' in scenario and (
+            scenario.get('status') not in (429, 503)
+            or type(scenario['retry_after']) is not int
+            or scenario['retry_after'] < 0
+        ):
+            raise ValueError(f'{name}: retry_after requires a 429 or 503 status and non-negative integer seconds')
+        if 'truncate_after_bytes' in scenario and (
+            type(scenario['truncate_after_bytes']) is not int or scenario['truncate_after_bytes'] < 1
+        ):
+            raise ValueError(f'{name}: truncate_after_bytes must be a positive integer')
         for key in ('delay_seconds', 'chunk_delay_seconds', 'stall_seconds'):
             value = scenario.get(key, 0)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 60:
@@ -830,7 +855,15 @@ def validate_scenarios(scenarios):
         if scenario.get('embedding_fault') not in (None, 'count', 'dimension'):
             raise ValueError(f'{name}: embedding_fault must be count or dimension')
         if scenario.get('kind') == 'embedding':
-            if any(key in scenario for key in ('disconnect_after_chunks', 'stall_after_chunks', 'chunk_delay_seconds')):
+            if any(
+                key in scenario
+                for key in (
+                    'disconnect_after_chunks',
+                    'stall_after_chunks',
+                    'chunk_delay_seconds',
+                    'truncate_after_bytes',
+                )
+            ):
                 raise ValueError(f'{name}: embedding scenarios cannot set stream controls')
         elif 'embedding_fault' in scenario:
             raise ValueError(f'{name}: embedding_fault requires kind=embedding')

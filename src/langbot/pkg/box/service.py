@@ -16,7 +16,7 @@ import posixpath
 import re
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
@@ -924,6 +924,7 @@ class BoxService:
         selected_e2b_config: dict | None = None,
         selected_limits: dict | None = None,
         ephemeral: bool = False,
+        on_session_resolved: Callable[[str], None] | None = None,
     ) -> BoxExecutionResult:
         """Execute trusted internal Box work inside one Workspace namespace."""
 
@@ -949,6 +950,8 @@ class BoxService:
         spec = self.build_spec(payload, max_timeout_sec=workspace_timeout)
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
         action_context = self._action_context(execution_context)
+        if on_session_resolved is not None:
+            on_session_resolved(spec.session_id)
         try:
             result = await self.client.execute(spec, action_context=action_context)
         finally:
