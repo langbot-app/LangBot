@@ -176,6 +176,32 @@ def test_same_readonly_order_skill_on_docker_and_nsjail(core_pair, core_pair_con
     log_dir = b.root.parent / (b.root.name + '-runtimes') / 'box'
     backend_logs = list(log_dir.glob('*.log'))
     assert backend_logs and all(sentinel not in log.read_text(errors='replace') for log in backend_logs)
+    assert b.client.post(url, headers=headers, json={**body, 'name': 'another-skill'}).status_code == 400
+    too_large = b.client.post(url, headers=headers, json={'inputs': {'id': 'a' * 32768}})
+    assert too_large.status_code == 400 and '32 KiB' in too_large.text
+
+    for backend, digest, reason in [
+        ('nsjail', revision, 'self-hosted Docker'),
+        ('docker', 'mutable-tag', 'immutable revision digest'),
+        ('docker', 'sha256:' + 'f' * 64, 'currently installed'),
+    ]:
+        invalid = a.client.put(
+            settings, headers=headers, json={'backend': backend, 'nsjail_skill_revisions': {name: digest}}
+        )
+        assert invalid.status_code == 400 and reason in invalid.text, invalid.text
+    saved = _data(b.client.get(settings, headers=headers))
+    assert saved['effective_backend'] == 'docker' and saved['nsjail_skill_revisions'] == {name: revision}
+
+    # The actual entry raises KeyError without the order ID. A failed process
+    # must end the request and release the one-shot session.
+    failed = b.client.post(url, headers=headers, json={'inputs': {}})
+    assert failed.status_code == 500 and failed.json()['code'] == 'application_error', failed.text
+    assert not _data(b.client.get('/api/v1/box/sessions', headers=headers))
+    assert _data(b.client.get('/api/v1/box/status', headers=headers))['capacity']['used'] == 0
+    assert _data(a.client.delete(settings, headers=headers)) == {'reset': True}
+    assert _data(b.client.get(settings, headers=headers))['nsjail_skill_revisions'] == {}
+    assert b.client.post(url, headers=headers, json=body).status_code == 403
+    _data(a.client.put(settings, headers=headers, json=policy))
     changed = io.BytesIO()
     with zipfile.ZipFile(package) as original, zipfile.ZipFile(changed, 'w') as archive:
         for entry in original.namelist():

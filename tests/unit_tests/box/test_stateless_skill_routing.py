@@ -1,12 +1,14 @@
 """Admission and capability contracts for the self-hosted stateless Skill entry."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from langbot_plugin.box.errors import BoxAdmissionError, BoxValidationError
+from langbot_plugin.box.models import BoxNetworkMode
 
 from langbot.pkg.box.service import BoxService, WorkspaceSandboxSelection
+from tests.unit_tests.box.test_box_service import _CONTEXT, make_app
 
 
 @pytest.mark.asyncio
@@ -57,7 +59,8 @@ async def test_lightweight_backend_requires_every_limit(missing):
 
 
 @pytest.mark.asyncio
-async def test_revocation_during_artifact_preparation_prevents_execution():
+@pytest.mark.parametrize('change,error', [('grant', BoxAdmissionError), ('revision', BoxValidationError)])
+async def test_change_during_artifact_preparation_prevents_execution(change, error):
     revision = 'sha256:' + 'b' * 64
     allowed = WorkspaceSandboxSelection('docker', 'none', None, None, {}, {'order': revision})
     revoked = WorkspaceSandboxSelection('docker', 'none', None, None, {}, {})
@@ -70,11 +73,47 @@ async def test_revocation_during_artifact_preparation_prevents_execution():
     service.resolve_workspace_selection = AsyncMock(return_value=allowed)
 
     async def revoke_at_prepare(*args):
-        service.resolve_workspace_selection.return_value = revoked
+        if change == 'grant':
+            service.resolve_workspace_selection.return_value = revoked
+        else:
+            service.ap.skill_repository.get_skill.return_value = {'revision': 'sha256:' + 'c' * 64}
         return {'mount_path': '/workspace/.artifacts/' + 'b' * 64}
 
     service.prepare_skill_artifact = revoke_at_prepare
     service.execute_in_context = AsyncMock()
-    with pytest.raises(BoxAdmissionError, match='changed during preparation'):
+    with pytest.raises(error, match='changed during preparation'):
         await service.execute_stateless_skill(object(), 'order', {}, workspace_default=True)
     service.execute_in_context.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_missing_nsjail_refuses_grant_before_persisting(monkeypatch):
+    service = BoxService(make_app(Mock()), client=Mock())
+    revision = 'sha256:' + 'b' * 64
+    service.ap.skill_repository = SimpleNamespace(get_skill=AsyncMock(return_value={'revision': revision}))
+    service.get_workspace_backend_settings = AsyncMock(
+        return_value={'backends': [{'name': 'docker', 'available': True}]}
+    )
+    persist = AsyncMock()
+    monkeypatch.setattr('langbot.pkg.box.settings.set_backend', persist)
+    with pytest.raises(BoxValidationError, match='available nsjail'):
+        await service.set_workspace_backend(_CONTEXT, 'docker', nsjail_skill_revisions={'order': revision})
+    persist.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('field,value', [('network', BoxNetworkMode.ON), ('read_only_rootfs', False)])
+async def test_locked_profile_cannot_weaken_stateless_execution(field, value):
+    service = BoxService(make_app(Mock()), client=Mock())
+    service._available = True
+    service.profile = service.profile.model_copy(update={field: value, 'locked': frozenset({field})})
+    with pytest.raises(BoxValidationError, match='offline read-only'):
+        await service.execute_in_context(
+            _CONTEXT,
+            {'cmd': 'true', 'network': 'off', 'read_only_rootfs': True},
+            selected_backend='docker',
+            selected_limits={},
+            ephemeral=True,
+            _skill_mounts=[{'content_digest': 'sha256:' + 'a' * 64}],
+        )
+    service.client.execute.assert_not_called()

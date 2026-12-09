@@ -20,7 +20,7 @@ A single idle precreated Docker sandbox showed **120 KiB / 128 MiB** in `docker 
 
 For a workflow-level check, the opt-in test runs one unchanged Workflow in a disposable self-hosted Core through the HTTP API. The workspace owner selects Docker, nsjail and Docker before three separate runs. Each run verifies the business reply, the execution environment and zero remaining sessions. This exercises explicit selection and clean teardown. The stateless Skill comparison below exercises a separate owner-authorized routing policy. Stateful runs and Cloud admission are outside this experiment.
 
-The second integration test installs a read-only order Skill once through the authenticated upload API. Its package contains a CSV, a reference and a Python entry point. Two Core replicas share one disposable PostgreSQL database and use independent Plugin and Box Runtimes. With identical CPU, memory and PID limits, each Runner activates the pinned revision, reads the reference and executes the script using only the allowed Skill tools. Both the Docker and nsjail runs returned **103** (2 × 17 + 3 × 23). Run metadata recorded the same immutable revision, and the backend session checks identified Docker and nsjail respectively. The full test including setup and teardown passed in 69.61 s; this is a functional check.
+The Skill test installs a read-only order package through the authenticated upload API. A Workspace owner authorizes its immutable revision once and keeps Docker as the default. Both arms call the same `POST /api/v1/skills/{name}/run-stateless` endpoint with the same order. The control requests the Workspace default, while the Host chooses a backend for the policy arm before binding. The test checks the actual backend, revision, request ID and total of **103** on every response. The dedicated [short-task workflow](../../.github/workflows/box-short-task.yml) publishes each paired HTTP measurement, script CPU time and peak RSS in its `short-task-results` artifact.
 
 ## Reproduction
 
@@ -37,7 +37,7 @@ LANGBOT_TEST_WORKFLOW_BOX=1 LANGBOT_TEST_SHORT_TASK_BACKENDS=1 \
     -k 'test_workflow_box_code_node_e2e or test_stateless_workflow_uses_selected_backend_before_each_run'
 ```
 
-For the Skill comparison, point `LANGBOT_PERSISTENCE_CORE_POSTGRES_URL` at a fresh, disposable PostgreSQL database with the vector extension available. The two-runtime fixture uses the existing delegated cgroup v1 parent from `LANGBOT_NSJAIL_CGROUP_V1_PARENT`. The selection made by the workspace owner applies to the next run.
+For the Skill comparison, point `LANGBOT_PERSISTENCE_CORE_POSTGRES_URL` at a fresh, disposable PostgreSQL database with the vector extension available. Use a writable cgroup v2 hierarchy or supply an existing delegated v1 parent in `LANGBOT_NSJAIL_CGROUP_V1_PARENT`. `LANGBOT_SHORT_TASK_REPORT` optionally captures the per-request policy samples.
 
 ```shell
 BOX__LOCAL__IMAGE=python:3.12-alpine LANGBOT_TEST_SHORT_TASK_BACKENDS=1 LANGBOT_CORE_NETWORK_BACKEND=nsjail \
