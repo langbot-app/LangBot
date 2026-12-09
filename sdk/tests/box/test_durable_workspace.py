@@ -842,3 +842,35 @@ async def test_failed_sleep_retains_the_workspace_capacity_until_cleanup_succeed
         await runtime.create_session(peer, ctx)
     finally:
         await stop(runtime)
+
+
+async def test_checkpoint_capture_cursor_fenced_by_owner_generation_and_reopen(
+    tmp_path, monkeypatch
+):
+    from langbot_plugin.box import workspace_checkpoint as codec
+
+    ctx = context()
+    runtime = await start(tmp_path, monkeypatch)
+    runtime.max_rpc_file_bytes = 20000
+    try:
+        root = await directory(runtime, ctx)
+        for n in range(4):
+            (root / str(n)).write_bytes(bytes([n]) * 8192)
+        await runtime.delete_session(spec(ctx).session_id)
+        _, packet = await runtime.workspace_checkpoint(
+            spec(ctx), ctx, set(), attempt="a" * 32
+        )
+        _, sent = codec.decode(packet, 20000, 65536, 24)
+        for attempt, identity in (("b" * 32, ctx), ("a" * 32, context(generation=2))):
+            with pytest.raises(BoxValidationError, match="capture expired"):
+                await runtime.workspace_checkpoint(
+                    spec(identity), identity, set(sent), attempt=attempt, first=False
+                )
+        await directory(runtime, ctx)
+        await runtime.delete_session(spec(ctx).session_id)
+        with pytest.raises(BoxValidationError, match="capture expired"):
+            await runtime.workspace_checkpoint(
+                spec(ctx), ctx, set(sent), attempt="a" * 32, first=False
+            )
+    finally:
+        await stop(runtime)

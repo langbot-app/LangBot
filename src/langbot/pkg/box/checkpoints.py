@@ -56,18 +56,28 @@ class WorkspaceCheckpoints:
             await self.store._validate(context)
 
     async def save(self, context, spec, transfer, *, activity=None):
+        attempt = uuid.uuid4().hex
+        try:
+            return await self._save_pages(context, spec, transfer, activity, attempt)
+        except BaseException:
+            try:
+                await transfer(spec, attempt=attempt, abort=True)
+            except Exception:
+                self.ap.logger.exception('Could not release the checkpoint capture plan')
+            raise
+
+    async def _save_pages(self, context, spec, transfer, activity, revision):
         from langbot_plugin.box import workspace_checkpoint as codec
 
         raw, old = await self.current(context)
         previous = old.get('blobs', {})
-        writer, archive = await transfer(spec, known=previous)
+        writer, archive = await transfer(spec, known=previous, attempt=revision)
         if old and old['writer'] != writer:
             raise BoxValidationError('This Runtime is no longer the checkpoint writer')
         limit = codec.MAX_CHECKPOINT_BYTES
         quota = (spec.workspace_quota_mb or 64) * 1024**2
         entries, delta = await asyncio.to_thread(codec.decode, archive, limit, quota, codec.MAX_ENTRIES)
         needed = {e['sha256'] for e in entries if e['kind'] == 'file'}
-        revision = uuid.uuid4().hex
         refs = {key: previous[key] for key in needed & previous.keys()}
         total, pages = len(archive), 1
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid):
@@ -80,7 +90,7 @@ class WorkspaceCheckpoints:
                     )
                 if needed == refs.keys():
                     break
-                next_writer, archive = await transfer(spec, known=refs)
+                next_writer, archive = await transfer(spec, known=refs, attempt=revision, first=False)
                 page, delta = await asyncio.to_thread(codec.decode, archive, limit, quota, codec.MAX_ENTRIES)
                 if next_writer != writer or page != entries:
                     raise BoxValidationError('The source changed while checkpoint pages were being transferred')
@@ -121,7 +131,8 @@ class WorkspaceCheckpoints:
             raise BoxValidationError('Checkpoint blob index differs from the manifest')
         writer, info = await transfer(spec, identity=True)
         limit = min(info['limit'], codec.MAX_CHECKPOINT_BYTES)
-        budget = limit - len(codec.encode(entries, {}, limit))
+        manifest_page = await asyncio.to_thread(codec.encode, entries, {}, limit)
+        budget = limit - len(manifest_page)
         if any(codec.blob_size(size) > budget for size in sizes.values()):
             raise BoxValidationError('A single checkpoint file exceeds the target transfer limit')
         revision = uuid.uuid4().hex
@@ -143,6 +154,16 @@ class WorkspaceCheckpoints:
                     raw,
                     {**head, 'writer': writer, 'revision': revision, 'generation': context.placement_generation},
                 )
+                if info['exists'] and info.get('verify_existing'):
+                    actual, _ = await transfer(spec, archive=manifest_page, attempt=revision, verify=True)
+                    if actual != writer:
+                        raise BoxValidationError('Box Runtime changed during restore')
+                    return {
+                        'revision': revision,
+                        'entries': len(entries),
+                        'transfer_bytes': len(manifest_page),
+                        'pages': 1,
+                    }
                 for index, keys in enumerate(pages):
                     blobs = {}
                     for key in keys:
@@ -174,6 +195,10 @@ class WorkspaceCheckpoints:
             pass
 
         raw, head = await self.current(context)
+        if idle_since is not None and head and head['writer'] != writer:
+            # A previous Runtime may still see its sleeping local files. Retention on
+            # that copy has no authority to clear the checkpoint of the new owner.
+            return False
         try:
             async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
                 if idle_since is not None:

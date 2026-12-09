@@ -720,6 +720,7 @@ class BoxCheckpointRequest(pydantic.BaseModel):
     spec: BoxSpec
     restore: bool
     identity: bool = False
+    verify: bool = False
     attempt: str = pydantic.Field(default="", pattern=r"^(?:[0-9a-f]{32})?$")
     first: bool = True
     last: bool = True

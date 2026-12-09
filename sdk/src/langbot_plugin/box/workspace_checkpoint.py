@@ -137,10 +137,22 @@ def blob_size(size):
     return size + 76 + 2 * 64
 
 
-def capture(root: Path, known, limit, quota, max_entries):
+def _identity(info):
+    return [
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    ]
+
+
+def _scan(root: Path, known, limit, max_entries, quota):
     if not root.is_dir() or root.is_symlink():
         raise ValueError("Durable workspace is absent")
     entries, blobs = [], {}
+    identities = [_identity(root.lstat())]
     transfer_bytes = 0
     total = 0
 
@@ -155,6 +167,7 @@ def capture(root: Path, known, limit, quota, max_entries):
             path = Path(directory, name)
             relative = path.relative_to(root).as_posix()
             info = path.lstat()
+            identities.append(_identity(info))
             entry = {"path": relative, "mode": info.st_mode & 0o777}
             if stat.S_ISDIR(info.st_mode):
                 entry["kind"] = "directory"
@@ -177,17 +190,67 @@ def capture(root: Path, known, limit, quota, max_entries):
             else:
                 raise ValueError("Workspace contains a special file")
             entries.append(entry)
+    return entries, blobs, identities
+
+
+def capture_page(root, known, limit, quota, max_entries, frozen=None):
+    """Read one bounded page. A continuation reuses the first quiescent tree manifest."""
+    if frozen is None:
+        entries, blobs, identities = _scan(root, known, limit, max_entries, quota)
+    else:
+        entries, identities = json.loads(frozen)
+        blobs = {}
     validate(entries, quota=quota, max_entries=max_entries)
     budget = limit - len(encode(entries, {}, limit))
-    if any(e["kind"] == "file" and blob_size(e["size"]) > budget for e in entries):
-        raise ValueError("A single checkpoint file exceeds the page transfer limit")
-    for key in list(blobs):
-        cost = blob_size(len(blobs[key]))
-        if cost <= budget:
-            budget -= cost
-        else:
-            del blobs[key]
-    return encode(entries, blobs, limit)
+    max_file_entry = budget
+    needed = {e["sha256"] for e in entries if e["kind"] == "file"} - known
+    page = {}
+    for entry in entries:
+        if entry["kind"] != "file":
+            continue
+        key, size = entry["sha256"], entry["size"]
+        cost = blob_size(size)
+        if cost > max_file_entry:
+            raise ValueError("A single checkpoint file exceeds the page transfer limit")
+        if key not in needed or key in page or cost > budget:
+            continue
+        data = blobs.get(key)
+        if data is None:
+            data = read_workspace_file(str(root), entry["path"], size)
+            if len(data) != size or hashlib.sha256(data).hexdigest() != key:
+                raise ValueError("The file changed during checkpoint capture")
+        page[key] = data
+        budget -= cost
+    pending = None
+    if needed - page.keys():
+        pending = (
+            frozen or json.dumps([entries, identities], separators=(",", ":")).encode()
+        )
+    elif frozen is not None:
+        # Recheck the recorded directories (including the root) as well as files: an added
+        # path, rename, chmod or rewrite between pages invalidates the snapshot. No rehash.
+        paths = [root, *(root / entry["path"] for entry in entries)]
+        if any(
+            _identity(path.lstat()) != expected
+            for path, expected in zip(paths, identities)
+        ):
+            raise ValueError("The workspace changed between checkpoint pages")
+    return encode(entries, page, limit), pending
+
+
+def capture(root: Path, known, limit, quota, max_entries):
+    archive, _ = capture_page(root, set(known), limit, quota, max_entries)
+    return archive
+
+
+def verify_tree(root, entries, limit, quota, max_entries):
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError("Target workspace is absent or invalid")
+    known = {e["sha256"] for e in entries if e["kind"] == "file"}
+    actual, _, _ = _scan(root, known, limit, max_entries, quota)
+    validate(actual, quota=quota, max_entries=max_entries)
+    if actual != entries:
+        raise ValueError("Target workspace already exists and differs from checkpoint")
 
 
 def discard_stage(root, attempt):
@@ -226,16 +289,7 @@ def hydrate(root: Path, payload, limit, quota, max_entries, attempt, first, last
     ):
         raise ValueError("Incomplete checkpoint restore")
     if os.path.lexists(root):
-        actual, _ = decode(
-            capture(root, sizes.keys(), limit, quota, max_entries),
-            limit,
-            quota,
-            max_entries,
-        )
-        if actual != entries:
-            raise ValueError(
-                "Target workspace already exists and differs from checkpoint"
-            )
+        verify_tree(root, entries, limit, quota, max_entries)
         discard_stage(root, attempt)
         return
     with tempfile.TemporaryDirectory(prefix=".hydrate-", dir=root.parent) as temporary:

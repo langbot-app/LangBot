@@ -854,6 +854,7 @@ class BoxServerHandler(Handler):
                         attempt=request.attempt,
                         first=request.first,
                         last=request.last,
+                        verify=request.verify,
                     )
                 finally:
                     await self.delete_local_file(
@@ -861,7 +862,11 @@ class BoxServerHandler(Handler):
                     )
             else:
                 writer, archive = await self._runtime.workspace_checkpoint(
-                    request.spec, context, set(request.known)
+                    request.spec,
+                    context,
+                    set(request.known),
+                    attempt=request.attempt,
+                    first=request.first,
                 )
                 await self.send_file(
                     archive, "", action_context=context, file_key=request.file_key

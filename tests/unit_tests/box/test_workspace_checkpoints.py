@@ -131,9 +131,16 @@ async def test_durable_workspace_two_runtimes(tmp_path, artifact_store, monkeypa
             await store.restore(context, spec, interrupted)
         assert (await store.current(context))[1]['revision'] == changed['revision']
         assert not (await b.get_durable_workspace('assistant', action))['exists']
-        await store.restore(context, spec, target)
+        cold = await store.restore(context, spec, target)
         await asyncio.sleep(2.1)
-        await store.restore(context, spec, target)
+        with monkeypatch.context() as checks:
+
+            async def unexpected_get(*args, **kwargs):
+                pytest.fail('An already identical workspace downloaded a stored blob')
+
+            checks.setattr(store.store, 'get', unexpected_get)
+            warm = await store.restore(context, spec, target)
+        assert warm['pages'] == 1 and warm['transfer_bytes'] < cold['transfer_bytes']
         assert 'pip' in await command(
             b,
             'cd /workspace && test -d empty && test ! -e obsolete && test "$(cat alias)" = kept && env/bin/pip --version',
@@ -144,6 +151,27 @@ async def test_durable_workspace_two_runtimes(tmp_path, artifact_store, monkeypa
         await command(b, 'echo newer > /workspace/edit')
         latest = await store.save(context, spec, target)
         assert latest['revision'] != changed['revision']
+
+        from datetime import UTC, datetime, timedelta
+        from langbot.pkg.box.assistant import LAST_USED_KEY
+        from langbot.pkg.persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
+
+        expired = datetime.now(UTC) - timedelta(days=31)
+        async with ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            await upsert_workspace_metadata(
+                uow, context.workspace_uuid, LAST_USED_KEY, expired.isoformat(), target=ap.persistence_mgr
+            )
+        writer_a, _ = await source(spec, identity=True)
+        before = await store.current(context)
+
+        async def unexpected_delete():
+            pytest.fail('Stale Runtime was allowed to clear the active checkpoint')
+
+        assert not await store.clear(context, writer_a, unexpected_delete, idle_since=expired)
+        assert await store.current(context) == before
+        async with ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            assert await get_workspace_metadata(uow, context.workspace_uuid, LAST_USED_KEY) == expired.isoformat()
+
         with pytest.raises(Exception, match='already exists'):
             await store.restore(context, spec, source)
         assert (await store.current(context))[1]['revision'] == latest['revision']
@@ -311,3 +339,43 @@ def test_checkpoint_limits_and_unsafe_tree_keep_source(tmp_path):
     with pytest.raises(ValueError, match='link'):
         codec.capture(root, set(), 8192, 8192, 8)
     assert (root / 'large').stat().st_size == 1024
+
+
+@pytest.mark.parametrize('mutation', ['none', 'sent', 'unsent', 'new_path'])
+def test_capture_pages_scan_once_and_reject_a_changed_tree(tmp_path, monkeypatch, mutation):
+    from langbot_plugin.box import workspace_checkpoint as codec
+
+    root = tmp_path / 'data'
+    root.mkdir()
+    files = [root / str(n) for n in range(4)]
+    for n, path in enumerate(files):
+        path.write_bytes(bytes([n]) * 8192)
+
+    scanned = 0
+    original = codec._scan
+
+    def scan(*args):
+        nonlocal scanned
+        scanned += 1
+        return original(*args)
+
+    monkeypatch.setattr(codec, '_scan', scan)
+    limit, quota = 20000, 65536
+    page, plan = codec.capture_page(root, set(), limit, quota, 24)
+    entries, sent = codec.decode(page, limit, quota, 24)
+    assert len(sent) == 2 and plan
+    if mutation == 'sent':
+        files[0].write_bytes(b'x' * 8192)
+    if mutation == 'unsent':
+        files[3].write_bytes(b'y' * 8192)
+    if mutation == 'new_path':
+        (root / 'after-capture').touch()
+    if mutation != 'none':
+        with pytest.raises(ValueError, match='changed'):
+            codec.capture_page(root, set(sent), limit, quota, 24, plan)
+    else:
+        last, completed = codec.capture_page(root, set(sent), limit, quota, 24, plan)
+        same_entries, later = codec.decode(last, limit, quota, 24)
+        assert completed is None and same_entries == entries
+        assert set(later).isdisjoint(sent) and len(later) == 2
+    assert scanned == 1

@@ -571,12 +571,27 @@ jobs:
             -o xfail_strict=true -q --tb=short -rs --junitxml=box-results.xml
           python tools/verify_junit.py box-results.xml
 
+      - name: Verify checkpoint handoff and idle release on real Docker
+        env:
+          LANGBOT_TEST_WORKSPACE_CHECKPOINT: '1'
+          LANGBOT_FILE_TRANSFER_BACKEND: docker
+        run: |
+          docker pull python:3.12-alpine
+          uv run --no-sync pytest tests/unit_tests/box/test_workspace_checkpoints.py \
+            -q --tb=short --junitxml=box-checkpoint-results.xml
+          uv run --no-sync pytest sdk/tests/e2e/test_box_file_transfer_live.py::test_durable_turn_sleeps_and_reopens_files \
+            -q --tb=short --junitxml=box-release-results.xml
+          python tools/verify_junit.py box-checkpoint-results.xml box-release-results.xml
+
       - name: Upload Box test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: box-results
-          path: box-results.xml
+          path: |
+            box-results.xml
+            box-checkpoint-results.xml
+            box-release-results.xml
           if-no-files-found: warn
 
       - name: Box Integration Test Summary

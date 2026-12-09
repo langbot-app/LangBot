@@ -329,6 +329,8 @@ class BoxRuntime:
         self._session_operation_locks: weakref.WeakValueDictionary[
             str, asyncio.Lock
         ] = weakref.WeakValueDictionary()
+        # Per-attempt immutable metadata only; never keep file bytes between RPCs.
+        self._checkpoint_plans: dict[str, tuple[str, int, bytes]] = {}
         self._durable_owner_locks: weakref.WeakValueDictionary[tuple, asyncio.Lock] = (
             weakref.WeakValueDictionary()
         )
@@ -716,6 +718,7 @@ class BoxRuntime:
         self, context: ActionContext, name: str
     ) -> tuple[str, int, int]:
         path = self._durable_path(context, name)
+        self._checkpoint_plans.pop(path.name, None)
         path.mkdir(mode=0o700, exist_ok=True)
         info = os.stat(path, follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode):
@@ -2141,6 +2144,7 @@ done
         first=True,
         last=True,
         abort=False,
+        verify=False,
     ):
         """Capture or hydrate a sleeping local durable workspace under its acquisition lock."""
         from . import workspace_checkpoint as snapshots
@@ -2175,7 +2179,26 @@ done
             limit = min(self.max_rpc_file_bytes, snapshots.MAX_CHECKPOINT_BYTES)
             quota = (spec.workspace_quota_mb or 64) * 1024 * 1024
 
+            plan = self._checkpoint_plans.get(path.name)
+            capturing = not (identity or abort or payload is not None)
+            frozen = None
+            if capturing:
+                if attempt and not first:
+                    if not plan or plan[:2] != (attempt, context.placement_generation):
+                        raise BoxValidationError(
+                            "Checkpoint capture expired or the workspace was reopened; retry capture"
+                        )
+                    frozen = plan[2] or None
+                self._checkpoint_plans.pop(path.name, None)
+            elif abort:
+                if plan and plan[0] == attempt:
+                    self._checkpoint_plans.pop(path.name, None)
+            elif not identity:
+                self._checkpoint_plans.pop(path.name, None)
+            pending = None
+
             def transfer():
+                nonlocal pending
                 # This token belongs to the private Runtime volume, outside the mounted workspace.
                 stamp = path.with_suffix(".checkpoint-writer")
                 if not stamp.exists():
@@ -2190,14 +2213,33 @@ done
                     activity = path.with_suffix(".checkpoint-activity")
                     return writer, dict(
                         limit=limit,
+                        verify_existing=True,
                         awake=active,
                         exists=path.is_dir(),
                         activity=activity.read_text() if activity.is_file() else None,
                     )
                 if payload is None:
-                    return writer, snapshots.capture(
-                        path, known, limit, quota, self.max_workspace_entries
+                    archive, pending = snapshots.capture_page(
+                        path,
+                        set(known),
+                        limit,
+                        quota,
+                        self.max_workspace_entries,
+                        frozen,
                     )
+                    return writer, archive
+                if verify:
+                    entries, blobs = snapshots.decode(
+                        payload, limit, quota, self.max_workspace_entries
+                    )
+                    if blobs:
+                        raise ValueError(
+                            "Workspace verification only accepts a manifest"
+                        )
+                    snapshots.verify_tree(
+                        path, entries, limit, quota, self.max_workspace_entries
+                    )
+                    return writer, None
                 snapshots.hydrate(
                     path,
                     payload,
@@ -2210,7 +2252,27 @@ done
                 )
                 return writer, None
 
-            return await self._artifact_work(transfer)
+            result = await self._artifact_work(transfer)
+            if attempt and pending is not None:
+                # A stalled caller cannot retain unbounded manifests. Evicted clients retry
+                # with a fresh scan; insertion order gives oldest-first eviction.
+                if len(pending) > snapshots.MAX_CHECKPOINT_BYTES:
+                    # A near-limit manifest plus inode metadata may exceed the cache budget.
+                    # Keep a cursor but fall back to scanning for these exceptional trees.
+                    pending = b""
+                while self._checkpoint_plans and (
+                    len(self._checkpoint_plans) >= max(1, self.max_sessions)
+                    or sum(len(x[2]) for x in self._checkpoint_plans.values())
+                    + len(pending)
+                    > snapshots.MAX_CHECKPOINT_BYTES
+                ):
+                    self._checkpoint_plans.pop(next(iter(self._checkpoint_plans)))
+                self._checkpoint_plans[path.name] = (
+                    attempt,
+                    context.placement_generation,
+                    pending,
+                )
+            return result
 
     async def delete_durable_workspace(
         self,
@@ -2237,6 +2299,7 @@ done
                 for s in sessions.values()
             ):
                 return False
+            self._checkpoint_plans.pop(owner_key[-1], None)
             await self._delete_durable_workspace(spec, context, backend, owner_key)
             if backend.name in {"docker", "nsjail"}:
                 from .workspace_checkpoint import discard_stage

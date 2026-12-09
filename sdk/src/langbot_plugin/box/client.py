@@ -575,6 +575,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         first=True,
         last=True,
         abort=False,
+        verify=False,
     ):
         file_key = "ft1_" + uuid.uuid4().hex + uuid.uuid4().hex
         restore = archive is not None
@@ -604,6 +605,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "spec": spec.model_dump(mode="json"),
                     "known": list(known),
                     "restore": restore,
+                    **({"verify": True} if verify else {}),
                     "attempt": attempt,
                     "first": first,
                     "last": last,
