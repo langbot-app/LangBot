@@ -53,6 +53,10 @@ REQUIRED_CONTRACTS = {
         'summary_schema',
     },
     'postgres': {
+        'differential_run_ledger',
+        'differential_claims',
+        'differential_host_scopes',
+        'differential_daily_quota',
         'admission_isolation',
         'rag_identity',
         'rag_recovery',
