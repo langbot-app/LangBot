@@ -942,6 +942,14 @@ class BoxService:
                 backend = 'nsjail'
 
         receipt = await self.prepare_skill_artifact(execution, name, approved)
+        # Preparing a cold publication can take several RPCs. Admit the execution
+        # using the current grant, publication and limits after that work completes.
+        selected = await self.resolve_workspace_selection(execution)
+        if selected.backend != 'docker' or selected.skill_routes.get(name) != approved:
+            raise BoxAdmissionError('Stateless Skill authorization changed during preparation')
+        current = await self.ap.skill_repository.get_skill(execution, name, snapshot=True)
+        if not current or current.get('revision') != approved:
+            raise BoxValidationError('The installed Skill revision changed during preparation')
         program = receipt['mount_path'] + '/scripts/main.py'
         result = await self.execute_in_context(
             execution,

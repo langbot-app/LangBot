@@ -53,3 +53,27 @@ async def test_lightweight_backend_requires_every_limit(missing):
     with pytest.raises(BoxValidationError):
         await service.execute_stateless_skill(object(), 'order', {}, workspace_default=True)
     assert service.execute_in_context.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_revocation_during_artifact_preparation_prevents_execution():
+    revision = 'sha256:' + 'b' * 64
+    allowed = WorkspaceSandboxSelection('docker', 'none', None, None, {}, {'order': revision})
+    revoked = WorkspaceSandboxSelection('docker', 'none', None, None, {}, {})
+    service = object.__new__(BoxService)
+    service._cloud_managed = False
+    service.ap = SimpleNamespace(
+        skill_repository=SimpleNamespace(get_skill=AsyncMock(return_value={'revision': revision}))
+    )
+    service._validated_execution_context = AsyncMock(return_value=object())
+    service.resolve_workspace_selection = AsyncMock(return_value=allowed)
+
+    async def revoke_at_prepare(*args):
+        service.resolve_workspace_selection.return_value = revoked
+        return {'mount_path': '/workspace/.artifacts/' + 'b' * 64}
+
+    service.prepare_skill_artifact = revoke_at_prepare
+    service.execute_in_context = AsyncMock()
+    with pytest.raises(BoxAdmissionError, match='changed during preparation'):
+        await service.execute_stateless_skill(object(), 'order', {}, workspace_default=True)
+    service.execute_in_context.assert_not_awaited()
