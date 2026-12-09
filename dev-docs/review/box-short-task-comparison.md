@@ -20,6 +20,8 @@ A single idle precreated Docker sandbox showed **120 KiB / 128 MiB** in `docker 
 
 For a workflow-level check, the opt-in test runs one unchanged Workflow in a disposable self-hosted Core through the HTTP API. The workspace owner selects Docker, nsjail and Docker before three separate runs. Each run verifies the business reply, the execution environment and zero remaining sessions. This exercises explicit selection and clean teardown. An automatic policy that chooses the backend for each task still requires a host-owned allowlist and workload capability declaration. Stateful runs and Cloud admission are outside this experiment.
 
+The second integration test installs a read-only order Skill once through the authenticated upload API. Its package contains a CSV, a reference and a Python entry point. Two Core replicas share one disposable PostgreSQL database and use independent Plugin and Box Runtimes. With identical CPU, memory and PID limits, each Runner activates the pinned revision, reads the reference and executes the script using only the allowed Skill tools. Both the Docker and nsjail runs returned **103** (2 × 17 + 3 × 23). Run metadata recorded the same immutable revision, and the backend session checks identified Docker and nsjail respectively. The full test including setup and teardown passed in 69.61 s; this is a functional check.
+
 ## Reproduction
 
 Run on a Linux execution host with the Core/SDK dependencies, Docker image available locally and working nsjail isolation. On cgroup v1, set `LANGBOT_NSJAIL_CGROUP_V1_PARENT` to an existing delegated parent. The SDK's nsjail namespace, mount and network readiness checks must pass. On cgroup v2 omit the parent.
@@ -33,4 +35,11 @@ LANGBOT_TEST_WORKFLOW_BOX=1 LANGBOT_TEST_SHORT_TASK_BACKENDS=1 \
     BOX__NSJAIL__CGROUP_V1_PARENT="${LANGBOT_NSJAIL_CGROUP_V1_PARENT:-}" \
     python -m pytest -q tests/e2e/test_workflow_e2e.py \
     -k 'test_workflow_box_code_node_e2e or test_stateless_workflow_uses_selected_backend_before_each_run'
+```
+
+For the Skill comparison, point `LANGBOT_PERSISTENCE_CORE_POSTGRES_URL` at a fresh, disposable PostgreSQL database with the vector extension available. The two-runtime fixture uses the existing delegated cgroup v1 parent from `LANGBOT_NSJAIL_CGROUP_V1_PARENT`. The selection made by the workspace owner applies to the next run.
+
+```shell
+LANGBOT_TEST_SHORT_TASK_BACKENDS=1 LANGBOT_CORE_NETWORK_BACKEND=nsjail \
+    python -m pytest -q tests/e2e/test_short_task_skill.py
 ```

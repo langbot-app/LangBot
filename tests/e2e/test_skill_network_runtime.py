@@ -303,8 +303,8 @@ def publication_gate():
         assert not thread.is_alive()
 
 
-def _create_agent_bot(replica, headers, tools):
-    backend = os.environ.get('LANGBOT_CORE_NETWORK_BACKEND', 'host')
+def _create_agent_bot(replica, headers, tools, *, backend=None):
+    backend = backend or os.environ.get('LANGBOT_CORE_NETWORK_BACKEND', 'host')
     image = 'python:3.12-alpine' if backend == 'docker' else ''
     if backend == 'e2b':
         image = yaml.safe_load((replica.root / 'data/config.yaml').read_text())['box']['e2b']['template']
