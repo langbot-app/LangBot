@@ -176,3 +176,5 @@ Private chat can also be used directly
 
 ## Common Issues
 - Store app bots cannot respond to chat messages immediately after creation/saving. Due to the [app_ticket event](https://open.feishu.cn/document/server-docs/application-v6/event/app_ticket-events) delay mechanism, you need to wait about 2 minutes before it can work normally.
+
+With streaming replies enabled, Chat tool-call and knowledge-search notices update the same Feishu/Lark card. The final answer replaces its progress content. Without streaming, notices are sent as ordinary messages.

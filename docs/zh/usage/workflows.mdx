@@ -169,4 +169,4 @@ description: "按固定步骤处理消息、命令、定时任务和平台事件
 
 ## 行为可视化
 
-行为可视化在 Chat 和独立 Agent 中分别配置。工作流 Agent 节点不自动发送工具调用或知识检索提示；内部过程可在执行记录中查看。需要向用户报告进度时，请显式添加回复节点。工作流调用 Chat 时，使用该 Chat 自己的行为可视化设置。旧的 `graph.activity` 和 `config.agent.activity` 字段不再生效。
+行为可视化仅在 Chat 中配置，独立 Agent 不发送此类提示。工作流 Agent 节点不自动发送工具调用或知识检索提示；内部过程可在执行记录中查看。需要向用户报告进度时，请显式添加回复节点。工作流调用 Chat 时，使用该 Chat 自己的行为可视化设置。旧的 `graph.activity` 和 `config.agent.activity` 字段不再生效。

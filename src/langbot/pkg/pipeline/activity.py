@@ -1,4 +1,4 @@
-"""Sequential activity notices for Chat and standalone Agent runs."""
+"""Sequential activity notices for a Chat query."""
 
 import asyncio
 
@@ -12,12 +12,9 @@ from .binding_guard import ensure_execution_binding_active, invalidate_execution
 
 
 def activity_config(query) -> dict:
-    """Resolve explicit Agent settings without inheriting an entry Chat configuration."""
+    """Read Chat settings; other Runner modes cannot inherit Chat notices."""
     if getattr(query, '_activity_notices_allowed', True) is False:
         return {}
-    agent_config = getattr(query, '_agent_activity_config', None)
-    if isinstance(agent_config, dict):
-        return agent_config
     config = getattr(query, 'pipeline_config', None)
     if not isinstance(config, dict):
         return {}
@@ -29,7 +26,7 @@ def activity_config(query) -> dict:
 
 
 def activity_enabled(query, activity: str) -> bool:
-    """Only an explicit processor opt-in emits notices."""
+    """Only an explicit Chat opt-in emits notices."""
     misc = activity_config(query)
     return (
         isinstance(misc, dict)

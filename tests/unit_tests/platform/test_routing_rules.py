@@ -747,7 +747,7 @@ async def test_processor_output_delivery_policy(kind, output_kind, explicit_repl
 
 
 @pytest.mark.parametrize('settings', [None, {}, {'activity-enabled': True, 'activity-tool': False}])
-def test_agent_binding_preserves_own_activity_settings(settings):
+def test_agent_binding_ignores_retired_activity_settings(settings):
     from langbot.pkg.platform.botmgr import RuntimeBot
 
     config = {'runner': {'id': 'plugin:a/b/c'}, 'runner_config': {'plugin:a/b/c': {}}}
@@ -759,5 +759,5 @@ def test_agent_binding_preserves_own_activity_settings(settings):
         'message.received',
         'bot-1',
     )
-    assert binding.activity_config == (settings or {})
+    assert not hasattr(binding, 'activity_config')
     assert 'activity' not in binding.runner_config

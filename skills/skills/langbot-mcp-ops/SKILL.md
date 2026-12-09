@@ -301,7 +301,7 @@ state as well; it is not the same operation as disconnecting an account.
 - The global key is plaintext in config.yaml — only enable it on trusted/internal
   deployments and serve over HTTPS.
 
-## Chat and Agent activity notices
+## Chat activity notices
 
 Chat (pipeline) `output.misc` accepts `activity-enabled` and `activity-show-source`
 (both default false), plus `activity-knowledge` and `activity-tool` (both default true).
@@ -317,12 +317,11 @@ Default notices start with 🛠️ for tools and 🔍 for knowledge retrieval. S
 display includes plugin, MCP, native, skill and platform origins. An explicit false
 activity-enabled disables notices; old configurations without that key retain
 legacy track-function-calls behavior. External Agent operations
-that do not use Host APIs are not observable. Standalone Agents store the same
-settings under `config.activity`; discover the shared schema with `agent.metadata`
-and save via `agent.update`. These are processor settings, not Bot fields.
-Agent notices apply only to message-triggered runs with replies enabled. They never
-inherit a Chat's settings. Workflow Agent steps, non-message events, background
-schedules and debug runs do not send activity messages; debug retains execution traces.
+that do not use Host APIs are not observable. Activity notices are available only on Chats. Standalone Agents and workflow Agent
+steps do not send them; legacy `config.activity`, `graph.activity` and
+`config.agent.activity` are ignored. Use explicit reply steps for workflow progress.
+Debug execution traces remain available. With Feishu/Lark streaming enabled,
+notices update the same card and the final answer replaces its progress content.
 
 ## Default message routes
 

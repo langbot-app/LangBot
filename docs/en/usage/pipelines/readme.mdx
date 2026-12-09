@@ -95,5 +95,4 @@ Open a Chat, expand **More settings → Reply content**, and enable **Activity v
 
 Leave custom tool and knowledge hints blank to use the Workspace message language. Tool hints accept `{tools}`; knowledge hints accept `{name}`. Notices follow the bot's @sender and quote settings and do not enter model conversation history. WeCom progress updates keep the response stream open until the final answer. External agent operations are visible only when they call LangBot Host APIs.
 
-
-Standalone **Agents** also offer **Activity visualization** on their configuration page. Agent and Chat settings are independent and disabled by default, with separate knowledge retrieval, tool invocation and source switches. Notices are sent only for incoming messages with replies enabled. Non-message events, background tasks and debug runs do not send progress to bots; debug execution traces remain available. Workflow Agent steps do not use these settings.
+Activity visualization is available only on **Chats**. Standalone Agents and workflow Agent steps do not send these notices; old Agent activity settings are ignored. Execution traces remain available.

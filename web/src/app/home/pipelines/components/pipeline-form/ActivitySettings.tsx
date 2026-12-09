@@ -7,10 +7,8 @@ export function ActivitySettings({
   items,
   values,
   onChange,
-  testId = 'chat-activity-settings',
 }: {
   items: IDynamicFormItemSchema[];
-  testId?: string;
   values: Record<string, unknown>;
   onChange: (values: Record<string, unknown>) => void;
 }) {
@@ -44,7 +42,10 @@ export function ActivitySettings({
     );
   };
   return (
-    <div className="rounded-lg border px-4" data-testid={testId}>
+    <div
+      className="rounded-lg border px-4"
+      data-testid="chat-activity-settings"
+    >
       {row('activity-enabled')}
       {activity['activity-enabled'] && (
         <div className="mb-3 ml-3 border-l pl-4">

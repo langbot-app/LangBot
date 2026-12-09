@@ -103,15 +103,6 @@ class AgentService:
             'event_processors': event_processors,
             'command_processors': command_processors,
             'runner_config': ai_metadata,
-            'activity': [
-                field
-                for tab in pipeline_metadata
-                if tab.get('name') == 'output'
-                for stage in tab.get('stages', [])
-                if stage.get('name') == 'misc'
-                for field in stage.get('config', [])
-                if field.get('name', '').startswith('activity-')
-            ],
             'platform_tools': platform_tool_catalog(),
             'host_tools': host_tools,
             'workspace_operations': ws_catalog['workspace_operations'],

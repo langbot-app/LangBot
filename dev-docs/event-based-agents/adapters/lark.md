@@ -133,3 +133,15 @@ Live E2E items still required before marking release-complete:
 - Current LangBot organization WebSocket run connected successfully but did not deliver the latest UI-sent image/file attempts to local plugin evidence; this blocks release-complete media acceptance.
 - Feishu native emoji/sticker semantics are not represented as common `Face`.
 - Destructive org or chat mutations are not declared in this adapter.
+
+### Chat activity progress
+
+With streaming enabled, `reply_progress` creates or updates the inbound message's
+reply card. The first model response adopts a provisional progress card; tool and
+retrieval milestones use immediate updates, serialized with model chunks. Final
+text replaces progress and clears card state. Text interruptions before the first
+chunk finish the same card. Optional progress failures do not retry on every tool
+call. Non-streaming replies retain ordinary notice messages.
+
+`tests/unit_tests/platform/test_lark_activity.py` covers this protocol with mocked
+Feishu APIs; it does not establish live Feishu client rendering or delivery.

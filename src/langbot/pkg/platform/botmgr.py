@@ -947,7 +947,6 @@ class RuntimeBot:
             event_types=[event_type],
             runner_id=runner_id,
             runner_config=runner_config,
-            activity_config=config.get('activity') if isinstance(config.get('activity'), dict) else {},
             resource_policy=ResourcePolicyProjector.from_runner_config(
                 runner_config,
                 allowed_platform_tool_names=resolve_agent_platform_tool_names(config, event_type),

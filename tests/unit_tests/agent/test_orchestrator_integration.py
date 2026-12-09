@@ -2433,11 +2433,9 @@ async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregister
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [True, False])
-@pytest.mark.parametrize('agent_enabled', [True, False])
-@pytest.mark.parametrize('reply_allowed', [True, False])
-@pytest.mark.parametrize('processor_type', ['pipeline', 'agent', 'event_processor'])
-async def test_activity_uses_each_processor_settings_without_inheriting_legacy_context(
-    clean_agent_state, monkeypatch, enabled, agent_enabled, reply_allowed, processor_type
+@pytest.mark.parametrize('processor_type', ['pipeline', 'agent'])
+async def test_activity_is_chat_only_even_with_legacy_agent_context(
+    clean_agent_state, monkeypatch, enabled, processor_type
 ):
     from langbot.pkg.pipeline import activity
     from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
@@ -2447,9 +2445,7 @@ async def test_activity_uses_each_processor_settings_without_inheriting_legacy_c
     monkeypatch.setattr(activity, 'ensure_execution_binding_active', AsyncMock())
     obsolete_sender = AsyncMock()
     progress = AsyncMock()
-    expected = (enabled and processor_type == 'pipeline') or (
-        agent_enabled and reply_allowed and processor_type == 'agent'
-    )
+    expected = enabled and processor_type == 'pipeline'
 
     class CallingRunner(FakePluginConnector):
         async def run_runner(self, plugin_author, plugin_name, runner_name, context):
@@ -2480,13 +2476,9 @@ async def test_activity_uses_each_processor_settings_without_inheriting_legacy_c
     query.adapter = types.SimpleNamespace(
         reply_progress=progress, reply_message=AsyncMock(), is_stream_output_supported=AsyncMock(return_value=False)
     )
-    descriptor = make_descriptor()
-    descriptor.usages = ['agent', 'event']
-    orchestrator = AgentRunOrchestrator(ap, FakeRegistry(descriptor))
+    orchestrator = AgentRunOrchestrator(ap, FakeRegistry(make_descriptor()))
     plan = orchestrator.query_bridge.build_plan(query)
     plan.binding.processor_type = processor_type
-    plan.binding.activity_config = {'activity-enabled': agent_enabled}
-    plan.binding.delivery_policy.enable_reply = reply_allowed
     outputs = [
         output
         async for output in orchestrator.run(
@@ -2504,7 +2496,5 @@ async def test_activity_uses_each_processor_settings_without_inheriting_legacy_c
     assert outputs[0].content == 'answer'
     assert progress.await_count == (2 if expected else 0)
     obsolete_sender.assert_not_awaited()
-    if processor_type == 'agent' and reply_allowed:
+    if processor_type == 'agent':
         query.adapter.reply_message.assert_awaited_once()
-    else:
-        query.adapter.reply_message.assert_not_awaited()

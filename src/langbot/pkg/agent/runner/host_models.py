@@ -239,9 +239,6 @@ class AgentBinding(pydantic.BaseModel):
     runner_config: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
     """Current Agent/runner configuration."""
 
-    activity_config: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
-    """Host-owned activity settings for a standalone Agent, never Runner parameters."""
-
     resource_policy: ResourcePolicy = pydantic.Field(default_factory=ResourcePolicy)
     """Resource policy."""
 

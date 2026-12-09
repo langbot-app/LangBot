@@ -1,6 +1,3 @@
-import { ActivitySettings } from '@/app/home/pipelines/components/pipeline-form/ActivitySettings';
-import { activitySettings } from '@/app/home/pipelines/components/pipeline-form/activity-settings';
-import type { IDynamicFormItemSchema } from '@/app/infra/entities/form/dynamic';
 import { useSnapshotDirty } from '@/app/infra/hooks/useSnapshotDirty';
 import EntityLoadState from '@/components/EntityLoadState';
 import {
@@ -216,9 +213,6 @@ function AgentFormComponent(
   const { t } = useTranslation();
   const [runnerConfigSchema, setRunnerConfigSchema] =
     useState<PipelineConfigTab | null>(null);
-  const [activityItems, setActivityItems] = useState<IDynamicFormItemSchema[]>(
-    [],
-  );
   const [platformTools, setPlatformTools] = useState<AgentPlatformTool[]>([]);
   useEffect(() => {
     onPlatformToolsChange?.(platformTools);
@@ -258,7 +252,6 @@ function AgentFormComponent(
     }),
     runner: z.record(z.string(), z.any()),
     runner_config: z.record(z.string(), z.any()),
-    activity: z.record(z.string(), z.unknown()),
     supported_event_patterns: z.array(z.string()),
     allowed_platform_tools: z.array(z.string()),
     allow_reminders: z.boolean(),
@@ -277,7 +270,6 @@ function AgentFormComponent(
       },
       runner: {},
       runner_config: {},
-      activity: activitySettings({}),
       supported_event_patterns: ['*'],
       allowed_platform_tools: [],
       allow_reminders: true,
@@ -344,7 +336,6 @@ function AgentFormComponent(
       .then(([metadata, resp]) => {
         if (cancelled) return;
         setRunnerConfigSchema(metadata.runner_config ?? null);
-        setActivityItems(metadata.activity ?? []);
         const hasPlatformToolCatalog = Array.isArray(metadata.platform_tools);
         setPlatformToolCatalogAvailable(hasPlatformToolCatalog);
         const availablePlatformTools = hasPlatformToolCatalog
@@ -404,10 +395,6 @@ function AgentFormComponent(
             (config.runner as Record<string, unknown>)?.id,
             (config.runner_config as Record<string, unknown>) ?? {},
           ),
-          activity: {
-            ...(config.activity ?? {}),
-            ...activitySettings(config.activity ?? {}),
-          },
           supported_event_patterns: normalizedEventPatterns,
           // Keep schema key order: the saved snapshot is the resolver's output.
           allowed_platform_tools: configuredPlatformTools.filter((name) => {
@@ -756,7 +743,6 @@ function AgentFormComponent(
       const config: Record<string, unknown> = {
         runner,
         runner_config: values.runner_config ?? {},
-        activity: values.activity,
         allowed_platform_tools: values.allowed_platform_tools,
         allow_reminders: values.allow_reminders,
         allowed_workspace_operations: values.allowed_workspace_operations,
@@ -1114,22 +1100,6 @@ function AgentFormComponent(
                   )}
                 />
               </PrimaryBlock>
-
-              <Watch<Record<string, unknown>>
-                control={watchControl}
-                name="activity"
-              >
-                {(values) => (
-                  <ActivitySettings
-                    testId="agent-activity-settings"
-                    items={activityItems}
-                    values={values ?? {}}
-                    onChange={(next) =>
-                      form.setValue('activity', next, { shouldDirty: true })
-                    }
-                  />
-                )}
-              </Watch>
 
               {!runnerInstallRecovering && activeRunnerStage && (
                 <>

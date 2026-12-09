@@ -85,6 +85,6 @@ New bots use the defaults a new pipeline had before (`default_policy()`), with a
 
 ### Workflow activity notices
 
-Activity notices are configured independently in Chat output settings and standalone Agent `config.activity`. Agent notices require a message event with replies enabled. Workflow Agent nodes do not emit them; legacy `graph.activity` and `config.agent.activity` are ignored. Use explicit reply steps for workflow progress. A workflow calling a Chat uses that Chat’s own settings.
+Activity notices are configured only in Chat output settings. Standalone Agents and workflow Agent nodes do not emit them; legacy `config.activity`, `graph.activity` and `config.agent.activity` are ignored. Use explicit reply steps for workflow progress. A workflow calling a Chat uses that Chat’s own settings. Feishu/Lark streaming progress uses `reply_progress` to update the answer card instead of creating ordinary reply messages.
 
 The existing HTTP workflow create/update/test and MCP tools carry the graph unchanged. Workspace `workflow.test` uses the same service. No new operation, permission, SDK proxy or CLI command is introduced; plugin/assistant/CLI clients retain their existing workflow exposure and can pass the graph settings through their adopted transports.

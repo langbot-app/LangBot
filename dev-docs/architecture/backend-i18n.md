@@ -63,12 +63,11 @@ Delivery uses the resolved bot policy for mentions and quotes and rechecks the W
 legacy `track-function-calls` output. An explicit false disables notices; legacy
 behavior remains only for configurations without the new master switch.
 
-Chat notices use `output.misc`; standalone Agent notices use `config.activity`.
-The bot router captures Agent settings in the Host-only `AgentBinding.activity_config`.
-Orchestration enables them only for message-triggered runs with replies enabled,
-without inheriting an entry Chat's configuration. Workflow Agent bindings carry no
-activity settings, and legacy graph/node activity values remain ignored. Workflow
-progress uses explicit reply steps; debug and event execution records remain available.
+Activity notices are Chat-only and use `output.misc`. Orchestration disables them
+for standalone Agent bindings. Legacy Agent `config.activity` and workflow
+graph/node activity settings are ignored. Workflow progress uses explicit reply
+steps; debug and event execution records remain available. Feishu/Lark streaming
+notices reuse the reply card; final answer content replaces progress text.
 
 Use `pkg.i18n.t()` with a stable English template and named parameters. Add the
 same key and placeholders to all eight JSON catalogs. The catalog parity test

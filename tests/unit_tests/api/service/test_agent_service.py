@@ -150,7 +150,7 @@ class TestAgentServiceMetadata:
         app.pipeline_service.get_pipeline_metadata.assert_awaited_once_with(context)
 
         assert metadata['runner_config'] == ai_metadata
-        assert metadata['activity'] == [{'name': 'activity-enabled', 'default': False}]
+        assert 'activity' not in metadata
         assert any(tool['name'] == 'event_reply' for tool in metadata['platform_tools'])
         assert all(tool['name'] != 'call_platform_api' for tool in metadata['platform_tools'])
         assert metadata['host_tools'] == host_tools

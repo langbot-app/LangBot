@@ -374,7 +374,6 @@ export interface GetAgentMetadataResponseData {
   event_processors?: RunnerDescriptor[];
   command_processors?: CommandProcessorDescriptor[];
   runner_config?: PipelineConfigTab;
-  activity?: IDynamicFormItemSchema[];
   platform_tools: AgentPlatformTool[];
   host_tools?: PluginTool[] | null;
   workspace_operations?: WorkspaceOperationItem[];
