@@ -235,7 +235,7 @@ python client.py push \
 
 ## 行为可视化
 
-HTTP Bot 使用统一适配器 `http-bot-omni`，已保存的 `http_bot` 配置继续兼容。签名、回调地址和会话 ID 均保持不变。
+HTTP Bot 的统一适配器沿用 `http_bot` ID 和原有的签名、回调地址及会话 ID。
 
 先在 Chat 中开启行为可视化，再在签名后的入站 JSON 中传入 `"activity_events": true`，为本次请求启用进度接收。不传此字段时保持原有响应格式，不投递行为提示。
 

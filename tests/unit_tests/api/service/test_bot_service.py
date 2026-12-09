@@ -268,7 +268,7 @@ class TestBotServiceGetRuntimeBotInfo:
             instance_config=SimpleNamespace(data={'api': {'webhook_prefix': 'https://bot.example.com'}}),
             platform_mgr=SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=None)),
         )
-        _set_discovered_adapters(ap, 'http-bot-omni')
+        _set_discovered_adapters(ap, 'http_bot')
         service = BotService(ap)
         service.get_bot = AsyncMock(
             return_value={

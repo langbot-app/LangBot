@@ -3,8 +3,8 @@
 The adapter in `pkg/platform/adapters/http_bot/` emits `message.received` for
 private/group HTTP sessions and supports `send_message` and `reply_message`.
 Other standard operations remain unsupported. Configuration and wire examples:
-[HTTP Bot](../../platforms/http-bot.md). Saved `http_bot` IDs resolve to
-`http-bot-omni` without changing secrets, endpoints or session identities.
+[HTTP Bot](../../platforms/http-bot.md). The unified adapter keeps the public `http_bot` ID. Saved
+`http-bot-omni` IDs from prerelease builds also resolve to it.
 
 The adapter reuses the frozen HTTP transport and its message-chain converter;
 `event_converter.py` maps its inbound representation to EBA before dispatch.

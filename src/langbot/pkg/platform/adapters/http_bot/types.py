@@ -1,1 +1,1 @@
-ADAPTER_NAME = 'http-bot-omni'
+ADAPTER_NAME = 'http_bot'

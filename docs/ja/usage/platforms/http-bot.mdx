@@ -235,7 +235,7 @@ python client.py push \
 
 ## 動作通知
 
-HTTP Bot は統一アダプター `http-bot-omni` を使用します。保存済みの `http_bot` 設定は引き続き利用でき、署名、コールバック URL、セッション ID は変わりません。
+HTTP Bot の統一アダプターは、従来の `http_bot` ID、署名設定、コールバック URL、セッション ID を引き継ぎます。
 
 Chat で動作通知を有効にしてから、署名付き受信 JSON に `"activity_events": true` を指定します。省略すると従来の応答形式が維持され、動作通知は送信されません。
 

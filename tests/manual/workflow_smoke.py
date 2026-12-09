@@ -287,7 +287,7 @@ async def http_bot_smoke(request, client):
     )
     try:
         saved = await request('GET', f'/api/v1/platform/bots/{bot["uuid"]}')
-        assert saved['bot']['adapter'] == 'http-bot-omni', saved
+        assert saved['bot']['adapter'] == 'http_bot', saved
         for session_type in ('person', 'group'):
             for enabled in (False, True):
                 body = json.dumps(

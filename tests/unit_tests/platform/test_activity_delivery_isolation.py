@@ -235,7 +235,9 @@ def test_saved_http_adapter_name_loads_unified_manifest():
     manager = object.__new__(PlatformManager)
     manager.adapter_components = [component]
     manager.adapter_dict = {}
-    assert canonical_adapter_name('http_bot') == manifest['metadata']['name']
+    assert manifest['metadata']['name'] == 'http_bot'
+    assert canonical_adapter_name('http-bot-omni') == 'http_bot'
+    assert manager._get_adapter_class('http-bot-omni') is HttpBotAdapter
     assert manager._get_adapter_class('http_bot') is HttpBotAdapter
     assert set(manifest['spec']['supported_events']) == set(http_adapter().get_supported_events())
     assert set(manifest['spec']['supported_apis']['required']) == set(http_adapter().get_supported_apis())

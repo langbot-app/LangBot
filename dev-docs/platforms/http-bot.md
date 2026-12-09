@@ -271,8 +271,8 @@ A machine-readable contract is in
 
 ## Activity delivery isolation
 
-The live adapter is `adapters/http_bot/adapter.py` (`http-bot-omni`). The saved ID
-`http_bot` resolves to it. It reuses the frozen HTTP transport for signing,
+The public `http_bot` ID selects the unified adapter in `adapters/http_bot/adapter.py`.
+The prerelease ID `http-bot-omni` resolves to the same adapter. It reuses the frozen HTTP transport for signing,
 admission, outbound queues/retries and scoped resets, and emits unified EBA
 `message.received` events. Source components and session routing are preserved.
 

@@ -336,8 +336,10 @@ export default function WizardPage() {
             const botData = await httpClient.getBot(progress.created_bot_uuid);
             if (cancelled) return;
 
-            const restoredAdapter =
+            const savedAdapter =
               progress.selected_adapter ?? botData.bot.adapter;
+            const restoredAdapter =
+              savedAdapter === 'http-bot-omni' ? 'http_bot' : savedAdapter;
             const restoredConfig = (botData.bot.adapter_config ?? {}) as Record<
               string,
               unknown
@@ -1700,9 +1702,7 @@ function StepBotConfig({
                 <Check className="size-3 text-white" />
               ) : selectedAdapterName === 'web_page_bot' ? (
                 <MessageSquare className="size-3 text-white" />
-              ) : ['http_bot', 'http-bot-omni'].includes(
-                  selectedAdapterName ?? '',
-                ) ? (
+              ) : selectedAdapterName === 'http_bot' ? (
                 <Send className="size-3 text-white" />
               ) : webhookModeEnabled ? (
                 <Webhook className="size-3 text-white" />
@@ -1727,9 +1727,7 @@ function StepBotConfig({
                     )
                   : selectedAdapterName === 'web_page_bot'
                     ? t('wizard.botConfig.pageBotTestPrompt')
-                    : ['http_bot', 'http-bot-omni'].includes(
-                          selectedAdapterName ?? '',
-                        )
+                    : selectedAdapterName === 'http_bot'
                       ? t('wizard.botConfig.httpTestPrompt')
                       : webhookModeEnabled
                         ? t('wizard.botConfig.webhookTestPrompt')
@@ -1754,9 +1752,7 @@ function StepBotConfig({
                     </Button>
                   </div>
 
-                  {['http_bot', 'http-bot-omni'].includes(
-                    selectedAdapterName ?? '',
-                  ) && (
+                  {selectedAdapterName === 'http_bot' && (
                     <div className="flex flex-col gap-2 sm:flex-row">
                       <Input
                         value={testMessage}

@@ -153,7 +153,7 @@ test('requires real values for required external runner configuration', () => {
   );
 });
 
-test('generates signing secrets for the unified HTTP adapter', () => {
+test('generates signing secrets for saved prerelease HTTP Bot configurations', () => {
   assert.match(
     ensureHttpBotSigningSecret('http-bot-omni', {}).inbound_secret,
     /^[a-f0-9]{64}$/,

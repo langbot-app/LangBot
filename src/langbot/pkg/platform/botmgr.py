@@ -3371,9 +3371,10 @@ class PlatformManager:
             component
             for component in self.ap.discover.get_components_by_kind('MessagePlatformAdapter')
             if canonical_adapter_name(component.metadata.name) == component.metadata.name
-            # Browser adapters retain their saved IDs; only the implementation moves.
+            # These unified adapters share public IDs with their original source manifests.
             and getattr(component, 'rel_path', '')
             not in {
+                'pkg/platform/sources/http_bot.yaml',
                 'pkg/platform/sources/websocket.yaml',
                 'pkg/platform/sources/web_page_bot.yaml',
             }

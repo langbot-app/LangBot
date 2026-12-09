@@ -449,7 +449,7 @@ test.describe('wizard and QR platform regressions', () => {
         body: ok({
           adapters: [
             {
-              name: 'http-bot-omni',
+              name: 'http_bot',
               label: { en_US: 'HTTP Bot', zh_Hans: 'HTTP 机器人' },
               description: {
                 en_US: 'Receives signed HTTP messages.',

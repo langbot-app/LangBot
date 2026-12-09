@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: MessagePlatformAdapter
 metadata:
-  name: http-bot-omni
+  name: http_bot
   label:
     en_US: HTTP Bot
     zh_Hans: HTTP 通用接入
