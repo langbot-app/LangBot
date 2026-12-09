@@ -101,6 +101,12 @@ async def test_monitoring_sessions_accept_only_conversation_filters(monkeypatch,
     [
         ('get_workspace_sandbox', 'get', {'refresh': True}),
         ('set_workspace_sandbox', 'update', {'backend': 'docker', 'e2b': None, 'limits': None}),
+        (
+            'set_workspace_sandbox',
+            'update',
+            {'backend': 'docker', 'nsjail_skill_revisions': {'orders': 'sha256:' + 'a' * 64}},
+        ),
+        ('set_workspace_sandbox', 'update', {'backend': 'docker', 'nsjail_skill_revisions': {}}),
         ('check_workspace_sandbox', 'check', {'e2b': None}),
         ('test_workspace_sandbox', 'test', {'e2b': None}),
     ],
@@ -112,7 +118,11 @@ async def test_sandbox_mcp_uses_application_boundary(monkeypatch, tool, operatio
     server = LangBotMCPServer(app)
     server.application_api.execute = AsyncMock(return_value={'backend': 'docker'})
     await server.mcp.call_tool(tool, args)
-    server.application_api.execute.assert_awaited_once_with('workspace.sandbox.' + operation, context, args)
+    expected = args
+    if operation == 'update':
+        # Older callers omit the grant: None preserves it, whereas an empty map revokes it.
+        expected = {'e2b': None, 'limits': None, 'nsjail_skill_revisions': None, **args}
+    server.application_api.execute.assert_awaited_once_with('workspace.sandbox.' + operation, context, expected)
 
 
 @pytest.mark.asyncio

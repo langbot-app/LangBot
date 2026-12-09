@@ -12,6 +12,7 @@ on:
       - 'tests/e2e/box_short_task_*.py'
       - 'tests/e2e/test_skill_network_runtime.py'
       - 'tests/unit_tests/box/test_stateless_skill_routing.py'
+      - 'tests/unit_tests/api/test_mcp_server.py'
       - 'scripts/probes/box_short_task.py'
 
 permissions:
@@ -59,6 +60,7 @@ jobs:
         run: |
           mkdir -p results
           .venv/bin/python -m pytest tests/unit_tests/box/test_stateless_skill_routing.py \
+            tests/unit_tests/api/test_mcp_server.py::test_sandbox_mcp_uses_application_boundary \
             -q --junitxml=results/routing.xml
           .venv/bin/python tools/verify_junit.py results/routing.xml
       - name: Measure SDK starts and run authenticated short tasks
