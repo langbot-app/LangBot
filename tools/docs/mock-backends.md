@@ -85,6 +85,21 @@ to apply the controls only to the first N requests per scope (1–100).
 Embedding scenarios use `kind: "embedding"` and optionally
 `embedding_fault: "count"` or `"dimension"`.
 
+For a retryable HTTP error, set `status` to 429 or 503 and `retry_after` to a
+non-negative integer. The error carries that many seconds in its `Retry-After`
+header. Recovered responses omit the header.
+
+To cut a stream inside an SSE event, set `truncate_after_bytes` to a positive
+integer. The offset counts UTF-8 bytes from the first `data: ` prefix, including
+SSE separators and excluding HTTP chunk framing. For example, the following
+`--scenarios` file cuts the first JSON object after 12 bytes of SSE data.
+The client receives that prefix and an incomplete HTTP chunked response. A
+limit at or beyond the full stream length allows normal completion.
+
+```json
+{"partial": {"steps": [{"content": "hello"}], "truncate_after_bytes": 12}}
+```
+
 Each completed handler appends the request, scope, attempt (for recovery), HTTP
 status, actual `faults`, and `response_complete` to the JSONL record. Delays
 include measured elapsed time. A deliberate stream cut records its chunk count
