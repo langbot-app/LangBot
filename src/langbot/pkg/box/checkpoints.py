@@ -105,10 +105,12 @@ class WorkspaceCheckpoints:
             'pages': pages,
         }
 
-    async def restore(self, context, spec, transfer):
+    async def restore(self, context, spec, transfer, *, expected_revision=None):
         from langbot_plugin.box import workspace_checkpoint as codec
 
         raw, head = await self.current(context)
+        if expected_revision is not None and head.get('revision') != expected_revision:
+            raise BoxValidationError('The checkpoint selected for automatic handoff has changed')
         if 'entries' not in head:
             raise BoxValidationError('No checkpoint is available')
         entries = head['entries']

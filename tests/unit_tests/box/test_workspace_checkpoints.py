@@ -214,6 +214,19 @@ async def test_assistant_first_use_after_placement_handoff(tmp_path, artifact_st
             )
         moved = replace(context, placement_generation=2)
         assert 'ready' in await command(moved, 'cat /workspace/note')
+
+        # Another new Runtime observed the same eligible G1 checkpoint and paused.
+        # Once the first G2 Runtime claims it, the second must not even send an install.
+        async def unexpected_transfer(spec, **options):
+            pytest.fail('stale automatic takeover touched the destination')
+
+        with pytest.raises(Exception, match='selected for automatic handoff has changed'):
+            await WorkspaceCheckpoints(ap).restore(
+                ExecutionContext.from_request(moved),
+                BoxSpec(session_id='assistant', cmd='true'),
+                unexpected_transfer,
+                expected_revision=snapshot['revision'],
+            )
         assert (await service.assistant.describe(moved))['awake']
         await service.assistant._stop(moved)
         service.client = a
