@@ -854,6 +854,35 @@ def test_asset_gateway_uses_run_token_for_stable_mcp_tools() -> None:
     ]
 
 
+@pytest.mark.asyncio
+async def test_asset_gateway_initialize_instructions_are_run_independent() -> None:
+    run_ids = ("gateway-run-first", "gateway-run-second")
+    gateway = AgentAssetGateway()
+    initialize_request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25"},
+    }
+    instructions = []
+    try:
+        for run_id in run_ids:
+            ctx = _authorized_ctx().model_copy(update={"run_id": run_id})
+            registration = gateway.register_run(FakeRunAPI(), ctx)
+            response = gateway.handle_http_mcp_request(
+                initialize_request, header_token=registration.token
+            )
+            instructions.append(response["result"]["instructions"])
+    finally:
+        gateway.stop()
+
+    first, second = instructions
+    assert first
+    assert first == second
+    for run_id in run_ids:
+        assert run_id not in first
+
+
 def test_asset_gateway_guidance_for_knowledge_only_run() -> None:
     async def run_probe() -> None:
         ctx = _ctx()
