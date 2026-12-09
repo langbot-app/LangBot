@@ -1,0 +1,55 @@
+"""Admission and capability contracts for the self-hosted stateless Skill entry."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from langbot_plugin.box.errors import BoxAdmissionError, BoxValidationError
+
+from langbot.pkg.box.service import BoxService, WorkspaceSandboxSelection
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('missing', ['cpus', 'memory_mb', 'pids_limit', 'available'])
+async def test_lightweight_backend_requires_every_limit(missing):
+    revision = 'sha256:' + 'a' * 64
+    limits = {'config': {'max_sessions': 1, 'memory_mb': 128}, 'revision': 'test'}
+    selected = WorkspaceSandboxSelection('docker', 'none', None, None, limits, {'order': revision})
+    candidate = {
+        'name': 'nsjail',
+        'available': True,
+        'limit_capabilities': {'cpus': True, 'memory_mb': True, 'pids_limit': True},
+    }
+    if missing == 'available':
+        candidate['available'] = False
+    else:
+        candidate['limit_capabilities'][missing] = False
+    service = object.__new__(BoxService)
+    service._cloud_managed = False
+    service.ap = SimpleNamespace(
+        skill_repository=SimpleNamespace(get_skill=AsyncMock(return_value={'revision': revision}))
+    )
+    service._validated_execution_context = AsyncMock(return_value=object())
+    service.resolve_workspace_selection = AsyncMock(return_value=selected)
+    service.client = SimpleNamespace(get_backends=AsyncMock(return_value=[candidate]))
+    service.prepare_skill_artifact = AsyncMock(return_value={'mount_path': '/workspace/.artifacts/' + 'a' * 64})
+    service.execute_in_context = AsyncMock(
+        return_value=SimpleNamespace(ok=True, backend_name='docker', stdout='ok', duration_ms=1)
+    )
+    result = await service.execute_stateless_skill(object(), 'order', {}, workspace_default=False)
+    assert result['backend'] == 'docker'
+    call = service.execute_in_context.await_args
+    assert call.kwargs['selected_limits'] == limits
+    assert call.args[1]['network'] == 'off'
+    assert 'session_id' not in call.args[1]
+    assert call.kwargs['ephemeral']
+    assert call.kwargs['_skill_mounts'] == [{'content_digest': revision}]
+
+    service._cloud_managed = True
+    with pytest.raises(BoxAdmissionError):
+        await service.execute_stateless_skill(object(), 'order', {}, workspace_default=False)
+    service._cloud_managed = False
+    service.ap.skill_repository.get_skill.return_value = {'revision': 'sha256:' + 'b' * 64}
+    with pytest.raises(BoxValidationError):
+        await service.execute_stateless_skill(object(), 'order', {}, workspace_default=True)
+    assert service.execute_in_context.await_count == 1

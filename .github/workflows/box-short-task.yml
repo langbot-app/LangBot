@@ -1,0 +1,77 @@
+name: Box short task contracts
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/box-short-task.yml'
+      - 'src/langbot/pkg/box/**'
+      - 'src/langbot/pkg/api/application/auxiliary.py'
+      - 'src/langbot/pkg/api/http/controller/groups/skills.py'
+      - 'sdk/src/langbot_plugin/box/**'
+      - 'tests/e2e/box_short_task_*.py'
+      - 'scripts/probes/box_short_task.py'
+
+permissions:
+  contents: read
+
+jobs:
+  short-task:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        ports:
+          - 127.0.0.1:5432:5432
+        env:
+          POSTGRES_DB: short_skill
+          POSTGRES_PASSWORD: local-short-task-test
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: google/nsjail
+          ref: f78475530b46d0186111a9096b30725f816b55fe
+          path: nsjail-build
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - name: Install both real execution backends
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bison flex autoconf libtool pkg-config protobuf-compiler libprotobuf-dev libnl-route-3-dev
+          make -C nsjail-build -j2
+          sudo install -m 0755 nsjail-build/nsjail /usr/local/bin/nsjail
+          docker pull python:3.12-alpine
+          uv sync --dev --frozen
+          uv pip install --no-deps -e ./sdk
+      - name: Measure SDK starts and run authenticated short tasks
+        env:
+          LANGBOT_PERSISTENCE_CORE_POSTGRES_URL: postgresql+asyncpg://postgres:local-short-task-test@127.0.0.1:5432/short_skill
+        run: |
+          mkdir -p results
+          # The hosted VM's cgroup-v2 controller root is owned by root.
+          # No sysctl, namespace or LSM policy is changed.
+          sudo env PATH="$PWD/.venv/bin:$PATH" PYTHONPATH="$PWD/sdk/src:$PWD/src:$PWD" \
+            .venv/bin/python scripts/probes/box_short_task.py --samples 20 > results/backend.json
+          sudo env PATH="$PWD/.venv/bin:$PATH" PYTHONPATH="$PWD/sdk/src:$PWD/src:$PWD" \
+            LANGBOT_PERSISTENCE_CORE_POSTGRES_URL="$LANGBOT_PERSISTENCE_CORE_POSTGRES_URL" \
+            BOX__LOCAL__IMAGE=python:3.12-alpine LANGBOT_TEST_SHORT_TASK_BACKENDS=1 LANGBOT_CORE_NETWORK_BACKEND=nsjail LANGBOT_SHORT_TASK_PAIRS=20 \
+            LANGBOT_SHORT_TASK_REPORT="$PWD/results/policy.json" \
+            .venv/bin/python -m pytest tests/e2e/box_short_task_workflow.py tests/e2e/box_short_task_skill.py \
+            -q -rs --tb=short --junitxml=results/short-task.xml
+          .venv/bin/python tools/verify_junit.py results/short-task.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: short-task-results
+          path: results
+          if-no-files-found: warn

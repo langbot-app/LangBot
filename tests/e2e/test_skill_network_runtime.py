@@ -176,8 +176,10 @@ def core_pair_configure(tmp_path, monkeypatch):
         }
         if backend == 'nsjail':
             parent = os.environ.get('LANGBOT_NSJAIL_CGROUP_V1_PARENT')
-            assert parent, 'nsjail requires the existing delegated cgroup parent'
-            runtime_config['nsjail'] = {'cgroup_v1_parent': parent}
+            if parent:
+                runtime_config['nsjail'] = {'cgroup_v1_parent': parent}
+            else:
+                assert Path('/sys/fs/cgroup/cgroup.controllers').exists(), 'nsjail needs delegated cgroups'
         elif backend == 'e2b':
             config['box']['e2b'] = connection.model_dump()
         launch(

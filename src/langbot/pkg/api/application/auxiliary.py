@@ -14,7 +14,7 @@ from pydantic import Field
 from typing_extensions import TypedDict
 
 from .contracts import Input, Operation
-from ..authz import Permission, PermissionDeniedError
+from ..authz import Permission, PermissionDeniedError, require_permission
 from ..context import ExecutionContext, PrincipalType
 from ..secrets import redact_secrets
 from ...entity.persistence.metadata import WorkspaceMetadata
@@ -53,8 +53,19 @@ class SandboxDraft(Input):
 
 
 class SandboxUpdate(SandboxDraft):
+    nsjail_skill_revisions: dict[str, str] | None = Field(
+        default=None,
+        max_length=128,
+        description='Approved stateless Skill names and immutable revision digests for self-hosted nsjail execution',
+    )
     backend: Literal['docker', 'e2b', 'nsjail']
     limits: dict[str, float | int | None] | None = None
+
+
+class StatelessSkillRun(Input):
+    name: str
+    inputs: dict = Field(default_factory=dict)
+    workspace_default: bool = False
 
 
 class Member(Input):
@@ -671,7 +682,18 @@ async def sandbox_get(ap, context, payload):
 
 async def sandbox_update(ap, context, payload):
     return await ap.box_service.set_workspace_backend(
-        context, payload.backend, e2b_draft=payload.e2b, limits=payload.limits
+        context,
+        payload.backend,
+        e2b_draft=payload.e2b,
+        limits=payload.limits,
+        nsjail_skill_revisions=payload.nsjail_skill_revisions,
+    )
+
+
+async def stateless_skill_run(ap, context, payload):
+    require_permission(context, Permission.RESOURCE_VIEW)
+    return await ap.box_service.execute_stateless_skill(
+        context, payload.name, payload.inputs, workspace_default=payload.workspace_default
     )
 
 
@@ -694,6 +716,15 @@ def operations() -> list[Operation]:
     account = frozenset({PrincipalType.ACCOUNT})
     administrators = frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY, PrincipalType.SUPPORT_ADMIN})
     return [
+        Operation(
+            'skill.run_stateless',
+            Permission.RUNTIME_OPERATE,
+            stateless_skill_run,
+            StatelessSkillRun,
+            dict,
+            True,
+            principals=administrators,
+        ),
         Operation(
             'workspace.sandbox.get',
             Permission.WORKSPACE_VIEW,

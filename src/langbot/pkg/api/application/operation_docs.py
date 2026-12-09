@@ -2118,6 +2118,14 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='read',
         exposure='all',
     ),
+    'skill.run_stateless': OperationDoc(
+        domain='skill',
+        label={'en_US': 'Run an approved stateless Skill', 'zh_Hans': '运行已批准的无状态 Skill'},
+        summary='Run the pinned scripts/main.py of an approved Skill in a fresh offline Box.',
+        description='Requires runtime.operate and resource.view. The Workspace owner must authorize the installed revision under nsjail_skill_revisions. Pass inputs as a JSON object. Set workspace_default for the default Docker backend.',
+        risk='dangerous',
+        exposure='none',
+    ),
     'workspace.sandbox.get': OperationDoc(
         domain='workspace',
         label={'en_US': 'Get Sandbox Settings', 'zh_Hans': '查看沙箱配置'},
@@ -2130,7 +2138,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='workspace',
         label={'en_US': 'Update Sandbox Settings', 'zh_Hans': '更新沙箱配置'},
         summary='Save sandbox settings for new tasks.',
-        description='Save backend, private E2B credentials and limits after explicit user confirmation. Existing tasks retain their snapshot.',
+        description='Save backend, private E2B credentials, limits and optional immutable revisions of stateless Skills after explicit user confirmation. Existing tasks retain their snapshot.',
         risk='dangerous',
         exposure='none',
     ),

@@ -17,6 +17,26 @@ class SkillsRouterGroup(group.RouterGroup):
 
     async def initialize(self) -> None:
         @self.route(
+            '/<skill_name>/run-stateless',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RUNTIME_OPERATE,
+        )
+        async def run_stateless_skill(skill_name: str, request_context: RequestContext) -> quart.Response:
+            from langbot.pkg.api.application import ApplicationAPIException
+
+            body = await quart.request.get_json(silent=True)
+            if not isinstance(body, dict) or 'name' in body:
+                return self.http_status(400, 'validation_error', 'Expected a JSON object with inputs')
+            try:
+                result = await self.ap.application_api.execute(
+                    'skill.run_stateless', request_context, {**body, 'name': skill_name}
+                )
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            return self.success(data=result)
+
+        @self.route(
             '/<skill_name>/package/preview',
             methods=['POST'],
             auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,

@@ -14,10 +14,11 @@ import mimetypes
 import os
 import posixpath
 import re
+import shlex
 import time
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
@@ -88,6 +89,7 @@ class WorkspaceSandboxSelection(Mapping):
     settings_revision: str | None
     e2b_config: Mapping | None = field(repr=False)
     limits: Mapping
+    skill_routes: Mapping = field(default_factory=dict, repr=False)
 
     def __getitem__(self, key):
         # Runner and MCP contexts carry the historical serializable selection fields.
@@ -915,6 +917,56 @@ class BoxService:
                 logger.warning(f'Failed to clean up ephemeral Box session {session_id}: {exc}')
         return deferred_cancel
 
+    async def execute_stateless_skill(self, context, name: str, inputs: dict, *, workspace_default: bool):
+        """Run a host-approved immutable Python entry with JSON data in a fresh offline Box."""
+        execution = await self._validated_execution_context(context)
+        selected = await self.resolve_workspace_selection(execution)
+        approved = selected.skill_routes.get(name)
+        if self._cloud_managed or selected.backend != 'docker' or not approved:
+            raise BoxAdmissionError('This stateless Skill is not enabled for this Workspace')
+
+        skill = await self.ap.skill_repository.get_skill(execution, name, snapshot=True)
+        if not skill or skill.get('revision') != approved:
+            raise BoxValidationError('The installed Skill revision has not been approved for stateless execution')
+        argument = json.dumps(inputs, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+        if len(argument.encode()) > 32768:
+            raise BoxValidationError('Stateless Skill inputs exceed 32 KiB')
+        backend = 'docker'
+        if not workspace_default:
+            items = await self.client.get_backends()
+            candidate = next((item for item in items if item.get('name') == 'nsjail'), {})
+            caps = candidate.get('limit_capabilities') or {}
+            if candidate.get('available') is True and all(
+                caps.get(key) is True for key in ('cpus', 'memory_mb', 'pids_limit')
+            ):
+                backend = 'nsjail'
+
+        receipt = await self.prepare_skill_artifact(execution, name, approved)
+        program = receipt['mount_path'] + '/scripts/main.py'
+        result = await self.execute_in_context(
+            execution,
+            {
+                'cmd': shlex.join(['python3', '-B', program]) + ' "$LANGBOT_TASK_INPUT"',
+                'env': {'LANGBOT_TASK_INPUT': argument},
+                'network': 'off',
+                'read_only_rootfs': True,
+                'timeout_sec': 10,
+            },
+            selected_backend=backend,
+            selected_limits=selected['limits'],
+            ephemeral=True,
+            _skill_mounts=[{'content_digest': approved}],
+        )
+        if not result.ok:
+            raise BoxError(result.stderr or 'Stateless Skill execution failed')
+        return {
+            'skill': name,
+            'revision': approved,
+            'backend': result.backend_name,
+            'output': result.stdout,
+            'execution_ms': result.duration_ms,
+        }
+
     async def execute_in_context(
         self,
         context: TenantContext,
@@ -924,6 +976,7 @@ class BoxService:
         selected_e2b_config: dict | None = None,
         selected_limits: dict | None = None,
         ephemeral: bool = False,
+        _skill_mounts: list[dict] | None = None,
     ) -> BoxExecutionResult:
         """Execute trusted internal Box work inside one Workspace namespace."""
 
@@ -941,12 +994,17 @@ class BoxService:
             execution_context, selected_backend, selected_e2b_config, selected_limits
         )
         payload = self._managed_policy_payload(
-            execution_context, raw_payload, workspace_credentials=selected.credential_source == 'workspace'
+            execution_context,
+            raw_payload,
+            trusted_artifact_mounts=_skill_mounts,
+            workspace_credentials=selected.credential_source == 'workspace',
         )
         await self._require_validated_workspace_sandbox(execution_context, selected)
         payload = self._workspace_backend_payload(payload, selected)
         workspace_timeout = (selected.limits.get('config') or {}).get('timeout_sec')
         spec = self.build_spec(payload, max_timeout_sec=workspace_timeout)
+        if _skill_mounts and (spec.network.value != 'off' or not spec.read_only_rootfs):
+            raise BoxValidationError('The deployment profile cannot enforce an offline read-only stateless Skill')
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
         action_context = self._action_context(execution_context)
         try:
@@ -1538,7 +1596,8 @@ class BoxService:
             f'backend_cache_hit={backend_cache_hit} '
             f'total_ms={(time.perf_counter() - timing_started) * 1000:.3f}'
         )
-        return self._selection(backend, saved['e2b'], saved.get('limits'))
+        selected = self._selection(backend, saved['e2b'], saved.get('limits'))
+        return replace(selected, skill_routes=MappingProxyType(saved.get('skill_routes') or {}))
 
     def _selection(self, backend, e2b, limits) -> WorkspaceSandboxSelection:
         source = 'none'
@@ -1894,6 +1953,7 @@ class BoxService:
         return {
             'backend': saved['backend'],
             'effective_backend': effective,
+            'nsjail_skill_revisions': saved.get('skill_routes') or {},
             'backends': backends,
             'enabled': self._enabled,
             'e2b': public,
@@ -1904,7 +1964,13 @@ class BoxService:
         }
 
     async def set_workspace_backend(
-        self, context: TenantContext, backend: str, *, e2b_draft: dict | None = None, limits: dict | None = None
+        self,
+        context: TenantContext,
+        backend: str,
+        *,
+        e2b_draft: dict | None = None,
+        limits: dict | None = None,
+        nsjail_skill_revisions: dict[str, str] | None = None,
     ) -> dict:
         from .settings import SELECTABLE_BACKENDS, set_backend
 
@@ -1914,6 +1980,18 @@ class BoxService:
         settings = await self.get_workspace_backend_settings(context, refresh=True, e2b_model=model)
         if not any(item['name'] == backend and item['available'] for item in settings['backends']):
             raise BoxValidationError('The selected sandbox backend is unavailable')
+        if nsjail_skill_revisions:
+            if self._cloud_managed or backend != 'docker':
+                raise BoxValidationError('Stateless Skill routing requires a self-hosted Docker workspace')
+            for name, revision in nsjail_skill_revisions.items():
+                if not re.fullmatch(r'sha256:[0-9a-f]{64}', revision):
+                    raise BoxValidationError('Stateless Skill authorization requires an immutable revision digest')
+                installed = await self.ap.skill_repository.get_skill(context, name, snapshot=True)
+                if not installed or installed.get('revision') != revision:
+                    raise BoxValidationError('Only the currently installed Skill revision may be approved')
+            eligible = next((item for item in settings['backends'] if item.get('name') == 'nsjail'), {})
+            if eligible.get('available') is not True:
+                raise BoxValidationError('Stateless Skill routing requires an available nsjail backend')
         values = limits if limits is not None else settings.get('limits', {})
         checked_limits = self._prepare_limits(values, backend, settings)
         await set_backend(
@@ -1922,6 +2000,7 @@ class BoxService:
             backend,
             e2b_config=model.model_dump() if model is not None else None,
             limits=checked_limits if limits is not None else None,
+            skill_routes=nsjail_skill_revisions,
         )
         await self._sync_runtime_max_sessions(checked_limits.get('max_sessions'))
         return await self.get_workspace_backend_settings(context)
