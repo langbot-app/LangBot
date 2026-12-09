@@ -936,8 +936,11 @@ class BoxService:
             items = await self.client.get_backends()
             candidate = next((item for item in items if item.get('name') == 'nsjail'), {})
             caps = candidate.get('limit_capabilities') or {}
-            if candidate.get('available') is True and all(
-                caps.get(key) is True for key in ('cpus', 'memory_mb', 'pids_limit')
+            if (
+                candidate.get('available') is True
+                and candidate.get('supports_required_cgroups') is True
+                and 'require_cgroup_limits' in BoxSpec.model_fields
+                and all(caps.get(key) is True for key in ('cpus', 'memory_mb', 'pids_limit'))
             ):
                 backend = 'nsjail'
 
@@ -956,6 +959,7 @@ class BoxService:
             {
                 'cmd': shlex.join(['python3', '-B', program]) + ' "$LANGBOT_TASK_INPUT"',
                 'env': {'LANGBOT_TASK_INPUT': argument},
+                **({'require_cgroup_limits': True} if backend == 'nsjail' else {}),
                 'network': 'off',
                 'read_only_rootfs': True,
                 'timeout_sec': 10,

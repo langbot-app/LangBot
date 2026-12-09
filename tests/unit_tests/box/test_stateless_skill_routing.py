@@ -10,18 +10,19 @@ from langbot.pkg.box.service import BoxService, WorkspaceSandboxSelection
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('missing', ['cpus', 'memory_mb', 'pids_limit', 'available'])
+@pytest.mark.parametrize('missing', ['cpus', 'memory_mb', 'pids_limit', 'available', 'supports_required_cgroups'])
 async def test_lightweight_backend_requires_every_limit(missing):
     revision = 'sha256:' + 'a' * 64
     limits = {'config': {'max_sessions': 1, 'memory_mb': 128}, 'revision': 'test'}
     selected = WorkspaceSandboxSelection('docker', 'none', None, None, limits, {'order': revision})
     candidate = {
         'name': 'nsjail',
+        'supports_required_cgroups': True,
         'available': True,
         'limit_capabilities': {'cpus': True, 'memory_mb': True, 'pids_limit': True},
     }
-    if missing == 'available':
-        candidate['available'] = False
+    if missing in ('available', 'supports_required_cgroups'):
+        candidate[missing] = False
     else:
         candidate['limit_capabilities'][missing] = False
     service = object.__new__(BoxService)

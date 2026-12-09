@@ -2515,6 +2515,7 @@ done
                 "available": available,
                 "reason": None if available else backend.unavailable_reason(),
                 "limit_capabilities": self._limit_capabilities(name, backend),
+                **({"supports_required_cgroups": True} if name == "nsjail" else {}),
                 "managed_processes": type(backend).start_managed_process
                 is not BaseSandboxBackend.start_managed_process,
             }

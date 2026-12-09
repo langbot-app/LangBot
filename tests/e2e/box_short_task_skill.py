@@ -113,6 +113,13 @@ def test_same_readonly_order_skill_on_docker_and_nsjail(core_pair, core_pair_con
     core_pair_configure.sessions.append((sessions[0], {}))
     _backend_presence(sessions[0], True, {})
 
+    workspace_id = _data(b.client.get('/api/v1/workspaces/current', headers=headers))['workspace']['uuid']
+    for scope in ('runtime.operate', 'resource.view'):
+        key = _data(
+            b.client.post('/api/v1/apikeys', headers=headers, json={'name': 'limited task', 'scopes': [scope]})
+        )['key']['key']
+        response = b.client.post(url, headers={'X-API-Key': key, 'X-Workspace-Id': workspace_id}, json=body)
+        assert response.status_code == 403, response.text
     pairs = int(os.environ.get('LANGBOT_SHORT_TASK_PAIRS', '20'))
     assert pairs >= 4
     sentinel = 'short-task-private-order-'

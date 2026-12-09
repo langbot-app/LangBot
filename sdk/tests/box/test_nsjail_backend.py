@@ -992,3 +992,15 @@ async def test_refresh_does_not_remove_working_cgroup_limits_while_probe_runs(ba
         assert args[args.index("--rlimit_nproc") + 1] == "hard"
         release.set()
         assert await probe is True
+
+
+def test_negotiated_cgroup_requirement_rejects_rlimit_fallback(backend):
+    spec = BoxSpec(session_id="stateless", require_cgroup_limits=True)
+    assert "require_cgroup_limits" not in BoxSpec(session_id="ordinary").model_dump(
+        mode="json"
+    )
+    backend._cgroup_v1_available = backend._cgroup_v2_available = False
+    with pytest.raises(BoxError, match="requires enforced"):
+        backend._build_resource_limits(spec)
+    backend._cgroup_v2_available = True
+    assert "--use_cgroupv2" in backend._build_resource_limits(spec)

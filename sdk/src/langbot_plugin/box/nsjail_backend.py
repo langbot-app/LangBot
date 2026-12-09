@@ -865,6 +865,10 @@ class NsjailBackend(BaseSandboxBackend):
             # The per-jail cgroup limits PIDs; RLIMIT_NPROC would count the entire host UID.
             args.extend(["--rlimit_nproc", "hard"])
         else:
+            if spec.require_cgroup_limits:
+                raise BoxError(
+                    "Stateless execution requires enforced nsjail cgroup limits"
+                )
             # rlimit fallback – used whenever cgroup v2 delegation is not usable
             # (private cgroup namespace -> EBUSY, or read-only /sys/fs/cgroup).
             #

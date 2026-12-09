@@ -374,6 +374,8 @@ class E2BConnectionConfig(pydantic.BaseModel):
 class BoxSpec(pydantic.BaseModel):
     e2b_config: E2BConnectionConfig | None = pydantic.Field(default=None, repr=False)
     backend: Literal["docker", "nsjail", "e2b", "host"] | None = None
+    # The negotiated EXEC-only flag is left out of ordinary RPCs to older peers.
+    require_cgroup_limits: bool = pydantic.Field(default=False, exclude=True)
     cmd: str = ""
     workdir: str = DEFAULT_BOX_MOUNT_PATH
     timeout_sec: int = 30

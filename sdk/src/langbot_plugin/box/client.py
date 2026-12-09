@@ -275,9 +275,12 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     async def execute(
         self, spec: BoxSpec, action_context: ActionContext | None = None
     ) -> BoxExecutionResult:
+        payload = spec.model_dump(mode="json")
+        if spec.require_cgroup_limits:
+            payload["require_cgroup_limits"] = True
         data = await self._call(
             LangBotToBoxAction.EXEC,
-            spec.model_dump(mode="json"),
+            payload,
             timeout=300.0,
             action_context=action_context,
         )
