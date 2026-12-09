@@ -191,13 +191,21 @@ async def test_assistant_first_use_after_placement_handoff(tmp_path, artifact_st
         service._available = True
 
         async def command(request, script):
-            async with service.assistant._opened(request) as query:
-                result = await service.execute_tool({'command': script, 'timeout_sec': 10}, query)
-                assert result['ok'], result['stderr']
-                return result['stdout']
+            action = ActionContext(
+                instance_uuid=request.instance_uuid,
+                workspace_uuid=request.workspace_uuid,
+                placement_generation=request.placement_generation,
+            )
+            async with service.assistant.turn():
+                async with service.assistant._opened(request) as query:
+                    result = await service.execute_tool({'command': script, 'timeout_sec': 10}, query)
+                    assert result['ok'], result['stderr']
+                assert (await service.client.get_status(action))['capacity']['used'] == 1
+            assert (await service.client.get_status(action))['capacity']['used'] == 0
+            return result['stdout']
 
         assert 'ready' in await command(context, 'echo ready > /workspace/note && cat /workspace/note')
-        await service.assistant._stop(context)
+        assert not (await service.assistant.describe(context))['awake']
         assert not await service.assistant.cleanup_idle(context)
         snapshot = (await WorkspaceCheckpoints(ap).current(context))[1]
         assert snapshot['entries'] and snapshot['activity']
@@ -227,8 +235,7 @@ async def test_assistant_first_use_after_placement_handoff(tmp_path, artifact_st
                 unexpected_transfer,
                 expected_revision=snapshot['revision'],
             )
-        assert (await service.assistant.describe(moved))['awake']
-        await service.assistant._stop(moved)
+        assert not (await service.assistant.describe(moved))['awake']
         service.client = a
         with pytest.raises(Exception):
             await service.assistant.checkpoint(context)
