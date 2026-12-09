@@ -1,0 +1,28 @@
+dev-docs/review/issue-3438-round3-mutants-plugins.md
+  h_646b9ba2de3fc4 1-94
+dev-docs/review/issue-3438-round3-sqlite-pg-diff.md
+  h_646b9ba2de3fc4 1-23
+src/langbot/pkg/plugin/marketplace_upgrade.py
+  h_646b9ba2de3fc4 105,107-109
+tests/integration/persistence/test_differential_sqlite_postgres.py
+  h_646b9ba2de3fc4 1-356
+tests/unit_tests/cloud/test_quota_warning_boundaries.py
+  h_646b9ba2de3fc4 1-46
+tests/unit_tests/persistence/test_sqlite_reclamation_hypothesis.py
+  h_646b9ba2de3fc4 1-107
+tests/unit_tests/plugin/test_github_archive_and_upgrade_hypothesis.py
+  h_646b9ba2de3fc4 1-137
+tests/utils/required_suites.py
+  h_646b9ba2de3fc4 56-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6c46e367752e5cd9e5582cd9144ca1b4ba375cbe",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
