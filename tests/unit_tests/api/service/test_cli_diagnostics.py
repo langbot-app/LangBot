@@ -23,7 +23,8 @@ from langbot.pkg.api.http.service.pipeline_run import run_pipeline
 from langbot.pkg.pipeline.pool import QueryPool
 from langbot.pkg.pipeline.pipelinemgr import RuntimePipeline, StageInstContainer
 from langbot.pkg.pipeline.entities import StageProcessResult, ResultType
-from langbot.pkg.platform.sources.websocket_adapter import WebSocketAdapter, WebSocketSession
+from langbot.pkg.platform.adapters.websocket.adapter import WebSocketAdapter
+from langbot.pkg.platform.sources.websocket_adapter import WebSocketSession
 from langbot.pkg.cloud.entitlements import EntitlementUnavailableError
 from .test_monitoring_tenancy import service as service, WORKSPACE_A, WORKSPACE_B, _context, _record_message
 

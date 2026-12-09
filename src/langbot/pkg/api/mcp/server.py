@@ -30,7 +30,9 @@ if typing.TYPE_CHECKING:
 INSTRUCTIONS = """\
 This MCP server manages a LangBot Workspace. Use the operation tools to inspect
 and manage bots, Chats, Agents, models, knowledge bases, MCP connections,
-skills, monitoring records and sandbox settings.
+skills, monitoring records and sandbox settings. get_processor_metadata includes
+activity notice fields for standalone Agent config.activity; Chat notices use
+output.misc. These settings are independent and default to disabled.
 
 Authentication uses a LangBot API key passed as X-API-Key or Authorization:
 Bearer. Workspace identity, permissions, tenant scope, language context,

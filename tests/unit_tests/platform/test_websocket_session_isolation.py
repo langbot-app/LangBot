@@ -17,7 +17,8 @@ import langbot_plugin.api.entities.builtin.platform.events as platform_events
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
 from langbot.pkg.platform.sources import websocket_adapter as websocket_adapter_module
-from langbot.pkg.platform.sources.websocket_adapter import WebSocketAdapter, WebSocketMessage, WebSocketSession
+from langbot.pkg.platform.adapters.websocket.adapter import WebSocketAdapter
+from langbot.pkg.platform.sources.websocket_adapter import WebSocketMessage, WebSocketSession
 from langbot.pkg.platform.sources.websocket_manager import (
     WebSocketConnectionManager,
     WebSocketScope,

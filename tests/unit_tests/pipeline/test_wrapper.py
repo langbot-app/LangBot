@@ -352,7 +352,8 @@ class TestResponseWrapperAssistant:
         app.plugin_connector.emit_event.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_assistant_tool_calls(self):
+    @pytest.mark.parametrize('activity', [None, True, False])
+    async def test_assistant_tool_calls(self, activity):
         """Assistant with tool_calls should show function call message."""
         wrapper = get_wrapper_module()
         entities = get_entities_module()
@@ -374,6 +375,9 @@ class TestResponseWrapperAssistant:
 
         pipeline_config = make_wrapper_config()
         pipeline_config['output']['misc']['track-function-calls'] = True
+        if activity is not None:
+            pipeline_config['output']['misc'].pop('track-function-calls')
+            pipeline_config['output']['misc']['activity-enabled'] = activity
 
         await stage.initialize(pipeline_config)
 
@@ -403,18 +407,18 @@ class TestResponseWrapperAssistant:
             results.append(result)
             delivered.append(str(query.resp_message_chain[-1]))
 
-        assert len(results) == 2
+        count = 2 if activity is None else 1
+        assert len(results) == count
         for result in results:
             assert result.result_type == entities.ResultType.CONTINUE
-        assert app.plugin_connector.emit_event.await_count == 2
-        expected = ['Processing...', 'Calling test_function, other_function...']
+        assert app.plugin_connector.emit_event.await_count == count
+        expected = ['Processing...']
+        if activity is None:
+            expected.append('Calling test_function, other_function...')
         assert delivered == expected
         events = [sent.args[0] for sent in app.plugin_connector.emit_event.await_args_list]
         assert [event.response_text for event in events] == expected
-        assert [event.funcs_called for event in events] == [
-            ['test_function', 'other_function'],
-            ['test_function', 'other_function'],
-        ]
+        assert [event.funcs_called for event in events] == [['test_function', 'other_function']] * count
 
 
 class TestResponseWrapperInterrupt:

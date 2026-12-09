@@ -229,7 +229,8 @@ async def test_chat_management_uses_scoped_history_and_real_connection_queues(re
     from langbot.pkg.api.application import ApplicationAPI
     from langbot.pkg.api.application.connection_operations import operations
     from langbot.pkg.platform.sources import websocket_manager
-    from langbot.pkg.platform.sources.websocket_adapter import WebSocketAdapter, WebSocketMessage, WebSocketSession
+    from langbot.pkg.platform.adapters.websocket.adapter import WebSocketAdapter
+    from langbot.pkg.platform.sources.websocket_adapter import WebSocketMessage, WebSocketSession
 
     api, ap, _ = resources
     pipeline = await api.execute(

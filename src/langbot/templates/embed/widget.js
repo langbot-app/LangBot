@@ -279,6 +279,7 @@
     .lb-send-btn:hover { background: #1d4ed8; }\
     .lb-send-btn:disabled { opacity: 0.4; cursor: not-allowed; }\
     .lb-send-btn svg { width: 20px; height: 20px; fill: currentColor; }\
+    .lb-activity { margin: 6px 16px 6px 42px; color: #6b7280; font-size: 12px; white-space: pre-wrap; }\
     .lb-error { text-align: center; color: #ef4444; padding: 8px; font-size: 12px; background: #fef2f2; border-radius: 8px; margin: 4px 16px; }\
     @media (max-width: 480px) {\
       .lb-panel { bottom: 0; right: 0; width: 100vw; height: 100vh; max-height: 100vh; border-radius: 0; }\
@@ -572,6 +573,7 @@
     };
 
     state.ws.onclose = function () {
+      clearActivity();
       state.isConnected = false;
       updateStatusDot();
       updateSendBtn();
@@ -593,6 +595,7 @@
   function handleWsMessage(data) {
     switch (data.type) {
       case "connected":
+        clearActivity();
         state.isConnected = true;
         state.connectionId = data.connection_id;
         if (state.hasConnected) loadHistory(true);
@@ -600,6 +603,13 @@
         startHeartbeat();
         updateStatusDot();
         updateSendBtn();
+        break;
+
+      case "activity":
+        if (data.session_type && data.session_type !== CONFIG.sessionType) break;
+        if (data.data && data.data.is_final === false && typeof data.data.content === "string") {
+          showActivity(data.data.content);
+        }
         break;
 
       case "response":
@@ -627,6 +637,7 @@
   }
 
   function handleAssistantMessage(msg) {
+    clearActivity();
     // Streaming: update existing message with same id
     var existingIdx = -1;
     for (var i = state.messages.length - 1; i >= 0; i--) {
@@ -683,6 +694,7 @@
   }
 
   function sendMessage(text, imageBase64) {
+    clearActivity();
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
     if (!text.trim() && !imageBase64) return;
 
@@ -789,6 +801,7 @@
   }
 
   function resetSession() {
+    clearActivity();
     var url =
       CONFIG.baseUrl +
       "/api/v1/embed/" +
@@ -1033,6 +1046,26 @@
     return div;
   }
 
+  var activityTimer = null;
+  function clearActivity() {
+    clearTimeout(activityTimer);
+    activityTimer = null;
+    var el = els.messages.querySelector(".lb-activity");
+    if (el) el.remove();
+  }
+
+  function showActivity(content) {
+    clearActivity();
+    var div = document.createElement("div");
+    div.className = "lb-activity";
+    div.setAttribute("role", "status");
+    div.setAttribute("aria-live", "polite");
+    div.textContent = content;
+    els.messages.appendChild(div);
+    activityTimer = setTimeout(clearActivity, 30000);
+    scrollToBottom();
+  }
+
   function showTypingIndicator() {
     if (els.messages.querySelector(".lb-typing")) return;
     var div = document.createElement("div");
@@ -1048,6 +1081,7 @@
   }
 
   function showError(msg) {
+    clearActivity();
     var div = document.createElement("div");
     div.className = "lb-error";
     div.textContent = msg;

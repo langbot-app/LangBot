@@ -232,3 +232,13 @@ A machine-readable contract is in the main repo at [`docs/http-bot-openapi.json`
 - Use **HTTPS** callback URLs, set only in config (no per-message override);
 - Treat secrets like passwords; rotate via the dashboard;
 - The inbound route is unauthenticated at the framework level **by design** — security comes entirely from the HMAC signature, so never disable it on a public deployment.
+
+## Activity notices
+
+HTTP Bot uses the unified adapter `http-bot-omni`; saved `http_bot` configurations remain compatible. Signing, callback URLs and session IDs are unchanged.
+
+Enable activity notices in the Chat, then set `"activity_events": true` in the signed inbound JSON to opt in for that request. Omit it to retain the existing response format and suppress activity delivery.
+
+- Asynchronous mode sends progress callbacks with `kind: "activity"`, `is_final: false`, and `stream: false`. They share the session sequence and signing/retry transport with normal replies. Display them as status updates; they do not end the reply.
+- `/sync` waits for the final reply as before. Progress never signals completion and never enters `data.message`. Opted-in responses include `data.activities`, containing at most 100 notices, with each notice limited to 2,000 characters. Synchronous requests do not provide real-time progress.
+- Final reply and timeout behavior are unchanged. `activity_events` does not enable Chat notices by itself, and does not authorize access to another session or Workspace.

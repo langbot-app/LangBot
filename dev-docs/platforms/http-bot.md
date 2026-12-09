@@ -268,3 +268,19 @@ A machine-readable contract is in
 - The inbound route is unauthenticated at the framework level **by design** —
   security comes entirely from the HMAC signature, so never disable it on a
   public deployment.
+
+## Activity delivery isolation
+
+The live adapter is `adapters/http_bot/adapter.py` (`http-bot-omni`). The saved ID
+`http_bot` resolves to it. It reuses the frozen HTTP transport for signing,
+admission, outbound queues/retries and scoped resets, and emits unified EBA
+`message.received` events. Source components and session routing are preserved.
+
+A signed inbound `activity_events: true` opts in for that request. The Host-only
+`reply_progress` hook emits asynchronous `kind: activity` callbacks with
+`is_final: false` through the existing signed queue. The default emits none.
+Sync runs collect activity separately (100 entries, 2,000 characters each),
+never signal `_SyncCollector.done` from progress, and add `data.activities` only
+for opted-in callers. Final response collection, files, and timeout semantics
+remain in the existing transport. No new Workspace/Execution API operation or
+MCP tool is introduced; this is the signed public bot ingress protocol.

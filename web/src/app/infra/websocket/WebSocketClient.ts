@@ -20,14 +20,26 @@ export interface WebSocketMessage {
   error?: MessageError | null;
 }
 
+export interface WebSocketActivity {
+  content: string;
+  timestamp: string;
+  is_final: false;
+}
+
 export interface WebSocketResponse {
   type:
-    'connected' | 'response' | 'user_message' | 'pong' | 'broadcast' | 'error';
+    | 'connected'
+    | 'response'
+    | 'user_message'
+    | 'activity'
+    | 'pong'
+    | 'broadcast'
+    | 'error';
   connection_id?: string;
   pipeline_uuid?: string;
   session_type?: string;
   timestamp?: string;
-  data?: WebSocketMessage;
+  data?: WebSocketMessage | WebSocketActivity;
   message?: string;
 }
 
@@ -65,6 +77,7 @@ export class WebSocketClient {
 
   // 事件回调
   private onConnectedCallback?: (data: WebSocketResponse) => void;
+  private onActivityCallback?: (data: WebSocketActivity) => void;
   private onMessageCallback?: (data: WebSocketMessage) => void;
   private onErrorCallback?: (error: Error) => void;
   private onCloseCallback?: () => void;
@@ -258,7 +271,7 @@ export class WebSocketClient {
           );
           break;
         }
-        if (data.data) {
+        if (data.data && 'id' in data.data) {
           this.onMessageCallback?.(data.data);
         }
         break;
@@ -273,8 +286,19 @@ export class WebSocketClient {
           break;
         }
         // 用户消息广播（包括自己发送的消息）
-        if (data.data) {
+        if (data.data && 'id' in data.data) {
           this.onMessageCallback?.(data.data);
+        }
+        break;
+
+      case 'activity':
+        if (
+          data.session_type === this.sessionType &&
+          data.data &&
+          data.data.is_final === false &&
+          typeof data.data.content === 'string'
+        ) {
+          this.onActivityCallback?.(data.data as WebSocketActivity);
         }
         break;
 
@@ -411,6 +435,11 @@ export class WebSocketClient {
 
   public onConnected(callback: (data: WebSocketResponse) => void) {
     this.onConnectedCallback = callback;
+    return this;
+  }
+
+  public onActivity(callback: (data: WebSocketActivity) => void) {
+    this.onActivityCallback = callback;
     return this;
   }
 

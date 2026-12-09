@@ -230,6 +230,17 @@ class AgentRunOrchestrator:
             project_mcp_resource_config(execution_query, binding.runner_config)
         object.__setattr__(execution_query, '_execution_context', execution_context)
         object.__setattr__(execution_query, '_run_files_closing', False)
+        notices_allowed = binding.processor_type == 'pipeline' or (
+            binding.processor_type == 'agent'
+            and event.event_type == 'message.received'
+            and binding.delivery_policy.enable_reply
+        )
+        object.__setattr__(execution_query, '_activity_notices_allowed', notices_allowed)
+        object.__setattr__(
+            execution_query,
+            '_agent_activity_config',
+            copy.deepcopy(binding.activity_config) if binding.processor_type != 'pipeline' else None,
+        )
         publication_service = getattr(self.ap, 'artifact_publication_service', None)
         publication = (
             await publication_service.snapshot_for_run(

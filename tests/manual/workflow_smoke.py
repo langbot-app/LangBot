@@ -41,9 +41,18 @@ async def smoke(base_url, api_key, screenshot=None):
         client.headers['Authorization'] = f'Bearer {authentication["token"]}'
         await request('POST', '/api/v1/system/wizard/completed', {'status': 'skipped'})
 
+        await http_bot_smoke(request, client)
+
         graph = {
+            'activity': {'activity-enabled': True, 'activity-show-source': True},
             'nodes': [
                 {'id': 'start', 'type': 'start', 'name': 'Message', 'config': {}},
+                {
+                    'id': 'platform',
+                    'type': 'platform',
+                    'name': 'Group info',
+                    'config': {'action': 'get_group_info', 'params': {'group_id': '20001'}},
+                },
                 {
                     'id': 'remember',
                     'type': 'remember',
@@ -59,7 +68,11 @@ async def smoke(base_url, api_key, screenshot=None):
                     },
                 },
             ],
-            'edges': [{'from': 'start', 'to': 'remember'}, {'from': 'remember', 'to': 'reply'}],
+            'edges': [
+                {'from': 'start', 'to': 'platform'},
+                {'from': 'platform', 'to': 'remember'},
+                {'from': 'remember', 'to': 'reply'},
+            ],
         }
         workflow = await request('POST', '/api/v1/workflows', {'name': 'Workflow EBA smoke', 'graph': graph})
         workflow_uuid = workflow['workflow']['uuid']
@@ -69,7 +82,17 @@ async def smoke(base_url, api_key, screenshot=None):
             f'/api/v1/workflows/{workflow_uuid}/test',
             {'text': 'manual', 'graph': graph, 'session_type': 'person'},
         )
-        assert run['status'] == 'completed' and run['replies'] == ['Echo manual (1)'], run
+        assert run['status'] == 'completed' and run['replies'][-1] == 'Echo manual (1)', run
+        assert run['replies'] == ['Echo manual (1)'], run
+        disabled = await request(
+            'POST',
+            f'/api/v1/workflows/{workflow_uuid}/test',
+            {
+                'text': 'silent',
+                'graph': {**graph, 'activity': {'activity-enabled': False}},
+            },
+        )
+        assert disabled['replies'] == ['Echo silent (1)'], disabled
         joined_uuid = await create_event_workflow(request)
         friend_uuid = joined_uuid
         bot = await request(
@@ -126,40 +149,60 @@ async def smoke(base_url, api_key, screenshot=None):
                 await peer.emit(peer.message('private', 'friend'))
                 for attempt in range(100):
                     replies = [item for item in peer.requests if item.get('action') in ('send_msg', 'send_private_msg')]
-                    if replies:
+                    if any('Echo hello' in json.dumps(item) for item in replies):
                         break
                     await asyncio.sleep(0.1)
                 else:
                     raise AssertionError('No reply received over OneBot WebSocket')
                 assert 'Echo hello' in json.dumps(replies), replies
+                assert 'get_group_info' not in json.dumps(replies), replies
+                action_index = next(i for i, item in enumerate(peer.requests) if item['action'] == 'get_group_info')
+                assert action_index < peer.requests.index(replies[-1]), peer.requests
                 for attempt in range(50):
                     result = await request('GET', f'/api/v1/workflows/{workflow_uuid}/executions')
                     completed = [item for item in result['executions'] if item['status'] == 'completed']
-                    if len(completed) == 2:
+                    if len(completed) == 3:
                         break
                     await asyncio.sleep(0.1)
-                assert len(completed) == 2, result
+                assert len(completed) == 3, result
                 detail = await request('GET', f'/api/v1/workflows/{workflow_uuid}/executions/{completed[0]["uuid"]}')
-                assert len(detail['execution']['steps']) == 3, detail
+                assert len(detail['execution']['steps']) == 4, detail
                 await peer.emit(peer.message('private', 'friend') | {'message_id': 10})
                 group = peer.message(
                     'group', 'normal', [{'type': 'text', 'data': {'text': 'a longer message for the group'}}]
                 )
                 await peer.emit(group | {'message_id': 11})
                 for attempt in range(100):
-                    page = await request(
-                        'GET', f'/api/v1/monitoring/executions?source=event&botId={bot["uuid"]}&summary=false'
-                    )
-                    delivered = [row for row in page['items'] if row.get('handled_by') == f'workflow:{workflow_uuid}']
+                    page = await request('GET', f'/api/v1/monitoring/executions?botId={bot["uuid"]}&summary=false')
+                    delivered = [
+                        row
+                        for row in page['items']
+                        if row.get('source') == 'workflow'
+                        and row.get('target_id') == workflow_uuid
+                        and row.get('status') == 'completed'
+                    ]
                     dropped = [row for row in page['items'] if row.get('handling') == 'policy']
                     if len(delivered) >= 2 and dropped:
                         break
                     await asyncio.sleep(0.1)
                 assert delivered and dropped, page
                 traces = [
-                    await request('GET', f'/api/v1/monitoring/executions/event/{row["id"]}')
+                    await request('GET', f'/api/v1/monitoring/executions/{row["source"]}/{row["id"]}')
                     for row in [*delivered, dropped[0]]
                 ]
+                # Workflow monitoring links policy/output details through related pipeline runs.
+                related = [
+                    row
+                    for trace in traces
+                    for row in trace.get('pages', {}).get('related', {}).get('items', [])
+                    if row.get('source') == 'pipeline'
+                ]
+                traces.extend(
+                    [
+                        await request('GET', f'/api/v1/monitoring/executions/{row["source"]}/{row["id"]}')
+                        for row in related
+                    ]
+                )
                 assert 'long_text' in json.dumps(traces) and 'message_policy' in json.dumps(traces), traces
                 assert any(
                     'a longer message for the group' in json.dumps(item.get('params', {}).get('message'))
@@ -192,7 +235,7 @@ async def smoke(base_url, api_key, screenshot=None):
                             'manual_run': run['status'],
                             'wire_reply': 'Echo hello',
                             'completed_executions': len(completed),
-                            'node_records': 3,
+                            'node_records': 4,
                             'referenced_workflow_delete': response.status_code,
                         },
                         indent=2,
@@ -201,6 +244,77 @@ async def smoke(base_url, api_key, screenshot=None):
             finally:
                 peer_task.cancel()
                 await asyncio.gather(peer_task, return_exceptions=True)
+
+
+async def http_bot_smoke(request, client):
+    """Exercise legacy config loading through signed HTTP ingress and real workflow dispatch."""
+    from langbot.pkg.platform.sources import http_bot_signing as signing
+
+    workflow = await request(
+        'POST',
+        '/api/v1/workflows',
+        {
+            'name': 'HTTP progress boundary',
+            'graph': {
+                'nodes': [
+                    {'id': 'start', 'type': 'start', 'config': {'type': 'message'}},
+                    {'id': 'reply', 'type': 'reply', 'config': {'text': 'HTTP {{start.text}}'}},
+                ],
+                'edges': [{'from': 'start', 'to': 'reply'}],
+            },
+        },
+    )
+    secret = secrets.token_urlsafe(24)
+    bot = await request(
+        'POST',
+        '/api/v1/platform/bots',
+        {
+            'name': 'HTTP signed smoke',
+            'adapter': 'http_bot',
+            'enable': True,
+            'adapter_config': {'inbound_secret': secret, 'signature_required': True, 'callback_timeout': 1},
+            'message_policy': {'trigger': {'group-respond-rules': {'enabled': False}}},
+            'event_bindings': [
+                {
+                    'id': 'http',
+                    'event_pattern': 'message.received',
+                    'target_type': 'workflow',
+                    'target_uuid': workflow['workflow']['uuid'],
+                    'enabled': True,
+                }
+            ],
+        },
+    )
+    try:
+        saved = await request('GET', f'/api/v1/platform/bots/{bot["uuid"]}')
+        assert saved['bot']['adapter'] == 'http-bot-omni', saved
+        for session_type in ('person', 'group'):
+            for enabled in (False, True):
+                body = json.dumps(
+                    {
+                        'session_id': f'http-{session_type}-{enabled}',
+                        'session_type': session_type,
+                        'message': [{'type': 'Plain', 'text': 'proof'}],
+                        'activity_events': enabled,
+                    }
+                ).encode()
+                timestamp, signature = signing.sign(secret, body)
+                response = await client.post(
+                    f'/bots/{bot["uuid"]}/sync',
+                    content=body,
+                    headers={
+                        signing.HEADER_TIMESTAMP: timestamp,
+                        signing.HEADER_SIGNATURE: signature,
+                    },
+                )
+                response.raise_for_status()
+                data = response.json()['data']
+                assert data['message'] == [{'type': 'Plain', 'text': 'HTTP proof'}], data
+                assert ('activities' in data) is enabled, data
+        print(json.dumps({'http_bot': 'signed unified workflow passed', 'sessions': 4}))
+    finally:
+        await request('DELETE', f'/api/v1/platform/bots/{bot["uuid"]}')
+        await request('DELETE', f'/api/v1/workflows/{workflow["workflow"]["uuid"]}')
 
 
 async def create_event_workflow(request):
@@ -280,8 +394,8 @@ async def friend_smoke(request, peer, workflow_uuid):
     )
     assert run['status'] == 'completed', run
     assert run['replies'] == ['hi u-sim (friend.request_received: simulated)'], run
-    mocked = next(step for step in run['steps'] if step['node_type'] == 'platform')['outputs']['result']
-    assert mocked['mock'] is True and mocked['parameters']['request_id'] == 'sim-1', mocked
+    mocked = next(step for step in run['steps'] if step['node_type'] == 'platform')['outputs']
+    assert mocked['simulated'] is True and mocked['parameters']['request_id'] == 'sim-1', mocked
     assert sum(row['action'] == 'set_friend_add_request' for row in peer.requests) == 1
 
 

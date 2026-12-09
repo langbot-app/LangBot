@@ -188,16 +188,21 @@ def error_text(code: int | str, message: str) -> str:
     return t(messages.get(code, message))
 
 
-def pipeline_notice(query, name: str, default: str, **params) -> str:
+def pipeline_notice(query, config_key: str, default: str, **params) -> str:
     """Empty overrides inherit the Workspace language; user text stays literal.
 
     Only documented placeholders are substituted, so arbitrary braces in custom
     messages cannot cause a formatting exception.
     """
     config = query.pipeline_config.get('output', {}).get('misc', {})
-    custom = config.get(name)
+    return configurable_notice(config, config_key, default, **params)
+
+
+def configurable_notice(config: dict, config_key: str, default: str, **params) -> str:
+    """Render a notice from explicit settings in the current language scope."""
+    custom = config.get(config_key)
     # This was the shipped default before language inheritance existed.
-    if name == 'failure-hint' and custom == 'Request failed.':
+    if config_key == 'failure-hint' and custom == 'Request failed.':
         custom = None
     if not isinstance(custom, str) or not custom.strip():
         return t(default, **params)

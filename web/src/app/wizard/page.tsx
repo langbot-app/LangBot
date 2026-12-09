@@ -1700,7 +1700,9 @@ function StepBotConfig({
                 <Check className="size-3 text-white" />
               ) : selectedAdapterName === 'web_page_bot' ? (
                 <MessageSquare className="size-3 text-white" />
-              ) : selectedAdapterName === 'http_bot' ? (
+              ) : ['http_bot', 'http-bot-omni'].includes(
+                  selectedAdapterName ?? '',
+                ) ? (
                 <Send className="size-3 text-white" />
               ) : webhookModeEnabled ? (
                 <Webhook className="size-3 text-white" />
@@ -1725,7 +1727,9 @@ function StepBotConfig({
                     )
                   : selectedAdapterName === 'web_page_bot'
                     ? t('wizard.botConfig.pageBotTestPrompt')
-                    : selectedAdapterName === 'http_bot'
+                    : ['http_bot', 'http-bot-omni'].includes(
+                          selectedAdapterName ?? '',
+                        )
                       ? t('wizard.botConfig.httpTestPrompt')
                       : webhookModeEnabled
                         ? t('wizard.botConfig.webhookTestPrompt')
@@ -1750,7 +1754,9 @@ function StepBotConfig({
                     </Button>
                   </div>
 
-                  {selectedAdapterName === 'http_bot' && (
+                  {['http_bot', 'http-bot-omni'].includes(
+                    selectedAdapterName ?? '',
+                  ) && (
                     <div className="flex flex-col gap-2 sm:flex-row">
                       <Input
                         value={testMessage}

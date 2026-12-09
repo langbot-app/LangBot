@@ -947,6 +947,7 @@ class RuntimeBot:
             event_types=[event_type],
             runner_id=runner_id,
             runner_config=runner_config,
+            activity_config=config.get('activity') if isinstance(config.get('activity'), dict) else {},
             resource_policy=ResourcePolicyProjector.from_runner_config(
                 runner_config,
                 allowed_platform_tool_names=resolve_agent_platform_tool_names(config, event_type),
@@ -3367,7 +3368,17 @@ class PlatformManager:
             for name in (self.ap.instance_config.data.get('system', {}).get('disabled_adapters', []) or [])
         }
 
-        self.adapter_components = self.ap.discover.get_components_by_kind('MessagePlatformAdapter')
+        self.adapter_components = [
+            component
+            for component in self.ap.discover.get_components_by_kind('MessagePlatformAdapter')
+            if canonical_adapter_name(component.metadata.name) == component.metadata.name
+            # Browser adapters retain their saved IDs; only the implementation moves.
+            and getattr(component, 'rel_path', '')
+            not in {
+                'pkg/platform/sources/websocket.yaml',
+                'pkg/platform/sources/web_page_bot.yaml',
+            }
+        ]
         self.adapter_dict = {}
 
         # Filter out disabled adapters from components list (for API responses)

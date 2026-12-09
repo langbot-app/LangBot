@@ -2429,3 +2429,82 @@ async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregister
     assert expired == [run_id]
     assert not hasattr(query, '_box_binding')
     assert await get_session_registry().get(run_id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled', [True, False])
+@pytest.mark.parametrize('agent_enabled', [True, False])
+@pytest.mark.parametrize('reply_allowed', [True, False])
+@pytest.mark.parametrize('processor_type', ['pipeline', 'agent', 'event_processor'])
+async def test_activity_uses_each_processor_settings_without_inheriting_legacy_context(
+    clean_agent_state, monkeypatch, enabled, agent_enabled, reply_allowed, processor_type
+):
+    from langbot.pkg.pipeline import activity
+    from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+    from langbot.pkg.provider.tools.toolmgr import ToolManager
+
+    monkeypatch.setattr(activity, 'get_workspace_language', AsyncMock(return_value='zh_Hans'))
+    monkeypatch.setattr(activity, 'ensure_execution_binding_active', AsyncMock())
+    obsolete_sender = AsyncMock()
+    progress = AsyncMock()
+    expected = (enabled and processor_type == 'pipeline') or (
+        agent_enabled and reply_allowed and processor_type == 'agent'
+    )
+
+    class CallingRunner(FakePluginConnector):
+        async def run_runner(self, plugin_author, plugin_name, runner_name, context):
+            session = await get_session_registry().get(context['run_id'])
+            query = session['execution_query']
+            assert not hasattr(query, '_activity_config')
+            assert not hasattr(query, '_activity_notice_sender')
+            manager = types.SimpleNamespace(ap=ap, _record_tool_call=AsyncMock(), _trace_tool_call=Mock())
+
+            async def invoke():
+                assert progress.await_count == int(expected)
+                await activity.notify_activity(ap, query, 'knowledge', 'Docs')
+                return 'found'
+
+            assert (
+                await ToolManager._invoke_tool_with_monitoring(
+                    manager, source='mcp', source_id='catalog', name='search', parameters={}, query=query, invoke=invoke
+                )
+                == 'found'
+            )
+            yield {'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': 'answer'}}}
+
+    ap = FakeApplication(CallingRunner(), clean_agent_state)
+    ap.logger = Mock()
+    ap.message_policy_mgr = types.SimpleNamespace(for_query=AsyncMock(return_value=MessagePolicyRuntime(ap, {})))
+    query = make_query()
+    query.pipeline_config['output'] = {'misc': {'activity-enabled': enabled}}
+    query.adapter = types.SimpleNamespace(
+        reply_progress=progress, reply_message=AsyncMock(), is_stream_output_supported=AsyncMock(return_value=False)
+    )
+    descriptor = make_descriptor()
+    descriptor.usages = ['agent', 'event']
+    orchestrator = AgentRunOrchestrator(ap, FakeRegistry(descriptor))
+    plan = orchestrator.query_bridge.build_plan(query)
+    plan.binding.processor_type = processor_type
+    plan.binding.activity_config = {'activity-enabled': agent_enabled}
+    plan.binding.delivery_policy.enable_reply = reply_allowed
+    outputs = [
+        output
+        async for output in orchestrator.run(
+            plan.event,
+            plan.binding,
+            bound_plugins=plan.bound_plugins,
+            adapter_context={
+                '_execution_context': TEST_CONTEXT,
+                '_query': query,
+                '_activity_config': {'activity-enabled': True},
+                '_activity_notice_sender': obsolete_sender,
+            },
+        )
+    ]
+    assert outputs[0].content == 'answer'
+    assert progress.await_count == (2 if expected else 0)
+    obsolete_sender.assert_not_awaited()
+    if processor_type == 'agent' and reply_allowed:
+        query.adapter.reply_message.assert_awaited_once()
+    else:
+        query.adapter.reply_message.assert_not_awaited()

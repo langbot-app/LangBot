@@ -19,7 +19,9 @@ OMNI_ADAPTER_NAMES = frozenset(
 
 
 def canonical_adapter_name(name: str) -> str:
-    """Accept previous built-in IDs without renaming legacy or custom adapters."""
+    """Resolve saved built-in IDs while preserving unrelated custom adapter names."""
+    if name == 'http_bot':
+        return 'http-bot-omni'
     if name in ('aiocqhttp-omni', 'aiocqhttp-eba'):
         return 'onebot-v11'
     if name.endswith('-eba') and name[:-4] in OMNI_ADAPTER_NAMES:
