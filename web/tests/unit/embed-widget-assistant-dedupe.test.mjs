@@ -24,8 +24,16 @@ class FakeElement {
   }
 
   appendChild(child) {
+    child.parent = this;
     this.children.push(child);
     return child;
+  }
+
+  remove() {
+    if (this.parent)
+      this.parent.children = this.parent.children.filter(
+        (child) => child !== this,
+      );
   }
 
   setAttribute(name, value) {
@@ -155,6 +163,18 @@ function launchWidget() {
   assert.ok(socket, 'opening widget should connect its WebSocket');
 
   return {
+    activity(content, sessionType = 'person') {
+      socket.onmessage({
+        data: JSON.stringify({
+          type: 'activity',
+          session_type: sessionType,
+          data: { content, timestamp: 'now', is_final: false },
+        }),
+      });
+    },
+    status() {
+      return root.shadowRoot.querySelector('.lb-activity');
+    },
     receive(message) {
       socket.onmessage({
         data: JSON.stringify({ type: 'response', data: message }),
@@ -200,4 +220,18 @@ test('still keeps two distinct non-empty assistant frames', () => {
     'first answer',
     'second answer',
   ]);
+});
+
+test('progress is transient text outside assistant answers and clears on reply', () => {
+  const widget = launchWidget();
+  widget.activity('wrong group', 'group');
+  assert.equal(widget.status(), null);
+  widget.activity('<img src=x onerror=alert(1)>');
+  assert.equal(widget.status().innerHTML, '<img src=x onerror=alert(1)>');
+  assert.deepEqual(widget.assistantReplies(), []);
+  widget.activity('Searching again');
+  assert.equal(widget.status().innerHTML, 'Searching again');
+  widget.receive(assistant('answer', 'Final answer'));
+  assert.equal(widget.status(), null);
+  assert.deepEqual(widget.assistantReplies(), ['Final answer']);
 });

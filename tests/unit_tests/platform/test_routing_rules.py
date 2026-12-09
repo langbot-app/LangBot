@@ -744,3 +744,20 @@ async def test_processor_output_delivery_policy(kind, output_kind, explicit_repl
         assert kwargs['message'][0].text == 'Working on it'
     adapter.create_message_card.assert_not_awaited()
     adapter.reply_message_chunk.assert_not_awaited()
+
+
+@pytest.mark.parametrize('settings', [None, {}, {'activity-enabled': True, 'activity-tool': False}])
+def test_agent_binding_ignores_retired_activity_settings(settings):
+    from langbot.pkg.platform.botmgr import RuntimeBot
+
+    config = {'runner': {'id': 'plugin:a/b/c'}, 'runner_config': {'plugin:a/b/c': {}}}
+    if settings is not None:
+        config['activity'] = settings
+    binding = RuntimeBot._agent_product_to_binding(
+        {'uuid': 'agent-activity', 'kind': 'agent', 'config': config},
+        {'id': 'route'},
+        'message.received',
+        'bot-1',
+    )
+    assert not hasattr(binding, 'activity_config')
+    assert 'activity' not in binding.runner_config

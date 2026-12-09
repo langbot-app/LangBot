@@ -499,6 +499,7 @@ _ALIASES = {
     'openclaw-weixin': 'personal_wechat',
     'LINE': 'line',
     'wechatpad': 'personal_wechat',
+    'http-bot': 'http_bot',
     'websocket': 'web_chat',
     'web_page_bot': 'web_chat',
 }

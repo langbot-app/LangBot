@@ -520,18 +520,28 @@ class MessagePolicyRuntime:
         *,
         before_send: typing.Callable[[], typing.Awaitable[typing.Any]] | None = None,
         reply_options: dict[str, typing.Any] | None = None,
+        progress: bool = False,
+        is_final: bool | None = None,
     ) -> None:
         """Send a prepared user notice (hint, error) to the conversation."""
         stream_output_supported = await query.adapter.is_stream_output_supported()
         if before_send is not None:
             await before_send()
-        if stream_output_supported and query.resp_messages:
+        if progress:
+            progress_reply = getattr(query.adapter, 'reply_progress', None)
+            if progress_reply is not None:
+                await progress_reply(query.message_event, notice, quote_origin=self.quote_origin)
+            else:
+                await query.adapter.reply_message(
+                    message_source=query.message_event, message=notice, quote_origin=self.quote_origin
+                )
+        elif stream_output_supported and query.resp_messages:
             await query.adapter.reply_message_chunk(
                 message_source=query.message_event,
                 bot_message=query.resp_messages[-1],
                 message=notice,
                 quote_origin=self.quote_origin,
-                is_final=query.resp_messages[-1].is_final,
+                is_final=getattr(query.resp_messages[-1], 'is_final', True) if is_final is None else is_final,
             )
         else:
             await query.adapter.reply_message(

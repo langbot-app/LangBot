@@ -144,3 +144,12 @@ Blocked items:
 - `plugin-e2e-ui`: standalone probe plugin JSONL evidence is still pending; the observed live run reached LangBot core/pipeline but was not recorded by the EBA probe plugin.
 - `plugin-e2e-outbound`: waiting for visible QQ client verification of plugin `send_message`/`reply_message` output after a working model/provider is configured.
 - Inbound non-text media and platform lifecycle events require endpoint evidence before they can be marked complete.
+
+
+## Activity isolation (2026-12-03)
+
+One anchored notice per inbound message shares transport sequence allocation. C2C/group/channel/DM, plain/Markdown, concurrent and failed notices, and C2C stream completion are covered.
+
+Evidence: Linux unit/transport tests in `tests/unit_tests/platform/test_remaining_activity_delivery.py`, including MessagePolicyRuntime delivery. No real platform UI messages were sent for this change; standalone Plugin Runtime acceptance remains unverified.
+
+Protocol reference: [QQ Official send-message contract](https://github.com/tencent-connect/bot-docs/blob/main/docs/develop/api-v2/server-inter/message/send-receive/send.md). The one-notice limit is a LangBot policy, not a claim of unlimited remaining platform quota.

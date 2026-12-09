@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.platform.sources.websocket_adapter import WebSocketAdapter
+from langbot.pkg.platform.adapters.websocket.adapter import WebSocketAdapter
 
 
 _CONTEXT = ExecutionContext(

@@ -161,3 +161,8 @@ After configuration, users can interact with your LINE bot through the following
 
 - Ensure you have enabled the necessary permissions for the bot in the LINE developer console
 - For some advanced features, a LINE Premium account may be required
+
+
+## Activity visualization
+
+When enabled for a Chat, each inbound message can produce at most one compact tool or knowledge-search notice. Notices use Push and preserve the single-use reply token for the answer. This applies to private, group and room chats. Push consumes the account’s messaging allowance and requires a reachable destination. A failed notice is not retried and never falls back to the reply token.

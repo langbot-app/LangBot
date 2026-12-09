@@ -1834,7 +1834,7 @@ class BotService:
         bot = await self.get_bot(context, bot_uuid, include_secret=True)
         if bot is None:
             raise WorkspaceNotFoundError('Bot not found')
-        if bot.get('adapter') != 'http_bot':
+        if canonical_adapter_name(bot.get('adapter', '')) != 'http_bot':
             raise ValueError('Inbound test is only available for HTTP Bot')
         if not bot.get('enable'):
             raise ValueError('Bot must be enabled before sending a test message')

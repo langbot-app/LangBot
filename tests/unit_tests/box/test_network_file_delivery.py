@@ -137,7 +137,7 @@ async def test_signed_http_network_file_roundtrip_and_handle_ownership(network_f
             listener_errors.append(error)
             live_adapter.sync_waiters['delivery-session'].done.set()
 
-    adapter.register_listener(events.FriendMessage, listener)
+    adapter.register_listener(events.MessageReceivedEvent, listener)
     http = quart.Quart(__name__)
 
     @http.post('/bots/http-test-bot/sync')

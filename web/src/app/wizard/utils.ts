@@ -22,7 +22,7 @@ export function ensureHttpBotSigningSecret(
   config: Record<string, unknown>,
 ): Record<string, unknown> {
   if (
-    adapterName !== 'http_bot' ||
+    !['http_bot', 'http-bot-omni'].includes(adapterName) ||
     config.signature_required === false ||
     (typeof config.inbound_secret === 'string' && config.inbound_secret)
   ) {

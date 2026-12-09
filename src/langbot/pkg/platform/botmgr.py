@@ -3503,7 +3503,18 @@ class PlatformManager:
             for name in (self.ap.instance_config.data.get('system', {}).get('disabled_adapters', []) or [])
         }
 
-        self.adapter_components = self.ap.discover.get_components_by_kind('MessagePlatformAdapter')
+        self.adapter_components = [
+            component
+            for component in self.ap.discover.get_components_by_kind('MessagePlatformAdapter')
+            if canonical_adapter_name(component.metadata.name) == component.metadata.name
+            # These unified adapters share public IDs with their original source manifests.
+            and getattr(component, 'rel_path', '')
+            not in {
+                'pkg/platform/sources/http_bot.yaml',
+                'pkg/platform/sources/websocket.yaml',
+                'pkg/platform/sources/web_page_bot.yaml',
+            }
+        ]
         self.adapter_dict = {}
 
         # Filter out disabled adapters from components list (for API responses)

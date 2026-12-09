@@ -130,3 +130,13 @@ Blocked items:
 
 - `plugin-e2e-outbound`: proactive `send_message` is not supported for this adapter; Official Account responses must be produced through the inbound webhook reply window.
 - Inbound image and voice live UI evidence remains pending; webhook conversion is covered by unit tests.
+
+## Activity progress isolation
+
+The Host-only `reply_progress` hook is not a plugin-callable platform API.
+In auto mode it uses the existing strict customer-service send API and never
+calls `set_message`. Drop/passive modes explicitly skip progress delivery.
+Attempts are bounded per user/message (two, five seconds apart); a failure
+stops later attempts, while final reply fallback remains unchanged. Coverage:
+`tests/unit_tests/platform/test_activity_delivery_isolation.py` (unit/policy
+boundary). Real account delivery for this change has not been verified.

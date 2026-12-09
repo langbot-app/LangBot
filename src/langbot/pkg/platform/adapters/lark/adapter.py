@@ -441,6 +441,18 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
         text_elements, media_items = await self.message_converter.yiri2target(message, self.api_client)
         tenant_key = self._tenant_key_from_source(message_source)
         message_ids: list[str] = []
+        state = self._reply_stream_state(message_source)
+        # An interruption before the first model chunk must finish the progress card.
+        if await self.is_stream_output_supported() and text_elements and not media_items:
+            async with state['lock']:
+                stream_id = state.get('message_id')
+                if state.get('progress_only') and stream_id in self.card_id_dict and not state['finished']:
+                    content = self._stream_text(text_elements)
+                    await self._update_streaming_card(
+                        stream_id, content, is_final=True, msg_sequence=1, tenant_key=tenant_key
+                    )
+                    state['finished'] = True
+                    return platform_events.MessageResult(message_id=state.get('reply_message_id', ''))
 
         for msg_type, content in self._outbound_payloads(text_elements, media_items):
             request = (
@@ -508,8 +520,67 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
             while len(self.pending_monitoring_msg) > 1000:
                 self.pending_monitoring_msg.pop(next(iter(self.pending_monitoring_msg)), None)
 
+    @staticmethod
+    def _reply_stream_state(event) -> dict:
+        """Keep one lock and current reply on the inbound event, bounded by its lifetime."""
+        state = getattr(event, '_lark_reply_stream', None)
+        if state is None:
+            state = {'lock': asyncio.Lock(), 'finished': False, 'progress_only': False, 'progress_failed': False}
+            object.__setattr__(event, '_lark_reply_stream', state)
+        return state
+
+    @staticmethod
+    def _stream_text(text_elements) -> str:
+        return '\n\n'.join(
+            ''.join(ele.get('text', '') for ele in paragraph if ele.get('tag') in {'text', 'md'})
+            for paragraph in text_elements
+        )
+
+    @localized_adapter
+    async def reply_progress(self, message_source, message, quote_origin=False):
+        if not await self.is_stream_output_supported():
+            return await self.reply_message(message_source, message, quote_origin=quote_origin)
+        state = self._reply_stream_state(message_source)
+        async with state['lock']:
+            if state['finished'] or state['progress_failed']:
+                return
+            try:
+                stream_id = state.get('message_id')
+                if stream_id not in self.card_id_dict:
+                    stream_id = f'activity:{uuid.uuid4()}'
+                    await self._create_reply_card(stream_id, message_source, state)
+                    state['progress_only'] = True
+                text_elements, _ = await self.message_converter.yiri2target(message, self.api_client)
+                await self._update_streaming_card(
+                    stream_id,
+                    self._stream_text(text_elements),
+                    is_final=False,
+                    msg_sequence=1,
+                    tenant_key=self._tenant_key_from_source(message_source),
+                    force=True,
+                )
+            except BaseException:
+                # Optional progress must not repeatedly retry failed creation or block the answer.
+                state['progress_failed'] = True
+                raise
+
     async def create_message_card(self, message_id, event) -> bool:
-        card_id = await self.create_card_id(message_id)
+        state = self._reply_stream_state(event)
+        async with state['lock']:
+            return await self._create_reply_card(str(message_id), event, state)
+
+    async def _create_reply_card(self, message_id: str, event, state: dict) -> bool:
+        previous_id = state.get('message_id')
+        if (
+            previous_id in self.card_id_dict
+            and not state['finished']
+            and (state['progress_only'] or previous_id == message_id)
+        ):
+            if previous_id != message_id:
+                self.card_id_dict[message_id] = self.card_id_dict.pop(previous_id)
+            state.update(message_id=message_id, progress_only=False)
+            return True
+        card_id = await self.create_card_id(message_id, tenant_key=self._tenant_key_from_source(event))
         content = {'type': 'card', 'data': {'card_id': card_id, 'template_variable': {'content': 'Thinking...'}}}
         request = (
             ReplyMessageRequest.builder()
@@ -519,11 +590,25 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
             )
             .build()
         )
-        response: ReplyMessageResponse = await self.api_client.im.v1.message.areply(
-            request, self.request_option(self._tenant_key_from_source(event))
+        try:
+            response: ReplyMessageResponse = await self.api_client.im.v1.message.areply(
+                request, self.request_option(self._tenant_key_from_source(event))
+            )
+            if not response.success():
+                raise RuntimeError(f'Lark create_message_card failed: {response.code} {response.msg}')
+        except BaseException:
+            self.card_id_dict.pop(message_id, None)
+            self.card_sequence_dict.pop(card_id, None)
+            self.card_last_update_dict.pop(card_id, None)
+            self.closed_streaming_cards.discard(card_id)
+            raise
+        state.update(
+            message_id=message_id,
+            reply_message_id=getattr(response.data, 'message_id', ''),
+            finished=False,
+            progress_only=False,
+            progress_failed=False,
         )
-        if not response.success():
-            raise RuntimeError(f'Lark create_message_card failed: {response.code} {response.msg}')
         user_msg_id = self._message_id_from_source(event)
         reply_msg_id = getattr(response.data, 'message_id', None)
         monitoring_msg_id = self.pending_monitoring_msg.pop(str(user_msg_id), None)
@@ -562,7 +647,7 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
             raise RuntimeError(f'Lark create_message_card_for_target failed: {response.code} {response.msg}')
         return True
 
-    async def create_card_id(self, message_id) -> str:
+    async def create_card_id(self, message_id, *, tenant_key: str | None = None) -> str:
         while len(self.card_id_dict) >= 1000:
             old_key = next(iter(self.card_id_dict))
             old_card = self.card_id_dict.pop(old_key)
@@ -575,7 +660,9 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
             .request_body(CreateCardRequestBody.builder().type('card_json').data(json.dumps(card_data)).build())
             .build()
         )
-        response: CreateCardResponse = await self.api_client.cardkit.v1.card.acreate(request)
+        response: CreateCardResponse = await self.api_client.cardkit.v1.card.acreate(
+            request, self.request_option(tenant_key)
+        )
         if not response.success():
             raise RuntimeError(f'Lark create_card failed: {response.code} {response.msg}')
         card_id = str(response.data.card_id)
@@ -595,7 +682,9 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
     def _streaming_mode_closed(response: ContentCardElementResponse) -> bool:
         return response.code == 300309 or 'streaming mode is closed' in str(response.msg).lower()
 
-    async def _replace_streaming_card(self, card_id: str, content: str, *, finished: bool = True) -> None:
+    async def _replace_streaming_card(
+        self, card_id: str, content: str, *, finished: bool = True, tenant_key: str | None = None
+    ) -> None:
         sequence = self._next_card_sequence(card_id)
         card_data = build_card(content, finished=finished)
         request = (
@@ -610,7 +699,9 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
             )
             .build()
         )
-        response: UpdateCardResponse = await self.api_client.cardkit.v1.card.aupdate(request)
+        response: UpdateCardResponse = await self.api_client.cardkit.v1.card.aupdate(
+            request, self.request_option(tenant_key)
+        )
         if not response.success():
             raise RuntimeError(f'Lark card update failed: {response.code} {response.msg}')
         self.closed_streaming_cards.add(card_id)
@@ -629,18 +720,19 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
             content = cumulative_content
         else:
             text_elements, _ = await self.message_converter.yiri2target(message, self.api_client)
-            content = '\n\n'.join(
-                ''.join(ele.get('text', '') for ele in paragraph if ele.get('tag') in {'text', 'md'})
-                for paragraph in text_elements
+            content = self._stream_text(text_elements)
+        state = self._reply_stream_state(message_source)
+        async with state['lock']:
+            await self._update_streaming_card(
+                bot_message.resp_message_id,
+                content,
+                is_final=is_final,
+                tool_calls=bot_message.tool_calls,
+                msg_sequence=bot_message.msg_sequence,
+                tenant_key=self._tenant_key_from_source(message_source),
             )
-        await self._update_streaming_card(
-            bot_message.resp_message_id,
-            content,
-            is_final=is_final,
-            tool_calls=bot_message.tool_calls,
-            msg_sequence=bot_message.msg_sequence,
-            tenant_key=self._tenant_key_from_source(message_source),
-        )
+            if is_final and not bot_message.tool_calls and state.get('message_id') == bot_message.resp_message_id:
+                state['finished'] = True
 
     async def reply_message_chunk_for_target(self, *, message_id: str, content: str, is_final: bool) -> None:
         await self._update_streaming_card(message_id, content, is_final=is_final, msg_sequence=1)
@@ -654,16 +746,19 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
         msg_sequence: int,
         tool_calls: typing.Any = None,
         tenant_key: str | None = None,
+        force: bool = False,
     ) -> None:
         card_id = self.card_id_dict[message_id]
         has_sent_update = self.card_sequence_dict.get(card_id, 0) > 0
         now = time.monotonic()
         last_update = self.card_last_update_dict.get(card_id, 0.0)
         is_high_frequency_chunk = now - last_update < 1.0
-        if has_sent_update and is_high_frequency_chunk and msg_sequence % 8 != 0 and not is_final:
+        if has_sent_update and is_high_frequency_chunk and msg_sequence % 8 != 0 and not is_final and not force:
             return
         if (is_final and not tool_calls) or card_id in self.closed_streaming_cards:
-            await self._replace_streaming_card(card_id, content, finished=is_final and not tool_calls)
+            await self._replace_streaming_card(
+                card_id, content, finished=is_final and not tool_calls, tenant_key=tenant_key
+            )
         else:
             sequence = self._next_card_sequence(card_id)
             request = (
@@ -680,11 +775,13 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
             )
             if not response.success():
                 if self._streaming_mode_closed(response):
-                    await self._replace_streaming_card(card_id, content, finished=is_final and not tool_calls)
+                    await self._replace_streaming_card(
+                        card_id, content, finished=is_final and not tool_calls, tenant_key=tenant_key
+                    )
                 else:
                     raise RuntimeError(f'Lark card_element update failed: {response.code} {response.msg}')
         self.card_last_update_dict[card_id] = now
-        if is_final and tool_calls is None:
+        if is_final and not tool_calls:
             self.card_id_dict.pop(message_id, None)
             self.card_sequence_dict.pop(card_id, None)
             self.card_last_update_dict.pop(card_id, None)

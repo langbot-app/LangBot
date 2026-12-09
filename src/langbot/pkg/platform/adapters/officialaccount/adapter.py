@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import traceback
+from time import monotonic
 import typing
 
 import pydantic
@@ -24,6 +25,7 @@ from langbot_plugin.api.entities.builtin.platform import message as platform_mes
 
 class OfficialAccountAdapter(OfficialAccountAPIMixin, abstract_platform_adapter.AbstractPlatformAdapter):
     bot: typing.Any = pydantic.Field(exclude=True)
+    _progress_attempts: dict[tuple[str, str], tuple[float, int, bool]] = pydantic.PrivateAttr(default_factory=dict)
 
     message_converter: OfficialAccountMessageConverter = OfficialAccountMessageConverter()
     event_converter: OfficialAccountEventConverter = OfficialAccountEventConverter()
@@ -142,6 +144,32 @@ class OfficialAccountAdapter(OfficialAccountAPIMixin, abstract_platform_adapter.
             await self.bot.set_message(source.message_id, content)
             queued = True
         return platform_events.MessageResult(message_id=source.message_id, raw={'queued': queued})
+
+    async def reply_progress(self, message_source, message, quote_origin: bool = False):
+        """Send optional progress without consuming a callback or queuing an answer."""
+        if self.config.get('Mode') != 'auto':
+            return platform_events.MessageResult(raw={'sent': False, 'reason': 'progress_unavailable'})
+        source = await OfficialAccountEventConverter.yiri2target(message_source)
+        if not isinstance(source, OAEvent):
+            raise ValueError('OfficialAccount progress requires an OAEvent source object')
+        key = (str(source.user_id), str(source.message_id))
+        now = monotonic()
+        previous, count, stopped = self._progress_attempts.get(key, (0, 0, False))
+        if now - previous > 600:
+            count, stopped = 0, False
+        if stopped or count >= 2 or (count and now - previous < 5):
+            return platform_events.MessageResult(raw={'sent': False, 'reason': 'progress_limited'})
+        # Reserve before awaiting: concurrent notices share this inbound message's budget.
+        self._progress_attempts[key] = (now, count + 1, False)
+        while len(self._progress_attempts) > 1024:
+            self._progress_attempts.pop(next(iter(self._progress_attempts)))
+        try:
+            # send_message uses the customer service API directly. reply_message/set_message
+            # would fall back to the answer queue and must never carry progress.
+            return await self.send_message('person', source.user_id, message)
+        except BaseException:
+            self._progress_attempts[key] = (now, count + 1, True)
+            raise
 
     async def call_platform_api(self, action: str, params: dict = {}) -> dict:
         menu_handler = MENU_API_MAP.get(action)

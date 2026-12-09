@@ -338,8 +338,10 @@ export default function WizardPage() {
             const botData = await httpClient.getBot(progress.created_bot_uuid);
             if (cancelled) return;
 
-            const restoredAdapter =
+            const savedAdapter =
               progress.selected_adapter ?? botData.bot.adapter;
+            const restoredAdapter =
+              savedAdapter === 'http-bot-omni' ? 'http_bot' : savedAdapter;
             const restoredConfig = (botData.bot.adapter_config ?? {}) as Record<
               string,
               unknown

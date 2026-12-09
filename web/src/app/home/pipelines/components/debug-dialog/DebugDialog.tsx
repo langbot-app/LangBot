@@ -133,6 +133,12 @@ export default function DebugDialog({
   const [selectedPipelineId, setSelectedPipelineId] = useState(pipelineId);
   const [sessionType, setSessionType] = useState<'person' | 'group'>('person');
   const [messages, setMessages] = useState<Message[]>([]);
+  const [activity, setActivity] = useState<{ content: string } | null>(null);
+  useEffect(() => {
+    if (!activity) return;
+    const timer = setTimeout(() => setActivity(null), 30000);
+    return () => clearTimeout(timer);
+  }, [activity]);
   const [inputValue, setInputValue] = useState('');
   const [showAtPopover, setShowAtPopover] = useState(false);
   const [hasAt, setHasAt] = useState(false);
@@ -201,6 +207,7 @@ export default function DebugDialog({
       await httpClient.resetWebSocketSession(selectedPipelineId, sessionType);
       invalidateHistoryRequests();
       setMessages([]);
+      setActivity(null);
       setQuotedMessage(null);
       toast.success(t('pipelines.debugDialog.resetSuccess'));
     } catch (error) {
@@ -240,8 +247,13 @@ export default function DebugDialog({
             setIsConnected(true);
             isInitializingRef.current = false;
           })
+          .onActivity((notice) => {
+            if (wsClientRef.current !== wsClient) return;
+            setActivity({ content: notice.content });
+          })
           .onMessage((wsMessage) => {
             if (wsClientRef.current !== wsClient) return;
+            setActivity(null);
             // Convert WebSocketMessage to Message type
             const message: Message = {
               ...wsMessage,
@@ -275,12 +287,14 @@ export default function DebugDialog({
             errorReported = true;
             console.error('WebSocket error:', error);
             setIsConnected(false);
+            setActivity(null);
             isInitializingRef.current = false;
             if (notify) toast.error(t('pipelines.debugDialog.connectionError'));
           })
           .onClose(() => {
             if (wsClientRef.current !== wsClient) return;
             setIsConnected(false);
+            setActivity(null);
             isInitializingRef.current = false;
           })
           .onBroadcast((message) => {
@@ -293,6 +307,7 @@ export default function DebugDialog({
         if (!wsClient || wsClientRef.current !== wsClient) return;
         console.error('WebSocket connection failed:', error);
         setIsConnected(false);
+        setActivity(null);
         isInitializingRef.current = false;
         if (!errorReported) {
           toast.error(t('pipelines.debugDialog.connectionFailed'));
@@ -305,7 +320,7 @@ export default function DebugDialog({
   // Scroll when messages change
   useEffect(() => {
     scrollToBottom();
-  }, [messages, scrollToBottom]);
+  }, [messages, activity, scrollToBottom]);
 
   // Watch open and pipelineId changes: connect on open, disconnect on close
   useEffect(() => {
@@ -319,6 +334,7 @@ export default function DebugDialog({
         wsClientRef.current = null;
         wsClient.disconnect();
         setIsConnected(false);
+        setActivity(null);
         isInitializingRef.current = false;
       }
     }
@@ -340,6 +356,7 @@ export default function DebugDialog({
     if (open) {
       // Clear current messages to avoid showing stale messages
       setMessages([]);
+      setActivity(null);
       loadMessages(selectedPipelineId);
       initWebSocket(selectedPipelineId);
     }
@@ -350,6 +367,7 @@ export default function DebugDialog({
       client?.disconnect();
       isInitializingRef.current = false;
       setIsConnected(false);
+      setActivity(null);
     };
   }, [
     invalidateHistoryRequests,
@@ -1021,6 +1039,18 @@ export default function DebugDialog({
                   )}
                 </div>
               ))
+            )}
+            {activity && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-center gap-2 text-sm text-muted-foreground"
+              >
+                <span className="animate-pulse" aria-hidden="true">
+                  ●
+                </span>
+                <span>{activity.content}</span>
+              </div>
             )}
           </div>
         </ScrollArea>

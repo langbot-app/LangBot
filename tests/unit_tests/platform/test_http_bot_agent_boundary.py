@@ -37,11 +37,11 @@ from langbot.pkg.box.service import BoxService
 from langbot.pkg.discover.engine import Component
 from langbot.pkg.platform.botmgr import RuntimeBot
 from langbot.pkg.platform.sources import http_bot_signing as signing
-from langbot.pkg.platform.sources.http_bot import HttpBotAdapter
+from langbot.pkg.platform.adapters.http_bot.adapter import HttpBotAdapter
 
 
 def discovered_adapter():
-    relative = 'pkg/platform/sources/http_bot.yaml'
+    relative = 'pkg/platform/adapters/http_bot/manifest.yaml'
     manifest = yaml.safe_load((Path(__file__).parents[3] / 'src/langbot' / relative).read_text())
     adapter_class = Component('builtin', manifest, relative).get_python_component_class()
     assert adapter_class is HttpBotAdapter
@@ -52,7 +52,7 @@ def discovered_adapter():
 
 
 def envelope(bot, adapter, inbound):
-    return bot._eba_event_to_agent_envelope(bot._legacy_message_to_eba_event(inbound, adapter), adapter)
+    return bot._eba_event_to_agent_envelope(inbound, adapter)
 
 
 @pytest.mark.asyncio
@@ -142,8 +142,7 @@ async def test_signed_http_file_reaches_box_and_authorized_agent_reply_reaches_s
             listener_errors.append(error)
             live_adapter.sync_waiters['proof-session'].done.set()
 
-    adapter.register_listener(events.FriendMessage, checked_listener)
-    adapter.register_listener(events.GroupMessage, checked_listener)
+    adapter.register_listener(events.MessageReceivedEvent, checked_listener)
     web = quart.Quart(__name__)
 
     @web.post('/bots/http-test-bot/sync')
