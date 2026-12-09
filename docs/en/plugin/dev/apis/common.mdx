@@ -796,6 +796,8 @@ deleted = await self.plugin.vector_delete(
 <Info>
 The `filters` parameter supports Chroma-style `where` syntax for metadata filtering. Multiple top-level keys are AND-ed. Supported operators: `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`.
 
+Chroma combines operators on the same field with AND. In Chroma and Valkey Search, an empty `$in` list matches no records and an empty `$nin` list adds no restriction. In Chroma, `{}` and `{"file_id": {"$nin": []}}` match all records for search and listing. With either filter, `delete_by_filter` returns `0` and preserves every record. Valkey Search also requires a usable deletion predicate. Qdrant uses numeric comparison for float equality and membership and rejects non-finite floats in filters.
+
 ```python
 # Implicit $eq
 results = await self.plugin.vector_search(

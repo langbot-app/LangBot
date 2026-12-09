@@ -671,6 +671,10 @@ class RunLedgerStore:
         self, *, source_run_id: str, run_id: str, event_id: str, metadata: dict[str, typing.Any]
     ) -> tuple[dict[str, typing.Any], bool]:
         """Create one fresh Host execution without overwriting the source attempt."""
+        source = await self.get_run(source_run_id)
+        if source is None or source['status'] not in TERMINAL_STATUSES:
+            raise ValueError('Only terminal runs can be retried or resumed')
+        await register_execution_scope(self.engine, source['workspace_id'])
         now = as_naive_utc(_utc_now())
 
         async def write(session):
