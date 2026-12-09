@@ -1598,6 +1598,22 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='write',
         exposure='none',
     ),
+    'assistant.sandbox.checkpoint': OperationDoc(
+        domain='assistant',
+        label={'zh_Hans': '保存助手沙盒快照', 'en_US': 'Checkpoint Assistant Sandbox'},
+        summary='Checkpoint the sleeping assistant workspace.',
+        description='Store changed files and publish a new checkpoint revision.',
+        risk='write',
+        exposure='none',
+    ),
+    'assistant.sandbox.restore': OperationDoc(
+        domain='assistant',
+        label={'zh_Hans': '恢复助手沙盒快照', 'en_US': 'Restore Assistant Sandbox'},
+        summary='Restore the assistant workspace onto a fresh Runtime.',
+        description='Install the latest checkpoint and transfer write ownership to this Runtime.',
+        risk='write',
+        exposure='none',
+    ),
     'assistant.sandbox.reset': OperationDoc(
         domain='assistant',
         label={'zh_Hans': '重置助手沙盒', 'en_US': 'Reset Assistant Sandbox'},
