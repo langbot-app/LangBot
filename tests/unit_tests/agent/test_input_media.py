@@ -27,6 +27,77 @@ def _texts(contents):
     return [(item.type, item.text) for item in contents]
 
 
+@pytest.mark.parametrize(
+    'include_other_text, expected', [(True, 'Please review: [Chat history]'), (False, 'Please review: ')]
+)
+def test_empty_forward_preserves_placeholder_when_other_text_enabled(include_other_text, expected):
+    chain = _chain(platform_message.Plain(text='Please review: '), platform_message.Forward(node_list=[]))
+    rendered = input_media.render_input(chain, include_quotes=True, include_other_text=include_other_text)
+
+    assert rendered.text == expected
+    assert rendered.plain_text == expected
+    assert rendered.media == []
+    if include_other_text:
+        from langbot.pkg.platform.botmgr import RuntimeBot
+
+        assert RuntimeBot._build_agent_input(SimpleNamespace(message_chain=chain)).text == expected
+
+
+def test_forwarded_messages_keep_speakers_order_and_attachment_refs():
+    forwarded = platform_message.Forward(
+        node_list=[
+            platform_message.ForwardMessageNode(
+                sender_name='Alice',
+                message_chain=_chain(
+                    platform_message.Plain(text='Approve PO-2608'),
+                    platform_message.Image(url=IMAGE_URL),
+                ),
+            ),
+            platform_message.ForwardMessageNode(
+                sender_id='manager-2',
+                message_chain=_chain(
+                    platform_message.Plain(text='Approved'),
+                    platform_message.File(name='order.pdf', base64=REPORT_BASE64),
+                ),
+            ),
+        ]
+    )
+    rendered = input_media.render_input(_chain(forwarded), include_quotes=False)
+    assert rendered.text == (
+        '[forwarded message from Alice]\nApprove PO-2608[attachment att-1: image]\n[/forwarded message]'
+        '[forwarded message from manager-2]\nApproved[attachment att-2: file order.pdf]\n[/forwarded message]'
+    )
+    assert [item.ref for item in rendered.media] == ['att-1', 'att-2']
+    assert 'Approve PO-2608' in rendered.plain_text
+    assert 'Approved' in rendered.plain_text
+    from langbot.pkg.agent.runner.query_entry_adapter import QueryEntryAdapter
+    from langbot.pkg.platform.botmgr import RuntimeBot
+
+    chain = _chain(forwarded)
+    pipeline_input = QueryEntryAdapter._build_input(SimpleNamespace(user_message=None, message_chain=chain))
+    event_input = RuntimeBot._build_agent_input(SimpleNamespace(message_chain=chain))
+    assert pipeline_input.text == rendered.text
+    assert event_input.text == rendered.text
+    assert [item.ref for item in pipeline_input.attachments] == ['att-1', 'att-2']
+    assert [item.ref for item in event_input.attachments] == ['att-1', 'att-2']
+
+
+def test_forward_in_quote_obeys_quote_setting():
+    forwarded = platform_message.Forward(
+        node_list=[
+            platform_message.ForwardMessageNode(
+                sender_name='Alice',
+                message_chain=_chain(platform_message.Plain(text='forwarded')),
+            )
+        ]
+    )
+    quote = platform_message.Quote(origin=_chain(forwarded))
+    assert 'forwarded' not in input_media.render_input(_chain(quote), include_quotes=False).text
+    rendered = input_media.render_input(_chain(quote), include_quotes=True)
+    assert 'forwarded' in rendered.text
+    assert rendered.plain_text == ''
+
+
 def test_markers_place_each_media_and_attachments_are_metadata_only():
     rendered = input_media.render_input(
         _chain(

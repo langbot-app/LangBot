@@ -162,7 +162,7 @@ def render_input(
             if origin == ORIGIN_MESSAGE:
                 plain_parts.append('[Image]')
 
-    def render(components: typing.Iterable[platform_message.MessageComponent], origin: str) -> None:
+    def render(components: typing.Iterable[platform_message.MessageComponent], origin: str, depth: int = 0) -> None:
         for component in components:
             # Quoted text stays out of the plain user_message_text variable.
             plain = origin == ORIGIN_MESSAGE
@@ -172,12 +172,26 @@ def render_input(
                 add_text(face_to_model_text(component), plain=plain)
             elif isinstance(component, MEDIA_TYPES):
                 add_media(component, origin)
+            elif isinstance(component, platform_message.Forward):
+                if not component.node_list:
+                    if include_other_text:
+                        add_text(str(component), plain=plain)
+                    continue
+                if depth >= 16:
+                    add_text('[forwarded messages omitted: nesting limit]', plain=plain)
+                    continue
+                for node in component.node_list:
+                    sender = node.sender_name or node.sender_id
+                    label = f' from {sender}' if sender else ''
+                    add_text(f'[forwarded message{label}]\n', plain=plain)
+                    render(node.message_chain or [], origin, depth + 1)
+                    add_text('\n[/forwarded message]', plain=plain)
             elif isinstance(component, platform_message.Quote):
                 if include_quotes and origin == ORIGIN_MESSAGE:
                     start = len(contents)
                     sender = f' from {component.sender_id}' if component.sender_id else ''
                     add_text(f'[quoted message{sender}]\n', plain=False)
-                    render(component.origin, ORIGIN_QUOTE)
+                    render(component.origin, ORIGIN_QUOTE, depth + 1)
                     if len(contents) == start + 1:
                         # Nothing quoted to show, such as a thread root reference.
                         del contents[start:]
