@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      MINIO_IMAGE: quay.io/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+      MINIO_IMAGE: langbot/cold-recovery-minio:ci
       POSTGRES_IMAGE: postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +37,16 @@ jobs:
         run: |
           test -c /dev/fuse
           command -v fusermount3
-          docker pull "$MINIO_IMAGE"
+          # Use the same checksum-verified public server as Persistence Acceptance.
+          image_dir="$RUNNER_TEMP/minio-image"
+          mkdir "$image_dir"
+          binary=minio.linux-amd64.RELEASE.2025-09-07T16-13-09Z
+          gh release download RELEASE.2025-09-07T16-13-09Z -R minio/minio -p "$binary" -D "$image_dir"
+          echo "7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f  $image_dir/$binary" | sha256sum -c -
+          mv "$image_dir/$binary" "$image_dir/minio"
+          chmod 755 "$image_dir/minio"
+          printf '%s\n' 'FROM scratch' 'COPY minio /minio' 'ENTRYPOINT ["/minio"]' > "$image_dir/Dockerfile"
+          docker build -t "$MINIO_IMAGE" "$image_dir"
           docker pull "$POSTGRES_IMAGE"
           archive=juicefs-1.4.2-linux-amd64.tar.gz
           gh release download v1.4.2 -R juicedata/juicefs -p "$archive" -D "$RUNNER_TEMP"
