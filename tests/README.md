@@ -490,3 +490,30 @@ Check that you're mocking at the right level and using `AsyncMock` for async fun
 - [ ] Add performance benchmarks
 - [ ] Add mutation testing for better coverage quality
 - [ ] Add property-based testing with Hypothesis
+
+### Compare assistant Box residency
+
+Run the manual HTTP/Docker benchmark on a fixed Linux host. It needs Docker access, a local `python:3.12-alpine` image, and two checkouts with their matching in-tree SDKs installed. Set `baseline` and `candidate` to their absolute paths, and `evidence` to a new output directory. Each policy starts five isolated loopback Cores with SQLite databases, real assistants and Docker containers, and deterministic OpenAI-compatible model replies.
+
+```bash
+harness="$candidate/tests/e2e/benchmark_assistant_box_lifecycle.py"
+mkdir -p "$evidence"
+pids=()
+for policy in ttl early; do
+    checkout="$candidate"
+    if [[ "$policy" == ttl ]]; then checkout="$baseline"; fi
+    (
+        cd "$checkout"
+        PYTHONPATH="$checkout" uv run --frozen --group dev python "$harness" \
+            --policy "$policy" --output "$evidence/$policy"
+    ) &
+    pids+=("$!")
+done
+result=0
+for pid in "${pids[@]}"; do wait "$pid" || result=1; done
+exit "$result"
+```
+
+Compare each policy's `summary.json`. Short bursts include the first cold turn and seven more turns 250 ms apart. After the last response, each replica waits 635 wall-clock seconds so that the baseline's 600-second TTL and reaper cadence can elapse. The next turn reads back the same file. A final pair of overlapping conversations verifies that the first finisher leaves the shared Box available to its peer.
+
+Latency covers the HTTP turn request through the correct final response. Docker start/die timestamps determine container-seconds clipped to each phase. The long-wait phase includes the time between the last short response and the resumed response. Its denominator is five resumed turns; its nearest-rank P95 is the maximum. Normalized seconds per 1,000 turns describe this request pattern and do not measure provider billing. Per-replica measurements and Docker events are saved alongside the summary.
