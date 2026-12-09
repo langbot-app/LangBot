@@ -173,6 +173,10 @@ def render_input(
             elif isinstance(component, MEDIA_TYPES):
                 add_media(component, origin)
             elif isinstance(component, platform_message.Forward):
+                if not component.node_list:
+                    if include_other_text:
+                        add_text(str(component), plain=plain)
+                    continue
                 if depth >= 16:
                     add_text('[forwarded messages omitted: nesting limit]', plain=plain)
                     continue

@@ -27,6 +27,22 @@ def _texts(contents):
     return [(item.type, item.text) for item in contents]
 
 
+@pytest.mark.parametrize(
+    'include_other_text, expected', [(True, 'Please review: [Chat history]'), (False, 'Please review: ')]
+)
+def test_empty_forward_preserves_placeholder_when_other_text_enabled(include_other_text, expected):
+    chain = _chain(platform_message.Plain(text='Please review: '), platform_message.Forward(node_list=[]))
+    rendered = input_media.render_input(chain, include_quotes=True, include_other_text=include_other_text)
+
+    assert rendered.text == expected
+    assert rendered.plain_text == expected
+    assert rendered.media == []
+    if include_other_text:
+        from langbot.pkg.platform.botmgr import RuntimeBot
+
+        assert RuntimeBot._build_agent_input(SimpleNamespace(message_chain=chain)).text == expected
+
+
 def test_forwarded_messages_keep_speakers_order_and_attachment_refs():
     forwarded = platform_message.Forward(
         node_list=[
