@@ -78,6 +78,7 @@ jobs:
     timeout-minutes: 30
     env:
       SPACE__DISABLE_TELEMETRY: 'true'
+      WORKFLOW_E2E_STACKS: ${{ github.workspace }}/workflow-stacks.txt
       LANGBOT_TEST_WORKFLOW_BOX: '1'
       LANGBOT_TEST_WORKFLOW_BOX_IMAGE: python:3.12-alpine
     steps:
@@ -104,7 +105,9 @@ jobs:
         if: always()
         with:
           name: workflow-e2e
-          path: workflow-e2e.xml
+          path: |
+            workflow-e2e.xml
+            workflow-stacks.txt
           if-no-files-found: warn
 
   workflow-webui-e2e:
