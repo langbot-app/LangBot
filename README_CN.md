@@ -37,7 +37,7 @@
 LangBot 是一个**开源的生产级平台**，用于构建 AI 驱动的即时通信机器人。它将大语言模型（LLM）连接到各种聊天平台，帮助你创建能够对话、执行任务、并集成到现有工作流程中的智能 Agent。
 
 <p align="center">
-<img src="res/langbot-overview-zh.png" alt="LangBot Web 管理面板：仪表盘与对话调试——监控、模型与对话一站式管理" width="720"/>
+<img src="res/langbot-overview-zh.png" alt="LangBot Web 管理面板：仪表盘、工作流与对话调试——监控、编排与对话一站式管理" width="720"/>
 </p>
 
 ### 核心能力
