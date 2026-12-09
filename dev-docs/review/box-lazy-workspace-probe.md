@@ -29,3 +29,21 @@ PYTHONPATH=sdk/src python scripts/probes/box_lazy_workspace.py \
 ```
 
 The script prints every sample and creates its own object-store container. Use a pre-authorized cgroup parent on cgroup v1 hosts. Omitting `--check-nsjail` runs the storage comparison alone.
+
+## Cold handoff and full-tree verification
+
+The cold-recovery job starts a private PostgreSQL metadata service and MinIO object store. The publishing client unmounts, and its cache is removed. Each reader starts with a new mount and cache. After the first verified LocalAgent result, the probe walks every fixture entry, hashes every regular file and compares the paths, contents, executable flags, symlink targets and empty directories with an independently computed source digest.
+
+Each trial records these two completion times (`first_result_ms`, `full_result_ms`). The JuiceFS rows also read its object GET payload counter at both boundaries. The sparse-read correctness check requires nonzero object reads and fewer bytes fetched at first use than the fixture's logical size. For the packed control the byte count is the downloaded compressed object's length. These quantities exclude protocol framing, metadata traffic and disk reads. Timings are reported as samples without a threshold on shared runners.
+
+The **Box cold workspace recovery** workflow runs on changes to this probe. Its PR job uses the plugin fixture; scheduled and manual runs include the tracked checkout. Both use the same locked environment to assemble the fixture. The resulting JSON and list of installed distributions are uploaded as Actions artifacts. Local Linux acceptance also uses the optional nsjail check.
+
+```sh
+uv sync --dev --frozen
+.venv/bin/python scripts/probes/box_workspace_fixture.py "$fixture_path" --with-checkout
+PYTHONPATH=sdk/src .venv/bin/python scripts/probes/box_lazy_workspace.py \
+  --fixture "$fixture_path" --work-dir "$scratch" --juicefs "$JUICEFS" \
+  --minio-image "$MINIO_IMAGE" --postgres-image "$POSTGRES_IMAGE" --rounds 3 > cold.json
+```
+
+Use a new fixture path, an existing scratch directory and locally available container images. PostgreSQL separates reader metadata access from the writer's local files. This setup still shares a physical host, object-store cache and operating-system cache across clients. Its full-tree measurement follows the sparse read and includes the time already spent producing that result.

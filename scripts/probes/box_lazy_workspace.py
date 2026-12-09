@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from dataclasses import dataclass
 import time
 from pathlib import Path
 
@@ -31,7 +32,7 @@ def elapsed(start):
 
 
 @contextlib.contextmanager
-def object_store(image, env):
+def container_service(image, port, credentials, command):
     container = run(
         'docker',
         'run',
@@ -39,21 +40,53 @@ def object_store(image, env):
         '--detach',
         '--rm',
         '--publish',
-        '127.0.0.1::9000',
-        '--env',
-        'MINIO_ROOT_USER',
-        '--env',
-        'MINIO_ROOT_PASSWORD',
+        f'127.0.0.1::{port}',
+        *(arg for key in credentials for arg in ('--env', key)),
         image,
-        'server',
-        '/data',
-        env=env,
+        *command,
+        env={**os.environ, **credentials},
         capture_output=True,
         text=True,
     ).stdout.strip()
     try:
-        address = run('docker', 'port', container, '9000/tcp', capture_output=True, text=True).stdout.strip()
+        address = run('docker', 'port', container, f'{port}/tcp', capture_output=True, text=True).stdout.strip()
+        yield container, address
+    finally:
+        run('docker', 'rm', '--force', container, stdout=subprocess.DEVNULL)
 
+
+@dataclass
+class Metadata:
+    url: str
+    env: dict
+
+
+@contextlib.contextmanager
+def metadata_store(image, parent):
+    if not image:
+        yield Metadata(f'sqlite3://{parent}/metadata.db', {})
+        return
+    password = secrets.token_hex(24)
+    with container_service(image, 5432, {'POSTGRES_USER': 'probe', 'POSTGRES_PASSWORD': password}, []) as (
+        cid,
+        address,
+    ):
+        for _ in range(80):
+            ready = subprocess.run(
+                ['docker', 'exec', cid, 'pg_isready', '-h', '127.0.0.1', '-U', 'probe'],
+                capture_output=True,
+            )
+            if ready.returncode == 0:
+                break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError('PostgreSQL metadata service did not become ready')
+        yield Metadata(f'postgres://probe@{address}/probe?sslmode=disable', {'META_PASSWORD': password})
+
+
+@contextlib.contextmanager
+def object_store(image, credentials):
+    with container_service(image, 9000, credentials, ['server', '/data']) as (_, address):
         for _ in range(100):
             conn = http.client.HTTPConnection(address, timeout=1)
             try:
@@ -68,8 +101,6 @@ def object_store(image, env):
         else:
             raise RuntimeError('The disposable object store did not become ready')
         yield f'http://{address}/workspace-probe'
-    finally:
-        run('docker', 'rm', '--force', container, stdout=subprocess.DEVNULL)
 
 
 @contextlib.contextmanager
@@ -79,7 +110,16 @@ def mounted(binary, meta, parent, name):
     started = time.monotonic()
     with (parent / (name + '.log')).open('w') as log:
         process = subprocess.Popen(
-            [binary, 'mount', '--no-usage-report', '--cache-dir', str(parent / (name + '-cache')), meta, str(target)],
+            [
+                binary,
+                'mount',
+                '--no-usage-report',
+                '--cache-dir',
+                str(parent / (name + '-cache')),
+                meta.url,
+                str(target),
+            ],
+            env={**os.environ, **meta.env},
             stdout=log,
             stderr=subprocess.STDOUT,
         )
@@ -90,8 +130,15 @@ def mounted(binary, meta, parent, name):
                 time.sleep(0.02)
             yield target
         finally:
-            if os.path.ismount(target):
-                run('fusermount3', '-u', str(target))
+            for retry in range(20):
+                if not os.path.ismount(target):
+                    break
+                unmount = subprocess.run(['fusermount3', '-u', str(target)], capture_output=True)
+                if unmount.returncode == 0:
+                    break
+                if retry == 19 or b'busy' not in unmount.stderr.lower():
+                    raise RuntimeError(f'Could not unmount {target}: {unmount.stderr!r}')
+                time.sleep(0.1)
             if process.poll() is None:
                 try:
                     process.wait(timeout=10)
@@ -121,7 +168,56 @@ def first_command(path):
         raise RuntimeError('The command produced the wrong result')
 
 
-def trial(binary, meta, parent, index, mode):
+_CONTROL_ENTRIES = {'.config-link', '.empty', '.remove-me'}
+
+
+def tree_fingerprint(root):
+    """Read each regular file once; include paths, links, empty directories, and executable bits."""
+    digest = hashlib.sha256()
+    total = count = 0
+
+    def visit(directory):
+        nonlocal total, count
+        for entry in sorted(os.scandir(directory), key=lambda e: e.name):
+            path = Path(entry.path)
+            if directory == root and entry.name in _CONTROL_ENTRIES:
+                continue
+            rel = str(path.relative_to(root))
+            if entry.is_symlink():
+                record = ['link', rel, os.readlink(path)]
+            elif entry.is_dir(follow_symlinks=False):
+                record = ['dir', rel]
+            elif entry.is_file(follow_symlinks=False):
+                info = entry.stat(follow_symlinks=False)
+                with path.open('rb') as contents:
+                    leaf = hashlib.file_digest(contents, 'sha256').hexdigest()
+                total += info.st_size
+                count += 1
+                record = ['file', rel, bool(info.st_mode & 0o111), leaf]
+            else:
+                raise ValueError(f'Unsupported fixture entry: {rel}')
+            digest.update(json.dumps(record).encode() + b'\n')
+            if record[0] == 'dir':
+                visit(path)
+
+    visit(root)
+    return {'digest': digest.hexdigest(), 'logical_bytes': total, 'files': count}
+
+
+def get_bytes(mount):
+    for line in (mount / '.stats').read_text().splitlines():
+        key, _, value = line.partition(' ')
+        if key == 'juicefs_object_request_data_bytes_GET':
+            return int(float(value))
+    raise RuntimeError('Missing JuiceFS object GET byte counter')
+
+
+def check_dense(workspace, expected):
+    if tree_fingerprint(workspace) != expected:
+        raise RuntimeError('Restored workspace differs from the source')
+
+
+def trial(binary, meta, parent, index, mode, expected):
     name = f'{index}-{mode}'
     started = time.monotonic()
     with mounted(binary, meta, parent, name) as mount:
@@ -135,6 +231,12 @@ def trial(binary, meta, parent, index, mode):
         first_command(workspace)
         first_result_ms = elapsed(started)
 
+        sparse_bytes = get_bytes(mount)
+        if mode == 'lazy' and not 0 < sparse_bytes < expected['logical_bytes']:
+            raise RuntimeError('Sparse command did not demonstrate partial transfer on the cold client')
+        check_dense(workspace, expected)
+        full_result_ms = elapsed(started)
+        full_bytes = get_bytes(mount)
         changed = time.monotonic()
         marker = '.probe-result'
         data = hashlib.sha256(name.encode()).digest()
@@ -162,6 +264,9 @@ def trial(binary, meta, parent, index, mode):
         ready_ms=prepared_ms,
         first_result_ms=first_result_ms,
         change_and_unmount_ms=settled_ms,
+        full_result_ms=full_result_ms,
+        first_result_get_bytes=sparse_bytes,
+        full_result_get_bytes=full_bytes,
     )
 
 
@@ -191,7 +296,7 @@ async def sandbox_write(folder, parent, cgroup_parent):
         await backend.stop_session(session)
 
 
-def packed_trial(store, archive_digest, parent, index):
+def packed_trial(store, archive_digest, parent, index, expected):
     """A single-object baseline avoids charging eager recovery for thousands of FUSE lookups."""
     started = time.monotonic()
     restored = parent / f'packed-{index}'
@@ -206,6 +311,12 @@ def packed_trial(store, archive_digest, parent, index):
     ready_ms = elapsed(started)
     first_command(restored)
     row = dict(mode='packed', ready_ms=ready_ms, first_result_ms=elapsed(started))
+    check_dense(restored, expected)
+    row.update(
+        full_result_ms=elapsed(started),
+        first_result_get_bytes=archive.stat().st_size,
+        full_result_get_bytes=archive.stat().st_size,
+    )
     shutil.rmtree(restored)
     archive.unlink()
     return row
@@ -217,6 +328,7 @@ def main():
     parser.add_argument('--work-dir', type=Path, required=True)
     parser.add_argument('--juicefs', default='juicefs')
     parser.add_argument('--minio-image', required=True, help='Already installed MinIO Docker image or image ID.')
+    parser.add_argument('--postgres-image', help='Use a separate PostgreSQL metadata service instead of SQLite.')
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument(
         '--check-nsjail', action='store_true', help='Verify the mounted workspace through the real SDK backend'
@@ -227,13 +339,15 @@ def main():
         parser.error('--rounds must be positive')
     if args.work_dir.resolve().is_relative_to(args.fixture.resolve()):
         parser.error('--work-dir must be outside the fixture to avoid copying the probe into itself')
+    if _CONTROL_ENTRIES.intersection(p.name for p in args.fixture.iterdir()):
+        parser.error('Fixture contains reserved probe entries')
+    expected = tree_fingerprint(args.fixture)
     first_command(args.fixture)
     parent = Path(tempfile.mkdtemp(prefix='juicefs-probe-', dir=args.work_dir)).resolve()
-    meta = f'sqlite3://{parent}/metadata.db'
-    env = dict(os.environ, MINIO_ROOT_USER='probe', MINIO_ROOT_PASSWORD=secrets.token_hex(24))
+    env = dict(MINIO_ROOT_USER='probe', MINIO_ROOT_PASSWORD=secrets.token_hex(24))
     rows = []
     print(f'Probe directory: {parent}', file=sys.stderr, flush=True)
-    with object_store(args.minio_image, env) as bucket:
+    with metadata_store(args.postgres_image, parent) as meta, object_store(args.minio_image, env) as bucket:
         run(
             args.juicefs,
             'format',
@@ -241,9 +355,9 @@ def main():
             'minio',
             '--bucket',
             bucket,
-            meta,
+            meta.url,
             'workspace-probe',
-            env=dict(os.environ, ACCESS_KEY=env['MINIO_ROOT_USER'], SECRET_KEY=env['MINIO_ROOT_PASSWORD']),
+            env=dict(os.environ, **meta.env, ACCESS_KEY=env['MINIO_ROOT_USER'], SECRET_KEY=env['MINIO_ROOT_PASSWORD']),
             stdout=sys.stderr,
         )
         with mounted(args.juicefs, meta, parent, 'seed') as first:
@@ -252,13 +366,17 @@ def main():
             (ws / '.config-link').symlink_to('LocalAgent/pkg/config.py')
             (ws / '.empty').mkdir()
             (ws / '.remove-me').touch()
+        # A new client must work with none of the publishing client's cached blocks.
+        shutil.rmtree(parent / 'seed-cache')
         if args.check_nsjail:
             with mounted(args.juicefs, meta, parent, 'jail-write') as view:
                 asyncio.run(sandbox_write(view / 'workspace', parent, args.cgroup_v1_parent))
             with mounted(args.juicefs, meta, parent, 'jail-verify') as view:
-                expected = hashlib.sha256((args.fixture / 'LocalAgent/manifest.yaml').read_bytes()).hexdigest()
+                expected_jail_digest = hashlib.sha256(
+                    (args.fixture / 'LocalAgent/manifest.yaml').read_bytes()
+                ).hexdigest()
                 marker = view / 'workspace/.jail-digest'
-                if marker.read_text().split()[0] != expected:
+                if marker.read_text().split()[0] != expected_jail_digest:
                     raise RuntimeError('Sandbox write did not survive remount')
                 marker.unlink()
 
@@ -283,14 +401,25 @@ def main():
             order = ('packed', 'lazy', 'eager') if i % 2 == 0 else ('eager', 'lazy', 'packed')
             for mode in order:
                 if mode == 'packed':
-                    row = packed_trial(store, archive_digest, parent, i)
+                    row = packed_trial(store, archive_digest, parent, i, expected)
                 else:
-                    row = trial(args.juicefs, meta, parent, i, mode)
+                    row = trial(args.juicefs, meta, parent, i, mode, expected)
                 rows.append(row)
                 print(json.dumps(row), file=sys.stderr, flush=True)
     # Only the directory allocated by mkdtemp is removed, after every mount exits.
     shutil.rmtree(parent)
-    print(json.dumps({'archive_bytes': archive_bytes, 'nsjail_checked': args.check_nsjail, 'trials': rows}, indent=2))
+    print(
+        json.dumps(
+            {
+                'fixture': expected,
+                'metadata': 'postgres' if args.postgres_image else 'sqlite',
+                'archive_bytes': archive_bytes,
+                'nsjail_checked': args.check_nsjail,
+                'trials': rows,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == '__main__':

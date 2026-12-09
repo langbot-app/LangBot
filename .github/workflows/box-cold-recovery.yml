@@ -1,0 +1,69 @@
+name: Box cold workspace recovery
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/box-cold-recovery.yml'
+      - 'scripts/probes/box_lazy_workspace.py'
+      - 'scripts/probes/box_workspace_fixture.py'
+      - 'dev-docs/review/box-lazy-workspace-probe.md'
+  workflow_dispatch:
+  schedule:
+    - cron: '23 2 * * 2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cold-workspace-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recovery:
+    name: Cold client sparse read, full-tree integrity and writeback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      MINIO_IMAGE: quay.io/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+      POSTGRES_IMAGE: postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Prepare real FUSE and disposable storage services
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -c /dev/fuse
+          command -v fusermount3
+          docker pull "$MINIO_IMAGE"
+          docker pull "$POSTGRES_IMAGE"
+          archive=juicefs-1.4.2-linux-amd64.tar.gz
+          gh release download v1.4.2 -R juicedata/juicefs -p "$archive" -D "$RUNNER_TEMP"
+          echo "79648a0a67145bf42ca4e8336578c13a5bbc9a0bd34df340b3b93dac1e975247  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" juicefs
+          uv sync --dev --frozen --python 3.12
+      - name: Recover a populated workspace on a fresh client
+        run: |
+          mkdir -p "$RUNNER_TEMP/workspaces"
+          size=()
+          rounds=2
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            size+=(--with-checkout)
+            rounds=4
+          fi
+          .venv/bin/python scripts/probes/box_workspace_fixture.py "$RUNNER_TEMP/fixture" "${size[@]}" > "$RUNNER_TEMP/packages.txt"
+          .venv/bin/python scripts/probes/box_lazy_workspace.py \
+            --fixture "$RUNNER_TEMP/fixture" --work-dir "$RUNNER_TEMP/workspaces" \
+            --juicefs "$RUNNER_TEMP/juicefs" --minio-image "$MINIO_IMAGE" --postgres-image "$POSTGRES_IMAGE" \
+            --rounds "$rounds" > "$RUNNER_TEMP/cold-recovery.json"
+      - name: Retain every sample and package versions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: box-cold-workspace-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cold-recovery.json
+            ${{ runner.temp }}/packages.txt
+          if-no-files-found: warn
