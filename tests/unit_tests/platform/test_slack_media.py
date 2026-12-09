@@ -204,7 +204,13 @@ async def test_download_credentials_are_scoped_to_slack(url, authenticated):
 
 
 @pytest.mark.asyncio
-async def test_download_http_failure_is_visible():
+async def test_download_http_failure_is_visible(monkeypatch):
+    # This HTTP-response test must not depend on the developer's DNS/proxy.
+    monkeypatch.setattr(
+        socket,
+        'getaddrinfo',
+        lambda *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))],
+    )
     context = AsyncMock()
     context.__aenter__.return_value = SimpleNamespace(status=403)
     with patch('langbot.libs.slack_api.media.httpclient.get_session') as session:

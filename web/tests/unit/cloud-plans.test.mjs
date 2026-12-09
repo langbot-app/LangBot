@@ -165,6 +165,14 @@ test('supported platforms hide blocked families and merge Omni variants', () => 
   );
 });
 
+test('cloud plan restrictions recognize both HTTP Bot IDs', () => {
+  const isHttpBot = (platform) => platform.name === 'http_bot';
+  assert.equal(supportedPlanPlatforms().filter(isHttpBot).length, 1);
+  for (const name of ['http_bot', 'http-bot-omni']) {
+    assert.equal(supportedPlanPlatforms([name]).some(isHttpBot), false);
+  }
+});
+
 test('plan currency follows the current UI language', () => {
   for (const locale of ['zh-Hans', 'zh_Hans', 'zh-Hans-CN'])
     assert.equal(m.exports.cloudPlanCurrencyForLanguage(locale), 'CNY');

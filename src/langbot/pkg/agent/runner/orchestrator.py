@@ -230,6 +230,7 @@ class AgentRunOrchestrator:
             project_mcp_resource_config(execution_query, binding.runner_config)
         object.__setattr__(execution_query, '_execution_context', execution_context)
         object.__setattr__(execution_query, '_run_files_closing', False)
+        object.__setattr__(execution_query, '_activity_notices_allowed', binding.processor_type == 'pipeline')
         publication_service = getattr(self.ap, 'artifact_publication_service', None)
         publication = (
             await publication_service.snapshot_for_run(

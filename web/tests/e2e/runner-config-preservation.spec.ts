@@ -152,14 +152,17 @@ for (const candidate of contract.cases) {
     ).toBeDisabled();
     expect(writes).toHaveLength(0);
     await openRow(page, 'reply');
-    await switchField(page, 'Track Function Calls').click();
+    await page
+      .getByRole('switch', { name: 'Activity visualization', exact: true })
+      .click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(() => writes.length).toBe(1);
     // Untouched settings are saved exactly as converted; the editor does not
     // write defaults the user never changed.
     expect(writes[0].config.ai).toEqual(candidate.plan.config.ai);
+    expect(writes[0].config.output.misc['activity-enabled']).toBe(true);
     expect(writes[0].config.output.misc['track-function-calls']).toBe(
-      !candidate.plan.config.output.misc['track-function-calls'],
+      candidate.plan.config.output.misc['track-function-calls'],
     );
   });
 }
@@ -212,4 +215,53 @@ test('remove-think lives only in the Runner config', async ({ page }) => {
   expect(writes[1].config.ai.runner_config[id]['remove-think']).toBe(true);
   // A stale stored pipeline key is neither mirrored nor rewritten.
   expect(writes[1].config.output.misc['remove-think']).toBe(false);
+});
+
+test('activity switches persist across save, reload and sibling output edits', async ({
+  page,
+}) => {
+  const { writes, raw, id } = await setup(page, 'LocalAgent', 'LocalAgent');
+  await openRow(page, 'reply');
+  const toggle = (name: string) =>
+    page.getByRole('switch', { name, exact: true });
+  const master = toggle('Activity visualization');
+  await expect(master).not.toBeChecked();
+  await expect(toggle('Knowledge retrieval notices')).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toBeDisabled();
+  await master.click();
+  await expect(toggle('Knowledge retrieval notices')).toBeChecked();
+  await expect(toggle('Tool invocation notices')).toBeChecked();
+  await toggle('Show invocation source').click();
+  await toggle('Knowledge retrieval notices').click();
+  await switchField(page, 'Remove Thinking Output').click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].config.ai.runner_config[id]).toEqual({
+    ...raw,
+    'remove-think': false,
+  });
+  expect(writes[0].config.output.misc).toMatchObject({
+    'activity-enabled': true,
+    'activity-tool': true,
+    'activity-knowledge': false,
+    'activity-show-source': true,
+    'remove-think': false,
+  });
+  await page.reload();
+  await openRow(page, 'reply');
+  await expect(master).toBeChecked();
+  await expect(toggle('Knowledge retrieval notices')).not.toBeChecked();
+  await expect(toggle('Show invocation source')).toBeChecked();
+  await toggle('Tool invocation notices').click();
+  await expect(master).not.toBeChecked();
+  await expect(toggle('Show invocation source')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1].config.output.misc['activity-show-source']).toBe(true);
+  await master.click();
+  await expect(toggle('Knowledge retrieval notices')).toBeChecked();
+  await expect(toggle('Tool invocation notices')).toBeChecked();
+  await expect(toggle('Show invocation source')).toBeChecked();
 });

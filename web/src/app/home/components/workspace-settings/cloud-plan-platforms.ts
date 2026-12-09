@@ -165,13 +165,11 @@ export const KNOWN_ADAPTERS = [
 
 export function supportedPlanAdapters(disabled: string[] = []) {
   const blocked = new Set(
-    disabled.map((name) =>
-      name === 'line'
-        ? 'LINE'
-        : name.endsWith('-eba')
-          ? name.slice(0, -4) + '-omni'
-          : name,
-    ),
+    disabled.map((name) => {
+      if (name === 'http-bot-omni') return 'http_bot';
+      if (name === 'line') return 'LINE';
+      return name.endsWith('-eba') ? name.slice(0, -4) + '-omni' : name;
+    }),
   );
   return KNOWN_ADAPTERS.filter(
     (adapter) =>

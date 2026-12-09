@@ -42,6 +42,8 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
     message_converter: LineMessageConverter = LineMessageConverter()
     event_converter: LineEventConverter = LineEventConverter()
 
+    _progress_attempted: dict[tuple[str, str], bool] = pydantic.PrivateAttr(default_factory=dict)
+
     config: dict
     config_secret: str = ''
     bot_uuid: str | None = None
@@ -112,6 +114,30 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
             await asyncio.to_thread(self.bot.push_message, request)
         return platform_events.MessageResult(raw={'sent': len(messages), 'target_id': str(target_id)})
 
+    def _reserve_progress(self, source) -> bool:
+        key = (_source_chat_id(source), str(getattr(getattr(source, 'message', None), 'id', '') or ''))
+        if not all(key) or key in self._progress_attempted:
+            return False
+        self._progress_attempted[key] = True
+        while len(self._progress_attempted) > 4096:
+            self._progress_attempted.pop(next(iter(self._progress_attempted)))
+        return True
+
+    async def reply_progress(self, message_source, message, quote_origin=False):
+        """Push one compact notice while preserving the single-use reply token."""
+        source = await LineEventConverter.yiri2target(message_source)
+        if not self._reserve_progress(source):
+            return platform_events.MessageResult(raw={'sent': False, 'reason': 'progress_limited'})
+        # Reserve before awaiting; failures/cancellation must never fall back to reply.
+        content = ''.join(item.text for item in message if isinstance(item, platform_message.Plain))[:1000]
+        if not content.strip():
+            return platform_events.MessageResult(raw={'sent': False, 'reason': 'empty_progress'})
+        return await self.send_message(
+            'group' if getattr(source.source, 'type', '') in ('group', 'room') else 'person',
+            _source_chat_id(source),
+            platform_message.MessageChain([platform_message.Plain(text=content)]),
+        )
+
     async def reply_message(
         self,
         message_source: platform_events.MessageEvent,
@@ -119,6 +145,7 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
         quote_origin: bool = False,
     ) -> platform_events.MessageResult:
         source = await LineEventConverter.yiri2target(message_source)
+        self._reserve_progress(source)
         messages = await self.message_converter.yiri2target(message)
         reply_token = str(getattr(source, 'reply_token', '') or '')
         chat_id = _source_chat_id(source) or str(getattr(message_source, 'chat_id', '') or '')
@@ -228,6 +255,7 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
             await asyncio.sleep(1)
 
     async def kill(self) -> bool:
+        self._progress_attempted.clear()
         for task in list(self.background_tasks):
             task.cancel()
         self.background_tasks.clear()

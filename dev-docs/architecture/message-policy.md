@@ -10,7 +10,7 @@ The settings around the AI (trigger, safety, general output) and plugin enableme
 - Each `event_bindings[]` item may carry `policy`, a partial override merged over the bot policy (`resolve_policy`). Only `message.received` uses it.
 - Saving a bot: an omitted route `policy` (or `policy.plugins`) keeps the stored value; explicit `null` removes it (`retain_plugin_selection`). Old WebUI/clients therefore cannot wipe migrated overrides.
 - Added switches with no old equivalent: `trigger.group-respond-rules.enabled`, `safety.rate-limit.enabled`. `neutral_policy()` (admit everything, change nothing) depends on them.
-- Chat configs keep the AI-specific output (`remove-think`, `track-function-calls`, tool-call / runner hints, the Cloud `daily-message-quota-exceeded` hint) and lose the moved keys. Old clients posting `trigger` / `safety` / moved `output` keys to the pipeline API are accepted; the keys are dropped (`split_legacy_config`). One conversion function serves the migration, legacy import and the pipeline API.
+- Chat configs keep the AI-specific output (`remove-think`, activity visualization switches and hints, legacy `track-function-calls`, tool-call / runner hints, the Cloud `daily-message-quota-exceeded` hint) and lose the moved keys. Old clients posting `trigger` / `safety` / moved `output` keys to the pipeline API are accepted; the keys are dropped (`split_legacy_config`). One conversion function serves the migration, legacy import and the pipeline API.
 
 ## Runtime
 
@@ -83,3 +83,9 @@ New bots use the defaults a new pipeline had before (`default_policy()`), with a
 - Native streaming on Discord and Lark cannot render the @sender / quote of the first frame (`adapters/00-index.md`).
 - The debug chat cannot preview long text, @sender and other outbound effects.
 - The Cloud daily message quota is still enforced in the Chat stage chain only (unchanged from master).
+
+### Workflow activity notices
+
+Activity notices are configured only in Chat output settings. Standalone Agents and workflow Agent nodes do not emit them; legacy `config.activity`, `graph.activity` and `config.agent.activity` are ignored. Use explicit reply steps for workflow progress. A workflow calling a Chat uses that Chat’s own settings. Feishu/Lark streaming progress uses `reply_progress` to update the answer card instead of creating ordinary reply messages.
+
+The existing HTTP workflow create/update/test and MCP tools carry the graph unchanged. Workspace `workflow.test` uses the same service. No new operation, permission, SDK proxy or CLI command is introduced; plugin/assistant/CLI clients retain their existing workflow exposure and can pass the graph settings through their adopted transports.

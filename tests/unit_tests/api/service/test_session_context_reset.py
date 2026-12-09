@@ -204,7 +204,7 @@ async def test_signed_http_reset_uses_normal_adapter_wiring_and_clears_persisted
 
     from langbot.pkg.api.http.context import ExecutionContext
     from langbot.pkg.platform.logger import EventLogger
-    from langbot.pkg.platform.sources.http_bot import HttpBotAdapter
+    from langbot.pkg.platform.adapters.http_bot.adapter import HttpBotAdapter
     from langbot.pkg.platform.sources import http_bot_signing as signing
 
     service, engine = context_service

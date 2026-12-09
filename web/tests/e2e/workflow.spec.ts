@@ -590,3 +590,42 @@ test.describe('on a phone', () => {
     expect(await overflow()).toBeLessThanOrEqual(0);
   });
 });
+
+test('Agent nodes no longer expose activity settings, including saved legacy configs', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const graph = {
+    nodes: [
+      step('start', 'start', {}, 0, 0),
+      step(
+        'agent',
+        'agent',
+        {
+          agent: { runner: { id: '' }, activity: { 'activity-enabled': true } },
+        },
+        300,
+        0,
+      ),
+      step('reply', 'reply', { text: 'done' }, 600, 0),
+    ],
+    edges: [
+      { from: 'start', to: 'agent' },
+      { from: 'agent', to: 'reply' },
+    ],
+  };
+  await mockWorkflow(page, graph);
+  await page.goto('/home/workflows?id=workflow-1');
+  await page.getByTestId('step-agent').click({ position: { x: 100, y: 20 } });
+  await expect(page.getByTestId('agent-activity-settings')).toHaveCount(0);
+  await expect(
+    page.getByRole('switch', { name: 'Enable activity notices' }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Activity notices', exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByTestId('step-reply')).toBeVisible();
+  await page.reload();
+  await page.getByTestId('step-agent').click({ position: { x: 100, y: 20 } });
+  await expect(page.getByTestId('agent-activity-settings')).toHaveCount(0);
+});

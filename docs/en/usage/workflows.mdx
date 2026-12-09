@@ -190,3 +190,7 @@ Inserted variables look like `{{ step_id.result }}`. Remembered values are `{{ m
 - A run lasts at most 600 seconds (waiting and asking do not count) and takes at most 1,000 steps (every pass of a loop counts).
 - Like a question waiting for an answer, a waiting run lets the bot handle other messages meanwhile, but it is lost when LangBot restarts; use a scheduled start for work that should happen later or regularly.
 - The **Code** step needs the Box sandbox enabled on the instance.
+
+## Activity notices
+
+Activity notices are configured only on Chats. Standalone Agents do not send them. Workflow Agent nodes do not automatically send tool-call or knowledge-search notices; inspect execution records for internal details. Add explicit reply steps to report progress to users. When a workflow calls a Chat, that Chat uses its own activity settings. Legacy `graph.activity` and `config.agent.activity` fields are ignored.

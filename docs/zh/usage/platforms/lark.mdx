@@ -178,3 +178,5 @@ Webhook 模式配置方式：
 
 ## 常见问题
 - 商店应用机器人创建/保存后无法立刻响应聊天消息，由于[app_ticket事件](https://open.feishu.cn/document/server-docs/application-v6/event/app_ticket-events)延迟机制，需要等待2分钟左右才可以正常使用。
+
+启用流式回复后，Chat 的工具调用和知识库检索提示会持续更新同一张飞书卡片，最终回答替换卡片中的进度文字。未启用流式时，提示以普通消息发送。

@@ -65,6 +65,8 @@ class QQOfficialAdapter(QQOfficialAPIMixin, abstract_platform_adapter.AbstractPl
     _ws_task: asyncio.Task | None = None
     _gateway_tasks: set[asyncio.Task] = set()
 
+    _progress_attempted: dict[tuple[str, str, str], bool] = pydantic.PrivateAttr(default_factory=dict)
+
     _STREAM_CTX_TTL = 300
     _MAX_REPLIES_PER_ANCHOR = 5
 
@@ -211,6 +213,34 @@ class QQOfficialAdapter(QQOfficialAPIMixin, abstract_platform_adapter.AbstractPl
         )
         return platform_events.MessageResult(raw={'results': raw})
 
+    def _reserve_progress(self, source: QQOfficialEvent) -> bool:
+        target_type, target_id = self._reply_target(source)
+        key = (target_type, str(target_id), str(source.d_id or ''))
+        if not all(key) or key in self._progress_attempted:
+            return False
+        self._progress_attempted[key] = True
+        while len(self._progress_attempted) > 4096:
+            self._progress_attempted.pop(next(iter(self._progress_attempted)))
+        return True
+
+    async def reply_progress(self, message_source, message, quote_origin=False):
+        """At most one passive notice; leave the remaining replies for answers."""
+        source = await QQOfficialEventConverter.yiri2target(message_source)
+        if not isinstance(source, QQOfficialEvent):
+            raise ValueError('QQOfficial progress requires a QQOfficialEvent source object')
+        if source.d_id in self._anchor_msg_seq or not self._reserve_progress(source):
+            return platform_events.MessageResult(raw={'sent': False, 'reason': 'progress_limited'})
+        content = ''.join(item.text for item in message if isinstance(item, platform_message.Plain))[:1000]
+        if not content.strip():
+            return platform_events.MessageResult(raw={'sent': False, 'reason': 'empty_progress'})
+        target_type, target_id = self._reply_target(source)
+        # Reuse the transport allocator shared by text, media, cards and streams.
+        # Never retry as a proactive send or finalize an existing stream.
+        raw = await self._send_content_list(
+            target_type, target_id, [{'type': 'text', 'content': content}], msg_id=source.d_id
+        )
+        return platform_events.MessageResult(raw={'results': raw})
+
     async def reply_message(
         self,
         message_source: platform_events.MessageEvent,
@@ -220,6 +250,7 @@ class QQOfficialAdapter(QQOfficialAPIMixin, abstract_platform_adapter.AbstractPl
         source = await QQOfficialEventConverter.yiri2target(message_source)
         if not isinstance(source, QQOfficialEvent):
             raise ValueError('QQOfficial reply_message requires a QQOfficialEvent source object')
+        self._reserve_progress(source)
         target_type, target_id = self._reply_target(source)
         raw = await self._send_content_list(
             target_type,
@@ -317,6 +348,7 @@ class QQOfficialAdapter(QQOfficialAPIMixin, abstract_platform_adapter.AbstractPl
             await asyncio.gather(*self._gateway_tasks, return_exceptions=True)
             self._gateway_tasks.clear()
         await self.bot.close()
+        self._progress_attempted.clear()
         self._anchor_msg_seq.clear()
         self._stream_ctx.clear()
         self._stream_ctx_ts.clear()
@@ -361,6 +393,9 @@ class QQOfficialAdapter(QQOfficialAPIMixin, abstract_platform_adapter.AbstractPl
         quote_origin: bool = False,
         is_final: bool = False,
     ):
+        source = await QQOfficialEventConverter.yiri2target(message_source)
+        if isinstance(source, QQOfficialEvent):
+            self._reserve_progress(source)
         await self._cleanup_stale_streams()
         chunk_text = '\n\n'.join(
             component.text for component in message if isinstance(component, platform_message.Plain)

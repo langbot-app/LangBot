@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.platform.sources.http_bot import HttpBotAdapter
+from langbot.pkg.platform.adapters.http_bot.adapter import HttpBotAdapter
 from langbot.pkg.platform.sources import http_bot as http_bot_module
 
 

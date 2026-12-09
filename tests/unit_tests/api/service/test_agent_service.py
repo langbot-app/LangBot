@@ -113,7 +113,22 @@ class TestAgentServiceMetadata:
         app = _make_app()
         ai_metadata = {'name': 'ai', 'stages': [{'name': 'runner'}]}
         app.pipeline_service.get_pipeline_metadata = AsyncMock(
-            return_value=[{'name': 'trigger'}, ai_metadata, {'name': 'output'}]
+            return_value=[
+                {'name': 'trigger'},
+                ai_metadata,
+                {
+                    'name': 'output',
+                    'stages': [
+                        {
+                            'name': 'misc',
+                            'config': [
+                                {'name': 'activity-enabled', 'default': False},
+                                {'name': 'remove-think'},
+                            ],
+                        }
+                    ],
+                },
+            ]
         )
         host_tools = [
             {
@@ -135,6 +150,7 @@ class TestAgentServiceMetadata:
         app.pipeline_service.get_pipeline_metadata.assert_awaited_once_with(context)
 
         assert metadata['runner_config'] == ai_metadata
+        assert 'activity' not in metadata
         assert any(tool['name'] == 'event_reply' for tool in metadata['platform_tools'])
         assert all(tool['name'] != 'call_platform_api' for tool in metadata['platform_tools'])
         assert metadata['host_tools'] == host_tools

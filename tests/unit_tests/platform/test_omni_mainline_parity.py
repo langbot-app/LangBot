@@ -45,7 +45,7 @@ def test_omni_config_contains_mainline_options_and_help(name):
         assert {'connection_mode', 'ws_url'} <= fields
         assert not {'host', 'port'} & fields
     assert {c['name'] for c in legacy['config']} - retired <= {c['name'] for c in omni['config']}
-    assert omni['help_links'] == legacy['help_links']
+    assert omni.get('help_links', {}) == legacy.get('help_links', {})
 
 
 @pytest.mark.asyncio
@@ -395,7 +395,31 @@ async def test_telegram_inbound_image_does_not_expose_token_url(monkeypatch):
 
 
 @pytest.mark.parametrize('name', OMNI_NAMES)
-def test_sources_superseded_by_eba_adapter_are_marked_legacy(name):
+async def test_sources_superseded_by_adapters_are_not_selectable(name):
+    from langbot.pkg.discover.engine import Component
+    from langbot.pkg.platform.botmgr import PlatformManager
+
     source = PLATFORM / 'sources' / f'{name}.yaml'
-    if source.exists():
-        assert yaml.safe_load(source.read_text(encoding='utf-8'))['spec'].get('legacy') is True
+    if not source.exists():
+        return
+    manifest = yaml.safe_load(source.read_text(encoding='utf-8'))
+    if manifest['spec'].get('legacy') is True:
+        return
+    # Frozen transports cannot gain metadata flags. New wrappers are selected
+    # by canonical ID or explicit source-path retirement at discovery time.
+    legacy = Component('builtin', manifest, f'pkg/platform/sources/{name}.yaml')
+    current = Component(
+        'builtin',
+        yaml.safe_load((PLATFORM / 'adapters' / name / 'manifest.yaml').read_text()),
+        f'pkg/platform/adapters/{name}/manifest.yaml',
+    )
+    ap = SimpleNamespace(
+        storage_mgr=SimpleNamespace(storage_provider=SimpleNamespace(delete_dir_recursive=AsyncMock())),
+        instance_config=SimpleNamespace(data={}),
+        discover=SimpleNamespace(get_components_by_kind=lambda kind: [legacy, current]),
+    )
+    manager = PlatformManager(ap)
+    manager.load_bots_from_db = AsyncMock()
+    manager.websocket_proxy_bots = {'workspace': object()}
+    await manager.initialize()
+    assert manager.adapter_components == [current]

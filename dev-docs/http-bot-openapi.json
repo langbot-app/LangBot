@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "LangBot HTTP Bot Adapter",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Server-to-server HTTP integration for a LangBot pipeline. Inbound messages are POSTed to the unified webhook route; replies are delivered to a configured callback URL (one POST per reply part). All requests are HMAC-SHA256 signed. See docs/platforms/http-bot.md."
   },
   "paths": {
@@ -125,6 +125,7 @@
         "properties": {
           "session_id": { "type": "string", "description": "Caller-defined; maps 1:1 to a LangBot session." },
           "session_type": { "type": "string", "enum": ["person", "group"], "default": "person" },
+          "activity_events": { "type": "boolean", "default": false, "description": "Opt in to non-final activity callbacks, or a separate activities list in sync responses. Requires processor activity notices to be enabled." },
           "sender": {
             "type": "object",
             "properties": {
@@ -161,14 +162,29 @@
             "properties": {
               "session_id": { "type": "string" },
               "reply_to": { "type": "string" },
+              "activities": { "type": "array", "maxItems": 100, "description": "Present only when activity_events is true; separate from final answer content.", "items": { "$ref": "#/components/schemas/Activity" } },
               "message": { "type": "array", "items": { "$ref": "#/components/schemas/Segment" } }
             }
           }
         }
       },
+      "Activity": {
+        "type": "object",
+        "required": ["kind", "session_id", "reply_to", "is_final", "stream", "message", "timestamp"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["activity"] },
+          "session_id": { "type": "string" },
+          "reply_to": { "type": "string" },
+          "is_final": { "type": "boolean", "enum": [false] },
+          "stream": { "type": "boolean", "enum": [false] },
+          "sequence": { "type": "integer", "description": "Present in asynchronous callbacks." },
+          "message": { "type": "array", "items": { "$ref": "#/components/schemas/Segment" } },
+          "timestamp": { "type": "string", "format": "date-time" }
+        }
+      },
       "Callback": {
         "type": "object",
-        "description": "Delivered by LangBot to your callback_url, one POST per reply part. Signed with the outbound secret.",
+        "description": "Delivered by LangBot to your callback_url, one POST per reply part. Signed with the outbound secret. Requests opting into activity_events also receive Activity payloads; these never end a turn.",
         "properties": {
           "session_id": { "type": "string" },
           "reply_to": { "type": "string", "description": "The accepted_message_id this answers." },

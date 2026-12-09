@@ -1,3 +1,4 @@
+import { ActivitySettings } from './ActivitySettings';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Control } from 'react-hook-form';
@@ -266,12 +267,18 @@ export default function ChatConfigEditor({
     ] ?? {};
   const writeRunnerConfig = (next: Values) => onRunnerConfig(runnerId, next);
   const outputMisc = outputTab?.stages.find((stage) => stage.name === 'misc');
+  const activityField = outputMisc?.config.find(
+    (item) => item.name === 'activity-enabled',
+  );
   const readOutputMisc = () =>
     ((getValues('output') as Record<string, Values>) ?? {}).misc ?? {};
   const writeOutputMisc = (next: Values) =>
     onStage('output', 'misc', next, true);
   const replyItems = useMemo(
-    () => (outputMisc?.config ?? []).filter((item) => item.type === 'boolean'),
+    () =>
+      (outputMisc?.config ?? []).filter(
+        (item) => item.type === 'boolean' && !item.name.startsWith('activity-'),
+      ),
     [outputMisc],
   );
   const hintItems = useMemo(
@@ -477,7 +484,9 @@ export default function ChatConfigEditor({
             {speechTab?.stages.map((stage) =>
               speechRow(stage, stage.name === 'text-to-speech' ? Volume2 : Mic),
             )}
-            {(replyItems.length > 0 || runnerReplyItems.length > 0) && (
+            {(activityField ||
+              replyItems.length > 0 ||
+              runnerReplyItems.length > 0) && (
               <Watch<Record<string, Values>>
                 control={control}
                 name={configPath}
@@ -488,6 +497,9 @@ export default function ChatConfigEditor({
                       const misc = miscValue ?? {};
                       const runnerValues = configs?.[runnerId] ?? {};
                       const on = [
+                        ...(activityField && misc[activityField.name]
+                          ? [activityField]
+                          : []),
                         ...runnerReplyItems.filter(
                           (item) => runnerValues[item.name] === true,
                         ),
@@ -510,6 +522,11 @@ export default function ChatConfigEditor({
                           <p className="text-xs text-muted-foreground">
                             {t('pipelines.outputMovedToPolicy')}
                           </p>
+                          <ActivitySettings
+                            items={outputMisc?.config ?? []}
+                            values={misc}
+                            onChange={writeOutputMisc}
+                          />
                           {runnerReplyItems.length > 0 &&
                             runnerForm(runnerReplyItems)}
                           {replyItems.length > 0 && (

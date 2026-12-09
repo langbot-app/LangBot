@@ -70,3 +70,10 @@ Optional:
 - LINE has no message edit API; `edit_message` raises `NotSupportedError`. Streaming output is not supported.
 - Requests are capped at five messages per call and 5000 characters per text message; longer chains are split into multiple requests.
 - Offline coverage lives in `tests/unit_tests/platform/test_line_eba_adapter.py`. A real channel (webhook delivery, reply tokens, media download) still needs verification against a live LINE Official Account.
+
+
+## Activity isolation (2026-12-03)
+
+One Push notice per inbound message preserves the reply token. Private/group/room, legacy/unified events, concurrent notices and failed Push are covered.
+
+Evidence: Linux unit/transport tests in `tests/unit_tests/platform/test_remaining_activity_delivery.py`, including MessagePolicyRuntime delivery. No real platform UI messages were sent for this change; standalone Plugin Runtime acceptance remains unverified.
