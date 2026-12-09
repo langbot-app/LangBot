@@ -1,0 +1,30 @@
+dev-docs/review/issue-3438-phase4-fuzz-mutation.md
+  h_646b9ba2de3fc4 18,86,111-112,142-144
+docs/en/plugin/dev/apis/common.mdx
+  h_646b9ba2de3fc4 799
+docs/ja/plugin/dev/apis/common.mdx
+  h_646b9ba2de3fc4 799
+docs/zh/plugin/dev/apis/common.mdx
+  h_646b9ba2de3fc4 799
+src/langbot/pkg/provider/modelmgr/requesters/litellmchat.py
+  h_646b9ba2de3fc4 2066
+src/langbot/pkg/vector/vdbs/chroma.py
+  h_646b9ba2de3fc4 410
+src/langbot/pkg/vector/vdbs/qdrant.py
+  h_646b9ba2de3fc4 3,25-27
+tests/unit_tests/provider/test_embedding_retry_forwarding.py
+  h_646b9ba2de3fc4 77-89
+tests/unit_tests/vector/test_vdb_filter_hypothesis.py
+  h_646b9ba2de3fc4 35,163-166,208-218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "01c85d13481b6a23ed06c8b1eb6aae09aafcdc72",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
