@@ -58,8 +58,6 @@ class LangBotProcess:
         env = os.environ.copy()
         env.update(self.env_overrides)
         env['PYTHONPATH'] = str(self.project_root / 'src')
-        if env.get('LANGBOT_WORKFLOW_STACK_FILE'):
-            env['PYTHONPATH'] += os.pathsep + str(Path(__file__).parent / 'workflow_diag')
         for proxy_key in (
             'HTTP_PROXY',
             'HTTPS_PROXY',

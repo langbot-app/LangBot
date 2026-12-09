@@ -21,7 +21,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import signal
 import time
 from typing import Any
 
@@ -94,9 +93,6 @@ def _start_langbot(work_dir: Path, port: int, *, enable_box: bool = False) -> La
         port=port,
         timeout=180,
         collect_coverage=False,
-        env_overrides={'LANGBOT_WORKFLOW_STACK_FILE': os.environ['WORKFLOW_E2E_STACKS']}
-        if not enable_box and 'WORKFLOW_E2E_STACKS' in os.environ
-        else None,
     )
     assert process.start(), process.get_logs()
     return process
@@ -127,19 +123,8 @@ def workflow_base_url(workflow_langbot_process: LangBotProcess, workflow_e2e_por
 
 
 @pytest.fixture(scope='module')
-def workflow_http_client(workflow_base_url: str, workflow_langbot_process: LangBotProcess):
-    class DiagnosticClient(httpx.Client):
-        def send(self, *args, **kwargs):
-            try:
-                return super().send(*args, **kwargs)
-            except httpx.ReadTimeout:
-                if 'WORKFLOW_E2E_STACKS' in os.environ:
-                    process = workflow_langbot_process.process
-                    process.send_signal(signal.SIGUSR1)
-                    process.send_signal(signal.SIGUSR2)
-                raise
-
-    with DiagnosticClient(base_url=workflow_base_url, timeout=30.0, trust_env=False) as client:
+def workflow_http_client(workflow_base_url: str):
+    with httpx.Client(base_url=workflow_base_url, timeout=30.0, trust_env=False) as client:
         yield client
 
 

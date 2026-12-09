@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 
@@ -34,6 +36,16 @@ def _configure_connection(dbapi_connection, _connection_record):
         cursor.close()
 
 
+def _rollback_cancelled_connection(dbapi_connection, _record, exception):
+    if isinstance(exception, asyncio.CancelledError):
+        # SQLite defers close while a cancelled result still owns a cursor.
+        # Roll back on the same worker before disposal so other writers can proceed.
+        try:
+            dbapi_connection.rollback()
+        except (Exception, asyncio.CancelledError) as cleanup_error:
+            exception.add_note(f'Failed to roll back cancelled SQLite connection: {cleanup_error!r}')
+
+
 def _enable_foreign_keys(dbapi_connection, _connection_record):
     cursor = dbapi_connection.cursor()
     try:
@@ -57,6 +69,7 @@ class SQLiteDatabaseManager(database.BaseDatabaseManager):
         if config.get('experimental_write_timing') is True:
             enable_sqlite_write_timing(self.engine)
         sqlalchemy.event.listen(self.engine.sync_engine, 'connect', _configure_connection)
+        sqlalchemy.event.listen(self.engine.sync_engine, 'invalidate', _rollback_cancelled_connection)
         # Reader transactions must not block independent plugin callback commits.
         # Configure the persistent journal before serving requests, not per write.
         async with self.engine.connect() as connection:

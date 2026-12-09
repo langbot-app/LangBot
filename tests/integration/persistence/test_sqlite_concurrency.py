@@ -1,5 +1,7 @@
+import asyncio
 from types import SimpleNamespace
 
+import aiosqlite
 import pytest
 import sqlalchemy as sa
 
@@ -121,5 +123,57 @@ async def test_write_timing_uses_committed_connection_and_ignores_rollback(tmp_p
         timings = [r.message for r in caplog.records if r.message.startswith('sqlite_write_timing')]
         assert len(timings) == 1
         assert 'op=monitoring.example queue_ms=0.000 before_write_ms=3000.000 through_commit_ms=2000.000' in timings[0]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize('cancel_rollback', [False, True])
+async def test_cancelled_read_in_write_transaction_releases_sqlite_writer(tmp_path, monkeypatch, cancel_rollback):
+    application = SimpleNamespace(
+        instance_config=SimpleNamespace(data={'database': {'sqlite': {'path': str(tmp_path / 'cancel.db')}}})
+    )
+    manager = SQLiteDatabaseManager(application)
+    await manager.initialize()
+    engine = manager.get_engine()
+    try:
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql('CREATE TABLE probe (value INTEGER)')
+            await connection.exec_driver_sql('INSERT INTO probe VALUES (1), (2)')
+
+        fetching = asyncio.Event()
+
+        async def hold_fetch(cursor):
+            # Cancel after SQLite has opened the result cursor, before it is consumed.
+            fetching.set()
+            await asyncio.Future()
+
+        async def run_transaction():
+            async with engine.begin() as connection:
+                await connection.exec_driver_sql('UPDATE probe SET value = 3')
+                await connection.exec_driver_sql('SELECT value FROM probe')
+
+        original_rollback = aiosqlite.Connection.rollback
+
+        async def interrupt_rollback(driver):
+            # The original driver queues the rollback before yielding to this cancellation.
+            asyncio.get_running_loop().call_soon(asyncio.current_task().cancel)
+            await original_rollback(driver)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(aiosqlite.Cursor, 'fetchall', hold_fetch)
+            if cancel_rollback:
+                patch.setattr(aiosqlite.Connection, 'rollback', interrupt_rollback)
+            pending = asyncio.create_task(run_transaction())
+            await asyncio.wait_for(fetching.wait(), timeout=5)
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError) as cancelled:
+                await pending
+
+        # The caller still holds the cancelled traceback and its unconsumed cursor.
+        assert cancelled.value.__traceback__ is not None
+        async with engine.begin() as writer:
+            await writer.exec_driver_sql('PRAGMA busy_timeout=100')
+            assert (await writer.exec_driver_sql('UPDATE probe SET value = value + 10')).rowcount == 2
+            assert (await writer.exec_driver_sql('SELECT value FROM probe ORDER BY value')).scalars().all() == [11, 12]
     finally:
         await engine.dispose()
