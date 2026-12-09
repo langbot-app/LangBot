@@ -5,8 +5,20 @@ from __future__ import annotations
 import base64
 import binascii
 import mimetypes
+import re
 import typing
 import urllib.parse
+
+LANGBOT_MCP_INSTRUCTIONS = (
+    "Use this server's advertised LangBot MCP tools. Discover authorized assets with langbot_list_assets. "
+    "Use the returned mcp_tools to check which bridge tools are authorized. For ordinary and platform tools, "
+    "inspect with langbot_get_tool_detail and invoke with langbot_call_tool when authorized. For knowledge retrieval, "
+    "pass the kb_id from knowledge_bases to langbot_retrieve_knowledge when authorized. "
+    "LangBot binds and authorizes calls for the current run. Follow the tool schemas and stop and report rejected calls. "
+    "When Box tools are listed, select or acquire a Box and bind it before use. Write deliverable files to the "
+    "returned outbox, creating it if needed. Export the selected files, then reply with the resulting handles "
+    "when permitted."
+)
 
 
 def _attachment_get(attachment: typing.Any, key: str, default: typing.Any = None) -> typing.Any:
@@ -177,6 +189,28 @@ def prompt_capabilities(initialize_result: dict[str, typing.Any]) -> dict[str, b
         "audio": bool(prompt_caps.get("audio")),
         "embedded_context": bool(prompt_caps.get("embeddedContext") or prompt_caps.get("embedded_context")),
     }
+
+
+def with_mcp_instruction_fallback(
+    prompt_text: str,
+    initialize_result: dict[str, typing.Any],
+    *,
+    bridge_has_instructions: bool = True,
+) -> str:
+    """Supply short guidance if the MCP bridge or the ACP agent needs it."""
+    agent_info = initialize_result.get("agentInfo") if bridge_has_instructions else None
+    if isinstance(agent_info, dict) and str(agent_info.get("name", "")).strip().casefold() == "opencode":
+        version = str(agent_info.get("version", "")).strip()
+        stable = re.fullmatch(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:\+[0-9A-Za-z.-]+)?", version)
+        if stable:
+            # ACP advertises MCP transports but has no server-instructions capability.
+            # OpenCode added model-facing MCP instructions in v1.17.10 (upstream #32490).
+            try:
+                if tuple(map(int, stable.groups())) >= (1, 17, 10):
+                    return prompt_text
+            except ValueError:
+                pass
+    return f"{LANGBOT_MCP_INSTRUCTIONS}\n\n{prompt_text}"
 
 
 def _resource_block_from_attachment(

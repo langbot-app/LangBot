@@ -1831,67 +1831,53 @@ def test_dify_runner_only_reuses_dify_uuid_conversation_id() -> None:
     assert runner._get_external_conversation_id(ctx) == ""
 
 
-def test_acp_resource_summary_includes_run_scoped_bridge_tools() -> None:
-    from langbot_plugin.api.entities.builtin.runner import (
-        AgentEventContext,
-        AgentInput,
-        AgentResources,
-        AgentRuntimeContext,
-        AgentTrigger,
-        ContextAccess,
-        ContextAPICapabilities,
-        DeliveryContext,
-        RunnerContext,
-    )
-
+def test_acp_runner_only_prepends_foreground_guidance_for_claude_code() -> None:
     module = _load_runner_module("acp-agent-runner")
-    ctx = RunnerContext(
-        run_id="run_1",
-        trigger=AgentTrigger(type="message.received"),
-        event=AgentEventContext(
-            event_id="event_1",
-            event_type="message.received",
-            source="host_adapter",
-        ),
-        input=AgentInput(text="hello"),
-        delivery=DeliveryContext(surface="webui"),
-        resources=AgentResources.model_validate(
-            {
-                "knowledge_bases": [{"kb_id": "kb_1", "kb_name": "Docs"}],
-                "tools": [
-                    {"tool_name": "weather", "description": "lookup weather"},
-                    {
-                        "tool_name": "event_reply",
-                        "tool_type": "platform",
-                        "description": "reply to the current event",
-                    },
-                ],
-            }
-        ),
-        context=ContextAccess(available_apis=ContextAPICapabilities(history_page=True)),
-        runtime=AgentRuntimeContext(),
-    )
+    runner = object.__new__(module.DefaultRunner)
+    user_input = "  Look up the forecast.\nKeep this second line.  "
+    config = {
+        "provider": "opencode",
+        "location": "daemon",
+        "langbot_assets_mode": "auto",
+        "mcp_bridge_enabled": True,
+        "append_run_scope_prompt": True,
+    }
 
-    assert module._resource_summary(ctx)["mcp_bridge_tools"] == [
-        {"tool_name": "langbot_get_current_event"},
-        {"tool_name": "langbot_list_assets"},
-        {"tool_name": "langbot_history_page"},
-        {"tool_name": "langbot_retrieve_knowledge"},
-        {"tool_name": "langbot_get_tool_detail"},
-        {"tool_name": "langbot_call_tool"},
-    ]
-    assert module._resource_summary(ctx)["tools"] == [
-        {"tool_name": "weather", "type": None, "description": "lookup weather"}
-    ]
-    assert module._resource_summary(ctx)["platform_tools"] == [
-        {"tool_name": "event_reply", "description": "reply to the current event"}
-    ]
+    assert runner._prompt_text(user_input, config) == user_input
+    assert runner._prompt_text(user_input, {**config, "provider": "custom"}) == user_input
 
-    prompt = object.__new__(module.DefaultRunner)._with_run_scope_prompt(ctx, "call langbot_get_current_event")
-    assert "Call LangBot MCP tools directly in this ACP session" in prompt
-    assert "Do not launch background agents, workflows, or tasks" in prompt
-    assert "launch at most one Agent with run_in_background=false and wait for it to finish" in prompt
-    assert "Wait for each LangBot MCP tool result before replying" in prompt
+    claude = {**config, "provider": "claude-code"}
+    claude_hint, prompt_input = runner._prompt_text(user_input, claude).split("\n\n", 1)
+    assert prompt_input == user_input
+    assert "run_in_background=false" in claude_hint
+    assert "Wait for tool results before replying" in claude_hint
+    assert "Stop and report rejected calls" in claude_hint
+    assert "run_id" not in claude_hint
+    assert "langbot_list_assets" not in claude_hint
+    assert runner._prompt_text(user_input, {**claude, "mcp_bridge_enabled": False}) == user_input
+    assert runner._prompt_text(user_input, {**claude, "append_run_scope_prompt": False}) == user_input
+
+
+def test_acp_mcp_instruction_fallback_uses_advertised_agent_version() -> None:
+    module = _load_plugin_module("acp-agent-runner", "pkg/prompt.py", "prompt")
+    user_input = "  Look up the forecast.\nKeep this second line.  "
+    with_hint = f"{module.LANGBOT_MCP_INSTRUCTIONS}\n\n{user_input}"
+    assert "langbot_list_assets" in with_hint
+    assert "outbox" in with_hint
+    assert "run_id" not in with_hint
+
+    for version in ("1.2.27", "1.17.9", "1.17.10-beta.1", "unknown"):
+        handshake = {"agentInfo": {"name": "OpenCode", "version": version}}
+        assert module.with_mcp_instruction_fallback(user_input, handshake) == with_hint
+
+    for version in ("1.17.10", "v1.17.10+build.2", "2.4.4"):
+        handshake = {"agentInfo": {"name": "OpenCode", "version": version}}
+        assert module.with_mcp_instruction_fallback(user_input, handshake) == user_input
+        assert module.with_mcp_instruction_fallback(user_input, handshake, bridge_has_instructions=False) == with_hint
+
+    assert module.with_mcp_instruction_fallback(user_input, {}) == with_hint
+    unknown_agent = {"agentInfo": {"name": "Other Agent", "version": "2.4.4"}}
+    assert module.with_mcp_instruction_fallback(user_input, unknown_agent) == with_hint
 
 
 def test_multimodal_runners_decode_data_url_attachments_and_derive_from_contents() -> None:

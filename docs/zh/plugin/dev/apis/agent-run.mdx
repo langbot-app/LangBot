@@ -360,7 +360,13 @@ Box 是否启用、何时创建以及如何复用，由运行器决定。获取�
 
 ## ACP daemon 文件回复
 
-ACP daemon 复用 LangBot 现有的 run-scoped MCP 桥。Box 可用且已授权 `event_reply` 时，先绑定 Box，在其中生成文件，通过 `langbot_export_box_files` 导出选定的绝对路径，再调用 `langbot_reply_files` 发送返回的文件 ID。媒体上传与投递由平台适配器负责，ACP Agent 无需获取平台凭据。
+启用 LangBot 资产后，ACP daemon 的 MCP 桥、SDK Asset Gateway 和支持服务端说明的 SDK 临时桥会在 `initialize.instructions` 中提供工具发现和 Box 操作指引。从 v1.17.10 起，OpenCode 的稳定版本可读取该字段，在确认桥接支持时会收到原始用户消息。daemon 模式需要同时更新 ACPAgentRunner 插件和宿主机上的 daemon 脚本，才能启用此行为。
+
+`append-run-scope-prompt` 默认为 `true`，启用 LangBot 资产时生效。MCP 桥未提供服务端说明，或无法确认桥接或 ACP Agent 是否支持这些说明时，Runner 会在每个 LangBot run 的首条用户消息前添加简短指引。远程 SSH stdio 桥、旧版和预发布版 OpenCode 都走这条路径。Claude Code 还会收到一段短提示，要求在前台调用工具、等待结果，并在调用被拒绝时停止并报告。设为 `false` 后，各模式均发送原始用户消息。
+
+调用 SDK Asset Gateway 的 `tools/list` 时，如果 `Authorization` 请求头携带有效的 run token，返回结果只包含当前 run 已授权的工具定义。未携带 run token 时返回供发现使用的完整目录，携带无效 token 时请求会被拒绝。通过 `langbot_list_assets` 返回的 `mcp_tools` 确认当前 run 可调用的桥接工具。调用普通工具或平台工具时，使用已授权的 `langbot_call_tool`，并在 `langbot_get_tool_detail` 可用时先查看参数。检索知识库时，将 `knowledge_bases` 中的 `kb_id` 传给已授权的 `langbot_retrieve_knowledge`。即使复用 ACP 会话，MCP 桥也会将每次调用绑定到当前 LangBot run。
+
+Box 可用且已授权 `event_reply` 时，先绑定 Box，在其中生成文件，通过 `langbot_export_box_files` 导出选定的绝对路径，再调用 `langbot_reply_files` 发送返回的文件 ID。媒体上传与投递由平台适配器负责，ACP Agent 无需获取平台凭据。
 
 文件 ID 只在导出它的 run 内有效。即使过滤器改写了处理中的文本，回复目标仍是原始入站消息。
 

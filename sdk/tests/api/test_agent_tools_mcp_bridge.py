@@ -854,6 +854,114 @@ def test_asset_gateway_uses_run_token_for_stable_mcp_tools() -> None:
     ]
 
 
+@pytest.mark.asyncio
+async def test_asset_gateway_initialize_instructions_are_run_independent() -> None:
+    run_ids = ("gateway-run-first", "gateway-run-second")
+    gateway = AgentAssetGateway()
+    initialize_request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25"},
+    }
+    instructions = []
+    try:
+        for run_id in run_ids:
+            ctx = _authorized_ctx().model_copy(update={"run_id": run_id})
+            registration = gateway.register_run(FakeRunAPI(), ctx)
+            response = gateway.handle_http_mcp_request(
+                initialize_request, header_token=registration.token
+            )
+            instructions.append(response["result"]["instructions"])
+    finally:
+        gateway.stop()
+
+    first, second = instructions
+    assert first
+    assert first == second
+    for run_id in run_ids:
+        assert run_id not in first
+
+
+def test_asset_gateway_guidance_for_knowledge_only_run() -> None:
+    async def run_probe() -> None:
+        ctx = _ctx()
+        ctx.resources = AgentResources.model_validate(
+            {"knowledge_bases": [{"kb_id": "kb_1", "operations": ["list", "retrieve"]}]}
+        )
+        api = FakeRunAPI()
+        gateway = AgentAssetGateway()
+        registration = gateway.register_run(api, ctx)
+
+        async def request(method: str, params: dict) -> dict:
+            response = await asyncio.to_thread(
+                gateway.handle_http_mcp_request,
+                {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+                header_token=registration.token,
+            )
+            return response["result"]
+
+        try:
+            initialized = await request("initialize", {"protocolVersion": "2025-11-25"})
+            instructions = initialized["instructions"]
+            assert "langbot_list_assets" in instructions
+            assert (
+                "Use mcp_tools to check which bridge tools are authorized"
+                in instructions
+            )
+            assert (
+                "pass the kb_id from knowledge_bases to langbot_retrieve_knowledge"
+                in instructions
+            )
+            assert (
+                "For discovery, tools/list may show the full catalog." in instructions
+            )
+
+            discovered = await request(
+                "tools/call",
+                {
+                    "name": "langbot_list_assets",
+                    "arguments": {
+                        "asset_types": ["knowledge_bases", "mcp_tools", "tools"]
+                    },
+                },
+            )
+            assets = discovered["structuredContent"]
+            assert assets["tools"] == []
+            assert {tool["tool_name"] for tool in assets["mcp_tools"]} == {
+                "langbot_get_current_event",
+                "langbot_list_assets",
+                "langbot_retrieve_knowledge",
+            }
+            kb_id = assets["knowledge_bases"][0]["kb_id"]
+            retrieved = await request(
+                "tools/call",
+                {
+                    "name": "langbot_retrieve_knowledge",
+                    "arguments": {"kb_id": kb_id, "query_text": "onboarding"},
+                },
+            )
+            assert retrieved["structuredContent"] == {
+                "result": [{"content": "kb:onboarding"}]
+            }
+            assert api.calls == [
+                (
+                    "retrieve_knowledge",
+                    {
+                        "kb_id": "kb_1",
+                        "query_text": "onboarding",
+                        "top_k": 5,
+                        "filters": {},
+                    },
+                )
+            ]
+        finally:
+            registration.stop()
+            gateway.stop()
+
+    asyncio.run(run_probe())
+
+
 def test_asset_gateway_cleans_expired_registrations() -> None:
     async def run_probe() -> None:
         gateway = AgentAssetGateway()
@@ -1116,10 +1224,15 @@ def test_mcp_initialize_version_negotiation_instructions_and_validation() -> Non
             ):
                 assert resp["result"]["protocolVersion"] == DEFAULT_MCP_PROTOCOL_VERSION
 
+            instructions = bridge_supported["result"]["instructions"]
+            assert instructions == DEFAULT_LANGBOT_MCP_INSTRUCTIONS
             assert (
-                bridge_supported["result"]["instructions"]
-                == DEFAULT_LANGBOT_MCP_INSTRUCTIONS
+                "pass the kb_id from knowledge_bases to langbot_retrieve_knowledge"
+                in instructions
             )
+            assert "run outbox returned by binding" in instructions
+            assert "langbot_export_box_files" in instructions
+            assert "langbot_reply_files" in instructions
             assert (
                 daemon_supported["result"]["instructions"]
                 == DEFAULT_LANGBOT_MCP_INSTRUCTIONS

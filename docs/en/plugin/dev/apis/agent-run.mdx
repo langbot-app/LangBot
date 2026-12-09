@@ -358,7 +358,13 @@ The following components receive task input rather than an EventListener or Runn
 
 ## ACP daemon file replies
 
-The ACP daemon uses the existing LangBot run-scoped MCP bridge. With Box available and `event_reply` authorized, bind a Box, generate the file there, export the selected absolute paths with `langbot_export_box_files`, and send the returned IDs with `langbot_reply_files`. The platform adapter owns media upload and delivery; the ACP agent does not need platform credentials.
+When LangBot assets are enabled, the ACP daemon, SDK Asset Gateway, and SDK ephemeral bridges that support server instructions return tool discovery and Box guidance in `initialize.instructions`. Stable OpenCode releases from v1.17.10 onward read this field and receive the original user message when bridge support is confirmed. For daemon mode, update both ACPAgentRunner and the host daemon script to enable this behavior.
+
+The `append-run-scope-prompt` option defaults to `true` and applies when LangBot assets are enabled. It adds brief guidance to the first user message of each LangBot run when the bridge omits server instructions or support is unconfirmed. This includes remote SSH stdio bridges and older or prerelease OpenCode clients. Claude Code also receives a short hint to call tools in the foreground, wait for results, and stop and report a rejected call. Set the option to `false` to send the original user message in every mode.
+
+SDK Asset Gateway `tools/list` returns only the current run's authorized tool definitions when the `Authorization` header contains a valid run token. A request without a run token returns the full catalog for discovery. A supplied invalid token is rejected. Use the `mcp_tools` returned by `langbot_list_assets` to check which bridge tools the current run may call. For ordinary and platform tools, use `langbot_call_tool` when authorized, and inspect arguments with `langbot_get_tool_detail` when available. To search a knowledge base, pass its `kb_id` from `knowledge_bases` to the authorized `langbot_retrieve_knowledge` tool. The bridge binds each call to the current LangBot run, including when the ACP session is reused.
+
+With Box available and `event_reply` authorized, bind a Box, generate the file there, export the selected absolute paths with `langbot_export_box_files`, and send the returned IDs with `langbot_reply_files`. The platform adapter owns media upload and delivery; the ACP agent does not need platform credentials.
 
 File IDs are valid only within the run that exported them. Replies still target the original inbound message even when filters rewrite the working text.
 

@@ -39,9 +39,19 @@ DEFAULT_DAEMON_MCP_INSTRUCTIONS = getattr(
     _mcp_protocol,
     "DEFAULT_LANGBOT_MCP_INSTRUCTIONS",
     (
-        "Use langbot_list_assets to discover run-authorized LangBot assets, including "
-        "platform_tools. Inspect a tool with langbot_get_tool_detail, then invoke it "
-        "with langbot_call_tool. Event-level platform tools have Host-frozen targets."
+        "Use langbot_list_assets to discover run-authorized knowledge_bases, tools, "
+        "platform_tools, and mcp_tools. Use mcp_tools to check which bridge tools are "
+        "authorized for the current run. For knowledge retrieval, pass the kb_id from knowledge_bases "
+        "to langbot_retrieve_knowledge when it is authorized in mcp_tools. For ordinary and platform "
+        "tools, inspect with langbot_get_tool_detail and invoke with langbot_call_tool when "
+        "the respective bridge tool is authorized. Event-level platform tools have Host-frozen "
+        "targets. Follow the tool schemas and stop and report rejected calls. When Box tools "
+        "are authorized, check langbot_get_box_status, acquire or select a Box, and use "
+        "langbot_bind_box before calling sandbox tools. Import attachments with "
+        "langbot_import_box_attachments when needed. Place deliverable files in the run "
+        "outbox returned by binding, creating it if needed. Export selected files with "
+        "langbot_export_box_files and send the resulting file IDs with langbot_reply_files "
+        "when reply permission is available."
     ),
 )
 
