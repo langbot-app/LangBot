@@ -1,0 +1,24 @@
+sdk/src/langbot_plugin/box/e2b_backend.py
+  h_646b9ba2de3fc4 250-272
+sdk/src/langbot_plugin/box/runtime.py
+  h_646b9ba2de3fc4 2311-2347,2483-2486,2540-2543,3147-3149,3185-3197
+src/langbot/pkg/box/admission.py
+  h_646b9ba2de3fc4 127-139,168-176
+src/langbot/pkg/box/service.py
+  h_646b9ba2de3fc4 298,385-402,411-417,1543-1548,1552-1555,1557-1565,1893-1895
+tests/unit_tests/box/test_box_admission.py
+  h_646b9ba2de3fc4 4,390-402,412-661
+tests/unit_tests/box/test_network_e2b_policy.py
+  h_646b9ba2de3fc4 83-88
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2273eb3bd740a47376a884530d126c6940c4fdd3",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
