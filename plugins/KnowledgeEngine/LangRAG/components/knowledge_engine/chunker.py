@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
@@ -17,18 +17,18 @@ DEFAULT_CHUNK_OVERLAP = 50
 
 # Separators in order of semantic significance (paragraph → sentence → word → char)
 _SEPARATORS = [
-    "\n\n",  # Paragraphs
-    "\n",    # Lines
-    ". ",    # Sentences
-    "。",    # Chinese/Japanese sentence end
-    "! ",    # Exclamations
-    "? ",    # Questions
-    "; ",    # Semicolons
-    "；",    # Chinese semicolon
-    "，",    # Chinese comma
-    ", ",    # Commas
-    " ",     # Spaces (words)
-    "",      # Characters (fallback)
+    '\n\n',  # Paragraphs
+    '\n',  # Lines
+    '. ',  # Sentences
+    '。',  # Chinese/Japanese sentence end
+    '! ',  # Exclamations
+    '? ',  # Questions
+    '; ',  # Semicolons
+    '；',  # Chinese semicolon
+    '，',  # Chinese comma
+    ', ',  # Commas
+    ' ',  # Spaces (words)
+    '',  # Characters (fallback)
 ]
 
 
@@ -47,13 +47,14 @@ def chunk_text(text: str, chunk_size: int, chunk_overlap: int) -> list[str]:
     Returns:
         List of text chunks.
     """
+    if chunk_size <= 0:
+        raise ValueError('chunk_size must be positive')
     if not text:
         return []
 
     if chunk_overlap >= chunk_size:
         logger.warning(
-            f"chunk_overlap ({chunk_overlap}) >= chunk_size ({chunk_size}), "
-            "clamping overlap to chunk_size - 1"
+            f'chunk_overlap ({chunk_overlap}) >= chunk_size ({chunk_size}), clamping overlap to chunk_size - 1'
         )
         chunk_overlap = chunk_size - 1
 
@@ -68,7 +69,7 @@ def _split_recursive(
 ) -> list[str]:
     """Recursively split *text* trying each separator in priority order."""
     final_chunks: list[str] = []
-    separator = separators[0] if separators else ""
+    separator = separators[0] if separators else ''
     remaining_separators = separators[1:] if len(separators) > 1 else []
 
     splits = _split_by_separator(text, separator)
@@ -83,43 +84,39 @@ def _split_recursive(
         if part_len > chunk_size:
             # Flush accumulated parts first
             if current_parts:
-                final_chunks.append("".join(current_parts))
-                current_parts = _overlap_parts(current_parts, chunk_overlap)
-                current_len = sum(len(p) for p in current_parts)
+                final_chunks.append(''.join(current_parts))
+                current_parts = []
+                current_len = 0
 
-            if remaining_separators:
-                final_chunks.extend(
-                    _split_recursive(part, remaining_separators, chunk_size, chunk_overlap)
-                )
-            else:
-                final_chunks.extend(_split_by_char(part, chunk_size, chunk_overlap))
+            # The final separator splits into individual characters, which
+            # always fit a positive chunk size.
+            final_chunks.extend(_split_recursive(part, remaining_separators, chunk_size, chunk_overlap))
             continue
 
         # Would adding this part exceed the limit?
         if current_parts and current_len + part_len > chunk_size:
-            final_chunks.append("".join(current_parts))
-            current_parts = _overlap_parts(current_parts, chunk_overlap)
+            final_chunks.append(''.join(current_parts))
+            current_parts = _overlap_parts(current_parts, min(chunk_overlap, chunk_size - part_len))
             current_len = sum(len(p) for p in current_parts)
 
         current_parts.append(part)
         current_len += part_len
 
     if current_parts:
-        final_chunks.append("".join(current_parts))
+        final_chunks.append(''.join(current_parts))
 
     return final_chunks
 
 
 def _split_by_separator(text: str, separator: str) -> list[str]:
     """Split *text* by *separator*, keeping the separator attached to the left piece."""
-    if separator == "":
+    if separator == '':
         return list(text)
 
     parts = text.split(separator)
     result: list[str] = []
     for piece in parts[:-1]:
-        if piece or separator.strip():
-            result.append(piece + separator)
+        result.append(piece + separator)
     if parts[-1]:
         result.append(parts[-1])
     return result
@@ -140,22 +137,12 @@ def _overlap_parts(parts: list[str], overlap: int) -> list[str]:
     return kept
 
 
-def _split_by_char(text: str, chunk_size: int, overlap: int) -> list[str]:
-    """Last-resort character-level split."""
-    chunks: list[str] = []
-    start = 0
-    while start < len(text):
-        chunks.append(text[start : start + chunk_size])
-        start += chunk_size - overlap
-    return chunks
-
-
 # ---------------------------------------------------------------------------
 # Section-aware chunking
 # ---------------------------------------------------------------------------
 
 # Regex matching a contiguous block of Markdown table rows (|...|)
-_TABLE_LINE_RE = re.compile(r"^(\|.+\|)\s*$")
+_TABLE_LINE_RE = re.compile(r'^(\|.+\|)\s*$')
 
 
 @dataclass
@@ -166,7 +153,7 @@ class SectionChunk:
     heading: str | None = None
     level: int = 0
     page: int | None = None
-    heading_path: str = ""
+    heading_path: str = ''
     has_table: bool = False
     section_index: int = 0
 
@@ -201,10 +188,10 @@ def chunk_sections(
         if not content or not content.strip():
             continue
 
-        heading = getattr(section, "heading", None)
-        level = getattr(section, "level", 0)
-        page = getattr(section, "page", None)
-        h_path = heading_paths[sec_idx] if sec_idx < len(heading_paths) else ""
+        heading = getattr(section, 'heading', None)
+        level = getattr(section, 'level', 0)
+        page = getattr(section, 'page', None)
+        h_path = heading_paths[sec_idx] if sec_idx < len(heading_paths) else ''
 
         sub_chunks = _split_section_content(content, chunk_size, chunk_overlap)
 
@@ -236,15 +223,15 @@ def _compute_heading_paths(sections: list) -> list[str]:
     paths: list[str] = []
 
     for section in sections:
-        heading = getattr(section, "heading", None) or ""
-        level = getattr(section, "level", 0)
+        heading = getattr(section, 'heading', None) or ''
+        level = getattr(section, 'level', 0)
 
         # Pop entries at same or deeper level
         while stack and stack[-1][0] >= level:
             stack.pop()
 
         stack.append((level, heading))
-        paths.append(" > ".join(h for _, h in stack if h))
+        paths.append(' > '.join(h for _, h in stack if h))
 
     return paths
 
@@ -258,7 +245,7 @@ def _segment_text_and_tables(content: str) -> list[tuple[str, bool]]:
     Returns:
         List of ``(segment_text, is_table)`` tuples.
     """
-    lines = content.split("\n")
+    lines = content.split('\n')
     segments: list[tuple[str, bool]] = []
     current_lines: list[str] = []
     in_table = False
@@ -269,7 +256,7 @@ def _segment_text_and_tables(content: str) -> list[tuple[str, bool]]:
         if is_table_line != in_table:
             # Flush current segment
             if current_lines:
-                text = "\n".join(current_lines)
+                text = '\n'.join(current_lines)
                 if text.strip():
                     segments.append((text, in_table))
                 current_lines = []
@@ -279,16 +266,14 @@ def _segment_text_and_tables(content: str) -> list[tuple[str, bool]]:
 
     # Flush last segment
     if current_lines:
-        text = "\n".join(current_lines)
+        text = '\n'.join(current_lines)
         if text.strip():
             segments.append((text, in_table))
 
     return segments
 
 
-def _split_section_content(
-    content: str, chunk_size: int, overlap: int
-) -> list[tuple[str, bool]]:
+def _split_section_content(content: str, chunk_size: int, overlap: int) -> list[tuple[str, bool]]:
     """Split a single section's content into chunks, keeping tables intact.
 
     Returns:
@@ -321,7 +306,7 @@ def _split_section_content(
         if is_table and seg_len > chunk_size:
             # Flush accumulated text first
             if current_parts:
-                result.append(("\n".join(current_parts), current_has_table))
+                result.append(('\n'.join(current_parts), current_has_table))
                 current_parts = []
                 current_len = 0
                 current_has_table = False
@@ -333,7 +318,7 @@ def _split_section_content(
         if not is_table and seg_len > chunk_size:
             # Flush accumulated text first
             if current_parts:
-                result.append(("\n".join(current_parts), current_has_table))
+                result.append(('\n'.join(current_parts), current_has_table))
                 current_parts = []
                 current_len = 0
                 current_has_table = False
@@ -345,7 +330,7 @@ def _split_section_content(
         # Would adding this segment exceed chunk_size?
         added_len = seg_len + (1 if current_parts else 0)  # newline joiner
         if current_parts and current_len + added_len > chunk_size:
-            result.append(("\n".join(current_parts), current_has_table))
+            result.append(('\n'.join(current_parts), current_has_table))
             current_parts = []
             current_len = 0
             current_has_table = False
@@ -356,7 +341,7 @@ def _split_section_content(
             current_has_table = True
 
     if current_parts:
-        result.append(("\n".join(current_parts), current_has_table))
+        result.append(('\n'.join(current_parts), current_has_table))
 
     return result
 
@@ -367,13 +352,13 @@ def _split_table_by_rows(table_text: str, chunk_size: int) -> list[str]:
     Keeps the first row (header) and the second row (separator ``|---|``)
     at the top of every chunk so that each chunk is a valid table fragment.
     """
-    lines = table_text.split("\n")
+    lines = table_text.split('\n')
     if len(lines) <= 2:
         return [table_text]
 
     # Identify header: first two lines (header + separator)
     header_lines = lines[:2]
-    header_text = "\n".join(header_lines)
+    header_text = '\n'.join(header_lines)
     header_len = len(header_text)
 
     data_lines = lines[2:]
@@ -387,7 +372,7 @@ def _split_table_by_rows(table_text: str, chunk_size: int) -> list[str]:
     for row in data_lines:
         row_len = len(row) + 1  # +1 for newline
         if current_rows and current_len + row_len > chunk_size:
-            chunks.append(header_text + "\n" + "\n".join(current_rows))
+            chunks.append(header_text + '\n' + '\n'.join(current_rows))
             current_rows = []
             current_len = header_len
 
@@ -395,6 +380,6 @@ def _split_table_by_rows(table_text: str, chunk_size: int) -> list[str]:
         current_len += row_len
 
     if current_rows:
-        chunks.append(header_text + "\n" + "\n".join(current_rows))
+        chunks.append(header_text + '\n' + '\n'.join(current_rows))
 
     return chunks if chunks else [table_text]
