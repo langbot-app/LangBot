@@ -1,3 +1,6 @@
+import re
+from contextlib import asynccontextmanager
+
 import secrets
 import uuid
 from collections import OrderedDict, deque
@@ -10,6 +13,9 @@ from ....entity.persistence.bot import Bot
 from ....entity.persistence.webhook import SessionPushWebhook as Hook
 from ....persistence.session_summary_contract import parse_group_member_id
 from ....pipeline.monitoring_helper import MonitoringHelper
+from ....i18n import t
+from ....utils.bounded_executor import blocking_work_scope
+from ...context import ExecutionContext
 from ....workspace.errors import WorkspaceNotFoundError
 from .feishu_push import PushError
 
@@ -114,6 +120,55 @@ class SessionPushService:
         result = await self.execute(sa.delete(Hook).where(self.scope(ctx, bot_uuid), Hook.uuid == hook_uuid))
         if not result.rowcount:
             raise WorkspaceNotFoundError('Push webhook not found')
+
+    async def rotate(self, ctx, bot_uuid, hook_uuid, reset_secret=False):
+        values = {'token': new_token()}
+        if reset_secret and (await self.get(ctx, bot_uuid, hook_uuid)).secret:
+            values['secret'] = secrets.token_urlsafe(24)
+        return await self.change(ctx, bot_uuid, hook_uuid, values)
+
+    async def test(self, ctx, bot_uuid, hook_uuid):
+        row = await self.get(ctx, bot_uuid, hook_uuid)
+        if not row.enabled:
+            return {'ok': False, 'error': 'Webhook disabled'}
+        try:
+            await self.deliver(
+                ExecutionContext.from_request(ctx, bot_uuid=bot_uuid),
+                row,
+                [{'type': 'Plain', 'text': t('LangBot push test')}],
+            )
+        except PushError as exc:
+            return {'ok': False, 'error': str(exc)}
+        return {'ok': True}
+
+    @asynccontextmanager
+    async def resolve_by_token(self, token):
+        if not re.fullmatch(r'[A-Za-z0-9_-]{32}', token):
+            raise PushError(19001, 'Invalid or disabled token')
+        async with self.ap.persistence_mgr.push_token_uow(token):
+            route = (
+                await self.execute(
+                    sa.select(Hook.workspace_uuid, Hook.bot_uuid).where(Hook.token == token, Hook.enabled.is_(True))
+                )
+            ).first()
+        if not route:
+            raise PushError(19001, 'Invalid or disabled token')
+        binding = await self.ap.workspace_service.get_execution_binding(route.workspace_uuid)
+        ctx = ExecutionContext(
+            binding.instance_uuid, binding.workspace_uuid, binding.placement_generation, bot_uuid=route.bot_uuid
+        )
+        with blocking_work_scope(ctx.workspace_uuid):
+            async with self.ap.persistence_mgr.tenant_scope(ctx.workspace_uuid):
+                row = (
+                    await self.execute(
+                        sa.select(Hook).where(
+                            self.scope(ctx, route.bot_uuid), Hook.token == token, Hook.enabled.is_(True)
+                        )
+                    )
+                ).first()
+                if not row:
+                    raise PushError(19001, 'Invalid or disabled token')
+                yield ctx, row
 
     async def record_attempt(self, ctx, hook, error):
         await self.execute(

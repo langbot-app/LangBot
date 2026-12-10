@@ -12,6 +12,7 @@ from pydantic import Field, create_model
 
 from ..authz import Permission, require_permission
 from ..context import PrincipalType
+from ..http.service.session_push_inputs import CreateHook, EditHook
 from ...workspace.errors import WorkspaceNotFoundError
 from .contracts import Input, Operation
 
@@ -1375,6 +1376,26 @@ class BotUUIDInput(Input):
     bot_uuid: str = Field(min_length=1, description='UUID of the bot; get it from bot.list')
 
 
+class PushListInput(BotUUIDInput):
+    session_id: str | None = None
+
+
+class PushHookInput(BotUUIDInput):
+    hook_uuid: str = Field(min_length=1)
+
+
+class PushCreateInput(BotUUIDInput):
+    config: CreateHook
+
+
+class PushUpdateInput(PushHookInput):
+    changes: EditHook
+
+
+class PushRotateInput(PushHookInput):
+    reset_secret: bool = False
+
+
 class BotPluginRegistrationsInput(BotUUIDInput):
     route_id: str | None = None
     include_disabled: bool = False
@@ -1532,8 +1553,68 @@ async def _assistant_start(ap, context, payload):
 
 
 def _special_operations():
+    from ..http.service.session_push import SessionPushService
+
     account = frozenset({PrincipalType.ACCOUNT})
+    members = frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY})
     result = [
+        Operation(
+            'bot.push_webhook.list',
+            Permission.RESOURCE_VIEW,
+            lambda ap, ctx, payload: SessionPushService(ap).list(ctx, payload.bot_uuid, payload.session_id, False),
+            PushListInput,
+            list[dict],
+            principals=members,
+        ),
+        Operation(
+            'bot.push_webhook.create',
+            Permission.RESOURCE_MANAGE,
+            lambda ap, ctx, payload: SessionPushService(ap).create(ctx, payload.bot_uuid, payload.config.model_dump()),
+            PushCreateInput,
+            dict,
+            True,
+            principals=members,
+        ),
+        Operation(
+            'bot.push_webhook.update',
+            Permission.RESOURCE_MANAGE,
+            lambda ap, ctx, payload: SessionPushService(ap).change(
+                ctx, payload.bot_uuid, payload.hook_uuid, payload.changes.model_dump(exclude_unset=True)
+            ),
+            PushUpdateInput,
+            dict,
+            True,
+            principals=members,
+        ),
+        Operation(
+            'bot.push_webhook.rotate',
+            Permission.RESOURCE_MANAGE,
+            lambda ap, ctx, payload: SessionPushService(ap).rotate(
+                ctx, payload.bot_uuid, payload.hook_uuid, payload.reset_secret
+            ),
+            PushRotateInput,
+            dict,
+            True,
+            principals=members,
+        ),
+        Operation(
+            'bot.push_webhook.delete',
+            Permission.RESOURCE_MANAGE,
+            lambda ap, ctx, payload: SessionPushService(ap).delete(ctx, payload.bot_uuid, payload.hook_uuid),
+            PushHookInput,
+            type(None),
+            True,
+            principals=members,
+        ),
+        Operation(
+            'bot.push_webhook.test',
+            Permission.RESOURCE_MANAGE,
+            lambda ap, ctx, payload: SessionPushService(ap).test(ctx, payload.bot_uuid, payload.hook_uuid),
+            PushHookInput,
+            dict,
+            True,
+            principals=members,
+        ),
         Operation(
             'model.asr.list',
             Permission.RESOURCE_VIEW,

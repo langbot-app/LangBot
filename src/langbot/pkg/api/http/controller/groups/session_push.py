@@ -1,47 +1,15 @@
 import json
-import re
-import secrets
-from typing import Annotated, Literal
 
 import quart
-import sqlalchemy as sa
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import ValidationError
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
-from .....entity.persistence.webhook import SessionPushWebhook as Hook
-from .....i18n import t
-from .....utils.bounded_executor import blocking_work_scope
 from ....authz import Permission, has_permission
-from ....context import ExecutionContext
 from ...service.feishu_push import PushError, check_signature, convert_feishu_message
-from ...service.session_push import PushAdmission, SessionPushService, new_token
+from ...service.session_push import PushAdmission, SessionPushService
+from ...service.session_push_inputs import CreateHook, EditHook, RotateHook
 from .. import group
 from .plugin_webhooks import _read_body
-
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
-
-
-class CreateHook(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
-    name: Name
-    target_type: Literal['person', 'group']
-    target_id: Name
-    session_id: str | None = None
-    secret_enabled: bool = False
-    keywords: list[Name] = Field(default_factory=list)
-
-
-class EditHook(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
-    name: Name = Field(default='')
-    enabled: bool = True
-    secret_enabled: bool = False
-    keywords: list[Name] = Field(default_factory=list)
-
-
-class RotateHook(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
-    reset_secret: bool = False
 
 
 async def payload(schema, optional=False):
@@ -80,12 +48,7 @@ class PushManagement(group.RouterGroup):
         @self.route('/<hook_uuid>/rotate', methods=['POST'], auth_type=auth, permission=manage)
         async def rotate(bot_uuid, hook_uuid, request_context):
             options = await payload(RotateHook, optional=True)
-            values = {'token': new_token()}
-            if options.reset_secret:
-                row = await service.get(request_context, bot_uuid, hook_uuid)
-                if row.secret:
-                    values['secret'] = secrets.token_urlsafe(24)
-            return self.success(data=await service.change(request_context, bot_uuid, hook_uuid, values))
+            return self.success(data=await service.rotate(request_context, bot_uuid, hook_uuid, options.reset_secret))
 
         @self.route('/<hook_uuid>', methods=['DELETE'], auth_type=auth, permission=manage)
         async def delete_hook(bot_uuid, hook_uuid, request_context):
@@ -94,18 +57,7 @@ class PushManagement(group.RouterGroup):
 
         @self.route('/<hook_uuid>/test', methods=['POST'], auth_type=auth, permission=manage)
         async def test_hook(bot_uuid, hook_uuid, request_context):
-            row = await service.get(request_context, bot_uuid, hook_uuid)
-            if not row.enabled:
-                return self.success(data={'ok': False, 'error': 'Webhook disabled'})
-            try:
-                await service.deliver(
-                    ExecutionContext.from_request(request_context, bot_uuid=bot_uuid),
-                    row,
-                    [{'type': 'Plain', 'text': t('LangBot push test')}],
-                )
-            except PushError as exc:
-                return self.success(data={'ok': False, 'error': str(exc)})
-            return self.success(data={'ok': True})
+            return self.success(data=await service.test(request_context, bot_uuid, hook_uuid))
 
 
 @group.group_class('session_push_ingress', '/open-apis/bot/v2/hook')
@@ -117,40 +69,14 @@ class PushIngress(group.RouterGroup):
         @self.route('/<token>', methods=['POST'], auth_type=group.AuthType.NONE)
         async def push(token):
             try:
-                if not re.fullmatch(r'[A-Za-z0-9_-]{32}', token):
-                    raise PushError(19001, 'Invalid or disabled token')
-                async with self.ap.persistence_mgr.push_token_uow(token):
-                    route = (
-                        await service.execute(
-                            sa.select(Hook.workspace_uuid, Hook.bot_uuid).where(
-                                Hook.token == token, Hook.enabled.is_(True)
-                            )
-                        )
-                    ).first()
-                if not route:
-                    raise PushError(19001, 'Invalid or disabled token')
-                binding = await self.ap.workspace_service.get_execution_binding(route.workspace_uuid)
-                ctx = ExecutionContext(
-                    binding.instance_uuid, binding.workspace_uuid, binding.placement_generation, bot_uuid=route.bot_uuid
-                )
-                with blocking_work_scope(ctx.workspace_uuid):
-                    async with self.ap.persistence_mgr.tenant_scope(ctx.workspace_uuid):
-                        row = (
-                            await service.execute(
-                                sa.select(Hook).where(
-                                    service.scope(ctx, route.bot_uuid), Hook.token == token, Hook.enabled.is_(True)
-                                )
-                            )
-                        ).first()
-                        if not row:
-                            raise PushError(19001, 'Invalid or disabled token')
-                        admission.admit(token)
-                        try:
-                            chain, data = await self._read_message(row)
-                        except PushError as exc:
-                            await service.record_attempt(ctx, row, exc)
-                            raise
-                        await service.deliver(ctx, row, chain)
+                async with service.resolve_by_token(token) as (ctx, row):
+                    admission.admit(token)
+                    try:
+                        chain, data = await self._read_message(row)
+                    except PushError as exc:
+                        await service.record_attempt(ctx, row, exc)
+                        raise
+                    await service.deliver(ctx, row, chain)
                 return quart.jsonify(StatusCode=0, StatusMessage='success', code=0, data=data, msg='success')
             except PushError as exc:
                 return quart.jsonify(code=exc.code, data={}, msg=str(exc))

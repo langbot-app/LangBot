@@ -85,7 +85,7 @@ async def test_session_push_workspace_isolation(foundation):
     from langbot.pkg.entity.persistence.bot import Bot
     from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
-    _, ap, engine = foundation
+    api, ap, engine = foundation
     ap.instance_config.data['api'] = {'webhook_prefix': 'https://core.example'}
     async with engine.begin() as conn:
         await conn.execute(
@@ -107,9 +107,24 @@ async def test_session_push_workspace_isolation(foundation):
         keywords=[],
         secret_enabled=True,
     )
-    row = await service.create(context(), 'bot-a', payload.copy())
+    prefix = 'bot.push_webhook.'
+    bot = {'bot_uuid': 'bot-a'}
+    viewer_context = context(permissions={Permission.RESOURCE_VIEW})
+    with pytest.raises(ApplicationAPIException) as denied:
+        await api.execute(prefix + 'create', viewer_context, {**bot, 'config': payload})
+    assert denied.value.error.status_code == 403
+    row = await api.execute(prefix + 'create', context(), {**bot, 'config': payload})
     assert row['target_id'] == 'team'
     assert row['secret'] and row['url'].startswith('https://core.example/')
+    key = {**bot, 'hook_uuid': row['uuid']}
+    for actor in (context(), viewer_context):
+        [metadata] = await api.execute(prefix + 'list', actor, bot)
+        assert (metadata['url'], metadata['secret'], metadata['credentials_visible']) == (None, None, False)
+    updated = await api.execute(prefix + 'update', context(), {**key, 'changes': {'enabled': False}})
+    assert not updated['enabled'] and updated['secret'] == row['secret']
+    assert not (await api.execute(prefix + 'test', context(), key))['ok']
+    rotated = await api.execute(prefix + 'rotate', context(), {**key, 'reset_secret': True})
+    assert rotated['secret'] != row['secret'] and rotated['url'] != row['url']
     (viewer,) = await service.list(context(), 'bot-a', row['session_id'], False)
     assert not viewer['credentials_visible'] and viewer['url'] is None and viewer['secret'] is None
     other = context('workspace-b')
@@ -121,6 +136,8 @@ async def test_session_push_workspace_isolation(foundation):
         await service.change(other, 'bot-a', row['uuid'], {'enabled': False})
     with pytest.raises(WorkspaceNotFoundError):
         await service.delete(other, 'bot-a', row['uuid'])
+    await api.execute(prefix + 'delete', context(), key)
+    assert await api.execute(prefix + 'list', context(), bot) == []
 
 
 @pytest.mark.asyncio

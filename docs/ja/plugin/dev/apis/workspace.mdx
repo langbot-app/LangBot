@@ -397,3 +397,5 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | Get Workspace Time Zone<br/>Get the Workspace time zone used for schedules and the current time given to Agents. | `workspace.timezone.get`<br/>`workspace.workspace.timezone.get()` | 読み取り | `workspace.view` |
 
 `workspace.language.get` は `{"language": "zh_Hans", "supported_languages": [...]}` を返します。`language` はワークスペース設定のメッセージ言語（既定は `en_US`）で、メンバー個人の WebUI 言語とは無関係です。プラグインと Agent はこれを使って返信や生成内容をローカライズできます。言語の変更は引き続きメンバーのみが行えます。
+
+会話のプッシュリンク：`bot.push_webhook.list` はワークスペースアシスタント専用で、認証情報を含まないメタデータのみを返します。作成・更新・ローテーション・テスト・削除は管理操作であり、プラグインには許可されません。
