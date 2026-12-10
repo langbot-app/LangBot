@@ -161,7 +161,7 @@ async def live_network_box(tmp_path, monkeypatch, request):
     )
     info = None
 
-    async def require_e2b_presence(expected):
+    async def require_e2b_state(expected):
         from e2b import AsyncSandbox
         from e2b.sandbox.sandbox_api import SandboxQuery, SandboxState
 
@@ -174,16 +174,16 @@ async def live_network_box(tmp_path, monkeypatch, request):
             request_timeout=5,
             **e2b_connection.model_dump(exclude={"template"}),
         )
-        found = False
+        state = None
         for _ in range(3):
             items = await pager.next_items()
-            found |= any(item.sandbox_id == created_e2b[0].sandbox_id for item in items)
+            for item in items:
+                if item.sandbox_id == created_e2b[0].sandbox_id:
+                    state = item.state.value
             if not pager.has_next:
                 break
         assert not pager.has_next, "Sandbox listing exceeds the validation query budget"
-        assert found == expected, (
-            "Exact E2B sandbox presence differs from expected state"
-        )
+        assert state == expected, f"Expected E2B state {expected}, observed {state}"
 
     @asynccontextmanager
     async def connect():
@@ -251,7 +251,7 @@ async def live_network_box(tmp_path, monkeypatch, request):
                     assert len(created_e2b) == 1
                     _event("explicit_session_backend_is_e2b", "passed")
                     await _step(
-                        "verify_exact_sandbox_exists", require_e2b_presence(True)
+                        "verify_exact_sandbox_exists", require_e2b_state("running")
                     )
                 yield SimpleNamespace(
                     client=client,
@@ -259,9 +259,15 @@ async def live_network_box(tmp_path, monkeypatch, request):
                     context=context,
                     spec=spec,
                     tmp_path=tmp_path,
+                    require_e2b_state=require_e2b_state,
                 )
             finally:
-                if (
+                if _BACKEND == "e2b" and spec.durable_workspace and created_e2b:
+                    await _step(
+                        "delete_exact_durable_workspace",
+                        client.delete_durable_workspace(spec, context),
+                    )
+                elif (
                     info is not None
                     and namespace_session_id(context, "files") in runtime._sessions
                 ):
@@ -277,7 +283,19 @@ async def live_network_box(tmp_path, monkeypatch, request):
                 await _step("shutdown", runtime.shutdown())
         finally:
             if _BACKEND == "e2b" and created_e2b:
-                await _step("verify_exact_sandbox_removed", require_e2b_presence(False))
+                try:
+                    await _step("verify_exact_sandbox_removed", require_e2b_state(None))
+                except BaseException:
+                    # Also clean up the one test-owned VM if the Runtime reset failed.
+                    await _step(
+                        "cleanup_test_sandbox",
+                        AsyncSandbox.kill(
+                            sandbox_id=created_e2b[0].sandbox_id,
+                            request_timeout=10,
+                            **e2b_connection.model_dump(exclude={"template"}),
+                        ),
+                    )
+                    raise
             elif info is not None and _BACKEND == "docker":
                 code, remaining = await _step(
                     "verify_exact_container_removed",
@@ -401,7 +419,9 @@ async def test_single_sandbox_file_transfer(live_network_box, monkeypatch):
     await _step("reject_oversize_upload", reject_oversize())
 
 
-@pytest.mark.skipif(_BACKEND != "docker", reason="requires the real Docker lifecycle")
+@pytest.mark.skipif(
+    _BACKEND not in {"docker", "e2b"}, reason="requires a Docker or E2B lifecycle"
+)
 @pytest.mark.parametrize("live_network_box", ["durable"], indirect=True)
 async def test_durable_turn_sleeps_and_reopens_files(live_network_box):
     box = live_network_box
@@ -424,16 +444,22 @@ async def test_durable_turn_sleeps_and_reopens_files(live_network_box):
     )
     assert (await client.get_status(ctx))["capacity"]["used"] == 1
 
+    if _BACKEND == "e2b":
+        await _step("provider_running_with_peer", box.require_e2b_state("running"))
+
     started = time.perf_counter()
     assert await client.finish_durable_turn(
         spec.session_id, generation, peer.durable_turn_id, ctx
     )
     elapsed = time.perf_counter() - started
     assert (await client.get_status(ctx))["capacity"]["used"] == 0
-    code, containers = await _docker(
-        "ps", "-aq", "--filter", f"name=^/{first['backend_session_id']}$"
-    )
-    assert code == 0 and not containers
+    if _BACKEND == "e2b":
+        await _step("provider_paused", box.require_e2b_state("paused"))
+    else:
+        code, containers = await _docker(
+            "ps", "-aq", "--filter", f"name=^/{first['backend_session_id']}$"
+        )
+        assert code == 0 and not containers
 
     started = time.perf_counter()
     resumed = await client.create_session(spec, ctx)
@@ -443,10 +469,14 @@ async def test_durable_turn_sleeps_and_reopens_files(live_network_box):
         ctx,
         expected_session_generation=resumed["session_generation"],
     )
+    reopen_elapsed = time.perf_counter() - started
+    if _BACKEND == "e2b":
+        assert first["backend_session_id"] == resumed["backend_session_id"]
+        await _step("provider_resumed", box.require_e2b_state("running"))
     assert resumed["session_generation"] != generation
     assert data == content
     print(
         f"Durable workspace: idle TTL={spec.idle_ttl_sec}s, release={elapsed:.3f}s, "
-        f"reopen and read={time.perf_counter() - started:.3f}s, bytes={len(data)}, capacity=1,0,1"
+        f"reopen and read={reopen_elapsed:.3f}s, bytes={len(data)}, capacity=1,0,1"
     )
     assert (await client.get_status(ctx))["capacity"]["used"] == 1

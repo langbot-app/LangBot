@@ -517,3 +517,12 @@ exit "$result"
 Compare each policy's `summary.json`. Short bursts include the first cold turn and seven more turns 250 ms apart. After the last response, each replica waits 635 wall-clock seconds so that the baseline's 600-second TTL and reaper cadence can elapse. The next turn reads back the same file. A final pair of overlapping conversations verifies that the first finisher leaves the shared Box available to its peer.
 
 Latency covers the HTTP turn request through the correct final response. Docker start/die timestamps determine container-seconds clipped to each phase. The long-wait phase includes the time between the last short response and the resumed response. Its denominator is five resumed turns; its nearest-rank P95 is the maximum. Normalized seconds per 1,000 turns describe this request pattern and do not measure provider billing. Per-replica measurements and Docker events are saved alongside the summary.
+
+### Check the E2B provider's pause and resume behavior
+
+Set `E2B_API_KEY`, `E2B_API_URL`, `E2B_SANDBOX_URL` and, if needed, `E2B_TEMPLATE` for a test account. The following check uses one tagged sandbox, two concurrent assistant turns and the authenticated Box RPC. It checks the provider's running and paused states, reads back the same 128 bytes from the same sandbox after resume, and checks cleanup. The Box integration CI also exercises the E2B Python SDK against a local HTTP test server.
+
+```bash
+LANGBOT_FILE_TRANSFER_BACKEND=e2b uv run --frozen pytest -qs \
+  sdk/tests/e2e/test_box_file_transfer_live.py::test_durable_turn_sleeps_and_reopens_files
+```
