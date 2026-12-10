@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/vi-VN';
 import pluginPermissions from './plugin-permissions/vi-VN';
 import pluginCompat from './plugin-compat/vi-VN';
 import pluginWebhooks from './plugin-webhooks/vi-VN';
+import sessionPush from './session-push/vi-VN';
 const viVN = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: 'Ngày đăng ký: {{date}}',
     latestQuota: 'Hạn mức mới nhất của gói này',

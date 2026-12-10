@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/th-TH';
 import pluginPermissions from './plugin-permissions/th-TH';
 import pluginCompat from './plugin-compat/th-TH';
 import pluginWebhooks from './plugin-webhooks/th-TH';
+import sessionPush from './session-push/th-TH';
 const thTH = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: 'วันที่สมัคร: {{date}}',
     latestQuota: 'โควตาล่าสุดของแผนนี้',

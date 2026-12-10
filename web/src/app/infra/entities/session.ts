@@ -13,3 +13,23 @@ export interface SessionCandidate {
   last_active: string | null;
   message_count: number;
 }
+
+/** A Feishu-compatible push link bound to one bot conversation. */
+export interface SessionPushWebhook {
+  uuid: string;
+  name: string;
+  bot_uuid: string;
+  session_id: string | null;
+  target_type: 'person' | 'group';
+  target_id: string;
+  /** Null when the caller lacks resource.manage. */
+  url: string | null;
+  /** Null when signing is off or the caller lacks resource.manage. */
+  secret: string | null;
+  credentials_visible: boolean;
+  keywords: string[];
+  enabled: boolean;
+  last_used_at: string | null;
+  last_error: string | null;
+  created_at: string;
+}
