@@ -1,0 +1,14 @@
+tests/unit_tests/api/test_api_contract_fuzz_hypothesis.py
+  h_646b9ba2de3fc4 8,153,157-167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1aa351665689ef45f4bb90018934aff060acf843",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
