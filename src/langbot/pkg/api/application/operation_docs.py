@@ -1046,6 +1046,14 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='dangerous',
         exposure='all',
     ),
+    'monitoring.session_candidates': OperationDoc(
+        domain='monitoring',
+        label={'zh_Hans': '会话候选列表', 'en_US': 'List Session Candidates'},
+        summary='Find selectable conversations for workspace configuration.',
+        description='Search by launcher ID, user ID or sender name. Filter by bot_ids and types (person, group). Returns one candidate per bot and launcher, newest activity first.',
+        risk='read',
+        exposure='assistant',
+    ),
     'monitoring.sessions': OperationDoc(
         domain='monitoring',
         label={'zh_Hans': '会话列表', 'en_US': 'List Sessions'},
