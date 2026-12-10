@@ -49,20 +49,24 @@ def can_register_outputs(delivery, tools, publication):
 
 def outputs_for(query, *, run_id=None, create=False, allow_closed=False):
     binding = getattr(query, '_box_binding', None)
-    if run_id is not None and getattr(query, '_output_run_id', run_id) != run_id:
-        raise BoxValidationError('Output files belong to another run')
     if not allow_closed and (getattr(query, '_run_files_closing', False) or getattr(binding, 'closing', False)):
         raise BoxValidationError(t('Run file access has ended.'))
-    outputs = getattr(query, '_run_outputs', None) or getattr(binding, 'outputs', None)
+    bound_outputs = getattr(binding, 'outputs', None)
+    outputs = getattr(query, '_run_outputs', None) or bound_outputs
+    if outputs is None and (not create or not run_id):
+        raise BoxValidationError('No output files are registered for this run')
+    owner = outputs.run_id if outputs is not None else run_id
+    # A copied Query may still reference the previous run's handles after a rebind.
+    owners = (run_id, getattr(query, '_output_run_id', None), getattr(binding, 'run_id', None))
+    if (bound_outputs is not None and outputs is not bound_outputs) or any(
+        value is not None and value != owner for value in owners
+    ):
+        raise BoxValidationError('Output file does not belong to this run')
     if outputs is None:
-        if not create or not run_id:
-            raise BoxValidationError('No output files are registered for this run')
         outputs = RunOutputs(run_id)
         object.__setattr__(query, '_run_outputs', outputs)
     if not allow_closed and outputs.closed:
         raise BoxValidationError(t('Run file access has ended.'))
-    if run_id is not None and outputs.run_id != run_id:
-        raise BoxValidationError('Output files belong to another run')
     return outputs
 
 

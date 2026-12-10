@@ -668,3 +668,23 @@ def test_local_output_grant_requires_a_delivery_destination(auto, target, tools,
     from langbot.pkg.agent.runner.output_files import can_register_outputs
 
     assert can_register_outputs({'automatic_reply': auto, 'reply_target': target}, tools, publication) is expected
+
+
+def test_boxless_output_registry_must_match_the_active_run_without_an_explicit_id():
+    from langbot.pkg.agent.runner.output_files import RunOutputs, outputs_for
+
+    stale = RunOutputs('old-run')
+    query = SimpleNamespace(_output_run_id='current-run', _run_outputs=stale)
+    with pytest.raises(BoxValidationError, match='does not belong'):
+        outputs_for(query)
+    assert query._run_outputs is stale
+
+
+def test_bound_run_refuses_two_output_registries_even_for_the_same_run_id():
+    from langbot.pkg.agent.runner.output_files import RunOutputs, outputs_for
+
+    binding = RunBoxBinding('run', 'box', {}, 'run')
+    query = SimpleNamespace(_box_binding=binding, _run_outputs=RunOutputs('run'))
+    with pytest.raises(BoxValidationError, match='does not belong'):
+        outputs_for(query, run_id='run', allow_closed=True)
+    assert query._run_outputs is not binding.outputs
