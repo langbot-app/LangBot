@@ -75,6 +75,10 @@ import {
 import SettingsDialog, {
   SettingsSection,
 } from '@/app/home/components/settings-dialog/SettingsDialog';
+import {
+  SessionMultiSelector,
+  SessionSelector,
+} from '@/app/home/components/session-select/SessionSelect';
 import ToolResourceSelectors from '@/app/home/components/dynamic-form/ToolResourceSelectors';
 import ToolGroupChecklist from '@/app/home/components/tool-groups/ToolGroupChecklist';
 import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '@/app/home/components/models-dialog/types';
@@ -1854,6 +1858,40 @@ export default function DynamicFormItemComponent({
           </SelectContent>
         </Select>
       );
+
+    case DynamicFormItemType.SESSION_SELECTOR:
+    case DynamicFormItemType.SESSION_MULTI_SELECTOR: {
+      // ``bot_field`` names a bot-selector in this form; until a bot is
+      // chosen there, chats of every bot are offered, grouped by bot.
+      const boundBot = config.bot_field
+        ? formValues?.[config.bot_field]
+        : undefined;
+      const rules = {
+        botUuids: typeof boundBot === 'string' && boundBot ? [boundBot] : [],
+        types: config.session_types,
+        allowWildcard: config.allow_wildcard === true,
+      };
+      return config.type === DynamicFormItemType.SESSION_SELECTOR ? (
+        <SessionSelector
+          {...rules}
+          value={typeof field.value === 'string' ? field.value : ''}
+          onChange={(value) => field.onChange(value)}
+          ariaLabel={extractI18nObject(config.label)}
+        />
+      ) : (
+        <SessionMultiSelector
+          {...rules}
+          value={
+            Array.isArray(field.value)
+              ? field.value.filter(
+                  (item: unknown): item is string => typeof item === 'string',
+                )
+              : []
+          }
+          onChange={(value) => field.onChange(value)}
+        />
+      );
+    }
 
     case DynamicFormItemType.TOOLS_SELECTOR:
       return (

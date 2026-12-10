@@ -22,6 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { SessionMultiSelector } from '@/app/home/components/session-select/SessionSelect';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -76,15 +77,12 @@ function ListInput({
   placeholder,
   mono,
   disabled,
-  hideItems,
 }: {
   value: string[];
   onChange: (next: string[]) => void;
   placeholder: string;
   mono?: boolean;
   disabled?: boolean;
-  /** The caller renders the items itself (e.g. as rows with notes). */
-  hideItems?: boolean;
 }) {
   const [draft, setDraft] = useState('');
   function add() {
@@ -95,7 +93,7 @@ function ListInput({
   }
   return (
     <div className="space-y-2">
-      {!hideItems && value.length > 0 && (
+      {value.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {value.map((item) => (
             <Badge
@@ -216,7 +214,10 @@ export default function PolicySettings({
   onWrite,
   disabled,
   streamingNote,
+  botUuid,
 }: {
+  /** The bot whose recent chats the access list offers. */
+  botUuid?: string;
   policy: MessagePolicy;
   neutral: MessagePolicy;
   onWrite: Write;
@@ -452,74 +453,12 @@ export default function PolicySettings({
               <p className="text-xs text-muted-foreground">
                 {t(k('access.format'))}
               </p>
-              {activeList.length > 0 && (
-                <div className="max-w-lg divide-y rounded-md border">
-                  {activeList.map((entry) => (
-                    <div
-                      key={entry}
-                      className="flex items-center gap-2 py-1 pl-3 pr-1"
-                    >
-                      <Label
-                        className="w-40 shrink-0 truncate font-mono text-xs"
-                        htmlFor={`access-note-${entry}`}
-                        title={entry}
-                      >
-                        {entry}
-                      </Label>
-                      <Input
-                        id={`access-note-${entry}`}
-                        aria-label={`${t(k('access.note'))}: ${entry}`}
-                        placeholder={t(k('access.note'))}
-                        className="h-7 min-w-0 flex-1 text-sm"
-                        disabled={disabled}
-                        value={
-                          notes.find((item) => item.entry === entry)?.note ?? ''
-                        }
-                        onChange={(event) => {
-                          const note = event.target.value;
-                          const rest = notes.filter(
-                            (item) => item.entry !== entry,
-                          );
-                          // Keep notes in list order so typing does not reorder them.
-                          const next = note ? [...rest, { entry, note }] : rest;
-                          next.sort(
-                            (a, b) =>
-                              activeList.indexOf(a.entry) -
-                              activeList.indexOf(b.entry),
-                          );
-                          setAccess({ [notesKey]: next });
-                        }}
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        disabled={disabled}
-                        aria-label={`remove ${entry}`}
-                        className="size-7 shrink-0"
-                        onClick={() =>
-                          setAccess({
-                            [accessChoice]: activeList.filter(
-                              (item) => item !== entry,
-                            ),
-                            [notesKey]: notes.filter(
-                              (item) => item.entry !== entry,
-                            ),
-                          })
-                        }
-                      >
-                        <X className="size-3.5" />
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <ListInput
-                mono
-                hideItems
-                value={activeList}
+              <SessionMultiSelector
+                className="max-w-lg"
+                botUuids={botUuid ? [botUuid] : []}
+                allowWildcard
                 disabled={disabled}
-                placeholder="group_123456"
+                value={activeList}
                 onChange={(next) =>
                   setAccess({
                     [accessChoice]: next,
@@ -528,6 +467,30 @@ export default function PolicySettings({
                     ),
                   })
                 }
+                renderExtra={(entry) => (
+                  <Input
+                    id={`access-note-${entry}`}
+                    aria-label={`${t(k('access.note'))}: ${entry}`}
+                    placeholder={t(k('access.note'))}
+                    className="h-7 min-w-0 flex-1 text-sm"
+                    disabled={disabled}
+                    value={
+                      notes.find((item) => item.entry === entry)?.note ?? ''
+                    }
+                    onChange={(event) => {
+                      const note = event.target.value;
+                      const rest = notes.filter((item) => item.entry !== entry);
+                      // Keep notes in list order so typing does not reorder them.
+                      const next = note ? [...rest, { entry, note }] : rest;
+                      next.sort(
+                        (a, b) =>
+                          activeList.indexOf(a.entry) -
+                          activeList.indexOf(b.entry),
+                      );
+                      setAccess({ [notesKey]: next });
+                    }}
+                  />
+                )}
               />
             </div>
           )}

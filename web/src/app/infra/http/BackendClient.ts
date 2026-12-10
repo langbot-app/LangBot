@@ -23,6 +23,7 @@ import type {
   WorkspaceSandboxSettings,
   E2BConfigInput,
 } from '@/app/infra/entities/workspace';
+import type { SessionCandidate } from '@/app/infra/entities/session';
 import { BaseHttpClient, type RequestConfig } from './BaseHttpClient';
 import { notifyAfterModelConfigurationChange } from './modelConfigEvents';
 import type { ComponentManifest } from '@/app/infra/entities/common';
@@ -1199,6 +1200,31 @@ export class BackendClient extends BaseHttpClient {
       queryParams.append('launcherId', options.launcherId);
     }
     return this.get(`/api/v1/monitoring/sessions?${queryParams.toString()}`);
+  }
+
+  /** Sessions the workspace's bots have talked in, for session selectors. */
+  public getSessionCandidates(options: {
+    botIds?: string[];
+    q?: string;
+    types?: string[];
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    candidates: SessionCandidate[];
+    total: number;
+    limit: number;
+    offset: number;
+  }> {
+    const queryParams = new URLSearchParams();
+    for (const botId of options.botIds ?? [])
+      queryParams.append('botId', botId);
+    for (const type of options.types ?? []) queryParams.append('types', type);
+    if (options.q) queryParams.append('q', options.q);
+    queryParams.append('limit', String(options.limit ?? 50));
+    queryParams.append('offset', String(options.offset ?? 0));
+    return this.get(
+      `/api/v1/monitoring/session-candidates?${queryParams.toString()}`,
+    );
   }
 
   public resetSessionContext(

@@ -629,3 +629,101 @@ test('Agent nodes no longer expose activity settings, including saved legacy con
   await page.getByTestId('step-agent').click({ position: { x: 100, y: 20 } });
   await expect(page.getByTestId('agent-activity-settings')).toHaveCount(0);
 });
+
+test('schedule targets and the send step pick chats, or keep a variable', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    sessionCandidates: [
+      {
+        bot_uuid: 'bot-a',
+        bot_name: 'Support bot',
+        platform: null,
+        session: 'group_123',
+        type: 'group',
+        id: '123',
+        display_name: null,
+        last_sender_name: 'Cam',
+        last_active: new Date().toISOString(),
+        message_count: 5,
+      },
+      {
+        bot_uuid: 'bot-b',
+        bot_name: 'Ops bot',
+        platform: null,
+        session: 'person_77',
+        type: 'person',
+        id: '77',
+        display_name: 'Bob',
+        last_sender_name: null,
+        last_active: new Date().toISOString(),
+        message_count: 1,
+      },
+    ],
+  });
+  await page.route('**/api/v1/platform/bots', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          bots: [
+            { uuid: 'bot-a', name: 'Support bot', adapter: 'x' },
+            { uuid: 'bot-b', name: 'Ops bot', adapter: 'x' },
+          ],
+        },
+      },
+    }),
+  );
+  const calls = await mockWorkflow(page, {
+    nodes: [
+      step('tick', 'start', {
+        type: 'schedule',
+        cron: '0 9 * * *',
+        bot_uuid: 'bot-a',
+        targets: [{ type: 'group', id: 'legacy' }],
+      }),
+      step('welcome', 'send', { target_type: 'group', target_id: '' }, 0, 300),
+    ],
+    edges: [{ from: 'tick', to: 'welcome' }],
+  });
+  await openEditor(page);
+  const panel = page.getByTestId('step-panel');
+  const picker = page.getByTestId('session-picker');
+
+  await page.getByTestId('step-tick').click({ position: { x: 100, y: 20 } });
+  await expect(panel.getByTestId('session-list')).toContainText('group_legacy');
+  await panel.getByRole('button', { name: 'Add chat' }).click();
+  // Only the schedule's bot is offered.
+  await expect(picker.getByRole('option')).toHaveCount(1);
+  await picker.getByRole('option', { name: /Group 123/ }).click();
+  await expect(panel.getByTestId('session-list')).toContainText('last: Cam');
+
+  await page.getByTestId('step-welcome').click({ position: { x: 100, y: 20 } });
+  await panel.getByRole('combobox', { name: 'To' }).click();
+  // "Current bot" lists every bot's chats, grouped by bot.
+  await expect(picker.getByText('Ops bot', { exact: true })).toBeVisible();
+  await picker.getByRole('option', { name: /Bob/ }).click();
+  await expect(panel.getByRole('combobox', { name: 'To' })).toContainText(
+    'Bob',
+  );
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const config = (id: string) =>
+    calls.saved?.graph.nodes.find((node) => node.id === id)?.config;
+  await expect
+    .poll(() => config('welcome'))
+    .toMatchObject({
+      target_type: 'person',
+      target_id: '77',
+    });
+  expect(config('tick')?.targets).toEqual([
+    { type: 'group', id: 'legacy' },
+    { type: 'group', id: '123' },
+  ]);
+
+  // A template target switches back to the variable editor.
+  await panel.getByRole('button', { name: 'Use a variable' }).click();
+  await expect(panel.getByTestId('template-field')).toHaveCount(2);
+  await panel.getByRole('button', { name: 'Pick a chat' }).click();
+  await expect(panel.getByTestId('template-field')).toHaveCount(1);
+});

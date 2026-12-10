@@ -120,7 +120,7 @@ metadata:
 spec:
   config:
     - name: github_token  # 必填；配置项名称，用于在插件中获取
-      type: string  # 必填；配置项类型，支持 string, integer, float, boolean, select, prompt-editor, llm-model-selector, bot-selector, tools-selector 等
+      type: string  # 必填；配置项类型，支持 string, integer, float, boolean, select, prompt-editor, llm-model-selector, bot-selector, session-selector, tools-selector 等
       label:  # 必填；配置项显示名称，支持多语言。语言代码采用 RFC 4646 标准。
         en_US: Github Token
         zh_Hans: Github Token
@@ -346,6 +346,55 @@ Bot 选择器。会展示一个 Bot 选择器，可选择已配置的 Bot，最�
 bot_uuid = self.get_config()['bot']
 print(bot_uuid)  # 输出: '550e8400-e29b-41d4-a716-446655440000'
 ```
+
+### type: session-selector / session-multi-selector
+
+会话选择器。用户可以从机器人的最近会话里选取（按机器人分组，可按 ID 或用户名搜索），也可以手动输入。`session-selector` 存一个会话（字符串），`session-multi-selector` 存一组会话（字符串数组）。值的格式为私聊 `person_<用户 ID>`、群 `group_<群 ID>`，与消息策略黑/白名单和监控页一致。
+
+```yaml
+- name: bot
+  type: bot-selector
+  ...
+- name: notify_chat
+  type: session-selector
+  bot_field: bot             # 可选；只列出 bot 字段所选机器人的会话
+  session_types: [group]     # 可选；person、group 或两者（默认两者）
+  ...
+- name: watched_chats
+  type: session-multi-selector
+  allow_wildcard: true       # 可选；允许 group_*、person_*、*_<用户 ID>（默认 false）
+  default: []
+  ...
+```
+
+| 属性 | 含义 |
+| --- | --- |
+| `bot_field` | 同一表单中某个 `bot-selector` 字段的 name。在那里选好机器人之前，会列出所有机器人的会话。 |
+| `session_types` | 允许的会话类型：`person`、`group`，或两者（默认）。 |
+| `allow_wildcard` | 是否允许通配：`group_*`（所有群）、`person_*`（所有私聊）、`*_<用户 ID>`（该用户在任意会话）。默认 `false`。 |
+
+群目前没有群名，只显示群 ID 和最近一位发言人。
+
+在插件里用 SDK 辅助函数解析：
+
+```python
+from langbot_plugin.utils.session import parse_session
+
+kind, target_id = parse_session(self.get_config()['notify_chat'])
+# ('group', '123456')；其他格式会抛出 ValueError
+await self.plugin.send_message(
+    bot_uuid=self.get_config()['bot'],
+    target_type=kind,
+    target_id=target_id,
+    message_chain=chain,
+)
+```
+
+`parse_session(value, allow_wildcard=True)` 也接受通配值；`format_session(kind, id)` 可以拼出一个值。
+
+<Warning>
+不支持这两种类型的旧版 LangBot 会把它们渲染成普通文本框。`session-selector` 在旧版上仍可使用（用户手动输入 `group_123456`），但 `session-multi-selector` 无法保存列表。使用 `session-multi-selector` 时，请把 `metadata.compatibility.langbot.min` 声明为首个支持它的 LangBot 版本（晚于 4.12.1 的版本）。
+</Warning>
 
 ### type: tools-selector
 
