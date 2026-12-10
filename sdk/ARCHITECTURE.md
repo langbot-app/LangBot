@@ -263,10 +263,14 @@ cgroup CPU, memory, and
 PID limits plus file/process rlimits. If `require_hard_limits` is true, missing
 nsjail or cgroup v2 delegation makes configuration fail closed. The Runtime
 nests every worker cgroup under its own cgroup (`langbot-runtime/` for its own
-processes, `langbot-plugin-workers/NSJAIL.*` for sandboxes, passed to nsjail as
-`--cgroupv2_mount`) so the container memory limit and accounting cover all
+processes, `langbot-plugin-workers/` for sandboxes) so the container memory limit and accounting cover all
 sandboxes; the workers subtree is capped at the Runtime cgroup's `memory.max`
-minus `LANGBOT_PLUGIN_RUNTIME_MEMORY_RESERVE_MB` (default 2048). Run the
+minus `LANGBOT_PLUGIN_RUNTIME_MEMORY_RESERVE_MB` (default 2048). Each resident
+worker attempt gets its own `worker-*/` parent for nsjail's `NSJAIL.<pid>`
+leaf. Its hierarchical `memory.events` retains the OOM kill count after nsjail
+reaps the child and removes the leaf. Dedicated worker processes inherit
+`oom_score_adj=1000`; certified shared workers retain the Runtime's score.
+Run the
 Runtime container privileged in its private cgroup namespace and never
 bind-mount the host `/sys/fs/cgroup`: delegation refuses the host root cgroup
 because sandboxes there escape every container limit. Their dependency
