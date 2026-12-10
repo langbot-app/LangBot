@@ -79,6 +79,16 @@ export interface WorkspaceInvitation {
   created_at: string;
 }
 
+export type WorkspaceInvitationPreview = Pick<
+  WorkspaceInvitation,
+  'role' | 'status' | 'expires_at'
+> & {
+  /** Invited address with the local part masked, e.g. `a***@example.com`. */
+  masked_email: string;
+};
+
+export type WorkspacePreview = Pick<Workspace, 'name' | 'slug'>;
+
 export type WorkspaceInvitationDeliveryStatus = 'sent' | 'link_only' | 'failed';
 
 export interface WorkspaceInvitationDelivery {
