@@ -20,7 +20,7 @@ import tempfile
 from ..artifact import materialize_tree
 from ..runtime import bounded_executor
 
-from .errors import BoxError
+from .errors import BoxError, BoxStartupCleanedError
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -367,19 +367,29 @@ class CLISandboxBackend(BaseSandboxBackend):
                         + (f": {result.stderr}" if result.stderr else "")
                     )
                 )
-        except BaseException:
+        except BaseException as startup_error:
+            cleanup_confirmed = False
             if start_task is not None:
                 try:
                     await start_task
                 except BaseException:
                     pass
-                await self._run_command(
+                cleanup = await self._run_command(
                     [self.command, "rm", "-f", container_name],
                     timeout_sec=20,
                     check=False,
                 )
+                cleanup_confirmed = cleanup.return_code == 0 and not cleanup.timed_out
             self._artifact_roots.pop(container_name, None)
             shutil.rmtree(artifact_root)
+            if cleanup_confirmed and not isinstance(
+                startup_error, asyncio.CancelledError
+            ):
+                raise BoxStartupCleanedError(
+                    self._format_cli_error(
+                        "Sandbox container startup failed and was cleaned up"
+                    )
+                ) from None
             raise
 
         return BoxSessionInfo(

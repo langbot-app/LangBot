@@ -5,6 +5,10 @@ class BoxError(RuntimeError):
     """Base error for LangBot Box failures."""
 
 
+class BoxStartupCleanedError(BoxError):
+    """Box startup failed after the backend confirmed cleanup."""
+
+
 class BoxValidationError(BoxError):
     """Raised when exec tool arguments are invalid."""
 

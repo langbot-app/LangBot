@@ -147,6 +147,14 @@ def _operation_allowed(operations: list[str], operation: str) -> bool:
     return not operations or operation in operations
 
 
+def _default_box_reuse_key(ctx: RunnerContext) -> str:
+    conversation = ctx.conversation
+    conversation_id = conversation.conversation_id if conversation is not None else None
+    event_conversation_id = getattr(ctx.event, "conversation_id", None)
+    stable_id = conversation_id or event_conversation_id
+    return f"conversation-{stable_id}" if stable_id else f"run-{ctx.run_id}"
+
+
 def _with_optional_run_token(tool: dict[str, typing.Any]) -> dict[str, typing.Any]:
     data = copy.deepcopy(tool)
     schema = data.setdefault("inputSchema", {})
@@ -611,7 +619,7 @@ class AgentRunExternalTools:
         reuse_key = args.reuse_key
         if not reuse_key:
             status = await self.api.get_box_status()
-            reuse_key = status.required_reuse_key or f"run-{self.ctx.run_id}"
+            reuse_key = status.required_reuse_key or _default_box_reuse_key(self.ctx)
         return await self.api.acquire_box(reuse_key, options=args.options)
 
     @agent_tool(

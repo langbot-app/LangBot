@@ -23,7 +23,11 @@ from langbot_plugin.box.backend import (
     DockerBackend,
     _CommandResult,
 )
-from langbot_plugin.box.errors import BoxError, BoxValidationError
+from langbot_plugin.box.errors import (
+    BoxError,
+    BoxStartupCleanedError,
+    BoxValidationError,
+)
 from langbot_plugin.box.models import (
     BoxExecutionStatus,
     BoxHostMountMode,
@@ -242,12 +246,25 @@ async def test_start_session_rejects_docker_timeout_and_cleans_up(backend):
         ]
     )
     with mock.patch.object(backend, "_run_command", run):
-        with pytest.raises(BoxError, match="startup timed out.*image pull stalled"):
+        with pytest.raises(BoxStartupCleanedError):
             await backend.start_session(BoxSpec(session_id="timeout", cmd="x"))
 
     start_args, cleanup_args = [call.args[0] for call in run.await_args_list]
     assert cleanup_args == ["docker", "rm", "-f", _value_after(start_args, "--name")]
     assert backend._artifact_roots == {}
+
+
+@pytest.mark.anyio
+async def test_start_session_timeout_with_confirmed_cleanup_is_retryable(backend):
+    run = mock.AsyncMock(
+        side_effect=[
+            _CommandResult(-1, "", "pull stalled", timed_out=True),
+            _CommandResult(0, "", ""),
+        ]
+    )
+    with mock.patch.object(backend, "_run_command", run):
+        with pytest.raises(BoxStartupCleanedError):
+            await backend.start_session(BoxSpec(session_id="retryable", cmd="x"))
 
 
 @pytest.mark.anyio
