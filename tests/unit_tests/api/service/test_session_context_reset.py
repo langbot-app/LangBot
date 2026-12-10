@@ -322,11 +322,13 @@ async def test_reset_conversation_handles_missing_query_session(context_service)
     from langbot_plugin.api.entities.builtin.provider import session as provider_session
 
     _, engine = context_service
-    session = SimpleNamespace(using_conversation=object(), _command_model_uuid='model-1')
+    get_session_calls = 0
 
     class SessionMgr:
         async def get_session(self, q):
-            return session
+            nonlocal get_session_calls
+            get_session_calls += 1
+            return None
 
     ap = SimpleNamespace(persistence_mgr=Persistence(engine), sess_mgr=SessionMgr())
     query = SimpleNamespace(
@@ -342,11 +344,12 @@ async def test_reset_conversation_handles_missing_query_session(context_service)
     )
 
     await reset_conversation(ap, query, conversation_id='person_u1')
-    assert session.using_conversation is None
-    assert session._command_model_uuid is None
+    assert get_session_calls == 0
     assert await get_reset_generation(engine, 'w', 'b', 'person_u1')
 
-    # Also succeed when neither query.session nor sess_mgr is present (e.g. control reset).
-    ap_no_sess = SimpleNamespace(persistence_mgr=Persistence(engine), sess_mgr=None)
-    await reset_conversation(ap_no_sess, query, conversation_id='person_u2')
+    session = SimpleNamespace(using_conversation=object(), _command_model_uuid='model-1')
+    query.session = session
+    await reset_conversation(ap, query, conversation_id='person_u2')
+    assert session.using_conversation is None
+    assert session._command_model_uuid is None
     assert await get_reset_generation(engine, 'w', 'b', 'person_u2')

@@ -874,11 +874,25 @@ def test_acp_session_commands(deployment):
 
 def test_dify_agent_and_stale_recovery(deployment):
     vendor = deployment[6]
+    case = 'dify-agent-stale'
     key = PLUGINS['dify'][1]
-    with protocol_route(deployment, 'dify-agent-stale', 'dify', {'app-type': 'agent'}) as (client, bot, runner, db, _):
-        reply, ingress = chat(client, bot, 'AGENT_PROBE')
-        assert 'AGENT_OK' in reply, reply
-        terminal_conversation(db, bot, runner, ingress, 'completed')
+    with protocol_route(deployment, case, 'dify', {'app-type': 'agent'}) as (client, bot, runner, db, _):
+        first = send_message(client, bot, 'AGENT_PROBE', sync=False)['accepted_message_id']
+        deadline = time.monotonic() + 30
+        callbacks = []
+        while True:
+            path, data = vendor.callbacks.get(timeout=max(0, deadline - time.monotonic()))
+            if path != '/callback/' + case:
+                continue
+            callbacks.append(data)
+            text = ''.join(part.get('text', '') for part in data['message'])
+            if data['is_final'] and 'AGENT_OK' in text:
+                break
+        images = [part for item in callbacks for part in item['message'] if part.get('type') == 'Image']
+        assert any('/dify/files/probe.png' in str(img.get('url', '')) for img in images), callbacks
+        fetched = httpx.get(images[0]['url'], trust_env=False, timeout=10)
+        assert fetched.status_code == 200 and fetched.content == simulators.PNG
+        terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
         wait_for(lambda: len(saved_session(db, runner, bot, key)) == 1, 'initial dify session not persisted')
         before = saved_session(db, runner, bot, key)
 
@@ -936,17 +950,30 @@ def test_multica_issues_and_commands(deployment):
 
 @pytest.mark.parametrize('mode', ['codex', 'claude'])
 def test_coding_non_streaming(deployment, mode):
+    vendor = deployment[6]
+    case = f'{mode}-non-streaming'
     _, key, marker = PLUGINS[mode]
-    with protocol_route(deployment, f'{mode}-non-streaming', mode, {'streaming': False}) as (
+    with protocol_route(deployment, case, mode, {'streaming': False}) as (
         client,
         bot,
         runner,
         db,
         _,
     ):
-        reply1, ingress1 = chat(client, bot, 'history-seed')
+        first = send_message(client, bot, 'NON_STREAM_PROBE', sync=False)['accepted_message_id']
+        deadline = time.monotonic() + 30
+        callbacks = []
+        while True:
+            path, data = vendor.callbacks.get(timeout=max(0, deadline - time.monotonic()))
+            if path != '/callback/' + case:
+                continue
+            callbacks.append(data)
+            if data['is_final']:
+                break
+        assert len(callbacks) == 1 and callbacks[0]['is_final'] is True, callbacks
+        reply1 = ''.join(part.get('text', '') for part in callbacks[0]['message'] if part.get('type') == 'Plain')
         assert marker in reply1, reply1
-        conversation = terminal_conversation(db, bot, runner, ingress1, 'completed')
+        conversation = terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
         session = saved_session(db, runner, bot, key)
 
         reply2, ingress2 = chat(client, bot, 'follow-up')

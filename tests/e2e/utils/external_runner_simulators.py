@@ -383,6 +383,11 @@ def run_rpc(mode, log):
                 if 'SIM_FAIL' in prompt:
                     turn.update(status='failed', error={'message': 'SIM_FAIL'})
                 else:
+                    if 'NON_STREAM_PROBE' in prompt:
+                        notify(
+                            'item/agentMessage/delta',
+                            {'threadId': session, 'turnId': turn['id'], 'itemId': 'item', 'delta': answer[:4]},
+                        )
                     notify(
                         'item/completed',
                         {
@@ -451,6 +456,8 @@ class Vendor:
             if query:
                 event['query'] = query
             self.requests.append(event)
+            if (method, path) in (('GET', '/assets/probe.png'), ('GET', '/dify/files/probe.png')):
+                return 200, 'image/png', PNG
             if path.startswith(('/dify/', '/multica/', '/deerflow/', '/coze/')):
                 event['auth_ok'] = headers.get('authorization') == 'Bearer fixture'
                 if not event['auth_ok']:
@@ -465,8 +472,6 @@ class Vendor:
                     return 403, 'application/json', {'error': 'wrong workspace'}
             if 'SIM_HTTP_500' in json.dumps(body):
                 return 500, 'application/json', {'error': 'SIM_HTTP_500'}
-            if (method, path) in (('GET', '/assets/probe.png'), ('GET', '/dify/files/probe.png')):
-                return 200, 'image/png', PNG
             if (method, path) == ('POST', '/dify/v1/files/upload'):
                 assert body['png_ok']
                 self.upload_users.add(body['user'])
