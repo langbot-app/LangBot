@@ -437,6 +437,7 @@ class BotService:
             event_type,
             bot_account_id=self._extract_dry_run_bot_account_id(context, event),
             strict_fields=True,
+            line_legacy_routes=bot.get('adapter') == 'line-omni' and bot.get('line_legacy_upgraded') is True,
         )
         if event_type == 'message.received' and (bot.get('message_policy') or (selected_binding or {}).get('policy')):
             blocked, command, bypassed = await self._preview_message_policy(
@@ -1376,7 +1377,7 @@ class BotService:
     async def update_bot(self, context: TenantContext, bot_uuid: str, bot_data: dict) -> None:
         """Update bot"""
         workspace_uuid = require_workspace_uuid(context)
-        expected_legacy_line = isinstance(bot_data, dict) and bot_data.get('expected_adapter') == 'LINE'
+        expected_adapter = bot_data.get('expected_adapter') if isinstance(bot_data, dict) else None
         current_bindings = None
         if isinstance(bot_data, dict) and (
             bot_data.get('event_bindings')
@@ -1414,12 +1415,19 @@ class BotService:
 
         model = persistence_bot.Bot
         statement = sqlalchemy.update(model).values(update_data).where(model.uuid == bot_uuid)
-        if expected_legacy_line:
-            # An older tab may still be editing the legacy form after the switch.
-            statement = statement.where(model.adapter == 'LINE')
+        checks_adapter = isinstance(expected_adapter, str) and bool(expected_adapter.strip())
+        if checks_adapter:
+            expected_adapter = canonical_adapter_name(expected_adapter)
+            matches_adapter = model.adapter == expected_adapter
+            if expected_adapter != 'LINE':
+                matches_adapter = sqlalchemy.or_(model.line_legacy_upgraded.is_(False), matches_adapter)
+            statement = statement.where(matches_adapter)
+        elif 'adapter' in update_data:
+            # A full form opened before the upgrade feature omits the precondition.
+            statement = statement.where(model.line_legacy_upgraded.is_(False))
         result = await self.ap.persistence_mgr.execute_async(scope_statement(statement, model, workspace_uuid))
         if getattr(result, 'rowcount', None) == 0:
-            if expected_legacy_line and await self._get_bot_row(context, bot_uuid) is not None:
+            if (checks_adapter or 'adapter' in update_data) and await self._get_bot_row(context, bot_uuid) is not None:
                 raise ApplicationAPIException(
                     ApplicationAPIError('bot_changed', t('Bot settings changed. Reload the bot and try again.'), 409)
                 )
@@ -1533,12 +1541,15 @@ class BotService:
                     model.updated_at > row.updated_at - tick,
                     model.updated_at <= row.updated_at,
                 )
-                .values(adapter='line-omni', updated_at=revision)
+                .values(adapter='line-omni', line_legacy_upgraded=True, updated_at=revision)
             )
             if updated.rowcount == 1:
                 if stored['enable']:
                     # load_bot initializes the replacement before stopping the previous runtime.
-                    await self._start_bot_runtime(context, {**stored, 'adapter': 'line-omni', 'updated_at': revision})
+                    await self._start_bot_runtime(
+                        context,
+                        {**stored, 'adapter': 'line-omni', 'line_legacy_upgraded': True, 'updated_at': revision},
+                    )
                 else:
                     await platform.remove_bot(context, bot_uuid)
         except (Exception, asyncio.CancelledError) as exc:
@@ -1548,7 +1559,7 @@ class BotService:
                 restored = await self.ap.persistence_mgr.execute_async(
                     sqlalchemy.update(model)
                     .where(*scoped, model.adapter == 'line-omni', model.updated_at == revision)
-                    .values(adapter='LINE')
+                    .values(adapter='LINE', line_legacy_upgraded=stored['line_legacy_upgraded'])
                 )
                 configuration_restored = restored.rowcount == 1
                 if configuration_restored:

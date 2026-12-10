@@ -12,6 +12,8 @@ In **Bots**, open the saved legacy LINE bot. In **Configuration**, click **Upgra
 
 LangBot keeps the bot ID, Webhook URL, saved Channel Access Token and Channel Secret, enabled state, routing rules, and message policy. An enabled bot may briefly stop receiving or replying to messages while LangBot switches adapters. Its history remains associated with the same bot. LangBot resets the in-memory active conversation. Whether the model sees earlier turns depends on the configured Chat or Agent and its Runner.
 
+For bots upgraded in place, message route filters keep using the legacy values for group name, adapter name, message ID, and timestamp. If a reply combines text and synthesized speech, LINE receives the text portion. Reload any bot editor opened before the upgrade before saving.
+
 The newer adapter emits more LINE events, including group membership changes. Existing wildcard routes for agents and workflows can match those events.
 
 For an enabled bot, use **Verify** in the LINE Developers console to check that the existing Webhook accepts callbacks. Then send a message in LINE and check for a reply to verify message processing and outbound delivery.

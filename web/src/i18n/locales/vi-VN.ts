@@ -2152,6 +2152,8 @@ const viVN = {
       unsavedChanges: 'Hãy lưu hoặc hủy các thay đổi trước khi nâng cấp.',
       success: 'Đã nâng cấp adapter LINE',
       error: 'Không thể nâng cấp adapter LINE',
+      refreshFailed:
+        'Không thể tải lại cài đặt đã lưu của bot. Hãy tải lại cài đặt trước khi thử nâng cấp tiếp.',
     },
     legacyAdapters: 'Adapter cũ',
     legacyAdapterBadge: 'Cũ',

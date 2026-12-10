@@ -2159,6 +2159,8 @@ const enUS = {
       unsavedChanges: 'Save or discard your changes before upgrading.',
       success: 'LINE adapter upgraded',
       error: 'Could not upgrade the LINE adapter',
+      refreshFailed:
+        'Could not refresh the saved bot settings. Refresh them before retrying the upgrade.',
     },
     legacyAdapters: 'Legacy adapters',
     legacyAdapterBadge: 'Legacy',

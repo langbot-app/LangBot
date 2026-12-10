@@ -221,7 +221,7 @@ async def callback(client, path, raw_body, signature):
         return response.status
 
 
-async def run_line_turn(ap, client, runtime, source, turn):
+async def run_line_turn(ap, client, runtime, source, turn, *, mixed_reply=False):
     body = webhook_body(
         {
             **message_event(
@@ -257,7 +257,10 @@ async def run_line_turn(ap, client, runtime, source, turn):
     conversation.messages.append(Message(role='user', content=turn))
     answer = f'test answer to {turn}'
     conversation.messages.append(Message(role='assistant', content=answer))
-    await query.adapter.reply_message(query.message_event, message.MessageChain([message.Plain(text=answer)]))
+    reply = message.MessageChain([message.Plain(text=answer)])
+    if mixed_reply:
+        reply.append(message.Voice(base64='data:audio/mpeg;base64,ZXhhbXBsZQ=='))
+    await query.adapter.reply_message(query.message_event, reply)
     await ap.monitoring_service.record_message(
         get_query_execution_context(query),
         bot_id=query.bot_uuid,
@@ -281,7 +284,9 @@ async def test_upgrade_keeps_line_ingress_routes_replies_and_history(line_stack)
     assert detail_before['adapter_runtime_values']['webhook_url'] == f'/bots/{uuid}'
     legacy = await ap.platform_mgr.get_bot_by_uuid(context(), uuid)
     assert legacy.bot_entity.adapter == 'LINE'
-    person, old_conversation, previous = await run_line_turn(ap, client, legacy, PERSON, 'before-person')
+    person, old_conversation, previous = await run_line_turn(
+        ap, client, legacy, PERSON, 'before-person', mixed_reply=True
+    )
     assert previous == []
     old_conversation.uuid = 'external-conversation-id'
     transcript = TranscriptStore(engine)
@@ -305,8 +310,10 @@ async def test_upgrade_keeps_line_ingress_routes_replies_and_history(line_stack)
     assert body['data'] == {'uuid': uuid, 'adapter': 'line-omni', 'enabled': True, 'status': 'upgraded'}
     assert SECRET not in json.dumps(body) and TOKEN not in json.dumps(body)
     current = await stored_bot(engine, uuid)
-    assert {k: v for k, v in current.items() if k not in {'updated_at', 'adapter'}} == {
-        k: v for k, v in original.items() if k not in {'updated_at', 'adapter'}
+    assert original['line_legacy_upgraded'] is False and current['line_legacy_upgraded'] is True
+    mutable_on_upgrade = {'updated_at', 'adapter', 'line_legacy_upgraded'}
+    assert {k: v for k, v in current.items() if k not in mutable_on_upgrade} == {
+        k: v for k, v in original.items() if k not in mutable_on_upgrade
     }
     detail_after = await bot_detail(client, uuid)
     for key in ('webhook_url', 'webhook_full_url', 'extra_webhook_full_url'):
@@ -315,7 +322,9 @@ async def test_upgrade_keeps_line_ingress_routes_replies_and_history(line_stack)
     omni = await ap.platform_mgr.get_bot_by_uuid(context(), uuid)
     assert omni is not legacy and omni.bot_entity.adapter == 'line-omni'
     assert person.using_conversation is None and group.using_conversation is None
-    person_after, new_conversation, previous = await run_line_turn(ap, client, omni, PERSON, 'after-person')
+    person_after, new_conversation, previous = await run_line_turn(
+        ap, client, omni, PERSON, 'after-person', mixed_reply=True
+    )
     assert person_after is person and new_conversation is not old_conversation
     assert previous == []
     group_after, _, previous = await run_line_turn(ap, client, omni, GROUP, 'after-group')
@@ -392,7 +401,10 @@ async def test_upgrade_is_scoped_versioned_and_idempotent_for_disabled_bot(line_
     # The ordinary update route still performs an intentional platform switch.
     http_config = {'inbound_secret': 'synthetic-http-secret'}
     status, body = await management(
-        client, 'PUT', f'{BOTS}/{uuid}', json={'adapter': 'http_bot', 'adapter_config': http_config}
+        client,
+        'PUT',
+        f'{BOTS}/{uuid}',
+        json={'adapter': 'http_bot', 'expected_adapter': 'line-omni', 'adapter_config': http_config},
     )
     assert status == 200, body
     switched = await stored_bot(engine, uuid)
@@ -400,6 +412,50 @@ async def test_upgrade_is_scoped_versioned_and_idempotent_for_disabled_bot(line_
     status, body = await upgrade(client, uuid, (await bot_detail(client, uuid))['updated_at'])
     assert status == 409 and body['code'] == 'invalid_line_upgrade_source'
     assert await stored_bot(engine, uuid) == switched
+
+
+@pytest.mark.asyncio
+async def test_an_old_open_line_form_cannot_overwrite_an_upgraded_bot(line_stack):
+    _, ap, engine, client, _ = line_stack
+    uuid = await create_line(client)
+    detail = await bot_detail(client, uuid)
+    old_form = {
+        field: detail[field]
+        for field in (
+            'uuid',
+            'name',
+            'description',
+            'enable',
+            'adapter',
+            'adapter_config',
+            'event_bindings',
+            'plugin_processors',
+            'command_settings',
+            'message_policy',
+        )
+    }
+    old_form['description'] = 'Edited in the old tab'
+    status, body = await upgrade(client, uuid, detail['updated_at'])
+    assert status == 200, body
+    upgraded = await stored_bot(engine, uuid)
+    runtime = await ap.platform_mgr.get_bot_by_uuid(context(), uuid)
+
+    status, body = await management(client, 'PUT', f'{BOTS}/{uuid}', json=old_form)
+    assert status == 409 and body['code'] == 'bot_changed', body
+    assert await stored_bot(engine, uuid) == upgraded
+    assert await ap.platform_mgr.get_bot_by_uuid(context(), uuid) is runtime
+
+    # Even a stale tab that selected the new adapter cannot replace the stored configuration.
+    same_adapter = {**old_form, 'adapter': 'line-omni', 'adapter_config': {}}
+    status, body = await management(client, 'PUT', f'{BOTS}/{uuid}', json=same_adapter)
+    assert status == 409 and body['code'] == 'bot_changed', body
+    assert await stored_bot(engine, uuid) == upgraded
+
+    # A fresh tab can intentionally switch platforms using the ordinary editor.
+    status, body = await management(client, 'PUT', f'{BOTS}/{uuid}', json={**old_form, 'expected_adapter': 'line-omni'})
+    assert status == 200, body
+    assert (await stored_bot(engine, uuid))['adapter'] == 'LINE'
+    assert (await ap.platform_mgr.get_bot_by_uuid(context(), uuid)).bot_entity.adapter == 'LINE'
 
 
 @pytest.mark.asyncio
@@ -453,6 +509,13 @@ async def test_apply_failure_reports_actual_restore_outcome(line_stack, monkeypa
         assert runtime.bot_entity.adapter == 'LINE'
         await run_line_turn(ap, client, runtime, PERSON, 'after-restore')
         assert replies == [(TOKEN, 'reply-after-restore', ['test answer to after-restore'])]
+        status, body = await upgrade(client, uuid, detail['updated_at'])
+        assert status == 409 and body['code'] == 'bot_changed', body
+        current = await bot_detail(client, uuid)
+        assert current['updated_at'] != detail['updated_at']
+        monkeypatch.setattr(RuntimeBot, 'run', run)
+        status, body = await upgrade(client, uuid, current['updated_at'])
+        assert status == 200 and body['data']['status'] == 'upgraded', body
     else:
         assert runtime is None
         probe = webhook_body()

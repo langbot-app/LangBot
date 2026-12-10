@@ -30,6 +30,9 @@ from langbot.pkg.platform.adapters.line.message_converter import LineMessageConv
 from langbot.pkg.platform.adapters.line.platform_api import PLATFORM_API_MAP
 from langbot.pkg.platform.adapters.line.types import ADAPTER_NAME, MAX_MESSAGES_PER_REQUEST
 
+if typing.TYPE_CHECKING:
+    from langbot.pkg.platform.botmgr import RuntimeBot
+
 
 class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatformAdapter):
     """LINE Messaging API adapter in unified webhook mode."""
@@ -43,6 +46,7 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
     event_converter: LineEventConverter = LineEventConverter()
 
     _progress_attempted: dict[tuple[str, str], bool] = pydantic.PrivateAttr(default_factory=dict)
+    _line_legacy_upgraded: bool = pydantic.PrivateAttr(default=False)
 
     config: dict
     config_secret: str = ''
@@ -77,6 +81,9 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
             message_converter=LineMessageConverter(),
             event_converter=LineEventConverter(bot_account_id=bot_account_id, blob_api=blob_api),
         )
+
+    def bind_runtime(self, runtime: RuntimeBot) -> None:
+        self._line_legacy_upgraded = runtime.bot_entity.line_legacy_upgraded is True
 
     def set_bot_uuid(self, bot_uuid: str):
         self.bot_uuid = bot_uuid
@@ -146,6 +153,15 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
     ) -> platform_events.MessageResult:
         source = await LineEventConverter.yiri2target(message_source)
         self._reserve_progress(source)
+        if (
+            self._line_legacy_upgraded
+            and any(isinstance(part, platform_message.Voice) for part in message)
+            and any(isinstance(part, platform_message.Plain) and part.text for part in message)
+        ):
+            # The legacy reply sent the text in a mixed TTS reply and skipped Voice.
+            message = platform_message.MessageChain(
+                [part for part in message if not isinstance(part, platform_message.Voice)]
+            )
         messages = await self.message_converter.yiri2target(message)
         reply_token = str(getattr(source, 'reply_token', '') or '')
         chat_id = _source_chat_id(source) or str(getattr(message_source, 'chat_id', '') or '')

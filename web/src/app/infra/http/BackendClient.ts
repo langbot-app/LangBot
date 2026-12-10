@@ -1061,7 +1061,7 @@ export class BackendClient extends BaseHttpClient {
 
   public updateBot(
     uuid: string,
-    bot: Partial<Bot> & { expected_adapter?: 'LINE' },
+    bot: Partial<Bot> & { expected_adapter?: Bot['adapter'] },
   ): Promise<object> {
     return this.put(`/api/v1/platform/bots/${uuid}`, bot);
   }

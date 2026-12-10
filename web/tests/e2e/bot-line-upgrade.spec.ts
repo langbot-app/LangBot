@@ -183,7 +183,7 @@ test('a saved LINE bot can upgrade in a Workspace without historical upgrade che
   ]);
 });
 
-test('unsaved edits block upgrade and an ordinary save checks the saved legacy adapter', async ({
+test('unsaved edits block upgrade and ordinary saves check their saved adapter', async ({
   page,
 }) => {
   const bot = await setup(page);
@@ -229,7 +229,7 @@ test('unsaved edits block upgrade and an ordinary save checks the saved legacy a
   await token.fill('updated-token');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => saved.length).toBe(2);
-  expect(saved[1]).not.toHaveProperty('expected_adapter');
+  expect(saved[1]).toMatchObject({ expected_adapter: 'line-omni' });
 });
 
 test('a stale confirmation displays the conflict and leaves the legacy editor in place', async ({
@@ -261,6 +261,145 @@ test('a stale confirmation displays the conflict and leaves the legacy editor in
   await expect(page.locator('input[name="channel_access_token"]')).toHaveValue(
     'fixture-token',
   );
+});
+
+const afterRollback = '2026-12-10T06:10:13.100200';
+const rollbackResponse = {
+  status: 503,
+  json: {
+    code: 'line_upgrade_failed',
+    msg: 'LINE upgrade failed. The previous settings and runtime state were restored.',
+    data: { configuration_restored: true, runtime_restored: true },
+  },
+};
+
+test('a rolled-back upgrade refreshes the saved revision before confirming again', async ({
+  page,
+}) => {
+  const bot = await setup(page);
+  const submitted: unknown[] = [];
+  let refreshStarted = false;
+  let finishRefresh!: () => void;
+  const pendingRefresh = new Promise<void>((resolve) => {
+    finishRefresh = resolve;
+  });
+  await page.route(botPath, async (route) => {
+    if (submitted.length === 1 && route.request().method() === 'GET') {
+      refreshStarted = true;
+      await pendingRefresh;
+    }
+    await route.fallback();
+  });
+  await page.route(botPath + '/upgrade-line', (route) => {
+    submitted.push(route.request().postDataJSON());
+    if (submitted.length === 1) {
+      bot.updated_at = afterRollback;
+      return route.fulfill(rollbackResponse);
+    }
+    bot.adapter = 'line-omni';
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          status: 'upgraded',
+          uuid: bot.uuid,
+          adapter: bot.adapter,
+          enabled: bot.enable,
+        },
+      },
+    });
+  });
+
+  await page.goto(botUrl);
+  await expect(page.locator('input[name="channel_access_token"]')).toHaveValue(
+    'fixture-token',
+  );
+  await page.getByRole('button', { name: 'Upgrade LINE adapter' }).click();
+  const dialog = page.getByRole('alertdialog');
+  const confirm = dialog.getByRole('button', {
+    name: 'Upgrade to event-driven LINE',
+  });
+  await confirm.click();
+  try {
+    await expect.poll(() => refreshStarted).toBe(true);
+    await expect(confirm).toBeDisabled();
+    expect(submitted).toEqual([{ expected_updated_at: updatedAt }]);
+  } finally {
+    finishRefresh();
+  }
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(
+    page.getByText('LINE adapter upgraded', { exact: true }),
+  ).toBeVisible();
+  expect(submitted).toEqual([
+    { expected_updated_at: updatedAt },
+    { expected_updated_at: afterRollback },
+  ]);
+});
+
+test('refresh failure blocks the stale revision and allows refreshing the settings again', async ({
+  page,
+}) => {
+  const bot = await setup(page);
+  const submitted: unknown[] = [];
+  let refreshes = 0;
+  await page.route(botPath, (route) => {
+    if (submitted.length > 0 && route.request().method() === 'GET') {
+      refreshes += 1;
+      if (refreshes === 1) {
+        return route.fulfill({
+          status: 503,
+          json: { code: 'internal_error' },
+        });
+      }
+    }
+    return route.fallback();
+  });
+  await page.route(botPath + '/upgrade-line', (route) => {
+    submitted.push(route.request().postDataJSON());
+    bot.updated_at = afterRollback;
+    return route.fulfill(rollbackResponse);
+  });
+
+  await page.goto(botUrl);
+  await expect(page.locator('input[name="channel_access_token"]')).toHaveValue(
+    'fixture-token',
+  );
+  const upgrade = page.getByRole('button', { name: 'Upgrade LINE adapter' });
+  await upgrade.click();
+  const dialog = page.getByRole('alertdialog');
+  const confirm = dialog.getByRole('button', {
+    name: 'Upgrade to event-driven LINE',
+  });
+  await confirm.click();
+  await expect(dialog.getByRole('alert')).toContainText(
+    'Refresh them before retrying the upgrade.',
+  );
+  await expect(confirm).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  const configuration = page.getByRole('tab', {
+    name: 'Configuration',
+    exact: true,
+  });
+  const logs = page.getByRole('tab', { name: 'Logs', exact: true });
+  await configuration.press('ArrowRight');
+  await expect(logs).toHaveAttribute('aria-selected', 'true');
+  await logs.press('ArrowLeft');
+  await expect(configuration).toHaveAttribute('aria-selected', 'true');
+  await upgrade.click();
+  const refresh = dialog.getByRole('button', { name: 'Refresh', exact: true });
+  await refresh.click();
+  await expect(confirm).toBeEnabled();
+  expect(submitted).toEqual([{ expected_updated_at: updatedAt }]);
+
+  await confirm.click();
+  await expect
+    .poll(() => submitted)
+    .toEqual([
+      { expected_updated_at: updatedAt },
+      { expected_updated_at: afterRollback },
+    ]);
 });
 
 test('the LINE upgrade action is hidden from read-only Workspace members', async ({

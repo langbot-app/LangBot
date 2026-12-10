@@ -98,6 +98,8 @@ export default function BotDetailContent({ id }: { id: string }) {
   const sessionMonitorRef = useRef<BotSessionMonitorHandle>(null);
   const botFormRef = useRef<BotFormHandle>(null);
   const [botFormKey, setBotFormKey] = useState(0);
+  const [lineUpgradeRefreshRequired, setLineUpgradeRefreshRequired] =
+    useState(false);
 
   useEffect(() => {
     const adapterName = bot?.adapter;
@@ -183,6 +185,15 @@ export default function BotDetailContent({ id }: { id: string }) {
     // Re-sync the saved adapter, revision and enabled state after a form save.
     void refreshBot().catch(() => {});
     refreshBots();
+  }
+
+  async function refreshBotAfterLineRollback() {
+    try {
+      await refreshBot();
+      setLineUpgradeRefreshRequired(false);
+    } catch {
+      setLineUpgradeRefreshRequired(true);
+    }
   }
 
   function handleLineUpgraded(adapter: 'line-omni', enabled: boolean) {
@@ -347,6 +358,8 @@ export default function BotDetailContent({ id }: { id: string }) {
                   updatedAt={bot.updated_at}
                   formDirty={formDirty}
                   disabled={isTogglingEnable}
+                  refreshRequired={lineUpgradeRefreshRequired}
+                  onRefreshAfterRollback={refreshBotAfterLineRollback}
                   onUpgraded={handleLineUpgraded}
                 />
               )}

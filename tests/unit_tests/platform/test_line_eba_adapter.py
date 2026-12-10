@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import pathlib
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -423,6 +424,40 @@ async def test_reply_uses_reply_token_then_falls_back_to_push():
     adapter.bot = DummyMessagingApi(fail_reply=True)
     await adapter.reply_message(event, chain)
     assert adapter.bot.push_requests[0].to == 'U-user-1'
+
+
+@pytest.mark.asyncio
+async def test_migrated_line_replies_with_text_when_tts_adds_voice():
+    adapter = build_adapter()
+    adapter.bind_runtime(SimpleNamespace(bot_entity=SimpleNamespace(line_legacy_upgraded=True)))
+    adapter.bot = DummyMessagingApi()
+    event = await LineEventConverter().target2yiri(parse_events(webhook_body(message_event()))[0])
+    voice = platform_message.Voice(base64='data:audio/mpeg;base64,ZXhhbXBsZQ==')
+    chain = platform_message.MessageChain([platform_message.Plain(text='pong'), voice])
+
+    result = await adapter.reply_message(event, chain)
+
+    assert result.raw == {'sent': 1}
+    assert [part.text for part in adapter.bot.reply_requests[0].messages] == ['pong']
+    assert adapter.bot.push_requests == []
+    assert list(chain)[1] == voice
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('migrated', 'text'), [(False, 'pong'), (True, '')])
+async def test_voice_reply_still_raises_when_legacy_fallback_does_not_apply(migrated, text):
+    adapter = build_adapter()
+    adapter.bind_runtime(SimpleNamespace(bot_entity=SimpleNamespace(line_legacy_upgraded=migrated)))
+    adapter.bot = DummyMessagingApi()
+    event = await LineEventConverter().target2yiri(parse_events(webhook_body(message_event()))[0])
+    chain = platform_message.MessageChain([platform_message.Voice()])
+    if text:
+        chain.append(platform_message.Plain(text=text))
+
+    with pytest.raises(NotSupportedError, match='line_unsupported_component:Voice'):
+        await adapter.reply_message(event, chain)
+    assert adapter.bot.reply_requests == []
+    assert adapter.bot.push_requests == []
 
 
 @pytest.mark.asyncio

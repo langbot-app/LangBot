@@ -12,6 +12,8 @@ icon: "/images/platforms/line.svg"
 
 LangBot 会保留机器人 ID、Webhook 地址、已保存的 Channel Access Token 和 Channel Secret、启用状态、路由规则和消息策略。切换适配器期间，已启用的机器人可能短暂停止收发。历史记录仍归属于同一个机器人。LangBot 会重置内存中的活跃对话，模型在下一轮能否接续此前的上下文取决于所配置的对话或 Agent 及其 Runner。
 
+原地升级后，消息路由过滤器仍使用旧版的群名、适配器名、消息 ID 和时间戳。回复同时包含文字与合成语音时，LINE 会收到其中的文字。若升级前已打开机器人编辑页，请重新加载后再保存。
+
 新版适配器还会发出群成员变动等 LINE 事件。Agent 和工作流现有的通配路由可能匹配这些事件。
 
 对于已启用的机器人，先在 LINE Developers 控制台点击 **Verify**，检查现有 Webhook 是否接受回调。然后在 LINE 中发送消息并确认收到回复，以验证消息处理和出站发送。

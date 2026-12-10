@@ -885,9 +885,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     httpClient
       .updateBot(initBotId, {
         ...updateBot,
-        ...(savedAdapter.current === 'LINE'
-          ? { expected_adapter: 'LINE' }
-          : {}),
+        ...(savedAdapter.current && { expected_adapter: savedAdapter.current }),
       })
       .then(() => {
         savedAdapter.current = updateBot.adapter;

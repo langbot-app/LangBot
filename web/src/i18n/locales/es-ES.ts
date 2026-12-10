@@ -2193,6 +2193,8 @@ const esES = {
       unsavedChanges: 'Guarda o descarta tus cambios antes de actualizar.',
       success: 'Adaptador de LINE actualizado',
       error: 'No se pudo actualizar el adaptador de LINE',
+      refreshFailed:
+        'No se pudo actualizar la configuración del bot. Vuelve a cargarla antes de reintentar la actualización.',
     },
     legacyAdapters: 'Adaptadores heredados',
     legacyAdapterBadge: 'Heredado',

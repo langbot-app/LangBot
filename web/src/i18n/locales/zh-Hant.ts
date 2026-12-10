@@ -2038,6 +2038,8 @@ const zhHant = {
       unsavedChanges: '請先儲存或捨棄尚未儲存的變更。',
       success: 'LINE 適配器已升級',
       error: '無法升級 LINE 適配器',
+      refreshFailed:
+        '無法重新載入已儲存的機器人設定。請先重新載入設定，再重試升級。',
     },
     legacyAdapters: '舊版適配器',
     legacyAdapterBadge: '過時',

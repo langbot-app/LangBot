@@ -21,6 +21,8 @@ interface LineAdapterUpgradeProps {
   updatedAt?: string;
   formDirty: boolean;
   disabled: boolean;
+  refreshRequired: boolean;
+  onRefreshAfterRollback: () => Promise<void>;
   onUpgraded: (adapter: 'line-omni', enabled: boolean) => void;
 }
 
@@ -29,24 +31,42 @@ export default function LineAdapterUpgrade({
   updatedAt,
   formDirty,
   disabled,
+  refreshRequired,
+  onRefreshAfterRollback,
   onUpgraded,
 }: LineAdapterUpgradeProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [upgrading, setUpgrading] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  async function upgrade() {
-    if (!updatedAt || disabled || formDirty || upgrading) return;
-    setUpgrading(true);
+  async function submit() {
+    if (disabled || formDirty || busy) return;
+    setBusy(true);
     try {
+      if (refreshRequired) {
+        await onRefreshAfterRollback();
+        return;
+      }
+      if (!updatedAt) return;
       const result = await httpClient.upgradeLegacyLineBot(botId, updatedAt);
       toast.success(t('bots.lineUpgrade.success'));
       setOpen(false);
       onUpgraded(result.adapter, result.enabled);
     } catch (error) {
       showBotError(error, t('bots.lineUpgrade.error'), t);
+      const failure = error as {
+        code?: string;
+        data?: { configuration_restored?: boolean; runtime_restored?: boolean };
+      } | null;
+      if (
+        failure?.code === 'line_upgrade_failed' &&
+        failure.data?.configuration_restored === true &&
+        failure.data.runtime_restored === true
+      ) {
+        await onRefreshAfterRollback();
+      }
     } finally {
-      setUpgrading(false);
+      setBusy(false);
     }
   }
 
@@ -54,7 +74,7 @@ export default function LineAdapterUpgrade({
     <AlertDialog
       open={open}
       onOpenChange={(next) => {
-        if (!upgrading) setOpen(next);
+        if (!busy) setOpen(next);
       }}
     >
       <AlertDialogTrigger asChild>
@@ -78,20 +98,25 @@ export default function LineAdapterUpgrade({
             {t('bots.lineUpgrade.unsavedChanges')}
           </p>
         )}
+        {refreshRequired && !busy && (
+          <p role="alert" className="text-sm text-muted-foreground">
+            {t('bots.lineUpgrade.refreshFailed')}
+          </p>
+        )}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={upgrading}>
+          <AlertDialogCancel disabled={busy}>
             {t('common.cancel')}
           </AlertDialogCancel>
           <Button
             type="button"
-            onClick={upgrade}
-            disabled={!updatedAt || disabled || formDirty || upgrading}
-            aria-busy={upgrading}
+            onClick={submit}
+            disabled={
+              (!updatedAt && !refreshRequired) || disabled || formDirty || busy
+            }
+            aria-busy={busy}
           >
-            {upgrading && (
-              <Loader2 className="animate-spin" aria-hidden="true" />
-            )}
-            {t('bots.lineUpgrade.confirm')}
+            {busy && <Loader2 className="animate-spin" aria-hidden="true" />}
+            {t(refreshRequired ? 'common.refresh' : 'bots.lineUpgrade.confirm')}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
