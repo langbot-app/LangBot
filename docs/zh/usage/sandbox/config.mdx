@@ -152,6 +152,10 @@ E2B 不需要本机 Docker 或 Nsjail，每次执行都走远程沙箱。
 
 LangBot Cloud 使用 E2B 后端时，工作区可以填写自己的 API Key，以及使用 HTTPS 的公网 API 地址（默认 `https://api.e2b.app`）和沙箱代理地址（默认 `https://sandbox.e2b.app`，自建如 CubeSandbox 可覆盖）。设置页显示工作区是否已保存自己的 Key，测试连接使用工作区凭据。更换凭据后，重新获取全局 Box 即可用新连接启动会话。使用工作区自有 E2B 账号的沙箱沿用实例 `box.local.profile` 的默认配置（`default` profile 可联网）；平台托管沙箱仍保持断网。
 
+<Note>
+**LangBot Cloud 平台沙箱计费规则**：当工作区未配置自有 E2B 凭据、由平台提供托管沙箱（CubeSandbox）时，系统按沙箱实际运行时长**按秒**根据 **vCPU 与固定配比内存**（默认 1C:2G，具体配比与单价由 LangBot Space 后台统一下发）从工作区所有者的 Space 积分中扣除。启动新平台沙箱前会校验最低积分余额，首个计费窗口受最低计费时长约束，后续连续分段按实际秒数结算。工作区使用自有 E2B 凭据（BYO）以及开源自部署实例均不计量、不扣费。
+</Note>
+
 ## 纯网络传输与升级说明
 
 Core 与 Box 之间仅通过认证后的网络 RPC 传输文件（输入附件、显式导出产物、Skill 包与草稿），不再支持 Core/Box 共享目录、任意 `host_path` 挂载、MCP stdio `host_path` 或 `local_mounts`。

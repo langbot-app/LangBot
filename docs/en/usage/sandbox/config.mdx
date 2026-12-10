@@ -152,6 +152,10 @@ E2B doesn't need Docker or Nsjail on the host — every execution goes through t
 
 When a LangBot Cloud deployment uses E2B, a workspace can supply its own API key and public HTTPS API (`https://api.e2b.app` by default) and sandbox proxy (`https://sandbox.e2b.app` by default, or custom endpoints such as CubeSandbox) URLs. The settings page shows whether the workspace has saved its own key. Testing a connection uses the workspace credentials. After changing credentials, acquire the global Box again to start a session with the new connection. A sandbox that runs on the workspace's own E2B account uses the instance `box.local.profile` defaults (the `default` profile allows network access); platform-managed sandboxes stay offline.
 
+<Note>
+**LangBot Cloud Sandbox Billing Rules**: When a workspace uses platform-managed sandboxes (CubeSandbox) without supplying its own E2B credentials, compute usage is billed **per second** by **vCPU and fixed-ratio memory** (default 1 vCPU : 2 GiB; ratio and unit rates are configured centrally in LangBot Space) from the Workspace Owner's Space credits. Launching a new platform sandbox requires meeting the minimum credit balance threshold, and the minimum charge duration applies only to the initial billing window (continuation slices settle actual elapsed seconds). BYO workspace credentials and self-hosted open-source deployments are never metered or billed.
+</Note>
+
 ## Network-Only Transfer and Upgrades
 
 Core and Box transfer all files (attachments, explicit output exports, Skill packages and drafts) exclusively over authenticated network RPC. Shared Core/Box directories, arbitrary `host_path` mounts, MCP stdio `host_path`, and `local_mounts` are no longer supported.
