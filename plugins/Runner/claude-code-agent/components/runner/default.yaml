@@ -173,6 +173,20 @@ spec:
         field: advanced-settings
         operator: eq
         value: true
+    - name: local-output-files-enabled
+      label:
+        en_US: Return local output files
+        zh_Hans: 回传本地生成的文件
+      description:
+        en_US: Let Claude select files from this run's output directory for delivery.
+        zh_Hans: 允许 Claude 选择本轮输出目录中的文件并回传。
+      type: boolean
+      required: false
+      default: true
+      show_if:
+        field: location
+        operator: eq
+        value: local
     - name: mcp-bridge-transport
       label:
         en_US: MCP Bridge Transport

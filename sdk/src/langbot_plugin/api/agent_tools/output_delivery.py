@@ -1,0 +1,161 @@
+"""Register current-run files and deliver their handles on successful completion."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import uuid
+from typing import NamedTuple
+
+from langbot_plugin.api.entities.builtin.provider.message import Message
+from langbot_plugin.api.entities.builtin.runner import RunnerResult
+
+
+MAX_FILE_BYTES = 10 * 1024 * 1024
+
+
+class _RegisteredFile(NamedTuple):
+    name: str
+    mime_type: str
+    digest: str
+    size: int
+    file_id: str
+
+
+class RunOutputDelivery:
+    def __init__(self):
+        self.registered: dict[str, _RegisteredFile] = {}
+        self.failed_names: set[str] = set()
+        self.closed = False
+        self.lock = asyncio.Lock()
+
+    @staticmethod
+    def available(ctx):
+        capabilities = getattr(getattr(ctx, "context", None), "available_apis", None)
+        if not getattr(capabilities, "run_outputs", False):
+            return False
+        return ctx.delivery.automatic_reply or bool(
+            ctx.delivery.reply_target
+            and any(
+                tool.tool_name == "event_reply"
+                and (not tool.operations or "call" in tool.operations)
+                for tool in ctx.resources.tools
+            )
+        )
+
+    async def _register_bytes(self, api, run_id, source, filename, mime_type, content):
+        """The caller holds the run lock for the read and registration."""
+        if self.closed:
+            raise ValueError("File selection has ended")
+        if not isinstance(content, bytes) or len(content) > MAX_FILE_BYTES:
+            raise ValueError("Output files must be bytes within 10 MiB")
+        digest = hashlib.sha256(content).hexdigest()
+        previous = self.registered.get(source)
+        if previous:
+            if (previous.name, previous.mime_type, previous.digest) != (
+                filename,
+                mime_type,
+                digest,
+            ):
+                raise ValueError("The selected file changed after registration")
+            return previous.file_id
+        if (
+            len(self.registered) >= 100
+            or sum(item.size for item in self.registered.values()) + len(content)
+            > 50 * 1024 * 1024
+        ):
+            raise ValueError("Run output limit reached (100 files or 50 MiB)")
+        upload_id = str(
+            uuid.uuid5(uuid.NAMESPACE_URL, f"langbot:output:{run_id}:{source}")
+        )
+        try:
+            file = await api.register_run_output(
+                filename, content, mime_type=mime_type, upload_id=upload_id
+            )
+        except Exception:
+            self.failed_names.add(source)
+            raise
+        self.registered[source] = _RegisteredFile(
+            filename, mime_type, digest, len(content), file.id
+        )
+        self.failed_names.discard(source)
+        return file.id
+
+    async def seal(self):
+        """Finish an admitted registration and prevent further file selection."""
+        async with self.lock:
+            self.closed = True
+
+    @property
+    def file_ids(self):
+        return [item.file_id for item in self.registered.values()]
+
+    async def finish(self, ctx, events, *, error_prefix="runner"):
+        pending = []
+        stream_text = ""
+        async for event in events:
+            kind = event.type
+            # Several Runners record their upstream session immediately after the final message.
+            # Keep those frames ordered while waiting for successful completion to attach the handles.
+            if pending and kind == "state.updated":
+                pending.append(event)
+                continue
+            if pending and kind != "run.completed":
+                for frame in pending:
+                    yield frame
+                pending.clear()
+            if kind == "message.delta":
+                chunk = event.data.get("chunk") or {}
+                stream_text = chunk.get("all_content") or stream_text + (
+                    chunk.get("content") or ""
+                )
+            if (
+                kind == "message.completed"
+                and self.registered
+                and ctx.delivery.automatic_reply
+            ):
+                pending.append(event)
+                continue
+            if kind == "run.completed":
+                await self.seal()
+                if self.failed_names:
+                    for frame in pending[1:]:
+                        yield frame
+                    yield RunnerResult.run_failed(
+                        ctx.run_id,
+                        error="A selected output file could not be registered.",
+                        code=f"{error_prefix}.output_registration_failed",
+                        retryable=False,
+                    )
+                    return
+                ids = self.file_ids
+                if ids and ctx.delivery.automatic_reply:
+                    if pending:
+                        pending[0].data["file_ids"] = ids
+                        for frame in pending:
+                            yield frame
+                        pending.clear()
+                    else:
+                        yield RunnerResult.message_completed(
+                            ctx.run_id,
+                            Message(role="assistant", content=stream_text),
+                            file_ids=ids,
+                            sequence=event.sequence,
+                        )
+                        if event.sequence is not None:
+                            event = event.model_copy(
+                                update={"sequence": event.sequence + 1}
+                            )
+                elif ids:
+                    # The reply may already have reached the platform if the acknowledgement is lost.
+                    try:
+                        await ctx.reply_files(ids)
+                    except Exception:
+                        yield RunnerResult.run_failed(
+                            ctx.run_id,
+                            error="Output registered, but file reply was not confirmed.",
+                            code=f"{error_prefix}.output_delivery_unconfirmed",
+                            retryable=False,
+                        )
+                        return
+            yield event

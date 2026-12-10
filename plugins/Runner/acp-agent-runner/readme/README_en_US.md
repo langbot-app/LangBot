@@ -407,3 +407,8 @@ nsjail/cgroup policy, not the separate Box managed-process quota.
   installation-owned credentials. These are functional prerequisites, separate
   from certification, signing, and two-Workspace live acceptance. Do not relax
   global Box policy or use unreviewed automatic installers to satisfy them.
+
+
+With `location=local`, ordinary document attachments are copied from their authorized run references into the ACP working directory. The first prompt lists their real local paths. A file too large for the original embedded prompt can still be opened by a local script. Images and audio keep their ACP prompt formats.
+
+Local file delivery is enabled by default. To send a result, write it in the **current run's output directory** shown in the prompt and call `deliver_output_file` with its filename. The runner sends selected files only after a successful ACP turn and uses the original conversation's reply permission. Output delivery needs an enabled LangBot asset bridge, a compatible Core and SDK, and permission to reply. Use a trusted or isolated ACP execution environment. Set `local-output-files-enabled=false` to disable both staging incoming documents and returning local files. Remote SSH and daemon modes retain their existing prompt inputs.

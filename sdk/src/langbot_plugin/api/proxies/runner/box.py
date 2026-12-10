@@ -1,5 +1,7 @@
 """Box APIs bound to the current authorized invocation."""
 
+import base64
+
 from langbot_plugin.api.entities.builtin.runner.box import (
     BoxStatus,
     BoxSession,
@@ -12,10 +14,14 @@ from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Ac
 class RunnerBoxAPIMixin:
     async def _box_call(self, rpc_action, **data):
         options = {}
-        if rpc_action in {Action.READ_RUN_FILE, Action.COMMIT_RUN_FILES}:
+        if rpc_action in {
+            Action.READ_RUN_FILE,
+            Action.COMMIT_RUN_FILES,
+        } and not self._context_api_enabled("run_outputs"):
             self._require_context_api("box")
         if rpc_action in {
             Action.EXPORT_BOX_FILES,
+            Action.REGISTER_RUN_OUTPUT,
             Action.READ_RUN_FILE,
             Action.COMMIT_RUN_FILES,
         }:
@@ -63,6 +69,24 @@ class RunnerBoxAPIMixin:
             BoxFile.model_validate({**item, "warning": result.get("warning")})
             for item in result["items"]
         ]
+
+    async def register_run_output(
+        self, filename: str, content: bytes, *, mime_type: str, upload_id: str
+    ) -> BoxFile:
+        """Register output bytes; retry the same file with the same upload ID."""
+        self._require_context_api("run_outputs")
+        if not isinstance(content, bytes) or len(content) > 10 * 1024 * 1024:
+            raise ValueError("Run output must be bytes within 10 MiB")
+        result = await self._box_call(
+            Action.REGISTER_RUN_OUTPUT,
+            filename=filename,
+            content_base64=base64.b64encode(content).decode("ascii"),
+            mime_type=mime_type,
+            upload_id=upload_id,
+        )
+        return BoxFile.model_validate(
+            self._expect_key(result, "file", Action.REGISTER_RUN_OUTPUT)
+        )
 
     async def read_run_file(
         self,

@@ -42,7 +42,7 @@ UPLOAD_ID = 'd8a61b32-e26b-43dd-a6ae-975ad2395c54'
 JWT_SECRET = 'fixture-n8n-jwt-secret-for-hs256-protocol'
 
 
-def probe_mcp(server, log=None, *, question=False):
+def probe_mcp(server, log=None, *, question=False, output_filename=None):
     headers = pairs(server.get('http_headers') or server.get('headers', {}))
     env = pairs(server.get('env', {}))
     http = 'url' in server
@@ -120,6 +120,12 @@ def probe_mcp(server, log=None, *, question=False):
         )
         assert initialized['protocolVersion']
         call(None, 'notifications/initialized', {})
+        if output_filename is not None:
+            tool = 'deliver_output_file'
+            assert tool in {item['name'] for item in call(2, 'tools/list', {})['tools']}
+            result = call(3, 'tools/call', {'name': tool, 'arguments': {'filename': output_filename}})
+            assert not result.get('isError'), result
+            return 'Workbook ready'
         tool = 'ask_user_question' if question else 'langbot_history_page'
         assert tool in {item['name'] for item in call(2, 'tools/list', {})['tools']}
         arguments = {'questions': [{'id': 'color', 'question': 'Choose fixture color'}]} if question else {'limit': 20}
@@ -131,6 +137,19 @@ def probe_mcp(server, log=None, *, question=False):
         items = result['structuredContent']['items']
         seed = next(item['content'] for item in items if item['role'] == 'user' and item['content'] == 'history-seed')
         return f'{tool}:{seed}'
+
+
+def return_workbook(prompt, server, log):
+    # Executed as a CLI script; the workbook fixture is its sibling.
+    from codex_order_app_server import summarize
+
+    entries = json.loads(next(line for line in prompt.splitlines() if line.startswith('[{') and '"path"' in line))
+    source = Path(next(item['path'] for item in entries if item.get('path')))
+    prefix = 'LangBot output directory: '
+    directory = Path(json.loads(next(line[len(prefix) :] for line in prompt.splitlines() if line.startswith(prefix))))
+    result = directory / 'summary.xlsx'
+    summarize(source, result)
+    return probe_mcp(server, log, output_filename=result.name)
 
 
 def emit(payload):
@@ -281,6 +300,8 @@ def run_rpc(mode, log):
                 emit({'jsonrpc': '2.0', 'id': seq, 'error': {'code': -32000, 'message': 'SIM_FAIL'}})
                 continue
             answer = f'{mode.upper()}_SIM_OK {session}'
+            if mode == 'acp' and Path(log).name == 'workbook.jsonl':
+                answer = return_workbook(prompt, server, log)
             answer += steering(prompt, log)
             if mode == 'acp' and 'PERMISSION_PROBE' in prompt:
                 result = request_host(
@@ -422,6 +443,8 @@ def run_claude(log, argv):
     answer = f'CLAUDE_SIM_OK {session}' + steering(prompt, log)
     if 'QUESTION_PROBE' in prompt:
         answer += ' ' + probe_mcp(server, log, question=True)
+    if Path(log).name == 'workbook.jsonl':
+        answer = return_workbook(prompt, server, log)
     if 'MCP_PROBE' in prompt:
         answer += ' ' + probe_mcp(server, log)
     emit(

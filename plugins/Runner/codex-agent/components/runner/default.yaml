@@ -273,6 +273,20 @@ spec:
         field: advanced-settings
         operator: eq
         value: true
+    - name: local-output-files-enabled
+      label:
+        en_US: Deliver local Codex output files
+        zh_Hans: 回传 Codex 本地输出文件
+      description:
+        en_US: Allow Codex to return files it explicitly selects from its local output directory. Requires LangBot tools and run output permission. Use OS isolation for mutually untrusted workspaces.
+        zh_Hans: 允许 Codex 从本次运行的本地输出目录选取文件回传。需要启用 LangBot 工具并取得本轮输出授权。互不信任的工作区应通过操作系统隔离。
+      type: boolean
+      required: false
+      default: true
+      show_if:
+        field: location
+        operator: eq
+        value: local
     - name: mcp-bridge-transport
       label:
         en_US: MCP Bridge Transport

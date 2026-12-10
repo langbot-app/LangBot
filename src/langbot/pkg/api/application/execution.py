@@ -13,6 +13,7 @@ import inspect
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
+from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.entities.io.context import InstallationBinding
 from langbot_plugin.entities.io.resp import ActionResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel, TypeAdapter, ValidationError, create_model
@@ -570,6 +571,19 @@ EXECUTION_OPERATIONS = (
         'export_box_files', _input('ExecutionExportBoxInput', paths=(list[str] | None, None)), ItemsOutput, 'run', True
     ),
     ExecutionOperation(
+        'register_run_output',
+        _input(
+            'ExecutionRegisterRunOutputInput',
+            filename=(Annotated[str, Field(min_length=1, max_length=255)], ...),
+            content_base64=(Annotated[str, Field(max_length=4 * ((10 * 1024 * 1024 + 2) // 3))], ...),
+            mime_type=(Annotated[str, Field(min_length=1, max_length=255)], 'application/octet-stream'),
+            upload_id=(Annotated[str, Field(pattern=r'^[A-Za-z0-9_.-]{1,128}$')], ...),
+        ),
+        _output('ExecutionRegisterRunOutputOutput', file=(Object, ...)),
+        'run',
+        True,
+    ),
+    ExecutionOperation(
         'read_run_file',
         _input(
             'ExecutionReadRunFileInput',
@@ -823,6 +837,9 @@ EXECUTION_OPERATIONS = (
         True,
     ),
 )
+if not hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT'):
+    EXECUTION_OPERATIONS = tuple(op for op in EXECUTION_OPERATIONS if op.action != 'register_run_output')
+
 _BY_ID = {operation.operation_id: operation for operation in EXECUTION_OPERATIONS}
 
 

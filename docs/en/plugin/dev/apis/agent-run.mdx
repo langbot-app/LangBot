@@ -267,9 +267,14 @@ The Runner owns enablement, acquisition, and reuse policy. Use the [LangBot Box 
 | `await ctx.bind_box(box_id)` | `BoxBinding` | Bind a Workspace Box; returns `box_id`, `outbox`. A run cannot switch Boxes |
 | `await ctx.import_box_attachments(attachment_ids=None)` | `list[BoxFile]` | Import selected input `ref` values, or all inputs; returns sandbox paths |
 | `await ctx.export_box_files(paths)` | `list[BoxFile]` | Register selected absolute sandbox paths as temporary Artifacts; sends no message |
+| `await ctx.register_run_output(filename, content, mime_type=..., upload_id=...)` | `BoxFile` | Register selected output bytes with the live run |
 | `await ctx.read_run_file(file_id, **options)` | `list[dict]` | Read an exported file as bounded text or structured image/PDF content |
 | `await ctx.commit_run_files(file_ids)` | `list[BoxFile]` | Publish exported files to the producer policy's authorized recipient |
 | `await ctx.reply_files(file_ids)` | `Any` | Reply with exported IDs, subject to event reply authorization |
+
+A Runner using its own execution directory can return a file without acquiring a Box. Check `ctx.context.available_apis.run_outputs` before calling this API. Pass the same `upload_id`, filename, media type and bytes when retrying an upload. The returned `id` can be delivered with the existing file reply API. Registration does not send a message or grant permanent access. Each file is limited to 10 MiB.
+
+With the matching SDK and Core, Codex, Claude Code and ACP enable local file delivery by default when the run grants it. Set `local-output-files-enabled` to `false` to disable returning generated files. Local delivery uses the workspace shared by the Runner and its agent process.
 
 `BoxFile` contains `id`, `name`, `type`, `size`, and optional `path`. Exported files additionally include `artifact_id`, `mime_type`, `digest`, `lifecycle` and `expires_at`. The `id` remains a UUID run-local handle; use it for reading, committing and replying. `artifact_id` does not authorize account Artifact API access. Input attachment metadata stays unchanged, and sandbox paths are created only on explicit import. Output handles belong to this run and cannot be sent twice.
 

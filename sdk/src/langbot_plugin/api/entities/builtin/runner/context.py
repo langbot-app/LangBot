@@ -204,6 +204,14 @@ class RunnerContext(pydantic.BaseModel):
         """Export explicitly selected absolute sandbox paths; does not send them."""
         return await self.api.export_box_files(paths)
 
+    async def register_run_output(
+        self, filename: str, content: bytes, *, mime_type: str, upload_id: str
+    ) -> BoxFile:
+        """Register bytes selected for this run without sending a reply."""
+        return await self.api.register_run_output(
+            filename, content, mime_type=mime_type, upload_id=upload_id
+        )
+
     async def read_run_file(self, file_id: str, **options) -> list[dict]:
         """Read a run-owned exported handle using the frozen Box grant."""
         return await self.api.read_run_file(file_id, **options)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import copy
 import fnmatch
 import time
@@ -913,6 +915,7 @@ async def execute_platform_tool(
     tool_name: str,
     parameters: dict[str, typing.Any],
     message_chain: platform_message.MessageChain | None = None,
+    before_delivery: typing.Callable[[], typing.Awaitable[None]] | None = None,
 ) -> typing.Any:
     definition = PLATFORM_TOOLS_BY_NAME.get(tool_name)
     if definition is None:
@@ -939,6 +942,8 @@ async def execute_platform_tool(
             outcome = 'unknown'
             error_detail = ''
             try:
+                if before_delivery is not None:
+                    await before_delivery()
                 result = _execute_mock_platform_tool(definition, context, normalized)
                 if message_chain is not None:
                     result['parameters']['message'] = message_chain.model_dump(mode='json')
@@ -993,7 +998,17 @@ async def execute_platform_tool(
                 on_unsupported='degrade',
                 responders=normalized.get('responders', 'actor'),
             )
+
+        # Bot lookup, source-message lookup and reply policy may all suspend.
+        # Check file delivery after those awaits, at the adapter handoff.
+        async def deliver(method, *args, **kwargs):
+            if before_delivery is not None:
+                await before_delivery()
+            return await method(*args, **kwargs)
+
         api_func = getattr(bot.adapter, definition.api, None)
+        if before_delivery is not None and callable(api_func):
+            api_func = partial(deliver, api_func)
         if reply_via_source:
 
             async def api_func(target_type, target_id, message):
@@ -1002,7 +1017,7 @@ async def execute_platform_tool(
                     chat_id=target_id,
                     message_id=delivery['reply_target']['message_id'],
                 )
-                return await bot.adapter.reply_message(source, message)
+                return await deliver(bot.adapter.reply_message, source, message)
 
         # Some platforms require a one-time event credential instead of an
         # ordinary conversation send. Only pass the Host-frozen event context.
@@ -1010,8 +1025,8 @@ async def execute_platform_tool(
         if definition.name == 'event_reply' and callable(event_reply_handler):
 
             async def api_func(target_type, target_id, message):
-                return await event_reply_handler(
-                    context=context, target_type=target_type, target_id=target_id, message=message
+                return await deliver(
+                    event_reply_handler, context=context, target_type=target_type, target_id=target_id, message=message
                 )
 
         reply_streams = session.get('reply_streams')
@@ -1025,8 +1040,11 @@ async def execute_platform_tool(
 
             async def api_func(target_type, target_id, message):
                 chain = await reply_streams.prepare_reply(message)
+                if chain is None and before_delivery is not None:
+                    await before_delivery()
                 if chain is not None:
-                    return await bot.adapter.reply_message(
+                    return await deliver(
+                        bot.adapter.reply_message,
                         message_source=reply_streams.source,
                         message=chain,
                         quote_origin=reply_streams.policy_query._message_policy.quote_origin,
