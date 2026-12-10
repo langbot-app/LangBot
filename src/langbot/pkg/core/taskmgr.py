@@ -385,7 +385,11 @@ class AsyncTaskManager:
         )
 
     async def wait_all(self):
-        await asyncio.gather(*[t.task for t in self.tasks], return_exceptions=True)
+        tasks = [wrapper.task for wrapper in self.tasks]
+        while tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+            # Work may have been registered while this batch was running.
+            tasks = [wrapper.task for wrapper in self.tasks if not wrapper.task.done()]
 
     def get_all_tasks(self) -> list[TaskWrapper]:
         return self.tasks

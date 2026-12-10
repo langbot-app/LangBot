@@ -35,25 +35,28 @@ def create_detached_task(
     gate_factory = getattr(type(after_commit_manager), 'create_after_commit_gate', None)
     if callable(gate_factory):
         gate = gate_factory(after_commit_manager)
-    task_coro = _wait_for_commit(coro, gate) if gate is not None else coro
-    if workspace_uuid is not None:
-        task_coro = bounded_executor.run_in_blocking_work_scope(
-            task_coro,
-            workspace_uuid,
-        )
-    return task_loop.create_task(task_coro, name=name, context=contextvars.Context())
+    context = contextvars.Context()
+    if gate is None and workspace_uuid is None:
+        return task_loop.create_task(coro, name=name, context=context)
 
+    async def run() -> T:
+        with bounded_executor.blocking_work_scope(workspace_uuid):
+            if gate is not None:
+                try:
+                    await gate
+                except BaseException:
+                    coro.close()
+                    raise
+            return await coro
 
-async def _wait_for_commit(
-    coro: typing.Coroutine[typing.Any, typing.Any, T],
-    gate: asyncio.Future[None],
-) -> T:
-    try:
-        await gate
-    except BaseException:
-        coro.close()
-        raise
-    return await coro
+    def close_cancelled_body(task: asyncio.Task[T]) -> None:
+        # Cancellation before the first loop turn never enters run().
+        if task.cancelled():
+            coro.close()
+
+    task = task_loop.create_task(run(), name=name, context=context)
+    task.add_done_callback(close_cancelled_body, context=context)
+    return task
 
 
 async def run_in_workspace_uow(
