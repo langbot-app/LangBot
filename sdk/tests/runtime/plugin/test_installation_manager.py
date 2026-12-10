@@ -1342,10 +1342,13 @@ async def test_cancelled_remove_finishes_worker_revoke_before_propagating(
     assert handler not in manager.plugin_handlers
     assert runtime.plugin_handler is None
 
+    result = await manager.reconcile_plugin_installations(
+        (PluginInstallationDesiredState(binding=binding, enabled=False),)
+    )
+    assert result["applied"] == []
+    assert result["failed_installations"][0]["error_code"] == "stale_desired_state"
     with pytest.raises(ValueError, match="stale"):
-        await manager.reconcile_plugin_installations(
-            (PluginInstallationDesiredState(binding=binding, enabled=False),)
-        )
+        context.activate_installation_binding(binding)
 
 
 async def test_remove_finishes_state_cleanup_when_handler_close_fails(
@@ -1980,6 +1983,34 @@ async def test_reconcile_revokes_absent_or_old_workers_even_if_artifact_missing(
     assert old_binding not in manager.installation_runtimes
     assert context.is_current_installation_binding(missing_binding)
     assert not context.is_current_installation_binding(old_binding)
+
+
+@pytest.mark.asyncio
+async def test_reconcile_preserves_newer_binding_and_applies_peer(tmp_path):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+    current = _binding(
+        "installation-a", digest, workspace_uuid="workspace-a", revision=2
+    )
+    peer = _binding("installation-b", digest, workspace_uuid="workspace-b")
+    await manager.apply_plugin_installation(
+        current, artifact_package=package, enabled=False
+    )
+    older = current.model_copy(update={"runtime_revision": 1})
+    result = await manager.reconcile_plugin_installations(
+        tuple(
+            PluginInstallationDesiredState(binding=item, enabled=False)
+            for item in (older, peer)
+        )
+    )
+    assert result["applied"] == [peer.installation_uuid]
+    assert result["removed"] == []
+    (failure,) = result["failed_installations"]
+    assert failure["installation_uuid"] == current.installation_uuid
+    assert "desired=(1, 1) runtime=(1, 2)" in failure["message"]
+    assert context.is_current_installation_binding(current)
+    assert context.is_current_installation_binding(peer)
 
 
 def test_registration_capability_is_one_use_and_bound_to_complete_tuple(tmp_path):

@@ -890,7 +890,9 @@ async def test_failed_durable_upgrade_restores_setting_and_runtime_binding():
     app = SimpleNamespace(
         instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
         deployment=SimpleNamespace(mode='cloud'),
-        persistence_mgr=SimpleNamespace(tenant_uow=None, execute_async=AsyncMock()),
+        persistence_mgr=SimpleNamespace(
+            tenant_uow=None, execute_async=AsyncMock(return_value=SimpleNamespace(rowcount=1))
+        ),
         logger=Mock(),
     )
     connector = PluginRuntimeConnector(app, AsyncMock())
@@ -1251,6 +1253,8 @@ async def test_persist_restore_roundtrip_preserves_priority_and_config(plugin_db
     assert restored.install_info == {'_artifact_storage': 'tenant_binary_storage_v1', 'marker': 'old'}
     assert restored.priority == 7
     assert restored.config == {'keep': 'this'}
+    with pytest.raises(RuntimeError, match='changed concurrently'):
+        await connector._restore_installation_snapshot(execution_context, 'author', 'plugin', snapshot, 6)
 
 
 @pytest.mark.asyncio

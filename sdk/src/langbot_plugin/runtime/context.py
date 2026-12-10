@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Literal
 
 from langbot_plugin.runtime.io.controllers.stdio import (
@@ -16,6 +17,10 @@ from langbot_plugin.entities.io.context import (
     RuntimeIdentity,
 )
 from langbot_plugin.runtime.security import WorkspaceDebugTokenStore
+
+
+class StaleInstallationError(ValueError):
+    pass
 
 
 class RuntimeContext:
@@ -378,7 +383,13 @@ class RuntimeContext:
             and binding.runtime_revision > baseline.runtime_revision
         )
         if not is_new_generation and not is_new_revision:
-            raise ValueError("Plugin installation desired state is stale")
+            error = StaleInstallationError(
+                f"Plugin installation desired state is stale: {binding.installation_uuid} "
+                f"desired=({binding.placement_generation}, {binding.runtime_revision}) "
+                f"runtime=({baseline.placement_generation}, {baseline.runtime_revision})"
+            )
+            logging.getLogger(__name__).warning("%s", error)
+            raise error
         return binding
 
     def activate_installation_binding(
