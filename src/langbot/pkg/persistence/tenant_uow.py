@@ -30,6 +30,7 @@ INSTANCE_SETTING = 'langbot.instance_uuid'
 IDENTITY_DIGEST_SETTING = 'langbot.identity_digest'
 DIRECTORY_INSTANCE_SETTING = 'langbot.directory_instance_uuid'
 PUBLIC_MEDIA_KEY_SETTING = 'langbot.public_media_key'
+PUSH_TOKEN_SETTING = 'langbot.push_token'
 
 TENANT_POLICY_NAME = 'langbot_workspace_isolation'
 LOCAL_DIRECTORY_WRITE_POLICY_NAME = 'langbot_workspace_local_directory_write'
@@ -86,6 +87,7 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'knowledge_base_files': 'workspace_uuid',
     'knowledge_base_chunks': 'workspace_uuid',
     'webhooks': 'workspace_uuid',
+    'session_push_webhooks': 'workspace_uuid',
     'monitoring_messages': 'workspace_uuid',
     'monitoring_llm_calls': 'workspace_uuid',
     'monitoring_tool_calls': 'workspace_uuid',
@@ -134,6 +136,7 @@ class PersistenceScopeKind(enum.StrEnum):
     IDENTITY_DISCOVERY = 'identity_discovery'
     DIRECTORY_PROJECTION = 'directory_projection'
     PUBLIC_MEDIA = 'public_media'
+    PUSH_TOKEN = 'push_token'
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -181,6 +184,13 @@ class PersistenceScope:
         return cls(
             PersistenceScopeKind.PUBLIC_MEDIA,
             ((TENANT_SETTING, ''), (PUBLIC_MEDIA_KEY_SETTING, cls._normalize(key, 'public media key'))),
+        )
+
+    @classmethod
+    def push_token(cls, token: str) -> PersistenceScope:
+        return cls(
+            PersistenceScopeKind.PUSH_TOKEN,
+            ((TENANT_SETTING, ''), (PUSH_TOKEN_SETTING, cls._normalize(token, 'push token'))),
         )
 
     @classmethod
@@ -1026,6 +1036,7 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
             IDENTITY_DIGEST_SETTING,
             DIRECTORY_INSTANCE_SETTING,
             PUBLIC_MEDIA_KEY_SETTING,
+            PUSH_TOKEN_SETTING,
         }:
             self._reject_transaction_escape('unknown tenant scope configuration')
         self._require_owner_task()

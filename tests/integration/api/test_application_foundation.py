@@ -80,6 +80,52 @@ async def foundation(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.p0_permissions
 @pytest.mark.contract('permission_workspace_isolation')
+async def test_session_push_workspace_isolation(foundation):
+    from langbot.pkg.api.http.service.session_push import SessionPushService
+    from langbot.pkg.entity.persistence.bot import Bot
+    from langbot.pkg.workspace.errors import WorkspaceNotFoundError
+
+    _, ap, engine = foundation
+    ap.instance_config.data['api'] = {'webhook_prefix': 'https://core.example'}
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(Bot).values(
+                uuid='bot-a',
+                workspace_uuid='workspace-a',
+                name='A',
+                description='',
+                adapter='http_bot',
+                adapter_config={},
+            )
+        )
+    service = SessionPushService(ap)
+    payload = dict(
+        name='CI',
+        session_id='groupmember_4_team_Ada',
+        target_type='group',
+        target_id='member',
+        keywords=[],
+        secret_enabled=True,
+    )
+    row = await service.create(context(), 'bot-a', payload.copy())
+    assert row['target_id'] == 'team'
+    assert row['secret'] and row['url'].startswith('https://core.example/')
+    (viewer,) = await service.list(context(), 'bot-a', row['session_id'], False)
+    assert not viewer['credentials_visible'] and viewer['url'] is None and viewer['secret'] is None
+    other = context('workspace-b')
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.list(other, 'bot-a', None, True)
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.create(other, 'bot-a', payload.copy())
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.change(other, 'bot-a', row['uuid'], {'enabled': False})
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.delete(other, 'bot-a', row['uuid'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.p0_permissions
+@pytest.mark.contract('permission_workspace_isolation')
 async def test_webhook_lifecycle_secrets_and_workspace_isolation(foundation):
     api, _, engine = foundation
     created = await api.execute(

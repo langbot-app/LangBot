@@ -31,3 +31,14 @@ The table summarises the platforms' official developer documentation as checked 
 | Web chat / WebSocket | Limited | Only reaches visitors whose chat page is open at that moment. | — |
 
 When a send fails, the run history of the scheduled task records why. Chat reminders may not arrive on limited platforms; the Agent tells the user when it sets one.
+
+## Session push webhooks
+
+Copy a conversation’s full push URL into the external service’s Feishu custom bot configuration. Group-member conversations send to the group. Treat the URL and signing secret as credentials; rotate or disable the link to revoke access. Destination platform limits still apply.
+
+POST JSON such as `{"msg_type":"text","content":{"text":"Build passed"}}`. Check the response `code` (0 for success), not the HTTP status. Limits: 1 MiB per request, 5 requests/second and 100/minute per link. When signing is enabled, include the Feishu `sign` and a `timestamp` within one hour. If keywords are configured the extracted text must contain at least one.
+
+- `text`: everyone mentions remain mentions; individual mentions become `@name` text.
+- `post`: prefers Chinese, then English, then the first language. Titles, links, mentions and emoji become text; embedded Feishu images are skipped with a warning.
+- `interactive`: cards 1.0/2.0 become plain text, including titles, nested columns, notes and button links. `image` and `share_chat` are unsupported.
+- `langbot`: `content.message_chain` accepts only `Plain`, `AtAll`, and `Image` with inline `base64` (raw or `data:image/...;base64,`). An unsupported component or invalid base64 rejects the entire message. Remote URLs and local paths are disallowed to prevent SSRF and access to local Core files.
