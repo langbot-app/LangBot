@@ -1,0 +1,77 @@
+tools/runners/external_runner_coverage.py
+  s_8a5a4aa3ba4835::t_b286eacf86818f 5-6,11,17-25,32-44,49-50,82
+  s_8a5a4aa3ba4835::t_9d2cffeb38913f 9,26,30-31
+  s_8a5a4aa3ba4835::t_f896acf80f6b67 1-4,7-8,10,12-16,54-81,87-101,110-114
+  s_8a5a4aa3ba4835::t_1ecfeeafb23617 27-29
+  s_8a5a4aa3ba4835::t_0dc94bd86c5d04 83-86,102-109
+  s_8a5a4aa3ba4835::t_927a389f94bd0b 45-48,51-53
+src/langbot/pkg/message_policy/runtime.py
+  s_8a5a4aa3ba4835::t_3bbf2da400eff0 13
+  s_8a5a4aa3ba4835::t_1d3e81016aa34d 165-168
+tests/e2e/test_external_runners_protocol_e2e.py
+  s_8a5a4aa3ba4835::t_e7797b3ecf212c 248,263,285-288,294-295,297-302,498-510,512-513,515-527,532-542,549,552-565,574-584,593-597,605-632,641,649-655,657-658,666-669,685,689-691,719-726,728,739-742
+  s_8a5a4aa3ba4835::t_1d3e81016aa34d 289-290,296,528-531
+  s_8a5a4aa3ba4835::t_f7fa7c0beae08e 82,134-137,337,339-341,511,514,710-711,713-715,743
+  s_8a5a4aa3ba4835::t_0dc94bd86c5d04 291-293,548,551,566-568,570-573,600-604,633-640,642-648,659-665,670-675,692-709,716-718,727
+  s_8a5a4aa3ba4835::t_cd745bbd98f9d1 543-547,550,656,677-684,686-688,712,729-738
+  s_8a5a4aa3ba4835::t_3bbf2da400eff0 569
+  s_8a5a4aa3ba4835::t_82c48220c0f247 676
+  s_8a5a4aa3ba4835::t_f896acf80f6b67 5,7,54-66,70-81,83-93,130-133,138-141,158,187-188,401-411
+  s_8a5a4aa3ba4835::t_927a389f94bd0b 67-69,585-592,598-599
+plugins/Runner/tests/test_plugin_layout.py
+  s_8a5a4aa3ba4835::t_3bbf2da400eff0 1410
+tests/e2e/utils/external_runner_simulators.py
+  s_8a5a4aa3ba4835::t_890d04c922181e 5,7-11,40-45,110-111,123,125-126,128-130,140-155,209,223-224,226-232,259,269-271,282-283,318-320,339-341,347-348,361-368,373-374,376-377,393,397-399,401,410-418,420,427-433,447,492-503,510-513
+  s_8a5a4aa3ba4835::t_f7fa7c0beae08e 28-29
+  s_8a5a4aa3ba4835::t_0dc94bd86c5d04 190-197,225,260-268,272-281,369-372,394-396,402-406,419,421-426,504-509,514-515
+  s_8a5a4aa3ba4835::t_927a389f94bd0b 23,58,102,210-222,375,378-382,528-529
+  s_8a5a4aa3ba4835::t_265304072d1ae4 156-157
+.github/workflows/daily-endurance.yml
+  s_8a5a4aa3ba4835::t_f896acf80f6b67 1248,1266-1270
+src/langbot/pkg/plugin/handler.py
+  s_8a5a4aa3ba4835::t_3bbf2da400eff0 1632-1633,1664
+plugins/Runner/codex-agent/pkg/native_cli.py
+  s_8a5a4aa3ba4835::t_3bbf2da400eff0 677
+src/langbot/pkg/pipeline/pipelinemgr.py
+  s_8a5a4aa3ba4835::t_1d3e81016aa34d 8,101,133,148,243-244,1224,1266
+src/langbot/pkg/agent/runner/interaction_manager.py
+  s_8a5a4aa3ba4835::t_3bbf2da400eff0 457-460,476-477
+tests/unit_tests/agent/test_interaction_manager.py
+  s_8a5a4aa3ba4835::t_9214bc67056f69 29-30,36-41
+  s_8a5a4aa3ba4835::t_1d3e81016aa34d 4,35
+  s_8a5a4aa3ba4835::t_3bbf2da400eff0 25-28,31-34,42-51
+tests/e2e/utils/process_manager.py
+  s_8a5a4aa3ba4835::t_f896acf80f6b67 34,44,98-100,116-118
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8ef7f1a9dad800304d4f20323d32745e4d45e600",
+  "prompts": {},
+  "sessions": {
+    "s_8a5a4aa3ba4835": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25f15-e7e1-7d70-b4b7-387a388343db",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0dc94bd86c5d04": 1,
+    "t_1d3e81016aa34d": 6,
+    "t_1ecfeeafb23617": 6,
+    "t_3bbf2da400eff0": 5,
+    "t_82c48220c0f247": 4,
+    "t_890d04c922181e": 1,
+    "t_9214bc67056f69": 6,
+    "t_927a389f94bd0b": 2,
+    "t_9d2cffeb38913f": 6,
+    "t_b286eacf86818f": 6,
+    "t_cd745bbd98f9d1": 4,
+    "t_e7797b3ecf212c": 1,
+    "t_f7fa7c0beae08e": 3,
+    "t_f896acf80f6b67": 1
+  }
+}
