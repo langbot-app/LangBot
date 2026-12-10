@@ -6,7 +6,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 import pytest
-from hypothesis import settings, strategies as st
+from hypothesis import strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 from langbot_plugin.box.errors import BoxCapacityExceededError, BoxError, BoxValidationError
 from langbot_plugin.box.models import BoxExecutionStatus
@@ -129,7 +130,7 @@ class WorkspaceLifecycle(RuleBasedStateMachine):
 
 
 TestWorkspaceLifecycle = WorkspaceLifecycle.TestCase
-TestWorkspaceLifecycle.settings = settings(max_examples=30, stateful_step_count=20, deadline=None)
+TestWorkspaceLifecycle.settings = scaled_settings(max_examples=30, stateful_step_count=20, deadline=None)
 
 
 @pytest.mark.asyncio

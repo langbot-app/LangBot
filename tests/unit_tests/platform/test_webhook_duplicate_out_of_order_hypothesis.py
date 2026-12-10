@@ -5,7 +5,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 import pytest
 import quart
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
@@ -63,7 +64,7 @@ async def inline_decode(func, *args):
 
 
 @pytest.mark.asyncio
-@settings(max_examples=25, deadline=None)
+@scaled_settings(max_examples=25, deadline=None)
 @given(
     older=st.integers(-300, -1),
     newer=st.integers(0, 300),
@@ -100,7 +101,7 @@ async def test_signed_out_of_order_delivery_is_scoped(older, newer, outside, ord
 
 
 @pytest.mark.asyncio
-@settings(max_examples=8, deadline=None)
+@scaled_settings(max_examples=8, deadline=None)
 @given(offset=st.sampled_from([-300, 0, 300]), duplicates=st.integers(1, 4))
 async def test_concurrent_duplicate_and_busy_session_retry(offset, duplicates):
     started = asyncio.Event()

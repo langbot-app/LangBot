@@ -11,7 +11,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 import zipfile
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 import pytest
 
 from langbot.pkg.rag.knowledge.kbmgr import RuntimeKnowledgeBase
@@ -94,7 +95,7 @@ async def test_edge_files_reach_parser_without_core_decoding(filename, data):
     runtime.ap.storage_mgr.save_scoped.assert_not_awaited()
 
 
-@settings(max_examples=30, deadline=None, derandomize=True)
+@scaled_settings(max_examples=30, deadline=None, derandomize=True)
 @given(data=st.binary(max_size=4096), extension=st.sampled_from(['txt', 'csv', 'md', 'html', 'pdf', 'epub']))
 @pytest.mark.asyncio
 async def test_binary_files_do_not_contaminate_next_document(data, extension):
@@ -124,7 +125,7 @@ async def test_parser_error_propagates_without_dispatching_engine_or_losing_reco
     assert runtime._ingestion_tasks == {}
 
 
-@settings(max_examples=25, deadline=None, derandomize=True)
+@scaled_settings(max_examples=25, deadline=None, derandomize=True)
 @given(data=st.binary(max_size=2048))
 @pytest.mark.asyncio
 async def test_nonzip_bytes_raise_badzip_and_release_upload(data):

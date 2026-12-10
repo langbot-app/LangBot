@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock
 from zipfile import BadZipFile, ZipFile
 
 import httpx
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 import pytest
 
 from langbot.pkg.plugin import marketplace_upgrade as mu
@@ -23,7 +24,7 @@ def with_members(members):
 
 
 @given(st.binary(max_size=64), st.text(alphabet='abcé日', min_size=1, max_size=10))
-@settings(max_examples=8, deadline=None)
+@scaled_settings(max_examples=8, deadline=None)
 def test_nested_archive_is_packaged_verbatim(payload, name):
     nested = io.BytesIO()
     with ZipFile(nested, 'w') as out:

@@ -5,7 +5,8 @@ import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from langbot_plugin.entities.io.actions.enums import CommonAction
 from langbot_plugin.entities.io.errors import ActionCallTimeoutError, ConnectionClosedError
 
@@ -41,7 +42,7 @@ class Wire:
 
 
 @pytest.mark.asyncio
-@settings(max_examples=12, deadline=None)
+@scaled_settings(max_examples=12, deadline=None)
 @given(rounds=st.lists(st.permutations((0, 1, 2)), min_size=2, max_size=4))
 async def test_dispatch_across_transport_generations(rounds):
     connector = make_connector()

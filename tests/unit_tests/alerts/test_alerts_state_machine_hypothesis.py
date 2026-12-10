@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 import pytest
 import sqlalchemy as sa
-from hypothesis import settings, strategies as st
+from hypothesis import strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -106,7 +107,7 @@ class IncidentLifecycle(RuleBasedStateMachine):
 
 
 TestIncidentLifecycle = IncidentLifecycle.TestCase
-TestIncidentLifecycle.settings = settings(max_examples=25, stateful_step_count=16, deadline=None)
+TestIncidentLifecycle.settings = scaled_settings(max_examples=25, stateful_step_count=16, deadline=None)
 
 
 @pytest.mark.asyncio

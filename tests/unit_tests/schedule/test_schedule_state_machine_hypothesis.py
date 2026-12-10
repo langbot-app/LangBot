@@ -10,7 +10,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import sqlalchemy as sa
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.service.schedule_reminder import ReminderScope, ReminderService
@@ -87,7 +88,7 @@ def test_numeric_weekday_range_ending_on_sunday(first, date):
 @example([], 'tick', 4)
 @example(['pause'], 'tick', 2)
 @example(['pause', 'resume'], 'tick', 3)
-@settings(max_examples=18, deadline=None)
+@scaled_settings(max_examples=18, deadline=None)
 async def test_competing_dispatchers_recheck_a_slot_after_edits(edits, final, count):
     clock = FakeClock(dt.datetime(2024, 2, 29, 23, 59))
     due = clock.utc_now()
