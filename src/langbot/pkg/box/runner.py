@@ -241,8 +241,6 @@ class RunnerBoxService:
         await self._pin_selection(context, query)
         request = BoxAcquireRequest.model_validate(data)
         key = request.reuse_key
-        if not key:
-            raise BoxValidationError('reuse_key is required')
         if self.box.managed_admission_required:
             if key != 'global':
                 raise BoxValidationError('This deployment requires the global Box reuse key')
