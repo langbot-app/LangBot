@@ -35,4 +35,6 @@ class LangBotToBoxAction(ActionType):
     GET_BACKEND_INFO = "box_get_backend_info"
     GET_BACKENDS = "box_get_backends"
     GET_STORAGE_ANALYSIS = "box_get_storage_analysis"
+    PEEK_USAGE_RECORDS = "box_peek_usage_records"
+    ACK_USAGE_RECORDS = "box_ack_usage_records"
     SHUTDOWN = "box_shutdown"

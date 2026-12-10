@@ -9,6 +9,7 @@ import hashlib
 import heapq
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import posixpath
@@ -65,6 +66,7 @@ from .models import (
     SandboxAdmissionGrant,
     SandboxAdmissionPolicy,
     SandboxAdmissionRevocation,
+    SandboxUsageRecord,
 )
 from .tenancy import (
     box_namespace,
@@ -170,6 +172,13 @@ class _RuntimeSession:
     closing: bool = False
     idle_ttl_sec: int | None = None
     owned_workspace: tuple[str, int, int] | None = None
+    active_started_at: float = dataclasses.field(default_factory=time.time)
+    billed_up_to: float = 0.0
+    billing_window_index: int = 0
+    cpus: float = 1.0
+    memory_mb: int = 512
+    credential_source: str = "local"
+    template: str = ""
     juicefs: JuiceFSWorkspace | None = None
     durable_turns: set[str] | None = None
     recovery_owner: str | None = None
@@ -375,6 +384,9 @@ class BoxRuntime:
         self._active_exec_counts: collections.Counter[str] = collections.Counter()
         self._closing_session_tasks: dict[str, asyncio.Task[None]] = {}
         self._background_tasks: set[asyncio.Task] = set()
+        self._pending_usage_records: collections.deque[SandboxUsageRecord] = (
+            collections.deque(maxlen=10_000)
+        )
         self._identity = BoxIdentity(
             logger,
             instance_id
@@ -1082,7 +1094,15 @@ done
         policy = self._admission_policy
         # A Workspace-owned (BYO) E2B sandbox runs on the tenant's own E2B
         # account: it keeps the Host's profile network and resource defaults.
-        byo_e2b = policy.required_backend == "e2b" and spec.e2b_config is not None
+        byo_e2b = (
+            policy.required_backend == "e2b"
+            and spec.e2b_config is not None
+            and spec.credential_source != "platform"
+        )
+        platform_e2b = (
+            policy.required_backend == "e2b"
+            and spec.credential_source == "platform"
+        )
         if spec.network != BoxNetworkMode.OFF and not byo_e2b:
             raise BoxAdmissionError("Managed sandbox network access is disabled")
         if spec.mount_path != DEFAULT_BOX_MOUNT_PATH:
@@ -1124,15 +1144,19 @@ done
             "workspace_quota_mb": policy.workspace_quota_mb,
         }
         if not byo_e2b:
-            update.update(
-                {
-                    "network": BoxNetworkMode.OFF,
-                    "cpus": policy.cpus,
-                    "memory_mb": policy.memory_mb,
-                    "pids_limit": policy.pids_limit,
-                    "read_only_rootfs": policy.read_only_rootfs,
-                }
-            )
+            non_byo_update = {
+                "network": BoxNetworkMode.OFF,
+                "pids_limit": policy.pids_limit,
+                "read_only_rootfs": policy.read_only_rootfs,
+            }
+            if not platform_e2b:
+                non_byo_update.update(
+                    {
+                        "cpus": policy.cpus,
+                        "memory_mb": policy.memory_mb,
+                    }
+                )
+            update.update(non_byo_update)
         return spec.model_copy(update=update)
 
     def _workspace_session_ids_locked(self, context: ActionContext) -> list[str]:
@@ -2103,6 +2127,7 @@ done
                 self._e2b_recovery.retry()
                 cleanup_tasks: list[asyncio.Task[None]]
                 async with self._lock:
+                    self._emit_active_usage_checkpoints_locked()
                     cleanup_tasks = self._reap_expired_admissions_locked()
                     cleanup_tasks.extend(await self._reap_expired_sessions_locked())
                 await self._wait_for_session_cleanups(cleanup_tasks)
@@ -3562,8 +3587,10 @@ done
                             info = await backend.start_session(backend_spec)
                         info.durable_workspace = spec.durable_workspace
                         info.session_generation = uuid.uuid4().hex
+                        info.credential_source = spec.credential_source
                         info._admission_required = self.admission_required
                         info._runtime_workspace_owner = owned_workspace
+                        started_ts = time.time()
                         runtime_session = _RuntimeSession(
                             info=info,
                             backend=backend,
@@ -3585,6 +3612,17 @@ done
                             liveness_checked_at=time.monotonic(),
                             idle_ttl_sec=spec.idle_ttl_sec,
                             owned_workspace=owned_workspace,
+                            active_started_at=started_ts,
+                            billed_up_to=started_ts,
+                            billing_window_index=0,
+                            cpus=spec.cpus,
+                            memory_mb=spec.memory_mb,
+                            credential_source=spec.credential_source,
+                            template=(
+                                spec.e2b_config.template
+                                if spec.e2b_config is not None and spec.e2b_config.template
+                                else info.image
+                            ),
                             juicefs=juicefs,
                             durable_turns=(
                                 {spec.durable_turn_id}
@@ -3884,6 +3922,76 @@ done
                 cleanup_tasks.append(cleanup_task)
         return cleanup_tasks
 
+    def _emit_session_usage(
+        self,
+        runtime_session: _RuntimeSession,
+        *,
+        now: float | None = None,
+        final: bool = False,
+    ) -> SandboxUsageRecord | None:
+        if runtime_session.credential_source != "platform":
+            return None
+        if runtime_session.workspace_key is None or not runtime_session.workspace_key[1]:
+            return None
+        ts = time.time() if now is None else now
+        window_start = runtime_session.billed_up_to or runtime_session.active_started_at
+        elapsed = max(0.0, ts - window_start)
+        if final:
+            duration = int(math.ceil(elapsed)) if elapsed > 0 else 0
+            window_end = ts
+        else:
+            if elapsed < 60.0:
+                return None
+            duration = int(elapsed)
+            window_end = window_start + duration
+        if duration <= 0:
+            if final:
+                runtime_session.billed_up_to = ts
+            return None
+
+        generation = runtime_session.info.session_generation or runtime_session.info.session_id
+        window_index = runtime_session.billing_window_index
+        record = SandboxUsageRecord(
+            event_id=f"sbx:{generation}:{window_index}",
+            workspace_uuid=runtime_session.workspace_key[1],
+            session_id=runtime_session.info.session_id,
+            sandbox_id=runtime_session.info.backend_session_id,
+            template=runtime_session.template,
+            cpus=runtime_session.cpus,
+            memory_mb=runtime_session.memory_mb,
+            duration_seconds=duration,
+            window_index=window_index,
+            credential_source="platform",
+            started_at=dt.datetime.fromtimestamp(window_start, tz=_UTC).isoformat(),
+            ended_at=dt.datetime.fromtimestamp(window_end, tz=_UTC).isoformat(),
+        )
+        runtime_session.billing_window_index = window_index + 1
+        runtime_session.billed_up_to = window_end
+        self._pending_usage_records.append(record)
+        return record
+
+    def _emit_active_usage_checkpoints_locked(self, now: float | None = None) -> None:
+        ts = time.time() if now is None else now
+        for session in self._sessions.values():
+            if not session.closing:
+                self._emit_session_usage(session, now=ts, final=False)
+
+    def peek_usage_records(self, limit: int = 200) -> list[dict]:
+        bounded = max(1, min(int(limit), 500))
+        records = list(self._pending_usage_records)[:bounded]
+        return [record.model_dump(mode="json") for record in records]
+
+    def ack_usage_records(self, event_ids: list[str]) -> int:
+        if not event_ids:
+            return 0
+        acked = set(event_ids)
+        before = len(self._pending_usage_records)
+        self._pending_usage_records = collections.deque(
+            (r for r in self._pending_usage_records if r.event_id not in acked),
+            maxlen=10_000,
+        )
+        return before - len(self._pending_usage_records)
+
     def _reap_completed_processes(self) -> None:
         """Bound retained diagnostics without one sleeping task per process."""
         now = dt.datetime.now(_UTC)
@@ -4004,6 +4112,7 @@ done
                     f"backend_session_id={runtime_session.info.backend_session_id} "
                     f"backend={runtime_session.info.backend_name}"
                 )
+                self._emit_session_usage(runtime_session, final=True)
                 await backend.stop_session(runtime_session.info)
                 if process_error is not None:
                     raise BoxError(
@@ -4098,6 +4207,7 @@ done
             "pids_limit",
             "read_only_rootfs",
             "workspace_quota_mb",
+            "credential_source",
         )
         for field in _COMPAT_FIELDS:
             session_val = getattr(session, field)

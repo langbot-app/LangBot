@@ -1,0 +1,136 @@
+"""Signed Space-owned Cloud sandbox endpoint configuration and usage reporting."""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import math
+from collections.abc import Mapping, Sequence
+from typing import Any, Protocol, runtime_checkable
+
+import pydantic
+
+
+class CloudSandboxConfigSnapshot(pydantic.BaseModel):
+    instance_uuid: str
+    revision: int = 1
+    enabled: bool = False
+    api_url: str = ''
+    sandbox_url: str = ''
+    api_key: pydantic.SecretStr = pydantic.Field(default=pydantic.SecretStr(''), repr=False)
+    default_template: str = 'base'
+    default_cpus: float = 1.0
+    min_cpus: float = 0.5
+    max_cpus: float = 4.0
+    memory_mb_per_vcpu: int = 2048
+    credits_per_vcpu_second: int = 10
+    credits_per_gib_second: int = 5
+    min_charge_seconds: int = 10
+    min_balance_credits: int = 5000
+    generated_at: dt.datetime | None = None
+
+    def is_ready(self) -> bool:
+        return bool(
+            self.enabled
+            and self.api_url.strip()
+            and self.sandbox_url.strip()
+            and self.api_key.get_secret_value().strip()
+        )
+
+    def normalize_fixed_ratio_resources(self, requested_cpus: float | None = None) -> tuple[float, int]:
+        """Clamp CPUs within configured bounds and derive RAM using fixed ratio."""
+        cpus = self.default_cpus if requested_cpus is None or requested_cpus <= 0 else float(requested_cpus)
+        if not math.isfinite(cpus):
+            cpus = self.default_cpus
+        min_cpus = max(0.25, float(self.min_cpus))
+        max_cpus = max(min_cpus, float(self.max_cpus))
+        cpus = max(min_cpus, min(max_cpus, cpus))
+        ratio_mb = max(256, int(self.memory_mb_per_vcpu))
+        memory_mb = max(256, int(round(cpus * ratio_mb)))
+        return cpus, memory_mb
+
+    def public_summary(self) -> dict[str, Any]:
+        """Non-sensitive metadata safe to return in Workspace sandbox settings."""
+        return {
+            'enabled': self.enabled,
+            'ready': self.is_ready(),
+            'revision': self.revision,
+            'default_template': self.default_template,
+            'default_cpus': self.default_cpus,
+            'min_cpus': self.min_cpus,
+            'max_cpus': self.max_cpus,
+            'memory_mb_per_vcpu': self.memory_mb_per_vcpu,
+            'credits_per_vcpu_second': self.credits_per_vcpu_second,
+            'credits_per_gib_second': self.credits_per_gib_second,
+            'min_charge_seconds': self.min_charge_seconds,
+            'min_balance_credits': self.min_balance_credits,
+        }
+
+
+@runtime_checkable
+class CloudSandboxConfigProvider(Protocol):
+    async def fetch_sandbox_config(self, instance_uuid: str) -> CloudSandboxConfigSnapshot:
+        """Fetch and verify the platform Cloud sandbox config snapshot."""
+        ...
+
+
+@runtime_checkable
+class CloudUsageReporter(Protocol):
+    async def report_usage_events(self, events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """Report Workspace metering usage events to Space control plane."""
+        ...
+
+
+class CloudSandboxConfigSyncService:
+    """Periodically sync Space-owned Cloud sandbox config and pricing."""
+
+    def __init__(
+        self,
+        ap: Any,
+        provider: CloudSandboxConfigProvider,
+        instance_uuid: str,
+        *,
+        sync_interval_seconds: float = 60.0,
+    ) -> None:
+        if not isinstance(provider, CloudSandboxConfigProvider):
+            raise TypeError('Cloud sandbox config sync requires a CloudSandboxConfigProvider')
+        if sync_interval_seconds < 10:
+            raise ValueError('Cloud sandbox config sync interval must be at least 10 seconds')
+        self.ap = ap
+        self.provider = provider
+        self.instance_uuid = instance_uuid
+        self.sync_interval_seconds = float(sync_interval_seconds)
+        self._config: CloudSandboxConfigSnapshot | None = None
+
+    def get_config(self) -> CloudSandboxConfigSnapshot | None:
+        return self._config
+
+    def normalize_fixed_ratio_resources(self, requested_cpus: float | None = None) -> tuple[float, int] | None:
+        if self._config is None:
+            return None
+        return self._config.normalize_fixed_ratio_resources(requested_cpus)
+
+    async def initialize(self) -> None:
+        try:
+            await self.sync_once()
+        except Exception as exc:
+            # Sandbox config sync must not block Core startup if Space does not
+            # yet serve /sandbox/config or is transiently unreachable.
+            self.ap.logger.warning(f'Initial Cloud sandbox config sync skipped ({type(exc).__name__})')
+
+    async def sync_once(self) -> CloudSandboxConfigSnapshot:
+        snapshot = await self.provider.fetch_sandbox_config(self.instance_uuid)
+        if snapshot.instance_uuid != self.instance_uuid:
+            raise ValueError('Signed sandbox config targets another LangBot instance')
+        self._config = snapshot
+        return snapshot
+
+    async def run(self) -> None:
+        while True:
+            await asyncio.sleep(self.sync_interval_seconds)
+            try:
+                await self.sync_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.ap.logger.warning(f'Cloud sandbox config synchronization failed ({type(exc).__name__})')

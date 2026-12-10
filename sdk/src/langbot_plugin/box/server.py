@@ -1020,6 +1020,23 @@ class BoxServerHandler(Handler):
             result = await self._runtime.revoke_sandbox_admission_grant(revocation)
             return ActionResponse.success(result)
 
+        @self.action(LangBotToBoxAction.PEEK_USAGE_RECORDS)
+        async def peek_usage_records(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            limit = int(data.get("limit", 200))
+            return ActionResponse.success(
+                {"records": self._runtime.peek_usage_records(limit=limit)}
+            )
+
+        @self.action(LangBotToBoxAction.ACK_USAGE_RECORDS)
+        async def ack_usage_records(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            raw_ids = data.get("event_ids") or []
+            if not isinstance(raw_ids, list):
+                return ActionResponse.error("BoxValidationError: event_ids must be a list")
+            acked = self._runtime.ack_usage_records([str(item) for item in raw_ids])
+            return ActionResponse.success({"acked": acked})
+
         @self.action(LangBotToBoxAction.INIT)
         async def init(data: dict[str, Any]) -> ActionResponse:
             self._require_host_control()

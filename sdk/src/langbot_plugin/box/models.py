@@ -418,6 +418,7 @@ class BoxSpec(pydantic.BaseModel):
     pids_limit: int = 128
     read_only_rootfs: bool = True
     workspace_quota_mb: int = 0
+    credential_source: Literal["platform", "workspace", "local"] = "local"
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
@@ -564,6 +565,7 @@ class BoxProfile(pydantic.BaseModel):
     pids_limit: int = 128
     read_only_rootfs: bool = True
     workspace_quota_mb: int = 0
+    credential_source: Literal["platform", "workspace", "local"] = "local"
     locked: frozenset[str] = frozenset()
 
     model_config = pydantic.ConfigDict(frozen=True)
@@ -654,8 +656,24 @@ class BoxSessionInfo(pydantic.BaseModel):
     pids_limit: int = 128
     read_only_rootfs: bool = True
     workspace_quota_mb: int = 0
+    credential_source: Literal["platform", "workspace", "local"] = "local"
     created_at: dt.datetime
     last_used_at: dt.datetime
+
+
+class SandboxUsageRecord(pydantic.BaseModel):
+    event_id: str
+    workspace_uuid: str
+    session_id: str
+    sandbox_id: str
+    template: str = ""
+    cpus: float
+    memory_mb: int
+    duration_seconds: int
+    window_index: int = 0
+    credential_source: Literal["platform", "workspace", "local"] = "local"
+    started_at: str
+    ended_at: str
 
 
 class BoxManagedProcessSpec(pydantic.BaseModel):
