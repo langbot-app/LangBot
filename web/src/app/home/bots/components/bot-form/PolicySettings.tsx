@@ -76,12 +76,15 @@ function ListInput({
   placeholder,
   mono,
   disabled,
+  hideItems,
 }: {
   value: string[];
   onChange: (next: string[]) => void;
   placeholder: string;
   mono?: boolean;
   disabled?: boolean;
+  /** The caller renders the items itself (e.g. as rows with notes). */
+  hideItems?: boolean;
 }) {
   const [draft, setDraft] = useState('');
   function add() {
@@ -92,7 +95,7 @@ function ListInput({
   }
   return (
     <div className="space-y-2">
-      {value.length > 0 && (
+      {!hideItems && value.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {value.map((item) => (
             <Badge
@@ -449,8 +452,71 @@ export default function PolicySettings({
               <p className="text-xs text-muted-foreground">
                 {t(k('access.format'))}
               </p>
+              {activeList.length > 0 && (
+                <div className="max-w-lg divide-y rounded-md border">
+                  {activeList.map((entry) => (
+                    <div
+                      key={entry}
+                      className="flex items-center gap-2 py-1 pl-3 pr-1"
+                    >
+                      <Label
+                        className="w-40 shrink-0 truncate font-mono text-xs"
+                        htmlFor={`access-note-${entry}`}
+                        title={entry}
+                      >
+                        {entry}
+                      </Label>
+                      <Input
+                        id={`access-note-${entry}`}
+                        aria-label={`${t(k('access.note'))}: ${entry}`}
+                        placeholder={t(k('access.note'))}
+                        className="h-7 min-w-0 flex-1 text-sm"
+                        disabled={disabled}
+                        value={
+                          notes.find((item) => item.entry === entry)?.note ?? ''
+                        }
+                        onChange={(event) => {
+                          const note = event.target.value;
+                          const rest = notes.filter(
+                            (item) => item.entry !== entry,
+                          );
+                          // Keep notes in list order so typing does not reorder them.
+                          const next = note ? [...rest, { entry, note }] : rest;
+                          next.sort(
+                            (a, b) =>
+                              activeList.indexOf(a.entry) -
+                              activeList.indexOf(b.entry),
+                          );
+                          setAccess({ [notesKey]: next });
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        disabled={disabled}
+                        aria-label={`remove ${entry}`}
+                        className="size-7 shrink-0"
+                        onClick={() =>
+                          setAccess({
+                            [accessChoice]: activeList.filter(
+                              (item) => item !== entry,
+                            ),
+                            [notesKey]: notes.filter(
+                              (item) => item.entry !== entry,
+                            ),
+                          })
+                        }
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <ListInput
                 mono
+                hideItems
                 value={activeList}
                 disabled={disabled}
                 placeholder="group_123456"
@@ -463,33 +529,6 @@ export default function PolicySettings({
                   })
                 }
               />
-              {activeList.map((entry) => (
-                <div key={entry} className="flex max-w-md items-center gap-2">
-                  <Label
-                    className="min-w-0 flex-1 truncate font-mono text-xs"
-                    htmlFor={`access-note-${entry}`}
-                  >
-                    {entry}
-                  </Label>
-                  <Input
-                    id={`access-note-${entry}`}
-                    aria-label={`${t(k('access.note'))}: ${entry}`}
-                    placeholder={t(k('access.note'))}
-                    className="h-8 flex-1 text-sm"
-                    disabled={disabled}
-                    value={
-                      notes.find((item) => item.entry === entry)?.note ?? ''
-                    }
-                    onChange={(event) => {
-                      const rest = notes.filter((item) => item.entry !== entry);
-                      const note = event.target.value;
-                      setAccess({
-                        [notesKey]: note ? [...rest, { entry, note }] : rest,
-                      });
-                    }}
-                  />
-                </div>
-              ))}
             </div>
           )}
         </SettingRow>
