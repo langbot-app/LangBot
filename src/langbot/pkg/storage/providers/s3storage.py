@@ -77,9 +77,11 @@ class S3StorageProvider(provider.StorageProvider):
             if error_code == '404':
                 # Bucket doesn't exist, create it
                 try:
-                    region = self.s3_client.meta.region_name
+                    region = getattr(getattr(self.s3_client, 'meta', None), 'region_name', None)
                     options = (
-                        {'CreateBucketConfiguration': {'LocationConstraint': region}} if region != 'us-east-1' else {}
+                        {'CreateBucketConfiguration': {'LocationConstraint': region}}
+                        if region and region != 'us-east-1'
+                        else {}
                     )
                     self.s3_client.create_bucket(Bucket=self.bucket_name, **options)
                     self.ap.logger.info(f'Created S3 bucket: {self.bucket_name}')
