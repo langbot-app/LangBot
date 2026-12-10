@@ -240,8 +240,8 @@ class AlertService:
 
         if signal.kind == 'recovery':
             self._windows.pop((signal.workspace_uuid, signal.rule, signal.subject_id), None)
-            if firing_key in self._firing or signal.workspace_uuid in self._active_workspaces:
-                await self._resolve(signal.workspace_uuid, fingerprint)
+            # A different worker may have opened the incident since startup.
+            await self._resolve(signal.workspace_uuid, fingerprint)
             return
 
         if not settings['enabled'] or not rule_cfg.get('enabled', True):
@@ -260,18 +260,33 @@ class AlertService:
         if len(window) < rule_cfg['threshold'] and firing_key not in self._firing:
             return
         error_type, summary = summarize_error(signal.error_type, signal.error_message)
-        await self._open_or_touch(signal, fingerprint, len(window), error_type, summary)
+        await self._open_or_touch(signal, fingerprint, len(window), error_type, summary, rule_cfg['threshold'])
 
-    async def _open_or_touch(self, signal, fingerprint, count, error_type, summary) -> None:
+    async def _open_or_touch(self, signal, fingerprint, count, error_type, summary, threshold) -> None:
         Incident = alert_entity.AlertIncident
         workspace_uuid = signal.workspace_uuid
         firing_key = (workspace_uuid, fingerprint)
         now = utcnow()
         known = self._firing.get(firing_key)
-        if known is not None:
-            incident_id, touched = known
-            if signal.at - touched < TOUCH_INTERVAL_SECONDS:
+        incident_id = known[0] if known else None
+        throttled = known is not None and signal.at - known[1] < TOUCH_INTERVAL_SECONDS
+        if throttled and count < threshold:
+            return
+        if known is None or throttled:
+            # A cached incident can be resolved by another worker between touches.
+            incident_id = (
+                await self._execute(
+                    workspace_uuid,
+                    sqlalchemy.select(Incident.id).where(
+                        Incident.workspace_uuid == workspace_uuid,
+                        Incident.fingerprint == fingerprint,
+                        Incident.state == alert_entity.INCIDENT_FIRING,
+                    ),
+                )
+            ).scalar_one_or_none()
+            if throttled and incident_id == known[0]:
                 return
+        if incident_id is not None:
             result = await self._execute(
                 workspace_uuid,
                 sqlalchemy.update(Incident)
@@ -287,22 +302,8 @@ class AlertService:
                 self._firing[firing_key] = (incident_id, signal.at)
                 self._windows.pop((workspace_uuid, signal.rule, signal.subject_id), None)
                 return
-            # Resolved meanwhile (another replica or a recovery): open anew.
-            self._firing.pop(firing_key, None)
-
-        existing = (
-            await self._execute(
-                workspace_uuid,
-                sqlalchemy.select(Incident.id).where(
-                    Incident.workspace_uuid == workspace_uuid,
-                    Incident.fingerprint == fingerprint,
-                    Incident.state == alert_entity.INCIDENT_FIRING,
-                ),
-            )
-        ).first()
-        if existing is not None:
-            self._firing[firing_key] = (existing[0], 0.0)
-            await self._open_or_touch(signal, fingerprint, count, error_type, summary)
+        self._firing.pop(firing_key, None)
+        if count < threshold:
             return
 
         incident_id = str(uuid.uuid4())
